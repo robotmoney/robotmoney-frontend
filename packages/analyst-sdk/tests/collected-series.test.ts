@@ -153,6 +153,9 @@ describe("the five collected series of methodology v5 (issue 1753)", () => {
       ["indicator:SKEW", "raw_indicator_history:CBOE_SKEW", "yahoo:^SKEW", "CBOE_SKEW"],
       ["indicator:UPVOL_SHARE", "raw_indicator_history:SPX_VOLUME", "yahoo:^GSPC.volume", "SPX_VOLUME"],
       ["indicator:UPVOL_SHARE", "backtest:^GSPC", "yahoo:^GSPC", "SPX"],
+      // Issue 1767: the portfolio backtests' own prices.
+      ["portfolio", "research:BTC-USD", "yahoo:BTC-USD", "BTC"],
+      ["portfolio", "yahoo:GLD", "yahoo:GLD", "GLD"],
     ]);
     expect([...V5_ONLY_STORAGE_KEYS].sort()).toEqual(FIVE.map((id) => `raw_indicator_history:${id}`).sort());
     // Each added source id is the collected entry's.

@@ -204,8 +204,23 @@ const V5_INPUT_MAPPING: readonly SeriesMapping[] = Object.freeze([
   { consumer: indicatorConsumer("UPVOL_SHARE"), storageKey: LEDGER_EXTRA_KEYS.spx.ledgerKey, series: extraSourceId(LEDGER_EXTRA_KEYS.spx), kind: "source", inputId: V5_INPUT_IDS.close },
 ] satisfies SeriesMapping[]);
 
-/** The v5 mapping: the main-line mapping, then the raw inputs of the derived indicators. */
-export const V5_SERIES_MAPPING: readonly SeriesMapping[] = Object.freeze(validateSeriesMapping([...SERIES_MAPPING, ...V5_INPUT_MAPPING]));
+/**
+ * The input ids of the portfolio backtests' prices (issue 1767): the two a v5
+ * run reads only for them, BTC and GLD. ETH, the S&P 500 and the cash quotes
+ * are the backtest's (LEDGER_EXTRA_KEYS).
+ */
+export const PORTFOLIO_INPUT_IDS = Object.freeze({ btc: "BTC", gld: "GLD" } as const);
+
+// The portfolio consumer (issue 1767): the portfolio backtests a v5 run computes
+// read the research collector's BTC-USD closes and the model-portfolio
+// inventory's GLD closes, under their existing storage keys.
+const PORTFOLIO_INPUT_MAPPING: readonly SeriesMapping[] = Object.freeze([
+  { consumer: "portfolio", storageKey: "research:BTC-USD", series: "yahoo:BTC-USD", kind: "source", inputId: PORTFOLIO_INPUT_IDS.btc },
+  { consumer: "portfolio", storageKey: "yahoo:GLD", series: "yahoo:GLD", kind: "source", inputId: PORTFOLIO_INPUT_IDS.gld },
+] satisfies SeriesMapping[]);
+
+/** The v5 mapping: the main-line mapping, the raw inputs of the derived indicators, then the portfolio backtests' prices. */
+export const V5_SERIES_MAPPING: readonly SeriesMapping[] = Object.freeze(validateSeriesMapping([...SERIES_MAPPING, ...V5_INPUT_MAPPING, ...PORTFOLIO_INPUT_MAPPING]));
 
 /** An input id read from another input's stream when the input omits it: STORED_UNDER, and under v5 the VIX_TERM denominator from VIX. */
 export const V5_STORED_UNDER: Readonly<Record<string, string>> = Object.freeze({ ...STORED_UNDER, [V5_INPUT_IDS.vix]: "VIX" });

@@ -1,5 +1,6 @@
 import { ALL_PANELS, PANELS, type Indicator, type Panel, type PanelMembership } from "./indicators.ts";
 import type { DerivedSeries } from "../transform/derived.ts";
+import { OPTIMIZERS_PRESET } from "../allocate/weighting-rules.ts";
 import {
   CURRENT_REGIME_VERSION, PRESETS, REGIME_VERSIONS, type CompositeNormalisation, type LabelCut, type MissingPanelRule, type ModelFacts, type RegimeLookback, type RegimeRules,
   type RegimeVersion, type WeightRefresh,
@@ -29,6 +30,24 @@ const view = <T>(field: (preset: ModelFacts) => T): Readonly<Record<RegimeVersio
  */
 export type RegimeLine = "main" | "beside";
 export const REGIME_LINE: Readonly<Record<RegimeVersion, RegimeLine>> = Object.freeze({ v3: "main", v4: "main", v5: "beside" });
+
+/** What a version's runs compute the portfolio backtests under: the preset of their one trading-rule set, its cash basis, sampling, windows and weighting rules. */
+export interface PortfolioBacktestsRow {
+  readonly preset: typeof OPTIMIZERS_PRESET;
+}
+
+/**
+ * Whether a version's runs compute the portfolio backtests of the /optimizers
+ * page (issue 1767): null for none. A run whose version has a row computes them
+ * from its own kept record and committed prices, and freezes them as the
+ * `portfolio_backtests` artifact. A platform table, read by the run; no
+ * backend file compares a version tag.
+ */
+export const REGIME_PORTFOLIO_BACKTESTS: Readonly<Record<RegimeVersion, PortfolioBacktestsRow | null>> = Object.freeze({
+  v3: null,
+  v4: null,
+  v5: Object.freeze({ preset: OPTIMIZERS_PRESET }),
+});
 
 /** The versions published beside the main line, in tag order. */
 export const BESIDE_REGIME_VERSIONS: readonly RegimeVersion[] = Object.freeze(REGIME_VERSIONS.filter((v) => REGIME_LINE[v] === "beside"));

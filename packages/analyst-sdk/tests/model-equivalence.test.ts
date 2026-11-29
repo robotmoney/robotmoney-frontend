@@ -64,8 +64,9 @@ const TABLES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   REGIME_RULES, REGIME_REGISTRY, REGIME_DERIVED_SERIES, REGIME_KEPT_HISTORY, REGIME_LOOKBACK, REGIME_WEIGHT_REFRESH, REGIME_KNOWLEDGE_TIME,
   REGIME_OBSERVATION_WINDOWS, REGIME_MISSING_PANEL, REGIME_LABEL_CUT, REGIME_ADOPTION_DATE, REGIME_COMPOSITE_NORMALISATION,
 };
-// Platform publication facts: no MODELS field matches them.
-const PLATFORM_TABLES = ["REGIME_LINE", "REGIME_PUBLISHED_PANELS"];
+// Platform publication facts: no MODELS field matches them. REGIME_PORTFOLIO_BACKTESTS
+// (issue 1767): which versions' runs compute and freeze the portfolio backtests.
+const PLATFORM_TABLES = ["REGIME_LINE", "REGIME_PUBLISHED_PANELS", "REGIME_PORTFOLIO_BACKTESTS"];
 
 describe("MODELS: the published presets (issue 1765)", () => {
   test("MODELS has one frozen model per tag, in tag order, each named by its tag", () => {

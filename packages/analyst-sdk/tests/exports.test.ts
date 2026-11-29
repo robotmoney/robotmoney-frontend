@@ -402,3 +402,14 @@ describe("package entry exports the multi-portfolio building blocks (issue 1766)
     }
   });
 });
+
+// Issue 1767: the per-version row and the report functions of the portfolio backtests are on the package entry.
+describe("package entry exports the portfolio backtests' row and report functions (issue 1767)", () => {
+  test("REGIME_PORTFOLIO_BACKTESTS, portfolioBacktestsArtifact and shapeOptimizers are imported from the index", async () => {
+    const { REGIME_PORTFOLIO_BACKTESTS, portfolioBacktestsArtifact, shapeOptimizers, OPTIMIZERS_PRESET, PORTFOLIO_INPUT_IDS } = await import("../src/index.ts");
+    expect(typeof portfolioBacktestsArtifact).toBe("function");
+    expect(typeof shapeOptimizers).toBe("function");
+    expect(REGIME_PORTFOLIO_BACKTESTS.v5!.preset).toBe(OPTIMIZERS_PRESET);
+    expect(PORTFOLIO_INPUT_IDS).toEqual({ btc: "BTC", gld: "GLD" });
+  });
+});

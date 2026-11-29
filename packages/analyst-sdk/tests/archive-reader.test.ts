@@ -799,7 +799,8 @@ describe("latestStoredSeries (issue 1766)", () => {
   });
 
   test("latestValues still refuses a key no input id maps to", () => {
-    expect(() => archive().latestValues(["yahoo:GLD"])).toThrow(ArchiveError);
+    // Issue 1767: the v5 mapping reads yahoo:GLD (the portfolio consumer), so a key no consumer reads stands in.
+    expect(() => archive().latestValues(["research:QQQ"])).toThrow(ArchiveError);
     expect(archive().latestValues(["backtest:DTB3"]).length).toBe(2);
   });
 });

@@ -43,14 +43,16 @@
 // (UNKNOWN_LABEL_RULE).
 import type { Point } from "../types.ts";
 import { FillPolicyError, PANELS, fillMaxAgeDays, fillPolicyOf, type FillPolicy } from "./indicators.ts";
-import { CURRENT_REGIME_VERSION, adoptionDate, type RegimeVersion } from "./regime-versions.ts";
+// The presets, not regime-versions.ts: regime-versions.ts reads the portfolio
+// backtests' preset (issue 1767), whose module imports this one.
+import { CURRENT_REGIME_VERSION, PRESETS, type RegimeVersion } from "../model/presets.ts";
 import { annualizedGrowth, Compounder, ddDiv, ddMulD, ddValue, dotDD, meanAndSampleSd, periodicRate, sharpeDD, sumDD, twoSum } from "../transform/exact.ts";
 
 export const BACKTEST_COST_PER_REBALANCE = 0.001;
 // The in-sample end: the adoption date of the current methodology version
 // (issue 1734). Statistics up to and including it are in-sample, after it
 // out-of-sample.
-export const BACKTEST_IN_SAMPLE_END = adoptionDate(CURRENT_REGIME_VERSION);
+export const BACKTEST_IN_SAMPLE_END = PRESETS[CURRENT_REGIME_VERSION].rules.adoptionDate;
 
 /** Thrown by periodStats for a value series sparser than daily (issue 1734, finding B7). */
 export class SparseSeriesError extends RangeError {
