@@ -84,7 +84,7 @@ test("/changelog is a shipped-work log, not a roadmap", async ({ page }) => {
 
   await expect(frame.locator("h1.cl__h1")).toHaveText("Changelog");
   await expect(frame.getByRole("heading", { name: /roadmap/i })).toHaveCount(0);
-  await expect(frame.locator(".cl__entry")).toHaveCount(48);
+  await expect(frame.locator(".cl__entry")).toHaveCount(49);
   // What is coming is the Next release block, not a callout of its own.
   await expect(frame.locator(".cl__now")).toHaveCount(0);
   // The changelog is under Docs; the nav's button is Request early access (RM-190).

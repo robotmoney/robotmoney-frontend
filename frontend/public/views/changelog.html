@@ -910,6 +910,8 @@
   letter-spacing: 0.002em;
   text-transform: uppercase;
   text-wrap: balance;
+  /* A one-word title wider than a phone (ROBOTMONEY.NETWORK) breaks, never overflows. */
+  overflow-wrap: break-word;
   color: var(--color-text);
 }
 /* The title is the release's permalink, so it can be shared and cited. */

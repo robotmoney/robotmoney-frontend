@@ -10,7 +10,10 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { registerOptimizersView } from "../../../frontend/public/assets/js/app/alpine/views/optimizers.js";
+
+// Loaded by a computed path, so the root typecheck does not pull the untyped
+// view and its chart helpers into its program.
+const VIEW = "../../../frontend/public/assets/js/app/alpine/views/optimizers.js";
 
 const FILE = JSON.parse(readFileSync(join(import.meta.dir, "../../../frontend/public/data/optimizers.json"), "utf8"));
 const LATEST = { ...FILE, asof: "2026-11-27", snapshot_id: "served000001", run: { runId: "7", artifactId: "9", vintageId: null, methodology: "v5" } };
@@ -21,8 +24,9 @@ let factory: () => Record<string, any>;
 const realFetch = globalThis.fetch;
 const g = globalThis as any;
 
-beforeAll(() => {
+beforeAll(async () => {
   g.window = { RM_CONFIG: { API_BASE_URL: "" } };
+  const { registerOptimizersView } = await import(VIEW);
   registerOptimizersView({ data: (name: string, f: () => Record<string, any>) => { if (name === "optimizersView") factory = f; } });
 });
 afterEach(() => { globalThis.fetch = realFetch; });
