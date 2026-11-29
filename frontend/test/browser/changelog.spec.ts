@@ -163,7 +163,7 @@ test("the tag filter hides entries that do not carry the tag", async ({ page }) 
 
   // In the page, not the nav: the nav has a Swarm button of its own (RM-124).
   const swarm = frame.locator("#view").getByRole("button", { name: "Swarm", exact: true });
-  await expect(frame.locator(".cl__count")).toHaveText("48 releases");
+  await expect(frame.locator(".cl__count")).toHaveText("49 releases");
   await swarm.click();
   await expect(swarm).toHaveAttribute("aria-pressed", "true");
   await expect(frame.locator(".cl__count")).toHaveText(/\d+ releases in Swarm/);
@@ -180,7 +180,7 @@ test("the tag filter hides entries that do not carry the tag", async ({ page }) 
 
   await swarm.click();
   await expect(swarm).toHaveAttribute("aria-pressed", "false");
-  await expect(frame.locator(".cl__count")).toHaveText("48 releases");
+  await expect(frame.locator(".cl__count")).toHaveText("49 releases");
 });
 
 // Merged work that is not in production yet sits in one block on top of the
@@ -304,7 +304,7 @@ test("the tag filter counts pending entries with the rest", async ({ page }) => 
     expect(seen.headings).toBe(0);
     await expect(frame.locator(".cl__count")).toHaveText(`${seen.tagged} releases in ${name}`);
     await button.click();
-    await expect(frame.locator(".cl__count")).toHaveText("48 releases");
+    await expect(frame.locator(".cl__count")).toHaveText("49 releases");
   }
 });
 

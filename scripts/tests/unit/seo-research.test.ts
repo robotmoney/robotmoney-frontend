@@ -61,8 +61,8 @@ const NEWS = new Set(["/news", "/blog/announcement", "/blog/peaq-partnership", "
 const LAUNCH = "/blog/swarm-announcement";
 const LAUNCH_DATE = "2026-11-10";
 // Pages revised after the shared research date carry their own. /optimizers
-// is dated by its data file, published 2026-11-24 with prices to 2026-11-16.
-const REVISED_ON: Record<string, string> = { [LAUNCH]: LAUNCH_DATE, "/optimizers": "2026-11-24" };
+// is dated by its data file, rebuilt 2026-11-29 with prices to 2026-11-16.
+const REVISED_ON: Record<string, string> = { [LAUNCH]: LAUNCH_DATE, "/optimizers": "2026-11-29" };
 const RESEARCH = Object.keys(EXPECTED);
 const ARTICLE_TYPES = new Set(["TechArticle", "BlogPosting", "Article"]);
 

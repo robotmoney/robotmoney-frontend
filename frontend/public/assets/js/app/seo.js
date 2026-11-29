@@ -353,7 +353,7 @@ const META = {
     name: "Portfolio Optimizers",
     description: "Six portfolio optimizers that split risk-on assets across crypto, US equities and gold, with today's mix from each and a hypothetical backtest since 2018.",
     type: "TechArticle",
-    modified: "2026-11-24",
+    modified: "2026-11-29",
     // Every figure on the page, for readers that do not run the page's script.
     downloads: [{ path: "/data/optimizers.json", title: "Every optimizer's mix, curve and backtest figures, and the regime labels behind them, as JSON", type: "application/json" }],
   },

@@ -1,11 +1,13 @@
 // /optimizers: the regime's risk-on / risk-off split, the six risk-on
 // optimizers with today's mix, and each one's hypothetical backtest since 2018.
 //
-// The optimizer numbers come from a committed file, public/data/optimizers.json,
-// built by the research workbench (src/reports/optimizers_page.ts, the analyst
-// SDK's allocate/ solvers; the file's `asof` is the last price day). Today's regime
-// comes from the live regime API, so the highlighted split and the whole-
-// portfolio rings follow it. The chart is lib/line-chart.js, the part /regime
+// The optimizer numbers come from GET /api/dashboards/optimizers (issue 1767:
+// the portfolio_backtests artifact of the newest v5 regime run). When that
+// route has no v5 snapshot, or does not answer, they come from the committed
+// file public/data/optimizers.json, which scripts/optimizers/build-data-file.ts
+// builds with the same stage on a committed fixture (the file's `asof` is its
+// last price day). Today's regime comes from the live regime API, so the
+// highlighted split and the whole-portfolio rings follow it. The chart is lib/line-chart.js, the part /regime
 // draws; the rings and pictures are drawn here from the same data file.
 import { api, ROUTES } from "../../lib/api.js";
 import { REGIME, SERIES, PALETTE } from "../../lib/chart-theme.js";
@@ -18,8 +20,14 @@ const STATES = ["risk_off", "neutral", "risk_on"];
 // while it is published beside the served line; when v5 becomes the served
 // line (D96), the parameter can go and the plain request returns the same.
 const METHODOLOGY = "v5";
-// How long today's regime may take before the data file's own reading is used.
+// How long the API may take before the data file and its own reading are used.
 const REGIME_WAIT_MS = 6000;
+const DATA_FILE = "/data/optimizers.json";
+// An API read that gives up after REGIME_WAIT_MS: null on a timeout or any failure.
+const apiRead = (route, query) => Promise.race([
+  api.get(route, query).catch(() => null),
+  new Promise((done) => setTimeout(() => done(null), REGIME_WAIT_MS)),
+]);
 const STATE_LABEL = { risk_off: "Risk-off", neutral: "Neutral", risk_on: "Risk-on" };
 
 // One colour per asset group, the same on every ring, bar and picture: four
@@ -161,23 +169,30 @@ export function registerOptimizersView(Alpine) {
     focus: {},
 
     async load() {
-      // The data file and today's regime are read together and shown together:
+      // The figures and today's regime are read together and shown together:
       // the page holds its own shape with placeholders until both are in, so
-      // nothing moves when the figures arrive (the regime read gives up after
-      // REGIME_WAIT_MS, and the data file's own reading is used).
-      const live = Promise.race([
-        api.get(ROUTES.dashboards.regimeSnapshots, { range: 1, methodology: METHODOLOGY }).catch(() => null),
-        new Promise((done) => setTimeout(() => done(null), REGIME_WAIT_MS)),
-      ]);
+      // nothing moves when the figures arrive (each API read gives up after
+      // REGIME_WAIT_MS).
+      const live = apiRead(ROUTES.dashboards.regimeSnapshots, { range: 1, methodology: METHODOLOGY });
+      const served = apiRead(ROUTES.dashboards.optimizers, { methodology: METHODOLOGY });
       try {
-        const res = await fetch("/data/optimizers.json", { headers: { Accept: "application/json" } });
-        if (!res.ok) throw new Error(`/data/optimizers.json (${res.status})`);
-        this.data = await res.json();
+        this.data = this._servedFrom(await served) || (await this._dataFile());
       } catch (e) {
         this.error = e.message;
       }
       this.regime = this._regimeFrom(await live);
       this.loading = false;
+    },
+    // The route's snapshot, used only when the answer names v5 and has one: an
+    // API without the parameter ignores it and names another methodology.
+    // null sends the page to the data file.
+    _servedFrom(snap) {
+      return snap?.methodology === METHODOLOGY && snap.latest ? snap.latest : null;
+    },
+    async _dataFile() {
+      const res = await fetch(DATA_FILE, { headers: { Accept: "application/json" } });
+      if (!res.ok) throw new Error(`${DATA_FILE} (${res.status})`);
+      return res.json();
     },
     // Today's regime is methodology v5, the model the backtest's labels come
     // from (the data file's regime golden is the one v5 reproduces byte for
@@ -377,7 +392,8 @@ export function registerOptimizersView(Alpine) {
       return this.loading ? [...Object.entries(ENGINE).map(([key, e]) => ({ key, label: e.label, colour: e.colour, dash: null, baseline: false, s: {} })), ...Object.entries(BENCH).map(([key, x]) => ({ key, label: x.long, colour: x.colour, dash: x.dash, baseline: true, s: {} }))] : [];
     },
     money(v) { return v == null || !isFinite(v) ? "—" : `$${(+v).toFixed(2)}`; },
-    fmtPct(v) { return v == null || !isFinite(v) ? "—" : `${(+v * 100).toFixed(1).replace("-", "−")}%`; },
+    // A figure that rounds to zero is shown without a sign.
+    fmtPct(v) { return v == null || !isFinite(v) ? "—" : `${(+v * 100).toFixed(1).replace(/^-(?=0\.0$)/, "").replace("-", "−")}%`; },
     fmtNum(v) { return v == null || !isFinite(v) ? "—" : (+v).toFixed(2); },
     monthYear(d) {
       const t = Date.parse(String(d || "") + "T00:00:00Z");

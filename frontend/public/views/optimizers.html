@@ -1,8 +1,9 @@
 <!-- /optimizers: how the risk-on money is split. The regime sets the risk-on
      share; one of six optimizers sets the mix of crypto, US equities and commodities
-     inside it. Numbers: public/data/optimizers.json (research workbench,
-     src/reports/optimizers_page.ts). Today's regime: methodology v5 from the regime API (?methodology=v5),
-     the file's own last v5 day until the API serves it.
+     inside it. Numbers: GET /api/dashboards/optimizers?methodology=v5, or
+     public/data/optimizers.json (scripts/optimizers/build-data-file.ts) when the
+     route has no v5 snapshot. Today's regime: methodology v5 from the regime API (?methodology=v5),
+     the figures' own last v5 day until the API serves it.
      Behaviour: assets/js/app/alpine/views/optimizers.js. -->
 <style>
   .op-regime { display: grid; grid-template-columns: 15rem minmax(0, 1fr) 17rem; gap: 2.25rem; align-items: start; }
@@ -343,7 +344,7 @@
       </template>
       <!-- Outside the template, so a reader that does not run the script still
            gets the caveat with the page. -->
-      <p class="rr-note" x-show="data || loading">Hypothetical backtest, not live results. $1 is invested on the first day and valued weekly. The regime label sets the risk-on share at 5%, 50% or 95%. Weights are reset on the first trading day of each month, and each trade costs 10 basis points (0.10%). Risk-off assets earn the 3-month T-bill rate. Markowitz starts in June 2019 because it needs a year of returns first. Cash, the S&P 500 index and ETH are held without trading.</p>
+      <p class="rr-note" x-show="data || loading">Hypothetical backtest, not live results. $1 is invested on the first day and valued on that day, each Friday and the last day. The regime label sets the risk-on share at 5%, 50% or 95%. Each asset trades on its own first trading day of the month, one trading session after its target is known, and each trade costs 10 basis points (0.10%). Cash and risk-off assets earn the bond-equivalent yield of the 3-month T-bill. Markowitz starts later because it needs a year of daily returns first. Cash, the S&P 500 index and ETH are held without trading.</p>
       <div class="rr-tablewrap rr-tablewrap--tips" x-show="data || loading">
         <table class="rr-table rv__bt-table">
           <thead>
