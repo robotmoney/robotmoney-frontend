@@ -4,7 +4,7 @@
 // shapes are unchanged.
 import { fetchRegimeSnapshots, fetchLatestResearchSignal, toRegimeSummary, fetchNewestPortfolioBacktests } from "../../analytics/report/projections.ts";
 import { computeRegimeStaleness } from "../../analytics/report/regime-projection.ts";
-import { shapeOptimizers } from "../../../../packages/analyst-sdk/src/report/optimizers.ts";
+import { shapeOptimizers } from "../../analytics/report/optimizers.ts";
 import type { OptimizersResponse } from "@robotmoney/contract";
 import { REGIME_VERSIONS, isRegimeVersion, type RegimeVersion } from "../../analytics/analyze/regime-versions.ts";
 import { fetchVaultEconomics } from "../../chain/vault-economics.ts";
