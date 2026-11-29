@@ -299,6 +299,24 @@ jobs:
           tests/regime-beside-snapshots-migration.test.ts:4
           tests/api/regime-snapshots.test.ts:24
           tests/analytics-source-tolerance.test.ts:20
+      # Issue 1767: the v5 run of each regime tick computes, freezes and serves
+      # the portfolio backtests. The stage on issue 1766's committed fixture
+      # stays within the tolerance of Lex's file and equals the SDK functions;
+      # three producer ticks freeze one artifact per v5 run, acquire
+      # research:BTC-USD under the v5 run's id and pin the five prices, and a
+      # planted failure leaves every regime figure byte-identical; the stored
+      # artifact replays from the vintage; migration 0137 accepts the kind; the
+      # route serves it with its cache headers. Absent, short or skipped is red.
+      - name: Portfolio backtests proofs ran (issue 1767)
+        shell: bash
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/backend.junit.xml"
+          tests/portfolio-backtests-fixture.test.ts:7
+          tests/portfolio-backtests-ledger.test.ts:2
+          tests/portfolio-backtests-sdk-equivalence.test.ts:1
+          tests/portfolio-backtests-migration.test.ts:6
+          tests/api/optimizers.test.ts:4
+          tests/db-registry.test.ts:35
       # Issue 1765: the analytics engine reorganization's backend proofs. The
       # SDK and the platform agree day for day (v4 with the empty stored ratio
       # fixture, and v5); the published replay holds; the routes serve the

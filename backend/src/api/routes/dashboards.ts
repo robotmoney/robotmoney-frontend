@@ -127,6 +127,21 @@ export async function optimizersResponse(url: URL): Promise<{ status: number; bo
   return { status: 200, body, etag: `W/"${found.checksum}:methodology=${v ?? ""}&include=${includeBacktests ? "backtests" : ""}"` };
 }
 
+/**
+ * The router's answer to GET /api/dashboards/optimizers. A found answer is
+ * cacheable for five minutes and carries a weak ETag of its artifact checksum
+ * and the query; a request whose If-None-Match names it is a 304 with no
+ * body. A null answer and a 400 are never cached.
+ */
+export async function serveOptimizers(req: Request, url: URL): Promise<Response> {
+  const r = await optimizersResponse(url);
+  if (r.etag === undefined) return Response.json(r.body, { status: r.status, headers: { "Cache-Control": "no-store" } });
+  const headers = { "Cache-Control": "public, max-age=300", ETag: r.etag };
+  const match = (req.headers.get("if-none-match") ?? "").split(",").map((t) => t.trim());
+  if (match.includes(r.etag) || match.includes("*")) return new Response(null, { status: 304, headers });
+  return Response.json(r.body, { status: r.status, headers });
+}
+
 // GET /api/dashboards/regime-snapshots?range=<n days> → { latest, history }
 export async function getRegimeSnapshots(url: URL) {
   const n = Math.trunc(Number(url.searchParams.get("range") ?? 180));

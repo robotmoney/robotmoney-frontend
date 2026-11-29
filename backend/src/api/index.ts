@@ -17,7 +17,7 @@ import { maintenanceStatus } from "../ops/maintenance.ts";
 import { analyticsLedgerGuardOutcome, assertAnalyticsLedgerGuardArmed } from "../db/analytics-ledger-guard.ts";
 import { runStartupPreflight } from "../db/preflight.ts";
 import { createComment, listComments } from "./routes/comments.ts";
-import { optimizersResponse, regimeSnapshotsResponse, getResearchSignal, getVaultEconomics, getWalletBalances, getBuybacks, getTokenMetrics, getWalletSleeves, getAllocation, getEntities, getMarketOverview, getList2, getLeaderboard, getActivityLog, getAgentsDirectory, getAgentDetail, getCoinsList, getVaultsList, getWalletsList, getCoinProfile, getVaultProfile, getWalletProfile } from "./routes/dashboards.ts";
+import { serveOptimizers, regimeSnapshotsResponse, getResearchSignal, getVaultEconomics, getWalletBalances, getBuybacks, getTokenMetrics, getWalletSleeves, getAllocation, getEntities, getMarketOverview, getList2, getLeaderboard, getActivityLog, getAgentsDirectory, getAgentDetail, getCoinsList, getVaultsList, getWalletsList, getCoinProfile, getVaultProfile, getWalletProfile } from "./routes/dashboards.ts";
 import { createSubmission } from "./routes/submissions.ts";
 import { getProjectDetail, getProjects, updateProjectOverview } from "./routes/projects.ts";
 import { handleSwarm } from "./routes/swarm.ts";
@@ -319,16 +319,8 @@ async function route(req: Request, url: URL, pathname: string, clientIp: string)
     }
 
     if (pathname === ROUTES.dashboards.optimizers && req.method === "GET") {
-      // Issue 1767: a found answer is cacheable for five minutes and carries a
-      // weak ETag of its artifact checksum and the query; a matching
-      // If-None-Match is a 304 with no body. A null answer and a 400 are never
-      // cached.
-      const r = await optimizersResponse(url);
-      if (r.etag === undefined) return Response.json(r.body, { status: r.status, headers: { "Cache-Control": "no-store" } });
-      const headers = { "Cache-Control": "public, max-age=300", ETag: r.etag };
-      const match = (req.headers.get("if-none-match") ?? "").split(",").map((t) => t.trim());
-      if (match.includes(r.etag) || match.includes("*")) return new Response(null, { status: 304, headers });
-      return Response.json(r.body, { status: r.status, headers });
+      // Issue 1767: its Cache-Control, ETag and 304 are serveOptimizers's.
+      return serveOptimizers(req, url);
     }
 
     if (pathname === ROUTES.dashboards.vaultEconomics && req.method === "GET") {

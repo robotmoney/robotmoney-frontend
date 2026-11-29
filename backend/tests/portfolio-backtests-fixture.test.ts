@@ -17,6 +17,7 @@ import { afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { computePortfolioBacktests, portfolioBacktestsSeams, type PortfolioBacktestsStageInput } from "../src/analytics/portfolio-backtests.ts";
+import { optimizersFixtureInput as fixtureInput } from "./support/regime-v5.ts";
 import { REGIME_PORTFOLIO_BACKTESTS } from "../src/analytics/analyze/regime-versions.ts";
 import { sha256Hex } from "../src/analytics/run-ledger.ts";
 import { canonicalArtifactBytes } from "../src/analytics/output-snapshots.ts";
@@ -30,7 +31,6 @@ setDefaultTimeout(300_000);
 
 const SDK_TESTS = join(import.meta.dir, "../../packages/analyst-sdk/tests");
 const FIXTURE = join(SDK_TESTS, "fixtures/optimizers-page");
-const GOLDEN = join(SDK_TESTS, "fixtures/lex-equity-golden/outputs.json");
 const REFERENCE_SHA256 = "49995e9081ddbda834ee9e53552bfec80d9ffd2503f54b45d17731cfee1b7905";
 /** The workbench's tolerance against Lex's file, since inception. */
 const TOLERANCE = { sharpe: 0.05, cagr: 0.01, final_value: 0.06 } as const;
@@ -50,29 +50,6 @@ interface Reference {
   benchmarks: ReferenceLine[];
   covariance_1y: number[][];
   covariance_full: number[][];
-}
-
-/** The stage's input from the fixture: the golden's v5 labels on a full daily axis and the five stored price series. */
-function fixtureInput(): PortfolioBacktestsStageInput {
-  const prices = JSON.parse(read("prices.json").toString("utf8")) as { keys: Record<string, string>; series: Record<string, [string, number][]> };
-  const series = (id: string): Point[] => prices.series[prices.keys[id]!]!.map(([date, value]) => ({ date, value }));
-  const golden = JSON.parse(readFileSync(GOLDEN, "utf8")) as {
-    dates: string[];
-    composite: { value: (number | null)[]; regime: (string | null)[] };
-    panels: Record<string, { regime: (string | null)[] }>;
-  };
-  const at = new Map(golden.dates.map((d, i) => [d, i]));
-  const dateAxis: string[] = [];
-  for (let t = Date.parse(`${golden.dates[0]}T00:00:00Z`); t <= Date.parse(`${golden.dates.at(-1)}T00:00:00Z`); t += 86_400_000) dateAxis.push(new Date(t).toISOString().slice(0, 10));
-  const on = <T>(s: (T | null)[]) => dateAxis.map((d) => (at.has(d) ? (s[at.get(d)!] ?? null) : null));
-  return {
-    methodology: "v5",
-    dateAxis,
-    regime: on(golden.composite.regime),
-    composite: on(golden.composite.value).map((v) => (v === null ? NaN : v)),
-    panelRegimes: Object.fromEntries(Object.entries(golden.panels).map(([p, s]) => [p, on(s.regime)])),
-    prices: { btc: series("btc"), eth: series("eth"), sp500: series("sp500"), gld: series("gld"), cash: series("tbill3m") },
-  };
 }
 
 /** Every key path of a JSON value with its JSON type; an array's elements share the path `[]`. */
@@ -145,8 +122,8 @@ describe("the stage on issue 1766's optimizers-page fixture, under the v5 row (i
     const got = keyPaths(snap as unknown as Json);
     const missing = [...want].filter(([p, t]) => got.get(p) !== t).map(([p, t]) => `${p}: ${t} against ${got.get(p) ?? "absent"}`);
     expect(missing).toEqual([]);
-    expect(snap.engines.map((e) => e.key)).toEqual((ref.engines as ReferenceLine[]).map((e) => e.key));
-    expect(snap.benchmarks.map((e) => e.key)).toEqual((ref.benchmarks as ReferenceLine[]).map((e) => e.key));
+    expect(snap.engines.map((e): string => e.key)).toEqual((ref.engines as ReferenceLine[]).map((e) => e.key));
+    expect(snap.benchmarks.map((e): string => e.key)).toEqual((ref.benchmarks as ReferenceLine[]).map((e) => e.key));
   });
 
   test("each engine and benchmark, the risk rules' shares, Markowitz's and both covariances stay within the tolerance of Lex's file", () => {
@@ -176,7 +153,7 @@ describe("the stage on issue 1766's optimizers-page fixture, under the v5 row (i
     expect(element.optimizers).toEqual(weighting.figures);
     // toEqual compares numbers with Object.is: the same doubles, byte for byte once canonical.
     expect(new TextDecoder().decode(canonicalArtifactBytes([element.backtest.portfolio_weighting_rules]))).toBe(new TextDecoder().decode(canonicalArtifactBytes([weighting.curves])));
-    for (const [g, curves] of Object.entries(element.backtest)) {
+    for (const [g, curves] of Object.entries(element.backtest) as [string, Record<string, { windows: object }>][]) {
       expect({ g, n: Object.keys(curves).length }).toEqual({ g, n: 9 });
       for (const [n, c] of Object.entries(curves)) expect({ c: `${g}.${n}`, w: Object.keys(c.windows) }).toEqual({ c: `${g}.${n}`, w: ["since_inception", "trailing_12m", "trailing_36m", "trailing_60m"] });
     }
