@@ -180,6 +180,9 @@ Package paths are relative to `packages/analyst-sdk/`. csvb paths are relative t
 | The six weighting rules: `weightingRuleSchedule` equals `markowitzSchedule` with each rule's solver, each rule meets its rule, `assetClassReturns` and `labelScaledTargets` hold, and `OPTIMIZERS_PRESET` is frozen at every depth and accepted by `simulateDrift` (D98). | `tests/weighting-rules.test.ts` |
 | `equityCurveViolations`, `crossCurveViolations` and `weightingRuleViolations` pass clean outputs and name each planted fault (D98). | `tests/curve-checks.test.ts` |
 | `computePortfolioWeighting` under `OPTIMIZERS_PRESET`, from the committed fixture alone, stays within the reference tolerance of Lex's published optimizers file and passes the three output checks; a tampered reference fails (D98). | `tests/optimizers-page.test.ts` |
+| `REGIME_PORTFOLIO_BACKTESTS` has a row per version, null for `v3` and `v4`, and `OPTIMIZERS_PRESET` itself for `v5` (D99). | `tests/regime-versions.test.ts` |
+| `portfolioBacktestsArtifact` and `shapeOptimizers` map `stables_only`, `sp500_hodl` and `eth_hodl` to `cash`, `sp500` and `eth`, keep Lex's engine order, take stats from the since-inception window and the regime bands from the naive curve's dates; the `v5` mapping reads `research:BTC-USD` as `BTC` and `yahoo:GLD` as `GLD`, and the main-line mapping reads neither (D99). | `tests/optimizers-report.test.ts` |
+| `REGIME_PORTFOLIO_BACKTESTS`, `portfolioBacktestsArtifact` and `shapeOptimizers` are on the package entry (D99). | `tests/exports.test.ts` |
 
 ## 9. Open decisions
 
