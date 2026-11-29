@@ -5,7 +5,9 @@ import { describe, expect, test } from "bun:test";
 import {
   BESIDE_REGIME_VERSIONS, CURRENT_REGIME_VERSION, REGIME_COMPOSITE_NORMALISATION, REGIME_KEPT_HISTORY, REGIME_KNOWLEDGE_TIME, REGIME_LABEL_CUT,
   REGIME_DERIVED_SERIES, REGIME_LINE, REGIME_LOOKBACK, REGIME_MISSING_PANEL, REGIME_OBSERVATION_WINDOWS, REGIME_REGISTRY, REGIME_RULES, REGIME_VERSIONS,
+  REGIME_PORTFOLIO_BACKTESTS,
 } from "../src/analyze/regime-versions.ts";
+import { OPTIMIZERS_PRESET } from "../src/allocate/weighting-rules.ts";
 import { INDICATORS } from "../src/analyze/indicators.ts";
 import { REGIME_BACKTEST_RULES } from "../src/analyze/backtest.ts";
 
@@ -140,5 +142,20 @@ describe("adoption date per version (issue 1734, D94)", () => {
       expect((e as Error).name).toBe("AdoptionDateError");
       expect((e as Error).message).toContain("v99");
     }
+  });
+});
+
+// Issue 1767: which versions' runs compute the portfolio backtests, and under which preset.
+describe("REGIME_PORTFOLIO_BACKTESTS (issue 1767)", () => {
+  test("has a row for every version: null for v3 and v4, and v5's preset is OPTIMIZERS_PRESET itself", () => {
+    expect(Object.keys(REGIME_PORTFOLIO_BACKTESTS)).toEqual([...REGIME_VERSIONS]);
+    expect(REGIME_PORTFOLIO_BACKTESTS.v3).toBeNull();
+    expect(REGIME_PORTFOLIO_BACKTESTS.v4).toBeNull();
+    expect(REGIME_PORTFOLIO_BACKTESTS.v5!.preset).toBe(OPTIMIZERS_PRESET);
+    expect(Object.isFrozen(REGIME_PORTFOLIO_BACKTESTS)).toBe(true);
+  });
+  test("the v5 row holds no cash basis of its own: the preset's one trading-rule set states it", () => {
+    expect(Object.keys(REGIME_PORTFOLIO_BACKTESTS.v5!)).toEqual(["preset"]);
+    expect(REGIME_PORTFOLIO_BACKTESTS.v5!.preset.trading.cashBasis).toBe("discount");
   });
 });

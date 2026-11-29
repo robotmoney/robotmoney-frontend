@@ -23,7 +23,7 @@
 // Nothing here calls a source or writes: everything downstream of extract
 // computes from committed data only (tests/analytics-offline-replay.test.ts).
 import { INDICATORS, V5_INPUT_IDS, type DayRule } from "./analyze/indicators.ts";
-import { LEDGER_EXTRA_KEYS, RATIO_IDS, inputHistoryFromStorage, readKeysOf, storedIndicatorId } from "./extras.ts";
+import { LEDGER_EXTRA_KEYS, PORTFOLIO_INPUT_IDS, RATIO_IDS, inputHistoryFromStorage, readKeysOf, storedIndicatorId } from "./extras.ts";
 import { derivedInputIds } from "../../../packages/analyst-sdk/src/transform/derived.ts";
 import { ratioDeclarationsFor, ratiosFromLegs } from "../../../packages/analyst-sdk/src/transform/ratios.ts";
 import { IncompleteDayError } from "../../../packages/analyst-sdk/src/run.ts";
@@ -247,6 +247,12 @@ export interface ModelInputs {
   knowledgeTimeCutoff: string | null;
   /** The versions this model computed from (its own read keys only), absent for the floor fallback. */
   regimeVersionIds?: string[];
+  /**
+   * The portfolio backtests' own prices (issue 1767): BTC and GLD from the
+   * committed read, under PORTFOLIO_INPUT_IDS, when the model's mapping reads
+   * them. Empty for the floor fallback.
+   */
+  portfolioPrices: RawIndicatorHistory;
 }
 
 /** What extract.ts hands the inputs stage. */
@@ -292,6 +298,7 @@ export function modelInputs(
       evidence: { ...acquisitions, registry: registryEvidence(collectedRegistry, registry) },
       knowledgeTimeCutoff: committed.knowledgeTimeCutoff,
       regimeVersionIds: values.map((v) => v.versionId),
+      portfolioPrices: Object.fromEntries(Object.values(PORTFOLIO_INPUT_IDS).flatMap((id) => (ledgerInput[id] ? [[id, ledgerInput[id]!]] : []))),
     };
   }
   // The floor fallback: the registry from the committed floor, and the raw
@@ -309,5 +316,5 @@ export function modelInputs(
   const evidence = { ...acquisitions, registry: registryEvidence(collectedRegistry, registry) };
   extras = collected.extras;
   if (derived.includes(V5_INPUT_IDS.close)) registry[V5_INPUT_IDS.close] = extras.spx;
-  return { registry, extras, droppedRatios: dropped, evidence, knowledgeTimeCutoff: null };
+  return { registry, extras, droppedRatios: dropped, evidence, knowledgeTimeCutoff: null, portfolioPrices: {} };
 }

@@ -8,6 +8,7 @@ export const ROUTES: {
   comments: { list: string; create: string };
   dashboards: {
     regimeSnapshots: string;
+    optimizers: string;
     researchSignal: string;
     vaultEconomics: string;
     walletBalances: string;

@@ -13,8 +13,10 @@ import { loadReleaseRunbook, loadTemplate } from "../../release/runbook.ts";
 const repoRoot = join(import.meta.dir, "..", "..", "..");
 
 describe("Q38-api-contract/C26-api-contract (PR 1755)", () => {
-  test("the expected contract is contract/package.json's", () => {
-    expect(EXPECTED_CONTRACT).toBe((JSON.parse(readFileSync(join(repoRoot, "contract/package.json"), "utf8")) as { version: string }).version);
+  test("the expected contract is the one contract/package.json carried at v0.11.0", () => {
+    // On main, contract/package.json has moved past v0.11.0 (0.5.13 from issue 1767), so the check is
+    // pinned to the version the v0.11.0 release commit shipped, not compared with the live file.
+    expect(EXPECTED_CONTRACT).toBe("0.5.12");
   });
   test("passes: api 0.5.12, and the release commit when one is named", () => {
     const sha = "a".repeat(40);

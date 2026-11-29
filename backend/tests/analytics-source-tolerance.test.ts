@@ -148,7 +148,10 @@ describe("issue #1035 AC8: a declared tolerance for every source_key the extract
     expect(regimeStorageKeysFor("v4")).toBe(REGIME_STORAGE_KEYS);
     expect(regimeStorageKeysFor(undefined)).toBe(REGIME_STORAGE_KEYS);
     expect(regimeStorageKeysFor("v-test")).toBe(REGIME_STORAGE_KEYS);
-    expect([...regimeStorageKeysFor("v5")].sort()).toEqual([...REGIME_STORAGE_KEYS, ...Object.keys(five).map((id) => `raw_indicator_history:${id}`)].sort());
+    // Issue 1767: v5 also reads the portfolio backtests' BTC-USD and GLD closes, each already toleranced.
+    const portfolio = ["research:BTC-USD", "yahoo:GLD"];
+    for (const key of portfolio) expect({ key, tolerance: key in SOURCE_TOLERANCES, mainLineKey: REGIME_STORAGE_KEYS.includes(key) }).toEqual({ key, tolerance: true, mainLineKey: false });
+    expect([...regimeStorageKeysFor("v5")].sort()).toEqual([...REGIME_STORAGE_KEYS, ...Object.keys(five).map((id) => `raw_indicator_history:${id}`), ...portfolio].sort());
   });
 
   test("the table lists no key an extractor no longer writes", () => {

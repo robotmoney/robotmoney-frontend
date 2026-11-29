@@ -2664,6 +2664,38 @@ folder, and `--check` fails when the committed file differs.
   run (D83 item 5). It equals the golden's rules, not the golden's days from
   2026-09-21 on.
 
+### 13.8 The portfolio backtests (issue 1767, D99)
+
+`REGIME_PORTFOLIO_BACKTESTS.v5` names `OPTIMIZERS_PRESET` (D98), so every `v5`
+run also computes the backtests of the /optimizers page, after its kept record,
+its reference backtest and its rows are built
+(`backend/src/analytics/portfolio-backtests.ts`, called from `computeModel`).
+Its inputs are the run's kept record (the axis, the composite labels and the
+panel labels) and the five prices of the run's committed read, cut at the
+record's last day: `research:BTC-USD` and `yahoo:GLD` (the `v5` mapping's
+`portfolio` consumer, input ids `BTC` and `GLD`) and the backtest's ETH, S&P 500
+and DTB3 series. The run acquires `research:BTC-USD` in its extract through the
+tick's shared memo, so the tick makes no extra Yahoo request. The stage calls
+`labelStrategyCurves` and `computePortfolioWeighting` under the preset, then the
+three output checks; any sentence fails it. The element
+(`portfolioBacktestsArtifact`) is frozen as the run's `portfolio_backtests`
+artifact, with the run's vintage, which pins all five prices as read members.
+
+A failed stage is a warn stage `portfolio backtests failed: ...`. The run still
+succeeds with its rows and its reference backtest unchanged, and freezes no
+`portfolio_backtests` artifact. The `v5` rows, the `v5` as-of row's backtest,
+the `regime_snapshots` table and both regime-snapshots responses are
+byte-identical whether the stage succeeds or fails.
+
+`GET /api/dashboards/optimizers` serves the newest artifact, shaped by
+`shapeOptimizers`: the newest run's recomputation, never a dated published
+line. Every curve trades next session on each asset's own calendar and earns
+the discount quote's yield (D94's rules), and reports since-inception and
+trailing windows with no split day. The figures are hypothetical.
+`backend/scripts/portfolio-backtests-golden-check.ts` is the release evidence:
+run with a csv-backups checkout, it compares the stage's blocks with the
+workbench golden, every number equal as a double.
+
 ## See also
 
 - [`architecture.md` §7.1](../architecture/task-queue-and-workers.md#71-analytics-suite-six-stage-pipeline) — the six-stage plumbing this document deliberately does not restate.

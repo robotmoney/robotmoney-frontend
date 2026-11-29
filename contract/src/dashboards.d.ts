@@ -346,6 +346,102 @@ export interface RegimeSnapshotsResponse {
   methodology?: RegimeMethodology;
 }
 
+// GET /api/dashboards/optimizers (issue 1767): the /optimizers page's figures,
+// served from the newest `portfolio_backtests` artifact, the newest regime
+// run's whole-history recomputation (a separate, labelled view, D83 item 4),
+// never a dated published line. `latest` has the shape of Lex's
+// reference-optimizers.json plus `run`. Numbers are served at full precision.
+// `?methodology=<version>` serves only that version's artifacts; absent, the
+// newest artifact of any version, named in `methodology`. An unknown value is
+// a 400 `{ error, allowed }`. With no artifact, `latest` is null and the
+// staleness block is stale. `?include=backtests` adds `latest.backtests`.
+export interface OptimizersPoint {
+  date: string;
+  value: number;
+}
+// One evaluation window of an equity curve (the SDK's Window).
+export interface OptimizersWindow {
+  first_day: string;
+  last_day: string;
+  final_value: number;
+  cagr: number;
+  sharpe: number;
+  max_drawdown: number;
+  trades: number;
+  n_days: number;
+}
+// One equity curve with every window (the SDK's EquityCurve): since inception,
+// and each trailing window (`trailing_12m`, `trailing_36m`, `trailing_60m`),
+// null where the curve does not cover it in full.
+export interface OptimizersEquityCurve {
+  kind: "strategy" | "buy_and_hold_benchmark" | "cash";
+  first_day: string;
+  last_day: string;
+  final_value: number;
+  windows: { since_inception: OptimizersWindow } & { [k: `trailing_${number}m`]: OptimizersWindow | null };
+  equity_curve: OptimizersPoint[];
+}
+// Every curve group of a run's portfolio backtests: the label strategies on
+// each market and the weighting rules with their benchmarks.
+export interface PortfolioBacktests {
+  eth: Record<string, OptimizersEquityCurve>;
+  sp500: Record<string, OptimizersEquityCurve>;
+  mixed: Record<string, OptimizersEquityCurve>;
+  portfolio_weighting_rules: Record<string, OptimizersEquityCurve>;
+}
+// A curve's since-inception figures.
+export interface OptimizersStats {
+  final_value: number;
+  cagr: number;
+  sharpe: number;
+  max_drawdown: number;
+  start_date: string;
+  end_date: string;
+}
+export type OptimizersRuleKey = "naive" | "inverse_vol" | "equal_risk" | "risk_budget" | "min_variance" | "markowitz";
+export interface OptimizersEngine {
+  key: OptimizersRuleKey;
+  money: Record<string, number>;
+  risk: Record<string, number>;
+  stats: OptimizersStats;
+  curve: OptimizersPoint[];
+}
+// cash, sp500 and eth: the weighting group's stables_only, sp500_hodl and eth_hodl.
+export interface OptimizersBenchmark {
+  key: "cash" | "sp500" | "eth";
+  stats: OptimizersStats;
+  curve: OptimizersPoint[];
+}
+export interface OptimizersSnapshot {
+  asof: string;
+  rebalance_date: string;
+  // the first 12 hex digits of the artifact checksum
+  snapshot_id: string;
+  cost_bps: number;
+  label_share: Record<string, number>;
+  assets: string[];
+  volatility_1y: Record<string, number>;
+  covariance_1y: number[][];
+  covariance_full: number[][];
+  expected_return: Record<string, number>;
+  cash_rate: number;
+  // name: the methodology; source: "ledger run <id>"; the as-of day's label and composite
+  regime_model: { name: string; source: string; date: string; state: string | null; composite: number | null };
+  // the composite label on each date of the naive rule's sampled curve
+  regime: { date: string; state: string | null }[];
+  benchmarks: OptimizersBenchmark[];
+  // naive, inverse_vol, equal_risk, risk_budget, min_variance, markowitz, in that order
+  engines: OptimizersEngine[];
+  run: { runId: string; artifactId: string; vintageId: string | null; methodology: string };
+  backtests?: PortfolioBacktests;
+}
+export interface OptimizersResponse {
+  latest: OptimizersSnapshot | null;
+  staleness: Record<string, unknown>;
+  source: "ledger";
+  methodology: RegimeMethodology | null;
+}
+
 // One dated point in a research-signal series (value nullable for pre-history/gaps).
 export interface ResearchPoint {
   date: string;

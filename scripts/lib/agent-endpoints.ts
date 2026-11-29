@@ -764,6 +764,7 @@ export const EXCLUDED_ROUTES: Record<string, string> = {
   [ROUTES.comments.create]: "write; anonymous POST, rate limited, no reason to advertise to crawlers",
   [ROUTES.dashboards.submissions]: "write; anonymous intake moderated from /admin",
   [ROUTES.projects.adminUpdate]: "admin write",
+  [ROUTES.dashboards.optimizers]: "the /optimizers page's own feed (issue 1767), a labelled hypothetical recomputation; serving it to agents, MCP or SEO is out of that issue's scope",
   [ROUTES.dashboards.list2]: "work in progress; /list2 is noindex in seo.js and the endpoint answers an intermittent 500 in production, so it is not stable enough to publish",
   [ROUTES.swarm.waitlist]: "write; interest capture",
   [ROUTES.swarm.apply]: "write; onboarding flow, documented at /docs/investment-swarm/participation",

@@ -78,6 +78,12 @@ export {
   equityCurveViolations, crossCurveViolations, weightingRuleViolations,
   type EquityCurveCheckOptions, type CrossCurveCheckOptions, type WeightingRuleCheckOptions,
 } from "./analyze/curve-checks.ts";
+// The portfolio backtests a run freezes and the /optimizers response shaped from them (issue 1767).
+export {
+  portfolioBacktestsArtifact, shapeOptimizers, OPTIMIZER_BENCHMARKS,
+  type PortfolioBacktestsElement, type PortfolioBacktests, type PortfolioBacktestsInput, type DatedState, type OptimizerStats, type OptimizerEngine,
+  type OptimizerBenchmark, type OptimizersRun, type OptimizersSnapshot, type ShapeOptimizersOptions,
+} from "./report/optimizers.ts";
 // A fixed-target portfolio backtest's inputs (issue 1765, moved out of bin/backtest.ts).
 // Its plain calendar axis is exported as portfolioDateAxis: it is not the regime axis (D59).
 export {
@@ -120,6 +126,8 @@ export {
   adoptionDate,
   AdoptionDateError,
   REGIME_ADOPTION_DATE,
+  REGIME_PORTFOLIO_BACKTESTS,
+  type PortfolioBacktestsRow,
   type WeightRefresh,
   type MissingPanelRule,
   type LabelCut,

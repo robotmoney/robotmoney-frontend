@@ -152,6 +152,7 @@ export function analyticsApiClient(cfg: AnalyticsApiConfig = resolveAnalyticsApi
               status: input.status,
               regimeSnapshots: input.regimeSnapshots ?? [],
               researchSignals: input.researchSignals ?? [],
+              ...(input.portfolioBacktests === undefined ? {} : { portfolioBacktests: input.portfolioBacktests }),
               reportBase64: Buffer.from(input.reportBytes ?? new Uint8Array()).toString("base64"),
             }
           : {

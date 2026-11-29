@@ -127,6 +127,11 @@ export interface ExtractOptions {
   log: StageLog;
   /** Collect the regime's series (registry, collected series, extras, inventory). */
   regime: boolean;
+  /**
+   * The ledger run ids of the runs whose version has a REGIME_PORTFOLIO_BACKTESTS
+   * row (issue 1767): each acquires research:BTC-USD, requested by its own id.
+   */
+  portfolioRunIds?: readonly number[];
   /** Collect the research inputs; `lateCycle` also writes the fresh MNA rows. */
   research: { lateCycle: boolean } | null;
   /**
@@ -254,6 +259,14 @@ export async function extract(o: ExtractOptions): Promise<Extraction> {
     if (source.collectModelPortfolioInputs) {
       const collected = await source.collectModelPortfolioInputs(logger, sink, jobId);
       logger.log?.(`[analytics] model portfolio inputs: ${collected.map((c) => `${c.id}=${c.error ? "FAILED" : c.rows}`).join(" ")}`);
+    }
+    // Issue 1767: the portfolio backtests' BTC-USD closes, into the source
+    // ledger, once per run that computes them. A failed fetch drops only them.
+    if (source.fetchPortfolioInputs) {
+      for (const runId of o.portfolioRunIds ?? []) {
+        const { btc } = await source.fetchPortfolioInputs(logger, sink, runId);
+        logger.log?.(`[analytics] portfolio backtest inputs for run ${runId}: research:BTC-USD=${btc.length}`);
+      }
     }
   }
 

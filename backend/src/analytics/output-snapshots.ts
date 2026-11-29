@@ -22,7 +22,10 @@ import { REGIME_ARTIFACT_KIND as SDK_REGIME_ARTIFACT_KIND } from "./analyze/regi
 // The API picks the kind from the run's methodology label, never the client:
 // such a run's `regime_snapshots` artifact is the empty list, and its rows
 // are not written to the regime_snapshots table.
-export type OutputArtifactKind = "regime_snapshots" | "regime_beside_snapshots" | "research_signals" | "warnings" | "logs" | "exceptions";
+// `portfolio_backtests` (issue 1767, migration 0137): the portfolio backtests a
+// run of a version with a REGIME_PORTFOLIO_BACKTESTS row computed, an array of
+// one element. The API adds it from the run's methodology label.
+export type OutputArtifactKind = "regime_snapshots" | "regime_beside_snapshots" | "research_signals" | "warnings" | "logs" | "exceptions" | "portfolio_backtests";
 
 /**
  * The artifact kind the regime rows of a methodology line are frozen under.
@@ -101,6 +104,10 @@ export interface TerminalRunPackageInput {
   // Required when status === "succeeded":
   regimeSnapshots?: RegimeSnapshotRow[];
   researchSignals?: ResearchSignalArtifact[];
+  // Optional (issue 1767): the portfolio backtests, an array of one element.
+  // Accepted only for a run whose methodology version has a
+  // REGIME_PORTFOLIO_BACKTESTS row.
+  portfolioBacktests?: unknown[];
   reportBytes?: Uint8Array;
   // Required when status === "failed":
   warnings?: WarningArtifact[];

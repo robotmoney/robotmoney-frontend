@@ -12,9 +12,9 @@
 //
 // A LEAF. This module imports the indicator registry, the derived-series
 // declarations and the series ids, and never analyze/regime-versions.ts or
-// analyze/backtest.ts: backtest.ts imports regime-versions.ts and calls
-// adoptionDate() as it loads, so a preset module that reached backtest.ts would
-// be read before it is defined.
+// analyze/backtest.ts: backtest.ts imports this module and reads an adoption
+// date as it loads, so a preset module that reached backtest.ts would be read
+// before it is defined.
 //
 // Methodology version tag stamped on every persisted regime snapshot row —
 // mirrors agentjuno/robotmoney data/regime/regime-versions.json `current`.

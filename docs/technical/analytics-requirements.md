@@ -11,7 +11,7 @@ Two consumers use the module: the backend analytics run and the analyst SDK clie
 Non-goals:
 
 - Changing any regime, correlation, research-signal or backtest calculation methodology, including correcting numerical edge cases as part of the refactor. The compensated arithmetic of D78 is a separate, deliberate change, not part of the refactor.
-- Optimizers, return forecasts, intraday data and live trading.
+- Choosing weights with optimizers of its own, return forecasts, intraday data and live trading. The backend computes the six portfolio weighting rules of the /optimizers page only through the SDK's functions, under `OPTIMIZERS_PRESET` (section 5.6, D99).
 - A user interface. Output is JSON and CSV.
 - Scoring a swarm member's submission. That is a backend feature.
 
@@ -250,6 +250,7 @@ Running those schedules through `simulatePortfolio` (with `REFERENCE_CALENDARS`)
 ### 5.6 Consumers
 
 - **Backend.** It runs the reference portfolios on every analytics run. It stores the result on the latest snapshot row.
+- **Backend, portfolio backtests (D99).** A regime run whose methodology version has a `REGIME_PORTFOLIO_BACKTESTS` row (`v5`) also computes every backtest of the /optimizers page from its own kept record and the five prices of its committed read (`research:BTC-USD`, `backtest:ETH-USD`, `backtest:^GSPC`, `yahoo:GLD`, `backtest:DTB3`), through `labelStrategyCurves`, `computePortfolioWeighting` and the three output checks, under the row's preset. Every curve trades next session on each asset's own calendar and earns the discount quote's yield, and reports since-inception and trailing 12-, 36- and 60-month windows with no split day. The result is frozen as the `portfolio_backtests` artifact and served by `GET /api/dashboards/optimizers`. A failure is a warn stage of that run only, and no regime figure moves.
 - **SDK clients.** They pass any schedule and any assets they have prices for.
 
 ### 5.7 Outside this module
@@ -296,6 +297,10 @@ Package paths are relative to `packages/analyst-sdk/`.
 | Methodology `v5` reproduces its frozen golden byte for byte from the committed fixture, backtest block included, with no csv-backups access (D96). | `tests/regime-v5-golden.test.ts` |
 | A `v5` run goes through the ledger beside the main line: its rows are frozen as `regime_beside_snapshots`, the main-line table, response and brief lookup are byte-identical, and the published rows are the SDK's rows exactly (D96). | `backend/tests/regime-v5-ledger.test.ts`, `backend/tests/regime-v5-sdk-equivalence.test.ts` |
 | `GET /api/dashboards/regime-snapshots` without `methodology` is the main line as before; with `v5` it is the `v5` line; an unknown value is a 400 (D96). | `backend/tests/api/regime-snapshots.test.ts` |
+| The portfolio backtests stage on the committed optimizers-page fixture stays within the reference tolerance of Lex's file, equals the SDK functions called directly, and throws on a planted check violation (D99). | `backend/tests/portfolio-backtests-fixture.test.ts` |
+| Each `v5` run of a regime tick freezes one `portfolio_backtests` artifact, acquires `research:BTC-USD` under its own id and pins the five prices in its vintage; a failed stage leaves the run succeeded and every regime figure and response byte-identical (D99). | `backend/tests/portfolio-backtests-ledger.test.ts` |
+| The stored artifact equals the SDK functions on the run's own record and vintage prices, replays from the vintage, and stores one checksum through HTTP and direct persistence (D99). | `backend/tests/portfolio-backtests-sdk-equivalence.test.ts` |
+| `GET /api/dashboards/optimizers` serves the newest artifact shaped by `shapeOptimizers`, with its cache headers, ETag and 304, and a 400 for an unknown methodology (D99). | `backend/tests/api/optimizers.test.ts` |
 | A label with no weight row is refused by default and skipped under `unknownLabel: "skip"`; a null label is a skipped day under both. | `tests/backtest.test.ts` |
 | Every simulator series has a declared fill policy: a covered gap runs, an uncovered gap on a held day is refused naming the series, the date and the policy, the cash rate earns zero before its first observation, and a missing or unknown `fill` entry is refused. The shipped default reproduces every existing call. | `tests/backtest.test.ts`, `tests/backtest-drift.test.ts` |
 | The reference backtest over `{ regime, panelRegimes, panels }` equals it over a full result; `REFERENCE_FILL_POLICIES` reproduce the golden; a changed reference policy ends each portfolio on its latest complete day and equals the original cut there. | `tests/backtest.test.ts` |

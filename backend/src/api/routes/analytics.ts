@@ -54,6 +54,7 @@ import {
   loadReportSnapshot,
   TerminalRunPackageConflictError,
   RunAsofMismatchError,
+  PortfolioBacktestsNotAllowedError,
 } from "../../analytics/store/output-snapshot-store.ts";
 import type {
   ExceptionArtifact,
@@ -610,7 +611,12 @@ function parseTerminalRunPackage(body: unknown): TerminalRunPackageInput | Inval
     const reportBytes = new Uint8Array(Buffer.from(v.reportBase64, "base64"));
     if (reportBytes.length === 0) return invalid("package.reportBase64 decodes to zero bytes");
     if (reportBytes.length > MAX_REPORT_BYTES) return invalid(`package.reportBase64 decodes to more than ${MAX_REPORT_BYTES} bytes`);
-    return { runId: String(v.runId), asof: v.asof, status, regimeSnapshots, researchSignals, reportBytes };
+    // Issue 1767: optional, an array of one plain object. Whether the run's
+    // version may carry it is read from the run header (submitTerminalRunPackage).
+    if (v.portfolioBacktests !== undefined && (!Array.isArray(v.portfolioBacktests) || v.portfolioBacktests.length !== 1 || !isPlainObject(v.portfolioBacktests[0]))) {
+      return invalid("package.portfolioBacktests must be an array of one object");
+    }
+    return { runId: String(v.runId), asof: v.asof, status, regimeSnapshots, researchSignals, ...(v.portfolioBacktests === undefined ? {} : { portfolioBacktests: v.portfolioBacktests }), reportBytes };
   }
 
   if (!Array.isArray(v.warnings) || v.warnings.length > MAX_WARNINGS) return invalid(`package.warnings must be an array (≤${MAX_WARNINGS})`);
@@ -872,7 +878,7 @@ async function handleAnalyticsUnbounded(req: Request, url: URL): Promise<{ statu
       if (err instanceof TerminalRunPackageConflictError) {
         return { status: 409, body: { error: err.message, existing: err.existing } };
       }
-      if (err instanceof RunAsofMismatchError) {
+      if (err instanceof RunAsofMismatchError || err instanceof PortfolioBacktestsNotAllowedError) {
         return { status: 400, body: { error: err.message } };
       }
       throw err;

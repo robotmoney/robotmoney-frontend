@@ -224,6 +224,16 @@ jobs:
           tests/collected-series.test.ts:15
           tests/exports.test.ts:9
           tests/regime-rules.test.ts:11
+      # Issue 1767: the portfolio backtests' per-version row, the report
+      # functions that assemble the stored element and shape the /optimizers
+      # snapshot, the v5 portfolio consumer and the package entry. A suite that
+      # runs fewer cases, or skips one, is red.
+      - name: Portfolio backtests suites ran (issue 1767)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
+          tests/optimizers-report.test.ts:8
+          tests/regime-versions.test.ts:28
+          tests/exports.test.ts:21
       # Issue 1765: the analytics engine reorganization. The replay suites run
       # over the committed v4 and v5 model-runs fixture, each with a
       # tampered-field negative control; the staged engine equals the old

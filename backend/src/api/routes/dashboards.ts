@@ -2,7 +2,10 @@
 // the analytics report stage (analytics/report/projections.ts); these handlers
 // only parse/clamp request params and forward. API paths, DTOs, and response
 // shapes are unchanged.
-import { fetchRegimeSnapshots, fetchLatestResearchSignal, toRegimeSummary } from "../../analytics/report/projections.ts";
+import { fetchRegimeSnapshots, fetchLatestResearchSignal, toRegimeSummary, fetchNewestPortfolioBacktests } from "../../analytics/report/projections.ts";
+import { computeRegimeStaleness } from "../../analytics/report/regime-projection.ts";
+import { shapeOptimizers } from "../../analytics/report/optimizers.ts";
+import type { OptimizersResponse } from "@robotmoney/contract";
 import { REGIME_VERSIONS, isRegimeVersion, type RegimeVersion } from "../../analytics/analyze/regime-versions.ts";
 import { fetchVaultEconomics } from "../../chain/vault-economics.ts";
 import { fetchPersistedWalletBalances } from "../../chain/wallet-balances-store.ts";
@@ -85,6 +88,58 @@ export async function regimeSnapshotsResponse(url: URL): Promise<{ status: numbe
     return { status: 400, body: { error: `methodology must be one of ${REGIME_VERSIONS.join(", ")}`, allowed: [...REGIME_VERSIONS] } };
   }
   return { status: 200, body: url.searchParams.get("view") === "summary" ? await getRegimeSnapshotsSummary(url) : await getRegimeSnapshots(url) };
+}
+
+/**
+ * GET /api/dashboards/optimizers (issue 1767), status, body and the artifact
+ * checksum the answer came from: the newest portfolio_backtests artifact
+ * shaped by the SDK's shapeOptimizers. `?methodology=` serves only that
+ * version's artifacts (absent: the newest of any version, named in the body);
+ * an unknown value is a 400 that names the allowed values. With no artifact,
+ * latest is null and the staleness block (the regime-snapshots one) is stale.
+ * `?include=backtests` adds every group and every curve with all its windows.
+ * `etag` is set only for a found answer: a weak tag of the checksum and the
+ * query, so the router can answer If-None-Match with a 304.
+ */
+export async function optimizersResponse(url: URL): Promise<{ status: number; body: unknown; etag?: string }> {
+  const v = url.searchParams.get("methodology");
+  if (v !== null && !isRegimeVersion(v)) {
+    return { status: 400, body: { error: `methodology must be one of ${REGIME_VERSIONS.join(", ")}`, allowed: [...REGIME_VERSIONS] } };
+  }
+  const includeBacktests = (url.searchParams.get("include") ?? "").split(",").map((x) => x.trim()).includes("backtests");
+  const today = new Date().toISOString().slice(0, 10);
+  const found = await fetchNewestPortfolioBacktests(v ?? undefined);
+  if (!found) {
+    const body: OptimizersResponse = { latest: null, staleness: { ...computeRegimeStaleness(null, today) }, source: "ledger", methodology: v };
+    return { status: 200, body };
+  }
+  const latest = shapeOptimizers(found.element, {
+    checksum: found.checksum,
+    run: { runId: found.runId, artifactId: found.artifactId, vintageId: found.vintageId, methodology: found.methodology },
+    includeBacktests,
+  });
+  const body: OptimizersResponse = {
+    latest,
+    staleness: { ...computeRegimeStaleness(found.element.asof, today) },
+    source: "ledger",
+    methodology: isRegimeVersion(found.methodology) ? found.methodology : null,
+  };
+  return { status: 200, body, etag: `W/"${found.checksum}:methodology=${v ?? ""}&include=${includeBacktests ? "backtests" : ""}"` };
+}
+
+/**
+ * The router's answer to GET /api/dashboards/optimizers. A found answer is
+ * cacheable for five minutes and carries a weak ETag of its artifact checksum
+ * and the query; a request whose If-None-Match names it is a 304 with no
+ * body. A null answer and a 400 are never cached.
+ */
+export async function serveOptimizers(req: Request, url: URL): Promise<Response> {
+  const r = await optimizersResponse(url);
+  if (r.etag === undefined) return Response.json(r.body, { status: r.status, headers: { "Cache-Control": "no-store" } });
+  const headers = { "Cache-Control": "public, max-age=300", ETag: r.etag };
+  const match = (req.headers.get("if-none-match") ?? "").split(",").map((t) => t.trim());
+  if (match.includes(r.etag) || match.includes("*")) return new Response(null, { status: 304, headers });
+  return Response.json(r.body, { status: r.status, headers });
 }
 
 // GET /api/dashboards/regime-snapshots?range=<n days> → { latest, history }

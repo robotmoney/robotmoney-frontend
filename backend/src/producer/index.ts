@@ -4,7 +4,7 @@
 import parser from "cron-parser";
 import { ROUTES } from "@robotmoney/contract";
 import { runAnalytics, resolveAnalyticsSource, RESEARCH_TOOL_GROUP, RESEARCH_SIGNAL_TELEMETRY_KEYS } from "../analytics/index.ts";
-import { BESIDE_REGIME_VERSIONS, CURRENT_REGIME_VERSION, type RegimeVersion } from "../analytics/analyze/regime-versions.ts";
+import { BESIDE_REGIME_VERSIONS, CURRENT_REGIME_VERSION, REGIME_PORTFOLIO_BACKTESTS, type RegimeVersion } from "../analytics/analyze/regime-versions.ts";
 import { DAY_RULE, type DayRule } from "../analytics/analyze/indicators.ts";
 import { modelOf, type RegimeModel } from "../../../packages/analyst-sdk/src/model/models.ts";
 import { extract, fanOut, sourceLabelOf, type Extraction } from "../analytics/extract.ts";
@@ -178,6 +178,8 @@ export async function runRegimeTick(
         log: fanOut(runs.map((r) => r.run.collector)),
         regime: true,
         research: null,
+        // Issue 1767: each run whose version computes portfolio backtests acquires their BTC-USD closes.
+        portfolioRunIds: runs.filter((r) => REGIME_PORTFOLIO_BACKTESTS[r.version]).map((r) => Number(r.run.runId)),
         // Issue 1655: each model's day. A model whose day is incomplete fails
         // alone; when every model's is, nothing is written.
         checkDay: (merged, startedAt) => {
