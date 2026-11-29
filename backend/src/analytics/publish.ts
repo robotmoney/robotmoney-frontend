@@ -65,6 +65,12 @@ export interface LedgerRun {
    */
   regimeRows: RegimeSnapshotRow[] | null;
   readonly researchSignals: ResearchSignalArtifact[];
+  /**
+   * Issue 1767: the portfolio backtests this run computed (an array of one
+   * element), or null when its version computes none or the stage failed.
+   * Frozen only by the terminal package, as the `portfolio_backtests` kind.
+   */
+  portfolioBacktests: unknown[] | null;
   /** Issue 1765 (D-h): the ratios the regime's ratio step dropped as stored-only. */
   droppedRatios: string[];
   vintage: FreezeVintageResult | null;
@@ -112,6 +118,7 @@ export async function beginLedgerRun(
     results: {},
     regimeRows: null,
     researchSignals: [],
+    portfolioBacktests: null,
     droppedRatios: [],
     vintage: null,
     failed: null,
@@ -242,6 +249,7 @@ export async function finishLedgerRun(
           status: "succeeded",
           regimeSnapshots: run.regimeRows ?? [],
           researchSignals: run.researchSignals,
+          ...(run.portfolioBacktests ? { portfolioBacktests: run.portfolioBacktests } : {}),
           // The report IS this run's own complete structured output — not a
           // second, independently-generated document — so a byte-exact
           // retrieval of it is exactly what the run computed and returned,

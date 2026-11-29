@@ -13,13 +13,29 @@ import {
 import { saveRegimeSnapshots } from "./regime-store.ts";
 import { persistResearchSignal } from "./research-store.ts";
 import { loadRunAsof, loadRunMethodologyLabel } from "./run-ledger-store.ts";
-import { REGIME_LINE, isRegimeVersion, type RegimeLine } from "../analyze/regime-versions.ts";
+import { REGIME_LINE, REGIME_PORTFOLIO_BACKTESTS, isRegimeVersion, type RegimeLine } from "../analyze/regime-versions.ts";
 
 // Issue 1753: the line a run's regime rows are published on, from the run's
 // own methodology label (REGIME_LINE), never from the client. A label this
 // build does not know is the main line, as every run was before.
 export function regimeLineOf(methodologyLabel: string | null): RegimeLine {
   return isRegimeVersion(methodologyLabel) ? REGIME_LINE[methodologyLabel] : "main";
+}
+
+// Issue 1767: whether a run of this methodology label may freeze portfolio
+// backtests: its version has a REGIME_PORTFOLIO_BACKTESTS row (v5). Read from
+// the run header, never from the client.
+export function portfolioBacktestsAllowed(methodologyLabel: string | null): boolean {
+  return isRegimeVersion(methodologyLabel) && REGIME_PORTFOLIO_BACKTESTS[methodologyLabel] !== null;
+}
+
+// Thrown when a package carries portfolio backtests for a run whose version
+// computes none. The API route turns it into a 400; nothing is written.
+export class PortfolioBacktestsNotAllowedError extends Error {
+  constructor(public readonly runId: string, public readonly methodologyLabel: string | null) {
+    super(`run ${runId} is a run of methodology ${JSON.stringify(methodologyLabel)}, whose version computes no portfolio backtests: package.portfolioBacktests is refused`);
+    this.name = "PortfolioBacktestsNotAllowedError";
+  }
 }
 
 // The artifacts of one terminal package, in insert order. A succeeded run on
@@ -35,16 +51,22 @@ function packageArtifacts(input: TerminalRunPackageInput, line: RegimeLine): [Ou
       ["exceptions", input.exceptions ?? []],
     ];
   }
+  // Issue 1767: the portfolio backtests, when the package carries them (only
+  // a run whose version has a REGIME_PORTFOLIO_BACKTESTS row may; checked
+  // before anything is written), frozen as the bytes the producer computed.
+  const portfolio: [OutputArtifactKind, readonly unknown[]][] = input.portfolioBacktests === undefined ? [] : [["portfolio_backtests", input.portfolioBacktests]];
   if (line === "beside") {
     return [
       ["regime_snapshots", []],
       ["regime_beside_snapshots", input.regimeSnapshots ?? []],
       ["research_signals", input.researchSignals ?? []],
+      ...portfolio,
     ];
   }
   return [
     ["regime_snapshots", input.regimeSnapshots ?? []],
     ["research_signals", input.researchSignals ?? []],
+    ...portfolio,
   ];
 }
 
@@ -312,7 +334,9 @@ export async function submitTerminalRunPackage(input: TerminalRunPackageInput): 
   }
   // Issue 1753: the run's methodology label picks the line, and so the
   // artifact kind of its regime rows. Read from the run header, never sent.
-  const line = regimeLineOf(await loadRunMethodologyLabel(input.runId));
+  const label = await loadRunMethodologyLabel(input.runId);
+  if (input.portfolioBacktests !== undefined && !portfolioBacktestsAllowed(label)) throw new PortfolioBacktestsNotAllowedError(input.runId, label);
+  const line = regimeLineOf(label);
   const existing = await findPackageByRun(input.runId);
   if (existing) return await assertReplayMatches(input, existing, line);
   try {

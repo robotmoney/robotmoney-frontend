@@ -30,7 +30,7 @@
 // is retained ONLY for the hermetic unit-test tools (analyze/regime.ts etc.) and is
 // never referenced on this path. Tests inject a fixture-backed AnalyticsDataSource.
 import { DAY_RULE, type DayRule, type Panel } from "./analyze/indicators.ts";
-import { CURRENT_REGIME_VERSION, REGIME_LINE, type RegimeVersion } from "./analyze/regime-versions.ts";
+import { CURRENT_REGIME_VERSION, REGIME_LINE, REGIME_PORTFOLIO_BACKTESTS, type RegimeVersion } from "./analyze/regime-versions.ts";
 import { modelOf } from "../../../packages/analyst-sdk/src/model/models.ts";
 import { liveDataSource, type AnalyticsDataSource, type Logger } from "./access/data-source.ts";
 import { hermeticDataSource } from "./access/hermetic-source.ts";
@@ -177,6 +177,8 @@ export async function runAnalytics(
       log: run.collector,
       regime,
       research: wantsResearch ? { lateCycle: research.lateCycle } : null,
+      // Issue 1767: a version that computes portfolio backtests also acquires their BTC-USD closes.
+      portfolioRunIds: regime && REGIME_PORTFOLIO_BACKTESTS[regimeVersion] ? [Number(run.runId)] : [],
       checkDay: (merged, startedAt) => {
         day = scoredDay(dayRuleInput(merged), regimeVersion, model, { asof, dayRule: opts.dayRule ?? DAY_RULE, now, log: run.collector, logger, startedAt });
       },

@@ -172,6 +172,7 @@ const NOT_IN_PRODUCTION = [
   "0134_read_path_indexes.sql",
   "0135_drop_vintage_members_vintage_idx.sql",
   "0136_regime_beside_snapshots.sql",
+  "0137_portfolio_backtests_artifact.sql",
 ] as const;
 
 useCleanDatabase(import.meta.file);

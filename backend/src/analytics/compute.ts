@@ -29,6 +29,7 @@ import type { KeptDay } from "../../../packages/analyst-sdk/src/engine/history.t
 import type { RegimeModel } from "../../../packages/analyst-sdk/src/model/models.ts";
 // The one row builder of every methodology version lives in the SDK (issue 1765).
 import { publishedRows } from "./report/published-rows.ts";
+import { runPortfolioBacktests } from "./portfolio-backtests.ts";
 import { canonicalStringify } from "./output-snapshots.ts";
 import { sha256Hex } from "./run-ledger.ts";
 import { BACKFILL_START } from "../../../packages/analyst-sdk/src/engine/run-model.ts";
@@ -151,6 +152,10 @@ export async function computeModel(run: LedgerRun, x: ComputeModelInput): Promis
     // later artifact's row replacing an earlier one's for the same date.
     ...(keptRead ? { methodology: version, kept: { days: kept.length, artifactIds: keptRead.artifactIds, sha256: sha256Hex(canonicalStringify(keptRead.days)) } } : {}),
   };
+  // Issue 1767: a version with a REGIME_PORTFOLIO_BACKTESTS row computes the
+  // portfolio backtests from this run's kept record and committed prices. A
+  // failure is a warn stage of this run only; the rows above never change.
+  runPortfolioBacktests(run, { version, record: result.keptRun?.record, extras, portfolioPrices: inputs.portfolioPrices, logger });
   // `regime asof D` is the line the standing soak check reads for the main line
   // (scripts/lib/gate/standing.ts R8.x); a line beside it names its version.
   const head = REGIME_LINE[version] === "main" ? `[analytics] regime asof ${day}` : `[analytics] regime ${version} asof ${day}`;

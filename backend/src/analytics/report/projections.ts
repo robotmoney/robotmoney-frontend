@@ -17,6 +17,7 @@ import { REGIME_LINE, type RegimeVersion } from "../analyze/regime-versions.ts";
 import type { RegimeSnapshotRow } from "./regime-projection.ts";
 import { toDbRow } from "./regime-eq-map.ts";
 import { on, registerQuery } from "../../db/registry.ts";
+import type { PortfolioBacktestsElement } from "../../../../packages/analyst-sdk/src/report/optimizers.ts";
 
 // Registered queries (smoke-production-spec.md §7.1): the compatibility-mode
 // reads, reached only through the dashboards routes.
@@ -190,4 +191,108 @@ export async function fetchRegimeSnapshots(
   // unless asked for) and one projected, rather than the same object twice.
   // The shaping is the SDK's shapeRegimeSnapshots (issue 1751).
   return { ...shapeRegimeSnapshots(full, today, includeBacktest), source };
+}
+
+// ─── the /optimizers figures (issue 1767) ─────────────────────────────────
+// The newest `portfolio_backtests` artifact: a separate, labelled view of the
+// newest run's whole-history recomputation (D83 item 4), never a dated
+// published line. Selected from artifact metadata (the run's as-of day, then
+// the newest artifact), so a request parses a payload only when its checksum
+// is not cached. An artifact never changes, so its parsed element is cached
+// by checksum for the life of the process (D83 item 9).
+const NEWEST_PORTFOLIO_PROBE = {
+  statement: `SELECT aos.id::text AS id, aos.run_id::text AS run_id, aos.checksum, m.version_label AS methodology,
+           (SELECT v.id::text FROM analytics_data_vintages v WHERE v.run_id = aos.run_id ORDER BY v.id DESC LIMIT 1) AS vintage_id
+      FROM analytics_output_snapshots aos JOIN analytics_ledger_runs r ON r.id = aos.run_id
+      JOIN analytics_ledger_methodology_versions m ON m.id = r.methodology_version_id
+     WHERE aos.artifact_kind = 'portfolio_backtests' AND ($1::text IS NULL OR m.version_label = $1::text)
+     ORDER BY r.asof DESC, aos.id DESC LIMIT 1`,
+  params: ["v5"],
+};
+const NEWEST_PORTFOLIO_PURPOSE = "Find the newest portfolio_backtests artifact, optionally of one methodology version, with its run and vintage, without reading a payload (issue 1767).";
+const newestPortfolio = registerQuery({
+  role: "rm_app",
+  object: "analytics_output_snapshots",
+  privileges: ["SELECT"],
+  site: "src/analytics/report/projections:fetchNewestPortfolioBacktests",
+  purpose: NEWEST_PORTFOLIO_PURPOSE,
+  callers: ["src/api/routes/dashboards"],
+  probe: NEWEST_PORTFOLIO_PROBE,
+});
+const newestPortfolioRuns = registerQuery({
+  role: "rm_app",
+  object: "analytics_ledger_runs",
+  privileges: ["SELECT"],
+  site: "src/analytics/report/projections:fetchNewestPortfolioBacktests.runs",
+  purpose: NEWEST_PORTFOLIO_PURPOSE,
+  callers: ["src/api/routes/dashboards"],
+  probe: NEWEST_PORTFOLIO_PROBE,
+});
+const newestPortfolioMethodology = registerQuery({
+  role: "rm_app",
+  object: "analytics_ledger_methodology_versions",
+  privileges: ["SELECT"],
+  site: "src/analytics/report/projections:fetchNewestPortfolioBacktests.methodology",
+  purpose: NEWEST_PORTFOLIO_PURPOSE,
+  callers: ["src/api/routes/dashboards"],
+  probe: NEWEST_PORTFOLIO_PROBE,
+});
+const newestPortfolioVintage = registerQuery({
+  role: "rm_app",
+  object: "analytics_data_vintages",
+  privileges: ["SELECT"],
+  site: "src/analytics/report/projections:fetchNewestPortfolioBacktests.vintage",
+  purpose: NEWEST_PORTFOLIO_PURPOSE,
+  callers: ["src/api/routes/dashboards"],
+  probe: NEWEST_PORTFOLIO_PROBE,
+});
+const portfolioPayload = registerQuery({
+  role: "rm_app",
+  object: "analytics_output_snapshots",
+  privileges: ["SELECT"],
+  site: "src/analytics/report/projections:fetchNewestPortfolioBacktests.payload",
+  purpose: "Read one portfolio_backtests payload whose checksum is not cached yet (issue 1767).",
+  callers: ["src/api/routes/dashboards"],
+  probe: { statement: "SELECT payload_bytes FROM analytics_output_snapshots WHERE id = $1::bigint", params: [1] },
+});
+
+/** The newest portfolio_backtests artifact: its element and where it was frozen. */
+export interface NewestPortfolioBacktests {
+  element: PortfolioBacktestsElement;
+  checksum: string;
+  artifactId: string;
+  runId: string;
+  vintageId: string | null;
+  methodology: string;
+}
+
+// Parsed elements by artifact checksum. A few entries: one per version
+// filter a reader asks for, and the one before a new run's artifact lands.
+const PORTFOLIO_CACHE_ENTRIES = 4;
+const portfolioCache = new Map<string, PortfolioBacktestsElement>();
+/** How many payloads this process has parsed: the test seam of the checksum cache. */
+export const portfolioBacktestsParses = { count: 0 };
+
+/** The newest portfolio_backtests artifact, of `methodology` when named; null when there is none. */
+export async function fetchNewestPortfolioBacktests(methodology?: RegimeVersion): Promise<NewestPortfolioBacktests | null> {
+  const [row] = await on(sql, newestPortfolio, newestPortfolioRuns, newestPortfolioMethodology, newestPortfolioVintage)<{
+    id: string; run_id: string; checksum: string; methodology: string; vintage_id: string | null;
+  }>`
+    SELECT aos.id::text AS id, aos.run_id::text AS run_id, aos.checksum, m.version_label AS methodology,
+           (SELECT v.id::text FROM analytics_data_vintages v WHERE v.run_id = aos.run_id ORDER BY v.id DESC LIMIT 1) AS vintage_id
+      FROM analytics_output_snapshots aos JOIN analytics_ledger_runs r ON r.id = aos.run_id
+      JOIN analytics_ledger_methodology_versions m ON m.id = r.methodology_version_id
+     WHERE aos.artifact_kind = 'portfolio_backtests' AND (${methodology ?? null}::text IS NULL OR m.version_label = ${methodology ?? null}::text)
+     ORDER BY r.asof DESC, aos.id DESC LIMIT 1`;
+  if (!row) return null;
+  let element = portfolioCache.get(row.checksum);
+  if (element === undefined) {
+    const [p] = await on(sql, portfolioPayload)<{ payload_bytes: Uint8Array }>`SELECT payload_bytes FROM analytics_output_snapshots WHERE id = ${row.id}::bigint`;
+    const rows = JSON.parse(new TextDecoder().decode(p!.payload_bytes)) as PortfolioBacktestsElement[];
+    portfolioBacktestsParses.count++;
+    element = rows[0]!;
+    portfolioCache.set(row.checksum, element);
+    while (portfolioCache.size > PORTFOLIO_CACHE_ENTRIES) portfolioCache.delete(portfolioCache.keys().next().value!);
+  }
+  return { element, checksum: row.checksum, artifactId: row.id, runId: row.run_id, vintageId: row.vintage_id, methodology: row.methodology };
 }
