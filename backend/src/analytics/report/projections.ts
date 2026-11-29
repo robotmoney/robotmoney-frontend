@@ -12,9 +12,12 @@ import { rowToSnapshot, shapeRegimeSnapshots, type RegimeStaleness } from "./reg
 // never the newest run's recomputation the compatibility tables hold. The
 // tables are read only on a database where no run has published anything.
 import { getAnalyticsReadMode } from "../cutover/read-mode.ts";
-import { ledgerCurrentLatestResearchSignal, ledgerPublishedRegimeHistory } from "../cutover/ledger-current.ts";
+import { MAIN_REGIME_LINE, besideRegimeLine, ledgerCurrentLatestResearchSignal, ledgerPublishedRegimeHistory, type RegimeLineSelector } from "../cutover/ledger-current.ts";
+import { REGIME_LINE, type RegimeVersion } from "../analyze/regime-versions.ts";
 import type { RegimeSnapshotRow } from "./regime-projection.ts";
+import { toDbRow } from "./regime-eq-map.ts";
 import { on, registerQuery } from "../../db/registry.ts";
+import type { PortfolioBacktestsElement } from "../../../../packages/analyst-sdk/src/report/optimizers.ts";
 
 // Registered queries (smoke-production-spec.md §7.1): the compatibility-mode
 // reads, reached only through the dashboards routes.
@@ -101,33 +104,11 @@ export async function fetchLatestResearchSignal(key: string) {
 // Normalize a ledger-replayed store row (camelCase, JS numbers already —
 // JSON.parse's inverse of the exact canonicalStringify the ledger writer
 // serialized) into the same DTO shape rowToSnapshot produces from a raw SQL
-// row, so a caller cannot tell which mode answered it.
-function ledgerRowToSnapshot(r: RegimeSnapshotRow): RegimeSnapshot {
-  return {
-    date: r.date,
-    composite: r.composite,
-    compositePercentile: r.compositePercentile,
-    regime: r.regime,
-    macroRegime: r.macroRegime,
-    onchainRegime: r.onchainRegime,
-    factorRegime: r.factorRegime,
-    macroIndex: r.macroIndex ?? null,
-    onchainIndex: r.onchainIndex ?? null,
-    factorIndex: r.factorIndex ?? null,
-    macroPercentile: r.macroPercentile ?? null,
-    onchainPercentile: r.onchainPercentile ?? null,
-    factorPercentile: r.factorPercentile ?? null,
-    panelWeights: r.panelWeights ?? null,
-    version: r.version ?? null,
-    source: r.source ?? null,
-    percentiles: r.percentiles ?? {},
-    indicators: r.indicators ?? [],
-    panels: r.panels ?? null,
-    bucketThresholds: r.bucketThresholds ?? null,
-    backtest: r.backtest ?? null,
-    correlations: r.correlations ?? null,
-    extras: r.extras ?? null,
-  } as unknown as RegimeSnapshot;
+// row, so a caller cannot tell which mode answered it. By construction (issue
+// 1765): the row as the table would hold it (toDbRow, one cell per
+// SNAPSHOT_COLUMNS entry), through rowToSnapshot itself.
+export function ledgerRowToSnapshot(r: RegimeSnapshotRow): RegimeSnapshot {
+  return rowToSnapshot(toDbRow(r)) as unknown as RegimeSnapshot;
 }
 
 // Which read path produced a regime response (issue #1095): the compatibility
@@ -158,16 +139,33 @@ export type RegimeReadSource = "regime_snapshots" | "ledger";
 // /regime's backtest panel reads it. Off by default; the caller opts in with
 // ?include=backtest. Do-not-ship-alone: regime.js has to start asking for it
 // explicitly in the SAME release, or its backtest panel goes blank.
+//
+// `methodology` (issue 1753, decision D96): the line of one methodology
+// version, named in the response's `methodology` field. A version published
+// beside the main line (v5) is read from its own frozen artifacts
+// (`regime_beside_snapshots`); a main-line version from the main line's
+// artifacts stamped with it. Only the ledger is read, and only rows that have
+// a label are served (a beside line also keeps unlabelled rows, so a later run
+// can rebuild its record). A version that has published nothing answers
+// `latest` null and an empty history. Absent, the response is the main line,
+// byte for byte as before, with no `methodology` field.
 export async function fetchRegimeSnapshots(
   range: number,
   includeBacktest = false,
+  methodology?: RegimeVersion,
 ): Promise<{
   latest: RegimeSnapshot | null;
   history: RegimeHistoryPoint[];
   staleness: RegimeStaleness;
   source: RegimeReadSource;
+  methodology?: RegimeVersion;
 }> {
   const today = new Date().toISOString().slice(0, 10);
+  if (methodology !== undefined) {
+    const line: RegimeLineSelector = REGIME_LINE[methodology] === "beside" ? besideRegimeLine(methodology) : { ...MAIN_REGIME_LINE, version: methodology };
+    const rows = ((await ledgerPublishedRegimeHistory(today, sql, line)) ?? []).filter((r) => r.regime != null);
+    return { ...shapeRegimeSnapshots(rows.slice(-range).map(ledgerRowToSnapshot), today, includeBacktest), source: "ledger", methodology };
+  }
   // Issue 1182 (D83): every day's PUBLISHED row, selected from the frozen
   // ledger in both read modes (cutover/ledger-current.ts states the rule).
   // regime_snapshots, which every run rewrites for every day, is read only
@@ -193,4 +191,108 @@ export async function fetchRegimeSnapshots(
   // unless asked for) and one projected, rather than the same object twice.
   // The shaping is the SDK's shapeRegimeSnapshots (issue 1751).
   return { ...shapeRegimeSnapshots(full, today, includeBacktest), source };
+}
+
+// ─── the /optimizers figures (issue 1767) ─────────────────────────────────
+// The newest `portfolio_backtests` artifact: a separate, labelled view of the
+// newest run's whole-history recomputation (D83 item 4), never a dated
+// published line. Selected from artifact metadata (the run's as-of day, then
+// the newest artifact), so a request parses a payload only when its checksum
+// is not cached. An artifact never changes, so its parsed element is cached
+// by checksum for the life of the process (D83 item 9).
+const NEWEST_PORTFOLIO_PROBE = {
+  statement: `SELECT aos.id::text AS id, aos.run_id::text AS run_id, aos.checksum, m.version_label AS methodology,
+           (SELECT v.id::text FROM analytics_data_vintages v WHERE v.run_id = aos.run_id ORDER BY v.id DESC LIMIT 1) AS vintage_id
+      FROM analytics_output_snapshots aos JOIN analytics_ledger_runs r ON r.id = aos.run_id
+      JOIN analytics_ledger_methodology_versions m ON m.id = r.methodology_version_id
+     WHERE aos.artifact_kind = 'portfolio_backtests' AND ($1::text IS NULL OR m.version_label = $1::text)
+     ORDER BY r.asof DESC, aos.id DESC LIMIT 1`,
+  params: ["v5"],
+};
+const NEWEST_PORTFOLIO_PURPOSE = "Find the newest portfolio_backtests artifact, optionally of one methodology version, with its run and vintage, without reading a payload (issue 1767).";
+const newestPortfolio = registerQuery({
+  role: "rm_app",
+  object: "analytics_output_snapshots",
+  privileges: ["SELECT"],
+  site: "src/analytics/report/projections:fetchNewestPortfolioBacktests",
+  purpose: NEWEST_PORTFOLIO_PURPOSE,
+  callers: ["src/api/routes/dashboards"],
+  probe: NEWEST_PORTFOLIO_PROBE,
+});
+const newestPortfolioRuns = registerQuery({
+  role: "rm_app",
+  object: "analytics_ledger_runs",
+  privileges: ["SELECT"],
+  site: "src/analytics/report/projections:fetchNewestPortfolioBacktests.runs",
+  purpose: NEWEST_PORTFOLIO_PURPOSE,
+  callers: ["src/api/routes/dashboards"],
+  probe: NEWEST_PORTFOLIO_PROBE,
+});
+const newestPortfolioMethodology = registerQuery({
+  role: "rm_app",
+  object: "analytics_ledger_methodology_versions",
+  privileges: ["SELECT"],
+  site: "src/analytics/report/projections:fetchNewestPortfolioBacktests.methodology",
+  purpose: NEWEST_PORTFOLIO_PURPOSE,
+  callers: ["src/api/routes/dashboards"],
+  probe: NEWEST_PORTFOLIO_PROBE,
+});
+const newestPortfolioVintage = registerQuery({
+  role: "rm_app",
+  object: "analytics_data_vintages",
+  privileges: ["SELECT"],
+  site: "src/analytics/report/projections:fetchNewestPortfolioBacktests.vintage",
+  purpose: NEWEST_PORTFOLIO_PURPOSE,
+  callers: ["src/api/routes/dashboards"],
+  probe: NEWEST_PORTFOLIO_PROBE,
+});
+const portfolioPayload = registerQuery({
+  role: "rm_app",
+  object: "analytics_output_snapshots",
+  privileges: ["SELECT"],
+  site: "src/analytics/report/projections:fetchNewestPortfolioBacktests.payload",
+  purpose: "Read one portfolio_backtests payload whose checksum is not cached yet (issue 1767).",
+  callers: ["src/api/routes/dashboards"],
+  probe: { statement: "SELECT payload_bytes FROM analytics_output_snapshots WHERE id = $1::bigint", params: [1] },
+});
+
+/** The newest portfolio_backtests artifact: its element and where it was frozen. */
+export interface NewestPortfolioBacktests {
+  element: PortfolioBacktestsElement;
+  checksum: string;
+  artifactId: string;
+  runId: string;
+  vintageId: string | null;
+  methodology: string;
+}
+
+// Parsed elements by artifact checksum. A few entries: one per version
+// filter a reader asks for, and the one before a new run's artifact lands.
+const PORTFOLIO_CACHE_ENTRIES = 4;
+const portfolioCache = new Map<string, PortfolioBacktestsElement>();
+/** How many payloads this process has parsed: the test seam of the checksum cache. */
+export const portfolioBacktestsParses = { count: 0 };
+
+/** The newest portfolio_backtests artifact, of `methodology` when named; null when there is none. */
+export async function fetchNewestPortfolioBacktests(methodology?: RegimeVersion): Promise<NewestPortfolioBacktests | null> {
+  const [row] = await on(sql, newestPortfolio, newestPortfolioRuns, newestPortfolioMethodology, newestPortfolioVintage)<{
+    id: string; run_id: string; checksum: string; methodology: string; vintage_id: string | null;
+  }>`
+    SELECT aos.id::text AS id, aos.run_id::text AS run_id, aos.checksum, m.version_label AS methodology,
+           (SELECT v.id::text FROM analytics_data_vintages v WHERE v.run_id = aos.run_id ORDER BY v.id DESC LIMIT 1) AS vintage_id
+      FROM analytics_output_snapshots aos JOIN analytics_ledger_runs r ON r.id = aos.run_id
+      JOIN analytics_ledger_methodology_versions m ON m.id = r.methodology_version_id
+     WHERE aos.artifact_kind = 'portfolio_backtests' AND (${methodology ?? null}::text IS NULL OR m.version_label = ${methodology ?? null}::text)
+     ORDER BY r.asof DESC, aos.id DESC LIMIT 1`;
+  if (!row) return null;
+  let element = portfolioCache.get(row.checksum);
+  if (element === undefined) {
+    const [p] = await on(sql, portfolioPayload)<{ payload_bytes: Uint8Array }>`SELECT payload_bytes FROM analytics_output_snapshots WHERE id = ${row.id}::bigint`;
+    const rows = JSON.parse(new TextDecoder().decode(p!.payload_bytes)) as PortfolioBacktestsElement[];
+    portfolioBacktestsParses.count++;
+    element = rows[0]!;
+    portfolioCache.set(row.checksum, element);
+    while (portfolioCache.size > PORTFOLIO_CACHE_ENTRIES) portfolioCache.delete(portfolioCache.keys().next().value!);
+  }
+  return { element, checksum: row.checksum, artifactId: row.id, runId: row.run_id, vintageId: row.vintage_id, methodology: row.methodology };
 }

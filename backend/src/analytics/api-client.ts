@@ -16,6 +16,7 @@ import type {
   AnalyticsPersistence,
   CommittedInputs,
   FloorSeedResult,
+  KeptRegimeDays,
   BeginRunResult,
   FreezeVintageResult,
   TerminalRunPackageResult,
@@ -151,6 +152,7 @@ export function analyticsApiClient(cfg: AnalyticsApiConfig = resolveAnalyticsApi
               status: input.status,
               regimeSnapshots: input.regimeSnapshots ?? [],
               researchSignals: input.researchSignals ?? [],
+              ...(input.portfolioBacktests === undefined ? {} : { portfolioBacktests: input.portfolioBacktests }),
               reportBase64: Buffer.from(input.reportBytes ?? new Uint8Array()).toString("base64"),
             }
           : {
@@ -166,9 +168,17 @@ export function analyticsApiClient(cfg: AnalyticsApiConfig = resolveAnalyticsApi
     async saveSourceAcquisition(acquisition) {
       return await call<SaveSourceAcquisitionResult>("POST", ROUTES.analytics.sourceAcquisitions, { acquisition });
     },
-    async loadCommittedInputs(marketTimeCutoff: string, knownBy?: string) {
+    async loadCommittedInputs(marketTimeCutoff: string, knownBy?: string, methodology?: string | readonly string[]) {
       const known = knownBy === undefined ? "" : `&knownBy=${encodeURIComponent(knownBy)}`;
-      return await call<CommittedInputs>("GET", `${ROUTES.analytics.committedInputs}?asof=${encodeURIComponent(marketTimeCutoff)}${known}`);
+      // Issue 1753: named only by a run of a methodology that reads more than
+      // the main line. Issue 1765: a producer tick names every live model, one
+      // `methodology` parameter each, and reads the union of their keys once.
+      const named = methodology === undefined ? [] : typeof methodology === "string" ? [methodology] : methodology;
+      const method = named.map((m) => `&methodology=${encodeURIComponent(m)}`).join("");
+      return await call<CommittedInputs>("GET", `${ROUTES.analytics.committedInputs}?asof=${encodeURIComponent(marketTimeCutoff)}${known}${method}`);
+    },
+    async loadKeptRegimeDays(methodology: string, before: string) {
+      return await call<KeptRegimeDays>("GET", `${ROUTES.analytics.keptRegimeDays}?methodology=${encodeURIComponent(methodology)}&before=${encodeURIComponent(before)}`);
     },
     async loadRawHistory() {
       const { history } = await call<{ history: RawIndicatorHistory }>("GET", ROUTES.analytics.rawHistory);

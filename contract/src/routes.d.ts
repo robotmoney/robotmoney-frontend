@@ -8,6 +8,7 @@ export const ROUTES: {
   comments: { list: string; create: string };
   dashboards: {
     regimeSnapshots: string;
+    optimizers: string;
     researchSignal: string;
     vaultEconomics: string;
     walletBalances: string;
@@ -171,6 +172,7 @@ export const ROUTES: {
     vintages: string;
     vintage: string;
     committedInputs: string;
+    keptRegimeDays: string;
     runPackage: string;
     reportSnapshot: string;
     paritySweep: string;

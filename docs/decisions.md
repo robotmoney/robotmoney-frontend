@@ -1008,6 +1008,24 @@ constant" was actually protecting.
   Rules 2-4's `evals/` properties (no conditional skip, no mock or injection
   seam) are enforced by the same script once that tree exists (#278); until then
   it prints exactly what it did not scan rather than passing silently.
+- **Retired 2026-11-27 (lucky, issue #1773):** the contribution-advisory
+  reviewer is deleted, along with `keylessModel()` and the guard's fifth
+  property. OpenCode Zen dropped the free models it was pinned to, so every run
+  with an eligible PR failed, and it had posted no comment since 2026-10-22.
+  `check-model-selection.sh` now enforces the raw-id, retired-knob and `evals/`
+  properties only. The `free` family and `AGENT_MODEL=free` are unchanged.
+- **Retired 2026-11-28 (lucky, issue #1776):** the registry's keyless `free`
+  family and `AGENT_MODEL=free` are removed. Zen dropped all three `-free` ids
+  it listed (a keyless probe with the pinned OpenCode CLI failed on the
+  default), `big-pickle` is saturated with no paid tier, and nothing ran the
+  option any more. `AGENT_MODEL=free` and `free/<model>` now fail as an unknown
+  family. `isKeylessModel()` and the judge policy's `isKeylessJudgeModel()` are
+  a name check (any `-free` id, or `big-pickle`), so a keyless id reached
+  through the raw `opencode/<id>` escape hatch is refused on every path,
+  development included. The statements above that call the keyless path
+  available, supported or fork-safe are historical. Every paid family, the
+  default `opencode/deepseek-v4.1-flash` and the pinned judge model are
+  unchanged.
 
 ### Amendment: E6 (2026-07-28) — the per-PR eval is opt-in, not unreachable
 
@@ -1366,7 +1384,7 @@ otherwise.** Cost is a consequence of that rule, never the criterion.
 | `onboarding-evals-nightly.yml` | **Folded** (`push: branches: [main]` added) | The four isolated claims bisect the funnel `e2e.yml`'s single admission reports as one opaque red. Nothing in the merge set duplicates them. |
 | `rmpc-release-e2e-nightly.yml` | **Folded** | Nothing else proves a *released* rmpc binary drives the documented flow. Its "not every PR" rationale is about release-CDN flake on a **required PR gate**; push-to-`main` is not one. |
 | `nightly-fetchers.yml` | **Folded** | The per-PR suites for these surfaces are fully offline/mocked, so the live sweep is not duplicated. Same PR-only rationale as above. |
-| `contribution-advisory-reviewer.yml` | **Folded** | Nothing else reviews contribution-governance judgment on open PRs, and a merge is exactly when every open PR's diff has changed underneath it. Its `reviewed-head` dedupe now keys on "not a manual dispatch" so a push run re-reviews only PRs whose head moved. |
+| `contribution-advisory-reviewer.yml` | **Folded** | Nothing else reviews contribution-governance judgment on open PRs, and a merge is exactly when every open PR's diff has changed underneath it. Its `reviewed-head` dedupe now keys on "not a manual dispatch" so a push run re-reviews only PRs whose head moved. **Note 2026-11-27 (lucky, issue #1773):** the workflow is deleted. Its only triggers were `schedule` and `workflow_dispatch`, so the "Folded" claim never held. Judgment review stays with the PR reviewer. |
 
 `admission-eval-nightly.yml` (a seventh heavy schedule running a bespoke K=5
 sampled sweep) was **never created**: this decision supersedes #280, and PR #367
@@ -1465,7 +1483,8 @@ the set of *product test suites*, and false over the set of workflow files.
 a scheduled workflow with no merge-to-`main` counterpart. It is registered on
 `EXEMPT_FROM_MERGE_MIRROR` in `scripts/tests/unit/nightly-mirrors-merge-set.test.ts`
 next to `contribution-advisory-reviewer.yml`, with the justification carried in
-the entry. Its three checks are A (does the pinned `rmpc` release still publish
+the entry. (Note 2026-11-27, lucky, issue #1773: the reviewer is deleted, so
+this workflow is now the only exempt entry.) Its three checks are A (does the pinned `rmpc` release still publish
 the checksums the skill carries?), B (does the endpoint still serve a real
 procedure rather than a deprecation stub?) and C (does the served copy carry an
 unverified `| tar` install form?). B and C are code that MOVED off the merge
@@ -4801,6 +4820,11 @@ exact command that finishes it by hand, and the boot's seed step still runs
 | `raw_indicator_history:XLP_XLY` | yahoo ratio | relative 5e-6 |
 | `raw_indicator_history:SHILLER_CAPE` | shiller_cape / multpl | exact |
 | `raw_indicator_history:BAA10Y` | fred (collected series, issue 1653) | exact |
+| `raw_indicator_history:FED_SURPLUS_MONTHLY` | fred (collected series, issue 1753; proposed with D96) | exact |
+| `raw_indicator_history:US_GDP` | fred (collected series, issue 1753; proposed with D96) | exact |
+| `raw_indicator_history:CBOE_VIX3M` | yahoo (collected series, issue 1753; proposed with D96) | relative 1e-6 |
+| `raw_indicator_history:CBOE_SKEW` | yahoo (collected series, issue 1753; proposed with D96) | relative 1e-6 |
+| `raw_indicator_history:SPX_VOLUME` | yahoo volume (collected series, issue 1753; proposed with D96) | exact |
 | `raw_indicator_history:MNA` | edgar | exact |
 | `research:BTC-USD` | yahoo | relative 1e-6 |
 | `research:QQQ` | yahoo | relative 1e-6 |
@@ -6793,3 +6817,78 @@ Panel weights refit every 21 days on a fixed calendar anchored at 2018-01-01. A 
 **Why.** A downstream model that moved from 0.7.0 to 0.8.0 reproduced its frozen figures only by copying SDK logic for these ten things. The SDK requirements promise that constants are options with defaults and that building blocks are exported.
 
 **Rejected.** Changing any default: an error by default for a stored-only ratio would break v4 replays of archive runs before 2026-11-17, and an in-sample end that follows the computed version by default would move published backtest blocks. Adding `cashBasis` or `sharpeBasis` to `markowitzBacktest` and the research comparisons. A release tag or version bump in the same change.
+
+## D96 — Regime methodology `v5` is computed and published beside the main line; its figures are fixed by its frozen golden (issue 1753; amends D88 item 2; amends D94 for `v5` only)
+
+**Status:** proposed. Drafted by the agent with issue 1753 (pr 1755); the owner accepts it. `packages/analyst-sdk/src/analyze/regime-versions.ts` (`REGIME_VERSIONS`, `REGIME_LINE`, `REGIME_RULES.v5`, `REGIME_REGISTRY`), `packages/analyst-sdk/src/analyze/indicators.ts` (`V5_INDICATORS`), `packages/analyst-sdk/src/transform/derived.ts` (`V5_DERIVED_SERIES`), `packages/analyst-sdk/src/analyze/kept-regime.ts`, `packages/analyst-sdk/src/analyze/backtest.ts` (`REGIME_BACKTEST_RULES`), `packages/analyst-sdk/src/extract/collected-series.ts`, `backend/src/analytics/index.ts`, `backend/src/analytics/cutover/ledger-current.ts`, `backend/src/analytics/store/output-snapshot-store.ts`, `backend/migrations/0136_regime_beside_snapshots.sql`, `packages/analyst-sdk/tests/regime-v5-golden.test.ts`. Methodology in [`docs/technical/regime-engine.md` §13](technical/regime-engine.md#13-methodology-v5-published-beside-the-main-line-issue-1753-d96).
+
+**Decision.**
+
+1. **The tag.** The regime model the downstream repository calls `experiment-lex-equity` is methodology `v5` on the platform. Tags increase by one with no gaps and nothing is reserved (D88), and `v3` and `v4` are taken.
+2. **Beside the main line.** `v5` does not replace the served methodology. `CURRENT_REGIME_VERSION` stays `v4`. `REGIME_LINE` declares each version `main` (`v3`, `v4`) or `beside` (`v5`). A beside version is a separate, labelled line (D83 item 4): no reader of the main line sees it, and no served figure is restated (D84).
+3. **D88 item 2, amended.** `REGIME_VERSIONS` still lists the tags in order. `CURRENT_REGIME_VERSION` is the last version declared `main`, no longer the last entry: a version computed beside the served one is listed after it. D88 items 1, 3 and 4 are unchanged.
+4. **The rules.** `REGIME_RULES.v5` states every rule of the model, and every per-version table has a `v5` row. The registry's own series are read by period date. Windows are calendar days and count carried days. Ratios are read as stored, from adjusted closes. Panel weights are refit every day. The composite mean is the equal-weight mean of the panels present. The composite is the mid-rank of that mean within every kept mean to date. Each label is cut on the composite or on its panel index. Two fields join `RegimeRules`, each absent on `v3` and `v4`, where they mean what those versions already do: `compositeNormalisation` and `keptHistory`.
+5. **The registry.** `INDICATORS` is not edited. `REGIME_REGISTRY` maps each version to its indicator list. `v5` reads `INDICATORS` with VIX scored in the factor panel, plus four derived indicators: `FISCAL`, `VIX_TERM`, `SKEW` and `UPVOL_SHARE`. Each is a `DerivedSeries` declaration computed from raw inputs as known on the day. The publication lags (43, 120 and 1 calendar days) are stated once, on the declarations.
+6. **The kept record.** Each day is computed on the day and kept (D83). The first `v5` run finds no kept day and computes every day from 2018-01-01 one by one from its own vintage. Every later run reads the kept days, computes only its own day and publishes that one row. A kept day never changes, and a day published late does not change a row already published.
+7. **Storage.** A `v5` run is a normal ledger run stamped `v5`. Its rows are frozen under the artifact kind `regime_beside_snapshots` (migration 0136). The API picks the kind from the run's methodology label, never the client. The run's `regime_snapshots` artifact is the empty list, and no `v5` row is written to the `regime_snapshots` table. The publication rule of D83 is applied to the `v5` line unchanged.
+8. **Collection.** Five raw series are collected by every regime run as collected series (issue 1653): FRED `MTSDS133FMS` and `GDP`, Yahoo `^VIX3M`, `^SKEW` and the `^GSPC` volume. Nothing on the main line scores or reads them. Each has a D56 tolerance row. The platform stores one `yahoo:^VIX` stream (D74): the VIX indicator and the `VIX_TERM` denominator both read it.
+9. **The producer.** Each regime tick begins the main-line run and one run for each beside version. It extracts the source data once and reads the committed inputs once, at one cutoff, for every version (amended by issue 1765; [`regime-engine.md` §8.0](technical/regime-engine.md)). A failed `v5` run never fails or changes the main-line run.
+10. **Serving.** `GET /api/dashboards/regime-snapshots` takes `methodology`. Without it the response is the main line, byte for byte as before. With `v5` it is the `v5` line in the same shape, and the response names the line in `methodology`. An unknown value is a 400. The regime page shows the tag when its URL names a methodology.
+11. **D94, amended for `v5` only.** `REGIME_BACKTEST_RULES` declares the options the reference backtest of each version runs with. `v3` and `v4` declare D94's rules, so their backtests do not change. `v5` declares the rule set its golden was published with: a label trades at the close of its own day, every market trades on every axis day, cash earns the T-bill quote read as a yearly yield, the Sharpe ratio is taken on pre-cost daily returns with no cash subtraction, and the in-sample period ends on 2024-01-31. D94's rejection of same-close execution, its market calendars, its cash basis, its Sharpe rule and its adoption-date split keep applying to the main line unchanged. The `v5` results are labelled hypothetical: no real strategy could have traded at the close that set the label. `REGIME_ADOPTION_DATE.v5` is 2026-11-23, the day the model was chosen. It is not the `v5` split date.
+12. **The acceptance.** The platform implementation reproduces the downstream golden (`outputs.json`, SHA-256 `03b9633d2127b0eb1daad39d8d33a850a8c9f4b32ae10b6a4fbdb0faa2a25fae`, 3,124 days from 2018-04-28 to 2026-11-16) byte for byte from a committed fixture, in the required analyst-sdk job. Where the downstream specification and the golden differ, the port follows the golden.
+
+**Why.** The model existed only in the downstream repository. The platform now computes, stores and serves it, so that copy is no longer the only implementation. D84 says a version change restates the served history once, and the request forbids any restatement of the deployed figures, so `v5` cannot be the served line. Its published figures are fixed by a frozen golden, so its backtest keeps the rules those figures were published with.
+
+**Rejected.** Making `v5` the served line: that restates the served history (D84) and is a later, explicit decision. A second backtest constant used only by the golden check: the published `v5` backtest and the golden's backtest block are one computation. Replaying the 57 archived production runs under `v5` in production: the platform's `v5` history starts at its first `v5` run (D83 item 5), and the golden is reproduced in CI. Editing `INDICATORS`, or any change to a `v3` or `v4` figure, default, golden, stored row or frozen report.
+
+## D97 — The deposit page's wallet layer reads and sends on chain from the browser, through Reown under a narrow CSP (issue 1615; narrows D24's client-side feed guard)
+
+**Status:** accepted by the owner (lucky, 2026-11-26). Drafted by the agent with issue 1615 (pr 1656). `frontend/public/assets/js/app/lib/deposit/wallet.js`, `frontend/public/assets/js/vendor/rm-appkit-1.8.24.min.js`, `scripts/vendor/rebuild-appkit.ts`, `scripts/vendor/appkit/`, `scripts/lib/website-image.ts` (`WEBSITE_CSP`), `website-server/Caddyfile`, `website-server/nginx.conf`, `scripts/tests/unit/website-csp.test.ts`, `scripts/tests/unit/no-client-side-feeds.test.ts`, `frontend/test/browser/deposit-wallet.spec.ts`, `frontend/test/deposit-fork/deposit-fork.spec.ts` (issue 1778: a test wallet connects through the modal and requests a deposit on an anvil fork of Base, under the same policy).
+
+**Decision.**
+
+1. **The wallet kit.** The deposit page connects wallets with Reown AppKit and its wagmi adapter, vendored as one file. Reown is what carries WalletConnect, which mobile wallets and Safe need. Browser extension wallets, Coinbase Smart Wallet and Base Account connect through the same kit.
+2. **The guard's scope.** D24's guard (`no-client-side-feeds.test.ts`) keeps every dashboard served from Postgres. It does not cover the wallet layer: the vendored kit and the files directly under `assets/js/app/lib/deposit/`. A holder's wallet session reads their own balance and position and signs their own transactions, which no server can do for them. Every other file under `frontend/public/` stays held to the guard.
+3. **The CSP.** The site's policy adds exactly what the kit needs: Reown's RPC and project config (`rpc.walletconnect.*`, `api.web3modal.*`), the WalletConnect relay (`wss://relay.walletconnect.*`), the Verify frame, `fonts.reown.com`, and `blob:` images. `mainnet.base.org` is approved as the kit's own fallback when Reown's RPC refuses a read. Email and social login are off, so `secure.walletconnect.org` is not approved. The three copies of the policy are held equal and per directive by `website-csp.test.ts`.
+4. **No inline scripts.** The Coinbase and Base Account SDKs inject an inline telemetry script by default. Both are configured with telemetry off, so the policy keeps refusing inline scripts.
+5. **The bundle.** `scripts/vendor/appkit/` pins the kit's inputs: exact versions, a lockfile and the entry. `bun run vendor:appkit` rebuilds the bundle with the pinned Bun, and `bun run check:appkit` fails web-client CI on any byte or banner difference.
+
+**Why.** The deployed CSP refused the kit's services, so wallets could not connect after a deploy while local preview, which sends no CSP, worked. The guard from D24 failed on the deposit page because it treats any chain read in the browser as a dashboard feed. Signing cannot move to the server, so the rule is narrowed to the files that sign, not relaxed for the site.
+
+**Rejected.** Dropping Reown for plain wagmi connectors: mobile wallets and Safe would lose WalletConnect, and issue 1615 keeps the wallet providers. Moving the page's position reads to the backend now: the wallet session reads the connected holder's own state, and a backend copy would be a second reader of the same chain state. Adding `'unsafe-inline'` to `script-src` for the SDKs' telemetry. Exempting all of `frontend/public/assets/js/vendor/` or all of `lib/`.
+
+## D98 — Per-asset trading is an option of the drifting simulator, and one preset holds the optimizers page's values (issue 1766; D94 item 2 stays the default)
+
+**Status:** proposed. Drafted by the agent with issue 1766 (pr 1780); the owner accepts it. `packages/analyst-sdk/src/analyze/backtest.ts`, `packages/analyst-sdk/src/analyze/equity-curves.ts`, `packages/analyst-sdk/src/analyze/curve-checks.ts`, `packages/analyst-sdk/src/allocate/weighting-rules.ts` (`OPTIMIZERS_PRESET`), `packages/analyst-sdk/src/archive/reader.ts` (`latestStoredSeries`), `docs/technical/analytics-requirements.md` sections 5.3, 5.4 and 5.7.
+
+**Decision.**
+
+1. **Defaults.** Every new option on an existing function defaults to what analyst-sdk 0.9.0 does. No published figure, golden, methodology or stored row moves.
+2. **Per-asset trading is an option (D94 item 2 unchanged).** `simulateDrift` accepts `execution` (`whole-book` default, `per-asset`), `lagCount` (`axis-days` default, `asset-sessions`), `calendarDay` (`axis-day` default, `asset-session`) and `missingTarget` (`skip` default, `hold`). The whole-book rule of D94 item 2 stays the default. Under `per-asset` each asset trades on its own open days; sales fill first, purchases share the cash on hand, and a purchase cut short stays open until a sale funds it. There is no borrowing.
+3. **One preset.** `OPTIMIZERS_PRESET` holds every value the optimizers page computes with: one trading-rule set for every curve (per-asset execution at a lag of one session of each asset, a monthly rebalance on each asset's own first open day, a day with no target held, 10 basis points), its cash basis `discount`, the six rules' parameters, the asset classes, the risk-on shares, the weekday sampling and the evaluation windows. The backend and the workbench read it and keep no copy.
+4. **Building blocks.** The cash rate, the newest stored version of any storage key, the equity-curve sampling and windows, the six weighting rules and the output checks are SDK functions, so the backend holds no portfolio math (D57).
+
+**Why.** The workbench's experiment-lex-equity-lucky-rev (research-workbench pull request 46) ran every curve after the label on local copies of SDK logic. The backend that serves those figures may hold none (D57).
+
+**Rejected.** A `targetChange` option: trading only the assets whose own weight changed gave byte-identical outputs on the workbench golden. Changing any default. A plain floating-point mode (D78). Per-asset options on `simulatePortfolio`, `computeBacktest`, `markowitzBacktest` and the research comparisons.
+
+## D99 — The v5 run of each regime tick computes, freezes and serves every portfolio backtest of the /optimizers page (issue 1767; an exception to D94 items 3 and 4 for these curves only)
+
+**Status:** proposed. Drafted by the agent with issue 1767 (pr 1782); the owner accepts it. `packages/analyst-sdk/src/analyze/regime-versions.ts` (`REGIME_PORTFOLIO_BACKTESTS`), `packages/analyst-sdk/src/series-ids.ts` (the `portfolio` consumer), `packages/analyst-sdk/src/report/optimizers.ts` (`portfolioBacktestsArtifact`, `shapeOptimizers`), `backend/src/analytics/portfolio-backtests.ts`, `backend/src/analytics/compute.ts`, `backend/src/analytics/store/output-snapshot-store.ts`, `backend/src/analytics/report/projections.ts`, `backend/src/api/routes/dashboards.ts`, `backend/migrations/0137_portfolio_backtests_artifact.sql`, `contract/src/dashboards.d.ts` (`OptimizersResponse`). Methodology in [`docs/technical/regime-engine.md` §13.8](technical/regime-engine.md#138-the-portfolio-backtests-issue-1767-d99).
+
+**Decision.**
+
+1. **Where it runs.** `REGIME_PORTFOLIO_BACKTESTS` holds one row per methodology version: null for `v3` and `v4`, and for `v5` the preset `OPTIMIZERS_PRESET` (D98), whose one trading-rule set holds the cash basis. A regime run whose version has a row computes the portfolio backtests inside that run, after its kept record, its reference backtest and its rows are built. Today that is the `v5` run of every producer regime tick, on the tick's own schedule. No timer, worker lane or `job_schedules` row is added, and no backend file compares a version tag.
+2. **No portfolio math in the backend (D57).** The stage calls only SDK functions: `labelStrategyCurves`, `computePortfolioWeighting`, the three output checks and `portfolioBacktestsArtifact`. Any check sentence fails the stage.
+3. **The inputs.** The run's own kept record (axis, composite and panel labels) and the five prices of its committed read: `research:BTC-USD`, `backtest:ETH-USD`, `backtest:^GSPC`, `yahoo:GLD` and `backtest:DTB3`. The `v5` series mapping reads `research:BTC-USD` and `yahoo:GLD` under a `portfolio` consumer, so the run's vintage pins all five as read members. A run whose version has a row acquires `research:BTC-USD` in its extract, through the tick's shared memo, requested by its own run id. The main-line keys and acquisitions do not change.
+4. **Storage.** The result is frozen as the artifact kind `portfolio_backtests` (migration 0137): an array of one element, in canonical JSON. The API adds the kind from the run's methodology label; a package that carries it for a run whose version has no row is a 400 and writes nothing. Its `natural_keys` is NULL, and no publication selection reads it. The run's report records the stage's outcome and the artifact checksum.
+5. **Failure isolation.** A stage that throws, a price key with no rows, an invalid price or a check sentence is a warn stage whose message starts `portfolio backtests failed`. The run keeps its rows and its reference backtest, succeeds, and freezes no `portfolio_backtests` artifact. No `v3`, `v4` or `v5` regime figure moves either way.
+6. **Serving.** `GET /api/dashboards/optimizers` serves the newest `portfolio_backtests` artifact, shaped by `shapeOptimizers`: a separate, labelled view of the newest run's whole-history recomputation (D83 item 4), never a dated published line. A found answer is cacheable for 300 seconds with a weak ETag of the checksum and the query; the API process caches the parsed payload by checksum (D83 item 9).
+7. **Trading rules.** Every curve, Lex's weighting rules among them, trades under D94's execution, calendar and cash rules (next session on each asset's own calendar, the discount quote's bond-equivalent yield), through `OPTIMIZERS_PRESET.trading`. The results are labelled hypothetical.
+8. **D94 items 3 and 4, an exception for these curves only.** Every curve reports a since-inception window and trailing 12-, 36- and 60-month windows, with no adoption-date split. `REGIME_BACKTEST_RULES.v5` and D96 are unchanged.
+9. **The optimizers non-goal.** The analytics module still chooses no weights of its own. The backend computes the weighting rules only through SDK functions, under the preset.
+
+**Why.** The /optimizers page was a committed file that nothing regenerated. Its figures are a function of the `v5` labels and five stored prices, so the `v5` run that already holds both computes them, and its vintage makes them reproducible. A model published beside the main line keeps the rules its figures were published with (D96), so these curves keep the preset's windows and are labelled hypothetical.
+
+**Rejected.** Storing the result on the `v5` as-of row's backtest or an extras field: the `v5` reference backtest must not change, and rich detail moves out of rows (issue 1765). Writing it to the `regime_snapshots` table, which a `v5` run never writes (D96 item 7). A dated published line selected per day under D83: the route serves the newest run's result, and past results stay in the frozen artifacts and the archives. A new timer, env key, compose change or cron change.
+

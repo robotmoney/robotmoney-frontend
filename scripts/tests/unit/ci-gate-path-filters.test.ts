@@ -25,7 +25,7 @@ const read = (name: string) => readFileSync(join(wfDir, name), "utf8");
 // convention that sibling unit files stay independent of each other's
 // internals (see that file's own header comment).
 const E2E_WORKFLOWS = ["e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"];
-const PATH_GATED_WORKFLOWS = ["backend.yml", "contract.yml", "analyst-sdk.yml", "integration.yml", "web-client.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"];
+const PATH_GATED_WORKFLOWS = ["backend.yml", "contract.yml", "analyst-sdk.yml", "csvb.yml", "integration.yml", "web-client.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"];
 
 interface FilterStep {
   uses?: string;
@@ -140,7 +140,30 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
     // Issue #1095: the SDK is its own gated workflow AND the backend's, because
     // the backend re-exports it and copies it into its image. The domains that
     // take the whole backend take it too.
-    ["packages/analyst-sdk/src/run.ts", ["analyst-sdk.yml", "backend.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
+    // Issue 1765: csvb reaches the SDK's exports map, src/ (its audit replays
+    // through src/replay, which reaches the engine and model code), node/
+    // through bin/backups-dir.ts, the inventory and universe data, and the
+    // raw-history fixture its audit builds runs from, so each selects csvb.yml.
+    ["packages/analyst-sdk/src/run.ts", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
+    ["packages/analyst-sdk/src/replay/replay.ts", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
+    ["packages/analyst-sdk/src/engine/run-model.ts", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
+    ["packages/analyst-sdk/node/backups-dir.ts", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
+    ["packages/analyst-sdk/bin/backups-dir.ts", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
+    ["packages/analyst-sdk/package.json", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
+    ["packages/analyst-sdk/inventory/research-series.json", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
+    ["packages/analyst-sdk/universe/base-universe.json", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
+    ["packages/analyst-sdk/tests/fixtures/raw-indicator-history.csv", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
+    // An SDK command csvb never loads, and an SDK test, do not select csvb.yml.
+    ["packages/analyst-sdk/bin/regime.ts", ["analyst-sdk.yml", "backend.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
+    ["packages/analyst-sdk/tests/replay.test.ts", ["analyst-sdk.yml", "backend.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
+    // csvb's own code: its suite, and the backend's (packages/**), which runs
+    // the csvb and archive route parity.
+    ["packages/csvb/src/audit/replay.ts", ["backend.yml", "csvb.yml"]],
+    // Issue 1765: backend tests import the operator and release tools they
+    // prove, so a change there alone selects backend.yml.
+    // scripts/release stays out of integration (see the directory guard below).
+    ["scripts/ops/analytics-storage-baseline.ts", ["backend.yml", "integration.yml"]],
+    ["scripts/release/analytics-load-check.ts", ["backend.yml"]],
     // A unit test cannot change what the integration suite or the live stack
     // sees, so a PR touching only unit tests selects neither (unit.yml, which
     // is not path-gated, still runs it).
@@ -183,6 +206,10 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
     ["frontend/public/assets/js/app.js", ["web-client.yml", "e2e-web.yml"]],
     ["frontend/public/assets/css/x.css", ["web-client.yml", "e2e-web.yml"]],
     ["playwright.config.ts", ["web-client.yml", "e2e-web.yml"]],
+    // The deposit fork spec and its own config (issue 1778): web-client's
+    // deposit-fork job runs them; e2e-web takes the spec with all of frontend/.
+    ["playwright.fork.config.ts", ["web-client.yml"]],
+    ["frontend/test/deposit-fork/deposit-fork.spec.ts", ["web-client.yml", "e2e-web.yml"]],
     ["frontend/public/views/home.html", ["web-client.yml", "e2e-web.yml"]],
     ["frontend/public/data/deposit/vaults.json", ["web-client.yml", "e2e-web.yml"]],
     ["frontend/public/skills/deposit/SKILL.md", ["web-client.yml", "e2e-web.yml"]],
@@ -290,7 +317,9 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
   test("every scripts/ and scripts/tests/ directory is selected by integration or deliberately skipped", () => {
     // scripts/release: the release runner (D61) runs on the control machine over ssh;
     // its logic is unit-tested (release-run.test.ts) and no integration suite boots it.
-    const SKIPPED_BY_INTEGRATION = new Set(["scripts/tests/unit", "scripts/release"]);
+    // scripts/vendor: the vendored wallet kit's pinned inputs and rebuild (issue 1615);
+    // web-client runs `check:appkit` on them, and no integration suite loads them.
+    const SKIPPED_BY_INTEGRATION = new Set(["scripts/tests/unit", "scripts/release", "scripts/vendor"]);
     const patterns = patternsFor("integration.yml");
     const dirs = [
       ...readdirSync(join(repoRoot, "scripts"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => `scripts/${d.name}`),

@@ -28,18 +28,27 @@ convention.
 
 ## 1. The one-sentence answer
 
-**`packages/analyst-sdk/src/analyze/compute.ts`'s `computeRegime`, invoked by
-`backend/src/analytics/index.ts::runAnalytics`, is the file that computes the published
-macro/on-chain regime index.** `contract/src/regime.js` is the shared
+**`packages/analyst-sdk/src/analyze/compute.ts`'s `computeRegime`, reached through
+the SDK's `runModel` from `backend/src/analytics/compute.ts::computeModel`, is the file
+that computes the published macro/on-chain regime index.** `computeModel` runs one
+model for one ledger run; the producer's regime tick and
+`backend/src/analytics/index.ts::runAnalytics` call it (§8.0). `contract/src/regime.js` is the shared
 0.33/0.67 bucketing *rule* (not the composite math), and
 `backend/src/analytics/analyze/regime.ts` is a dead, unused second
 implementation — see §7.
+
+Since issue 1765 `computeRegime` is the recompute driver of the SDK's staged
+regime engine (`packages/analyst-sdk/src/engine/`, §8.3): every figure comes
+from its score, fit and combine stages, and `analyze/compute.ts` keeps the
+names callers import.
 
 The compute code lives in `packages/analyst-sdk/src/` (D57). The backend's
 `backend/src/analytics/analyze/*.ts` and `backend/src/analytics/transform/*.ts`
 files are one-line re-exports of it, apart from the dead `analyze/regime.ts`.
 In this document a path that starts `analyze/` or `transform/` names the package
-file, and `analytics/index.ts` names `backend/src/analytics/index.ts`.
+file, and `analytics/index.ts` names `backend/src/analytics/index.ts` (likewise
+`analytics/extract.ts`, `analytics/inputs.ts`, `analytics/compute.ts` and
+`analytics/publish.ts`).
 
 ## 2. Indicator universe
 
@@ -74,16 +83,21 @@ is not duplicated here.
 
 `COLLECTED_SERIES` in `packages/analyst-sdk/src/extract/collected-series.ts`
 declares series that are fetched, stored and served on the public raw-history
-route, but never scored. It holds one entry, `BAA10Y` (FRED `BAA10Y`, Moody's
+route, but never scored on the main line. It holds `BAA10Y` (FRED `BAA10Y`, Moody's
 seasoned Baa corporate yield minus the 10-year Treasury yield, history from
-1986-01-02). An entry has `id`, `name`, `source`, `series`, `unit`,
-`source_url` and `description`, and no scoring field. `collectionRegistry()`
+1986-01-02) and, since issue 1753, the five raw series methodology `v5` reads
+(§13): `FED_SURPLUS_MONTHLY` (FRED `MTSDS133FMS`), `US_GDP` (FRED `GDP`),
+`CBOE_VIX3M` (Yahoo `^VIX3M`), `CBOE_SKEW` (Yahoo `^SKEW`) and `SPX_VOLUME`
+(the volume of the Yahoo `^GSPC` chart response the run already requests).
+An entry has `id`, `name`, `source`, `series`, `unit`,
+`source_url` and `description`, an optional `field` (`volume`), and no scoring field. `collectionRegistry()`
 returns `INDICATORS` then `COLLECTED_SERIES`, and an id in both throws at
 module load. The fetch, merge and store of a run, the producer's gap catch-up,
 `fetchAll`'s default list, the floor-seed generator, `sourceCalendar` and the
 admin raw-series allowlist read that combined list. Every scoring reader reads
-`INDICATORS` only, so a collected series changes no figure. It is no
-`REGIME_STORAGE_KEYS` member and no run.ts `READ_IDS` member.
+`INDICATORS` only, so a collected series changes no main-line figure. It is no
+`REGIME_STORAGE_KEYS` member and no run.ts `READ_IDS` member. A `v5` run reads
+the five through its own mapping (`seriesMappingFor("v5")`), never the main-line one.
 
 To score a collected series, an analyst moves its entry from
 `COLLECTED_SERIES` into `INDICATORS` and adds `panel`, `sign`, `transform`,
@@ -158,8 +172,8 @@ a published number ships with a new methodology version.
    compared only to its own history — a macro spread in percentage points and
    a DeFi TVL figure in tens of billions of dollars become directly
    comparable 0..1 quantities without any manual unit reconciliation.
-2. **Sign alignment** — `sign >= 0 ? rank : 1 - rank` (inline in
-   `computeRegime`, `analyze/compute.ts:87`), driven by the indicator's `sign`
+2. **Sign alignment** — `sign >= 0 ? rank : 1 - rank` (the score stage,
+   `scoreIndicators` in `engine/score.ts`), driven by the indicator's `sign`
    field. After this step, `1.0` always means "most risk-on this indicator has
    been within its rank window," regardless of whether the raw series moves with or
    against risk appetite.
@@ -180,22 +194,27 @@ a published number ships with a new methodology version.
 ## 5. Panel → composite → bucketing → smoothing
 
 - **Panel index** — the weighted mean of that panel's sign-aligned percentiles
-  on each day (`weightedMeanOnDay`, `analyze/compute.ts:247`), using the
+  on each day (`weightedMeanOnDay`, `engine/combine.ts`), using the
   weights from step 3 above.
 - **Composite** — the naive 1/n mean over the included panels (`PANELS`, from
   `PANEL_MEMBERSHIP`; `computeRegime` in `analyze/compute.ts`). Under `v4` it is
   NaN, and its label null, on a day any included panel has no index (issue
   1741, D93, which amends D89 item 2). `v3` averages the panels finite that
   day. Today that is macro, onchain and
-  factor, one third each (D89). `analytics/index.ts` calls `computeRegime`
-  twice: `r2` over `PANELS` (the composite) and `r3` over `ALL_PANELS` (the
-  index of every panel, included or not). Before issue 1708 the composite was
+  factor, one third each (D89). `analytics/compute.ts` reads two results of
+  one `runModel` call (`factor: true`): `result` over the included panels (the
+  composite) and `factor` over `ALL_PANELS` (the index of every panel, included
+  or not). Since `PANELS` equals `ALL_PANELS`
+  in the same order, and the composite sums the panels in the order given,
+  the main line computes once and `factor` is `result` (issue 1765). A run
+  given another panel set (the two-panel replay below) computes a second panel
+  set over `ALL_PANELS`. Before issue 1708 the composite was
   macro and onchain only. The frozen originals under
   `packages/analyst-sdk/tests/fixtures/originals` are replayed with that
   two-panel set (`runRegime(..., { panels: ["macro", "onchain"] })`, CLI
   `--panels macro,onchain`).
 - **Bucketing** — the composite itself is bucketed by `bucketFn`
-  (`analyze/compute.ts`): `< 0.33 → risk_off`, `> 0.67 → risk_on` (strict,
+  (`engine/combine.ts`, re-exported by `analyze/compute.ts`): `< 0.33 → risk_off`, `> 0.67 → risk_on` (strict,
   exclusive upper), else `neutral`. `NaN → null`. The composite is already a
   normalized 0..1 number (a mean of weighted means of percentile ranks), so it
   is not ranked a second time before the cut (methodology `v4`,
@@ -215,7 +234,7 @@ a published number ships with a new methodology version.
   `contract/src/regime.js`'s `classifyRegime` is a *different, secondary*
   function that exists for other surfaces to reuse the same 0.33/0.67
   thresholds, not the thing that labels `/regime`.
-- **Smoothing** — `smoothRegimes` (`analyze/compute.ts`) turns the raw
+- **Smoothing** — `smoothRegimes` (`engine/combine.ts`, re-exported by `analyze/compute.ts`) turns the raw
   daily bucket into the published label via **5-day confirmation** (a new
   bucket must hold for `CONFIRMATION_DAYS = 5` consecutive days before the
   published label moves) **OR 2σ fast-track** (`FAST_TRACK_SIGMA = 2.0`): if
@@ -358,7 +377,7 @@ classification. Neither is the production path:
   `bucketFn` either.
 
 **The one production classifier is `bucketFn` in `analyze/compute.ts:266`,**
-fed by `computeRegime`, invoked from `analytics/index.ts::runAnalytics`. If
+fed by `computeRegime`, reached through `runModel` from `analytics/compute.ts`. If
 you're reconciling a published regime label against the methodology, this is
 the function to read.
 
@@ -375,8 +394,8 @@ match this document.
 flowchart TD
     A["access: liveDataSource.fetchIndicators\naccess/data-source.ts"] --> B["extract: per-source parsers\nextract/sources.ts, fred.ts, yahoo.ts,\ndefillama.ts, coinmetrics.ts, ..."]
     F["store: loadRawIndicatorHistory\n(persisted floor)\nstore/raw-history-store.ts"] --> M
-    B --> M["mergeSeries (fetched wins on overlap)\ntransform/math.ts::mergeSeries\ncalled from index.ts::runAnalytics"]
-    M --> G["store: saveRawIndicatorHistory\n(merged floor persisted back)\nstore/raw-history-store.ts"]
+    B --> M["mergeSeries (fetched wins on overlap)\ntransform/math.ts::mergeSeries\ncalled from analytics/extract.ts::extract"]
+    M --> G["store: saveRawIndicatorHistory\n(only the points that change the floor)\nstore/raw-history-store.ts"]
     M --> H["align: alignDailyForwardFill /\nalignDailyZeroFill + buildDateAxis\ntransform/math.ts"]
     H --> I["transform: applyTransform per\nindicator.transform\ntransform/transforms.ts::applyTransform"]
     H --> AGE["forwardFillAge (#402 cap input)\ntransform/math.ts::forwardFillAge"]
@@ -394,9 +413,83 @@ flowchart TD
     T --> U["view: /regime, /regime_eq\nfrontend/public/views/regime*.html"]
 ```
 
-Every stage above is orchestrated end to end by
-`backend/src/analytics/index.ts::runAnalytics` — the entry point named in
-`README.md`'s pointer paragraph.
+Every stage above runs in the analytics stage modules (§8.0). The producer's
+regime tick (`backend/src/producer/index.ts::runRegimeTick`) runs them for every
+live model at once; `backend/src/analytics/index.ts::runAnalytics`, the entry
+point named in `README.md`'s pointer paragraph, runs them for one run.
+
+### 8.0 The stages and the producer tick (issue 1765, phase 3)
+
+`backend/src/analytics/` splits one run into four stage modules:
+
+- **`extract.ts`** is the only stage that calls the source. It reads the raw floor
+  (`raw_indicator_history`) once, fetches every series any live model reads
+  (`collectionRegistry`: the registry and the collected series, including the
+  five `v5` reads) in one acquisition pass, merges, and writes back only the
+  points that change the floor. It also fetches the backtest extras, cut at the
+  as-of day, and collects the model portfolio inventory. A research run also
+  fetches its research inputs and writes the fresh MNA rows here.
+- **`inputs.ts`** turns what extract collected into one model's input: the day
+  rule (§8.1), the committed ledger read (AN-16), the model's slice of that read
+  (`inputHistoryFromStorage` of the values under the model's own read keys,
+  `readKeysOf` of its series mapping), the floor fallback for a source that
+  records no acquisition, the ratio step and its dropped ratios (D-h), and the
+  input evidence (issue 1421).
+- **`compute.ts`** makes one `runModel` call and one `publishedRows` call per
+  model (the SDK's engine and its one row builder). The model value decides
+  everything: `model.history` picks the engine (a kept model reads its kept
+  days first), and the backtest runs under `model.backtest`. The correlations
+  and the backtest stay on the platform, so their failure degrades the run to a
+  warning, as before. No file under `backend/src/analytics` calls
+  `computeRegime`, `computeKeptRegime` or a row builder directly, and none
+  branches on a version literal (`scripts/tests/unit/regime-seam-guard.test.ts`).
+- **`publish.ts`** begins the ledger run before any source call, freezes the
+  vintage, submits the telemetry and the one terminal package.
+
+`runAnalytics` (`index.ts`) is a thin wrapper over these stages for one model,
+plus the research signals: every worker, script and test caller uses it.
+
+**The producer tick.** `runRegimeTick` runs every live model of a regime tick (the
+main line, then each version `REGIME_LINE` marks `beside`) over one extract and
+one committed read:
+
+1. Begin the main-line run, then each beside run in its own `try`. A beside
+   run that cannot begin is logged (`regime failed for methodology <v>`) and
+   dropped from the tick. The main line's begin failure is the tick's error;
+   the beside runs still go on.
+2. Extract once, recorded in every run's telemetry.
+3. Read the committed inputs once, at one database-clock cutoff, for the union
+   of the models' storage keys (`GET /api/analytics/committed-inputs` with one
+   `methodology` parameter per model).
+4. For each model, main line first: slice the read, `runModel`, `publishedRows`,
+   then freeze its vintage with its own run id and methodology, the SHARED
+   cutoff, and only the version ids under its own read keys (the vintage
+   refuses an id outside its methodology's keys), then submit its terminal
+   package.
+
+A failed beside run is logged with the phrase `regime failed` (the standing soak
+check reads it) and never changes or fails the main-line run. A failed main-line
+run does not stop the beside runs. The tick answers with the main-line run's
+result, or throws its error. Research ticks keep their own path: one
+`runAnalytics` run with its own extract. Pinned by
+`backend/tests/producer-tick-extract-once.test.ts` and
+`backend/tests/producer-boundary.test.ts`.
+
+**The raw floor.** A run reads `raw_indicator_history` once and sends the floor
+writer only the points whose stored value is absent or beyond the key's D56
+tolerance (`withinTolerance`, the store's own rule). It builds the floor as
+committed from the same rule instead of reading it back. The regime computes
+from the ledger heads, not the floor, whenever its registry fetch recorded
+acquisitions (AN-16); the committed floor is its input only for a source that
+records none (hermetic, fixture). No other reader needs a run's write-and-read
+round trip, because each reads the table itself: the store's own tolerance check
+(`store/raw-history-store.ts`), the floor seed gap fill (`store/floor-seed.ts`),
+the seed provenance cleanup (`store/seed-provenance.ts`), the admin views
+(`api/routes/admin.ts`), the public analytics archive
+(`api/routes/public-analytics.ts`), the gap detector (`ops/gap-detector.ts`), the
+cutover parity check (`analytics/cutover/parity.ts`) and the series registry
+(`ops/series-registry.ts`). A tick whose provider serves the values the floor
+holds writes no point and moves no row's `xmin`.
 
 ### 8.1 Run semantics (as-of, forward-fill, replay)
 
@@ -496,8 +589,9 @@ construction.
 **Persistence tolerance (D56) and the committed dataset.** A point within its
 source's D56 tolerance of the stored value is not rewritten (Yahoo ratios relative
 5e-6, Yahoo float32 relative 1e-6). Since issue 1421 a run computes only from what
-ingestion committed: `runAnalytics` runs every source call first, reads the raw
-floor back after writing it, and takes each backtest extra and research input from
+ingestion committed: a run makes every source call first (`analytics/extract.ts`),
+computes from the floor as committed (built under the same tolerance rule, §8.0)
+or from the ledger heads, and takes each backtest extra and research input from
 the ledger head `saveSourceAcquisition` returns for it. A within-tolerance re-fetch
 therefore reaches the computation as the stored value under the stored version, and
 a material revision as its new version, so a replay from the run's frozen vintage
@@ -573,8 +667,10 @@ backtest that trades them do.
 **The seam.** `prepareRegimeInputs` (`packages/analyst-sdk/src/prepare.ts`, shimmed
 at `backend/src/analytics/prepare.ts`) is the one place the axis, alignment,
 transforms, fill policies and forward-fill ages are built. Its callers are
-`backend/src/analytics/index.ts::runAnalytics` (production),
-`packages/analyst-sdk/src/run.ts::runRegime`, the research comparisons
+`packages/analyst-sdk/src/engine/prepare.ts::prepareModel` (the prepare stage of
+the SDK's engine, §8.3, which `runRegime`, `runModel` and `computeKeptRegime`
+run, and through `runModel` production's `backend/src/analytics/compute.ts`),
+the research comparisons
 `computeRegimeEqComparison` and `computeWeightingComparison`, and
 `backend/scripts/regime-goldens-regenerate.ts`. `scripts/tests/unit/regime-seam-guard.test.ts`
 fails on any other call to the axis or alignment primitives for regime inputs. See [D59](../decisions.md#d59).
@@ -621,6 +717,14 @@ and an `out_of_sample` block after it, because the version was tuned on the earl
 data. Sharpe is the daily post-cost return minus the same day's cash return, and the
 cash rate is the bond-equivalent yield of the DTB3 discount quote. The rules are in
 `analytics-requirements.md` section 5. No label, composite or methodology tag changes.
+
+These rules hold for the main line (`v3`, `v4`). `REGIME_BACKTEST_RULES` in
+`analyze/backtest.ts` declares the options the reference backtest of each version
+runs with, and `runAnalytics` and `runRegime` pass the row of the version they
+compute. The `v3` and `v4` rows are the defaults above, so their backtests do not
+change. Methodology `v5` is the one exception ([D96](../decisions.md), §13.6): it is
+published beside the main line, its figures are fixed by a frozen golden, and its
+backtest keeps the rule set it was published with. Its results are hypothetical.
 
 ### 8.1.2 Knowledge time (issue 1733, D92)
 
@@ -677,6 +781,16 @@ close; a raw close never changes. `COPPER_GOLD` and `BTC_ETH` (futures and crypt
 no dividends) keep the stored adjusted ratio. `SPX_TREND` reads `^GSPC`, an index
 whose adjusted close equals its close. Ingestion still stores all eight ratios
 (`STORED_RATIO_IDS`), because `v3` reads them; `v4` ignores a stored equity ratio.
+
+**Dropped ratios.** A ratio declared `"legs"` whose input carries its stored
+ratio and neither leg gets no weight and is listed in `droppedRatios` (D95 item
+12). `runRegime` records the list through the `onStoredOnly` hook of
+`ratiosFromLegs`; `runAnalytics` passes the same hook and exposes the list as
+the non-enumerable `__droppedRatios` on its results, so no report byte moves
+(issue 1765). On the platform an empty stored ratio counts as absent: a source
+cannot tell a stored but empty ratio from a missing one, so the backend drops
+it before the ratio step. A stored-declared ratio fetched empty is computed
+from its legs, and an empty ratio is never listed as dropped.
 
 **Cut at the as-of day.** `lastRaw` and every other field `prepareRegimeInputs`
 returns are cut at the as-of day (finding P1). `lastRaw` keeps the period date of
@@ -743,6 +857,64 @@ between the two lives in `packages/analyst-sdk/src/series-ids.ts`
   vintage and reloads it offline. The test rebuilds the committed golden report
   byte for byte.
 
+### 8.3 The staged engine (issue 1765)
+
+Every regime figure the SDK computes comes from one engine,
+`packages/analyst-sdk/src/engine/`, driven by a model value (`RegimeModel`,
+`MODELS`, `modelOf` in `src/model/`). The model states the registry, the
+derived series, the rules, the history mode, the panels and the backtest rules;
+the engine reads the model, never the version tag.
+
+| Stage | File | What it does |
+|---|---|---|
+| prepare | `engine/prepare.ts` | The run input through `prepareRegimeInputs` (D59), after `withDerivedSeries` when the model declares derived series (v5). |
+| score | `engine/score.ts` | Every registry indicator ranked once per axis within its rank window, sign-aligned. A recomputing run masks a day past the 120-day forward-fill cap first; a kept run reads no ages. |
+| fit | `engine/fit.ts` | Each panel's inverse-correlation weights on the days the driver fits. A panel reads only its own indicators. |
+| combine | `engine/combine.ts` | Panel indices, the composite over an explicit `included` list in panel order, its normalisation, the trailing percentiles and the labels, each rule read from the model's rules. Every array is new. |
+
+Two drivers run the stages (`engine/history.ts`):
+
+- **recompute** (v3, v4): score once with ages, fit the refresh calendar of the
+  rules (`refitDays`: every `intervalDays` from the anchor, plus the run's last
+  day under v3) once over every panel asked for, then combine once per panel
+  set. Each panel set's result has exactly the keys a run over that set alone
+  has, so a two-panel result never gains the factor panel's weights from the
+  shared fit. `computeRegime` is this driver over one panel set.
+- **kept** (v5, §13): score without ages, fit each day the run computes on that
+  day (every day of a first run; only the as-of day of a run given kept days),
+  lay the kept days and the computed ones on the axis, and derive the composite
+  and the labels. `computeKeptRegime` is this driver.
+
+`runModel(model, input, { asof, start, kept, included, panels, factor, cache, ... })`
+(`engine/run-model.ts`) prepares the input, runs the model's driver over every
+panel set asked for, and adds the correlations and the backtest. It returns the
+`RunResult` shape with the same JSON bytes, plus the model, the prepared inputs
+and one result per panel set as non-enumerable properties. `runRegime` is
+`runModel` behind its option checks, its input resolution, its ratio step and
+its day rule, and takes a `model` option. `replayRun` replays a run through
+`runModel` under `modelOf(version)`, with the kept days its report names.
+
+`computeRegime(panelData, dateAxis, options)` takes one options object
+(`panels`, `ages`, `maxForwardFillDays`, `rules`, `indicators`, `carried`,
+`recordWeightFits`) when called with exactly three arguments, the third a
+non-array object. Every other call is the positional form, deprecated for one
+release: its `version` maps to `REGIME_RULES[version]`, and `indicators`
+defaults to `INDICATORS`.
+
+**The stage cache.** `stageCache()` (`engine/cache.ts`) is a Map the caller
+owns, with hit and miss counters per stage. `runModel(..., { cache })` stores
+each stage's value under `<input digest>|<stage>|<canonical stage params>`. The
+input digest is the sha256 of the raw input, computed once per input object.
+Each stage's params name its rules and its upstream stage's params, so a
+research variant recomputes only the stages it changes: a new label cut runs
+the combine stage alone, and a new rank window scores again. A stage output is
+never hashed, because canonical JSON turns NaN into null. Cached values are
+shared between runs and must never be written to.
+`packages/analyst-sdk/tests/engine.test.ts` counts one score-stage miss for one
+v4 run, and `tests/model-equivalence.test.ts` proves `runModel` over each preset
+equals the engine it replaced, and the v4 report equals the committed golden
+byte for byte.
+
 ## 9. Deliberate v0 divergences
 
 v1's regime **procedure** (the pure math in `compute.ts`/`indicators.ts`/
@@ -757,7 +929,7 @@ three places:
    original vintages. v1 has no analogue:
    `analyze/regime-versions.ts::CURRENT_REGIME_VERSION = "v3"` explicitly
    means "no frozen lockout — every run recomputes the full history on
-   best-available raw data," and `analytics/index.ts::runAnalytics` persists
+   best-available raw data," and the backend's analytics run persists
    every row from that fresh recompute, every run. Measured effect on v0's
    own real data: max |Δcomposite| 0.0725, max |Δpercentile| 0.249, 9 regime
    labels differ over 2,960 published rows — before accounting for anything
@@ -796,13 +968,13 @@ three places:
 **Storage contract.** `raw_indicator_history` persists the **sparse merged
 real observations only** — never a dense forward-filled view
 (`store/raw-history-store.ts`). Forward-filling happens at **read** time
-(`alignDailyForwardFill`, called from `analytics/index.ts::runAnalytics`),
+(`alignDailyForwardFill`, reached from the backend's run through the SDK's `runModel`),
 never at write time. This is the deliberate divergence from v0's own storage
 shape (v0's `writeRawHistoryCsv` persists the dense aligned series — see A1's
 `writeLongHistoryCsv` row) and it is *why* v1 can compute an honest
 `forward_fill_age_days` per indicator per day (`forwardFillAge`,
 `transform/math.ts:352`, surfaced on every indicator in the regime snapshot
-by `buildRichIndicators`, `analytics/index.ts:529-549`): `0` on a day with a
+by `buildRichIndicators`, which the SDK's row builder `publishedRows` calls): `0` on a day with a
 real print, the day count since the last real observation otherwise, `NaN`
 before any observation has ever been seen, reset to `0` immediately on the
 next real print (no special-case "recovery" code path). `forward_fill_expired`
@@ -1445,7 +1617,10 @@ correction of a published figure stays an explicit act, never an automatic rewri
 - They are **VERSIONED**, and the version is **DISPLAYED**.
 - An admin may **refresh calculations**, which computes a **next** version.
 - **Computing a next version does NOT publish it.** Publishing is a separate,
-  explicit admin action.
+  explicit admin action. Methodology `v5` (issue 1753, §13) is computed on every
+  regime tick and published on a line of its own, beside the main line. It is
+  never the main line, and the admin publish workflow of this section is not
+  what publishes it.
 - A newly computed version **identical to the prior one is a NOOP** — which is
   equivalent to a passing audit, and is the normal expected outcome.
 
@@ -2303,6 +2478,223 @@ Each finding is recorded here and is not fixed by this change. Each becomes its 
 - `brief.researchSignals`: Rows dated exactly the session date.
 - `judge.brief`: As stored; carries the brief's uncut fields.
 - The v0 archive briefs under `frontend/public/data/swarm/briefs` carried `regime.correlations.forward`. The live brief carries none.
+
+## 13. Methodology v5, published beside the main line (issue 1753, D96)
+
+`v5` is the regime model the downstream repository calls `experiment-lex-equity`.
+The platform computes, stores and serves it. It does not replace the served
+methodology: `CURRENT_REGIME_VERSION` stays `v4`, and `REGIME_LINE` in
+`regime-versions.ts` declares `v3` and `v4` `main` and `v5` `beside`. No main-line
+figure, default, stored row or frozen report changes.
+
+### 13.1 The registry
+
+`INDICATORS` is not edited. `REGIME_REGISTRY` (`regime-versions.ts`) maps each
+version to its indicator list: `v3` and `v4` to `INDICATORS`, `v5` to
+`V5_INDICATORS` (`indicators.ts`). That list is
+`INDICATORS` in order with VIX scored in the factor panel, then four derived
+indicators. It has 30 entries.
+
+| Panel | Count | Members |
+|---|---|---|
+| `macro` | 8 | `T10Y2Y`, `DFII10`, `T5YIE`, `HY_OAS`, `DXY`, `ICSA`, `COPPER_GOLD`, `FISCAL` |
+| `onchain` | 10 | unchanged |
+| `factor` | 12 | `SPX_TREND`, `IWM_SPY`, `SPHB_SPLV`, `MTUM_SPY`, `IWF_IWD`, `XLU_SPY`, `XLP_XLY`, `SHILLER_CAPE`, `VIX`, `VIX_TERM`, `SKEW`, `UPVOL_SHARE` |
+
+All three panels are included. Every `v5` indicator keeps the forward fill of at
+most 120 days. Each derived indicator is a `DerivedSeries` declaration
+(`V5_DERIVED_SERIES` in `transform/derived.ts`) computed by `deriveSeries` from raw inputs as known on the
+day, never from a stored derived series.
+
+| Indicator | Panel | Sign | Definition | Dated |
+|---|---|---|---|---|
+| `FISCAL` | macro | +1 | Minus the plain in-order sum of the last 12 monthly observations of FRED `MTSDS133FMS`, divided by 1000, divided by the latest FRED `GDP` value public on the observation date, times 100. A GDP observation is public 120 calendar days after its date. | 43 calendar days after the monthly observation |
+| `VIX_TERM` | factor | +1 | The `^VIX3M` close over the `^VIX` close, on the dates both have one. | 1 calendar day later |
+| `SKEW` | factor | -1 | The `^SKEW` close. | 1 calendar day later |
+| `UPVOL_SHARE` | factor | +1 | Over the last 20 rows that have both a `^GSPC` close and a volume above 0: the volume on rows whose close is strictly above the previous row's close, divided by the total volume. The first value needs 21 rows. | 1 calendar day later |
+
+VIX keeps sign -1, the `level` transform and its registry dating. The lags are
+declared once, on the declarations, as `calendar-days` rules.
+
+### 13.2 The day
+
+A run as of day t resolves its inputs, cuts them at t, places them on the daily
+axis from 2018-01-01, carries each forward at most 120 days and transforms it.
+This is `prepareRegimeInputs` with `REGIME_RULES.v5` and the `v5` registry. The
+registry's own series are read by period date (`REGIME_KNOWLEDGE_TIME.v5` is
+false), and ratios are read as stored, from adjusted closes.
+
+- **Score.** The mid-rank of an indicator's value within its trailing
+  1095-calendar-day window including t. Each calendar day counts once, a carried
+  day included (`REGIME_OBSERVATION_WINDOWS.v5` is false). It needs 30 values. It is
+  aligned by sign: 1 minus the rank for sign -1.
+- **Weights.** Each panel's weights are fit on t, from the scores of the window
+  ending on t (`fitPanelWeights`). An indicator needs 60 scores. Its weight is the
+  normalised inverse of its mean absolute Pearson correlation with the other
+  eligible indicators of the panel, floored at 0.05 and capped at 0.25, with the
+  excess redistributed. The cap is not applied with fewer than four eligible
+  indicators. The refit interval is 1 day on the 2018-01-01 calendar, so no fit is
+  tied to the run's last day.
+- **Panel index.** The weighted mean of the day's scores present
+  (`weightedMeanOnDay`). It is not ranked again.
+
+### 13.3 The kept record
+
+`analyze/kept-regime.ts` computes the rest from kept days, through the kept
+driver of the staged engine (`keptHistory` in `engine/history.ts`, §8.3). A kept
+day is its date, its panel indices and its signed scores. The module lays the
+kept days on one daily axis, where a day with no kept figure is a gap, and
+derives in date order:
+
+- **Composite mean** m(t): the equal-weight mean of the included panel indices
+  present on t. It is undefined when none is present.
+- **Composite** c(t): the mid-rank of m(t) within every kept mean up to and
+  including t. It needs 30 means.
+- **Labels.** The composite label is cut at 0.33 and 0.67 on c and smoothed by
+  `smoothRegimes`. Each panel label follows the same rule on its panel index.
+
+A kept day never changes, and a day published late does not change a row already
+published. `compositePercentile` and the panel percentiles are null: `v5` has no
+trailing percentile.
+
+### 13.4 The run
+
+A `v5` run is a normal analytics run: `runAnalytics` with `regimeVersion` `v5`. It
+begins a ledger run stamped `v5`, reads its committed inputs, freezes its vintage
+and submits one terminal package. No migration inserts the methodology row: the
+first run does.
+
+- **The first run** finds no kept day. It computes every day from 2018-01-01 to the
+  day before its as-of day one by one from its own vintage, each fit on that day
+  from the scores up to that day, then its own day. Its artifact carries all those
+  rows.
+- **Every later run** reads the kept days before its as-of day
+  (`persistence.loadKeptRegimeDays`: the published `v5` line, date and three panel
+  indices), computes only its own day, and derives that day's composite and labels
+  from the kept days plus its own. Its artifact carries that one row. Its report
+  names the artifacts the kept days came from, so the run replays from its
+  vintage plus those artifacts.
+
+A row is written for every kept day that has a composite mean. Its composite and
+regime are null before the 30th mean, so a later run can rebuild the record. A
+reader is served only rows that have a label. The as-of row carries the 30
+indicator details, the panel weights with their fit date, the panels, the
+correlations and the backtest.
+
+The producer's regime tick (§8.0) begins the main-line run first, then one run
+for each beside version, extracts once for all of them and reads the committed
+inputs once for the union of their keys, so a tick makes one acquisition pass
+and one committed read. The `v5` run's vintage freezes the same cutoff as the
+main line's, with only the versions under its own keys. A failed `v5` run never
+fails or changes the main-line run.
+
+### 13.5 Storage, publication and serving
+
+A `v5` run's rows are frozen in `analytics_output_snapshots` under the artifact
+kind `regime_beside_snapshots` (migration 0136). The API picks the kind from the
+run's methodology label, never the client. The run's `regime_snapshots` artifact is
+the empty list, and its rows are not written to the `regime_snapshots` table. So
+the dashboards read, the parity sweep, the swarm brief's report lookup, the
+provider door and csvb's audit see exactly what they saw before.
+
+The publication selection (`cutover/ledger-current.ts`) takes the artifact kind
+and the methodology label, and applies the rule of D83 to the `v5` line unchanged.
+The days before the first `v5` artifact's as-of day come from that artifact. Each
+later day comes from the last artifact written during that day whose run has that
+as-of day. A day no run published is a gap.
+
+`GET /api/dashboards/regime-snapshots` takes `methodology`. Without it the
+response is the main line, byte for byte as before. With `v5` it is the `v5` line
+in the same shape, and the response names the line in `methodology`. An unknown
+value is a 400 that names the allowed values. A version that has published
+nothing answers `latest` null and an empty history. The regime page reads
+`?methodology=` from its own URL, passes it on both of its requests and shows
+the tag beside the title.
+
+The five raw series are collected by every regime run as collected series
+(§2.1). The committed-inputs read takes a methodology parameter (repeated, it
+reads the union of the named versions' keys), so a `v5` run reads, and its
+vintage freezes, the main-line regime keys plus the five. The
+platform stores one `yahoo:^VIX` stream (D74): the VIX indicator and the
+`VIX_TERM` denominator both read it, the denominator under its own input id.
+`UPVOL_SHARE` reads the run's own `^GSPC` closes, the backtest input `SPX`. No
+added series is required coverage: a missing one leaves its indicator missing
+under its fill policy.
+
+### 13.6 The backtest
+
+`REGIME_BACKTEST_RULES.v5` is the rule set the golden was published with:
+
+- a label trades at the close of its own day (`lagSessions` 0);
+- every market trades on every axis day, a closed day at its last close
+  (`calendars` `continuous` for both assets);
+- cash earns the previous day's T-bill quote read as a yearly yield compounded
+  over 365 days (`cashBasis` `yield`);
+- the Sharpe ratio is taken on the simulator's pre-cost daily returns with no
+  cash subtraction (`sharpeBasis` `returns`);
+- the in-sample period ends on 2024-01-31;
+- a trade costs 10 basis points of one-sided turnover.
+
+There is one rule set for `v5`. The backtest on the published as-of row and the
+backtest block of the golden are the same computation. `REGIME_ADOPTION_DATE.v5`
+is 2026-11-23, the day the model was chosen. It satisfies the adoption-date
+loader and is not the split date. D94 keeps applying to the main line unchanged.
+
+### 13.7 Exact reproduction, and the decided differences
+
+`packages/analyst-sdk/tests/fixtures/lex-equity-golden/` holds the golden's
+inputs: `runs.json.gz` (every finished regime run of csv-backups backup
+2026-11-17T000000Z that froze a vintage, and the 29 input series of the 57
+serving runs), the twelve supplementary files the golden's manifest names, and
+copies of the golden's `outputs.json` and `manifest.json`.
+`tests/regime-v5-golden.test.ts` computes the model with the SDK functions the
+backend calls and asserts the bytes equal `outputs.json` (SHA-256
+`03b9633d2127b0eb1daad39d8d33a850a8c9f4b32ae10b6a4fbdb0faa2a25fae`, 3,124 days).
+It runs in the required analyst-sdk job and needs no csv-backups access.
+`scripts/lex-golden-fixture.ts` rebuilds `runs.json.gz` from a local csv-backups
+folder, and `--check` fails when the committed file differs.
+
+- **Dating.** The downstream specification reads every series by knowledge time.
+  The golden reads the registry's own series by period date and lags only the
+  added series. The port follows the golden, because the golden is the acceptance.
+- **The denominator.** The check feeds the golden's own Yahoo `^VIX` file under
+  the denominator's input id. On the platform the denominator is the stored
+  `yahoo:^VIX` stream, whose values can differ from that file.
+- **Production history.** The platform's `v5` history starts at its first `v5`
+  run (D83 item 5). It equals the golden's rules, not the golden's days from
+  2026-09-21 on.
+
+### 13.8 The portfolio backtests (issue 1767, D99)
+
+`REGIME_PORTFOLIO_BACKTESTS.v5` names `OPTIMIZERS_PRESET` (D98), so every `v5`
+run also computes the backtests of the /optimizers page, after its kept record,
+its reference backtest and its rows are built
+(`backend/src/analytics/portfolio-backtests.ts`, called from `computeModel`).
+Its inputs are the run's kept record (the axis, the composite labels and the
+panel labels) and the five prices of the run's committed read, cut at the
+record's last day: `research:BTC-USD` and `yahoo:GLD` (the `v5` mapping's
+`portfolio` consumer, input ids `BTC` and `GLD`) and the backtest's ETH, S&P 500
+and DTB3 series. The run acquires `research:BTC-USD` in its extract through the
+tick's shared memo, so the tick makes no extra Yahoo request. The stage calls
+`labelStrategyCurves` and `computePortfolioWeighting` under the preset, then the
+three output checks; any sentence fails it. The element
+(`portfolioBacktestsArtifact`) is frozen as the run's `portfolio_backtests`
+artifact, with the run's vintage, which pins all five prices as read members.
+
+A failed stage is a warn stage `portfolio backtests failed: ...`. The run still
+succeeds with its rows and its reference backtest unchanged, and freezes no
+`portfolio_backtests` artifact. The `v5` rows, the `v5` as-of row's backtest,
+the `regime_snapshots` table and both regime-snapshots responses are
+byte-identical whether the stage succeeds or fails.
+
+`GET /api/dashboards/optimizers` serves the newest artifact, shaped by
+`shapeOptimizers`: the newest run's recomputation, never a dated published
+line. Every curve trades next session on each asset's own calendar and earns
+the discount quote's yield (D94's rules), and reports since-inception and
+trailing windows with no split day. The figures are hypothetical.
+`backend/scripts/portfolio-backtests-golden-check.ts` is the release evidence:
+run with a csv-backups checkout, it compares the stage's blocks with the
+workbench golden, every number equal as a double.
 
 ## See also
 

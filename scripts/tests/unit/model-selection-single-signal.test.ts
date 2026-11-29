@@ -105,7 +105,7 @@ const MODEL_ENV_YAML_KEY = /^\s{2,}([A-Z][A-Z0-9_]*MODEL[A-Z0-9_]*)\s*:/;
 const MODEL_ID_LITERAL = /["'](opencode\/[A-Za-z0-9][A-Za-z0-9._-]*)["']/;
 const MODEL_STRING_CONST = /export\s+const\s+[A-Za-z0-9_]*MODEL[A-Za-z0-9_]*\s*(?::[^=]+)?=\s*["']/;
 const REGISTRY_SYMBOL_IMPORT = /import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*["']([^"']+)["']/g;
-const REGISTRY_SYMBOLS = ["resolveAgentModel", "isKeylessModel", "keylessModel", "DEFAULT_AGENT_MODEL", "MODEL_FAMILIES"];
+const REGISTRY_SYMBOLS = ["resolveAgentModel", "isKeylessModel", "DEFAULT_AGENT_MODEL", "MODEL_FAMILIES"];
 
 /**
  * The competing model-selection paths present in `root`, or [] when
@@ -142,7 +142,7 @@ export function competingSelectionPaths(root: string): Finding[] {
       }
 
       // C. An exported model constant whose value is a STRING. A model constant
-      //    must be an expression over the registry (keylessModel(),
+      //    must be an expression over the registry (resolveAgentModel(),
       //    DEFAULT_AGENT_MODEL), never a hand-written id.
       if (MODEL_STRING_CONST.test(raw)) findings.push({ ...line, rule: "model-string-constant" });
 
@@ -283,7 +283,7 @@ describe("red controls: a reintroduced selection path is caught", () => {
 
   test("RULE C — a model constant DERIVED from the registry is fine", () => {
     const root = tree({
-      "scripts/lib/x.ts": 'import { keylessModel } from "./model-registry.ts";\nexport const REVIEW_MODEL = keylessModel();\n',
+      "scripts/lib/x.ts": 'import { DEFAULT_AGENT_MODEL } from "./model-registry.ts";\nexport const REVIEW_MODEL = DEFAULT_AGENT_MODEL;\n',
     });
     expect(competingSelectionPaths(root)).toEqual([]);
   });
@@ -363,6 +363,60 @@ describe("scripts/checks/check-model-selection.sh survives this diff", () => {
     expect(readdirSync(join(repoRoot, "scripts", "checks")).filter((f) => f.endsWith(".sh")).sort()).toEqual([
       "check-model-selection.sh",
       "check-no-test-imports-in-runtime.sh",
+    ]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 5. THE RETIRED FREE FAMILY IS SUGGESTED NOWHERE (issue 1776).
+//    The registry's keyless `free` family was retired on 2026-11-28 (D22): Zen
+//    removed its ids, so `AGENT_MODEL=free` is an unknown family. No message,
+//    comment, workflow, env example or eval doc may still offer it, and the
+//    judge policy's mirror list is gone. Comments count here: a comment that
+//    recommends a dead option is exactly what an operator copies. Tests are
+//    excluded because the refusal tests must name the selector they refuse.
+// ---------------------------------------------------------------------------
+const RETIRED_FREE_ROOTS = ["scripts", "backend", ".github", "evals", ".env.example"];
+const RETIRED_FREE_RE = /AGENT_MODEL=free\b|AGENT_MODEL:\s*["']free["']|FREE_FAMILY_JUDGE_MODELS/;
+const RETIRED_FREE_SKIP = new Set(["node_modules", ".git", "tests", "dist"]);
+
+export function retiredFreeMentions(root: string): string[] {
+  const hits: string[] = [];
+  const visit = (abs: string): void => {
+    if (statSync(abs).isDirectory()) {
+      for (const entry of readdirSync(abs)) if (!RETIRED_FREE_SKIP.has(entry)) visit(join(abs, entry));
+      return;
+    }
+    readFileSync(abs, "utf8").split("\n").forEach((text, i) => {
+      if (RETIRED_FREE_RE.test(text)) hits.push(`${relative(root, abs)}:${i + 1}: ${text.trim()}`);
+    });
+  };
+  for (const rel of RETIRED_FREE_ROOTS) {
+    const abs = join(root, rel);
+    if (existsSync(abs)) visit(abs);
+  }
+  return hits;
+}
+
+describe("the retired free family is suggested nowhere outside tests", () => {
+  test("the real tree names no AGENT_MODEL=free and no FREE_FAMILY_JUDGE_MODELS", () => {
+    expect(existsSync(join(repoRoot, "backend", "src", "swarm", "judge-model-policy.ts"))).toBe(true);
+    expect(retiredFreeMentions(repoRoot)).toEqual([]);
+  });
+
+  test("red control: each retired form is caught, comment or code", () => {
+    const root = tree({
+      "scripts/lib/a.ts": "// or set AGENT_MODEL=free to run keyless\n",
+      ".github/workflows/x.yml": '        AGENT_MODEL: "free"\n',
+      "backend/src/b.ts": "export const FREE_FAMILY_JUDGE_MODELS = [];\n",
+      ".env.example": "# AGENT_MODEL=free/nemotron-3-ultra\n",
+      [["scripts", "tests", "unit", "ok.test.ts"].join("/")]: 'expect(() => f({ AGENT_MODEL: "free" })).toThrow();\n',
+    });
+    expect(retiredFreeMentions(root).map((h) => h.split(":")[0]).sort()).toEqual([
+      ".env.example",
+      ".github/workflows/x.yml",
+      "backend/src/b.ts",
+      "scripts/lib/a.ts",
     ]);
   });
 });

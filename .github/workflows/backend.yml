@@ -104,6 +104,13 @@ jobs:
               - 'rollout-evidence/**'
               # The suite guard the job runs (issue 1421).
               - 'scripts/checks/assert-junit-suites.ts'
+              # Backend tests import the operator and release tools they prove
+              # (issue 1765): analytics-storage-baseline.test.ts runs
+              # scripts/ops/analytics-storage-baseline.ts, and the query-plan,
+              # load and preflight suites import scripts/release/. A change
+              # there alone must run the backend suite.
+              - 'scripts/ops/**'
+              - 'scripts/release/**'
 
   backend:
     needs: [changes]
@@ -249,7 +256,7 @@ jobs:
           bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/backend.junit.xml"
           tests/regime-fidelity.test.ts:7
           tests/backtest-correlations-fidelity.test.ts:7
-          tests/regime-replay-published.test.ts:8
+          tests/regime-replay-published.test.ts:10
           tests/analytics-offline-replay.test.ts:3
           tests/analytics-source-tolerance.test.ts:8
           tests/analytics-compute-from-vintage.test.ts:7
@@ -275,6 +282,66 @@ jobs:
           tests/analytics-ledger-cutover.test.ts:19
           tests/analytics-ledger-repair.test.ts:12
           tests/migrate-reclaim.test.ts:1
+      # Issue 1753: methodology v5 through the ledger, beside the main line.
+      # Three v5 runs freeze their rows as regime_beside_snapshots while the
+      # main-line table, response and brief lookup stay byte-identical; a failed
+      # v5 run leaves no beside artifact and the main-line run still publishes;
+      # the published rows are the SDK's rows exactly and the third run replays
+      # from its vintage and the artifacts its report names; migration 0136
+      # accepts the new kind with its row dates as natural keys; the endpoint
+      # serves a methodology line only when asked. Absent, short or skipped is red.
+      - name: Methodology v5 ledger proofs ran (issue 1753)
+        shell: bash
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/backend.junit.xml"
+          tests/regime-v5-ledger.test.ts:2
+          tests/regime-v5-sdk-equivalence.test.ts:1
+          tests/regime-beside-snapshots-migration.test.ts:4
+          tests/api/regime-snapshots.test.ts:24
+          tests/analytics-source-tolerance.test.ts:20
+      # Issue 1767: the v5 run of each regime tick computes, freezes and serves
+      # the portfolio backtests. The stage on issue 1766's committed fixture
+      # stays within the tolerance of Lex's file and equals the SDK functions;
+      # three producer ticks freeze one artifact per v5 run, acquire
+      # research:BTC-USD under the v5 run's id and pin the five prices, and a
+      # planted failure leaves every regime figure byte-identical; the stored
+      # artifact replays from the vintage; migration 0137 accepts the kind; the
+      # route serves it with its cache headers. Absent, short or skipped is red.
+      - name: Portfolio backtests proofs ran (issue 1767)
+        shell: bash
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/backend.junit.xml"
+          tests/portfolio-backtests-fixture.test.ts:7
+          tests/portfolio-backtests-ledger.test.ts:2
+          tests/portfolio-backtests-sdk-equivalence.test.ts:1
+          tests/portfolio-backtests-migration.test.ts:6
+          tests/api/optimizers.test.ts:4
+          tests/db-registry.test.ts:35
+      # Issue 1765: the analytics engine reorganization's backend proofs. The
+      # SDK and the platform agree day for day (v4 with the empty stored ratio
+      # fixture, and v5); the published replay holds; the routes serve the
+      # stored artifact bytes; an unchanged row writes no overwrite event; the
+      # storage baseline reads through a read-only session; one producer tick
+      # extracts once and reads the committed inputs once; the recorded
+      # model-runs fixture is reproduced unchanged (check mode, the only mode
+      # CI runs); the snapshot column table matches the rows; and every
+      # statement the new stages issue is a registered query (db-registry).
+      # Each minimum is the count measured on the branch that added it.
+      # Absent, short or skipped is red.
+      - name: Analytics engine proofs ran (issue 1765)
+        shell: bash
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/backend.junit.xml"
+          tests/regime-sdk-equivalence.test.ts:8
+          tests/regime-v5-sdk-equivalence.test.ts:1
+          tests/regime-replay-published.test.ts:10
+          tests/analytics-route-artifact-bytes.test.ts:5
+          tests/analytics-overwrite-events.test.ts:10
+          tests/analytics-storage-baseline.test.ts:8
+          tests/producer-tick-extract-once.test.ts:3
+          tests/analyst-sdk-model-runs-recording.test.ts:1
+          tests/snapshot-columns.test.ts:15
+          tests/db-registry.test.ts:35
       # Issue 1477: format 1 has one writer. csvb and the archive store write the
       # same day-cut backups byte for byte, the planted junction cases of the
       # archive routes ran, and the api-recorded fixture is reproduced unchanged.
