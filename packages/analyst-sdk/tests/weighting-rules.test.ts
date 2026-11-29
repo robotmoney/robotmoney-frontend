@@ -5,6 +5,7 @@ import { discountToYield, simulateDrift } from "../src/analyze/backtest.ts";
 import { shrunkCov } from "../src/allocate/covariance.ts";
 import { canonZero, markowitzSchedule } from "../src/allocate/markowitz.ts";
 import { ercCertified, minVarExact, riskContributions, type Mat } from "../src/allocate/optimize.ts";
+import { carryForward } from "../src/analyze/equity-curves.ts";
 import {
   assetClassReturns,
   computePortfolioWeighting,
@@ -143,6 +144,66 @@ describe("OPTIMIZERS_PRESET and computePortfolioWeighting", () => {
     const first = new Set(Object.values(out.curves).filter((c) => c.kind !== "strategy").map((c) => c.first_day));
     expect(first.size).toBe(1);
     expect([...first][0]).toBe(WEIGHTING_RULE_KEYS.map((k) => out.curves[k]!.first_day).sort()[0]!);
+  });
+
+  const at = (d: string) => M.axis.indexOf(d);
+  const constantLabels = M.axis.map(() => "neutral");
+
+  test("a solve's class weights first appear in the targets on the axis day before its rebalance date, scaled by labelScaledTargets", () => {
+    const out = computePortfolioWeighting(M.axis, M.labels.regime, M.prices, M.cashQuotes, options);
+    const carried = carryForward(M.labels.regime);
+    for (const key of WEIGHTING_RULE_KEYS) {
+      const { rebalances } = weightingRuleSchedule(key, { ...scheduleOptions, lookback: P.lookback, minObs: P.minObs, markowitz: P.markowitz });
+      const scaled = (i: number, r: number) => labelScaledTargets([rebalances[r]!.weights], [carried[i]!], P.riskOnShare, P.assetClasses)[0]!;
+      expect(rebalances.length).toBeGreaterThan(6);
+      const first = at(rebalances[0]!.date) - 1;
+      expect(out.targets[key].slice(0, first).every((t) => t === null)).toBe(true);
+      expect(out.targets[key][first]).toEqual(scaled(first, 0));
+      for (let r = 1; r < rebalances.length; r++) {
+        const eve = at(rebalances[r]!.date) - 1;
+        expect(out.targets[key][eve - 1]).toEqual(scaled(eve - 1, r - 1));
+        expect(out.targets[key][eve]).toEqual(scaled(eve, r));
+      }
+    }
+    // November's solve is in force through 2024-11-29; December's from 2024-11-30.
+    const dec = weightingRuleSchedule("inverse_vol", { ...scheduleOptions, lookback: P.lookback, minObs: P.minObs, markowitz: P.markowitz }).rebalances.slice(-2);
+    expect(dec.map((r) => r.date)).toEqual(["2024-11-01", "2024-12-01"]);
+    expect(dec[0]!.weights).not.toEqual(dec[1]!.weights);
+    const crypto = (d: string) => out.targets.inverse_vol[at(d)]!.btc! / P.riskOnShare[carried[at(d)] as keyof typeof P.riskOnShare];
+    expect(Math.abs(crypto("2024-11-29") - 0.5 * dec[0]!.weights.crypto!)).toBeLessThan(1e-15);
+    expect(Math.abs(crypto("2024-11-30") - 0.5 * dec[1]!.weights.crypto!)).toBeLessThan(1e-15);
+  });
+
+  test("under the preset a month's new weights trade on each asset's first open day of the month", () => {
+    const out = computePortfolioWeighting(M.axis, constantLabels, M.prices, M.cashQuotes, options);
+    const sim = simulateDrift(M.axis, out.targets.inverse_vol, M.prices, M.cashQuotes, OPTIMIZERS_PRESET.trading);
+    const traded = (month: string) => sim.trades.map((t) => t.date).filter((d) => d.startsWith(month));
+    // BTC and ETH on the 1st; the S&P 500 and GLD on the first weekday that is not a holiday.
+    expect(traded("2023-10")).toEqual(["2023-10-01", "2023-10-02"]);
+    expect(traded("2024-01")).toEqual(["2024-01-01", "2024-01-02"]);
+    expect(traded("2024-06")).toEqual(["2024-06-01", "2024-06-03"]);
+    expect(traded("2024-09")).toEqual(["2024-09-01", "2024-09-02"]);
+    expect(traded("2024-11")).toEqual(["2024-11-01"]);
+    expect(traded("2024-12")).toEqual(["2024-12-01", "2024-12-02"]);
+  });
+
+  test("a day with no composite label keeps the last label's target and stays on a curve that skips days with no target", () => {
+    // risk_off, then risk_on from March 2024, with no label on 2024-03-15 or on the last day.
+    const labels = M.axis.map((d) => (d === "2024-03-15" || d === "2024-12-31" ? null : d < "2024-03-01" ? "risk_off" : "risk_on"));
+    const out = computePortfolioWeighting(M.axis, labels, M.prices, M.cashQuotes, { ...options, trading: { ...OPTIMIZERS_PRESET.trading, missingTarget: "skip" } });
+    const third = 1 / 3;
+    const riskOn = { cash: 1 - 0.95, btc: 0.95 * (third * 0.5), eth: 0.95 * (third * 0.5), sp500: 0.95 * third, gld: 0.95 * third };
+    expect(out.targets.naive[at("2024-03-15")]).toEqual(riskOn);
+    expect(out.targets.naive[at("2024-12-31")]).toEqual(riskOn);
+    for (const key of WEIGHTING_RULE_KEYS) {
+      const c = out.curves[key]!;
+      expect(c.windows.since_inception.n_days).toBe(at("2024-12-31") - at(c.first_day));
+    }
+    expect(out.figures.engines.naive.target).toEqual({ cash: 1 - 0.95, crypto: 0.95 * third, us_equities: 0.95 * third, gold: 0.95 * third });
+    for (const key of WEIGHTING_RULE_KEYS) {
+      const { money, target } = out.figures.engines[key];
+      expect(target).toEqual({ cash: 1 - 0.95, ...Object.fromEntries(CLASSES.map((c) => [c, 0.95 * money[c]!])) });
+    }
   });
 
   test("an unknown option key is a RangeError naming it", () => {

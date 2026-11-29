@@ -262,11 +262,11 @@ jobs:
       - name: Multi-portfolio building blocks suites ran (issue 1766)
         run: >-
           bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/equity-curves.test.ts:12
-          tests/weighting-rules.test.ts:9
+          tests/equity-curves.test.ts:13
+          tests/weighting-rules.test.ts:12
           tests/curve-checks.test.ts:15
           tests/optimizers-page.test.ts:4
-          tests/backtest-drift.test.ts:38
+          tests/backtest-drift.test.ts:41
           tests/archive-reader.test.ts:49
           tests/backtest.test.ts:54
           tests/exports.test.ts:20

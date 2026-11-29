@@ -167,6 +167,19 @@ describe("label strategies", () => {
     expect(groups.mixed!.stables_only).toEqual(groups.eth!.stables_only!);
   });
 
+  test("a day with no composite or panel label keeps the last one: every curve keeps the day under missingTarget skip", () => {
+    const gap = <T,>(s: readonly (T | null)[], day: string) => s.map((v, i) => (M.axis[i] === day ? null : v));
+    const labels = { ...M.labels, regime: gap(M.labels.regime, "2024-03-15"), panelRegimes: { macro: gap(M.labels.panelRegimes.macro!, "2024-04-10"), onchain: gap(M.labels.panelRegimes.onchain!, "2024-05-20") } };
+    const skip = labelStrategyCurves(M.axis, labels, M.prices, M.cashQuotes, { ...options, trading: { ...OPTIMIZERS_PRESET.trading, missingTarget: "skip" } });
+    // Labels start on 2023-01-10; per-asset trading starts a day later, and every day to 2024-09-30 is a return.
+    for (const g of Object.values(skip)) {
+      for (const c of Object.values(g)) {
+        expect(c.first_day).toBe("2023-01-11");
+        expect(c.windows.since_inception.n_days).toBe(628);
+      }
+    }
+  });
+
   test("an unknown option key is a RangeError naming it", () => {
     expect(() => labelStrategyCurves(M.axis, M.labels, M.prices, M.cashQuotes, { trading: {}, labelStrategies: {} } as never)).toThrow(RangeError);
     expect(() => labelStrategyCurves(M.axis, M.labels, M.prices, M.cashQuotes, { trading: {}, labelStrategies: {} } as never)).toThrow(/labelStrategies/);

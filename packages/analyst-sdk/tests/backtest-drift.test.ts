@@ -494,6 +494,53 @@ describe("per-asset trading (issue 1766)", () => {
     rel(sim2.returns.at(-1)!.value, 0.5 * 0.2 + 0.5 * 0.1);
   });
 
+  test("two purchases cut short on one day each fill the same share of what they want, and cash ends at 0", () => {
+    const axis = axisBetween("2024-06-20", "2024-06-24");
+    const x = series({ "2024-06-20": 100, "2024-06-21": 100, "2024-06-22": 100, "2024-06-23": 130, "2024-06-24": 130 });
+    const y = series({ "2024-06-20": 100, "2024-06-21": 100, "2024-06-22": 100, "2024-06-23": 160, "2024-06-24": 160 });
+    const sp500 = series({ "2024-06-20": 100, "2024-06-21": 100, "2024-06-24": 100 });
+    const T1: Weights = { cash: 0.2, x: 0.1, y: 0.1, sp500: 0.6 };
+    const T2: Weights = { cash: 0, x: 0.5, y: 0.3, sp500: 0.2 };
+    const sched: Schedule = axis.map((d) => (d < "2024-06-21" ? T1 : T2));
+    // A cash rate from Saturday on: Sunday's return shows any cash left over.
+    const quotes = series({ "2024-06-22": 36.5 });
+    const options: DriftOptions = { ...PER_ASSET, calendars: { x: "continuous", y: "continuous", sp500: "observed" }, cashBasis: "yield" };
+    const sim = simulateDriftWithDefaults(axis, sched, { x, y, sp500 }, quotes, options);
+    expect(sim.startDate).toBe("2024-06-21");
+    expect(sim.trades.map((t) => t.date)).toEqual(["2024-06-22", "2024-06-24"]);
+    // Saturday: the S&P 500 is closed, so 0.2 of cash meets purchases of 0.4 (x) and 0.2 (y): each fills a third.
+    rel(sim.trades[0]!.turnover, 0.2);
+    // Sunday: x +30% on 0.1 + 0.4 / 3, y +60% on 0.1 + 0.2 / 3, nothing in cash.
+    expect(sim.returns[1]!.date).toBe("2024-06-23");
+    rel(sim.returns[1]!.value, (0.1 + 0.4 / 3) * 0.3 + (0.1 + 0.2 / 3) * 0.6);
+    expect(sim.excess[1]!.value).toBeLessThan(sim.returns[1]!.value);
+  });
+
+  // A target set on Friday 2024-06-21 under two sessions of lag: ETH buys 0.1, the S&P 500 buys 0.2.
+  const twoSessionLag = (lagCount: "asset-sessions" | "axis-days") => {
+    const axis = axisBetween("2024-06-19", "2024-06-26");
+    const eth = series(Object.fromEntries(axis.map((d) => [d, 100])));
+    const sp500 = series(Object.fromEntries(axis.filter((d) => d !== "2024-06-22" && d !== "2024-06-23").map((d) => [d, 100])));
+    const T1: Weights = { cash: 0.5, eth: 0.25, sp500: 0.25 };
+    const T2: Weights = { cash: 0.2, eth: 0.35, sp500: 0.45 };
+    const sched: Schedule = axis.map((d) => (d < "2024-06-21" ? T1 : T2));
+    return simulateDriftWithDefaults(axis, sched, { eth, sp500 }, [], { ...PER_ASSET, lagCount, lagSessions: 2 });
+  };
+
+  test("lagCount asset-sessions with lagSessions 2 across a weekend: ETH trades on Sunday, the S&P 500 on Tuesday, its second session", () => {
+    const sim = twoSessionLag("asset-sessions");
+    expect(sim.trades.map((t) => t.date)).toEqual(["2024-06-23", "2024-06-25"]);
+    rel(sim.trades[0]!.turnover, 0.1);
+    rel(sim.trades[1]!.turnover, 0.2);
+  });
+
+  test("lagCount axis-days with lagSessions 2 on mixed calendars: ETH trades on Sunday, the S&P 500 on Monday, its first open day two axis days on", () => {
+    const sim = twoSessionLag("axis-days");
+    expect(sim.trades.map((t) => t.date)).toEqual(["2024-06-23", "2024-06-24"]);
+    rel(sim.trades[0]!.turnover, 0.1);
+    rel(sim.trades[1]!.turnover, 0.2);
+  });
+
   test("missingTarget hold keeps a day with no target on the curve with its return; skip leaves it out", () => {
     const axis = axisBetween("2024-06-20", "2024-06-24");
     const eth = series({ "2024-06-20": 100, "2024-06-21": 100, "2024-06-22": 110, "2024-06-23": 121, "2024-06-24": 121 });
