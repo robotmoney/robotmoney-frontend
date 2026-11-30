@@ -70,8 +70,9 @@ export async function getWalletBalances() {
 }
 
 // ?methodology=<version> (issue 1753): the line of one methodology version.
-// Absent, the main line, as before. Any value outside REGIME_VERSIONS is a
-// 400 that names the allowed values (regimeSnapshotsResponse below).
+// Absent, the served line, the line of CURRENT_REGIME_VERSION (issue 1791).
+// Any value outside REGIME_VERSIONS is a 400 that names the allowed values
+// (regimeSnapshotsResponse below).
 function regimeMethodology(url: URL): RegimeVersion | undefined {
   const v = url.searchParams.get("methodology");
   return isRegimeVersion(v) ? v : undefined;
@@ -148,8 +149,7 @@ export async function getRegimeSnapshots(url: URL) {
   const range = Number.isFinite(n) ? Math.min(3650, Math.max(1, n)) : 180;
   const includeBacktest = (url.searchParams.get("include") ?? "")
     .split(",").map((s) => s.trim()).includes("backtest");
-  const methodology = regimeMethodology(url);
-  return methodology === undefined ? fetchRegimeSnapshots(range, includeBacktest) : fetchRegimeSnapshots(range, includeBacktest, methodology);
+  return fetchRegimeSnapshots(range, includeBacktest, regimeMethodology(url));
 }
 
 // GET /api/dashboards/regime-snapshots?view=summary → today's classifier read
@@ -160,15 +160,11 @@ export async function getRegimeSnapshots(url: URL) {
 // (issue #866c). Ignores `range`: `latest` is always history's last row
 // regardless of range, so this queries range=1 rather than paying for history
 // it would only discard.
+// The answer names its line's methodology (issue 1753), the served one when
+// the request names none (issue 1791).
 export async function getRegimeSnapshotsSummary(url?: URL) {
-  const methodology = url ? regimeMethodology(url) : undefined;
-  if (methodology === undefined) {
-    const full = await fetchRegimeSnapshots(1);
-    return { summary: toRegimeSummary(full.latest, full.staleness) };
-  }
-  // Issue 1753: the summary of the methodology's own line, which the response names.
-  const full = await fetchRegimeSnapshots(1, false, methodology);
-  return { summary: toRegimeSummary(full.latest, full.staleness), methodology };
+  const full = await fetchRegimeSnapshots(1, false, url ? regimeMethodology(url) : undefined);
+  return { summary: toRegimeSummary(full.latest, full.staleness), methodology: full.methodology };
 }
 
 // GET /api/dashboards/buybacks → token buyback history (ROBOTMONEY Transfer logs

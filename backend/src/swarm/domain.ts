@@ -69,7 +69,8 @@ import { canonicalStringify, sha256Hex } from "../analytics/run-ledger.ts";
 // body from swarm_brief_revisions (never swarm_briefs) — see
 // analytics/cutover/ledger-current.ts's header.
 import { getAnalyticsReadMode } from "../analytics/cutover/read-mode.ts";
-import { ledgerCurrentBriefBySession } from "../analytics/cutover/ledger-current.ts";
+import { SERVED_REGIME_LINE, ledgerCurrentBriefBySession, ledgerLabelledRegimeRows } from "../analytics/cutover/ledger-current.ts";
+import { CURRENT_REGIME_VERSION } from "../analytics/analyze/regime-versions.ts";
 // Issue #562: a new member's public handle comes from its name, not from the
 // UUID applyMember minted for it. Leaf module — imports nothing from here, so
 // admin.ts can call it on the manual-add path too without a cycle.
@@ -3796,7 +3797,7 @@ export interface InputFieldSpec {
 }
 export const BRIEF_BODY_FIELDS: Readonly<Record<string, InputFieldSpec>> = Object.freeze({
   allocation: { source: "allocation_framework row 1 (framework subjects only), kept once written", asOf: "Newest row, no date cut", cutAtSessionDate: false, conditional: true },
-  regime: { source: "regime_snapshots", asOf: "Newest row dated on or before the database's today, not the session date", cutAtSessionDate: false },
+  regime: { source: "The served regime line (ledger)", asOf: "Newest labelled row dated on or before today (UTC), not the session date", cutAtSessionDate: false },
   subject: { source: "swarm_subjects", asOf: "Current row at build time", cutAtSessionDate: true },
   recentSessions: { source: "swarm_sessions of the subject", asOf: "Newest five published sessions, no date cut", cutAtSessionDate: false },
   previousSession: { source: "The caller's previous outcome text", asOf: "Supplied by the caller", cutAtSessionDate: true },
@@ -3839,21 +3840,22 @@ const REPORT_SNAPSHOT_PROBE = {
     statement: `SELECT rs.id FROM analytics_report_snapshots rs
         JOIN analytics_output_snapshots os
           ON os.run_id = rs.run_id
-         AND os.artifact_kind = 'regime_snapshots'
+         AND os.artifact_kind = $1
          AND os.payload_bytes <> convert_to('[]', 'UTF8')
-        WHERE rs.asof = $1::date
+        WHERE rs.asof = $2::date
         ORDER BY rs.id DESC LIMIT 1`,
-    params: ["2000-01-01"],
+    params: ["regime_beside_snapshots", "2000-01-01"],
   } as const;
 const briefRegime = registerQuery({
   role: "rm_app",
   object: "regime_snapshots",
   privileges: ["SELECT"],
   site: "src/swarm/domain:buildBriefBody.regime",
-  purpose: "Read the newest regime snapshot dated no later than today (UTC) the brief carries.",
+  purpose: "Read the newest regime snapshot of the served version dated no later than today (UTC), only when the served ledger line has published nothing.",
   callers: [ADMIN_ROUTE],
-  probe: { statement: "SELECT date, composite, regime, macro_regime, onchain_regime, factor_regime, macro_percentile, onchain_percentile, factor_percentile FROM regime_snapshots WHERE date <= (clock_timestamp() AT TIME ZONE 'UTC')::date ORDER BY date DESC LIMIT 1" },
+  probe: { statement: "SELECT date, composite, regime, macro_regime, onchain_regime, factor_regime, macro_percentile, onchain_percentile, factor_percentile FROM regime_snapshots WHERE date <= $1::date AND version = $2 ORDER BY date DESC LIMIT 1", params: ["2000-01-01", "v5"] },
 });
+
 const briefRecent = registerQuery({
   role: "rm_app",
   object: "swarm_sessions",
@@ -3927,8 +3929,25 @@ export async function buildBriefBody(
   const sessionId = String(s.id);
   // `date <= today` (UTC), the same read-side boundary report/projections.ts
   // applies (issue #382): a future-dated row never reaches a brief body the
-  // dashboard would not show (issue 1182, folded-in issue 999).
-  const regimeRow = (await on(sql, briefRegime)<{ date: string | Date; composite: unknown; regime: unknown; macro_regime: unknown; onchain_regime: unknown; factor_regime: unknown; macro_percentile: unknown; onchain_percentile: unknown; factor_percentile: unknown }>`SELECT date, composite, regime, macro_regime, onchain_regime, factor_regime, macro_percentile, onchain_percentile, factor_percentile FROM regime_snapshots WHERE date <= (clock_timestamp() AT TIME ZONE 'UTC')::date ORDER BY date DESC LIMIT 1`)[0] ?? null;
+  // dashboard would not show (issue 1182, folded-in issue 999). Issue 1791:
+  // the newest labelled row of the served ledger line, the row the dashboard
+  // shows as latest. regime_snapshots is read only when that line has
+  // published nothing, and then only its rows stamped with the served version.
+  const today = new Date().toISOString().slice(0, 10);
+  const served = await ledgerLabelledRegimeRows(today, 1, {}, h);
+  let regimeRow: { date: string | Date; composite: unknown; regime: unknown; macro_regime: unknown; onchain_regime: unknown; factor_regime: unknown; macro_percentile: unknown; onchain_percentile: unknown; factor_percentile: unknown } | null;
+  if (served !== null) {
+    const r = served[0];
+    regimeRow = r
+      ? {
+          date: r.date, composite: r.composite, regime: r.regime,
+          macro_regime: r.macroRegime ?? null, onchain_regime: r.onchainRegime ?? null, factor_regime: r.factorRegime ?? null,
+          macro_percentile: r.macroPercentile ?? null, onchain_percentile: r.onchainPercentile ?? null, factor_percentile: r.factorPercentile ?? null,
+        }
+      : null;
+  } else {
+    regimeRow = (await on(sql, briefRegime)<{ date: string | Date; composite: unknown; regime: unknown; macro_regime: unknown; onchain_regime: unknown; factor_regime: unknown; macro_percentile: unknown; onchain_percentile: unknown; factor_percentile: unknown }>`SELECT date, composite, regime, macro_regime, onchain_regime, factor_regime, macro_percentile, onchain_percentile, factor_percentile FROM regime_snapshots WHERE date <= ${today}::date AND version = ${CURRENT_REGIME_VERSION} ORDER BY date DESC LIMIT 1`)[0] ?? null;
+  }
   // Issue 1695: every reading the in-house agents use, all from this one
   // snapshot, so outside and in-house members read the same day. A missing
   // percentile stays null: it is shown as missing, never estimated. The
@@ -4071,13 +4090,14 @@ export async function buildBriefBody(
       ? regime.date.toISOString().slice(0, 10)
       : String(regime.date).slice(0, 10)
     : null;
+  // Issue 1791: the run froze its rows under the served line's artifact kind.
   const [report] = regimeDate === null
     ? []
     : await on(sql, briefReportSnapshots, briefReportOutputs)<any>`
         SELECT rs.id FROM analytics_report_snapshots rs
         JOIN analytics_output_snapshots os
           ON os.run_id = rs.run_id
-         AND os.artifact_kind = 'regime_snapshots'
+         AND os.artifact_kind = ${SERVED_REGIME_LINE.kind}
          AND os.payload_bytes <> convert_to('[]', 'UTF8')
         WHERE rs.asof = ${regimeDate}::date
         ORDER BY rs.id DESC LIMIT 1`;
@@ -4567,7 +4587,7 @@ const regimeSummaryRead = registerQuery({
   object: "regime_snapshots",
   privileges: ["SELECT"],
   site: "src/swarm/domain:buildRegimeSummary",
-  purpose: "Read the fourteen regime snapshots up to a date for a session's summary.",
+  purpose: "Read the fourteen regime snapshots of the served version up to a date for a session's summary, only when the served ledger line has published nothing.",
   callers: [SWARM_ROUTE, ADMIN_ROUTE],
   probe: {
     statement: `SELECT date, composite, regime,
@@ -4575,23 +4595,39 @@ const regimeSummaryRead = registerQuery({
            macro_index, onchain_index, factor_index,
            macro_percentile, onchain_percentile, factor_percentile
     FROM regime_snapshots
-    WHERE date <= $1
+    WHERE date <= $1 AND version = $2
     ORDER BY date DESC
     LIMIT 14`,
-    params: ["2000-01-01"],
+    params: ["2000-01-01", "v5"],
   },
 });
-export async function buildRegimeSummary(endDate: string, minPoints = 8): Promise<RegimeSummary> {
-  const rows = await on(sql, regimeSummaryRead)<any>`
+// Issue 1791: the fourteen newest labelled rows of the served ledger line up
+// to the date, the rows the dashboard serves. regime_snapshots is read only
+// when that line has published nothing, and then only its rows stamped with
+// the served version.
+async function summaryRegimeRows(endDate: string): Promise<Record<string, unknown>[]> {
+  const served = await ledgerLabelledRegimeRows(endDate, 14);
+  if (served !== null) {
+    return served.map((r) => ({
+      date: r.date, composite: r.composite, regime: r.regime,
+      macro_regime: r.macroRegime ?? null, onchain_regime: r.onchainRegime ?? null, factor_regime: r.factorRegime ?? null,
+      macro_index: r.macroIndex ?? null, onchain_index: r.onchainIndex ?? null, factor_index: r.factorIndex ?? null,
+      macro_percentile: r.macroPercentile ?? null, onchain_percentile: r.onchainPercentile ?? null, factor_percentile: r.factorPercentile ?? null,
+    }));
+  }
+  const rows = await on(sql, regimeSummaryRead)<Record<string, unknown>>`
     SELECT date, composite, regime,
            macro_regime, onchain_regime, factor_regime,
            macro_index, onchain_index, factor_index,
            macro_percentile, onchain_percentile, factor_percentile
     FROM regime_snapshots
-    WHERE date <= ${endDate}
+    WHERE date <= ${endDate} AND version = ${CURRENT_REGIME_VERSION}
     ORDER BY date DESC
     LIMIT 14`;
-  const chrono = rows.slice().reverse(); // chronological
+  return rows.slice().reverse(); // chronological
+}
+export async function buildRegimeSummary(endDate: string, minPoints = 8): Promise<RegimeSummary> {
+  const chrono = await summaryRegimeRows(endDate);
   const num = (v: unknown): number | null => {
     if (v == null || v === "") return null;
     const n = typeof v === "number" ? v : Number(v);

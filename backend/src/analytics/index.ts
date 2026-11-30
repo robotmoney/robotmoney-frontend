@@ -101,13 +101,13 @@ export const RESEARCH_TOOL_GROUP = "research";
 // see it.
 //
 // METHODOLOGY (issue 1652): `regimeVersion` is the regime methodology the run
-// computes and stamps (methodology label, every row's `version`). The main-line
-// run never passes it, so it is CURRENT_REGIME_VERSION (v4). A replay of a run
-// stamped with an earlier version passes that version (v3) and computes it
-// exactly as published. The version names its model (the SDK's MODELS): the
-// model's history picks the engine (compute.ts).
+// computes and stamps (methodology label, every row's `version`). The served
+// run never passes it, so it is CURRENT_REGIME_VERSION (v5 since issue 1791).
+// A replay of a run stamped with an earlier version passes that version (v3,
+// v4) and computes it exactly as published. The version names its model (the
+// SDK's MODELS): the model's history picks the engine (compute.ts).
 //
-// BESIDE THE MAIN LINE (issue 1753, decision D96): a run of a methodology
+// BESIDE THE MAIN KIND (issue 1753, decision D96): a run of a methodology
 // REGIME_LINE declares `beside` (v5) is a normal run: it begins a ledger run
 // stamped with that version, reads its committed inputs (the main-line regime
 // keys plus the five collected keys its derived indicators read), freezes its
