@@ -24,10 +24,10 @@ describe("standalone install of packages/analyst-sdk", () => {
     expect(i.code, i.stderr).toBe(0);
   });
 
-  test("the real CLI prints the golden bytes, from the package root and from a folder below it", async () => {
+  test("the real CLI with --methodology v4 prints the golden bytes, from the package root and from a folder below it", async () => {
     const [a, b] = await Promise.all([
-      sh(["bun", "run", "regime", "tests/fixtures/raw-indicator-history.csv"], DIR),
-      sh(["bun", "run", "regime", "fixtures/raw-indicator-history.json"], join(DIR, "tests")),
+      sh(["bun", "run", "regime", "tests/fixtures/raw-indicator-history.csv", "--methodology", "v4"], DIR),
+      sh(["bun", "run", "regime", "fixtures/raw-indicator-history.json", "--methodology", "v4"], join(DIR, "tests")),
     ]);
     expect(a.code, a.stderr).toBe(0);
     expect(a.stdout).toBe(GOLDEN);
@@ -36,7 +36,7 @@ describe("standalone install of packages/analyst-sdk", () => {
   });
 
   test("provenance: pinned false without a manifest; the recorded real-route API-only copy gives pinned true", async () => {
-    const plain = await sh(["bun", "run", "regime", "tests/fixtures/raw-indicator-history.csv", "--provenance"], DIR);
+    const plain = await sh(["bun", "run", "regime", "tests/fixtures/raw-indicator-history.csv", "--methodology", "v4", "--provenance"], DIR);
     const e = JSON.parse(plain.stdout);
     expect(e.pinned).toBe(false);
     expect(JSON.stringify(e.report, null, 2) + "\n").toBe(GOLDEN);

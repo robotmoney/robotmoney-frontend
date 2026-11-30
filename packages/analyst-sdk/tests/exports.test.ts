@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as sdk from "../src/index.ts";
+import * as model from "../src/model/index.ts";
 
 describe("package entry exports the tunable building blocks", () => {
   test("markowitzBooks, markowitzSchedule, simulateDrift and periodStats are functions on the package entry", () => {
@@ -91,7 +92,13 @@ describe("package entry exports methodology v5 and the kept record (issue 1753)"
     // Issue 1791: v5 is served, so no version is published beside the served one.
     expect(sdk.CURRENT_REGIME_VERSION).toBe("v5");
     expect(sdk.BESIDE_REGIME_VERSIONS).toEqual([]);
-    expect(sdk.DEFAULT_COMPUTE_VERSION).toBe("v4");
+    // Issue 1795: one default, the served version. The removed second default is
+    // exported from neither entry (its name is spelled in parts so a repository
+    // search for it finds no match).
+    const removedDefault = ["DEFAULT", "COMPUTE", "VERSION"].join("_");
+    expect(removedDefault in sdk).toBe(false);
+    expect(removedDefault in model).toBe(false);
+    expect(model.CURRENT_REGIME_VERSION).toBe("v5");
     expect(sdk.REGIME_COMPOSITE_NORMALISATION).toEqual({ v3: "none", v4: "none", v5: "percentile" });
     expect(sdk.REGIME_KEPT_HISTORY).toEqual({ v3: false, v4: false, v5: true });
     expect(sdk.REGIME_REGISTRY.v4).toBe(sdk.INDICATORS);

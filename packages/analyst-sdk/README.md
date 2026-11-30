@@ -330,18 +330,19 @@ A real example lives in `tests/fixtures/raw-indicator-history.csv` (and `.json`)
 ## Run
 
 ```sh
-bun run regime tests/fixtures/raw-indicator-history.csv            # JSON report on stdout
+bun run regime tests/fixtures/raw-indicator-history.csv            # JSON report on stdout (v5, the served methodology)
 bun run regime tests/fixtures/raw-indicator-history.json --full    # adds the per-day series
 bun run regime my-history.csv --start 2018-01-01                   # first day of the date axis
 bun run regime my-history.csv --asof 2026-10-05                    # last day of the date axis
 bun run regime my-history.csv --factor                             # also report the factor panel
 bun run regime my-history.csv --replay --methodology v3            # replay a run published under v3
-bun run regime my-history.csv --methodology v5                     # the methodology published beside the main line
+bun run regime my-history.csv --methodology v4                     # the v4 report
 bun test                                                           # package tests, every HTTP client is a thrower
 bunx tsc --noEmit                                                  # typecheck
 ```
 
-The default report is checked against `tests/golden/regime-report.json`.
+The v4 report (`bun run regime tests/fixtures/raw-indicator-history.csv --methodology v4`) is checked against
+`tests/golden/regime-report.json`.
 
 Options (CLI flag, or the `runRegime(raw, opts)` field):
 
@@ -353,7 +354,7 @@ Options (CLI flag, or the `runRegime(raw, opts)` field):
 | `--factor` / `factor: true` | also report `factor`: the factor panel's `index`, `percentile`, `regime` and `weights` for the last day, plus a per-day `series` with `--full`. The composite averages every included panel, factor among them (D89), so `composite`, `compositePercentile` and the labels are the same with or without `--factor`. |
 | `--panels P,P` / `panels` | the panels the composite averages, 1/n each: a non-empty list of distinct panels from `macro`, `onchain` and `factor`. Default `PANELS`, all three (D89). The frozen two-panel originals replay with `--panels macro,onchain`. |
 | `--replay` | accept the historical replay contract (`parseInput(text, { replay: true })`). |
-| `--methodology V` / `version` | the regime methodology version to compute, `v3`, `v4` or `v5`. Default `CURRENT_REGIME_VERSION` (`v4`). `v5` is the methodology published beside the main line (see "Methodology v5"); it walks every day forward from this input. `v4` cuts the regime label on the composite and each panel label on its panel index; `v3` cut them on the 3y rolling percentile of that series. A published run replays under the version it was stamped with, e.g. `--replay --methodology v3` for a run published before v4 (issue 1652, decision D84). `compositePercentile` and the panel percentiles are the same under both and are information only. |
+| `--methodology V` / `version` | the regime methodology version to compute, `v3`, `v4` or `v5`. Default `CURRENT_REGIME_VERSION` (`v5`), the served methodology (see "Methodology v5"); it walks every day forward from this input. Name `v4` or `v3` to compute those. `v4` cuts the regime label on the composite and each panel label on its panel index; `v3` cut them on the 3y rolling percentile of that series. A published run replays under the version it was stamped with, e.g. `--replay --methodology v3` for a run published before v4 (issue 1652, decision D84). `compositePercentile` and the panel percentiles are the same under both and are information only. |
 | required data | at least one composite panel (macro, onchain, factor) needs a registry indicator with a row on or before the as-of day, or `runRegime` throws the named `CoverageError` (the CLI exits 1). It never fetches to fill the gap. Optional inputs give a missing result instead: without `SPX` and `ETH`, `correlations` and `backtest` are `null`; without `TBILL3M`, `backtest` is `null`; without factor indicators, the `factor` figures are `null`. |
 | `lookback` (`computeRegime` only) | the rank, weight and percentile lookback windows, `{ rank, weight, percentile }`. Each window is `{ kind: "trailing", days: N }` (the trailing `N` days, `N` a positive integer) or `{ kind: "inception" }` (all history from day 0 of the date axis). Default `REGIME_LOOKBACK[version]`, the version's declared value: the trailing 1095 days for every window under both `v3` and `v4`. An invalid window throws `RangeError` naming it. `runRegime` and the CLI have no lookback option, so a published run always uses its version's declaration (issue 1659). |
 | `--provenance` | print `{pinned, manifest, report}` instead of the bare report; see the quickstart. The report inside is unchanged. |
@@ -927,7 +928,7 @@ the input name resolution, the ratio step and the day rule. With a `stageCache()
 stage's value is stored under the input's digest and the stage's params, so a later run
 that changes only a later stage recomputes only from there. `cache.hits` and
 `cache.misses` count the lookups per stage. A run whose model id is not a published tag is
-stamped `CURRENT_REGIME_VERSION`; pass `version` to stamp another.
+stamped `CURRENT_REGIME_VERSION` (`v5`); pass `version` to stamp another.
 
 <!-- readme-test: ts prelude=raw -->
 ```ts
@@ -938,7 +939,7 @@ const v4 = modelOf("v4"); // MODELS.v4 itself
 const input = ratiosFromLegs(raw, resolveInputHistory(raw, v4.seriesMapping, v4.storedUnder));
 const cache = stageCache();
 const run = runModel(v4, input, { asof: "2026-08-14", cache });
-const viaRunRegime = requireComplete(runRegime(raw, { asof: "2026-08-14" }));
+const viaRunRegime = requireComplete(runRegime(raw, { asof: "2026-08-14", version: "v4" }));
 if (JSON.stringify(buildReport(run)) !== JSON.stringify(buildReport(viaRunRegime))) throw new Error("runModel and runRegime differ");
 
 // A research model: the preset with one rule changed, checked by modelOf.
@@ -978,11 +979,12 @@ const best = ranked[0]!; // { variant, model, run, score }
 cache.misses.score; // 1: both variants read one score of the registry
 ```
 
-### Methodology v5: a model published beside the main line
+### Methodology v5: the served model
 
-`v5` (issue 1753, decision D96) is a second regime methodology. The platform computes
-and publishes it beside the served one. `CURRENT_REGIME_VERSION` stays `v4`, and
-`REGIME_LINE` says which line a version is on: `v3` and `v4` `main`, `v5` `beside`.
+`v5` (issue 1753, decision D96) is the served regime methodology. `CURRENT_REGIME_VERSION`
+is `v5`, and it is the version every SDK call and `bun run regime` computes when the
+caller names none. `REGIME_LINE` says where a version's rows are frozen: `v3` and `v4`
+`main`, `v5` `beside`. Name `v4` or `v3` to compute those.
 
 - **Rules.** `REGIME_RULES.v5`: values read by period date, calendar-day windows that
   count carried days, weights refit every day, the composite mean taken over the panels

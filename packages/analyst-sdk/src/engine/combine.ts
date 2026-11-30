@@ -13,7 +13,7 @@
 // Accuracy (decision D78): the panel weighted mean, the composite mean and the
 // fast-track sigma are compensated (transform/exact.ts).
 import { COMPOSITE_BUCKETS, type Indicator, type Panel } from "../analyze/indicators.ts";
-import { DEFAULT_COMPUTE_VERSION, regimeRulesOf, type MissingPanelRule, type RegimeRules, type RegimeVersion } from "../analyze/regime-versions.ts";
+import { CURRENT_REGIME_VERSION, regimeRulesOf, type MissingPanelRule, type RegimeRules, type RegimeVersion } from "../analyze/regime-versions.ts";
 import { ddDiv, ddDivD, ddValue, dotDD, meanAndSampleSd, sumDD } from "../transform/exact.ts";
 import { rollingPercentileRank } from "../transform/math.ts";
 import { lookbackDays } from "./score.ts";
@@ -137,7 +137,7 @@ export function combinePanels(panelIndices: Record<string, number[]>, length: nu
  * its rolling percentile over the percentile lookback (issue 1652). `rules`,
  * when given, decides (rules.labelCut).
  */
-export function regimeLabels(series: number[], rank: number[], version: RegimeVersion = DEFAULT_COMPUTE_VERSION, rules?: RegimeRules): (string | null)[] {
+export function regimeLabels(series: number[], rank: number[], version: RegimeVersion = CURRENT_REGIME_VERSION, rules?: RegimeRules): (string | null)[] {
   return smoothRegimes(regimeRulesOf(version, rules).labelCut === "percentile" ? rank : series, bucketFn);
 }
 

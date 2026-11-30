@@ -80,7 +80,23 @@ describe("REGIME_RULES presets (issue 1751)", () => {
     expect(Object.keys(REGIME_RULES.v3).sort()).toEqual(Object.keys(REGIME_RULES.v4).sort());
     expect("compositeNormalisation" in REGIME_RULES.v4 || "keptHistory" in REGIME_RULES.v4).toBe(false);
     expect(REGIME_LABEL_CUT).toEqual({ v3: "percentile", v4: "series", v5: "series" });
-    expect(regimeRulesOf()).toBe(REGIME_RULES.v4);
+    expect(regimeRulesOf()).toBe(REGIME_RULES.v5);
+  });
+
+  // Issue 1795: one default, CURRENT_REGIME_VERSION (v5), the served version.
+  test("computeRegime (positional and option forms), regimeLabels and regimeRulesOf with no version equal the same calls naming v5", () => {
+    expect(regimeRulesOf()).toBe(regimeRulesOf("v5"));
+    // 2025-05-12 is a v4 refresh date (21-day calendar from 2018-01-01), so the v4 control can fit its first day.
+    const p = prepareRegimeInputs(raw, { start: "2025-05-12", asof, version: "v5" });
+    const positional = computeRegime(p.transformed, p.dateAxis, PANELS, p.ages, undefined, undefined, undefined, undefined, undefined, p.carried);
+    expect(positional).toEqual(computeRegime(p.transformed, p.dateAxis, PANELS, p.ages, undefined, "v5", undefined, undefined, undefined, p.carried));
+    const option = computeRegime(p.transformed, p.dateAxis, { panels: PANELS, ages: p.ages, carried: p.carried });
+    expect(option).toEqual(computeRegime(p.transformed, p.dateAxis, { panels: PANELS, ages: p.ages, carried: p.carried, rules: REGIME_RULES.v5 }));
+    expect(option).toEqual(positional);
+    // Non-vacuity: the v4 run of the same inputs differs.
+    expect(computeRegime(p.transformed, p.dateAxis, PANELS, p.ages, undefined, "v4", undefined, undefined, undefined, p.carried)).not.toEqual(positional);
+    expect(regimeLabels(positional.composite, positional.compositePercentile)).toEqual(regimeLabels(positional.composite, positional.compositePercentile, "v5"));
+    expect(positional.regime.filter((l) => l != null).length).toBeGreaterThan(100);
   });
 
   for (const v of REGIME_VERSIONS) {
@@ -188,8 +204,8 @@ describe("runRegime in-sample end (issue 1751)", () => {
     expect(dflt.date).toBe("2026-11-17");
     expect(dflt.composite.out_of_sample.n_days).toBe(0);
     expect(split({ version: "v3", inSampleEnd: "current-version" }).run).toEqual(dflt.run);
-    // Under the current version both choices name the same date.
-    expect(split({ inSampleEnd: "computed-version" }).run).toEqual(split({}).run);
+    // Under v4, whose adoption date BACKTEST_IN_SAMPLE_END is, both choices name the same date.
+    expect(split({ version: "v4", inSampleEnd: "computed-version" }).run).toEqual(split({ version: "v4" }).run);
   });
 
   test("computed-version splits on the adoption date of the rules in force (issue 1765)", () => {
@@ -304,8 +320,8 @@ describe("a model's history picks the engine, through runModel and runRegime (is
     sameDays(run.result);
     expect(run.result.weightsByPanel).toEqual(direct.fit.weightsByPanel);
     expect(run.result.compositePercentile.every(Number.isNaN)).toBe(true);
-    // A research model's run is stamped with the current version.
-    expect(run.version).toBe("v4");
+    // A research model's run is stamped with the current version, v5 (issue 1795).
+    expect(run.version).toBe("v5");
   });
 
   test("runRegime({ model }) runs the same kept engine, and equals the run its rules give", () => {
@@ -344,13 +360,13 @@ describe("runRegime computes the main line once (issue 1765, D-e)", () => {
 
   test("with the default panels factor is result itself, and deep-equals a separate computeRegime over ALL_PANELS", () => {
     expect(PANELS).toEqual(ALL_PANELS);
-    const run = requireComplete(runRegime(raw, { factor: true, asof, start: START }));
+    const run = requireComplete(runRegime(raw, { factor: true, asof, start: START, version: "v4" }));
     expect(run.factor).toBe(run.result);
     expect(run.factor).toEqual(overAll());
   });
 
   test("with panels macro and onchain factor is a second computation over ALL_PANELS", () => {
-    const run = requireComplete(runRegime(raw, { factor: true, panels: ["macro", "onchain"], asof, start: START }));
+    const run = requireComplete(runRegime(raw, { factor: true, panels: ["macro", "onchain"], asof, start: START, version: "v4" }));
     expect(run.factor).not.toBe(run.result);
     expect(run.result.panels).toEqual(["macro", "onchain"]);
     expect(run.factor).toEqual(overAll());

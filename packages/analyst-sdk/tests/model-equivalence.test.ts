@@ -22,7 +22,7 @@ import * as versions from "../src/analyze/regime-versions.ts";
 import {
   REGIME_ADOPTION_DATE, REGIME_COMPOSITE_NORMALISATION, REGIME_DERIVED_SERIES, REGIME_KEPT_HISTORY, REGIME_KNOWLEDGE_TIME, REGIME_LABEL_CUT,
   REGIME_LOOKBACK, REGIME_MISSING_PANEL, REGIME_OBSERVATION_WINDOWS, REGIME_REGISTRY, REGIME_RULES, REGIME_VERSIONS, REGIME_WEIGHT_REFRESH,
-  adoptionDate, regimeRulesOf, type RegimeVersion,
+  CURRENT_REGIME_VERSION, adoptionDate, regimeRulesOf, type RegimeVersion,
 } from "../src/analyze/regime-versions.ts";
 import { REGIME_BACKTEST_RULES } from "../src/analyze/backtest.ts";
 import { ALL_PANELS, INDICATORS, PANELS, V5_INDICATORS } from "../src/analyze/indicators.ts";
@@ -302,7 +302,7 @@ describe("runModel over each preset equals the engine it replaces (issue 1765, A
     const run = runModel(MODELS.v4, inputOf(MODELS.v4), { asof: ASOF });
     expect(JSON.stringify(buildReport(run), null, 2) + "\n").toBe(goldenText);
     // runRegime, now a wrapper over runModel, gives the same bytes and the same JSON run.
-    const viaRegime = requireComplete(runRegime(raw));
+    const viaRegime = requireComplete(runRegime(raw, { version: "v4" }));
     expect(JSON.stringify(buildReport(viaRegime), null, 2) + "\n").toBe(goldenText);
     expect(JSON.stringify(run)).toBe(JSON.stringify(viaRegime));
   });
@@ -333,11 +333,20 @@ describe("runModel over each preset equals the engine it replaces (issue 1765, A
     expect(run.factor).toEqual(positional("v4", [...ALL_PANELS]).result);
     expect(run.panelSets.map((s) => s.panels)).toEqual([TWO, ALL_PANELS]);
     // The report runRegime gives over the two panels (a fit over those two only) has the same bytes.
-    const viaRegime = requireComplete(runRegime(raw, { panels: TWO, factor: true }));
+    const viaRegime = requireComplete(runRegime(raw, { panels: TWO, factor: true, version: "v4" }));
     expect(JSON.stringify(buildReport(run))).toBe(JSON.stringify(buildReport(viaRegime)));
     expect(JSON.stringify(buildReport(run, { full: true }))).toBe(JSON.stringify(buildReport(viaRegime, { full: true })));
     const noFactor = runModel(MODELS.v4, inputOf(MODELS.v4), { asof: ASOF, start: START, included: TWO });
-    expect(JSON.stringify(buildReport(noFactor))).toBe(JSON.stringify(buildReport(requireComplete(runRegime(raw, { panels: TWO })))));
+    expect(JSON.stringify(buildReport(noFactor))).toBe(JSON.stringify(buildReport(requireComplete(runRegime(raw, { panels: TWO, version: "v4" })))));
+  });
+
+  // Issue 1795: a run whose model id is not a published tag is stamped with the served version.
+  test("runModel with a research model whose id is not a published tag stamps v5, CURRENT_REGIME_VERSION", () => {
+    const research: RegimeModel = { ...MODELS.v4, id: "v4-research" };
+    const run = runModel(research, inputOf(research), { asof: ASOF, start: START });
+    expect(run.version).toBe("v5");
+    expect(run.version).toBe(CURRENT_REGIME_VERSION);
+    expect(runModel(research, inputOf(research), { asof: ASOF, start: START, version: "v4" }).version).toBe("v4");
   });
 
   test("a bad option is a RangeError naming it", () => {

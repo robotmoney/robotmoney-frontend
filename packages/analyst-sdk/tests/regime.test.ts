@@ -37,9 +37,9 @@ const goldenText = await Bun.file(join(DIR, "golden/regime-report.json")).text()
 const TEST_TIMEOUT_MS = 120_000;
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
-const reportObject = buildReport(runRegime(toHistory(parseRawHistory(csvText))));
+const reportObject = buildReport(runRegime(toHistory(parseRawHistory(csvText)), { version: "v4" }));
 const csvReport = JSON.stringify(reportObject, null, 2);
-const jsonReport = JSON.stringify(buildReport(runRegime(toHistory(parseRawHistory(jsonText)))), null, 2);
+const jsonReport = JSON.stringify(buildReport(runRegime(toHistory(parseRawHistory(jsonText)), { version: "v4" })), null, 2);
 
 describe("analyst-sdk regime", () => {
   test("globalThis.fetch is the preload thrower", () => {
@@ -115,18 +115,18 @@ describe("runRegime asof, factor and forward-fill ages", () => {
 
   test("rows after asof are ignored, equal to the input with those rows removed, and the input is not mutated", () => {
     const before = JSON.stringify(raw);
-    const withTrailing = buildReport(runRegime(raw, { asof: D }), { full: true });
+    const withTrailing = buildReport(runRegime(raw, { asof: D, version: "v4" }), { full: true });
     expect(JSON.stringify(raw)).toBe(before);
     const trimmed: typeof raw = {};
     for (const id in raw) trimmed[id] = raw[id]!.filter((r) => r.date <= D);
-    const without = buildReport(runRegime(trimmed), { full: true });
+    const without = buildReport(runRegime(trimmed, { version: "v4" }), { full: true });
     expect(JSON.stringify(withTrailing)).toBe(JSON.stringify(without));
     expect(withTrailing.asof).toBe(D);
   }, TEST_TIMEOUT_MS);
 
   test("asof D vs D+1 changes only the D row (forced final-day weight refresh), by < 1e-2", () => {
-    const a = buildReport(runRegime(raw, { asof: D }), { full: true }).series!;
-    const b = buildReport(runRegime(raw, { asof: D1 }), { full: true }).series!;
+    const a = buildReport(runRegime(raw, { asof: D, version: "v4" }), { full: true }).series!;
+    const b = buildReport(runRegime(raw, { asof: D1, version: "v4" }), { full: true }).series!;
     expect(b.length).toBe(a.length + 1);
     let differing = 0;
     for (let i = 0; i < a.length; i++) {
@@ -139,8 +139,8 @@ describe("runRegime asof, factor and forward-fill ages", () => {
   }, TEST_TIMEOUT_MS);
 
   test("factor:true leaves the two-panel result identical and adds finite factor figures", () => {
-    const base = runRegime(raw);
-    const run = runRegime(raw, { factor: true });
+    const base = runRegime(raw, { version: "v4" });
+    const run = runRegime(raw, { factor: true, version: "v4" });
     expect(JSON.stringify(run.result)).toBe(JSON.stringify(base.result));
     const last = run.dateAxis.length - 1;
     expect(Number.isFinite(run.factor!.factorIndex![last]!)).toBe(true);
@@ -175,21 +175,21 @@ describe("runRegime asof, factor and forward-fill ages", () => {
       expect(empty.transformed[id]!.every(Number.isNaN)).toBe(true);
       expect(empty.lastRaw[id]).toBeNull();
     }
-    expect(Object.keys(runRegime(raw, { asof: D }).result.signed).sort()).toEqual(Object.keys(a.transformed).sort());
+    expect(Object.keys(runRegime(raw, { asof: D, version: "v4" }).result.signed).sort()).toEqual(Object.keys(a.transformed).sort());
   }, TEST_TIMEOUT_MS);
 
   test("forwardFillAge is exported and an indicator last observed >120 days before asof gets weight 0", () => {
     expect(MAX_FORWARD_FILL_DAYS).toBe(120);
     expect(forwardFillAge([{ date: "2024-01-02", value: 1 }], ["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-05"])).toEqual([NaN, 0, 1, 2]);
     const victim = INDICATORS.find((i) => i.panel === "macro" && i.fill.kind !== "zero" && (raw[i.id]?.length ?? 0) > 400)!;
-    const baseline = buildReport(runRegime(raw, { asof: newest }));
+    const baseline = buildReport(runRegime(raw, { asof: newest, version: "v4" }));
     expect(baseline.indicators.find((i) => i.id === victim.id)!.weight).toBeGreaterThan(0);
     // Keep only the first ~100 days of the victim: its last observation is far
     // more than 120 days before asof, so every later day is aged out (NaN) and
     // too few valid observations remain in the trailing window to earn weight.
     const cutoff = addDays(raw[victim.id]![0]!.date, 100);
     const stale: typeof raw = { ...raw, [victim.id]: raw[victim.id]!.filter((r) => r.date <= cutoff) };
-    const run = runRegime(stale, { asof: newest });
+    const run = runRegime(stale, { asof: newest, version: "v4" });
     const last = run.dateAxis.length - 1;
     expect(Number.isNaN(run.result.signed[victim.id]![last]!)).toBe(true);
     expect(buildReport(run).indicators.find((i) => i.id === victim.id)!.weight ?? 0).toBe(0);
@@ -244,7 +244,7 @@ describe("two stored streams for one source id stay separate", async () => {
   const spxTrend = rows.filter((r) => r.sourceKey === "raw_indicator_history:SPX_TREND");
   const gspc = rows.filter((r) => r.sourceKey === "backtest:^GSPC");
   const shared = spxTrend.filter((r) => gspc.some((g) => g.marketDate === r.marketDate && g.value !== r.value));
-  const conflicted = buildReport(runRegime(inputHistoryFromStorage(rows)));
+  const conflicted = buildReport(runRegime(inputHistoryFromStorage(rows), { version: "v4" }));
   const golden = JSON.parse(goldenText);
 
   test("the fixture really holds conflicting same-date values", () => {
@@ -278,7 +278,7 @@ describe("two stored streams for one source id stay separate", async () => {
 
   test("with the original values, storage rows give the golden bytes", () => {
     const original = rows.map((r) => (r.sourceKey === "backtest:^GSPC" ? { ...r, value: fixture.SPX!.find((p) => p.date === r.marketDate)!.value } : r));
-    expect(JSON.stringify(buildReport(runRegime(inputHistoryFromStorage(original))), null, 2) + "\n").toBe(goldenText);
+    expect(JSON.stringify(buildReport(runRegime(inputHistoryFromStorage(original), { version: "v4" })), null, 2) + "\n").toBe(goldenText);
   });
 });
 
@@ -291,12 +291,17 @@ describe("v4: labels are cut on the composite and the panel indices (issue 1652)
   const { rollingPercentileRank } = await import("../src/transform/math.ts");
   const { ROLLING_WINDOW_DAYS } = await import("../src/analyze/indicators.ts");
   const { CURRENT_REGIME_VERSION } = await import("../src/analyze/regime-versions.ts");
-  const run = runRegime(toHistory(parseRawHistory(csvText)));
+  const run = runRegime(toHistory(parseRawHistory(csvText)), { version: "v4" });
   const v3 = runRegime(toHistory(parseRawHistory(csvText)), { version: "v3" });
 
-  // Issue 1791: the served version is v5; a run that names no version computes DEFAULT_COMPUTE_VERSION, v4.
-  test("the served version is v5, a run with no version computes v4, and the report and run carry the version they computed", () => {
+  // Issue 1795: the served version is v5, and a run that names no version computes it.
+  test("the served version is v5, a run with no version computes v5, and the report and run carry the version they computed", () => {
     expect(CURRENT_REGIME_VERSION).toBe("v5");
+    const history = toHistory(parseRawHistory(csvText));
+    const unnamed = runRegime(history);
+    expect(unnamed.version).toBe("v5");
+    expect(buildReport(unnamed).version).toBe("v5");
+    expect(JSON.stringify(buildReport(unnamed))).toBe(JSON.stringify(buildReport(runRegime(history, { version: CURRENT_REGIME_VERSION }))));
     expect(run.version).toBe("v4");
     expect(reportObject.version).toBe("v4");
     expect(v3.version).toBe("v3");
@@ -575,11 +580,11 @@ describe("collected series: BAA10Y is stored, not scored (issue 1653)", () => {
   }, TEST_TIMEOUT_MS);
 
   test("a regime run gives identical output with and without BAA10Y rows in its raw input", () => {
-    const without = buildReport(runRegime(raw, { factor: true }), { full: true });
-    const withRows = buildReport(runRegime(withBaa, { factor: true }), { full: true });
+    const without = buildReport(runRegime(raw, { factor: true, version: "v4" }), { full: true });
+    const withRows = buildReport(runRegime(withBaa, { factor: true, version: "v4" }), { full: true });
     expect(JSON.stringify(withRows)).toBe(JSON.stringify(without));
     // The plain report is the golden bytes either way.
-    expect(JSON.stringify(buildReport(runRegime(withBaa)), null, 2) + "\n").toBe(goldenText);
+    expect(JSON.stringify(buildReport(runRegime(withBaa, { version: "v4" })), null, 2) + "\n").toBe(goldenText);
   }, TEST_TIMEOUT_MS);
 
   test("prepareRegimeInputs given a BAA10Y macro entry returns its transformed series, built from its stored rows", () => {
@@ -602,8 +607,8 @@ describe("collected series: BAA10Y is stored, not scored (issue 1653)", () => {
   }, TEST_TIMEOUT_MS);
 
   test("non-vacuity: runRegime with BAA10Y as a macro entry (sign -1, level) changes the macro index and composite", () => {
-    const shipped = runRegime(withBaa);
-    const scored = runRegime(withBaa, { indicators: trial });
+    const shipped = runRegime(withBaa, { version: "v4" });
+    const scored = runRegime(withBaa, { indicators: trial, version: "v4" });
     expect(scored.dateAxis).toEqual(shipped.dateAxis);
     expect(Object.keys(scored.result.weightsByPanel.macro!)).toContain("BAA10Y");
     const last = shipped.dateAxis.length - 1;
@@ -622,7 +627,7 @@ describe("collected series: BAA10Y is stored, not scored (issue 1653)", () => {
 // finite that day, and an excluded panel is still emitted for display.
 describe("the composite averages every included panel at 1/n", () => {
   const history = toHistory(parseRawHistory(csvText));
-  const run = runRegime(history);
+  const run = runRegime(history, { version: "v4" });
   const r = run.result;
 
   test("the default composite covers macro, onchain and factor", () => {
@@ -663,7 +668,7 @@ describe("the composite averages every included panel at 1/n", () => {
   test("a panel marked excluded leaves the composite while its index is still emitted", () => {
     const membership: Record<Panel, PanelMembership> = { ...PANEL_MEMBERSHIP, factor: "excluded" };
     const panels = ALL_PANELS.filter((p) => membership[p] === "included");
-    const ex = runRegime(history, { panels, factor: true });
+    const ex = runRegime(history, { panels, factor: true, version: "v4" });
     expect(ex.result.panels).toEqual(["macro", "onchain"]);
     const last = ex.dateAxis.length - 1;
     const m = ex.result.macroIndex![last]!, o = ex.result.onchainIndex![last]!;

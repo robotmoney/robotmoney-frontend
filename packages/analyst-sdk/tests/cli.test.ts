@@ -39,14 +39,22 @@ function probe(dir: string, name: string, lastDay: number): string {
 }
 
 describe("golden and determinism", () => {
-  test("the CLI, run as a process, prints the golden report byte for byte, twice", async () => {
-    const [a, b] = await Promise.all([regime([FIXTURE]), regime(["tests/fixtures/raw-indicator-history.json"])]);
+  test("the CLI, run as a process with --methodology v4, prints the golden report byte for byte, twice", async () => {
+    const [a, b] = await Promise.all([regime([FIXTURE, "--methodology", "v4"]), regime(["tests/fixtures/raw-indicator-history.json", "--methodology", "v4"])]);
     expect(a.code).toBe(0);
     expect(a.stdout).toBe(GOLDEN);
     expect(b.stdout).toBe(GOLDEN);
-    const c = await run(["bun", "run", "regime", "tests/fixtures/raw-indicator-history.csv"], PKG);
+    const c = await run(["bun", "run", "regime", "tests/fixtures/raw-indicator-history.csv", "--methodology", "v4"], PKG);
     expect(c.code).toBe(0);
     expect(c.stdout).toBe(GOLDEN);
+  });
+
+  // Issue 1795: a run that names no methodology computes v5, the served version.
+  test("bun run regime with no --methodology prints a v5 report", async () => {
+    const c = await run(["bun", "run", "regime", "tests/fixtures/raw-indicator-history.csv"], PKG);
+    expect(c.code, c.stderr).toBe(0);
+    expect(JSON.parse(c.stdout).version).toBe("v5");
+    expect(c.stdout).not.toBe(GOLDEN);
   });
 });
 
@@ -115,7 +123,7 @@ describe("provenance envelope", () => {
   const out = mkdtempSync(join(TMP, "inputs-"));
 
   test("an input without a manifest: default output unchanged, the envelope says pinned: false", async () => {
-    const [plain, env] = await Promise.all([regime([FIXTURE]), regime([FIXTURE, "--provenance"])]);
+    const [plain, env] = await Promise.all([regime([FIXTURE, "--methodology", "v4"]), regime([FIXTURE, "--methodology", "v4", "--provenance"])]);
     expect(plain.stdout).toBe(GOLDEN);
     const e = JSON.parse(env.stdout);
     expect(Object.keys(e)).toEqual(["pinned", "report"]);

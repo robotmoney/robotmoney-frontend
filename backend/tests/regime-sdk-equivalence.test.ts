@@ -162,7 +162,7 @@ async function runBoth(scenario: Scenario) {
   // The SDK is NOT told the asof beyond the option: the future-row scenario is
   // what makes it matter. runRegime resolves it from the option the same way
   // the backend gets it from its argument.
-  const sdk = runRegime(sdkInputOf(raw, extras), { asof, factor: true });
+  const sdk = runRegime(sdkInputOf(raw, extras), { asof, factor: true, version: "v4" });
   const { rows, results } = await runBackend(asof, raw, extras);
   return { asof, raw, sdk, rows, results };
 }
@@ -230,7 +230,7 @@ function assertEquivalent(asof: string, sdk: ReturnType<typeof runRegime>, rows:
   // lastRaw, issue 1733; null when the series is empty). The equity ratios are
   // their raw-close legs' ratio. Pinned here because no composite column
   // depends on them.
-  const known = knowledgeTimeHistory(ratiosFromLegs(raw, resolveInputHistory(raw)), { asof });
+  const known = knowledgeTimeHistory(ratiosFromLegs(raw, resolveInputHistory(raw)), { asof, version: "v4" });
   const inds = latest.indicators as any[];
   expect(inds.length).toBeGreaterThan(20);
   let withRaw = 0;
@@ -278,7 +278,7 @@ test("STALE: an indicator last observed 200 days before asof is age-capped ident
   expect(hy.forward_fill_age_days).toBeGreaterThan(MAX_FORWARD_FILL_DAYS);
   // And it changes the answer relative to the uncapped fixture.
   const base = await build("base");
-  const baseSdk = runRegime({ ...clone(base.raw), SPX: base.extras.spx, ETH: base.extras.eth, TBILL3M: base.extras.tbill3m }, { asof: base.asof });
+  const baseSdk = runRegime({ ...clone(base.raw), SPX: base.extras.spx, ETH: base.extras.eth, TBILL3M: base.extras.tbill3m }, { asof: base.asof, version: "v4" });
   const baseLast = baseSdk.result.composite[baseSdk.dateAxis.length - 1];
   expect(rows[rows.length - 1].composite).not.toBe(nn(baseLast));
 }, TIMEOUT);
@@ -290,7 +290,7 @@ test("FUTURE: month-end rows dated after asof never extend the axis or move any 
   assertEquivalent(asof, sdk, rows, rawFuture);
   // Equal to the BASE scenario's latest figures: the future rows changed nothing.
   const base = await build("base");
-  const baseSdk = runRegime({ ...clone(base.raw), SPX: base.extras.spx, ETH: base.extras.eth, TBILL3M: base.extras.tbill3m }, { asof: base.asof, factor: true });
+  const baseSdk = runRegime({ ...clone(base.raw), SPX: base.extras.spx, ETH: base.extras.eth, TBILL3M: base.extras.tbill3m }, { asof: base.asof, factor: true, version: "v4" });
   expect(sdk.dateAxis.length).toBe(baseSdk.dateAxis.length);
   expect(rows[rows.length - 1].composite).toBe(nn(baseSdk.result.composite[baseSdk.dateAxis.length - 1]));
 }, TIMEOUT);
@@ -399,7 +399,7 @@ describe("ratio step equals the SDK (D-h)", () => {
     for (const k of [...IWM_SPY_LEGS, ...SHARES_SPY]) delete raw[k];
     expect(raw.IWM_SPY!.length).toBeGreaterThan(1000);
 
-    const sdk = runRegime(sdkInputOf(raw, extras), { asof, factor: true });
+    const sdk = runRegime(sdkInputOf(raw, extras), { asof, factor: true, version: "v4" });
     const { rows, results } = await runBackend(asof, raw, extras);
     assertEquivalent(asof, sdk, rows, raw);
     expect(sdk.droppedRatios).toEqual(["IWM_SPY"]);
@@ -424,7 +424,7 @@ describe("ratio step equals the SDK (D-h)", () => {
 
     const absent = sdkInputOf(raw, extras);
     expect(Object.hasOwn(absent, "COPPER_GOLD")).toBe(false);
-    const sdk = runRegime(absent, { asof, factor: true });
+    const sdk = runRegime(absent, { asof, factor: true, version: "v4" });
     const { rows, results } = await runBackend(asof, raw, extras);
     assertEquivalent(asof, sdk, rows, raw);
     expect(sdk.droppedRatios).toEqual([]);
@@ -435,7 +435,7 @@ describe("ratio step equals the SDK (D-h)", () => {
 
     // The SDK keeps a present empty stored ratio as stored (no weight), so the
     // same input with COPPER_GOLD: [] scores differently.
-    const empty = runRegime({ ...absent, COPPER_GOLD: [] }, { asof, factor: true });
+    const empty = runRegime({ ...absent, COPPER_GOLD: [] }, { asof, factor: true, version: "v4" });
     expect(empty.droppedRatios).toEqual([]);
     const last = sdk.dateAxis.length - 1;
     expect(nn(empty.result.panelIndices.macro?.[last])).not.toBe(nn(sdk.result.panelIndices.macro?.[last]));
@@ -449,7 +449,7 @@ describe("ratio step equals the SDK (D-h)", () => {
     for (const k of ["IWM_SPY", ...IWM_SPY_LEGS, ...SHARES_SPY]) expect(base.registry[k]?.length ?? 0, k).toBeGreaterThan(1000);
     const obs = fixtureB(base);
     const input = sdkInput(obs) as Rows;
-    const sdk = runRegime(input, { asof: LEDGER_ASOF, factor: true });
+    const sdk = runRegime(input, { asof: LEDGER_ASOF, factor: true, version: "v4" });
     const { rows, results } = await runLedger(obs);
     assertEquivalent(LEDGER_ASOF, sdk, rows, input, LEDGER_MIN_DAYS);
     expect(sdk.droppedRatios).toEqual(["IWM_SPY"]);
@@ -466,13 +466,13 @@ describe("ratio step equals the SDK (D-h)", () => {
     // The ledger read holds the first run's legs, so the run computes every
     // ratio from them: its rows are runRegime's on the base input, and nothing is dropped.
     const input = sdkInput(base) as Rows;
-    const sdk = runRegime(input, { asof: LEDGER_ASOF, factor: true });
+    const sdk = runRegime(input, { asof: LEDGER_ASOF, factor: true, version: "v4" });
     assertEquivalent(LEDGER_ASOF, sdk, second.rows, input, LEDGER_MIN_DAYS);
     expect(sdk.droppedRatios).toEqual([]);
     expect(second.results.__droppedRatios).toEqual(sdk.droppedRatios);
     // Not vacuous: on what this run fetched (what its floor step reads the
     // legs from) the SDK drops IWM_SPY and scores other rows.
-    const fetched = runRegime(sdkInput(fixtureB(base)) as Rows, { asof: LEDGER_ASOF, factor: true });
+    const fetched = runRegime(sdkInput(fixtureB(base)) as Rows, { asof: LEDGER_ASOF, factor: true, version: "v4" });
     expect(fetched.droppedRatios).toEqual(["IWM_SPY"]);
     expect(JSON.stringify(fetched.result.composite)).not.toBe(JSON.stringify(sdk.result.composite));
   }, TIMEOUT);

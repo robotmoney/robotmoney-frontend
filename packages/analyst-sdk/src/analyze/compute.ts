@@ -23,7 +23,7 @@
 // (engine/history.ts) over one panel set. This module keeps the names every
 // caller imports: computeRegime and the step functions, re-exported.
 //
-// Methodology version (regime-versions.ts): v4 (current, issue 1652) cuts each
+// Methodology version (regime-versions.ts): since v4 (issue 1652) it cuts each
 // label on the composite or panel index itself. v3 cut it on the rolling
 // percentile of that series (a second ranking); it is kept so a run stamped v3
 // replays exactly.
@@ -37,7 +37,7 @@
 import { INDICATORS, PANELS, type Indicator, type Panel } from "./indicators.ts";
 import { MAX_FORWARD_FILL_DAYS } from "../transform/math.ts";
 import {
-  DEFAULT_COMPUTE_VERSION,
+  CURRENT_REGIME_VERSION,
   isRegimeVersion,
   regimeRulesOf,
   type RegimeLookback,
@@ -124,7 +124,7 @@ function positionalOptions(
   panels: Panel[] = PANELS,
   ages?: Record<string, number[]>,
   maxForwardFillDays: number = MAX_FORWARD_FILL_DAYS,
-  version: RegimeVersion = DEFAULT_COMPUTE_VERSION,
+  version: RegimeVersion = CURRENT_REGIME_VERSION,
   lookback?: RegimeLookback,
   indicators: readonly Indicator[] = INDICATORS,
   opts: { recordWeightFits?: boolean; rules?: RegimeRules } = {},

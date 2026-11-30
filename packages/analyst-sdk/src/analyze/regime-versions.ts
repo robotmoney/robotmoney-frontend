@@ -2,7 +2,7 @@ import { ALL_PANELS, PANELS, type Indicator, type Panel, type PanelMembership } 
 import type { DerivedSeries } from "../transform/derived.ts";
 import { OPTIMIZERS_PRESET } from "../allocate/weighting-rules.ts";
 import {
-  CURRENT_REGIME_VERSION, DEFAULT_COMPUTE_VERSION, PRESETS, REGIME_VERSIONS, type CompositeNormalisation, type LabelCut, type MissingPanelRule, type ModelFacts, type RegimeLookback, type RegimeRules,
+  CURRENT_REGIME_VERSION, PRESETS, REGIME_VERSIONS, type CompositeNormalisation, type LabelCut, type MissingPanelRule, type ModelFacts, type RegimeLookback, type RegimeRules,
   type RegimeVersion, type WeightRefresh,
 } from "../model/presets.ts";
 
@@ -14,7 +14,7 @@ import {
 // REGIME_PUBLISHED_PANELS are platform tables, not model properties, and are
 // stated here.
 export {
-  REGIME_VERSIONS, CURRENT_REGIME_VERSION, DEFAULT_COMPUTE_VERSION, WEIGHT_REFRESH_ANCHOR,
+  REGIME_VERSIONS, CURRENT_REGIME_VERSION, WEIGHT_REFRESH_ANCHOR,
   type RegimeVersion, type LookbackWindow, type RegimeLookback, type WeightRefresh, type MissingPanelRule, type CompositeNormalisation, type LabelCut,
   type RegimeRules,
 } from "../model/presets.ts";
@@ -194,9 +194,9 @@ export const REGIME_RULES: Readonly<Record<RegimeVersion, RegimeRules>> = view((
 
 /**
  * The rules in force: `rules` when given (checked, a RangeError names a bad
- * field), else the preset of `version` (default DEFAULT_COMPUTE_VERSION, v4).
+ * field), else the preset of `version` (default CURRENT_REGIME_VERSION, the served version).
  */
-export function regimeRulesOf(version: RegimeVersion = DEFAULT_COMPUTE_VERSION, rules?: RegimeRules): RegimeRules {
+export function regimeRulesOf(version: RegimeVersion = CURRENT_REGIME_VERSION, rules?: RegimeRules): RegimeRules {
   if (rules === undefined) return REGIME_RULES[version];
   if (rules === null || typeof rules !== "object") throw new RangeError("rules must be a RegimeRules object");
   if (typeof rules.knowledgeTime !== "boolean") throw new RangeError(`rules.knowledgeTime must be a boolean, got ${JSON.stringify(rules.knowledgeTime)}`);

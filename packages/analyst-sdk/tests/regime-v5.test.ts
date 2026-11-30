@@ -72,7 +72,7 @@ describe("REGIME_BACKTEST_RULES (issue 1753)", () => {
       expect(JSON.stringify(withRow)).toBe(JSON.stringify(plain));
     }
     // runRegime passes the row of the version it computes: its v4 backtest is the default one.
-    expect(JSON.stringify(v4.backtest)).toBe(JSON.stringify(requireComplete(runRegime(raw)).backtest));
+    expect(JSON.stringify(v4.backtest)).toBe(JSON.stringify(requireComplete(runRegime(raw, { version: "v4" })).backtest));
   });
 
   test("the v5 row holds exactly the golden's rule set", () => {
@@ -437,7 +437,7 @@ describe("runRegime with version v5 (issue 1753)", () => {
     // Its backtest is the v5 rule row's.
     expect(run.backtest!.eth!.composite!.sample_split_date).toBe("2024-01-31");
     // A v4 run of the same input is unchanged by v5: it reads INDICATORS and carries no registry.
-    const v4 = requireComplete(runRegime(raw));
+    const v4 = requireComplete(runRegime(raw, { version: "v4" }));
     expect(v4.registry).toBeUndefined();
     expect(buildReport(v4).indicators.length).toBe(26);
   });
@@ -474,7 +474,7 @@ describe("runRegime with version v5 (issue 1753)", () => {
     expect(term(fromVix).rank).toBe(0.5);
     expect(term(own).rank).toBe(0.5);
     // Under v4 the same extra series change nothing.
-    expect(JSON.stringify(buildReport(requireComplete(runRegime({ ...raw, [V5_INPUT_IDS.vix3m]: vix3m }, { asof }))))).toBe(JSON.stringify(buildReport(requireComplete(runRegime(raw, { asof })))));
+    expect(JSON.stringify(buildReport(requireComplete(runRegime({ ...raw, [V5_INPUT_IDS.vix3m]: vix3m }, { asof, version: "v4" }))))).toBe(JSON.stringify(buildReport(requireComplete(runRegime(raw, { asof, version: "v4" })))));
   });
 });
 

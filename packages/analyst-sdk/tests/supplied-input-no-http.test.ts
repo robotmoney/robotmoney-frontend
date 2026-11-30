@@ -58,7 +58,7 @@ describe("every HTTP client is poisoned", () => {
 
 describe("downstream paths make zero acquisition attempts", () => {
   test("complete input: report, correlations, backtest and daily values", () => {
-    const run = runRegime(full, { factor: true });
+    const run = runRegime(full, { factor: true, version: "v4" });
     const report = buildReport(run, { full: true });
     expect(report.regime.label).not.toBeNull();
     expect(report.correlations).not.toBeNull();
@@ -72,7 +72,7 @@ describe("downstream paths make zero acquisition attempts", () => {
     const composite = new Set(PANELS.flatMap((p) => [...panelIds(p)]));
     let err: unknown;
     try {
-      runRegime(without((id) => composite.has(id)));
+      runRegime(without((id) => composite.has(id)), { version: "v4" });
     } catch (e) {
       err = e;
     }
@@ -89,7 +89,7 @@ describe("downstream paths make zero acquisition attempts", () => {
   });
 
   test("missing optional SPX/ETH: correlations and backtest are null; the regime is still reported", () => {
-    const report = buildReport(runRegime(without((id) => id === "SPX" || id === "ETH")));
+    const report = buildReport(runRegime(without((id) => id === "SPX" || id === "ETH"), { version: "v4" }));
     expect(report.correlations).toBeNull();
     expect(report.backtest).toBeNull();
     expect(report.regime.label).not.toBeNull();
@@ -97,7 +97,7 @@ describe("downstream paths make zero acquisition attempts", () => {
   });
 
   test("missing optional TBILL3M: the backtest is null, correlations are still computed", () => {
-    const report = buildReport(runRegime(without((id) => id === "TBILL3M")));
+    const report = buildReport(runRegime(without((id) => id === "TBILL3M"), { version: "v4" }));
     expect(report.backtest).toBeNull();
     expect(report.correlations).not.toBeNull();
     expect(attempts).toEqual([]);
@@ -105,8 +105,8 @@ describe("downstream paths make zero acquisition attempts", () => {
 
   test("missing factor panel: the factor figures are null, and so are the composite and its label (issue 1741)", () => {
     const ids = panelIds("factor");
-    const base = buildReport(runRegime(full, { panels: ["macro", "onchain"] }));
-    const run = runRegime(without((id) => ids.has(id)), { factor: true });
+    const base = buildReport(runRegime(full, { panels: ["macro", "onchain"], version: "v4" }));
+    const run = runRegime(without((id) => ids.has(id)), { factor: true, version: "v4" });
     const report = buildReport(run);
     // The report is JSON: a NaN figure serialises to null, the documented missing result.
     const serialised = JSON.parse(JSON.stringify(report)) as { factor: { index: number | null; percentile: number | null } };
@@ -121,9 +121,9 @@ describe("downstream paths make zero acquisition attempts", () => {
   });
 
   test("one empty registry indicator stays all-NaN with weight 0, not an error", () => {
-    const p = prepareRegimeInputs(without((id) => id === "VIX"), { start: "2018-01-01", asof: "2026-08-15" });
+    const p = prepareRegimeInputs(without((id) => id === "VIX"), { start: "2018-01-01", asof: "2026-08-15", version: "v4" });
     expect(p.transformed.VIX!.every((v) => Number.isNaN(v))).toBe(true);
-    expect(() => runRegime(without((id) => id === "VIX"))).not.toThrow();
+    expect(() => runRegime(without((id) => id === "VIX"), { version: "v4" })).not.toThrow();
     expect(attempts).toEqual([]);
   });
 });

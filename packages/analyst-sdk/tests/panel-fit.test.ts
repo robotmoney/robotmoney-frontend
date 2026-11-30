@@ -61,18 +61,19 @@ describe("one-day panel fit (issue 1751)", () => {
     for (const p of PANELS) {
       expect(Object.is(weightedMeanOnDay(result.signed, fit.weights[p]!, panelIndicators(p), day), result.panelIndices[p]![day])).toBe(true);
       // Weights refitted on that day itself are not the ones in force: the calendar decides.
-      const refit = fitPanelWeights(result.signed, panelIndicators(p), day, { carried: prepared.carried });
+      const refit = fitPanelWeights(result.signed, panelIndicators(p), day, { rules: REGIME_RULES.v4, carried: prepared.carried });
       expect(refit).not.toEqual(fit.weights[p]!);
     }
   });
 
-  test("the default rules are the current version's; the carried mask matters under them and not under v3", () => {
+  test("the default rules are the current version's (v5); the carried mask matters under v4 and not under v3", () => {
     const { prepared, result } = fullRun("v4");
     const day = result.dateAxis.indexOf(result.weightFits!.at(-1)!.date);
     const inds = panelIndicators("factor");
-    const masked = fitPanelWeights(result.signed, inds, day, { carried: prepared.carried });
-    expect(masked).toEqual(fitPanelWeights(result.signed, inds, day, { rules: REGIME_RULES.v4, carried: prepared.carried }));
-    expect(fitPanelWeights(result.signed, inds, day)).not.toEqual(masked);
+    // Issue 1795: the default is CURRENT_REGIME_VERSION's rules.
+    expect(fitPanelWeights(result.signed, inds, day, { carried: prepared.carried })).toEqual(fitPanelWeights(result.signed, inds, day, { rules: REGIME_RULES.v5, carried: prepared.carried }));
+    const masked = fitPanelWeights(result.signed, inds, day, { rules: REGIME_RULES.v4, carried: prepared.carried });
+    expect(fitPanelWeights(result.signed, inds, day, { rules: REGIME_RULES.v4 })).not.toEqual(masked);
     expect(fitPanelWeights(result.signed, inds, day, { rules: REGIME_RULES.v3, carried: prepared.carried })).toEqual(fitPanelWeights(result.signed, inds, day, { rules: REGIME_RULES.v3 }));
   });
 

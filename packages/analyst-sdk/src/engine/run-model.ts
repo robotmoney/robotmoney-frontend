@@ -20,7 +20,7 @@
 // variant recomputes only the stages it changes.
 import type { Point, RawIndicatorHistory } from "../types.ts";
 import { ALL_PANELS, INDICATORS, type Indicator, type Panel } from "../analyze/indicators.ts";
-import { DEFAULT_COMPUTE_VERSION, REGIME_VERSIONS, isRegimeVersion, type RegimeVersion } from "../analyze/regime-versions.ts";
+import { CURRENT_REGIME_VERSION, REGIME_VERSIONS, isRegimeVersion, type RegimeVersion } from "../analyze/regime-versions.ts";
 import { computeCorrelations, type CorrelationsPayload } from "../analyze/correlations.ts";
 import { computeBacktest, stripDailyFromSnapshot, type BacktestPayload } from "../analyze/backtest.ts";
 import { LEDGER_EXTRA_KEYS } from "../extras.ts";
@@ -166,7 +166,7 @@ export function runModel(model: RegimeVersion | RegimeModel, input: RawIndicator
   assertIsoDate("asof", asof);
   assertIsoDate("start", start);
   if (asof < start) throw new RangeError(`asof ${asof} is before start ${start}`);
-  const version = opts.version ?? (isRegimeVersion(m.id) ? m.id : DEFAULT_COMPUTE_VERSION);
+  const version = opts.version ?? (isRegimeVersion(m.id) ? m.id : CURRENT_REGIME_VERSION);
   if (!isRegimeVersion(version)) throw new RangeError(`version must be one of ${REGIME_VERSIONS.join(", ")}, got ${JSON.stringify(opts.version)}`);
   const included = opts.included ?? m.panels.included;
   const panels = opts.panels ?? m.panels.all;

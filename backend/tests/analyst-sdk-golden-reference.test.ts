@@ -255,7 +255,7 @@ describe("analyst-sdk report bytes are unchanged by the D74 storage mapping", ()
     try {
       await expect(fetch("https://example.com")).rejects.toThrow(/must not use the network/);
       for (const text of [csv, byStorageKey]) {
-        expect(JSON.stringify(buildReport(requireComplete(runRegime(toHistory(parseRawHistory(text))))), null, 2) + "\n").toBe(goldenText);
+        expect(JSON.stringify(buildReport(requireComplete(runRegime(toHistory(parseRawHistory(text)), { version: "v4" }))), null, 2) + "\n").toBe(goldenText);
       }
     } finally {
       globalThis.fetch = realFetch;

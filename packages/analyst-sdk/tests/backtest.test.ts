@@ -300,7 +300,7 @@ describe("parity: original, shared and generalized paths", () => {
   });
 
   test("fixture, three-panel (factor) result is byte-identical on all three paths", () => {
-    const run = runRegime(raw, { factor: true });
+    const run = runRegime(raw, { factor: true, version: "v4" });
     threeWay(run.dateAxis, run.factor!, extras);
   });
 
@@ -308,7 +308,7 @@ describe("parity: original, shared and generalized paths", () => {
   // the label cut on the composite itself, never on its rolling percentile.
   test("the composite strategy reads result.regime cut on the composite (v4)", async () => {
     const { bucketFn, smoothRegimes } = await import("../src/analyze/compute.ts");
-    const run = runRegime(raw);
+    const run = runRegime(raw, { version: "v4" });
     expect(run.version).toBe("v4");
     expect(run.result.regime).toEqual(smoothRegimes(run.result.composite, bucketFn));
     const out = threeWay(run.dateAxis, run.result, extras);
@@ -323,9 +323,9 @@ describe("parity: original, shared and generalized paths", () => {
 
   test("the reference report's backtest section is unchanged: golden bytes", async () => {
     const golden = await Bun.file(join(DIR, "golden/regime-report.json")).text();
-    const report = buildReport(runRegime(raw));
+    const report = buildReport(runRegime(raw, { version: "v4" }));
     expect(JSON.stringify(report.backtest, null, 2)).toBe(JSON.stringify(JSON.parse(golden).backtest, null, 2));
-    expect(JSON.stringify(stripDailyFromSnapshot(computeBacktest(runRegime(raw).dateAxis, runRegime(raw).result, extras)))).toBe(JSON.stringify(report.backtest));
+    expect(JSON.stringify(stripDailyFromSnapshot(computeBacktest(runRegime(raw, { version: "v4" }).dateAxis, runRegime(raw, { version: "v4" }).result, extras)))).toBe(JSON.stringify(report.backtest));
   });
 
   const axis = axisOf(900); // 2024-01-01 onward: spans the 2024-01-31 in-sample split
@@ -431,7 +431,7 @@ describe("simulatePortfolio: the shipped default fill reproduces the undeclared 
 describe("reference backtest: label shape, referenceStrategies and fill policies (issue 1554)", () => {
   const raw = toHistory(parseRawHistory(readFileSync(join(DIR, "fixtures/raw-indicator-history.csv"), "utf8")));
   const extras: BacktestExtras = { spx: raw.SPX!, eth: raw.ETH!, tbill3m: raw.TBILL3M! };
-  const run = runRegime(raw);
+  const run = runRegime(raw, { version: "v4" });
   const shipped = computeBacktest(run.dateAxis, run.result, extras);
   const changedFill = {
     spx: forward(4),
@@ -513,13 +513,13 @@ describe("revision-at-asof selection (issue 1733)", () => {
   const leaked = { ...raw, ICSA: raw.ICSA!.map((p, i) => ({ date: p.date, value: revise(p.value, i) })) };
 
   test("given a revised fixture, the backtest uses the value known at each as-of day, not the later revision", () => {
-    const first = runRegime(raw);
-    const withRevisions = runRegime(revised);
+    const first = runRegime(raw, { version: "v4" });
+    const withRevisions = runRegime(revised, { version: "v4" });
     expect(withRevisions.backtest).toBeDefined();
     expect(JSON.stringify(withRevisions.backtest)).toBe(JSON.stringify(first.backtest));
     expect(JSON.stringify(withRevisions.result.regime)).toBe(JSON.stringify(first.result.regime));
     // Non-vacuity: reading the revisions by period date changes the regime.
-    expect(JSON.stringify(runRegime(leaked).result.signed.ICSA)).not.toBe(JSON.stringify(first.result.signed.ICSA));
+    expect(JSON.stringify(runRegime(leaked, { version: "v4" }).result.signed.ICSA)).not.toBe(JSON.stringify(first.result.signed.ICSA));
   });
 });
 
@@ -744,7 +744,7 @@ describe("cash basis, Sharpe basis and reference backtest options (issue 1751)",
   describe("the reference grid", () => {
     const raw = toHistory(parseRawHistory(readFileSync(join(DIR, "fixtures/raw-indicator-history.csv"), "utf8")));
     const extras: BacktestExtras = { spx: raw.SPX!, eth: raw.ETH!, tbill3m: raw.TBILL3M! };
-    const run = runRegime(raw);
+    const run = runRegime(raw, { version: "v4" });
     const shipped = computeBacktest(run.dateAxis, run.result, extras);
 
     // Every line of every market through simulatePortfolio and periodStats

@@ -275,7 +275,7 @@ Package paths are relative to `packages/analyst-sdk/`.
 
 | Criterion | Test |
 | --------- | ---- |
-| The default regime report matches `tests/golden/regime-report.json`. | `tests/regime.test.ts` |
+| The `v4` regime report matches `tests/golden/regime-report.json`. | `tests/regime.test.ts` |
 | `bun test` passes with `fetch` replaced by a thrower. | `tests/no-network.ts` (preload) |
 | `bunx tsc --noEmit` is clean. | the package `typecheck` script |
 | After extract, all requested downstream stages complete from supplied data with HTTP disabled, including injected callbacks and dependencies. Missing required inputs fail explicitly and optional missing inputs return their documented missing results, with no acquisition fallback. | `tests/no-network.ts` (preload), `tests/input-rule.test.ts`, `scripts/tests/unit/analyst-sdk-purity.test.ts` |
