@@ -152,7 +152,9 @@ export async function runAnalytics(
   // source shares one fetch memo across the collectors this run calls.
   const runSource = source.forRun?.({ regime, research: wantsResearch }) ?? source;
   const model = modelOf(regimeVersion);
-  if (model.history === "kept" && !persistence.loadKeptRegimeDays) {
+  // Only a run that computes the regime reads kept days: a research run is
+  // stamped with the served version (v5 since issue 1791) and computes none.
+  if (regime && model.history === "kept" && !persistence.loadKeptRegimeDays) {
     throw new Error(`regime methodology ${regimeVersion} keeps its history: the persistence must read its kept days (loadKeptRegimeDays)`);
   }
 

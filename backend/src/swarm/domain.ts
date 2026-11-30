@@ -3458,6 +3458,8 @@ function syntheticRegimePoint(date: string, t: number, rng: () => number) {
 // The live aggregation path (buildRegimeSummary) no longer calls this at all —
 // only the smoke fixture seeding path (ensureSmokeSubjectFixtures) does, and on
 // a stack that path upserts the subject and leaves the regime history alone.
+// The synthetic rows are stamped with the served version (issue 1791): with no
+// served ledger line, the readers serve only regime_snapshots rows of that version.
 const backfillCount = registerQuery({
   role: "rm_app",
   object: "regime_snapshots",
@@ -3480,10 +3482,10 @@ const backfillInsert = registerQuery({
          macro_regime, onchain_regime, factor_regime,
          macro_index, onchain_index, factor_index,
          macro_percentile, onchain_percentile, factor_percentile,
-         percentiles, indicators)
-      SELECT $1::date, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15::jsonb WHERE false
+         percentiles, indicators, version)
+      SELECT $1::date, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15::jsonb, $16 WHERE false
       ON CONFLICT (date) DO NOTHING`,
-    params: ["2000-01-01", 0.5, 0.5, "neutral", "neutral", "neutral", "neutral", 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, "{}", "[]"],
+    params: ["2000-01-01", 0.5, 0.5, "neutral", "neutral", "neutral", "neutral", 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, "{}", "[]", "v5"],
   },
 });
 export async function backfillRegimeHistory(endDate: string, minPoints = 8): Promise<void> {
@@ -3503,13 +3505,13 @@ export async function backfillRegimeHistory(endDate: string, minPoints = 8): Pro
          macro_regime, onchain_regime, factor_regime,
          macro_index, onchain_index, factor_index,
          macro_percentile, onchain_percentile, factor_percentile,
-         percentiles, indicators)
+         percentiles, indicators, version)
       VALUES
         (${date}, ${p.composite}, ${round(p.composite)}, ${p.regime},
          ${macroReg}, ${onchainReg}, ${factorReg},
          ${p.macro}, ${p.onchain}, ${p.factor},
          ${round(p.macro)}, ${round(p.onchain)}, ${round(p.factor)},
-         ${sql.json({ macro: round(p.macro), onchain: round(p.onchain), factor: round(p.factor) })}, ${sql.json([])})
+         ${sql.json({ macro: round(p.macro), onchain: round(p.onchain), factor: round(p.factor) })}, ${sql.json([])}, ${CURRENT_REGIME_VERSION})
       ON CONFLICT (date) DO NOTHING`;
   }
 }
