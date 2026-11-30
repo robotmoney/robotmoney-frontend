@@ -295,9 +295,9 @@ describe("the v0.12.0 runbook's scope and added steps (issue 1785)", () => {
     const template = new Set(loadTemplate().steps.map((s) => s.id));
     const added = rb.steps.filter((s) => !template.has(s.id));
     expect(added.map((s) => s.id)).toEqual([
-      "Q16a-csvb-install", "Q38-api-contract", "Q39-regime-engine", "Q40-portfolio-backtests", "Q41-optimizers", "Q42-regime-served-v5",
+      "Q16a-csvb-install", "Q16b-server-image-build", "Q38-api-contract", "Q39-regime-engine", "Q40-portfolio-backtests", "Q41-optimizers", "Q42-regime-served-v5",
       "Q43-deposit-early-access", "Q44-model-selection", "Q45-analyst-sdk-options",
-      "C03a-csvb-install", "C26-api-contract", "C27-regime-engine", "C28-portfolio-backtests", "C29-optimizers", "C30-regime-served-v5",
+      "C03a-csvb-install", "C03b-server-image-build", "C26-api-contract", "C27-regime-engine", "C28-portfolio-backtests", "C29-optimizers", "C30-regime-served-v5",
       "C31-deposit-early-access", "C32-model-selection", "C33-analyst-sdk-options",
     ]);
     for (const s of added) expect(s.added, s.id).toBe("v0.12.0");
