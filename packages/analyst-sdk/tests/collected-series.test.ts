@@ -188,8 +188,8 @@ describe("the five collected series of methodology v5 (issue 1753)", () => {
     const raw = toHistory(parseRawHistory(await Bun.file(join(import.meta.dir, "fixtures/raw-indicator-history.json")).text()));
     const dates = raw["T10Y2Y"]!.map((p) => p.date);
     const extra = Object.fromEntries(FIVE.map((id, k) => [id, dates.map((date, i) => ({ date, value: 100 + k + (i % 7) }))]));
-    const plain = buildReport(requireComplete(runRegime(raw)));
-    expect(JSON.stringify(buildReport(requireComplete(runRegime({ ...raw, ...extra }))))).toBe(JSON.stringify(plain));
+    const plain = buildReport(requireComplete(runRegime(raw, { version: "v4" })));
+    expect(JSON.stringify(buildReport(requireComplete(runRegime({ ...raw, ...extra }, { version: "v4" }))))).toBe(JSON.stringify(plain));
   });
 
   test("sourceCalendar: the monthly and quarterly FRED series are dated by period start (any weekday); the Yahoo ones are business days", () => {

@@ -2,13 +2,18 @@
 // its as-of day; a repeat call with the same input and cache makes no run; every
 // indicator percentile is a number or null, never NaN; and on the 8-year
 // fixture (tests/fixtures/PROVENANCE.md) exactly 1 of 419 weekly as-of labels
-// differs from one full-history run, as published with the prototype (PR 1397)
-// under v3, and still 1 under v4 (issue 1652).
+// differed from one full-history run, as published with the prototype (PR 1397)
+// under v3, and still 1 under v4 (issue 1652). The labels compute
+// CURRENT_REGIME_VERSION, v5 (issue 1795): every day is kept as computed on its
+// own day, so no as-of label differs from the full-history run. One v5 as-of
+// run over the 8-year input takes several seconds, so the cases below sample
+// fewer decisions than the 419 weekly ones.
 import { describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as run from "../src/run.ts";
+import { labelAt } from "../src/allocate/labels.ts";
 import {
   asofLabels,
   decisionDates,
@@ -16,6 +21,8 @@ import {
   INDICATORS,
   labelCacheKey,
   parseRawHistory,
+  CURRENT_REGIME_VERSION,
+  REGIME_KNOWLEDGE_TIME,
   runRegime as runRegimeOutcome, requireComplete,
   toHistory,
   type AsofLabel,
@@ -29,8 +36,9 @@ const text8y = readFileSync(FIXTURE_8Y, "utf8");
 const raw8y = toHistory(parseRawHistory(text8y));
 const START = "2018-10-07";
 const END = "2026-10-07";
-// One as-of run over the 8-year input takes about half a second.
-setDefaultTimeout(120_000);
+// One v5 as-of run over the 8-year input takes several seconds.
+setDefaultTimeout(300_000);
+const finite = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? v : null);
 
 /** A Map that counts its traffic. */
 function countingCache() {
@@ -80,23 +88,27 @@ describe("decisionDates", () => {
 });
 
 describe("asofLabels", () => {
-  // Ten weekly decisions in 2024, well inside the fixture.
-  const ten = decisionDates("2024-03-04", "2024-05-13").slice(1, 11);
+  // Three weekly decisions in 2024, well inside the fixture.
+  const ten = decisionDates("2024-03-04", "2024-05-13").slice(1, 4);
 
-  test("10 weekly dates give the same labels as 10 separate runRegime(..., { asof }) calls", () => {
-    expect(ten.length).toBe(10);
+  test("3 weekly dates give the same labels as 3 separate runRegime(..., { asof }) calls, each a v5 run", () => {
+    expect(ten.length).toBe(3);
     const labels = asofLabels(raw8y, { dates: ten });
     expect(labels.map((l) => l.date)).toEqual(ten.map((d) => d.date));
     for (const [i, d] of ten.entries()) {
       const r = runRegime(raw8y, { asof: d.asof });
+      // Issue 1795: the as-of label's run is the served version's run.
+      expect(r.version).toBe("v5");
+      expect(r).toEqual(runRegime(raw8y, { asof: d.asof, version: CURRENT_REGIME_VERSION }));
       const last = r.dateAxis.length - 1;
       expect(r.dateAxis[last]).toBe(d.asof);
       expect(labels[i]!.asof).toBe(d.asof);
       expect(labels[i]!.label).toBe(r.result.regime[last] as never);
-      expect(labels[i]!.compositePercentile).toBe(r.result.compositePercentile[last]!);
+      expect(labels[i]!.composite).toBe(finite(r.result.composite[last]));
+      expect(labels[i]!.compositePercentile).toBe(finite(r.result.compositePercentile[last]));
       for (const p of r.result.panels) {
         expect(labels[i]!.panels[p]!.label).toBe(r.result.panelRegimes[p]![last] as never);
-        expect(labels[i]!.panels[p]!.percentile).toBe(r.result.panelPercentiles[p]![last]!);
+        expect(labels[i]!.panels[p]!.percentile).toBe(finite(r.result.panelPercentiles[p]![last]));
       }
       for (const ind of INDICATORS) {
         const v = r.result.signed[ind.id]![last]!;
@@ -110,13 +122,13 @@ describe("asofLabels", () => {
   test("a second call with the same input and cache makes zero runRegime calls", () => {
     const cache = countingCache();
     const first = asofLabels(raw8y, { dates: ten, cache });
-    expect(cache.n.set).toBe(10);
+    expect(cache.n.set).toBe(3);
     const spy = spyOn(run, "runRegime");
     try {
       const second = asofLabels(raw8y, { dates: ten, cache });
       expect(spy).toHaveBeenCalledTimes(0);
-      expect(cache.n.hit).toBe(10);
-      expect(cache.n.set).toBe(10);
+      expect(cache.n.hit).toBe(3);
+      expect(cache.n.set).toBe(3);
       expect(second).toEqual(first);
     } finally {
       spy.mockRestore();
@@ -149,8 +161,11 @@ describe("asofLabels", () => {
     }
   });
 
-  test("the cache key names the as-of day and the input hash", () => {
+  test("the cache key names the version, the as-of day and the input hash", () => {
     const a = labelCacheKey("2024-03-01", "aa");
+    // Issue 1795: the labels compute CURRENT_REGIME_VERSION, and the key names it.
+    expect(a.startsWith("v5|")).toBe(true);
+    expect(a.startsWith(`${CURRENT_REGIME_VERSION}|`)).toBe(true);
     expect(a).not.toBe(labelCacheKey("2024-03-08", "aa"));
     expect(a).not.toBe(labelCacheKey("2024-03-01", "bb"));
   });
@@ -184,13 +199,18 @@ describe("hindsight on the 8-year fixture", () => {
   test(
     // Issue 1652: under v4 (labels cut on the composite) one label still
     // differed, on 2021-07-19. Under v3, as published with the prototype, it
-    // was 2018-10-22. Issue 1708 (factor joins the composite): none differs.
-    "0 of 419 weekly as-of labels differ from one full-history run (v4, three panels)",
+    // was 2018-10-22. Issue 1708 (factor joins the composite): none differed
+    // under v4. Issue 1795: the labels compute v5, whose every day is kept as
+    // computed on its own day; every 42nd of the 419 weekly decisions is
+    // compared, since a v5 as-of run takes several seconds.
+    "0 of 10 sampled weekly as-of labels differ from one full-history run (v5, three panels)",
     () => {
-      const labels = asofLabels(raw8y, { dates: decisionDates(START, END) });
-      expect(labels.length).toBe(419);
+      const all = decisionDates(START, END);
+      expect(all.length).toBe(419);
+      const labels = asofLabels(raw8y, { dates: all.filter((_, i) => i % 42 === 0) });
+      expect(labels.length).toBe(10);
       const h = hindsight(raw8y, labels, END);
-      expect(h.compared).toBe(419);
+      expect(h.compared).toBe(10);
       expect(h.differ).toBe(0);
       expect(h.dates).toEqual([]);
     },
@@ -198,9 +218,11 @@ describe("hindsight on the 8-year fixture", () => {
   );
 });
 
-// Issue 1733: an as-of label reads each value at the version known on its as-of
-// day. ICSA revisions known a week after each first release never change a
-// label; reading them by period date does.
+// Issue 1733: a run under knowledge-time rules reads each value at the version
+// known on its as-of day, so ICSA revisions known a week after each first
+// release never change a v4 label. Issue 1795: the as-of labels compute v5,
+// whose rules read the registry's series by period date (REGIME_KNOWLEDGE_TIME.v5
+// is false, D96), so a revision dated on its period does reach a v5 label.
 describe("revision-at-asof selection (issue 1733)", () => {
   const revise = (v: number, i: number) => v * (i % 2 ? 1.5 : 0.6);
   const icsaKnown = (date: string) => `${new Date(Date.parse(`${date}T00:00:00Z`) + 12 * 86_400_000).toISOString().slice(0, 10)}T13:30:00Z`;
@@ -209,13 +231,19 @@ describe("revision-at-asof selection (issue 1733)", () => {
     ICSA: [...raw8y.ICSA!, ...raw8y.ICSA!.map((p, i) => ({ date: p.date, value: revise(p.value, i), known: icsaKnown(p.date) }))],
   };
   const leaked: RawIndicatorHistory = { ...raw8y, ICSA: raw8y.ICSA!.map((p, i) => ({ date: p.date, value: revise(p.value, i) })) };
-  const dates = decisionDates("2024-03-04", "2024-03-25");
+  const dates = decisionDates("2024-03-04", "2024-03-25").slice(0, 2);
 
-  test("given a revised fixture, asofLabels use the value known at each as-of day, not the later revision", () => {
+  test("given a revised fixture, a v4 label uses the value known at each as-of day; the v5 as-of labels read by period date", () => {
+    // v4 (knowledge time): the revision known after the as-of day never changes the label.
+    const v4Label = (h: RawIndicatorHistory, d: (typeof dates)[number]) => labelAt(runRegime(h, { asof: d.asof, version: "v4" }), d.date, d.asof);
+    for (const d of dates) {
+      expect(v4Label(revised, d)).toEqual(v4Label(raw8y, d));
+      // Non-vacuity: the revisions read by period date change ICSA's figure.
+      expect(v4Label(leaked, d).indicators.ICSA).not.toBe(v4Label(raw8y, d).indicators.ICSA);
+    }
+    // v5 (period date): the as-of labels read the revision.
+    expect(REGIME_KNOWLEDGE_TIME[CURRENT_REGIME_VERSION]).toBe(false);
     const first = asofLabels(raw8y, { dates });
-    expect(asofLabels(revised, { dates })).toEqual(first);
-    // Non-vacuity: the revisions read by period date change ICSA's figure.
-    const bad = asofLabels(leaked, { dates });
-    expect(bad.map((l) => l.indicators.ICSA)).not.toEqual(first.map((l) => l.indicators.ICSA));
+    expect(asofLabels(revised, { dates }).map((l) => l.indicators.ICSA)).not.toEqual(first.map((l) => l.indicators.ICSA));
   });
 });

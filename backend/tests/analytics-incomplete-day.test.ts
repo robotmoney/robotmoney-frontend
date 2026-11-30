@@ -123,8 +123,8 @@ afterEach(() => void (logs.length = 0));
 
 describe("the analytics worker publishes only complete days", () => {
   test("the scenario: D is complete with every row, and the early inputs' latest complete day is HY_OAS's horizon", () => {
-    expect(latestCompleteDay(cut(history, D), { notAfter: D })).toBe(D);
-    expect(latestCompleteDay(early(), { notAfter: D })).toBe(hyHorizon());
+    expect(latestCompleteDay(cut(history, D), { notAfter: D, version: "v4" })).toBe(D);
+    expect(latestCompleteDay(early(), { notAfter: D, version: "v4" })).toBe(hyHorizon());
     expect(INDICATORS.find((i) => i.id === STALE_ID)!.fill).toEqual({ kind: "forward", maxAgeDays: 120 });
   });
 
@@ -189,7 +189,7 @@ describe("the analytics worker publishes only complete days", () => {
     expect(rows.at(-1).date).toBe(D);
     // The SDK on the same inputs under the shipped values: main's figures (the
     // golden and equivalence tests pin those against main).
-    const sdk = requireComplete(runRegime(early(), { asof: D }));
+    const sdk = requireComplete(runRegime(early(), { asof: D, version: "v4" }));
     expect(rows.at(-1).composite).toBe(sdk.result.composite.at(-1));
     expect(rows.at(-1).regime).toBe(sdk.result.regime.at(-1) ?? null);
     const hy = rows.at(-1).indicators.find((i: any) => i.id === STALE_ID);

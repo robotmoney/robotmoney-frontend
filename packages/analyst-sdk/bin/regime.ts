@@ -1,6 +1,6 @@
 // `bun run regime <input.csv|input.json> [--full] [--start D] [--asof D] [--factor] [--replay] [--provenance] [--methodology V] [--panels P,P]`
 // Prints the regime report as JSON on stdout. --methodology picks the regime
-// methodology version (default DEFAULT_COMPUTE_VERSION, v4; issue 1791): a published run replays under
+// methodology version (default CURRENT_REGIME_VERSION, the served version): a published run replays under
 // the version it was stamped with, e.g. --methodology v3 (issue 1652). --methodology v5 (issue 1753) computes
 // the served methodology: every day from its own day's inputs, walked forward from
 // this input (it reads the five raw series of its derived indicators when the input carries them). Reads one local file (and, with

@@ -69,7 +69,7 @@ describe("a missing or malformed policy is a definition error naming the indicat
     for (const [name, fill, reason] of bad) {
       const ind = mk("BAD_ONE", fill, reason);
       expect(() => fillPolicyOf(ind), name).toThrow(FillPolicyError);
-      expect(() => prepareRegimeInputs({ BAD_ONE: SERIES }, { start: START, asof: ASOF, indicators: [mk("OK", { kind: "zero" }, "test"), ind] }), name).toThrow(/BAD_ONE/);
+      expect(() => prepareRegimeInputs({ BAD_ONE: SERIES }, { start: START, asof: ASOF, indicators: [mk("OK", { kind: "zero" }, "test"), ind], version: "v4" }), name).toThrow(/BAD_ONE/);
     }
   });
 
@@ -77,8 +77,8 @@ describe("a missing or malformed policy is a definition error naming the indicat
     const fixture = { VIX: SERIES, HY_OAS: SERIES };
     for (const [name, fill, reason] of bad) {
       const reasonArg = reason === undefined ? null : reason;
-      expect(() => withPolicy("HY_OAS", fill, () => runRegime(fixture, { start: START }), reasonArg), name).toThrow(FillPolicyError);
-      expect(() => withPolicy("HY_OAS", fill, () => runRegime(fixture, { start: START }), reasonArg), name).toThrow(/HY_OAS/);
+      expect(() => withPolicy("HY_OAS", fill, () => runRegime(fixture, { start: START, version: "v4" }), reasonArg), name).toThrow(FillPolicyError);
+      expect(() => withPolicy("HY_OAS", fill, () => runRegime(fixture, { start: START, version: "v4" }), reasonArg), name).toThrow(/HY_OAS/);
     }
   });
 });
@@ -101,13 +101,13 @@ describe("forward with no age limit (maxAgeDays null)", () => {
   });
 
   test("an indicator declared forward with no age limit carries its last observation on every later day", () => {
-    const p = prepareRegimeInputs({ X: SERIES }, { start: START, asof: ASOF, indicators: [mk("X", { kind: "forward", maxAgeDays: null }, "test")] });
+    const p = prepareRegimeInputs({ X: SERIES }, { start: START, asof: ASOF, indicators: [mk("X", { kind: "forward", maxAgeDays: null }, "test")], version: "v4" });
     expect(p.transformed.X).toEqual([NaN, 5, 7, 7, 7, 7, 7, 7, 7, 7]);
   });
 });
 
 describe("each fill policy form", () => {
-  const run = (fill: FillPolicy) => prepareRegimeInputs({ X: SERIES }, { start: START, asof: ASOF, indicators: [mk("X", fill, "test")] });
+  const run = (fill: FillPolicy) => prepareRegimeInputs({ X: SERIES }, { start: START, asof: ASOF, indicators: [mk("X", fill, "test")], version: "v4" });
 
   test("none: a day without a real observation is missing (NaN)", () => {
     expect(run({ kind: "none" }).transformed.X).toEqual([NaN, 5, 7, NaN, NaN, NaN, NaN, NaN, NaN, NaN]);
@@ -134,7 +134,7 @@ describe("a changed policy takes effect exactly as it says, on the fixture", () 
   const history = toHistory(parseRawHistory(readFileSync(join(import.meta.dir, "fixtures/raw-indicator-history.csv"), "utf8")));
   const resolved = ratiosFromLegs(history, resolveInputHistory(history));
   const ASOF_F = "2026-08-14"; // a trading day: VIX has a row on it
-  const declared = prepareRegimeInputs(resolved, { start: BACKFILL_START, asof: ASOF_F });
+  const declared = prepareRegimeInputs(resolved, { start: BACKFILL_START, asof: ASOF_F, version: "v4" });
   const axis = declared.dateAxis;
   const vixRows = resolved.VIX!.filter((r) => r.date <= ASOF_F);
   const byDate = new Map(vixRows.map((r) => [r.date, r.value]));
@@ -163,18 +163,18 @@ describe("a changed policy takes effect exactly as it says, on the fixture", () 
   for (const [name, fill] of policies) {
     test(`${name}: a copied indicator list changes VIX's prepared series and the composite exactly; runRegime agrees`, () => {
       const copied = INDICATORS.map((i) => (i.id === "VIX" ? { ...i, fill } : i));
-      const changed = prepareRegimeInputs(resolved, { start: BACKFILL_START, asof: ASOF_F, indicators: copied });
+      const changed = prepareRegimeInputs(resolved, { start: BACKFILL_START, asof: ASOF_F, indicators: copied, version: "v4" });
       const want = expected(fill);
       expect(changed.transformed.VIX!.map((v) => (Number.isNaN(v) ? null : v))).toEqual(want.map((v) => (Number.isNaN(v) ? null : v)));
       // Every other indicator is untouched.
       for (const ind of INDICATORS) if (ind.id !== "VIX") expect(JSON.stringify(changed.transformed[ind.id])).toBe(JSON.stringify(declared.transformed[ind.id]));
       // The composite is exactly the composite over the declared inputs with VIX replaced by the expected series.
-      const composite = computeRegime(changed.transformed, axis, undefined, undefined, undefined, undefined, undefined, undefined, undefined, changed.carried).composite;
-      const byHand = computeRegime({ ...declared.transformed, VIX: want }, axis, undefined, undefined, undefined, undefined, undefined, undefined, undefined, { ...declared.carried, VIX: changed.carried.VIX! }).composite;
+      const composite = computeRegime(changed.transformed, axis, undefined, undefined, undefined, "v4", undefined, undefined, undefined, changed.carried).composite;
+      const byHand = computeRegime({ ...declared.transformed, VIX: want }, axis, undefined, undefined, undefined, "v4", undefined, undefined, undefined, { ...declared.carried, VIX: changed.carried.VIX! }).composite;
       expect(JSON.stringify(composite)).toBe(JSON.stringify(byHand));
-      expect(JSON.stringify(composite)).not.toBe(JSON.stringify(computeRegime(declared.transformed, axis, undefined, undefined, undefined, undefined, undefined, undefined, undefined, declared.carried).composite));
+      expect(JSON.stringify(composite)).not.toBe(JSON.stringify(computeRegime(declared.transformed, axis, undefined, undefined, undefined, "v4", undefined, undefined, undefined, declared.carried).composite));
       // Through runRegime, with the registry row changed.
-      const viaRun = withPolicy("VIX", fill, () => requireComplete(runRegime(history, { asof: ASOF_F })));
+      const viaRun = withPolicy("VIX", fill, () => requireComplete(runRegime(history, { asof: ASOF_F, version: "v4" })));
       expect(JSON.stringify(viaRun.result.composite)).toBe(JSON.stringify(composite));
     }, 120_000);
   }
@@ -191,26 +191,26 @@ describe("computeRegime with ages and maxForwardFillDays, as on main", () => {
     raw.HY_OAS = raw.HY_OAS!.filter((r) => r.date <= "2026-01-15");
     const asof = "2026-08-14";
     // Forward-filled windows (the rule of main): this test pins the ages and cap arguments, not issue 1741.
-    const prepared = prepareRegimeInputs(raw, { start: BACKFILL_START, asof, observationDays: false });
+    const prepared = prepareRegimeInputs(raw, { start: BACKFILL_START, asof, observationDays: false, version: "v4" });
     const axis = prepared.dateAxis;
     // Both paths read the series by knowledge time (issue 1733).
-    const known = knowledgeTimeHistory(raw, { asof });
+    const known = knowledgeTimeHistory(raw, { asof, version: "v4" });
     const unmasked: Record<string, number[]> = {};
     for (const ind of INDICATORS) unmasked[ind.id] = applyTransform(ind.transform, alignDailyForwardFill(known[ind.id] ?? [], axis));
     // Not vacuous: the policy masked some HY_OAS days the unmasked series still carries.
     const maskedDays = prepared.transformed.HY_OAS!.filter((v, i) => Number.isNaN(v) && Number.isFinite(unmasked.HY_OAS![i]!)).length;
     expect(maskedDays).toBeGreaterThan(30);
     for (const panels of [undefined, ["macro", "onchain", "factor"] as const]) {
-      const main = computeRegime(unmasked, axis, panels as never, prepared.ages, MAX_FORWARD_FILL_DAYS);
-      const now = computeRegime(prepared.transformed, axis, panels as never, prepared.ages, MAX_FORWARD_FILL_DAYS);
-      const nowNoAges = computeRegime(prepared.transformed, axis, panels as never);
+      const main = computeRegime(unmasked, axis, panels as never, prepared.ages, MAX_FORWARD_FILL_DAYS, "v4");
+      const now = computeRegime(prepared.transformed, axis, panels as never, prepared.ages, MAX_FORWARD_FILL_DAYS, "v4");
+      const nowNoAges = computeRegime(prepared.transformed, axis, panels as never, undefined, undefined, "v4");
       expect(JSON.stringify(now)).toBe(JSON.stringify(main));
       expect(JSON.stringify(nowNoAges)).toBe(JSON.stringify(main));
     }
     // And runRegime (shipped values) gives those figures, counting observation days (issue 1741).
-    const real = prepareRegimeInputs(raw, { start: BACKFILL_START, asof });
-    expect(JSON.stringify(requireComplete(runRegime(history.HY_OAS ? { ...history, HY_OAS: raw.HY_OAS } : history, { asof })).result)).toBe(
-      JSON.stringify(computeRegime(real.transformed, axis, undefined, real.ages, MAX_FORWARD_FILL_DAYS, undefined, undefined, undefined, undefined, real.carried)),
+    const real = prepareRegimeInputs(raw, { start: BACKFILL_START, asof, version: "v4" });
+    expect(JSON.stringify(requireComplete(runRegime(history.HY_OAS ? { ...history, HY_OAS: raw.HY_OAS } : history, { asof, version: "v4" })).result)).toBe(
+      JSON.stringify(computeRegime(real.transformed, axis, undefined, real.ages, MAX_FORWARD_FILL_DAYS, "v4", undefined, undefined, undefined, real.carried)),
     );
   }, 120_000);
 });

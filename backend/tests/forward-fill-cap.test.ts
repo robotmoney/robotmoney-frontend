@@ -112,10 +112,10 @@ function scenario() {
 test("computeRegime: forward-filled value contributes through the horizon, is excluded immediately after, and resumes on a fresh real observation", () => {
   const { dateAxis, panelData, ages, recoveryIdx } = scenario();
 
-  const capped = computeRegime(panelData, dateAxis, ["macro"], ages, CAP);
+  const capped = computeRegime(panelData, dateAxis, ["macro"], ages, CAP, "v4");
   // No `ages` passed → legacy, unbounded forward-fill: exactly what a reverted
   // ("planted uncapped forward-fill") implementation would compute.
-  const uncapped = computeRegime(panelData, dateAxis, ["macro"]);
+  const uncapped = computeRegime(panelData, dateAxis, ["macro"], undefined, undefined, "v4");
 
   const atHorizon = REAL_DAYS - 1 + CAP; // age === CAP exactly (inclusive boundary)
   const beforeHorizon = atHorizon - 1; // age === CAP - 1
@@ -150,8 +150,8 @@ test("computeRegime: forward-filled value contributes through the horizon, is ex
 
 test("computeRegime: omitting `ages` (every existing call site) preserves current, uncapped behaviour exactly", () => {
   const { dateAxis, panelData } = scenario();
-  const a = computeRegime(panelData, dateAxis, ["macro"]);
-  const b = computeRegime(panelData, dateAxis, ["macro"]);
+  const a = computeRegime(panelData, dateAxis, ["macro"], undefined, undefined, "v4");
+  const b = computeRegime(panelData, dateAxis, ["macro"], undefined, undefined, "v4");
   const last = dateAxis.length - 1;
   expect(a.macroIndex![last]).toBe(b.macroIndex![last]);
   expect(Number.isFinite(a.macroIndex![last])).toBe(true); // still forward-filling unbounded, as before #402
@@ -182,7 +182,7 @@ function policyScenario() {
   // Every OTHER registry indicator has no rows, so prepareRegimeInputs gives it
   // an all-NaN series and TARGET_ID is the only valid macro indicator.
   const prepare = (maxAgeDays: number) =>
-    prepareRegimeInputs({ [TARGET_ID]: series }, { start: dateAxis[0]!, asof: dateAxis[dateAxis.length - 1]!, indicators: withTargetPolicy(maxAgeDays) });
+    prepareRegimeInputs({ [TARGET_ID]: series }, { start: dateAxis[0]!, asof: dateAxis[dateAxis.length - 1]!, indicators: withTargetPolicy(maxAgeDays), version: "v4" });
   return { dateAxis, prepare, recoveryIdx };
 }
 
@@ -194,8 +194,8 @@ test("a per-indicator forward policy: the carried value contributes through its 
   const { dateAxis, prepare, recoveryIdx } = policyScenario();
   const cappedInputs = prepare(CAP);
   expect(cappedInputs.dateAxis).toEqual(dateAxis);
-  const capped = computeRegime(cappedInputs.transformed, dateAxis, ["macro"]);
-  const uncapped = computeRegime(prepare(UNBOUNDED).transformed, dateAxis, ["macro"]);
+  const capped = computeRegime(cappedInputs.transformed, dateAxis, ["macro"], undefined, undefined, "v4");
+  const uncapped = computeRegime(prepare(UNBOUNDED).transformed, dateAxis, ["macro"], undefined, undefined, "v4");
 
   const atHorizon = REAL_DAYS - 1 + CAP; // age === CAP exactly (inclusive boundary)
   const beforeHorizon = atHorizon - 1; // age === CAP - 1
@@ -231,8 +231,8 @@ test("a per-indicator forward policy: the carried value contributes through its 
 
 test("a forward policy longer than every gap keeps the unbounded forward-fill exactly", () => {
   const { dateAxis, prepare } = policyScenario();
-  const a = computeRegime(prepare(UNBOUNDED).transformed, dateAxis, ["macro"]);
-  const b = computeRegime(prepare(UNBOUNDED).transformed, dateAxis, ["macro"]);
+  const a = computeRegime(prepare(UNBOUNDED).transformed, dateAxis, ["macro"], undefined, undefined, "v4");
+  const b = computeRegime(prepare(UNBOUNDED).transformed, dateAxis, ["macro"], undefined, undefined, "v4");
   const last = dateAxis.length - 1;
   expect(a.macroIndex![last]).toBe(b.macroIndex![last]);
   expect(Number.isFinite(a.macroIndex![last])).toBe(true); // still forward-filling, as before #402

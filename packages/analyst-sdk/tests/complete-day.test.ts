@@ -99,43 +99,43 @@ describe("the shipped values", () => {
 describe("latestCompleteDay and the day rules", () => {
   test("latestCompleteDay is the latest day every started indicator is within its policy", () => {
     // Under forward 120 the early-run lags are carried: T+1 is complete.
-    expect(latestCompleteDay(earlyRunInputs())).toBe(addDays(T, 1));
-    expect(missingOnDay(earlyRunInputs(), addDays(T, 1))).toEqual([]);
+    expect(latestCompleteDay(earlyRunInputs(), { version: "v4" })).toBe(addDays(T, 1));
+    expect(missingOnDay(earlyRunInputs(), addDays(T, 1), undefined, "v4")).toEqual([]);
     // With HY_OAS stale, the latest complete day is the last day of its horizon.
-    expect(latestCompleteDay(staleInputs())).toBe(addDays(lastHyKnown(), 120));
-    expect(missingOnDay(staleInputs(), T)).toEqual([{ id: "HY_OAS", lastObserved: lastHy() }]);
+    expect(latestCompleteDay(staleInputs(), { version: "v4" })).toBe(addDays(lastHyKnown(), 120));
+    expect(missingOnDay(staleInputs(), T, undefined, "v4")).toEqual([{ id: "HY_OAS", lastObserved: lastHy() }]);
     // With Coin Metrics declared none, the trailing day is missing on T.
     withPolicies(COIN_METRICS, { kind: "none" }, () => {
-      expect(missingOnDay(earlyRunInputs(), T)).toEqual(COIN_METRICS.map((id) => ({ id, lastObserved: C })));
-      expect(latestCompleteDay(earlyRunInputs(), { notAfter: addDays(T, 1) })).toBe(C);
+      expect(missingOnDay(earlyRunInputs(), T, undefined, "v4")).toEqual(COIN_METRICS.map((id) => ({ id, lastObserved: C })));
+      expect(latestCompleteDay(earlyRunInputs(), { notAfter: addDays(T, 1), version: "v4" })).toBe(C);
     });
   });
 
   test("score-newest (shipped): the stale input scores its newest row and the explicit day, as before", () => {
-    const newest = requireComplete(runRegime(staleInputs()));
+    const newest = requireComplete(runRegime(staleInputs(), { version: "v4" }));
     expect(newest.dateAxis.at(-1)).toBe(addDays(T, 1));
-    const explicit = runRegime(staleInputs(), { asof: T });
+    const explicit = runRegime(staleInputs(), { asof: T, version: "v4" });
     expect(explicit.kind).toBe("complete");
-    expect(runRegime(staleInputs(), { asof: T, dayRule: "score-newest" })).toEqual(explicit);
+    expect(runRegime(staleInputs(), { asof: T, dayRule: "score-newest", version: "v4" })).toEqual(explicit);
   }, 120_000);
 
   test("require-complete: no as-of day scores the latest complete day; an explicit incomplete day is IncompleteDay with no figure; both differ from score-newest", () => {
-    const latest = requireComplete(runRegime(staleInputs(), { dayRule: "require-complete" }));
+    const latest = requireComplete(runRegime(staleInputs(), { dayRule: "require-complete", version: "v4" }));
     expect(latest.dateAxis.at(-1)).toBe(addDays(lastHyKnown(), 120));
-    const shipped = requireComplete(runRegime(staleInputs()));
+    const shipped = requireComplete(runRegime(staleInputs(), { version: "v4" }));
     expect(latest.dateAxis.length).not.toBe(shipped.dateAxis.length);
-    const out = runRegime(staleInputs(), { asof: T, dayRule: "require-complete" });
+    const out = runRegime(staleInputs(), { asof: T, dayRule: "require-complete", version: "v4" });
     expect(out).toEqual({ kind: "incomplete", asof: T, missing: [{ id: "HY_OAS", lastObserved: lastHy() }] });
     expect("result" in out).toBe(false);
     expect(() => requireComplete(out)).toThrow(IncompleteDayError);
     expect(() => requireComplete(out)).toThrow(new RegExp(`HY_OAS \\(last ${lastHy()}\\)`));
     // On a complete input require-complete scores the same day as score-newest.
-    const complete = requireComplete(runRegime(earlyRunInputs(), { dayRule: "require-complete" }));
-    expect(JSON.stringify(complete.result)).toBe(JSON.stringify(requireComplete(runRegime(earlyRunInputs())).result));
+    const complete = requireComplete(runRegime(earlyRunInputs(), { dayRule: "require-complete", version: "v4" }));
+    expect(JSON.stringify(complete.result)).toBe(JSON.stringify(requireComplete(runRegime(earlyRunInputs(), { version: "v4" })).result));
   }, 120_000);
 
   test("an unknown dayRule is a RangeError", () => {
-    expect(() => runRegime(earlyRunInputs(), { dayRule: "sometimes" as never })).toThrow(RangeError);
+    expect(() => runRegime(earlyRunInputs(), { dayRule: "sometimes" as never, version: "v4" })).toThrow(RangeError);
   });
 });
 
@@ -191,8 +191,8 @@ describe("each source's day-close rule in the DefiLlama and Coin Metrics extract
       h.DEFI_TVL = [...h.DEFI_TVL!.filter((p) => p.date < r.DEFI_TVL![0]!.date), ...r.DEFI_TVL!];
       return h;
     };
-    const a = requireComplete(runRegime(withRows(accept), { asof: runDate }));
-    const b = requireComplete(runRegime(withRows(drop), { asof: runDate }));
+    const a = requireComplete(runRegime(withRows(accept), { asof: runDate, version: "v4" }));
+    const b = requireComplete(runRegime(withRows(drop), { asof: runDate, version: "v4" }));
     expect(JSON.stringify(b.result.signed.DEFI_TVL)).not.toBe(JSON.stringify(a.result.signed.DEFI_TVL));
   }, 120_000);
 });

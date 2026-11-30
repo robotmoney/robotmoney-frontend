@@ -292,13 +292,13 @@ jobs:
           test ! -e "$d/node_modules"
           cd "$d"
           bun install --frozen-lockfile
-          bun run regime tests/fixtures/raw-indicator-history.csv | diff - tests/golden/regime-report.json
+          bun run regime tests/fixtures/raw-indicator-history.csv --methodology v4 | diff - tests/golden/regime-report.json
           # Relative paths resolve from the caller's folder, also under bun run.
-          (cd tests && bun run regime fixtures/raw-indicator-history.json | diff - golden/regime-report.json)
+          (cd tests && bun run regime fixtures/raw-indicator-history.json --methodology v4 | diff - golden/regime-report.json)
           # Provenance: no manifest gives pinned:false around the unchanged report;
           # the recorded API-only copy (no private repository access) gives
           # pinned:true with its manifest.
-          bun run regime tests/fixtures/raw-indicator-history.csv --provenance > "$d/env.json"
+          bun run regime tests/fixtures/raw-indicator-history.csv --methodology v4 --provenance > "$d/env.json"
           bun -e 'const e = JSON.parse(await Bun.file(process.argv[1]).text()); const g = await Bun.file("tests/golden/regime-report.json").text(); if (e.pinned !== false || JSON.stringify(e.report, null, 2) + "\n" !== g) process.exit(1)' "$d/env.json"
           # tests/fixtures/archive/api-recorded is the recording of the real public
           # archive routes (backend/tests/analyst-sdk-public-archive-recording.test.ts).

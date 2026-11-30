@@ -67,16 +67,6 @@ export type RegimeVersion = (typeof REGIME_VERSIONS)[number];
 export const CURRENT_REGIME_VERSION: RegimeVersion = "v5";
 
 /**
- * The version an SDK library call computes when it names none (issue 1791):
- * runRegime, runModel, computeRegime, regimeLabels, regimeRulesOf, the
- * point-in-time labels and the `bun run regime` CLI. v4, pinned when v5 became
- * the served version, so no SDK caller's figure, golden or archive fixture
- * moves with the served line. A caller that wants the served model names
- * CURRENT_REGIME_VERSION; the platform's runs always name their version.
- */
-export const DEFAULT_COMPUTE_VERSION: RegimeVersion = "v4";
-
-/**
  * One lookback window of the regime engine (issue 1659). `trailing` is the
  * trailing `days` days ending on the day computed; `inception` is all history
  * from day 0 of the date axis, with no cap.

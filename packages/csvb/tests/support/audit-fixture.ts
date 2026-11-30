@@ -10,7 +10,7 @@
 //
 // Each backup record lists its files with bytes_raw and sha256_raw, as csvb writes them, so the SDK's own archive
 // reader (which the audit replay opens the repo with) verifies them. The repos carry no methodology table: every run
-// is on the main line and replays under the SDK's current version. A test edits a copy of a repo (a methodology table,
+// is on the main line and replays under UNLABELLED_REPLAY_VERSION (v4), so each payload is a v4 run. A test edits a copy of a repo (a methodology table,
 // a missing member, a tampered hash) with readAppendTable and putAppendTable.
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -217,7 +217,7 @@ export async function replayRepo(root: string, sdkDir: string): Promise<{ member
     // heads through the SDK's storage mapping (backend/src/analytics/index.ts, loadCommittedInputs), and its rows are
     // the SDK's publishedRows (the one row builder the producer freezes). The payload keeps the last days only.
     const raw = sdk.inputHistoryFromStorage(inVintage.map((o) => ({ sourceKey: o.key, marketDate: o.date, value: Number(o.value) })));
-    const rows = publishedRows(sdk.runRegime(raw, { asof: run.asof, factor: true }), { source: "live" }).slice(-PUBLISHED_DAYS);
+    const rows = publishedRows(sdk.runRegime(raw, { asof: run.asof, factor: true, version: "v4" }), { source: "live" }).slice(-PUBLISHED_DAYS);
     if (rows.length !== PUBLISHED_DAYS || rows.at(-1)!.date !== run.asof) throw new Error(`the SDK published ${rows.length} rows through ${rows.at(-1)?.date} for run ${run.id}, not ${PUBLISHED_DAYS} through ${run.asof}`);
     const payload = JSON.stringify(rows);
     outputs.push([outputs.length + 1, run.id, REGIME_ARTIFACT_KIND.main, payload, sha256(payload), "2026-08-16 00:00:00+00"]);

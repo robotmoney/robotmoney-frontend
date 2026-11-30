@@ -16,8 +16,8 @@
 // copy reads the same vintage with the SDK's replayRun instead.
 import { parseInput } from "../../../packages/analyst-sdk/src/input/load.ts";
 import { requireComplete, runRegime } from "../../../packages/analyst-sdk/src/run.ts";
-import { compareRows, publishedRows } from "../../../packages/analyst-sdk/src/replay/index.ts";
-import { DEFAULT_COMPUTE_VERSION, REGIME_PUBLISHED_PANELS, type RegimeVersion } from "../../../packages/analyst-sdk/src/analyze/regime-versions.ts";
+import { compareRows, publishedRows, UNLABELLED_REPLAY_VERSION } from "../../../packages/analyst-sdk/src/replay/index.ts";
+import { REGIME_PUBLISHED_PANELS, type RegimeVersion } from "../../../packages/analyst-sdk/src/analyze/regime-versions.ts";
 import type { Panel } from "../../../packages/analyst-sdk/src/analyze/indicators.ts";
 import type { RawIndicatorHistory } from "../../src/analytics/types.ts";
 
@@ -84,11 +84,12 @@ export const PRODUCTION_PANELS: Panel[] = [...REGIME_PUBLISHED_PANELS.v3];
 /**
  * The same replay from an input history already in memory (the backend's
  * vintage read through the D74 mapping). `version` defaults to
- * DEFAULT_COMPUTE_VERSION (v4, the recompute model; issue 1791), and `panels` to the panels that version's published runs average
+ * UNLABELLED_REPLAY_VERSION (v4, the version a run with no methodology label
+ * replays under), and `panels` to the panels that version's published runs average
  * (REGIME_PUBLISHED_PANELS).
  */
 export function replayPublishedHistory(history: RawIndicatorHistory, asof: string, published: PublishedAsofRow | null, version?: RegimeVersion, panels?: readonly Panel[]): ReplayOutcome {
-  const v = version ?? DEFAULT_COMPUTE_VERSION;
+  const v = version ?? UNLABELLED_REPLAY_VERSION;
   const run = requireComplete(runRegime(history, { asof, factor: true, version: v, panels: panels ?? REGIME_PUBLISHED_PANELS[v] }));
   const last = run.dateAxis.length - 1;
   if (run.dateAxis[last] !== asof) throw new Error(`replay date axis ends ${run.dateAxis[last]}, not the run's as-of day ${asof}`);

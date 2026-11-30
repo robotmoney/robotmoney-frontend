@@ -145,8 +145,8 @@ test(
     expect(generated.history.VIX!.find((x) => x.date === revisedDate)!.value).toBe(original);
 
     // (7) Report bytes: identical through the generated file and the backend-loaded vintage.
-    const a = JSON.stringify(buildReport(requireComplete(runRegime(generated.history, { asof: ASOF })), { full: true }));
-    const b = JSON.stringify(buildReport(requireComplete(runRegime(fromBackend, { asof: ASOF })), { full: true }));
+    const a = JSON.stringify(buildReport(requireComplete(runRegime(generated.history, { asof: ASOF, version: "v4" })), { full: true }));
+    const b = JSON.stringify(buildReport(requireComplete(runRegime(fromBackend, { asof: ASOF, version: "v4" })), { full: true }));
     expect(a).toBe(b);
     expect(JSON.parse(a).backtest).not.toBeNull();
   },

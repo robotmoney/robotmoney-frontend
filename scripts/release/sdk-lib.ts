@@ -398,8 +398,8 @@ export async function postSealCheck(deps: SdkDeps, commit: string): Promise<Chec
   const out = join(sdk.sdkDir, "api-fill");
   const inputs = await deps.run(["bun", "run", "inputs", "--archive", "api-copy", "--run", run_key, "--out", out], { cwd: sdk.sdkDir });
   if (inputs.code !== 0) return { found, problems: [`bun run inputs --run ${run_key} exited ${inputs.code}: ${tail(inputs.stderr)}`] };
-  // The run's own methodology (issue 1791): the CLI's default is the served version. A label that SDK does not compute
-  // is not passed, and the CLI computes its default, as before.
+  // The run's own methodology (issue 1791). The CLI's default is CURRENT_REGIME_VERSION (v5), the served version. A
+  // label that SDK does not compute is not passed, and the CLI computes that default.
   const methodologyArgs = methodology && Object.hasOwn(replay.REGIME_LINE, methodology) ? ["--methodology", methodology] : [];
   const regime = await deps.run(["bun", "run", "regime", join(out, "inputs.csv"), "--replay", "--asof", asof, ...methodologyArgs], { cwd: sdk.sdkDir });
   if (regime.code !== 0) return { found, problems: [`bun run regime --replay --asof ${asof} ${methodologyArgs.join(" ")}`.trimEnd() + ` exited ${regime.code}: ${tail(regime.stderr)}`] };

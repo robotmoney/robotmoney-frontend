@@ -128,7 +128,7 @@ Package paths are relative to `packages/analyst-sdk/`. csvb paths are relative t
 | Criterion | Test |
 | --------- | ---- |
 | From a clean sparse clone, `bun install` and `bun run regime <file>` return a regime report. | `scripts/tests/unit/analyst-sdk-sparse-install.test.ts` |
-| The command line, run as a process, prints the report in `tests/golden/regime-report.json`. | `tests/cli.test.ts` |
+| The command line, run as a process with `--methodology v4`, prints the report in `tests/golden/regime-report.json`. | `tests/cli.test.ts` |
 | The command line rejects bad arguments and resolves relative paths from the caller's folder. | `tests/cli.test.ts` |
 | Two runs on the same input file give the same output, and the provenance envelope names the manifest or says `pinned: false`, without changing the report payload. | `tests/cli.test.ts` |
 | `bun test` passes with `fetch` replaced by a thrower. | `tests/no-network.ts` (preload) |
@@ -159,7 +159,8 @@ Package paths are relative to `packages/analyst-sdk/`. csvb paths are relative t
 | `fetchSupplementary` and `bun run fetch` store a Yahoo `close` or `volume` as its own series; the default adjusted close is unchanged (D95). | `tests/supplementary.test.ts` |
 | `collectRunInputs` reads the vintage member files one at a time, keeps the run's rows, and returns the same inputs (D95). | `tests/archive-reader.test.ts` |
 | A ratio calculated from legs whose input carries only the stored ratio is listed in `droppedRatios`, and throws `StoredRatioOnlyError` only under `storedOnlyRatio: "error"` (D95). | `tests/ratio-close.test.ts` |
-| Methodology `v5` is declared beside the main line: `REGIME_VERSIONS` is `v3`, `v4`, `v5`, `CURRENT_REGIME_VERSION` is `v4` and is the last version declared `main`, and every per-version table has a `v5` row (D96). | `tests/regime-versions.test.ts` |
+| Methodology `v5` is the served version: `REGIME_VERSIONS` is `v3`, `v4`, `v5`, `CURRENT_REGIME_VERSION` is `v5`, `REGIME_LINE` freezes its rows `beside` the main line, and every per-version table has a `v5` row (D96). | `tests/regime-versions.test.ts` |
+| A call that names no version computes `CURRENT_REGIME_VERSION` (`v5`): `runRegime`, `runModel` with a model whose id is not a published tag, `computeRegime`, `regimeLabels`, `regimeRulesOf`, the point-in-time labels and `bun run regime`. It is the only default; a published run with no methodology label replays under `UNLABELLED_REPLAY_VERSION` (`v4`), and `BACKTEST_IN_SAMPLE_END` is `v4`'s adoption date. The `v4` golden is `bun run regime --methodology v4` byte for byte. | `tests/regime.test.ts`, `tests/regime-rules.test.ts`, `tests/model-equivalence.test.ts`, `tests/cli.test.ts`, `tests/asof-labels.test.ts`, `tests/exports.test.ts` |
 | The `v5` registry has 30 indicators with VIX in the factor panel, and `INDICATORS` is unchanged; each derived declaration computes its series with its publication lag, and a day reads no derived value dated after it (D96). | `tests/regime-v5.test.ts` |
 | The kept record scores a day, fits its weights on the day, and derives the composite mean, the since-inception composite and the labels from kept days; a day computed alone equals the same day inside a longer walk-forward; the module holds no private copy of an SDK function (D96). | `tests/regime-v5.test.ts` |
 | `runRegime` and `bun run regime --methodology v5` compute `v5`, and equal `computeRegime` under `REGIME_RULES.v5` day for day (D96). | `tests/regime-v5.test.ts` |

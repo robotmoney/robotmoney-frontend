@@ -11,14 +11,7 @@ import type { RawIndicatorHistory } from "../types.ts";
 import { runRegime, requireComplete, BACKFILL_START, type RunResult } from "../run.ts";
 import { INDICATORS, PANELS, type Panel } from "../analyze/indicators.ts";
 import { combineAggressiveN, combineConservativeN } from "../analyze/backtest.ts";
-import { DEFAULT_COMPUTE_VERSION } from "../analyze/regime-versions.ts";
-
-// The methodology the point-in-time labels are computed under (issue 1791):
-// DEFAULT_COMPUTE_VERSION (v4), pinned when v5 became the served version. Each
-// decision recomputes the whole history as of its day, v4's model. The cache
-// key names the version the runs compute, so no cached label or engine-inputs
-// golden moves.
-const LABELS_REGIME_VERSION = DEFAULT_COMPUTE_VERSION;
+import { CURRENT_REGIME_VERSION } from "../analyze/regime-versions.ts";
 
 export type RegimeState = "risk_off" | "neutral" | "risk_on";
 
@@ -119,7 +112,7 @@ export function inputSha256(raw: RawIndicatorHistory): string {
 
 /** The cache key: regime version, axis start, as-of day and the input hash. */
 export function labelCacheKey(asof: string, inputHash: string, start: string = BACKFILL_START): string {
-  return `${LABELS_REGIME_VERSION}|${start}|${asof}|${inputHash}`;
+  return `${CURRENT_REGIME_VERSION}|${start}|${asof}|${inputHash}`;
 }
 
 const state = (s: string | null | undefined): RegimeState | null =>
@@ -161,7 +154,7 @@ export function labelAt(run: RunResult, date: string, asof: string): AsofLabel {
  * indicator of its AsofLabel is null.
  */
 export function asofLabel(raw: RawIndicatorHistory, d: DecisionDate, opts: { start?: string; panels?: readonly Panel[] } = {}): AsofLabel {
-  const run = runRegime(raw, { asof: d.asof, version: LABELS_REGIME_VERSION, ...(opts.start ? { start: opts.start } : {}), ...(opts.panels ? { panels: opts.panels } : {}) });
+  const run = runRegime(raw, { asof: d.asof, version: CURRENT_REGIME_VERSION, ...(opts.start ? { start: opts.start } : {}), ...(opts.panels ? { panels: opts.panels } : {}) });
   if (run.kind === "complete") return labelAt(run, d.date, d.asof);
   const indicators: Record<string, number | null> = {};
   for (const ind of INDICATORS) indicators[ind.id] = null;
@@ -209,7 +202,7 @@ export interface HindsightReport {
  * current view). That run's end-of-history weights are the hindsight.
  */
 export function hindsight(raw: RawIndicatorHistory, labels: readonly AsofLabel[], end: string, opts: { start?: string } = {}): HindsightReport {
-  const run = requireComplete(runRegime(raw, { asof: end, version: LABELS_REGIME_VERSION, ...(opts.start ? { start: opts.start } : {}) }));
+  const run = requireComplete(runRegime(raw, { asof: end, version: CURRENT_REGIME_VERSION, ...(opts.start ? { start: opts.start } : {}) }));
   const view = new Map(run.dateAxis.map((d, i) => [d, state(run.result.regime[i])] as const));
   const out: HindsightReport = { compared: 0, differ: 0, dates: [] };
   for (const l of labels) {

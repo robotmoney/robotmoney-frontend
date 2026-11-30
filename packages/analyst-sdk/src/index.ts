@@ -101,7 +101,6 @@ export {
 export type { Row as ArchiveRow } from "./archive/format1.ts";
 export {
   CURRENT_REGIME_VERSION,
-  DEFAULT_COMPUTE_VERSION,
   REGIME_LOOKBACK,
   REGIME_VERSIONS,
   REGIME_WEIGHT_REFRESH,

@@ -149,7 +149,7 @@ function series() {
  */
 export function portfolio() {
   const { h, gld, spy, tbillPercent } = series();
-  const run = requireComplete(runRegime(h, { asof: tbillPercent.at(-1)!.date }));
+  const run = requireComplete(runRegime(h, { asof: tbillPercent.at(-1)!.date, version: "v4" }));
   return { dateAxis: run.dateAxis, gld, spy, tbillPercent, labels: run.result.regime };
 }
 
