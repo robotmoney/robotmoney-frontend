@@ -200,6 +200,14 @@ jobs:
           scripts/tests/unit/analyst-sdk-readme-commands.test.ts:22
           scripts/tests/unit/sdk-checks.test.ts:32
           scripts/tests/unit/check-docs-analytics.test.ts:12
+      # Issue 1783: a kitchen-sink release that ships its own signed site bundle
+      # (web: release). The platform-bundle suite drives build's version rule,
+      # tag, check and publish against fakes.
+      - name: Platform release site bundle tests ran (issue 1783)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts /tmp/test-unit.junit.xml
+          scripts/tests/unit/platform-bundle.test.ts:23
+          scripts/tests/unit/release-runbooks-doc.test.ts:8
       - name: Empty test selection is red
         run: |
           if bun test scripts/tests/__no_such_dir__ >/dev/null 2>&1; then

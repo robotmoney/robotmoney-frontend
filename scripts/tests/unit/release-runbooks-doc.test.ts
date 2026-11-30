@@ -7,7 +7,9 @@
 //   - §4.4: the runner tears stage down after a pass, and --keep-stage keeps it;
 //   - §4.6: docs/** is check-only;
 //   - §4.7: the deferred session grade's hand command passes --release;
-//   - decisions.md: D87 records the boot-anchored hourly stage schedule.
+//   - decisions.md: D87 records the boot-anchored hourly stage schedule;
+//   - §5, §12, web-serving-architecture.md §5.3 and D81's 2026-11-30 amendment name `web: release` and
+//     its steps (issue 1783).
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,6 +17,7 @@ import { join } from "node:path";
 const root = join(import.meta.dir, "..", "..", "..");
 const policy = readFileSync(join(root, "docs", "technical", "release-runbooks.md"), "utf8");
 const decisions = readFileSync(join(root, "docs", "decisions.md"), "utf8");
+const serving = readFileSync(join(root, "docs", "technical", "web-serving-architecture.md"), "utf8");
 
 /** The text of one heading's section, up to the next heading of the same or a higher level. */
 function section(doc: string, heading: RegExp): string {
@@ -72,5 +75,20 @@ describe("the release policy says what the runner does (issue 1684)", () => {
     expect(d86).toMatch(/boot/);
     expect(d86).toMatch(/stage/i);
     expect(decisions).toContain('<a id="d86"></a>');
+  });
+
+  test("issue 1783: §5, §12, web-serving §5.3 and the D81 amendment name web: release, C12b-site-bundle-deploy, C12c-site-check and C06a-web-tag", () => {
+    const d81 = section(decisions, /^## D81 /);
+    const amendment = d81.slice(d81.indexOf("**Amendment (a web version inside a kitchen-sink release"));
+    expect(amendment.length).toBeGreaterThan(100);
+    const docs: [string, string][] = [
+      ["release-runbooks.md §5", section(policy, /^## 5\. Runbooks are YAML/)],
+      ["release-runbooks.md §12", section(policy, /^## 12\. Web content releases/)],
+      ["web-serving-architecture.md §5.3", section(serving, /^### 5\.3 Platform releases/)],
+      ["D81 amendment 2026-11-30", amendment],
+    ];
+    for (const [name, text] of docs) {
+      for (const fact of ["`web: release`", "C12b-site-bundle-deploy", "C12c-site-check", "C06a-web-tag"]) expect(flat(text), `${name} names ${fact}`).toContain(fact);
+    }
   });
 });

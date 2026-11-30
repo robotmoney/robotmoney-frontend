@@ -26,6 +26,14 @@
 // must still answer 200 as JSON naming a commit, with no +dirty or +unknown, and
 // its commit is not compared. v0.11.0's C14 stopped on this (issue 1754).
 //
+// The release runbook's `web:` key decides which of the two `--api-only` means (D81 amendment 2026-11-30;
+// the runner exports RM_RELEASE to this step, as it does to the baseline step for `breaking:`):
+//   - `web: serving` (or no key): the site keeps the serving bundle, so /version.json's commit must name
+//     the release commit or the commit of the git tag `web-v<served version>` (resolved in this checkout,
+//     whose checkout step fetched the tags). Any other commit is a problem naming both.
+//   - `web: release`: the release deployed its own bundle (Q24b/C12b-site-bundle-deploy), so every
+//     identity is compared as without a flag, the same-tree rule below included.
+//
 // A signed bundle's /version.json names the commit the bundle was BUILT at. A platform release that deploys
 // one (v0.9.0's first rollout, scripts/release/platform-bundle.ts) builds it once, at the QA commit stage
 // ran, and production deploys those same bytes (R13) at the rc's squash commit, whose tree is the same
@@ -35,6 +43,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { notCheckOnly } from "./journal.ts";
+import { loadReleaseRunbook } from "./runbook.ts";
 
 /**
  * PURE. Every way the served identity is not the release's. `ref` is the go's
@@ -43,7 +52,15 @@ import { notCheckOnly } from "./journal.ts";
  */
 export type IdentityScope = "all" | "site" | "api";
 
-export function identityProblems(apiText: string | null, versionText: string | null, siteText: string | null, commit: string, ref: string = commit, scope: IdentityScope = "all", sameSite: (siteCommit: string) => boolean = () => false): string[] {
+/**
+ * `webTagCommit`, under scope `api`: the commit the git tag `web-v<version>` names, or null when there is no
+ * such tag. Given, /version.json's commit must name the release commit or that tag's commit (`web: serving`);
+ * absent, any clean commit passes.
+ */
+export function identityProblems(
+  apiText: string | null, versionText: string | null, siteText: string | null, commit: string, ref: string = commit, scope: IdentityScope = "all",
+  sameSite: (siteCommit: string) => boolean = () => false, webTagCommit?: (version: string) => string | null,
+): string[] {
   const siteOnly = scope === "site";
   const out: string[] = [];
   const tag = ref === commit || siteOnly ? undefined : ref;
@@ -66,12 +83,18 @@ export function identityProblems(apiText: string | null, versionText: string | n
   else {
     // The site's build stamps its short commit (`"commit":"642a0057"`): a prefix of
     // at least 7 hex characters names the release commit; any other value does not.
-    let site: { commit?: unknown } | null = null;
-    try { site = JSON.parse(siteText) as { commit?: unknown }; } catch { out.push("/version.json is not JSON"); }
+    let site: { commit?: unknown; version?: unknown } | null = null;
+    try { site = JSON.parse(siteText) as { commit?: unknown; version?: unknown }; } catch { out.push("/version.json is not JSON"); }
     const siteCommit = site && typeof site.commit === "string" ? site.commit.replace(/\+.*$/, "") : "";
     const hex = siteCommit.length >= 7 && /^[0-9a-f]+$/.test(siteCommit);
     if (site && scope === "api") {
       if (!hex) out.push(`/version.json commit is ${String(site.commit)}, not a commit`);
+      else if (webTagCommit !== undefined && !commit.startsWith(siteCommit)) {
+        const tag = `web-v${String(site.version)}`;
+        const tagCommit = typeof site.version === "string" ? webTagCommit(site.version) : null;
+        if (tagCommit === null) out.push(`/version.json commit is ${siteCommit}, which is not the release commit ${commit}, and there is no ${tag} tag whose commit it could name`);
+        else if (!tagCommit.startsWith(siteCommit)) out.push(`/version.json commit is ${siteCommit}, which names neither the release commit ${commit} nor ${tag}'s commit ${tagCommit}`);
+      }
     } else if (site && !(hex && (commit.startsWith(siteCommit) || sameSite(siteCommit)))) {
       out.push(`/version.json commit is ${String(site.commit)}, which does not name ${commit} or a commit whose site tree equals it`);
     }
@@ -83,6 +106,24 @@ export function identityProblems(apiText: string | null, versionText: string | n
 function flag(name: string): string | undefined {
   const at = process.argv.indexOf(name);
   return at >= 0 ? process.argv[at + 1] : undefined;
+}
+
+/** The commit the git tag `web-v<version>` names in this checkout; null when there is none. */
+function webTagCommitOf(version: string): string | null {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) return null;
+  const r = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/tags/web-v${version}^{commit}`], { encoding: "utf8" });
+  const sha = r.status === 0 ? r.stdout.trim() : "";
+  return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+}
+
+/** The release runbook's `web:` key for RM_RELEASE: `serving` when the variable is unset or the runbook names none. */
+function webModeOf(release: string | undefined): { web: "release" | "serving" } | { error: string } {
+  if (release === undefined || release === "") return { web: "serving" };
+  try {
+    return { web: loadReleaseRunbook(release).web ?? "serving" };
+  } catch (error) {
+    return { error: `the runbook of ${release} could not be read for its web: declaration: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}` };
+  }
 }
 
 /** Whether `siteCommit` differs from `commit` only in check-only paths, by `git diff` in this checkout; false when git cannot tell. */
@@ -107,11 +148,14 @@ async function main(): Promise<number> {
   const receiptDir = flag("--receipt-dir");
   const siteOnly = process.argv.includes("--site-only");
   const apiOnly = process.argv.includes("--api-only");
-  const scope: IdentityScope = siteOnly ? "site" : apiOnly ? "api" : "all";
   if (siteOnly && apiOnly) {
     console.error("[identity-check] --site-only and --api-only exclude each other");
     return 2;
   }
+  // --api-only: the release runbook's web: key says whether the site kept the serving bundle or got the release's own.
+  const mode = apiOnly ? webModeOf(process.env.RM_RELEASE) : { web: "serving" as const };
+  const shipsOwnBundle = "web" in mode && mode.web === "release";
+  const scope: IdentityScope = siteOnly ? "site" : apiOnly && !shipsOwnBundle ? "api" : "all";
   if (!origin || !commit || !/^[0-9a-f]{40}$/.test(commit) || !receiptDir || !ref) {
     console.error("usage: bun scripts/release/identity-check.ts --origin <url> --commit <sha> [--ref <tag|sha>] [--site-only | --api-only] --receipt-dir <dir>");
     return 2;
@@ -119,10 +163,13 @@ async function main(): Promise<number> {
   const apiText = await get(`${origin}/api/version`);
   const versionText = await get(`${origin}/version`);
   const siteText = await get(`${origin}/version.json`);
-  const problems = identityProblems(apiText, versionText, siteText, commit, ref, scope, (siteCommit) => siteTreeMatches(siteCommit, commit));
+  const problems = [
+    ...("error" in mode ? [mode.error] : []),
+    ...identityProblems(apiText, versionText, siteText, commit, ref, scope, (siteCommit) => siteTreeMatches(siteCommit, commit), scope === "api" ? webTagCommitOf : undefined),
+  ];
   mkdirSync(receiptDir, { recursive: true, mode: 0o700 });
   const file = join(receiptDir, "identity-check.json");
-  writeFileSync(file, `${JSON.stringify({ step: "verify-version", origin, commit, ref, scope, api: apiText, version: versionText, site: siteText, problems, at: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
+  writeFileSync(file, `${JSON.stringify({ step: "verify-version", origin, commit, ref, scope, web: "web" in mode ? mode.web : null, api: apiText, version: versionText, site: siteText, problems, at: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
   console.log(`[identity-check] ${origin}/api/version: ${apiText ?? "(no answer)"}`);
   console.log(`[identity-check] ${origin}/version: ${versionText ?? "(no answer)"}`);
   console.log(`[identity-check] ${origin}/version.json: ${siteText ?? "(no answer)"}`);

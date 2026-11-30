@@ -49,6 +49,7 @@ import { originProblems, type ResolvedGo } from "./go.ts";
 import { acceptancesDetail, checkStageJournal, earlierCommitPaths, readJournal, RUN_TS_RE, stageAcceptances, type ChangedPaths, type StageAcceptance, type StepRecord } from "./journal.ts";
 import { executeStep, readRecovery, type RunnerDeps } from "./step-exec.ts";
 import { skipReason } from "./run.ts";
+import type { WebMode } from "./runbook.ts";
 import { CONTROL_HOST, CONTROL_REPO, READY_PENDING, renderStep, shellQuote, templateValues, type RenderedStep, type StepTemplate } from "./steps.ts";
 import { confirmTargetFilled, type ReleaseTarget } from "./target.ts";
 
@@ -225,6 +226,8 @@ export interface PreflightInput {
   readonly ids: readonly string[];
   readonly hash: string;
   readonly root: string;
+  /** The release runbook's `web:` key: a `webRelease` preflight step (P08a-site-bundle) runs only under `release`. */
+  readonly web?: WebMode;
   readonly runTs: string;
   readonly renderPlan: (commit: string, rendered: readonly RenderedStep[]) => string;
 }
@@ -342,7 +345,7 @@ export async function runPreflight(input: PreflightInput, deps: RunnerDeps): Pro
   const stepRecords: Record<string, StepRecord> = {};
   for (const template of preflightOrder(input.steps, target)) {
     const lane = laneOf(template, target);
-    const skip = skipReason(template, target);
+    const skip = skipReason(template, target, false, input.web ?? "serving");
     if (skip !== undefined) {
       const now = deps.now().toISOString();
       stepRecords[template.id] = { id: template.id, status: "skipped", skipped: skip, exit: null, expectExit: template.expectExit, startedAt: now, endedAt: now, durationMs: 0, receipts: [], attempt: 1 };
