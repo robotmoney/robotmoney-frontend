@@ -466,7 +466,12 @@ website down:
    `/version.json` and `/api/status/maintenance` every 2 s.
 2. **C05-migrate** migrates while the previous release still serves. Only `compat: additive` migrations
    may run this way; P07-state-baseline refused anything else. A breaking migration needs its own plan.
-3. **C06-version-tag** tags `vA.B.C` (production only).
+3. **C06-version-tag** tags `vA.B.C` (production only). For a release that declares `web: release` (§5),
+   **C06a-web-tag** follows it (production only, no QA twin): it creates `web/releases-A.B.x` at the rc commit
+   (done when the branch already sits there, refused when it sits anywhere else, never a force push), runs
+   `checkWebTag`, pushes the annotated tag `web-vA.B.C` at the rc commit and waits for `web-tag-guard.yml` to
+   pass for it. A.B.C is `frontend/package.json`'s version at the rc commit. Like `vA.B.C`, the web tag is never
+   withheld, moved or deleted when a later step fails: the fix ships as `web-vA.B.(C+1)`.
 4. **C09-tokens** keeps every valid service token. A running holder keeps authenticating, and only a
    missing or stale token is minted.
 5. **C10-rolling-boot**, the rolling boot (`bun smoke --static-port`), replaces api, worker-analytics,
@@ -480,6 +485,18 @@ website down:
    check puts the previous image back. On another server image the bundle is rebuilt and swapped in
    (`--server-image robotmoney-website-server:{instance}`); on the same one it is unchanged. While no
    signed bundle serves yet (a host's first rollout) it changes nothing. Releases before v0.7.5 keep the directory-mode command they ran (`changedSince`).
+   A release that declares `web: release` (§5) records C12-site skipped and ships its own signed bundle instead,
+   after the rolling boot, so the bundle's `apiRange` is checked against the new api, and inside the probe window:
+   **C12b-site-bundle-deploy** re-reads the stage-passed bundle's sha256 just before the send and runs `bun run
+   smoke:web --host {host} --instance {instance} --bundle <that file> --server-image
+   robotmoney-website-server:{instance} --origin {publicOrigin}` (its image mode, unchanged: the `apiRange`
+   refusal, the pre-check copy, the 3 s gap cap and the self-revert). **C12c-site-check** runs the live check's
+   checks 1 to 5 (web-serving-architecture.md §5.2) against it, the served bytes read upstream of Cloudflare; on
+   any failure it runs `bun run smoke:web --host {host} --instance {instance} --rollback --origin
+   {publicOrigin}`, prints what now serves and exits 1. **C12d-web-release** (production only) then creates the
+   GitHub release for `web-vA.B.C` with the bundle, its `.sha256` and its `.sha256.sig`, never marked latest. A
+   rolled-back site never reaches it, so no GitHub release is created for that tag. Production deploys only the
+   bytes stage deployed in a passed stage run of the same tree (P08a-site-bundle refuses any other).
 7. **C13-probe-grade** stops the probe and fails the release on any answer that is not 200, or on any gap.
    The one excuse is a website-server swap's measured gap: a failed site answer asked inside a gap that
    a `bun smoke:web` receipt on the control machine recorded during the window passes, and nothing else
@@ -639,6 +656,32 @@ steps instead, in this order: `maintenance-on` (Q18a, C05a), `smoke-down` (Q18b,
 `full-boot` (Q22a, C10a) and `maintenance-off` (Q24a, C12a). Any other release records those steps skipped, so its step list and
 hash are unchanged.
 
+**The site path: `web:` (D81 amendment 2026-11-30).** A release runbook's `web:` key is `release` or `serving`;
+absent means `serving`, and any other value refuses, naming the file. Like `breaking:`, both values keep the same
+step list and step-list hash: the runner records the other path's steps skipped.
+
+- `web: serving`: Q24-site and C12-site run `bun smoke:web --bundle serving` and keep the bundle the host serves.
+  Every `webRelease: true` step is recorded skipped. Q26/C14-verify-version (`--api-only`, which reads the key
+  from the runbook `RM_RELEASE` names) accepts a `/version.json` commit that is the release commit or the commit
+  of the git tag `web-v<served version>`.
+- `web: release`: the release ships new site content with the platform, built from the QA commit. Q24-site and
+  C12-site are recorded skipped, and the `webRelease` steps run: Q13a/P08a-site-bundle, Q24b/C12b-site-bundle-deploy,
+  Q24c/C12c-site-check, C06a-web-tag and C12d-web-release (§4.7). `bun scripts/release/platform-bundle.ts` is their
+  command. Q13a-site-bundle builds on the control machine after Q13-log-baseline: first the web version rule, then
+  a scratch worktree at the QA commit, a frozen install, `scripts/static-assembly.sh`, and `web-bundle.ts` pack and
+  sign with `~/.ssh/robotmoney-web-bundle`, verified against the commit's `website-server/allowed-signers`.
+  A bundle already built for the same commit that still verifies is kept. The store is
+  `<journal root>/bundles/<release>/`: `bundle.json`, and `stage-deploy.json`, the digest Q24b deployed in its
+  stage run. P08a-site-bundle builds nothing: it refuses unless `stage-deploy.json` names a bundle that a passed
+  stage run with the rc commit's tree deployed, whose bytes still hash to that digest and verify. Q26/C14 then pass
+  by the same-tree rule: the bundle names the QA commit, production runs the rc commit with the same tree.
+
+The web version rule: the web version is `frontend/package.json`'s `version` at the QA commit, set with one commit
+on the QA branch (as the lockfile refresh is), never by a PR to `main`. It must be above every `web-v*` tag, and
+`web/releases-A.B.x` must not exist on origin at another tree, so a kitchen-sink web release always starts a new
+web line (A.B.0 is the usual choice). The version commit reaches `main` with the QA branch's other fixes, after the
+cutover (§7); no step backports it on its own.
+
 `smoke-down` runs `bun smoke:down --keep-web` from release v0.7.5 on (issue 1501). It stops and removes every
 container of the instance except `website-server`, and keeps the network and the data volume. The site keeps
 answering 200 on `/` and `/version.json`. nginx answers `/api/status/maintenance` with `maintenance.json`, and every
@@ -736,7 +779,7 @@ recorded owner decision.
 | SC.1 | Recovery decided before the cutover | the release YAML's `recovery:`, preflight `P.recovery` |
 | SC.3 | The operator's go is recorded before the run | `--go` |
 | SC.4 | The website never goes down: every probe answer 200, no gap | Q17-probe-start, Q25-probe-grade, C04-probe-start, C13-probe-grade |
-| SC.5 | Rolling upgrade: additive migrations under the running release, services one at a time, website-server kept, valid tokens kept | P07-state-baseline, C05-migrate, C09-tokens, C10-rolling-boot, C12-site |
+| SC.5 | Rolling upgrade: additive migrations under the running release, services one at a time, website-server kept, valid tokens kept; under `web: release` the release's own stage-passed bundle swapped in and checked | P07-state-baseline, C05-migrate, C09-tokens, C10-rolling-boot, C12-site, Q13a/P08a-site-bundle, Q24b/C12b-site-bundle-deploy, Q24c/C12c-site-check |
 | SV.1 | Identity: `/api/version` and `/version.json` carry the commit and the rc tag | Q26-verify-version, C14-verify-version |
 | SV.2 | Smoke status: preflight and readiness green | Q23-ready, C11-ready |
 | SV.3 | Product verification, readonly tier | Q27-verify-product, C15-verify-product |
@@ -747,7 +790,7 @@ recorded owner decision.
 | SV.8 | The analyst SDK works against the release: the archive routes answer format 1, a minimal contract smoke with the SDK's own format 1 code from a sparse clone of the release commit calls each route the quickstart uses once (the archive listing, the newest backup's record and the files it lists, verified against their sha256_raw, the reports listing, the newest run's report bytes against the listing's checksum, the run's vintages and one vintage's members) and fails naming the first route that does not answer, parse or verify, and the SDK package tests pass. The full-archive replay is the post-seal report, not a step | Q35-archive-routes, Q36-sdk-quickstart, Q37-sdk-tests, C23-archive-routes, C24-sdk-quickstart, C25-sdk-tests |
 | SW.1 | The soak: logs since READY graded | Q32-soak-gate, C20-soak-gate |
 | SW.2 | The standing invariants over the soak (§10) | Q29-soak-record, Q33-soak-checks, C17-soak-record, C21-soak-checks |
-| SW.3 | The version tag at the cutover's start | C06-version-tag |
+| SW.3 | The version tag at the cutover's start, and under `web: release` the web tag | C06-version-tag, C06a-web-tag |
 | SW.4 | Every container's logs and inspect since READY in the journal | Q34-collect-logs, C22-collect-logs |
 
 Retired: SC.2 (2026-10-08, replaced by the go, D61).
@@ -1051,3 +1094,15 @@ a `web-v*` tag. `/version.json` keeps reporting the web client's version and com
 **Rollback.** A tag is never moved, deleted or cut again. When W11 rolls the site back, the control
 machine's image journal for the instance records the deploy and the rollback, and a rerun of the same
 version stops at W01. The fix ships as `web-vA.B.(C+1)`.
+
+**A web version inside a kitchen-sink release (D81 amendment 2026-11-30).** A change whose site reads a new
+backend route cannot ship here: its tree touches backend paths, so W01 refuses it. It ships inside a platform
+release that declares `web: release` (§5): the platform release builds and stage-passes its own signed bundle,
+deploys it (C12b-site-bundle-deploy) and live-checks it (C12c-site-check, which rolls back on a failure), tags `web-vA.B.C` on a new `web/releases-A.B.x` at the rc commit (C06a-web-tag) and publishes its GitHub
+release (C12d-web-release). The tag guard, the bundle, its digest and signature, and the GitHub release are the
+same as a content release's; there is no W13: the version commit reaches `main` through the QA branch's
+backport after the cutover (§7). That tag sits on the rc commit, the commit production's API runs, so this
+runner's base rule ("the last `web-v*` tag below the version when it descends from the API commit") picks it, and
+the next content-only release ships as `web-vA.B.(C+1)` on the same line. A kitchen-sink release under `web:
+serving` still moves the API commit off the old web line, so the next content release then passes `--version` with
+a new A.B.

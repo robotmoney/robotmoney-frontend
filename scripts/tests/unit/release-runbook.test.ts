@@ -395,8 +395,9 @@ describe("a release's breaking declaration", () => {
     expect(sql.split("\n")[0]).toBe("-- compat: breaking");
     expect(loadReleaseRunbook("v0.6.2").breaking).toBeUndefined();
     const target = loadTarget(join(repoRoot, "scripts", "release", "targets", "stage.json"));
-    // The baseline step reads it on stage and on production, so the QA run proves the declaration the cutover relies on.
-    for (const id of ["Q12-state-baseline", "P07-state-baseline"]) {
+    // The baseline step reads it on stage and on production, so the QA run proves the declaration the cutover relies on;
+    // the identity step reads the web: key the same way (issue 1783).
+    for (const id of ["Q12-state-baseline", "P07-state-baseline", "Q26-verify-version", "C14-verify-version"]) {
       const rendered = renderStep(template.steps.find((s) => s.id === id)!, target, templateValues(target, "a".repeat(40), "20260101T000000Z"));
       expect(rendered.remote, id).toContain(`RM_RELEASE=${target.release}`);
     }
@@ -734,5 +735,77 @@ describe("the templates follow the owner's stage rules (issue 1684)", () => {
   test("the step-list hash never sees a description, nor changedSince or before", () => {
     const reworded = template.steps.map((s) => ({ ...s, description: `${s.description} (reworded)` }));
     expect(stepListHash(reworded)).toBe(stepListHash(template.steps));
+  });
+});
+
+// Issue 1783: a kitchen-sink release can ship its own signed site bundle (`web: release`). The steps join the
+// template from v0.11.1 (since); the runbooks before it stay as they ran, and the step list and its hash are
+// the same for both values of the key.
+describe("the release's own site bundle: the web key and the webRelease steps (issue 1783)", () => {
+  const body = readFileSync(templatePath("kitchen-sink"), "utf8");
+  const steps = body.slice(body.indexOf("\nsteps:") + 1);
+  const head = (extra: string) => `release: v9.9.9\nrecovery: fix forward\n${extra}${SCOPE}${steps}`;
+  const NEW = ["Q13a-site-bundle", "Q24b-site-bundle-deploy", "Q24c-site-check", "P08a-site-bundle", "C06a-web-tag", "C12b-site-bundle-deploy", "C12c-site-check", "C12d-web-release"];
+  const step = (id: string) => template.steps.find((s) => s.id === id)!;
+
+  test("parseReleaseRunbook accepts web: release, web: serving and no key, and refuses any other value naming the file", () => {
+    expect(parseReleaseRunbook(head("web: release\n"), "v9.9.9").web).toBe("release");
+    expect(parseReleaseRunbook(head("web: serving\n"), "v9.9.9").web).toBe("serving");
+    expect(parseReleaseRunbook(head(""), "v9.9.9").web).toBeUndefined();
+    for (const bad of ["web: bundle\n", "web: true\n", "web: [release]\n"]) {
+      expect(() => parseReleaseRunbook(head(bad), "v9.9.9")).toThrow("releases/v9.9.9.yaml");
+      expect(() => parseReleaseRunbook(head(bad), "v9.9.9")).toThrow("web is release or serving");
+    }
+  });
+
+  test("kitchen-sink loads with the new steps: twins are command-identical, C06a-web-tag and C12d-web-release are production-only", () => {
+    expect(twinProblems(template.steps, "template kitchen-sink")).toEqual([]);
+    for (const id of NEW) {
+      expect(step(id).webRelease, id).toBe(true);
+      expect(step(id).since, id).toBe("v0.11.1");
+      expect(step(id).host, id).toBe("control");
+    }
+    for (const [qa, prod] of [["Q13a-site-bundle", "P08a-site-bundle"], ["Q24b-site-bundle-deploy", "C12b-site-bundle-deploy"], ["Q24c-site-check", "C12c-site-check"]] as const) {
+      expect(step(qa).cmds, `${qa} and ${prod}`).toEqual(step(prod).cmds);
+    }
+    expect(step("Q13a-site-bundle").cmds[0]).toEqual(["bun", "scripts/release/platform-bundle.ts", "build", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}"]);
+    expect(step("C06a-web-tag").cmds[0]!.slice(0, 3)).toEqual(["bun", "scripts/release/platform-bundle.ts", "tag"]);
+    expect(step("C12d-web-release").cmds[0]!.slice(0, 3)).toEqual(["bun", "scripts/release/platform-bundle.ts", "publish"]);
+    // The order the spec settles: after the log baseline; the site steps after READY, before maintenance-off and the probe grade.
+    expect(ids.slice(ids.indexOf("Q13-log-baseline"), ids.indexOf("Q13-log-baseline") + 3)).toEqual(["Q13-log-baseline", "Q13a-site-bundle", "Q14-backup"]);
+    expect(ids.slice(ids.indexOf("Q24-site"), ids.indexOf("Q24-site") + 5)).toEqual(["Q24-site", "Q24b-site-bundle-deploy", "Q24c-site-check", "Q24a-maintenance-off", "Q25-probe-grade"]);
+    expect(ids.slice(ids.indexOf("C06-version-tag"), ids.indexOf("C06-version-tag") + 2)).toEqual(["C06-version-tag", "C06a-web-tag"]);
+    expect(ids.slice(ids.indexOf("C12-site"), ids.indexOf("C12-site") + 6)).toEqual(["C12-site", "C12b-site-bundle-deploy", "C12c-site-check", "C12d-web-release", "C12a-maintenance-off", "C13-probe-grade"]);
+    // red: a twinned step without its QA twin, or with other commands, refuses.
+    expect(twinProblems(template.steps.map((s) => (s.id === "C12b-site-bundle-deploy" ? { ...s, cmds: [["true"]] } : s)), "t").join()).toContain("Q24b-site-bundle-deploy and C12b-site-bundle-deploy differ");
+    expect(twinProblems(template.steps.filter((s) => s.id !== "Q24c-site-check"), "t").join()).toContain("C12c-site-check has no QA twin");
+  });
+
+  test("checkAddOnly passes v0.6.2, v0.7.0 and v0.10.0 unchanged; a v0.11.1 runbook that lacks a new step is refused", () => {
+    for (const r of ["v0.6.2", "v0.7.0", "v0.10.0"]) {
+      const rb = loadReleaseRunbook(r);
+      expect(checkAddOnly(template, rb), r).toEqual([]);
+      expect(rb.steps.some((s) => NEW.includes(s.id)), r).toBe(false);
+    }
+    expect(checkAddOnly(template, runbook(boundBy("v0.11.1"), "v0.11.1"))).toEqual([]);
+    for (const id of NEW) {
+      expect(checkAddOnly(template, runbook(boundBy("v0.11.1").filter((s) => s.id !== id), "v0.11.1")).join(), id).toContain(`template step ${id} is missing`);
+    }
+  });
+
+  test("the pinned v0.10.0 hash is unchanged, and a step list hashes the same under web: release and web: serving", () => {
+    expect(stepListHash(loadReleaseRunbook("v0.10.0").steps)).toBe("1192e172e6a4c409c41f46e503b566a7fba4cc46cc6b63de1228e18c2cfdc539");
+    const release = parseReleaseRunbook(head("web: release\n"), "v9.9.9");
+    const serving = parseReleaseRunbook(head("web: serving\n"), "v9.9.9");
+    const absent = parseReleaseRunbook(head(""), "v9.9.9");
+    expect(stepListHash(release.steps)).toBe(stepListHash(serving.steps));
+    expect(stepListHash(absent.steps)).toBe(stepListHash(serving.steps));
+    // red: the flag is part of the list it is on; dropping it from a step changes the hash.
+    expect(stepListHash(template.steps.map((s) => (s.id === "Q24c-site-check" ? { ...s, webRelease: undefined } : s)))).not.toBe(stepListHash(template.steps));
+  });
+
+  test("webRelease is a boolean", () => {
+    const raw = { ...step("Q24c-site-check"), webRelease: "yes" };
+    expect(parseStep(raw, "t")).toEqual({ errors: ["t Q24c-site-check: webRelease is a boolean"] });
   });
 });

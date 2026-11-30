@@ -6560,6 +6560,24 @@ onto main." `bun run release:web --version A.B.C` adds one commit on the release
 `frontend/package.json`'s version. The version reaches `main` by a backport PR after the release
 (release-runbooks.md §12).
 
+**Amendment (a web version inside a kitchen-sink release, owner, 2026-11-30, issue 1783).** One release must be
+able to carry the platform and new web content together: a page that reads a new backend route cannot ship
+through `bun run release:web`, whose eligibility rule refuses any backend path. v0.11.0's cutover showed the gap:
+its scope mapped site PRs to Q24-site, C12-site kept the serving `web-v0.3.0`, and C14-verify-version failed on a
+`/version.json` that named the web commit. A platform release runbook now declares `web: release | serving`
+(absent: `serving`), beside `breaking:`, and both values keep the same step list and hash. Under `web: release`
+the kitchen-sink template's `webRelease` steps run and Q24-site and C12-site are skipped: Q13a/P08a-site-bundle
+builds and signs the bundle at the QA commit (production builds nothing and takes only the stage-passed digest),
+C06a-web-tag creates `web/releases-A.B.x` and pushes `web-vA.B.C` at the rc commit at the cutover's start,
+Q24b/C12b-site-bundle-deploy swaps the bundle in with `bun smoke:web`, Q24c/C12c-site-check runs the live check's
+checks 1 to 5 and rolls back on a failure, and C12d-web-release publishes the GitHub release, never latest. The web
+version is `frontend/package.json`'s at the QA commit, set by one commit on the QA branch, above every `web-v*` tag,
+on a new web line. It reaches `main` with the QA branch's backport after the cutover; there is no W13. Under
+`web: serving` Q26/C14-verify-version accepts the commit of the tag `web-v<served version>`. `bun run release:web`
+is unchanged; its base rule picks the new tag, which sits on the commit production's API runs, so the next
+content-only release is `web-vA.B.(C+1)` on that line (release-runbooks.md §5 and §12,
+web-serving-architecture.md §5.1 and §5.3).
+
 ## D82 — One named exception to D75: the csvb-backup container reads the read replica as rm_readonly through a file (amends D75; cites D72, D80, D47; owner, 2026-11-11)
 
 **Status:** Accepted 2026-11-11 (owner). Built by issue 1608: `packages/csvb/src/serve.ts`, `packages/csvb/Dockerfile`, the `csvb-backup` service in `docker-compose.yml`. Specified in `docs/technical/smoke-production-spec.md` section 3.

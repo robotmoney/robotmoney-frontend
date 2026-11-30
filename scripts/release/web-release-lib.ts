@@ -33,7 +33,6 @@
 // Each step has a read-only done check, so a rerun reports the steps already
 // done and continues at the first that is not; `--dry-run` runs only the
 // preflight and the checks.
-import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,11 +41,15 @@ import { checkWebTag, WEB_MANIFEST, WEB_RELEASE_BRANCH_GLOB, WEB_TAG_PREFIX } fr
 import { gunzipSync } from "node:zlib";
 import { readTar } from "../lib/web-bundle.ts";
 import { BUNDLE_MANIFEST_FILENAME, bundleFileName, parseBundleManifest, type BundleManifest } from "../lib/web-bundle-manifest.ts";
-import { WEBSITE_ASSET_CACHE, WEBSITE_HTML_CACHE, WEBSITE_IMAGE_LABELS, WEBSITE_SECURITY_HEADERS } from "../lib/website-image.ts";
+import { WEBSITE_IMAGE_LABELS } from "../lib/website-image.ts";
 import { IMAGE_JOURNAL_FILE, INSTANCE_LABEL, SERVICE_LABEL, siteImageTag, WEB_CONTENT_PATHS, WEBSITE_SERVICE, type ImageReceipt } from "../lib/website-release.ts";
 import { poll, readRun, type Deps as SdkDeps, type ExecResult, type StepResult } from "./sdk-release-lib.ts";
 import { BASE_ENV, shellQuote } from "./steps.ts";
 import type { ReleaseTarget } from "./target.ts";
+import { encodeUrlPath, healthProblems, labelProblems, manifestUrlPath, pageProblems, readServedVersion, settledHostWeb, sha256Hex } from "./web-served.ts";
+
+// The live check's rules live in ./web-served.ts, shared with the platform release's own bundle check.
+export { headerProblems, HEALTH_WAIT_MS, healthProblem, labelProblems, manifestUrlPath } from "./web-served.ts";
 
 export type { ExecResult, StepResult } from "./sdk-release-lib.ts";
 
@@ -375,7 +378,7 @@ function versionAt(deps: Deps, rev: string): string | undefined {
 }
 
 /** The web-v* tags on origin, each with the commit it points at (peeled). Throws when origin cannot be read. */
-export function remoteWebTags(deps: Deps): Map<string, string> {
+export function remoteWebTags(deps: Pick<Deps, "git">): Map<string, string> {
   const r = deps.git(["ls-remote", "--tags", "origin", `refs/tags/${WEB_TAG_PREFIX}*`]);
   if (r.status !== 0) throw new Error(`git ls-remote --tags origin failed: ${errText(r)}`);
   const direct = new Map<string, string>();
@@ -512,17 +515,8 @@ async function readApiVersion(t: WebTarget, deps: Deps): Promise<{ body: { api?:
   }
 }
 
-/** What {publicOrigin}/version.json reports, or why it cannot be read. */
-async function readLiveSite(t: WebTarget, deps: Deps): Promise<{ version: string; commit: string } | { error: string }> {
-  try {
-    const r = await deps.http(`${t.publicOrigin}/version.json`);
-    if (r.status !== 200) return { error: `GET ${t.publicOrigin}/version.json answered ${r.status}` };
-    const b = JSON.parse(r.body) as { version?: unknown; commit?: unknown };
-    return { version: String(b.version), commit: String(b.commit) };
-  } catch (e) {
-    return { error: `GET ${t.publicOrigin}/version.json failed: ${(e as Error).message}` };
-  }
-}
+/** What {publicOrigin}/version.json reports, or why it cannot be read (live check 1, ./web-served.ts). */
+const readLiveSite = (t: WebTarget, deps: Deps) => readServedVersion(t, deps);
 
 const liveIs = (site: { version: string; commit: string }, rel: Release): boolean =>
   site.version === rel.version && /^[0-9a-f]{7,40}$/.test(site.commit) && rel.commit.startsWith(site.commit);
@@ -890,7 +884,7 @@ export function readGate(rel: Release, deps: Deps): Read {
   if (wait.length > 0) return { state: "wait", detail: wait.map((r) => r.detail).join("; ") };
   return { state: "pass", detail: reads.map((r) => r.detail).join("; ") };
 }
-export const readTagGuard = (rel: Release, deps: Deps): Read => readRun(deps, TAG_GUARD_WORKFLOW, rel.tag, rel.commit);
+export const readTagGuard = (rel: Pick<Release, "tag" | "commit">, deps: Deps): Read => readRun(deps, TAG_GUARD_WORKFLOW, rel.tag, rel.commit);
 
 /**
  * W03's write: dispatch each workflow_dispatch gate run that has no run on the
@@ -1227,8 +1221,8 @@ export function checkTagStep(rel: Release, deps: Deps): StepResult {
   return failed(`${rel.tag} exists at ${at}, not ${rel.commit}; a web tag is never moved`);
 }
 
-/** The tag step's write: checkWebTag on the computed inputs, then the annotated tag, pushed. */
-export function runTagStep(rel: Release, deps: Deps): StepResult {
+/** The tag step's write: checkWebTag on the computed inputs, then the annotated tag, pushed. platform-bundle.ts tag (C06a-web-tag) runs it too. */
+export function runTagStep(rel: Pick<Release, "tag" | "commit" | "version">, deps: Deps): StepResult {
   const f = deps.git(["fetch", "--quiet", "origin", "+refs/heads/web/*:refs/remotes/origin/web/*"]);
   if (f.status !== 0) return failed(`git fetch origin failed: ${errText(f)}`);
   const b = deps.git(["branch", "-r", "--list", WEB_RELEASE_BRANCH_GLOB, "--contains", rel.commit]);
@@ -1379,64 +1373,8 @@ export async function runDeploy(rel: Release, inputs: Inputs, deps: Deps): Promi
 // container inherits from the one compose started (the overlay's run flags),
 // reports healthy (issue 1630, the 1628 follow-up): W06 proves it on stage.
 
-/** PURE. The URL a manifest path is served at: `index.html` at `/`, `<dir>/index.html` at `/<dir>` (the server's index fallback), any other file at its own path. */
-export function manifestUrlPath(path: string): string {
-  if (path === "index.html") return "/";
-  if (path.endsWith("/index.html")) return `/${path.slice(0, -"/index.html".length)}`;
-  return `/${path}`;
-}
-
-/** PURE. A URL path with each segment percent-encoded as a browser sends it. */
-const encodePath = (p: string): string => p.split("/").map((s) => encodeURIComponent(s)).join("/");
-
-const sha256 = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
-
-/** PURE. Whether a URL path is an asset (a file extension other than .html), which the header table gives the asset Cache-Control. */
-const isAssetPath = (path: string): boolean => /\.[a-z0-9]+$/i.test(path) && !/\.html$/i.test(path);
-
-/**
- * PURE. Where an answer's headers differ from the platform's header table (web-serving-architecture.md
- * §3.3): every page carries the security headers and `Cache-Control: no-cache`; an asset carries the
- * asset Cache-Control. A missing header is a difference.
- */
-export function headerProblems(path: string, headers: Readonly<Record<string, string>> | undefined): string[] {
-  const got = Object.fromEntries(Object.entries(headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
-  const want: Record<string, string> = isAssetPath(path) ? { "cache-control": WEBSITE_ASSET_CACHE } : { ...WEBSITE_SECURITY_HEADERS, "cache-control": WEBSITE_HTML_CACHE };
-  return Object.entries(want).filter(([k, v]) => got[k] !== v).map(([k, v]) => `${path}: header ${k} is ${JSON.stringify(got[k] ?? null)}, not the platform's ${JSON.stringify(v)}`);
-}
-
-/** PURE. Where a running website-server's labels differ from the bundle's tag, commit and digest. */
-export function labelProblems(t: Pick<WebTarget, "host" | "instance">, web: HostWeb, rel: Pick<Release, "tag" | "commit">, digest: string): string[] {
-  const out: string[] = [];
-  if (web.container === undefined) return [`no website-server runs for ${t.instance} on ${t.host}`];
-  if (web.tag !== rel.tag) out.push(`the website-server's label ${WEBSITE_IMAGE_LABELS.tag} is ${web.tag ?? "(absent)"}, not ${rel.tag}`);
-  if (web.commit !== rel.commit) out.push(`the website-server's label ${WEBSITE_IMAGE_LABELS.commit} is ${web.commit ?? "(absent)"}, not ${rel.commit}`);
-  if (web.digest !== digest) out.push(`the website-server's label ${WEBSITE_IMAGE_LABELS.bundleSha256} is ${web.digest ?? "(absent)"}, not the bundle's ${digest}`);
-  return out;
-}
-
-/** How long the live check waits for a swapped container's inherited healthcheck to leave `health: starting`. */
-export const HEALTH_WAIT_MS = 90_000;
-const HEALTH_POLL_MS = 5_000;
-
-/** PURE. Why a container's status is not a passing inherited healthcheck: none ran, or it is unhealthy. Undefined when healthy; "starting" while it has not decided. */
-export function healthProblem(status: string | undefined): string | "starting" | undefined {
-  if (status === undefined) return "the website-server's status could not be read";
-  if (/\(healthy\)/.test(status)) return undefined;
-  if (/health: starting/.test(status)) return "starting";
-  if (/\(unhealthy\)/.test(status)) return `the website-server's inherited healthcheck reports unhealthy (${status})`;
-  return `the website-server runs with no healthcheck (${status}): the swap must keep the one compose gave it`;
-}
-
 /** The website-server once its inherited healthcheck has decided, polling while it is starting. */
-async function settledHostWeb(t: WebTarget, deps: Deps): Promise<{ web: HostWeb } | { error: string }> {
-  const deadline = deps.clock() + HEALTH_WAIT_MS;
-  for (;;) {
-    const web = await readHostWeb(t, deps);
-    if ("error" in web || healthProblem(web.web.status) !== "starting" || deps.clock() >= deadline) return web;
-    await deps.sleep(HEALTH_POLL_MS);
-  }
-}
+const settledWeb = (t: WebTarget, deps: Deps) => settledHostWeb(() => readHostWeb(t, deps), deps);
 
 /**
  * A served file's sha256 read at the host's website-server, upstream of Cloudflare. Stage's zone answers
@@ -1458,9 +1396,9 @@ export async function servedProblems(rel: Release, t: WebTarget, manifest: Bundl
   for (const f of manifest.files) {
     const url = manifestUrlPath(f.path);
     try {
-      const got = await deps.httpBytes(`${t.publicOrigin}${encodePath(url)}?${bust}`);
+      const got = await deps.httpBytes(`${t.publicOrigin}${encodeUrlPath(url)}?${bust}`);
       if (got.status !== 200) { problems.push(`GET ${url} answered ${got.status}, not the bundle's ${f.path}`); continue; }
-      const sha = sha256(got.bytes);
+      const sha = sha256Hex(got.bytes);
       if (sha !== f.sha256 && f.path === "robots.txt" && t.rmEnv !== "prod" && (await originSha(t, url, deps)) === f.sha256) { compared++; continue; }
       if (sha !== f.sha256) problems.push(`GET ${url} serves sha256 ${sha.slice(0, 16)}, not the manifest's ${f.path} (${f.sha256.slice(0, 16)})`);
       else compared++;
@@ -1469,19 +1407,6 @@ export async function servedProblems(rel: Release, t: WebTarget, manifest: Bundl
     }
   }
   return { problems, compared };
-}
-
-/** The sitemap's routes, or why it could not be read. */
-async function sitemapRoutes(t: WebTarget, deps: Deps): Promise<{ routes: string[] } | { error: string }> {
-  try {
-    const sm = await deps.http(`${t.publicOrigin}/sitemap.xml`);
-    if (sm.status !== 200) return { error: `GET ${t.publicOrigin}/sitemap.xml answered ${sm.status}` };
-    const routes = [...sm.body.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].flatMap((m) => { try { const u = new URL(m[1]!); return [`${u.pathname}${u.search}`]; } catch { return []; } });
-    if (routes.length === 0) return { error: `${t.publicOrigin}/sitemap.xml lists no route` };
-    return { routes };
-  } catch (e) {
-    return { error: `GET ${t.publicOrigin}/sitemap.xml failed: ${(e as Error).message}` };
-  }
 }
 
 /** PURE. The plan's lines for W06 and W11, from the bundle alone (no request). */
@@ -1516,14 +1441,12 @@ export async function liveResult(rel: Release, inputs: Inputs, deps: Deps): Prom
   if (inputs.dryRun) return { problems: [...out, "a dry run does not compare the served files"], summary: "" };
   // 2. The labels, and the inherited healthcheck.
   const digest = bundleDigest(inputs, rel, deps);
-  const web = await settledHostWeb(t, deps);
+  const web = await settledWeb(t, deps);
   if ("error" in web) out.push(web.error);
   else {
     if (digest === undefined) out.push(`${bundlePathOf(inputs, rel)} has no signed digest`);
     else out.push(...labelProblems(t, web.web, rel, digest));
-    const health = healthProblem(web.web.status);
-    if (health === "starting") out.push(`the website-server's inherited healthcheck still reports starting after ${HEALTH_WAIT_MS / 1000} s (${web.web.status})`);
-    else if (health !== undefined) out.push(health);
+    out.push(...healthProblems(web.web));
   }
   // 3. The served bytes against the manifest.
   const manifest = bundleManifest(inputs, rel, deps);
@@ -1536,18 +1459,7 @@ export async function liveResult(rel: Release, inputs: Inputs, deps: Deps): Prom
     compared = served.compared;
   }
   // 4 and 5. The header table and the sitemap.
-  const sm = await sitemapRoutes(t, deps);
-  const routes = "routes" in sm ? sm.routes : [];
-  if ("error" in sm) out.push(sm.error);
-  for (const route of [...new Set(["/", ...routes])]) {
-    try {
-      const r = await deps.http(`${t.publicOrigin}${route}`);
-      if (r.status !== 200) out.push(`GET ${route} answered ${r.status}`);
-      out.push(...headerProblems(route, r.headers));
-    } catch (e) {
-      out.push(`GET ${route} failed: ${(e as Error).message}`);
-    }
-  }
+  out.push(...await pageProblems(t, deps));
   // 6. The backend.
   const now = await readServing(t, deps);
   if ("error" in now) out.push(now.error);

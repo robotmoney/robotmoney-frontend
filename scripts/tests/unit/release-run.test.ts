@@ -41,7 +41,7 @@ import { checkAfterPreflight, ciProblems, controlChangedPaths, laneOf, preflight
 import type { ReleaseTarget } from "../../release/target.ts";
 import { classifyBlocked, TIMED_OUT } from "../../release/step-exec.ts";
 import type { StopEvent } from "../../release/notify.ts";
-import { cutoverSeconds, skipReason } from "../../release/run.ts";
+import { cutoverSeconds, skipReason, WEB_RELEASE_SKIP_REASON, WEB_SERVING_SKIP_REASON } from "../../release/run.ts";
 import { DEFAULT_MAX_MINUTES, maxMillisOf } from "../../release/steps.ts";
 import { partitionEnv } from "../../release/env-rewrite.ts";
 import { compareBaseline } from "../../release/compare-baseline.ts";
@@ -345,7 +345,7 @@ describe("one step list for every target (D61 rule 2)", () => {
     expect(RELEASE_STEPS.every((s) => s.onlyFor !== undefined)).toBe(true);
     const tags = RELEASE_STEPS.filter((s) => s.id.endsWith("-version-tag")).map((s) => s.id);
     expect(tags).toEqual(["C06-version-tag"]);
-    expect(RELEASE_STEPS.filter((s) => s.host === "control").map((s) => s.id)).toEqual(["Q01-lockfile", "Q02-dump", "Q03-stage-up", "Q04-role-passwords", "Q05-scope", "Q17-probe-start", "Q24-site", "Q25-probe-grade", "Q35-archive-routes", "Q36-sdk-quickstart", "Q37-sdk-tests", "C04-probe-start", "C06-version-tag", "C12-site", "C13-probe-grade", "C23-archive-routes", "C24-sdk-quickstart", "C25-sdk-tests"]);
+    expect(RELEASE_STEPS.filter((s) => s.host === "control").map((s) => s.id)).toEqual(["Q01-lockfile", "Q02-dump", "Q03-stage-up", "Q04-role-passwords", "Q05-scope", "Q13a-site-bundle", "Q17-probe-start", "Q24-site", "Q24b-site-bundle-deploy", "Q24c-site-check", "Q25-probe-grade", "Q35-archive-routes", "Q36-sdk-quickstart", "Q37-sdk-tests", "P08a-site-bundle", "C04-probe-start", "C06-version-tag", "C06a-web-tag", "C12-site", "C12b-site-bundle-deploy", "C12c-site-check", "C12d-web-release", "C13-probe-grade", "C23-archive-routes", "C24-sdk-quickstart", "C25-sdk-tests"]);
     expect(RELEASE_STEPS.some((s) => s.id === "R5.rc" || s.cmds.some((c) => c.includes("rc")))).toBe(false);
     const unmarked = RELEASE_STEPS.map((s) => (s.id === "C06-version-tag" ? { ...s, onlyFor: undefined } : s));
     expect(stepListHash(unmarked)).not.toBe(stepListHash());
@@ -353,7 +353,9 @@ describe("one step list for every target (D61 rule 2)", () => {
     // The preflight ends where the cutover's backup starts; the probe starts once the restore is proven.
     // P09-coingecko-credit (issue 1664) is the last preflight step.
     expect(ids.indexOf("P09-coingecko-credit")).toBe(ids.indexOf("C01-backup") - 1);
-    expect(ids.indexOf("P08-log-baseline")).toBe(ids.indexOf("P09-coingecko-credit") - 1);
+    // P08a-site-bundle (web: release, since v0.11.1) sits between the log baseline and the credit check.
+    expect(ids.indexOf("P08-log-baseline")).toBe(ids.indexOf("P08a-site-bundle") - 1);
+    expect(ids.indexOf("P08a-site-bundle")).toBe(ids.indexOf("P09-coingecko-credit") - 1);
     expect(ids.indexOf("C03-restore-proof")).toBe(ids.indexOf("C04-probe-start") - 1);
     expect(ids.indexOf("C03-restore-proof")).toBe(ids.indexOf("C02-backup-sums") + 1);
     expect(ids.slice(-7)).toEqual(["C20-soak-gate", "C21-soak-checks", "C22-collect-logs", "C23-archive-routes", "C24-sdk-quickstart", "C25-sdk-tests", "C25a-db-stats"]);
@@ -1262,7 +1264,9 @@ describe("the phases: QA on stage, production's preflight, the cutover", () => {
     // Stage's upgrade, soak, then production's preflight and cutover, in the order they run.
     expect(RELEASE_STEPS.filter((s) => s.phase === "qa").map((s) => s.id).slice(5)).toEqual([
       "Q06-checkout", "Q07-host-identity", "Q08-install", "Q09-capture-checkout", "Q10-capture-identity", "Q11-capture-install", "Q12-state-baseline", "Q13-log-baseline",
-      "Q14-backup", "Q15-backup-sums", "Q16-restore-proof", "Q17-probe-start", "Q18-migrate", "Q18a-maintenance-on", "Q18b-smoke-down", "Q18c-migrate-breaking", "Q19-env-rewrite", "Q20-set-identity", "Q21-tokens", "Q22-rolling-boot", "Q22a-full-boot", "Q23-ready", "Q24-site", "Q24a-maintenance-off", "Q25-probe-grade",
+      // The release's own signed bundle (web: release, since v0.11.1): skipped under web: serving.
+      "Q13a-site-bundle",
+      "Q14-backup", "Q15-backup-sums", "Q16-restore-proof", "Q17-probe-start", "Q18-migrate", "Q18a-maintenance-on", "Q18b-smoke-down", "Q18c-migrate-breaking", "Q19-env-rewrite", "Q20-set-identity", "Q21-tokens", "Q22-rolling-boot", "Q22a-full-boot", "Q23-ready", "Q24-site", "Q24b-site-bundle-deploy", "Q24c-site-check", "Q24a-maintenance-off", "Q25-probe-grade",
       "Q26-verify-version", "Q27-verify-product", "Q28-log-verdict", "Q29-soak-record", "Q30-compare-baseline", "Q31-host-guards", "Q32-soak-gate", "Q33-soak-checks", "Q34-collect-logs",
       // The analytics load check (issue 1514, since v0.7.1): stage only, no production twin.
       "Q34a-analytics-load",
@@ -1271,9 +1275,9 @@ describe("the phases: QA on stage, production's preflight, the cutover", () => {
       // Query statistics and the jobs-table plans (issue 1581, since v0.7.4); the plans are stage only.
       "Q37a-db-stats", "Q37b-jobs-plans",
     ]);
-    expect(RELEASE_STEPS.filter((s) => s.phase === "preflight").map((s) => s.id)).toEqual(["P01-checkout", "P02-host-identity", "P03-install", "P04-capture-checkout", "P05-capture-identity", "P06-capture-install", "P07-state-baseline", "P08-log-baseline", "P09-coingecko-credit"]);
+    expect(RELEASE_STEPS.filter((s) => s.phase === "preflight").map((s) => s.id)).toEqual(["P01-checkout", "P02-host-identity", "P03-install", "P04-capture-checkout", "P05-capture-identity", "P06-capture-install", "P07-state-baseline", "P08-log-baseline", "P08a-site-bundle", "P09-coingecko-credit"]);
     expect(RELEASE_STEPS.filter((s) => s.phase === "cutover").map((s) => s.id)).toEqual([
-      "C01-backup", "C02-backup-sums", "C03-restore-proof", "C04-probe-start", "C05-migrate", "C05a-maintenance-on", "C05b-smoke-down", "C05c-migrate-breaking", "C06-version-tag", "C07-env-rewrite", "C08-set-identity", "C09-tokens", "C10-rolling-boot", "C10a-full-boot", "C11-ready", "C12-site", "C12a-maintenance-off", "C13-probe-grade",
+      "C01-backup", "C02-backup-sums", "C03-restore-proof", "C04-probe-start", "C05-migrate", "C05a-maintenance-on", "C05b-smoke-down", "C05c-migrate-breaking", "C06-version-tag", "C06a-web-tag", "C07-env-rewrite", "C08-set-identity", "C09-tokens", "C10-rolling-boot", "C10a-full-boot", "C11-ready", "C12-site", "C12b-site-bundle-deploy", "C12c-site-check", "C12d-web-release", "C12a-maintenance-off", "C13-probe-grade",
       "C14-verify-version", "C15-verify-product", "C16-log-verdict", "C17-soak-record", "C18-compare-baseline", "C19-host-guards", "C20-soak-gate", "C21-soak-checks", "C22-collect-logs",
       "C23-archive-routes", "C24-sdk-quickstart", "C25-sdk-tests", "C25a-db-stats",
     ]);
@@ -1888,8 +1892,10 @@ describe("preflight", () => {
 
   test("the real step list: the preflight runs P01-checkout to P09-coingecko-credit, never the backup, the restore proof or anything after", () => {
     const ids = preflightSteps(RELEASE_STEPS).map((s) => s.id);
-    expect(ids).toEqual(["P01-checkout", "P02-host-identity", "P03-install", "P04-capture-checkout", "P05-capture-identity", "P06-capture-install", "P07-state-baseline", "P08-log-baseline", "P09-coingecko-credit"]);
-    expect(preflightSteps(RELEASE_STEPS).some((s) => s.irreversible || s.host === "control")).toBe(false);
+    expect(ids).toEqual(["P01-checkout", "P02-host-identity", "P03-install", "P04-capture-checkout", "P05-capture-identity", "P06-capture-install", "P07-state-baseline", "P08-log-baseline", "P08a-site-bundle", "P09-coingecko-credit"]);
+    expect(preflightSteps(RELEASE_STEPS).some((s) => s.irreversible)).toBe(false);
+    // The one control-machine preflight step reads the bundle store there (web: release); it builds nothing on production.
+    expect(preflightSteps(RELEASE_STEPS).filter((s) => s.host === "control").map((s) => s.id)).toEqual(["P08a-site-bundle"]);
     // red control: the cutover's backup is never a preflight step.
     expect(ids).not.toContain("C01-backup");
     expect(ids).not.toContain("C03-restore-proof");
@@ -2064,7 +2070,7 @@ describe("preflight", () => {
     expect(laneOf({ host: "capture" }, stage)).toBe(laneOf({ host: "capture" }, prod));
     expect(laneOf({ host: "target" }, prod)).toBe(`${prod.host}:${prod.checkout}`);
     // The preflight order: the target lane, then the capture lane (its checkout and install only; the backup is the cutover's).
-    const order = ["P01-checkout", "P02-host-identity", "P03-install", "P07-state-baseline", "P08-log-baseline", "P09-coingecko-credit", "P04-capture-checkout", "P05-capture-identity", "P06-capture-install"];
+    const order = ["P01-checkout", "P02-host-identity", "P03-install", "P07-state-baseline", "P08-log-baseline", "P08a-site-bundle", "P09-coingecko-credit", "P04-capture-checkout", "P05-capture-identity", "P06-capture-install"];
     expect(preflightOrder(RELEASE_STEPS, prod).map((s) => s.id)).toEqual(order);
   });
 
@@ -2895,5 +2901,61 @@ describe("independent checks run side by side (issue 1684)", () => {
     expect(j.steps["Q34a-analytics-load"]!.status).toBe("ok");
     expect(j.steps["Q32-soak-gate"]).toBeUndefined();
     expect(j.stopReason).toMatchObject({ kind: "paused", step: "Q32-soak-gate" });
+  });
+});
+
+// Issue 1783: the release runbook's `web:` key picks the site path. Both values keep the same step list and hash;
+// the runner records the other path's steps skipped, as it does for `breaking:`.
+describe("the web key: skipReason and one hash for web: release and web: serving (issue 1783)", () => {
+  const stage = { rmEnv: "stage" } as ReleaseTarget;
+  const prod = { rmEnv: "prod" } as ReleaseTarget;
+  const WEB_STEPS = ["Q13a-site-bundle", "Q24b-site-bundle-deploy", "Q24c-site-check", "P08a-site-bundle", "C06a-web-tag", "C12b-site-bundle-deploy", "C12c-site-check", "C12d-web-release"];
+  const step = (id: string) => RELEASE_STEPS.find((s) => s.id === id)!;
+  const side = (id: string) => (id.startsWith("Q") ? stage : prod);
+
+  test("web: release skips Q24-site and C12-site and runs every webRelease step", () => {
+    expect(skipReason(step("Q24-site"), stage, false, "release")).toBe(WEB_RELEASE_SKIP_REASON);
+    expect(skipReason(step("C12-site"), prod, false, "release")).toBe(WEB_RELEASE_SKIP_REASON);
+    expect(WEB_RELEASE_SKIP_REASON).toBe("the release declares web: release: the site ships the release's own signed bundle (site-bundle-deploy), not the serving one");
+    for (const id of WEB_STEPS) expect(skipReason(step(id), side(id), false, "release"), id).toBeUndefined();
+    // The onlyFor rule still comes first: a QA step on production is skipped as before.
+    expect(skipReason(step("Q24b-site-bundle-deploy"), prod, false, "release")).toBe("prod");
+  });
+
+  test("web: serving, and no key, skip every webRelease step and run the site step", () => {
+    for (const web of ["serving", undefined] as const) {
+      for (const id of WEB_STEPS) expect(skipReason(step(id), side(id), false, web), id).toBe(WEB_SERVING_SKIP_REASON);
+      expect(skipReason(step("Q24-site"), stage, false, web)).toBeUndefined();
+      expect(skipReason(step("C12-site"), prod, false, web)).toBeUndefined();
+    }
+    expect(WEB_SERVING_SKIP_REASON).toBe("the release declares no web: release: the site keeps the bundle the host serves");
+    // Every other template step runs or skips exactly as before under either value.
+    for (const s of RELEASE_STEPS.filter((x) => x.webRelease !== true && !/-site$/.test(x.id))) {
+      expect(skipReason(s, side(s.id), false, "release"), s.id).toBe(skipReason(s, side(s.id), false, "serving"));
+    }
+  });
+
+  test("a stage run of the same list under web: release and web: serving journals one hash; only the skip records differ", async () => {
+    const list: StepTemplate[] = [
+      { id: "Q24-site", standing: [], description: "site", host: "target", phase: "qa", cmds: [["echo", "Q24-site"]], expectExit: 0, receipts: [], irreversible: false, onlyFor: "stage" },
+      { id: "Q24b-site-bundle-deploy", standing: [], description: "deploy", host: "target", phase: "qa", cmds: [["echo", "Q24b-site-bundle-deploy"]], expectExit: 0, receipts: [], irreversible: false, onlyFor: "stage", webRelease: true },
+    ];
+    const runOnce = async (web: "release" | "serving") => {
+      const s = fixture("stage");
+      const d = fakeDeps({ receipt: "{}" });
+      expect(await runRelease(["--target", s.targetFile, "--go", s.goFile, "--journal-root", s.journalRoot], d.deps, list, { web })).toBe(0);
+      const j = JSON.parse(readFileSync(join(s.journalRoot, "stage", "20261008T120000Z", "run.json"), "utf8")) as RunJournal;
+      const plan = d.logs.find((l) => l.startsWith("release:run plan"))!;
+      return { j, ran: d.ran, planHash: /step list\s+([0-9a-f]{64})/.exec(plan)![1] };
+    };
+    const release = await runOnce("release");
+    const serving = await runOnce("serving");
+    expect(release.j.stepListHash).toBe(serving.j.stepListHash);
+    expect(release.planHash).toBe(serving.planHash);
+    expect(release.j.stepListHash).toBe(stepListHash(list));
+    expect(release.ran).toEqual(["Q24b-site-bundle-deploy"]);
+    expect(serving.ran).toEqual(["Q24-site"]);
+    expect(release.j.steps["Q24-site"]).toMatchObject({ status: "skipped", skipped: WEB_RELEASE_SKIP_REASON });
+    expect(serving.j.steps["Q24b-site-bundle-deploy"]).toMatchObject({ status: "skipped", skipped: WEB_SERVING_SKIP_REASON });
   });
 });

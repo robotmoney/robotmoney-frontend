@@ -1,0 +1,359 @@
+// scripts/tests/unit/platform-bundle.test.ts — a kitchen-sink release that ships its own signed site bundle
+// (`web: release`, issue 1783; web-serving-architecture.md §5.3). scripts/release/platform-bundle.ts runs
+// against injected fake git, gh, ssh and fetch:
+//   - build's web version rule refuses before any pack or sign command runs;
+//   - tag pushes web/releases-A.B.x at the rc commit before the tag, never with --force;
+//   - check runs the live check's checks 1 to 5 and rolls the site back once on any failure;
+//   - publish creates the GitHub release with exactly the three bundle files, never marked latest.
+import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BUNDLE_MANIFEST_FORMAT, type BundleManifest } from "../../lib/web-bundle-manifest.ts";
+import { WEBSITE_HTML_CACHE, WEBSITE_SECURITY_HEADERS } from "../../lib/website-image.ts";
+import {
+  buildOnStage, publishWeb, renderPublishNotes, siteCheck, tagWeb, webVersionProblems,
+  type BuildDeps, type CheckBundle, type CheckDeps, type PublishInput,
+} from "../../release/platform-bundle.ts";
+import { rollbackArgv, type ExecResult, type HttpResult, type WebTarget } from "../../release/web-release-lib.ts";
+
+const RC = "c".repeat(40);
+const QA = "a".repeat(40);
+const OTHER = "e".repeat(40);
+const TREE = "1".repeat(40);
+const OTHER_TREE = "2".repeat(40);
+const ok = (stdout = ""): ExecResult => ({ status: 0, stdout, stderr: "" });
+const no = (stderr = "failed"): ExecResult => ({ status: 1, stdout: "", stderr });
+
+/** A fake origin repository: frontend/package.json's version at every commit, the web tags, the web branch heads and each commit's tree. */
+interface Origin {
+  version: string;
+  tags: Map<string, string>;
+  heads: Map<string, string>;
+  trees: Map<string, string>;
+}
+
+function fakeGit(o: Origin): { git: (args: string[]) => ExecResult; calls: string[][] } {
+  const calls: string[][] = [];
+  const git = (args: string[]): ExecResult => {
+    calls.push(args);
+    const [cmd, a1, a2, a3] = args;
+    if (cmd === "show" && a1!.endsWith(":frontend/package.json")) return ok(JSON.stringify({ name: "web", version: o.version }));
+    if (cmd === "fetch") return ok();
+    if (cmd === "rev-parse" && a1 === "--verify") return no();
+    if (cmd === "rev-parse" && a1!.endsWith("^{tree}")) {
+      const t = o.trees.get(a1!.slice(0, -"^{tree}".length));
+      return t ? ok(`${t}\n`) : no();
+    }
+    if (cmd === "ls-remote" && a1 === "--tags") return ok([...o.tags].map(([n, sha]) => `${sha}\trefs/tags/${n}`).join("\n"));
+    if (cmd === "ls-remote" && a1 === "--heads") {
+      const name = a3!.slice("refs/heads/".length);
+      const head = o.heads.get(name);
+      return ok(head ? `${head}\trefs/heads/${name}\n` : "");
+    }
+    if (cmd === "branch" && a1 === "-r") {
+      const commit = args.at(-1)!;
+      return ok([...o.heads].filter(([, sha]) => sha === commit).map(([n]) => `origin/${n}`).join("\n"));
+    }
+    if (cmd === "tag" && a1 === "-a") return ok();
+    if (cmd === "push" && a1 === "origin") {
+      if (a2!.startsWith("refs/tags/")) o.tags.set(a2!.slice("refs/tags/".length), RC);
+      else { const [sha, ref] = a2!.split(":"); o.heads.set(ref!.slice("refs/heads/".length), sha!); }
+      return ok();
+    }
+    return no(`unexpected git ${args.join(" ")}`);
+  };
+  return { git, calls };
+}
+
+const origin = (version: string, over: Partial<Origin> = {}): Origin => ({
+  version,
+  tags: new Map([["web-v0.3.0", OTHER], ["web-v0.4.0", OTHER]]),
+  heads: new Map(),
+  trees: new Map([[RC, TREE], [QA, TREE], [OTHER, OTHER_TREE]]),
+  ...over,
+});
+
+// ── build: the web version rule ──────────────────────────────────────────────
+
+describe("build: the web version rule refuses before any pack or sign command runs", () => {
+  function buildDeps(o: Origin) {
+    const g = fakeGit(o);
+    const exec: string[][] = [];
+    const packed: string[] = [];
+    const signed: string[] = [];
+    const deps: BuildDeps = {
+      git: g.git,
+      exec: (argv) => { exec.push([...argv]); return 0; },
+      pack: (site, dir) => { packed.push(site); return { path: join(dir, `robotmoney-web-${o.version}-${QA}.tar.gz`), sha256: "f".repeat(64), version: o.version, commit: QA }; },
+      sign: (path) => { signed.push(path); },
+      verify: () => ({ ok: true, sha256: "f".repeat(64), version: o.version, commit: QA, manifest: null }),
+      hasKey: () => true,
+      log: () => {},
+    };
+    return { deps, exec, packed, signed, calls: g.calls };
+  }
+  const withRoot = (fn: (root: string) => void) => {
+    const root = mkdtempSync(join(tmpdir(), "rm-platform-bundle-test-"));
+    try { fn(root); } finally { rmSync(root, { recursive: true, force: true }); }
+  };
+
+  test("a version not above every web-v* tag refuses, with nothing packed, signed or run", () => {
+    for (const version of ["0.3.9", "0.3.0", "0.2.7"]) {
+      withRoot((root) => {
+        const b = buildDeps(origin(version));
+        expect(() => buildOnStage("v0.11.1", QA, b.deps, root)).toThrow(`not above web-v0.4.0`);
+        expect(b.exec).toEqual([]);
+        expect(b.packed).toEqual([]);
+        expect(b.signed).toEqual([]);
+      });
+    }
+  });
+
+  test("origin's web/releases-A.B.x at another tree refuses; absent or at the same tree proceeds", () => {
+    withRoot((root) => {
+      const b = buildDeps(origin("0.5.0", { heads: new Map([["web/releases-0.5.x", OTHER]]) }));
+      expect(() => buildOnStage("v0.11.1", QA, b.deps, root)).toThrow("origin has web/releases-0.5.x");
+      expect(b.exec).toEqual([]);
+      expect(b.packed).toEqual([]);
+      expect(b.signed).toEqual([]);
+    });
+    expect(webVersionProblems(QA, { git: fakeGit(origin("0.5.0", { heads: new Map([["web/releases-0.5.x", RC]]) })).git })).toEqual([]);
+  });
+
+  test("a version above every tag on a new line proceeds: worktree, install, assembly, then pack and sign", () => {
+    withRoot((root) => {
+      const b = buildDeps(origin("0.5.0"));
+      const built = buildOnStage("v0.11.1", QA, b.deps, root);
+      expect(built).toMatchObject({ release: "v0.11.1", commit: QA, tree: TREE, version: "0.5.0" });
+      expect(b.exec.map((a) => a.slice(0, 3).join(" "))).toEqual(["git worktree add", "bun install --frozen-lockfile", expect.stringMatching(/^bash .*static-assembly\.sh/), "git worktree remove"]);
+      expect(b.packed).toHaveLength(1);
+      expect(b.signed).toHaveLength(1);
+      // The rule read the version, the tags and the branch, and wrote nothing to origin.
+      expect(b.calls.some((c) => c[0] === "push")).toBe(false);
+    });
+  });
+
+  test("a version that is no A.B.C, or one whose own tag sits at another tree, refuses", () => {
+    expect(webVersionProblems(QA, { git: fakeGit(origin("0.5")).git }).join()).toContain("not an A.B.C web version");
+    expect(webVersionProblems(QA, { git: fakeGit(origin("0.4.0")).git }).join()).toContain("web-v0.4.0 already exists");
+    expect(webVersionProblems(RC, { git: fakeGit(origin("0.4.0", { tags: new Map([["web-v0.4.0", QA]]) })).git })).toEqual([]);
+  });
+});
+
+// ── shared fakes for tag, check and publish ──────────────────────────────────
+
+interface World {
+  deps: CheckDeps;
+  git: string[][];
+  gh: string[][];
+  exec: string[][];
+  written: Map<string, string>;
+  logs: string[];
+}
+
+function world(opts: {
+  git?: (args: string[]) => ExecResult;
+  gh?: (args: string[]) => ExecResult;
+  http?: (url: string) => HttpResult;
+  ssh?: (host: string, remote: string) => ExecResult;
+  bytes?: (url: string) => { status: number; bytes: Uint8Array };
+} = {}): World {
+  const w: World = { git: [], gh: [], exec: [], written: new Map(), logs: [], deps: undefined as unknown as CheckDeps };
+  let now = 0;
+  w.deps = {
+    git: (a) => { w.git.push(a); return opts.git ? opts.git(a) : no(); },
+    gh: (a) => { w.gh.push(a); return opts.gh ? opts.gh(a) : no(); },
+    exec: (argv) => { w.exec.push(argv); return ok(); },
+    clock: () => now,
+    sleep: async (ms) => { now += ms; },
+    writeFile: (path, text) => { w.written.set(path, text); },
+    log: (l) => { w.logs.push(l); },
+    ssh: async (host, remote) => (opts.ssh ? opts.ssh(host, remote) : no()),
+    http: async (url) => { if (!opts.http) throw new Error("no http"); return opts.http(url); },
+    httpBytes: async (url) => { if (!opts.bytes) throw new Error("no bytes"); return opts.bytes(url); },
+    readFile: () => undefined,
+    readBytes: () => undefined,
+    hostOrigin: async (_host, port) => ({ origin: `http://upstream:${port}`, close() {} }),
+  };
+  return w;
+}
+
+const guardGreen = (args: string[]): ExecResult =>
+  args[0] === "run" && args[1] === "list" ? ok(JSON.stringify([{ databaseId: 7, headSha: RC, status: "completed", conclusion: "success" }])) : no();
+
+// ── tag ──────────────────────────────────────────────────────────────────────
+
+describe("tag: web/releases-A.B.x at the rc commit, then web-vA.B.C, then its guard", () => {
+  test("a new line: the branch is pushed before the tag, never with --force, then the guard passes", async () => {
+    const o = origin("0.5.0");
+    const g = fakeGit(o);
+    const w = world({ git: g.git, gh: guardGreen });
+    expect(await tagWeb(RC, w.deps)).toBe(0);
+    const pushes = w.git.filter((a) => a[0] === "push");
+    expect(pushes).toEqual([["push", "origin", `${RC}:refs/heads/web/releases-0.5.x`], ["push", "origin", "refs/tags/web-v0.5.0"]]);
+    expect(w.git.some((a) => a.includes("tag") && a.includes("-a") && a.includes("web-v0.5.0") && a.includes(RC))).toBe(true);
+    expect(w.git.flat().some((x) => /^(-f|--force|\+)/.test(x) && !x.startsWith("+refs/heads/web/"))).toBe(false);
+    expect(w.gh.some((a) => a.includes("web-tag-guard.yml") && a.includes("web-v0.5.0"))).toBe(true);
+  });
+
+  test("the branch at another commit refuses with no write", async () => {
+    const g = fakeGit(origin("0.5.0", { heads: new Map([["web/releases-0.5.x", OTHER]]) }));
+    const w = world({ git: g.git, gh: guardGreen });
+    expect(await tagWeb(RC, w.deps)).toBe(1);
+    expect(w.git.some((a) => a[0] === "push" || a[0] === "tag")).toBe(false);
+    expect(w.logs.join("\n")).toContain("origin has web/releases-0.5.x at");
+  });
+
+  test("checkWebTag's reasons refuse with no write (a version not above the last web tag)", async () => {
+    const g = fakeGit(origin("0.3.5"));
+    const w = world({ git: g.git, gh: guardGreen });
+    expect(await tagWeb(RC, w.deps)).toBe(1);
+    expect(w.git.some((a) => a[0] === "push" || a[0] === "tag")).toBe(false);
+    expect(w.logs.join("\n")).toContain("checkWebTag refuses web-v0.3.5");
+  });
+
+  test("the tag at another commit refuses: a web tag is never moved", async () => {
+    const g = fakeGit(origin("0.5.0", { tags: new Map([["web-v0.5.0", OTHER]]) }));
+    const w = world({ git: g.git, gh: guardGreen });
+    expect(await tagWeb(RC, w.deps)).toBe(1);
+    expect(w.git.some((a) => a[0] === "push")).toBe(false);
+  });
+
+  test("branch and tag already at the rc commit: done with no write (fetch and reads only)", async () => {
+    const g = fakeGit(origin("0.5.0", { heads: new Map([["web/releases-0.5.x", RC]]), tags: new Map([["web-v0.4.0", OTHER], ["web-v0.5.0", RC]]) }));
+    const w = world({ git: g.git, gh: guardGreen });
+    expect(await tagWeb(RC, w.deps)).toBe(0);
+    expect(w.git.map((a) => a[0])).toEqual(["show", "fetch", "ls-remote", "ls-remote"]);
+  });
+
+  test("a red guard fails the step and the tag stays", async () => {
+    const g = fakeGit(origin("0.5.0"));
+    const red = (args: string[]) => (args[1] === "list" ? ok(JSON.stringify([{ databaseId: 8, headSha: RC, status: "completed", conclusion: "failure" }])) : no());
+    const w = world({ git: g.git, gh: red });
+    expect(await tagWeb(RC, w.deps)).toBe(1);
+    expect(w.logs.join("\n")).toContain("web-v0.5.0 stays where it is");
+  });
+});
+
+// ── check: the live check's checks 1 to 5 ────────────────────────────────────
+
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+const FILES: Record<string, string> = { "index.html": "<html>home</html>", "about/index.html": "<html>about</html>", "app.js": "console.log(1)" };
+const MANIFEST: BundleManifest = { format: BUNDLE_MANIFEST_FORMAT, files: Object.entries(FILES).map(([path, body]) => ({ path, sha256: sha(body), size: body.length })) };
+const BUNDLE: CheckBundle = { file: "/store/robotmoney-web-0.5.0-aaaaaaaa.tar.gz", sha256: "d".repeat(64), version: "0.5.0", commit: "aaaaaaaa", manifest: MANIFEST };
+const T: WebTarget = { name: "prod", rmEnv: "prod", host: "rm-prod", home: "/root", instance: "rm_prod", publicOrigin: "https://robotmoney.example", stateRoot: "/root/.local/state/robotmoney-smoke", serverImage: "robotmoney-website-server:rm_prod", env: {} };
+const PAGE_HEADERS = { ...WEBSITE_SECURITY_HEADERS, "cache-control": WEBSITE_HTML_CACHE };
+
+interface Site {
+  versionJson: { version: string; commit: string };
+  label: { tag: string; commit: string; digest: string };
+  status: string;
+  upstream: Record<string, string>;
+  pages: Record<string, { status: number; headers: Record<string, string> }>;
+}
+
+const goodSite = (): Site => ({
+  versionJson: { version: "0.5.0", commit: "aaaaaaaa" },
+  label: { tag: "web-v0.5.0", commit: "aaaaaaaa", digest: "d".repeat(64) },
+  status: "Up 2 minutes (healthy)",
+  upstream: { ...FILES },
+  pages: { "/": { status: 200, headers: PAGE_HEADERS }, "/about": { status: 200, headers: PAGE_HEADERS } },
+});
+
+function siteWorld(site: Site): World {
+  return world({
+    http: (url) => {
+      const path = url.slice(T.publicOrigin.length);
+      if (path === "/version.json") return { status: 200, body: JSON.stringify(site.versionJson) };
+      if (path === "/sitemap.xml") return { status: 200, body: `<urlset><url><loc>${T.publicOrigin}/</loc></url><url><loc>${T.publicOrigin}/about</loc></url></urlset>` };
+      const page = site.pages[path];
+      return page ? { status: page.status, body: "", headers: page.headers } : { status: 404, body: "" };
+    },
+    ssh: (_host, remote) => {
+      if (remote.includes("docker port")) return ok("127.0.0.1:49153\n");
+      if (remote.includes("docker ps")) return ok(`serving\tcid123\timg\t${site.label.tag}\t${site.label.commit}\t${site.label.digest}\t${site.status}\n`);
+      return no();
+    },
+    bytes: (url) => {
+      const u = new URL(url);
+      expect(u.origin).toBe("http://upstream:49153");
+      const path = decodeURIComponent(u.pathname);
+      const file = path === "/" ? "index.html" : path === "/about" ? "about/index.html" : path.slice(1);
+      const body = site.upstream[file];
+      return body === undefined ? { status: 404, bytes: new Uint8Array() } : { status: 200, bytes: new TextEncoder().encode(body) };
+    },
+  });
+}
+
+describe("check: the live check's checks 1 to 5, rolled back once on any failure", () => {
+  test("every check passes on the fakes: exit 0, no rollback", async () => {
+    const w = siteWorld(goodSite());
+    expect(await siteCheck(T, BUNDLE, w.deps)).toBe(0);
+    expect(w.exec).toEqual([]);
+    expect(w.logs.join("\n")).toContain("3 file(s) served upstream of Cloudflare");
+  });
+
+  const failures: [string, (s: Site) => void, string][] = [
+    ["a /version.json mismatch (check 1)", (s) => { s.versionJson.commit = "bbbbbbbb"; }, "/version.json reports 0.5.0-bbbbbbbb"],
+    ["a label digest mismatch (check 2)", (s) => { s.label.digest = "9".repeat(64); }, "robotmoney.web.bundle-sha256"],
+    ["a manifest sha mismatch upstream of Cloudflare (check 3)", (s) => { s.upstream["app.js"] = "tampered"; }, "serves sha256"],
+    ["a missing security header (check 4)", (s) => { const { "content-security-policy": _csp, ...rest } = PAGE_HEADERS as Record<string, string>; s.pages["/about"] = { status: 200, headers: rest }; }, "/about: header content-security-policy"],
+    ["a sitemap route answering 404 (check 5)", (s) => { delete s.pages["/about"]; }, "GET /about answered 404"],
+  ];
+  for (const [name, breakIt, says] of failures) {
+    test(`${name}: smoke:web's rollback argv runs exactly once and the step exits 1`, async () => {
+      const site = goodSite();
+      breakIt(site);
+      const w = siteWorld(site);
+      expect(await siteCheck(T, BUNDLE, w.deps)).toBe(1);
+      expect(w.exec).toEqual([rollbackArgv(T)]);
+      expect(w.exec[0]).toEqual(["bun", "run", "smoke:web", "--host", "rm-prod", "--instance", "rm_prod", "--rollback", "--origin", "https://robotmoney.example"]);
+      expect(w.logs.join("\n")).toContain(says);
+      expect(w.logs.join("\n")).toContain("now serves");
+    });
+  }
+
+  test("an unhealthy container fails check 2", async () => {
+    const site = goodSite();
+    site.status = "Up 2 minutes (unhealthy)";
+    const w = siteWorld(site);
+    expect(await siteCheck(T, BUNDLE, w.deps)).toBe(1);
+    expect(w.exec).toHaveLength(1);
+  });
+});
+
+// ── publish ──────────────────────────────────────────────────────────────────
+
+const INPUT: PublishInput = { release: "v0.11.1", rcCommit: RC, tree: TREE, bundle: { file: `/store/robotmoney-web-0.5.0-${QA}.tar.gz`, sha256: "d".repeat(64), version: "0.5.0", commit: QA } };
+
+describe("publish: the GitHub release for web-vA.B.C", () => {
+  test("creates it with exactly the bundle, its .sha256 and its .sha256.sig, --latest=false, and notes naming the sha256 and both commits", () => {
+    const w = world({ gh: (a) => (a[1] === "view" ? no("release not found") : ok()) });
+    expect(publishWeb(INPUT, "/store/notes.md", w.deps)).toBe(0);
+    const create = w.gh.find((a) => a[1] === "create")!;
+    expect(create).toEqual([
+      "release", "create", "web-v0.5.0", INPUT.bundle.file, `${INPUT.bundle.file}.sha256`, `${INPUT.bundle.file}.sha256.sig`,
+      "--verify-tag", "--title", "web 0.5.0", "--notes-file", "/store/notes.md", "--latest=false",
+    ]);
+    const notes = w.written.get("/store/notes.md")!;
+    expect(notes).toBe(renderPublishNotes(INPUT));
+    for (const fact of ["d".repeat(64), RC, QA, TREE, "v0.11.1"]) expect(notes).toContain(fact);
+  });
+
+  test("done with no write when the release already carries the three files", () => {
+    const assets = [`robotmoney-web-0.5.0-${QA}.tar.gz`, `robotmoney-web-0.5.0-${QA}.tar.gz.sha256`, `robotmoney-web-0.5.0-${QA}.tar.gz.sha256.sig`].map((name) => ({ name }));
+    const w = world({ gh: (a) => (a[1] === "view" ? ok(JSON.stringify({ tagName: "web-v0.5.0", assets })) : ok()) });
+    expect(publishWeb(INPUT, "/store/notes.md", w.deps)).toBe(0);
+    expect(w.gh.map((a) => a[1])).toEqual(["view"]);
+    expect(w.written.size).toBe(0);
+  });
+
+  test("an existing release missing a file gets only that file", () => {
+    const assets = [`robotmoney-web-0.5.0-${QA}.tar.gz`].map((name) => ({ name }));
+    const w = world({ gh: (a) => (a[1] === "view" ? ok(JSON.stringify({ assets })) : ok()) });
+    expect(publishWeb(INPUT, "/store/notes.md", w.deps)).toBe(0);
+    expect(w.gh[1]).toEqual(["release", "upload", "web-v0.5.0", `${INPUT.bundle.file}.sha256`, `${INPUT.bundle.file}.sha256.sig`]);
+  });
+});

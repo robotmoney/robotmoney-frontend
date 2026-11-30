@@ -57,9 +57,9 @@ import { executeStep, prefixedDeps, readRecovery, TIMED_OUT, type RunnerDeps } f
 import { endNote, labelRefusal, stopRecorder } from "./liveness.ts";
 import { notify } from "./notify.ts";
 import {
-  BREAKING_SKIPS, CONTROL_HOST, CONTROL_REPO, notBeforeOf, READY_PENDING, renderStep, shellQuote, stepIds, stepListHash, templateValues, windowStartIsoOf, type RenderedStep, type StepTemplate,
+  BREAKING_SKIPS, CONTROL_HOST, WEB_RELEASE_SKIPS, CONTROL_REPO, notBeforeOf, READY_PENDING, renderStep, shellQuote, stepIds, stepListHash, templateValues, windowStartIsoOf, type RenderedStep, type StepTemplate,
 } from "./steps.ts";
-import { loadReleaseRunbook, stepNameOf } from "./runbook.ts";
+import { loadReleaseRunbook, stepNameOf, type WebMode } from "./runbook.ts";
 import { confirmTargetFilled, loadTarget, type ReleaseTarget } from "./target.ts";
 
 export { receiptPathsInOutput, type RunnerDeps } from "./step-exec.ts";
@@ -162,14 +162,14 @@ export function renderPlan(target: ReleaseTarget, commit: string, hash: string, 
  * adds to its template; a missing runbook or one that drops a template step
  * refuses. `stepList` replaces it in tests.
  */
-export async function runRelease(argv: readonly string[], deps: RunnerDeps, stepList?: readonly StepTemplate[], options: { readonly breaking?: boolean } = {}): Promise<number> {
+export async function runRelease(argv: readonly string[], deps: RunnerDeps, stepList?: readonly StepTemplate[], options: { readonly breaking?: boolean; readonly web?: WebMode } = {}): Promise<number> {
   // A stage run records how every invocation stopped and notifies the owner once (issue 1555, ./liveness.ts).
   const stop = stopRecorder(argv, deps);
   return stop.finish(await runReleaseOnce(argv, stop.deps, stepList, options, stop));
 }
 
 async function runReleaseOnce(
-  argv: readonly string[], deps: RunnerDeps, stepList: readonly StepTemplate[] | undefined, options: { readonly breaking?: boolean }, stop: ReturnType<typeof stopRecorder>,
+  argv: readonly string[], deps: RunnerDeps, stepList: readonly StepTemplate[] | undefined, options: { readonly breaking?: boolean; readonly web?: WebMode }, stop: ReturnType<typeof stopRecorder>,
 ): Promise<number> {
   const args = parseArgs(argv);
   if ("error" in args) {
@@ -180,12 +180,15 @@ async function runReleaseOnce(
   let steps: readonly StepTemplate[];
   // True when the release's runbook declares `breaking:`: its cutover is down, migrate, up (spec section 8.5).
   let breaking = options.breaking === true;
+  // The release's `web:` key: `release` ships its own signed bundle, `serving` (the default) keeps the one the host serves.
+  let web: WebMode = options.web ?? "serving";
   try {
     target = loadTarget(targetPath(args.target!));
     if (stepList === undefined) {
       const runbook = loadReleaseRunbook(target.release);
       steps = runbook.steps;
       breaking = runbook.breaking !== undefined;
+      web = runbook.web ?? "serving";
     } else steps = stepList;
   } catch (error) {
     deps.error(`[${NAME}] ${error instanceof Error ? error.message : String(error)}`);
@@ -265,7 +268,7 @@ async function runReleaseOnce(
     }
     return runPreflight({
       target, go, goPath: args.go, stageJournal: args.stageJournal ? resolve(args.stageJournal) : undefined, triage: args.triage,
-      steps, ids, hash, root, runTs: runStamp(deps.now()), renderPlan: (c, r) => renderPlan(target, c, hash, r),
+      steps, ids, hash, root, web, runTs: runStamp(deps.now()), renderPlan: (c, r) => renderPlan(target, c, hash, r),
     }, deps);
   }
   if (go === undefined) return 2;
@@ -470,7 +473,7 @@ async function runReleaseOnce(
       mkdirSync(join(runDir, id), { recursive: true, mode: 0o700 });
 
       // A prod-only step (the release tags) is recorded skipped on any other policy.
-      const skip = skipReason(template, target, breaking);
+      const skip = skipReason(template, target, breaking, web);
       if (skip !== undefined) {
         pending.delete(id);
         const now = deps.now().toISOString();
@@ -669,12 +672,19 @@ export async function resolveGo(go: GoRecord, deps: Pick<RunnerDeps, "collect">)
   return { go: { ...go, commit, ref } };
 }
 
+/** The skip reason of the site step under `web: release`, and of every `webRelease` step under `web: serving` or no `web:` key. */
+export const WEB_RELEASE_SKIP_REASON = "the release declares web: release: the site ships the release's own signed bundle (site-bundle-deploy), not the serving one";
+export const WEB_SERVING_SKIP_REASON = "the release declares no web: release: the site keeps the bundle the host serves";
+
 /** PURE. Why a step does not run on this target, or undefined when it runs. */
-export function skipReason(step: StepTemplate, target: ReleaseTarget, breaking = false): string | undefined {
+export function skipReason(step: StepTemplate, target: ReleaseTarget, breaking = false, web: WebMode = "serving"): string | undefined {
   if (step.onlyFor !== undefined && step.onlyFor !== target.rmEnv) return target.rmEnv;
   // A release that declares `breaking:` cuts over down, migrate, up: the rolling migrate and boot do not run, and the breaking steps do.
   if (breaking && BREAKING_SKIPS.includes(stepNameOf(step.id))) return "the release declares breaking: its cutover is down, migrate, up";
   if (!breaking && step.breakingOnly === true) return "the release declares no breaking: its cutover is rolling";
+  // A release that declares `web: release` deploys its own signed bundle: the serving-bundle site step does not run, and the webRelease steps do.
+  if (web === "release" && WEB_RELEASE_SKIPS.includes(stepNameOf(step.id))) return WEB_RELEASE_SKIP_REASON;
+  if (web !== "release" && step.webRelease === true) return WEB_SERVING_SKIP_REASON;
   return undefined;
 }
 
