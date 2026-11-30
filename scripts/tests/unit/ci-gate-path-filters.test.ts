@@ -319,7 +319,9 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
     // its logic is unit-tested (release-run.test.ts) and no integration suite boots it.
     // scripts/vendor: the vendored wallet kit's pinned inputs and rebuild (issue 1615);
     // web-client runs `check:appkit` on them, and no integration suite loads them.
-    const SKIPPED_BY_INTEGRATION = new Set(["scripts/tests/unit", "scripts/release", "scripts/vendor"]);
+    // scripts/optimizers: the /optimizers data file's build (issue 1738); the unit
+    // tier runs it (optimizers-data-file.test.ts), and no integration suite loads it.
+    const SKIPPED_BY_INTEGRATION = new Set(["scripts/tests/unit", "scripts/release", "scripts/vendor", "scripts/optimizers"]);
     const patterns = patternsFor("integration.yml");
     const dirs = [
       ...readdirSync(join(repoRoot, "scripts"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => `scripts/${d.name}`),
