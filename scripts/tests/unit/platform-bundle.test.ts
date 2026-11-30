@@ -4,7 +4,9 @@
 //   - build's web version rule refuses before any pack or sign command runs;
 //   - tag pushes web/releases-A.B.x at the rc commit before the tag, never with --force;
 //   - check runs the live check's checks 1 to 5 and rolls the site back once on any failure;
-//   - publish creates the GitHub release with exactly the three bundle files, never marked latest.
+//   - publish creates the GitHub release with exactly the three bundle files, never marked latest, and only
+//     for a bundle production serves;
+//   - a web version the image journal shows rolled back is spent: check refuses it and rolls nothing back.
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -17,6 +19,16 @@ import {
   type BuildDeps, type CheckBundle, type CheckDeps, type PublishInput,
 } from "../../release/platform-bundle.ts";
 import { rollbackArgv, type ExecResult, type HttpResult, type WebTarget } from "../../release/web-release-lib.ts";
+import { IMAGE_JOURNAL_FILE } from "../../lib/website-release.ts";
+
+/** The control machine's smoke state root the tests name, and its image journal for an instance (`bun smoke:web`'s). */
+const STATE = "/state";
+const journalPath = (instance: string) => `${STATE}/web-image/${instance}/${IMAGE_JOURNAL_FILE}`;
+/** A journal in which web-v<version> was swapped on and then rolled back off (release:web's wasRolledBack reads it). */
+const rolledBackJournal = (version: string) => [
+  { action: "deploy", outcome: "swapped", release: { tag: `web-v${version}` }, oldContainer: { image: "site-prev" }, newContainer: { image: "site-new" } },
+  { action: "rollback", outcome: "swapped", release: null, oldContainer: { image: "site-new" }, newContainer: { image: "site-prev" } },
+].map((r) => JSON.stringify(r)).join("\n") + "\n";
 
 const RC = "c".repeat(40);
 const QA = "a".repeat(40);
@@ -159,6 +171,7 @@ function world(opts: {
   http?: (url: string) => HttpResult;
   ssh?: (host: string, remote: string) => ExecResult;
   bytes?: (url: string) => { status: number; bytes: Uint8Array };
+  files?: Record<string, string>;
 } = {}): World {
   const w: World = { git: [], gh: [], exec: [], written: new Map(), logs: [], deps: undefined as unknown as CheckDeps };
   let now = 0;
@@ -173,7 +186,7 @@ function world(opts: {
     ssh: async (host, remote) => (opts.ssh ? opts.ssh(host, remote) : no()),
     http: async (url) => { if (!opts.http) throw new Error("no http"); return opts.http(url); },
     httpBytes: async (url) => { if (!opts.bytes) throw new Error("no bytes"); return opts.bytes(url); },
-    readFile: () => undefined,
+    readFile: (path) => opts.files?.[path],
     readBytes: () => undefined,
     hostOrigin: async (_host, port) => ({ origin: `http://upstream:${port}`, close() {} }),
   };
@@ -262,8 +275,9 @@ const goodSite = (): Site => ({
   pages: { "/": { status: 200, headers: PAGE_HEADERS }, "/about": { status: 200, headers: PAGE_HEADERS } },
 });
 
-function siteWorld(site: Site): World {
+function siteWorld(site: Site, files?: Record<string, string>): World {
   return world({
+    files,
     http: (url) => {
       const path = url.slice(T.publicOrigin.length);
       if (path === "/version.json") return { status: 200, body: JSON.stringify(site.versionJson) };
@@ -290,7 +304,7 @@ function siteWorld(site: Site): World {
 describe("check: the live check's checks 1 to 5, rolled back once on any failure", () => {
   test("every check passes on the fakes: exit 0, no rollback", async () => {
     const w = siteWorld(goodSite());
-    expect(await siteCheck(T, BUNDLE, w.deps)).toBe(0);
+    expect(await siteCheck(T, BUNDLE, w.deps, STATE)).toBe(0);
     expect(w.exec).toEqual([]);
     expect(w.logs.join("\n")).toContain("3 file(s) served upstream of Cloudflare");
   });
@@ -307,7 +321,7 @@ describe("check: the live check's checks 1 to 5, rolled back once on any failure
       const site = goodSite();
       breakIt(site);
       const w = siteWorld(site);
-      expect(await siteCheck(T, BUNDLE, w.deps)).toBe(1);
+      expect(await siteCheck(T, BUNDLE, w.deps, STATE)).toBe(1);
       expect(w.exec).toEqual([rollbackArgv(T)]);
       expect(w.exec[0]).toEqual(["bun", "run", "smoke:web", "--host", "rm-prod", "--instance", "rm_prod", "--rollback", "--origin", "https://robotmoney.example"]);
       expect(w.logs.join("\n")).toContain(says);
@@ -315,23 +329,57 @@ describe("check: the live check's checks 1 to 5, rolled back once on any failure
     });
   }
 
+  test("a version the image journal shows rolled back is spent: the rerun refuses with exit 1 and runs no rollback argv", async () => {
+    const site = goodSite();
+    site.versionJson.commit = "bbbbbbbb";
+    const w = siteWorld(site, { [journalPath(T.instance)]: rolledBackJournal("0.5.0") });
+    expect(await siteCheck(T, BUNDLE, w.deps, STATE)).toBe(1);
+    expect(w.exec).toEqual([]);
+    expect(w.logs.join("\n")).toContain("web-v0.5.0 was rolled back on rm-prod");
+    expect(w.logs.join("\n")).toContain("ship the fix as a new web version");
+    // red: another version's rollback does not spend this one.
+    const other = siteWorld(goodSite(), { [journalPath(T.instance)]: rolledBackJournal("0.4.0") });
+    expect(await siteCheck(T, BUNDLE, other.deps, STATE)).toBe(0);
+  });
+
   test("an unhealthy container fails check 2", async () => {
     const site = goodSite();
     site.status = "Up 2 minutes (unhealthy)";
     const w = siteWorld(site);
-    expect(await siteCheck(T, BUNDLE, w.deps)).toBe(1);
+    expect(await siteCheck(T, BUNDLE, w.deps, STATE)).toBe(1);
     expect(w.exec).toHaveLength(1);
   });
 });
 
 // ── publish ──────────────────────────────────────────────────────────────────
 
+/** Production serving the stage-passed bundle (its version.json names the short QA commit). */
+const serves = (version = "0.5.0", commit = QA.slice(0, 8)) => (url: string): HttpResult =>
+  url === `${T.publicOrigin}/version.json` ? { status: 200, body: JSON.stringify({ version, commit }) } : { status: 404, body: "" };
+
 const INPUT: PublishInput = { release: "v0.11.1", rcCommit: RC, tree: TREE, bundle: { file: `/store/robotmoney-web-0.5.0-${QA}.tar.gz`, sha256: "d".repeat(64), version: "0.5.0", commit: QA } };
 
 describe("publish: the GitHub release for web-vA.B.C", () => {
-  test("creates it with exactly the bundle, its .sha256 and its .sha256.sig, --latest=false, and notes naming the sha256 and both commits", () => {
-    const w = world({ gh: (a) => (a[1] === "view" ? no("release not found") : ok()) });
-    expect(publishWeb(INPUT, "/store/notes.md", w.deps)).toBe(0);
+  test("refuses with exit 1, and writes nothing, when production's /version.json names another version or commit", async () => {
+    for (const http of [serves("0.4.0", OTHER.slice(0, 8)), serves("0.5.0", OTHER.slice(0, 8)), serves("0.4.0", QA.slice(0, 8))]) {
+      const w = world({ gh: (a) => (a[1] === "view" ? no("release not found") : ok()), http });
+      expect(await publishWeb(INPUT, "/store/notes.md", T, STATE, w.deps)).toBe(1);
+      expect(w.gh).toEqual([]);
+      expect(w.written.size).toBe(0);
+      expect(w.logs.join("\n")).toContain("published only for a bundle production serves");
+    }
+  });
+
+  test("refuses with exit 1 when the image journal shows the version rolled back", async () => {
+    const w = world({ gh: (a) => (a[1] === "view" ? no("release not found") : ok()), http: serves(), files: { [journalPath(T.instance)]: rolledBackJournal("0.5.0") } });
+    expect(await publishWeb(INPUT, "/store/notes.md", T, STATE, w.deps)).toBe(1);
+    expect(w.gh).toEqual([]);
+    expect(w.logs.join("\n")).toContain("web-v0.5.0 was rolled back");
+  });
+
+  test("creates it with exactly the bundle, its .sha256 and its .sha256.sig, --latest=false, and notes naming the sha256 and both commits", async () => {
+    const w = world({ gh: (a) => (a[1] === "view" ? no("release not found") : ok()), http: serves() });
+    expect(await publishWeb(INPUT, "/store/notes.md", T, STATE, w.deps)).toBe(0);
     const create = w.gh.find((a) => a[1] === "create")!;
     expect(create).toEqual([
       "release", "create", "web-v0.5.0", INPUT.bundle.file, `${INPUT.bundle.file}.sha256`, `${INPUT.bundle.file}.sha256.sig`,
@@ -342,18 +390,18 @@ describe("publish: the GitHub release for web-vA.B.C", () => {
     for (const fact of ["d".repeat(64), RC, QA, TREE, "v0.11.1"]) expect(notes).toContain(fact);
   });
 
-  test("done with no write when the release already carries the three files", () => {
+  test("done with no write when the release already carries the three files", async () => {
     const assets = [`robotmoney-web-0.5.0-${QA}.tar.gz`, `robotmoney-web-0.5.0-${QA}.tar.gz.sha256`, `robotmoney-web-0.5.0-${QA}.tar.gz.sha256.sig`].map((name) => ({ name }));
-    const w = world({ gh: (a) => (a[1] === "view" ? ok(JSON.stringify({ tagName: "web-v0.5.0", assets })) : ok()) });
-    expect(publishWeb(INPUT, "/store/notes.md", w.deps)).toBe(0);
+    const w = world({ gh: (a) => (a[1] === "view" ? ok(JSON.stringify({ tagName: "web-v0.5.0", assets })) : ok()), http: serves() });
+    expect(await publishWeb(INPUT, "/store/notes.md", T, STATE, w.deps)).toBe(0);
     expect(w.gh.map((a) => a[1])).toEqual(["view"]);
     expect(w.written.size).toBe(0);
   });
 
-  test("an existing release missing a file gets only that file", () => {
+  test("an existing release missing a file gets only that file", async () => {
     const assets = [`robotmoney-web-0.5.0-${QA}.tar.gz`].map((name) => ({ name }));
-    const w = world({ gh: (a) => (a[1] === "view" ? ok(JSON.stringify({ assets })) : ok()) });
-    expect(publishWeb(INPUT, "/store/notes.md", w.deps)).toBe(0);
+    const w = world({ gh: (a) => (a[1] === "view" ? ok(JSON.stringify({ assets })) : ok()), http: serves() });
+    expect(await publishWeb(INPUT, "/store/notes.md", T, STATE, w.deps)).toBe(0);
     expect(w.gh[1]).toEqual(["release", "upload", "web-v0.5.0", `${INPUT.bundle.file}.sha256`, `${INPUT.bundle.file}.sha256.sig`]);
   });
 });

@@ -206,7 +206,7 @@ jobs:
       - name: Platform release site bundle tests ran (issue 1783)
         run: >-
           bun scripts/checks/assert-junit-suites.ts /tmp/test-unit.junit.xml
-          scripts/tests/unit/platform-bundle.test.ts:20
+          scripts/tests/unit/platform-bundle.test.ts:23
           scripts/tests/unit/release-runbooks-doc.test.ts:8
       - name: Empty test selection is red
         run: |

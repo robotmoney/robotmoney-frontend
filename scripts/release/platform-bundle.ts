@@ -33,6 +33,8 @@
 //   the command a web release's W05 and W10 run. On a host's first rollout smoke:web keeps the nginx
 //   container, stopped, as `<name>-first-rollout`, the rollback target (§4). The same bundle already serving
 //   on the same server image is `unchanged`. On stage a success records stage-deploy.json.
+// A web version the control machine's image journal shows rolled back on the instance is spent: deploy, check
+//   and publish refuse it, and check rolls nothing back (a second --rollback would bring the failed bundle back).
 // check. The live check's checks 1 to 5 (§5.2, ./web-served.ts) against the deployed bundle: /version.json,
 //   the container's labels and health, the served bytes upstream of Cloudflare, the header table and the
 //   sitemap. Check 6 (unchanged api and workers) does not apply: a platform release restarts them on
@@ -57,7 +59,11 @@ import { journalRoot, type RunJournal } from "./journal.ts";
 import { poll, type ExecResult } from "./sdk-release-lib.ts";
 import { loadTarget } from "./target.ts";
 import { WEB_SIGNING_KEY } from "./web-release.ts";
-import { envCommand, readHostWeb, readTagGuard, remoteWebTags, rollbackArgv, runTagStep, serverImageOf, webBranchOf, webTargetOf, type Deps, type WebTarget } from "./web-release-lib.ts";
+import { stateRoot } from "../lib/smoke-state.ts";
+import {
+  envCommand, imageJournal, imageReceiptDir, readHostWeb, readTagGuard, remoteWebTags, rollbackArgv, runTagStep, serverImageOf, wasRolledBack, webBranchOf, webTargetOf,
+  type Deps, type WebTarget,
+} from "./web-release-lib.ts";
 import { healthProblems, labelProblems, loopbackPortOf, pageProblems, readServedVersion, servedBundleProblems, servedFiles, settledHostWeb } from "./web-served.ts";
 
 /** What `build` recorded: the bundle a release built on stage. */
@@ -294,6 +300,20 @@ function stageDeployed(release: string, runTs: string): { file: string; sha256: 
   return { file: deployed.file, sha256: deployed.sha256, commit: deployed.commit };
 }
 
+// ── A rolled-back web version is spent ───────────────────────────────────────
+
+/**
+ * Why a web version may not be deployed, checked or published again on a target: the control machine's image
+ * journal for the instance (`bun smoke:web`'s, release:web's wasRolledBack) shows its deploy rolled back. A second
+ * `--rollback` would swap the failed bundle back on (the replaced image becomes the previous one), so a rerun
+ * refuses and rolls nothing back; the fix ships as a new web version. Undefined when the version is not spent.
+ */
+export function spentProblem(t: Pick<WebTarget, "host" | "instance">, version: string, controlStateRoot: string, deps: Pick<Deps, "readFile">): string | undefined {
+  const tag = `${WEB_TAG_PREFIX}${version}`;
+  if (!wasRolledBack(imageJournal({ controlStateRoot }, t, deps), tag)) return undefined;
+  return `${tag} was rolled back on ${t.host} (${imageReceiptDir({ controlStateRoot }, t)}): that version is spent, and a rerun rolls nothing back; ship the fix as a new web version (one commit on the QA branch)`;
+}
+
 // ── check: the live check's checks 1 to 5 ────────────────────────────────────
 
 /** The deployed bundle the live check compares the site with. */
@@ -354,8 +374,13 @@ export async function siteCheckProblems(t: WebTarget, b: CheckBundle, deps: Chec
   return out;
 }
 
-/** The check step: 0 when checks 1 to 5 pass; otherwise roll the site back once, report what serves and return 1. */
-export async function siteCheck(t: WebTarget, b: CheckBundle, deps: CheckDeps): Promise<number> {
+/**
+ * The check step: 0 when checks 1 to 5 pass; otherwise roll the site back once, report what serves and return 1.
+ * A version the image journal shows rolled back refuses first and rolls nothing back (spentProblem).
+ */
+export async function siteCheck(t: WebTarget, b: CheckBundle, deps: CheckDeps, controlStateRoot: string): Promise<number> {
+  const spent = spentProblem(t, b.version, controlStateRoot, deps);
+  if (spent !== undefined) { deps.log(`[platform-bundle] REFUSE: ${spent}`); return 1; }
   const problems = await siteCheckProblems(t, b, deps);
   if (problems.length === 0) {
     deps.log(`[platform-bundle] ${t.publicOrigin} serves ${WEB_TAG_PREFIX}${b.version} (${b.commit}) from a healthy website-server labelled sha256 ${b.sha256}, ${b.manifest.files.length} file(s) served upstream of Cloudflare as the manifest lists, the header table holds on / and every sitemap route (each 200)`);
@@ -450,9 +475,22 @@ export function renderPublishNotes(input: PublishInput): string {
   ].join("\n");
 }
 
-/** PRODUCTION: the GitHub release for web-vA.B.C with the bundle, its digest and its signature, never marked latest. Done with no write when it carries the three. */
-export function publishWeb(input: PublishInput, notesPath: string, deps: Pick<Deps, "gh" | "writeFile" | "log">): number {
+/**
+ * PRODUCTION: the GitHub release for web-vA.B.C with the bundle, its digest and its signature, never marked latest.
+ * Done with no write when it carries the three. It refuses unless production's /version.json names the bundle's
+ * version and commit, and the image journal shows no rollback of the version: a release is never published for a
+ * bundle production does not serve (an accepted failed site check included).
+ */
+export async function publishWeb(input: PublishInput, notesPath: string, t: WebTarget, controlStateRoot: string, deps: Pick<Deps, "gh" | "writeFile" | "log" | "http" | "readFile">): Promise<number> {
   const tag = `${WEB_TAG_PREFIX}${input.bundle.version}`;
+  const spent = spentProblem(t, input.bundle.version, controlStateRoot, deps);
+  if (spent !== undefined) { deps.log(`[platform-bundle] REFUSE: ${spent}`); return 1; }
+  const live = await readServedVersion(t, deps);
+  if ("error" in live) { deps.log(`[platform-bundle] REFUSE: ${live.error}; ${tag} is published only for a bundle production serves`); return 1; }
+  if (live.version !== input.bundle.version || !/^[0-9a-f]{7,40}$/.test(live.commit) || !input.bundle.commit.startsWith(live.commit)) {
+    deps.log(`[platform-bundle] REFUSE: ${t.publicOrigin}/version.json reports ${live.version}-${live.commit}, not the bundle's ${input.bundle.version}-${input.bundle.commit}; ${tag} is published only for a bundle production serves`);
+    return 1;
+  }
   const assets = [input.bundle.file, `${input.bundle.file}.sha256`, `${input.bundle.file}.sha256.sig`];
   const v = deps.gh(["release", "view", tag, "--json", "tagName,assets"]);
   if (v.status === 0) {
@@ -572,7 +610,7 @@ async function main(): Promise<number> {
       const id = parseBundleFileName(basename(passed.file));
       if (id === null) { console.error(`[platform-bundle] REFUSE: ${passed.file} is not a bundle file name`); return 1; }
       const input: PublishInput = { release, rcCommit: commit, tree: git(["rev-parse", `${commit}^{tree}`]), bundle: { file: passed.file, sha256: passed.sha256, version: id.version, commit: passed.commit } };
-      return publishWeb(input, join(storeDir(release), `${WEB_TAG_PREFIX}${id.version}-notes.md`), deps);
+      return await publishWeb(input, join(storeDir(release), `${WEB_TAG_PREFIX}${id.version}-notes.md`), webTargetOf(target), stateRoot(process.env), deps);
     }
     if (mode === "check") {
       const host = flag("--host");
@@ -587,7 +625,7 @@ async function main(): Promise<number> {
       const v = verifyAt(found.file, commit);
       if (!v.ok || v.manifest === null) { console.error(`[platform-bundle] REFUSE: ${found.file} ${v.ok ? "carries no readable manifest" : `fails verification: ${v.reason}`}`); return 1; }
       const t: WebTarget = { ...webTargetOf(target), host, instance, publicOrigin: origin.replace(/\/+$/, ""), serverImage: serverImageOf(instance) };
-      return await siteCheck(t, { file: found.file, sha256: found.sha256, version: v.version, commit: v.commit, manifest: v.manifest }, deps);
+      return await siteCheck(t, { file: found.file, sha256: found.sha256, version: v.version, commit: v.commit, manifest: v.manifest }, deps, stateRoot(process.env));
     }
     let bundle: { file: string; sha256: string };
     if (target.rmEnv === "stage") {
@@ -610,6 +648,11 @@ async function main(): Promise<number> {
       console.error("[platform-bundle] deploy needs --host, --instance and --origin");
       return 2;
     }
+    // A version the image journal shows rolled back on this instance is spent: it is never deployed again.
+    const id = parseBundleFileName(basename(bundle.file));
+    if (id === null) { console.error(`[platform-bundle] REFUSE: ${bundle.file} is not a bundle file name`); return 1; }
+    const spent = spentProblem({ host, instance }, id.version, stateRoot(process.env), deps);
+    if (spent !== undefined) { console.error(`[platform-bundle] REFUSE: ${spent}`); return 1; }
     // The digest is read again just before the send: the bytes smoke:web sends are the bytes stage passed.
     if (sha256Of(bundle.file) !== bundle.sha256) {
       console.error(`[platform-bundle] REFUSE: ${bundle.file} no longer hashes to ${bundle.sha256}`);

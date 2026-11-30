@@ -495,8 +495,11 @@ website down:
    any failure it runs `bun run smoke:web --host {host} --instance {instance} --rollback --origin
    {publicOrigin}`, prints what now serves and exits 1. **C12d-web-release** (production only) then creates the
    GitHub release for `web-vA.B.C` with the bundle, its `.sha256` and its `.sha256.sig`, never marked latest. A
-   rolled-back site never reaches it, so no GitHub release is created for that tag. Production deploys only the
-   bytes stage deployed in a passed stage run of the same tree (P08a-site-bundle refuses any other).
+   rolled-back site never reaches it, so no GitHub release is created for that tag: C12d refuses unless
+   `/version.json` names the bundle's version and commit. A web version the control machine's image journal shows
+   rolled back on the instance is spent: C12b, C12c and C12d refuse it, and a rerun of C12c rolls nothing back (a
+   second `--rollback` would bring the failed bundle back); the fix ships as a new web version. Production deploys
+   only the bytes stage deployed in a passed stage run of the same tree (P08a-site-bundle refuses any other).
 7. **C13-probe-grade** stops the probe and fails the release on any answer that is not 200, or on any gap.
    The one excuse is a website-server swap's measured gap: a failed site answer asked inside a gap that
    a `bun smoke:web` receipt on the control machine recorded during the window passes, and nothing else
