@@ -234,6 +234,17 @@ export function twinProblems(steps: readonly RunbookStep[], where: string): stri
   };
   const body = (s: RunbookStep) => {
     const { id: _id, phase: _phase, onlyFor: _onlyFor, added: _added, stageOnly: _stageOnly, description: _description, ...rest } = s as RunbookStep & { stageOnly?: boolean };
+    // A QA step may wait for stage's own preparation (Q01 to Q05), which production has no twin of (issue 1785):
+    // those names drop out of its after list before the compare, and a list left empty means its twin carries no
+    // after. The preflight runs its steps in order whatever they declare.
+    if (s.phase === "qa" && rest.after !== undefined) {
+      const kept = rest.after.filter((a) => !QA_ONLY_NAMES.includes(stepNameOf(a)));
+      if (kept.length === 0) {
+        const { after: _after, afterSince: _afterSince, ...noAfter } = rest;
+        return stable(norm(noAfter));
+      }
+      return stable(norm({ ...rest, after: kept }));
+    }
     return stable(norm(rest));
   };
   const qa = steps.filter((s) => s.phase === "qa");

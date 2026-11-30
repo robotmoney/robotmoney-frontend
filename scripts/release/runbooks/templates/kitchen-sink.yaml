@@ -132,6 +132,8 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "stage"
+    after: ["Q05-scope"]
+    afterSince: "v0.12.0"
     cloneFrom: "git@github.com:robotmoney/robotmoney-frontend.git"
   - id: "Q10-capture-identity"
     standing: ["SP.1"]
@@ -145,6 +147,8 @@ steps:
       - {"dir": "{captureHome}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "host-identity.json", "required": true}
     irreversible: false
     onlyFor: "stage"
+    after: ["Q09-capture-checkout"]
+    afterSince: "v0.12.0"
   - id: "Q11-capture-install"
     standing: ["SP.1"]
     host: "capture"
@@ -157,6 +161,8 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "stage"
+    after: ["Q10-capture-identity"]
+    afterSince: "v0.12.0"
   - id: "Q12-state-baseline"
     standing: ["SP.3", "SP.6"]
     host: "target"
@@ -195,6 +201,8 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "stage"
+    after: ["Q01-lockfile"]
+    afterSince: "v0.12.0"
     maxMinutes: 30
   - id: "Q14-backup"
     standing: ["SP.2"]
@@ -474,6 +482,8 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "identity-check.json", "required": true}
     irreversible: false
     onlyFor: "stage"
+    after: ["Q25-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "Q27-verify-product"
     standing: ["SV.3"]
     host: "target"
@@ -485,6 +495,8 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "stage"
+    after: ["Q25-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "Q28-log-verdict"
     standing: ["SV.4"]
     host: "target"
@@ -497,6 +509,8 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "prod-gate-post-release.*", "required": true}
     irreversible: false
     onlyFor: "stage"
+    after: ["Q25-probe-grade"]
+    afterSince: "v0.12.0"
     changedSince: "v0.9.2"
     before:
       description: "Log verdict after the release (sessions graded later: the first one publishes hours after the cutover)"
@@ -515,6 +529,8 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}", "pattern": "soak-baseline.json", "required": false}
     irreversible: false
     onlyFor: "stage"
+    after: ["Q25-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "Q30-compare-baseline"
     standing: ["SV.5"]
     host: "target"
@@ -527,6 +543,8 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}/release/{runTs}", "pattern": "compare-baseline.json", "required": true}
     irreversible: false
     onlyFor: "stage"
+    after: ["Q25-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "Q31-host-guards"
     standing: ["SV.6"]
     host: "target"
@@ -539,6 +557,8 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "host-guards.json", "required": true}
     irreversible: false
     onlyFor: "stage"
+    after: ["Q25-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "Q32-soak-gate"
     standing: ["SW.1"]
     host: "target"
@@ -779,6 +799,8 @@ steps:
       - {"dir": "{captureHome}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "host-identity.json", "required": true}
     irreversible: false
     onlyFor: "prod"
+    after: ["P04-capture-checkout"]
+    afterSince: "v0.12.0"
   - id: "P06-capture-install"
     standing: ["SP.1"]
     host: "capture"
@@ -791,6 +813,8 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "prod"
+    after: ["P05-capture-identity"]
+    afterSince: "v0.12.0"
   - id: "P07-state-baseline"
     standing: ["SP.3", "SP.6"]
     host: "target"
@@ -1156,6 +1180,8 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "identity-check.json", "required": true}
     irreversible: false
     onlyFor: "prod"
+    after: ["C13-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "C15-verify-product"
     standing: ["SV.3"]
     host: "target"
@@ -1167,6 +1193,8 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "prod"
+    after: ["C13-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "C16-log-verdict"
     standing: ["SV.4"]
     host: "target"
@@ -1179,6 +1207,8 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "prod-gate-post-release.*", "required": true}
     irreversible: false
     onlyFor: "prod"
+    after: ["C13-probe-grade"]
+    afterSince: "v0.12.0"
     changedSince: "v0.9.2"
     before:
       description: "Log verdict after the release (sessions graded later: the first one publishes hours after the cutover)"
@@ -1197,6 +1227,8 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}", "pattern": "soak-baseline.json", "required": false}
     irreversible: false
     onlyFor: "prod"
+    after: ["C13-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "C18-compare-baseline"
     standing: ["SV.5"]
     host: "target"
@@ -1209,6 +1241,8 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}/release/{runTs}", "pattern": "compare-baseline.json", "required": true}
     irreversible: false
     onlyFor: "prod"
+    after: ["C13-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "C19-host-guards"
     standing: ["SV.6"]
     host: "target"
@@ -1221,6 +1255,8 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "host-guards.json", "required": true}
     irreversible: false
     onlyFor: "prod"
+    after: ["C13-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "C20-soak-gate"
     standing: ["SW.1"]
     host: "target"
