@@ -808,4 +808,37 @@ describe("the release's own site bundle: the web key and the webRelease steps (i
     const raw = { ...step("Q24c-site-check"), webRelease: "yes" };
     expect(parseStep(raw, "t")).toEqual({ errors: ["t Q24c-site-check: webRelease is a boolean"] });
   });
+
+  // The first runbook that declares `web: release` (tracking issue 1785): it carries every webRelease step, in the
+  // template's order, unchanged; its hash is the one its file would have under web: serving.
+  describe("v0.12.0 (issue 1785)", () => {
+    const text = readFileSync(releaseRunbookPath("v0.12.0"), "utf8");
+    const rb = loadReleaseRunbook("v0.12.0");
+    test("loads, sets web: release, names kitchen-sink and only adds to it", () => {
+      expect(rb.web).toBe("release");
+      expect(rb.template).toBe("kitchen-sink");
+      expect(checkAddOnly(template, rb)).toEqual([]);
+      expect(twinProblems(rb.steps, "v0.12.0")).toEqual([]);
+    });
+    test("carries the eight webRelease steps of the template, unchanged and in the template's order", () => {
+      const rbIds = rb.steps.map((s) => s.id);
+      for (const id of NEW) {
+        const s = rb.steps.find((x) => x.id === id);
+        expect(s, id).toBeDefined();
+        expect(s!.webRelease, id).toBe(true);
+        expect(s!.added, id).toBeUndefined();
+        expect(s!.cmds, id).toEqual(step(id).cmds);
+      }
+      expect(NEW.map((id) => rbIds.indexOf(id))).toEqual([...NEW.map((id) => rbIds.indexOf(id))].sort((a, b) => a - b));
+      // red: the runbook without one of them is refused.
+      expect(checkAddOnly(template, { ...rb, steps: rb.steps.filter((s) => s.id !== "C12c-site-check") }).join()).toContain("template step C12c-site-check is missing");
+    });
+    test("the step-list hash is a sha256 that the web key does not move, and an edit of a step does", () => {
+      const h = stepListHash(rb.steps);
+      expect(h).toMatch(/^[0-9a-f]{64}$/);
+      expect(stepListHash(parseReleaseRunbook(text.replace("\nweb: release\n", "\nweb: serving\n"), "v0.12.0").steps)).toBe(h);
+      expect(stepListHash(parseReleaseRunbook(text.replace("\nweb: release\n", "\n"), "v0.12.0").steps)).toBe(h);
+      expect(stepListHash(rb.steps.map((s) => (s.id === "Q24b-site-bundle-deploy" ? { ...s, cmds: [["true"]] } : s)))).not.toBe(h);
+    });
+  });
 });
