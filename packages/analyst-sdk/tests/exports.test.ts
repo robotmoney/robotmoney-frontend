@@ -88,7 +88,10 @@ describe("package entry exports methodology v5 and the kept record (issue 1753)"
   });
   test("the v5 declarations are exported: the line, the registry, the derived series and the backtest rules", () => {
     expect(sdk.REGIME_LINE).toEqual({ v3: "main", v4: "main", v5: "beside" });
-    expect(sdk.BESIDE_REGIME_VERSIONS).toEqual(["v5"]);
+    // Issue 1791: v5 is served, so no version is published beside the served one.
+    expect(sdk.CURRENT_REGIME_VERSION).toBe("v5");
+    expect(sdk.BESIDE_REGIME_VERSIONS).toEqual([]);
+    expect(sdk.DEFAULT_COMPUTE_VERSION).toBe("v4");
     expect(sdk.REGIME_COMPOSITE_NORMALISATION).toEqual({ v3: "none", v4: "none", v5: "percentile" });
     expect(sdk.REGIME_KEPT_HISTORY).toEqual({ v3: false, v4: false, v5: true });
     expect(sdk.REGIME_REGISTRY.v4).toBe(sdk.INDICATORS);

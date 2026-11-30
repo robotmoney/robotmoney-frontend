@@ -285,7 +285,7 @@ test(
     await directAnalyticsPersistence.saveRawHistory({ MNA: base.mna }, "fixture");
     const first = poisonedSource(base, 3);
     try {
-      await runAnalytics(COMMITTED_ASOF, undefined, first, directAnalyticsPersistence, noopTelemetrySink, undefined, undefined, liveOn(COMMITTED_ASOF));
+      await runAnalytics(COMMITTED_ASOF, undefined, first, directAnalyticsPersistence, noopTelemetrySink, undefined, "v4", liveOn(COMMITTED_ASOF));
     } finally {
       first.restore();
     }
@@ -304,7 +304,7 @@ test(
     };
     let results: Record<string, unknown>;
     try {
-      results = await runAnalytics(COMMITTED_ASOF, undefined, source, persistence, telemetry, undefined, undefined, liveOn(COMMITTED_ASOF));
+      results = await runAnalytics(COMMITTED_ASOF, undefined, source, persistence, telemetry, undefined, "v4", liveOn(COMMITTED_ASOF));
     } finally {
       source.restore();
     }
@@ -417,7 +417,7 @@ test(
             submitted.push(input);
             return directAnalyticsPersistence.submitTerminalRunPackage(input);
           },
-        }, noopTelemetrySink, undefined, undefined, liveOn(COMMITTED_ASOF));
+        }, noopTelemetrySink, undefined, "v4", liveOn(COMMITTED_ASOF));
       } finally {
         source.restore();
       }

@@ -22,7 +22,7 @@ function sha256Hex(bytes: Uint8Array): string {
 async function freezeReportSnapshot(asof: string, toolId: string, reportText: string): Promise<string> {
   const [methodology] = (await sql`
     INSERT INTO analytics_ledger_methodology_versions (tool_id, version_label, config, config_digest)
-    VALUES (${toolId}, 'v-test', '{"k":"v"}'::jsonb, ${"7".repeat(64)})
+    VALUES (${toolId}, 'v5', '{"k":"v"}'::jsonb, ${"7".repeat(64)})
     RETURNING id
   `) as unknown as { id: string }[];
   const [run] = (await sql`
@@ -30,19 +30,16 @@ async function freezeReportSnapshot(asof: string, toolId: string, reportText: st
     VALUES (${crypto.randomUUID()}, ${asof}::date, ${toolId}, 'fixture', ${methodology!.id}::bigint, 'brief-revision-test')
     RETURNING id
   `) as unknown as { id: string }[];
-  // The regime output artifact this run froze AND the current-view row it
-  // published in the same transaction — the two halves applyCurrentProjections
-  // always writes together. publishBrief derives its binding from the
-  // MAX-dated regime_snapshots row's date, so a report snapshot standing alone
-  // (no published row) is correctly not a binding candidate. See publishBrief.
-  const regimeBytes = new TextEncoder().encode(`[{"date":"${asof}","tool":"${toolId}"}]`);
+  // The regime output artifact this run froze, under the served line's kind
+  // (issue 1791: a v5 run's rows are frozen as regime_beside_snapshots and no
+  // row is written to the regime_snapshots table). publishBrief shows the
+  // served line's newest row and binds the report of the run that froze it, so
+  // a report snapshot standing alone (no published row) is correctly not a
+  // binding candidate. See buildBriefBody.
+  const regimeBytes = new TextEncoder().encode(`[{"composite":12,"compositePercentile":null,"date":"${asof}","regime":"risk_on","tool":"${toolId}","version":"v5"}]`);
   await sql`
     INSERT INTO analytics_output_snapshots (run_id, artifact_kind, payload_bytes, checksum)
-    VALUES (${run!.id}::bigint, 'regime_snapshots', ${Buffer.from(regimeBytes)}, ${sha256Hex(regimeBytes)})`;
-  await sql`
-    INSERT INTO regime_snapshots (date, composite, composite_percentile, regime, percentiles, indicators)
-    VALUES (${asof}::date, 12, 0.5, 'risk_on', '{}'::jsonb, '[]'::jsonb)
-    ON CONFLICT (date) DO UPDATE SET composite = EXCLUDED.composite`;
+    VALUES (${run!.id}::bigint, 'regime_beside_snapshots', ${Buffer.from(regimeBytes)}, ${sha256Hex(regimeBytes)})`;
   const bytes = new TextEncoder().encode(reportText);
   const [report] = (await sql`
     INSERT INTO analytics_report_snapshots (run_id, asof, report_bytes, checksum)

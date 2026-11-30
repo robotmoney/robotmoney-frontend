@@ -1,7 +1,9 @@
 <!-- /regime/indicators: the indicator glossary for the regime classifier.
      Full-prose reference ported from the production page at
-     https://www.robotmoney.network/regime/indicators : for each of the 26
-     indicators it carries the spec block (source, transform, units, sign)
+     https://www.robotmoney.network/regime/indicators : for each of the 30
+     indicators of methodology v5 (issue 1791: VIX in the equity factor
+     panel, and the four derived indicators FISCAL, VIX_TERM, SKEW and
+     UPVOL_SHARE) it carries the spec block (source, transform, units, sign)
      plus the three prose blocks (What it is / How it's derived /
      How to read it), with the published numeric thresholds intact.
      The /regime dashboard links each indicator's info icon to
@@ -20,10 +22,10 @@
   <div class="ri__container">
     <header class="ri__head">
       <div class="ri__eyebrow">Methodology &middot; Indicator Glossary</div>
-      <h1 class="ri__title">The 26 regime indicators</h1>
+      <h1 class="ri__title">The 30 regime indicators</h1>
       <p class="ri__lede">
         What each indicator measures, where the number comes from, and how to read high and low
-        readings. The composite reads all 26, in three panels: macro, on-chain and equity factor. Every indicator
+        readings. The composite reads all 30, in three panels: macro, on-chain and equity factor. Every indicator
         is built from open data and cites its upstream source. The live classification is on the
         <a class="ri__inline" href="/regime">regime page</a>.
       </p>
@@ -39,8 +41,8 @@
           <li><a class="ri__index-link" href="#HY_OAS">HY OAS credit spread</a></li>
           <li><a class="ri__index-link" href="#DXY">DXY (trade-weighted USD)</a></li>
           <li><a class="ri__index-link" href="#ICSA">Initial jobless claims</a></li>
-          <li><a class="ri__index-link" href="#VIX">VIX</a></li>
           <li><a class="ri__index-link" href="#COPPER_GOLD">Copper / Gold ratio</a></li>
+          <li><a class="ri__index-link" href="#FISCAL">Federal deficit, % of GDP</a></li>
         </ul>
       </div>
       <div class="ri__index-group">
@@ -59,7 +61,7 @@
         </ul>
       </div>
       <div class="ri__index-group">
-        <div class="ri__index-title">Equity factor panel <span class="ri__index-count">(8)</span></div>
+        <div class="ri__index-title">Equity factor panel <span class="ri__index-count">(12)</span></div>
         <ul class="ri__index-list">
           <li><a class="ri__index-link" href="#SPX_TREND">S&amp;P 500 50d/200d trend</a></li>
           <li><a class="ri__index-link" href="#IWM_SPY">Equity breadth (IWM/SPY)</a></li>
@@ -69,6 +71,10 @@
           <li><a class="ri__index-link" href="#XLU_SPY">Utilities leadership</a></li>
           <li><a class="ri__index-link" href="#XLP_XLY">Staples vs discretionary</a></li>
           <li><a class="ri__index-link" href="#SHILLER_CAPE">Shiller CAPE (cyclically adjusted P/E)</a></li>
+          <li><a class="ri__index-link" href="#VIX">VIX</a></li>
+          <li><a class="ri__index-link" href="#VIX_TERM">VIX term structure</a></li>
+          <li><a class="ri__index-link" href="#SKEW">CBOE SKEW index</a></li>
+          <li><a class="ri__index-link" href="#UPVOL_SHARE">S&amp;P 500 up-volume share</a></li>
         </ul>
       </div>
     </nav>
@@ -78,7 +84,7 @@
         <h2 class="ri__panel-tag" id="macro-panel" data-anchor="panel-macro">Macro panel</h2>
         <span class="ri__panel-count">8 indicators</span>
       </div>
-      <p class="ri__panel-desc">Traditional-finance signals: rates, credit, the dollar, volatility, and cross-asset ratios.</p>
+      <p class="ri__panel-desc">Traditional-finance signals: rates, credit, the dollar, jobs, cross-asset ratios and the federal deficit.</p>
       <div class="ri__list">
 
         <section class="ri__ind" id="T10Y2Y">
@@ -249,34 +255,6 @@
           </div>
         </section>
 
-        <section class="ri__ind" id="VIX">
-          <div class="ri__ind-head">
-            <h3 class="ri__ind-name" id="macro-panel-vix" data-anchor="VIX">VIX</h3>
-            <code class="ri__ind-id">VIX &middot; sign &minus;1</code>
-          </div>
-          <div class="ri__specs">
-            <dl class="ri__meta">
-              <div class="ri__meta-row"><dt>Source</dt><dd><a class="ri__src" href="https://finance.yahoo.com/quote/%5EVIX" target="_blank" rel="noopener noreferrer">Yahoo Finance</a></dd></div>
-              <div class="ri__meta-row" data-fill-kind="forward" data-fill-max-age="120"><dt>Fill</dt><dd>Carried forward up to 120 days. <span class="ri__fill-reason">Carried forward up to the former global cap</span></dd></div>
-              <div class="ri__meta-row"><dt>Transform</dt><dd>Level <code class="ri__code">level</code></dd></div>
-              <div class="ri__meta-row"><dt>Units</dt><dd><code class="ri__code">index</code></dd></div>
-              <div class="ri__meta-row"><dt>Sign</dt><dd>&minus;1, risk-off when rising (inverted)</dd></div>
-            </dl>
-          </div>
-          <div class="ri__block">
-            <span class="ri__block-label">What it is</span>
-            <p class="ri__block-p">CBOE Volatility Index. The market&rsquo;s expected 30-day volatility of the S&amp;P 500, derived from the prices of out-of-the-money S&amp;P options. Universally known as the &ldquo;fear gauge.&rdquo;</p>
-          </div>
-          <div class="ri__block">
-            <span class="ri__block-label">How it&rsquo;s derived</span>
-            <p class="ri__block-p">Yahoo Finance ticker ^VIX, daily close. The number is annualized expected volatility in percentage points.</p>
-          </div>
-          <div class="ri__block">
-            <span class="ri__block-label">How to read it</span>
-            <p class="ri__block-p">Below 15 = complacency, low fear, risk-on environment. 15&ndash;25 = normal. 25&ndash;40 = elevated stress, risk-off. Above 40 = panic (rare: March 2020, Lehman, 1987). VIX tends to mean-revert; sustained elevated readings matter more than spikes.</p>
-          </div>
-        </section>
-
         <section class="ri__ind" id="COPPER_GOLD">
           <div class="ri__ind-head">
             <h3 class="ri__ind-name" id="copper-gold-ratio" data-anchor="COPPER_GOLD">Copper / Gold ratio</h3>
@@ -302,6 +280,34 @@
           <div class="ri__block">
             <span class="ri__block-label">How to read it</span>
             <p class="ri__block-p">A rising ratio signals industrial activity outpacing safe-haven demand, a sign of growth confidence: risk-on. A falling ratio signals investors flocking to gold while copper demand fades, a sign of defensive positioning: risk-off. A classic Druckenmiller-favorite cyclical gauge.</p>
+          </div>
+        </section>
+
+        <section class="ri__ind" id="FISCAL">
+          <div class="ri__ind-head">
+            <h3 class="ri__ind-name" id="federal-deficit-12-months-of-gdp" data-anchor="FISCAL">Federal deficit, 12 months, % of GDP</h3>
+            <code class="ri__ind-id">FISCAL &middot; sign +1</code>
+          </div>
+          <div class="ri__specs">
+            <dl class="ri__meta">
+              <div class="ri__meta-row"><dt>Source</dt><dd><a class="ri__src" href="https://fred.stlouisfed.org/series/MTSDS133FMS" target="_blank" rel="noopener noreferrer">FRED</a></dd></div>
+              <div class="ri__meta-row" data-fill-kind="forward" data-fill-max-age="120"><dt>Fill</dt><dd>Carried forward up to 120 days. <span class="ri__fill-reason">Carried forward up to the cap the registry indicators declare</span></dd></div>
+              <div class="ri__meta-row"><dt>Transform</dt><dd>Level <code class="ri__code">level</code></dd></div>
+              <div class="ri__meta-row"><dt>Units</dt><dd><code class="ri__code">percent</code></dd></div>
+              <div class="ri__meta-row"><dt>Sign</dt><dd>+1, risk-on when rising</dd></div>
+            </dl>
+          </div>
+          <div class="ri__block">
+            <span class="ri__block-label">What it is</span>
+            <p class="ri__block-p">The federal deficit over the last 12 months, as a share of nominal GDP.</p>
+          </div>
+          <div class="ri__block">
+            <span class="ri__block-label">How it&rsquo;s derived</span>
+            <p class="ri__block-p">Derived from raw inputs as known on the day: minus the 12-month sum of FRED MTSDS133FMS (millions), in billions, over FRED GDP (billions, annual rate; each quarter used from 120 days after it starts), in percent. Each month is used from 43 days after it starts.</p>
+          </div>
+          <div class="ri__block">
+            <span class="ri__block-label">How to read it</span>
+            <p class="ri__block-p">A bigger deficit means more government spending flowing into company revenues: risk-on. A shrinking deficit: risk-off.</p>
           </div>
         </section>
 
@@ -602,9 +608,9 @@
     <section class="ri__panel">
       <div class="ri__panel-head" id="panel-factor">
         <h2 class="ri__panel-tag" id="equity-factor-panel" data-anchor="panel-factor">Equity factor panel</h2>
-        <span class="ri__panel-count">8 indicators</span>
+        <span class="ri__panel-count">12 indicators</span>
       </div>
-      <p class="ri__panel-desc">Equity-factor and valuation signals: trend, breadth, momentum, style, and cyclically-adjusted valuation. A third of the composite.</p>
+      <p class="ri__panel-desc">Equity-factor, valuation and option-market signals: trend, breadth, momentum, style, cyclically-adjusted valuation, volatility, its term structure, crash protection and up-volume. A third of the composite.</p>
       <div class="ri__list">
 
         <section class="ri__ind" id="SPX_TREND">
@@ -828,6 +834,118 @@
           <div class="ri__block">
             <span class="ri__block-label">How to read it</span>
             <p class="ri__block-p">High CAPE = expensive equity market = lower long-horizon expected returns and elevated drawdown risk = risk-off (sign &minus;1). The signal is strongest at tails (top/bottom decile); between extremes it is a slow-moving level rather than a precise short-horizon timer.</p>
+          </div>
+        </section>
+
+        <section class="ri__ind" id="VIX">
+          <div class="ri__ind-head">
+            <h3 class="ri__ind-name" id="equity-factor-panel-vix" data-anchor="VIX">VIX</h3>
+            <code class="ri__ind-id">VIX &middot; sign &minus;1</code>
+          </div>
+          <div class="ri__specs">
+            <dl class="ri__meta">
+              <div class="ri__meta-row"><dt>Source</dt><dd><a class="ri__src" href="https://finance.yahoo.com/quote/%5EVIX" target="_blank" rel="noopener noreferrer">Yahoo Finance</a></dd></div>
+              <div class="ri__meta-row" data-fill-kind="forward" data-fill-max-age="120"><dt>Fill</dt><dd>Carried forward up to 120 days. <span class="ri__fill-reason">Carried forward up to the former global cap</span></dd></div>
+              <div class="ri__meta-row"><dt>Transform</dt><dd>Level <code class="ri__code">level</code></dd></div>
+              <div class="ri__meta-row"><dt>Units</dt><dd><code class="ri__code">index</code></dd></div>
+              <div class="ri__meta-row"><dt>Sign</dt><dd>&minus;1, risk-off when rising (inverted)</dd></div>
+            </dl>
+          </div>
+          <div class="ri__block">
+            <span class="ri__block-label">What it is</span>
+            <p class="ri__block-p">CBOE Volatility Index. The market&rsquo;s expected 30-day volatility of the S&amp;P 500, derived from the prices of out-of-the-money S&amp;P options. Universally known as the &ldquo;fear gauge.&rdquo;</p>
+          </div>
+          <div class="ri__block">
+            <span class="ri__block-label">How it&rsquo;s derived</span>
+            <p class="ri__block-p">Yahoo Finance ticker ^VIX, daily close. The number is annualized expected volatility in percentage points.</p>
+          </div>
+          <div class="ri__block">
+            <span class="ri__block-label">How to read it</span>
+            <p class="ri__block-p">Below 15 = complacency, low fear, risk-on environment. 15&ndash;25 = normal. 25&ndash;40 = elevated stress, risk-off. Above 40 = panic (rare: March 2020, Lehman, 1987). VIX tends to mean-revert; sustained elevated readings matter more than spikes.</p>
+          </div>
+        </section>
+
+        <section class="ri__ind" id="VIX_TERM">
+          <div class="ri__ind-head">
+            <h3 class="ri__ind-name" id="vix-term-structure-3-month-over-1-month" data-anchor="VIX_TERM">VIX term structure (3-month over 1-month)</h3>
+            <code class="ri__ind-id">VIX_TERM &middot; sign +1</code>
+          </div>
+          <div class="ri__specs">
+            <dl class="ri__meta">
+              <div class="ri__meta-row"><dt>Source</dt><dd><a class="ri__src" href="https://finance.yahoo.com/quote/%5EVIX3M" target="_blank" rel="noopener noreferrer">Yahoo Finance</a></dd></div>
+              <div class="ri__meta-row" data-fill-kind="forward" data-fill-max-age="120"><dt>Fill</dt><dd>Carried forward up to 120 days. <span class="ri__fill-reason">Carried forward up to the cap the registry indicators declare</span></dd></div>
+              <div class="ri__meta-row"><dt>Transform</dt><dd>Level <code class="ri__code">level</code></dd></div>
+              <div class="ri__meta-row"><dt>Units</dt><dd><code class="ri__code">ratio</code></dd></div>
+              <div class="ri__meta-row"><dt>Sign</dt><dd>+1, risk-on when rising</dd></div>
+            </dl>
+          </div>
+          <div class="ri__block">
+            <span class="ri__block-label">What it is</span>
+            <p class="ri__block-p">Expected S&amp;P 500 volatility over the next 3 months, divided by expected volatility over the next month.</p>
+          </div>
+          <div class="ri__block">
+            <span class="ri__block-label">How it&rsquo;s derived</span>
+            <p class="ri__block-p">Derived from raw inputs: Yahoo ^VIX3M close over Yahoo ^VIX close, on days both closed; used from the next day.</p>
+          </div>
+          <div class="ri__block">
+            <span class="ri__block-label">How to read it</span>
+            <p class="ri__block-p">Above 1, traders expect calm now and more risk later, the usual state in a steady market: risk-on. Below 1, they pay more for protection now than later, which happens in sell-offs: risk-off.</p>
+          </div>
+        </section>
+
+        <section class="ri__ind" id="SKEW">
+          <div class="ri__ind-head">
+            <h3 class="ri__ind-name" id="cboe-skew-index" data-anchor="SKEW">CBOE SKEW index</h3>
+            <code class="ri__ind-id">SKEW &middot; sign &minus;1</code>
+          </div>
+          <div class="ri__specs">
+            <dl class="ri__meta">
+              <div class="ri__meta-row"><dt>Source</dt><dd><a class="ri__src" href="https://finance.yahoo.com/quote/%5ESKEW" target="_blank" rel="noopener noreferrer">Yahoo Finance</a></dd></div>
+              <div class="ri__meta-row" data-fill-kind="forward" data-fill-max-age="120"><dt>Fill</dt><dd>Carried forward up to 120 days. <span class="ri__fill-reason">Carried forward up to the cap the registry indicators declare</span></dd></div>
+              <div class="ri__meta-row"><dt>Transform</dt><dd>Level <code class="ri__code">level</code></dd></div>
+              <div class="ri__meta-row"><dt>Units</dt><dd><code class="ri__code">index</code></dd></div>
+              <div class="ri__meta-row"><dt>Sign</dt><dd>&minus;1, risk-off when rising (inverted)</dd></div>
+            </dl>
+          </div>
+          <div class="ri__block">
+            <span class="ri__block-label">What it is</span>
+            <p class="ri__block-p">How much traders pay for protection against a large S&amp;P 500 fall, from out-of-the-money option prices.</p>
+          </div>
+          <div class="ri__block">
+            <span class="ri__block-label">How it&rsquo;s derived</span>
+            <p class="ri__block-p">Yahoo ^SKEW close; used from the next day.</p>
+          </div>
+          <div class="ri__block">
+            <span class="ri__block-label">How to read it</span>
+            <p class="ri__block-p">High SKEW means traders are buying crash protection: risk-off. Low SKEW: risk-on.</p>
+          </div>
+        </section>
+
+        <section class="ri__ind" id="UPVOL_SHARE">
+          <div class="ri__ind-head">
+            <h3 class="ri__ind-name" id="s-p-500-up-volume-share" data-anchor="UPVOL_SHARE">S&amp;P 500 up-volume share</h3>
+            <code class="ri__ind-id">UPVOL_SHARE &middot; sign +1</code>
+          </div>
+          <div class="ri__specs">
+            <dl class="ri__meta">
+              <div class="ri__meta-row"><dt>Source</dt><dd><a class="ri__src" href="https://finance.yahoo.com/quote/%5EGSPC" target="_blank" rel="noopener noreferrer">Yahoo Finance</a></dd></div>
+              <div class="ri__meta-row" data-fill-kind="forward" data-fill-max-age="120"><dt>Fill</dt><dd>Carried forward up to 120 days. <span class="ri__fill-reason">Carried forward up to the cap the registry indicators declare</span></dd></div>
+              <div class="ri__meta-row"><dt>Transform</dt><dd>Level <code class="ri__code">level</code></dd></div>
+              <div class="ri__meta-row"><dt>Units</dt><dd><code class="ri__code">share</code></dd></div>
+              <div class="ri__meta-row"><dt>Sign</dt><dd>+1, risk-on when rising</dd></div>
+            </dl>
+          </div>
+          <div class="ri__block">
+            <span class="ri__block-label">What it is</span>
+            <p class="ri__block-p">The share of the last 20 trading days&rsquo; S&amp;P 500 volume that traded on days the index rose.</p>
+          </div>
+          <div class="ri__block">
+            <span class="ri__block-label">How it&rsquo;s derived</span>
+            <p class="ri__block-p">Derived from raw inputs: Yahoo ^GSPC daily volume and the run&rsquo;s own ^GSPC closes, over the last 20 trading days; used from the next day.</p>
+          </div>
+          <div class="ri__block">
+            <span class="ri__block-label">How to read it</span>
+            <p class="ri__block-p">High means most trading came on up days, buying pressure: risk-on. Low means selling pressure: risk-off.</p>
           </div>
         </section>
 

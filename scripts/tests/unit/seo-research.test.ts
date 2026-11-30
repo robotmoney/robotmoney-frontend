@@ -299,7 +299,7 @@ describe("structured data details", () => {
     const ds = graphOf(routeStructuredData("/regime")).find((n) => n["@type"] === "Dataset")!;
     expect(ds.name).toContain("Regime Classifier");
     expect(ds.description.length).toBeGreaterThanOrEqual(50);
-    expect(ds.temporalCoverage).toBe("2018-05-15/..");
+    expect(ds.temporalCoverage).toBe("2018/..");
     expect(ds.isAccessibleForFree).toBe(true);
     expect(ds.creator["@id"]).toBe(ORG_ID);
     expect(ds.publisher["@id"]).toBe(ORG_ID);

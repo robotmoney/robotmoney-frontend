@@ -3,7 +3,7 @@
 //
 // The optimizer numbers come from GET /api/dashboards/optimizers (issue 1767:
 // the portfolio_backtests artifact of the newest v5 regime run). When that
-// route has no v5 snapshot, or does not answer, they come from the committed
+// route's answer names no v5 snapshot, or it does not answer, they come from the committed
 // file public/data/optimizers.json, which scripts/optimizers/build-data-file.ts
 // builds with the same stage on a committed fixture (the file's `asof` is its
 // last price day). Today's regime comes from the live regime API, so the
@@ -16,10 +16,11 @@ import { yScale, lineChartSvg, nearestSample, stepAt, bandRuns } from "../../lib
 import { REGIME_BAND_BG, REGIME_BG_LEGEND } from "./shared.js";
 
 const STATES = ["risk_off", "neutral", "risk_on"];
-// The regime methodology the backtest's labels come from. Asked for by name
-// while it is published beside the served line; when v5 becomes the served
-// line (D96), the parameter can go and the plain request returns the same.
-const METHODOLOGY = "v5";
+// The regime methodology the backtest's labels come from. Since issue 1791 it
+// is the served line, so both reads are plain requests, and an answer is used
+// only when it names v5: an API before 1791 serves v4 by default and names no
+// methodology on its regime answer.
+const LABELS_FROM = "v5";
 // How long the API may take before the data file and its own reading are used.
 const REGIME_WAIT_MS = 6000;
 const DATA_FILE = "/data/optimizers.json";
@@ -173,8 +174,8 @@ export function registerOptimizersView(Alpine) {
       // the page holds its own shape with placeholders until both are in, so
       // nothing moves when the figures arrive (each API read gives up after
       // REGIME_WAIT_MS).
-      const live = apiRead(ROUTES.dashboards.regimeSnapshots, { range: 1, methodology: METHODOLOGY });
-      const served = apiRead(ROUTES.dashboards.optimizers, { methodology: METHODOLOGY });
+      const live = apiRead(ROUTES.dashboards.regimeSnapshots, { range: 1 });
+      const served = apiRead(ROUTES.dashboards.optimizers);
       try {
         this.data = this._servedFrom(await served) || (await this._dataFile());
       } catch (e) {
@@ -183,11 +184,10 @@ export function registerOptimizersView(Alpine) {
       this.regime = this._regimeFrom(await live);
       this.loading = false;
     },
-    // The route's snapshot, used only when the answer names v5 and has one: an
-    // API without the parameter ignores it and names another methodology.
+    // The route's snapshot, used only when the answer names v5 and has one.
     // null sends the page to the data file.
     _servedFrom(snap) {
-      return snap?.methodology === METHODOLOGY && snap.latest ? snap.latest : null;
+      return snap?.methodology === LABELS_FROM && snap.latest ? snap.latest : null;
     },
     async _dataFile() {
       const res = await fetch(DATA_FILE, { headers: { Accept: "application/json" } });
@@ -196,13 +196,13 @@ export function registerOptimizersView(Alpine) {
     },
     // Today's regime is methodology v5, the model the backtest's labels come
     // from (the data file's regime golden is the one v5 reproduces byte for
-    // byte, issue 1753). The API serves v5 beside the main line; the answer is
-    // used only when it says it is v5, since an API without the parameter
-    // ignores it and returns the main line. Until then, the data file's own
-    // last v5 day. Never the main line: its label would contradict the bands.
+    // byte, issue 1753). The API's default answer is v5 since issue 1791; the
+    // answer is used only when it says it is v5, since an older API's default
+    // is v4 and names no methodology. Then, the data file's own last v5 day.
+    // Never a v4 label: it would contradict the bands.
     _regimeFrom(snap) {
       const l = snap?.latest;
-      if (snap?.methodology === METHODOLOGY && l && STATES.includes(l.regime)) {
+      if (snap?.methodology === LABELS_FROM && l && STATES.includes(l.regime)) {
         return { state: l.regime, date: l.date, composite: l.composite ?? null, cuts: l.bucketThresholds || null };
       }
       const rm = this.data?.regime_model;

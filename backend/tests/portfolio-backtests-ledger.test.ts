@@ -1,15 +1,13 @@
 // Issue 1767: the v5 run of each producer regime tick computes, freezes and
 // serves the portfolio backtests. Three production ticks (runProducerOnce, so
-// runRegimeTick: the main-line run, then v5, one extract and one committed
-// read) for three consecutive as-of days on fixture inputs (longObservations:
+// runRegimeTick: since issue 1791 the served v5 run alone, one extract and one
+// committed read) for three consecutive as-of days on fixture inputs (longObservations:
 // the lex-equity-golden fixture's inputs, whose v5 labels start in 2018, so
 // every curve covers its 60-month window), through the real persistence:
 //
 //   * each v5 run's package holds one portfolio_backtests artifact, an array of
-//     one element with the run's as-of day and methodology v5; no main-line run
-//     has that kind;
-//   * each v5 run acquired research:BTC-USD requested by its own id, and no
-//     main-line run did;
+//     one element with the run's as-of day and methodology v5;
+//   * each v5 run acquired research:BTC-USD requested by its own id;
 //   * the v5 vintage's members under the five price keys are exactly the
 //     version ids the tick's committed read returned under them.
 //
@@ -17,8 +15,8 @@
 // failure (a research:BTC-USD key with no stored rows, a stage that throws, an
 // output check that returns a violation). Each v5 run still succeeds with its
 // regime_beside_snapshots artifact, freezes no portfolio_backtests artifact,
-// and records a warn stage 'portfolio backtests failed'. The main-line run's
-// result, the regime_snapshots table, both bodies of GET
+// and records a warn stage 'portfolio backtests failed'. The regime_snapshots
+// table, both bodies of GET
 // /api/dashboards/regime-snapshots, each v5 run's rows and the backtest on its
 // as-of row are byte-identical to the ticks where the stage succeeded.
 import { afterEach, describe, expect, test } from "bun:test";
@@ -45,7 +43,6 @@ const body = async (query: string): Promise<string> =>
   JSON.stringify(await getRegimeSnapshots(new URL(`http://backend.test${ROUTES.dashboards.regimeSnapshots}?range=4000&include=backtest${query}`)));
 
 interface TickRecord {
-  main: { runId: string; result: string };
   v5: { runId: string; rows: string; asofBacktest: string };
   committed: CommittedInputs;
   stages: TelemetryRunSubmission[];
@@ -64,24 +61,24 @@ async function tick(day: string, source: ReturnType<typeof portfolioSourceFor>):
   };
   const submissions: TelemetryRunSubmission[] = [];
   const telemetry: TelemetrySink = { async submitRun(run) { submissions.push(run); return { ok: true }; } };
-  const result = await runProducerOnce("regime", day, { source, persistence, tick: { telemetry, ...liveOn(day) } });
+  await runProducerOnce("regime", day, { source, persistence, tick: { telemetry, ...liveOn(day) } });
   expect(reads.length).toBe(1);
   const runs = await sql<{ id: string; version_label: string }[]>`
     SELECT r.id::text AS id, m.version_label FROM analytics_ledger_runs r
       JOIN analytics_ledger_methodology_versions m ON m.id = r.methodology_version_id
      WHERE r.asof = ${day}::date ORDER BY r.id`;
-  expect(runs.map((r) => r.version_label)).toEqual(["v4", "v5"]);
-  const beside = (await artifact(runs[1]!.id, "regime_beside_snapshots"))!;
+  // Issue 1791: the tick runs the served version, v5, alone.
+  expect(runs.map((r) => r.version_label)).toEqual(["v5"]);
+  const beside = (await artifact(runs[0]!.id, "regime_beside_snapshots"))!;
   return {
-    main: { runId: runs[0]!.id, result: JSON.stringify(result) },
-    v5: { runId: runs[1]!.id, rows: beside.text, asofBacktest: JSON.stringify(beside.rows.at(-1)!.backtest) },
+    v5: { runId: runs[0]!.id, rows: beside.text, asofBacktest: JSON.stringify(beside.rows.at(-1)!.backtest) },
     committed: reads[0]!,
     stages: submissions,
   };
 }
 
-/** The v5 run's telemetry stages of one tick (the second submission: the tick finishes the main line first). */
-const v5Stages = (t: TickRecord) => t.stages[1]!.stages.map((s) => ({ status: s.status, summary: s.summary }));
+/** The v5 run's telemetry stages of one tick (its one submission). */
+const v5Stages = (t: TickRecord) => t.stages[0]!.stages.map((s) => ({ status: s.status, summary: s.summary }));
 
 interface Observed {
   ticks: TickRecord[];
@@ -117,13 +114,10 @@ describe("the v5 run of each regime tick freezes the portfolio backtests (issue 
       expect(element.optimizers.asof).toBe(day);
       expect(v5Stages(t).filter((s) => s.summary.startsWith("portfolio backtests failed"))).toEqual([]);
       expect(v5Stages(t).some((s) => s.status === "ok" && s.summary.includes(`sha256 ${frozen.checksum}`))).toBe(true);
-      // No main-line run has the kind.
-      expect(await artifactKinds(t.main.runId)).toEqual(["regime_snapshots", "research_signals"]);
-
-      // research:BTC-USD was acquired by the v5 run, under its own id, and by no main-line run.
+      // research:BTC-USD was acquired by the v5 run, under its own id.
       const requesters = await sql<{ requested_by_run_id: string | null }[]>`
         SELECT DISTINCT sa.requested_by_run_id::text AS requested_by_run_id FROM source_acquisitions sa
-         WHERE sa.cache_identity = 'BTC-USD:2016-01-01' AND sa.requested_by_run_id IN (${t.main.runId}::bigint, ${t.v5.runId}::bigint)`;
+         WHERE sa.cache_identity = 'BTC-USD:2016-01-01' AND sa.requested_by_run_id = ${t.v5.runId}::bigint`;
       expect(requesters.map((r) => r.requested_by_run_id)).toEqual([t.v5.runId]);
 
       // The v5 vintage pins the five prices exactly as the tick's committed read returned them.
@@ -174,7 +168,6 @@ describe("the v5 run of each regime tick freezes the portfolio backtests (issue 
       expect({ plant: p.name, n: warn.length, status: warn[0]?.status }).toEqual({ plant: p.name, n: 1, status: "warn" });
       expect(warn[0]!.summary).toMatch(p.message);
       // Byte-identical to the tick where the stage succeeded.
-      expect({ plant: p.name, same: t.main.result === ok.main.result }).toEqual({ plant: p.name, same: true });
       expect({ plant: p.name, same: t.v5.rows === ok.v5.rows }).toEqual({ plant: p.name, same: true });
       expect({ plant: p.name, same: t.v5.asofBacktest === ok.v5.asofBacktest }).toEqual({ plant: p.name, same: true });
     }

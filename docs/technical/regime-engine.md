@@ -37,6 +37,14 @@ model for one ledger run; the producer's regime tick and
 `backend/src/analytics/analyze/regime.ts` is a dead, unused second
 implementation — see §7.
 
+**The served methodology is `v5`** (issue 1791, D96 as amended):
+`CURRENT_REGIME_VERSION` is `v5`, every reader's default answer is the `v5`
+line, and each producer regime tick runs the `v5` run alone. `v5` is computed
+by the kept driver of the same engine (`keptHistory`, §8.3, §13), not by
+`computeRegime`'s recompute driver, which computes `v3` and `v4`; both stay
+computable and readable by an explicit methodology. Sections 2 to 11 describe
+the recompute model those versions share; §13 states where `v5` differs.
+
 Since issue 1765 `computeRegime` is the recompute driver of the SDK's staged
 regime engine (`packages/analyst-sdk/src/engine/`, §8.3): every figure comes
 from its score, fit and combine stages, and `analyze/compute.ts` keeps the
@@ -192,6 +200,11 @@ a published number ships with a new methodology version.
    0 (`minValidObs`).
 
 ## 5. Panel → composite → bucketing → smoothing
+
+This section is the recompute model of `v3` and `v4`. The served methodology,
+`v5` (issue 1791), keeps the bucketing and smoothing below, and cuts them on a
+different composite: the mid-rank of the equal-weight panel mean within every
+kept mean to date, with each panel's weights refit every day (§13.2, §13.3).
 
 - **Panel index** — the weighted mean of that panel's sign-aligned percentiles
   on each day (`weightedMeanOnDay`, `engine/combine.ts`), using the
@@ -2449,7 +2462,7 @@ Every field the swarm brief body and the judge input carry, with its source and 
 | Surface | Field | Source | As-of rule | Cut at session date |
 | --- | --- | --- | --- | --- |
 | brief | `allocation` | allocation_framework row 1 (framework subjects only), kept once written | Newest row, no date cut | no |
-| brief | `regime` | regime_snapshots | Newest row dated on or before the database's today, not the session date | no |
+| brief | `regime` | The served regime line (ledger) | Newest labelled row dated on or before today (UTC), not the session date | no |
 | brief | `subject` | swarm_subjects | Current row at build time | yes |
 | brief | `recentSessions` | swarm_sessions of the subject | Newest five published sessions, no date cut | no |
 | brief | `previousSession` | The caller's previous outcome text | Supplied by the caller | yes |
@@ -2473,19 +2486,25 @@ Every field the swarm brief body and the judge input carry, with its source and 
 Each finding is recorded here and is not fixed by this change. Each becomes its own follow-up issue.
 
 - `brief.allocation`: Newest row, no date cut.
-- `brief.regime`: Newest row dated on or before the database's today, not the session date.
+- `brief.regime`: Newest labelled row dated on or before today (UTC), not the session date.
 - `brief.recentSessions`: Newest five published sessions, no date cut.
 - `brief.researchSignals`: Rows dated exactly the session date.
 - `judge.brief`: As stored; carries the brief's uncut fields.
 - The v0 archive briefs under `frontend/public/data/swarm/briefs` carried `regime.correlations.forward`. The live brief carries none.
 
-## 13. Methodology v5, published beside the main line (issue 1753, D96)
+## 13. Methodology v5, the served line (issues 1753 and 1791, D96)
 
 `v5` is the regime model the downstream repository calls `experiment-lex-equity`.
-The platform computes, stores and serves it. It does not replace the served
-methodology: `CURRENT_REGIME_VERSION` stays `v4`, and `REGIME_LINE` in
-`regime-versions.ts` declares `v3` and `v4` `main` and `v5` `beside`. No main-line
-figure, default, stored row or frozen report changes.
+The platform computes, stores and serves it. Since issue 1791 (D96 as amended)
+it is the served methodology: `CURRENT_REGIME_VERSION` is `v5`. `REGIME_LINE` in
+`regime-versions.ts` still declares `v3` and `v4` `main` and `v5` `beside`: it
+names the artifact kind a version's rows are frozen under, never which version
+is served. The served line is the line of `CURRENT_REGIME_VERSION`, read
+wherever it is frozen (`SERVED_REGIME_LINE` in `cutover/ledger-current.ts`). No
+`v3` or `v4` figure, golden, stored row or frozen report changes:
+`BACKTEST_IN_SAMPLE_END`, the version a run with no methodology label replays
+under (`UNLABELLED_REPLAY_VERSION`) and the point-in-time labels of
+`allocate/labels.ts` are pinned to `v4`.
 
 ### 13.1 The registry
 
@@ -2581,21 +2600,25 @@ reader is served only rows that have a label. The as-of row carries the 30
 indicator details, the panel weights with their fit date, the panels, the
 correlations and the backtest.
 
-The producer's regime tick (§8.0) begins the main-line run first, then one run
-for each beside version, extracts once for all of them and reads the committed
-inputs once for the union of their keys, so a tick makes one acquisition pass
-and one committed read. The `v5` run's vintage freezes the same cutoff as the
-main line's, with only the versions under its own keys. A failed `v5` run never
-fails or changes the main-line run.
+The producer's regime tick (§8.0) runs the served version first, then each
+version in `BESIDE_REGIME_VERSIONS` (the versions frozen beside the main kind
+other than the served one: none today), so since issue 1791 a tick is one run,
+the `v5` run, with one extract and one committed read. `v4` no longer runs on
+the schedule: `runAnalytics` with `regimeVersion` `v4`, `runRegime` and
+`runModel` with `version` `v4` and the replay CLI still compute it. The served
+run logs `[analytics] regime asof D`, the line the standing soak check (R8.x)
+and `scripts/release/analytics-load-check.ts` read; a run of another version
+names it (`[analytics] regime v4 asof D`). A tick given more than one version
+(`RegimeTickOptions.versions`) still shares one extract and one committed read,
+and a failed later run never fails or changes the first.
 
 ### 13.5 Storage, publication and serving
 
 A `v5` run's rows are frozen in `analytics_output_snapshots` under the artifact
 kind `regime_beside_snapshots` (migration 0136). The API picks the kind from the
 run's methodology label, never the client. The run's `regime_snapshots` artifact is
-the empty list, and its rows are not written to the `regime_snapshots` table. So
-the dashboards read, the parity sweep, the swarm brief's report lookup, the
-provider door and csvb's audit see exactly what they saw before.
+the empty list, and its rows are not written to the `regime_snapshots` table. The
+parity sweep and csvb's audit read the main kind, which no `v5` run writes.
 
 The publication selection (`cutover/ledger-current.ts`) takes the artifact kind
 and the methodology label, and applies the rule of D83 to the `v5` line unchanged.
@@ -2603,13 +2626,38 @@ The days before the first `v5` artifact's as-of day come from that artifact. Eac
 later day comes from the last artifact written during that day whose run has that
 as-of day. A day no run published is a gap.
 
+**The restatement (issue 1791, D84).** When `v5` became the served version, the
+served history became the `v5` line as production had already published it: a
+read-time selection, with no run, migration, backfill, admin route or hand SQL,
+and no frozen artifact or `regime_snapshots` row rewritten. Only rows with a
+label are served, so the unlabelled rows before the 30th composite mean stay in
+the artifacts (a later run rebuilds its kept record from them) and off every
+surface. No served series mixes `v4` and `v5` rows.
+
 `GET /api/dashboards/regime-snapshots` takes `methodology`. Without it the
-response is the main line, byte for byte as before. With `v5` it is the `v5` line
-in the same shape, and the response names the line in `methodology`. An unknown
-value is a 400 that names the allowed values. A version that has published
-nothing answers `latest` null and an empty history. The regime page reads
-`?methodology=` from its own URL, passes it on both of its requests and shows
-the tag beside the title.
+response is the served line, the `v5` line, row for row the answer to
+`?methodology=v5`, and names `methodology: "v5"`; the summary view
+(`?view=summary`) is its newest row and names it too. With `v3` or `v4` it is
+that version's line of the main kind, unchanged. An unknown value is a 400 that
+names the allowed values. A version that has published nothing answers
+`latest` null and an empty history. On a database where the `v5` line has
+published nothing, the compatibility read of the `regime_snapshots` table
+serves only rows stamped `v5`, so a `v4` row is never the default answer.
+
+Every other reader of the regime reads the served line: the swarm brief's
+`regime` field (its newest labelled row on or before today, the brief bound to
+the report of the run that froze it under `regime_beside_snapshots`), the
+session regime summary (the newest fourteen labelled rows up to the session's
+date), the admin overview's regime staleness (the newest row's indicators) and
+the provider door (`POST /api/swarm/regime`), which refuses with a 409 any day
+the served line publishes. The home page dial, the `/regime` page and its
+prerender read the default answer. The regime page reads `?methodology=` from
+its own URL, passes it on both of its requests and shows the tag beside the
+title. `/optimizers` names no methodology, and uses each default answer only
+when it names `v5`; an API before issue 1791 answered `v4` with no
+methodology, and the page then reads its data file. The release post-seal
+check (`scripts/release/sdk-lib.ts`) and the release replay tool replay the
+newest run of the served line.
 
 The five raw series are collected by every regime run as collected series
 (§2.1). The committed-inputs read takes a methodology parameter (repeated, it
@@ -2636,7 +2684,10 @@ under its fill policy.
 - a trade costs 10 basis points of one-sided turnover.
 
 There is one rule set for `v5`. The backtest on the published as-of row and the
-backtest block of the golden are the same computation. `REGIME_ADOPTION_DATE.v5`
+backtest block of the golden are the same computation. Since `v5` is served
+(issue 1791), the `/regime` backtest panel shows it, labelled hypothetical, and
+D94 as amended says a served line's reference backtest follows its version's
+`REGIME_BACKTEST_RULES`. `REGIME_ADOPTION_DATE.v5`
 is 2026-11-23, the day the model was chosen. It satisfies the adoption-date
 loader and is not the split date. D94 keeps applying to the main line unchanged.
 

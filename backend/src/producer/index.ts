@@ -78,15 +78,27 @@ export async function runProducerOnce(
 
 /** "regime failed" is the phrase the standing soak check reads (scripts/lib/gate/standing.ts PRODUCER_FAILURE). */
 function logBesideFailure(version: RegimeVersion, asof: string, err: unknown): void {
-  console.error(`[analytics-producer] regime failed for methodology ${version} (beside the main line), ${asof}: ${err instanceof Error ? err.message : err}`);
+  console.error(`[analytics-producer] regime failed for methodology ${version} (beside the served line), ${asof}: ${err instanceof Error ? err.message : err}`);
 }
+
+/**
+ * The models of a default tick (issue 1791): the served version first, then
+ * every version published beside it that is not the served one. Today v5
+ * alone: v4 no longer runs on the schedule, and stays computable by an
+ * explicit runAnalytics, runRegime or runModel call and readable by
+ * ?methodology=v4.
+ */
+export const TICK_REGIME_VERSIONS: readonly RegimeVersion[] = Object.freeze([
+  CURRENT_REGIME_VERSION,
+  ...BESIDE_REGIME_VERSIONS.filter((v) => v !== CURRENT_REGIME_VERSION),
+]);
 
 export interface RegimeTickOptions {
   /** Where each run's telemetry goes (default the HTTP sink). */
   telemetry?: TelemetrySink;
   /** The run time (default now). A tick for a day before its UTC date reads what was known by that day (issue 1733). */
   now?: Date;
-  /** The tick's models, its own first (default the main line, then BESIDE_REGIME_VERSIONS). */
+  /** The tick's models, its own first (default TICK_REGIME_VERSIONS: the served version, then BESIDE_REGIME_VERSIONS). */
   versions?: readonly RegimeVersion[];
   /** The day rule (default DAY_RULE, issue 1655). */
   dayRule?: DayRule;
@@ -102,13 +114,14 @@ interface TickRun {
 
 /**
  * One regime tick (issue 1765, phase 3; decision D96 for the runs beside the
- * main line). Every live model of the tick (the main line, then each
- * methodology published beside it: v5) is its own ledger run with its own
- * outcome, and the tick shares one extract and one committed read:
+ * served line). Every live model of the tick (the served version, then each
+ * other methodology published beside it: none since issue 1791, when v5
+ * became the served version) is its own ledger run with its own outcome, and
+ * the tick shares one extract and one committed read:
  *
- *   1. begin the main-line run, then each beside run (publish.ts). A beside
- *      run that cannot begin is logged and dropped from the tick; the main
- *      line's begin failure is the tick's error, and the beside runs go on;
+ *   1. begin the served run, then each beside run (publish.ts). A beside
+ *      run that cannot begin is logged and dropped from the tick; the served
+ *      run's begin failure is the tick's error, and the beside runs go on;
  *   2. extract ONCE for every model (extract.ts): one acquisition pass for the
  *      union of their series, one floor read, one trimmed floor write;
  *   3. ONE committed read, at one database-clock cutoff, for the union of the
@@ -130,7 +143,7 @@ export async function runRegimeTick(
   const logger = console;
   const telemetry = opts.telemetry ?? telemetryHttpSink();
   const now = opts.now ?? new Date();
-  const versions = opts.versions ?? [CURRENT_REGIME_VERSION, ...BESIDE_REGIME_VERSIONS];
+  const versions = opts.versions ?? TICK_REGIME_VERSIONS;
   const own = versions[0];
   const sourceLabel = sourceLabelOf(source);
   let result: Record<string, unknown> | null = null;

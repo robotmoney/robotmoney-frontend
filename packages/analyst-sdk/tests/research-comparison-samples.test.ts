@@ -11,7 +11,7 @@ import { BACKTEST_IN_SAMPLE_END, splitSamples } from "../src/analyze/backtest.ts
 import { CONSTANT_CASH_YR } from "../src/research/legacy/weighting-comparison.ts";
 import { CASH_YR } from "../src/research/legacy/regime-eq-comparison.ts";
 import { periodicRate } from "../src/transform/exact.ts";
-import { CURRENT_REGIME_VERSION, adoptionDate } from "../src/analyze/regime-versions.ts";
+import { adoptionDate } from "../src/analyze/regime-versions.ts";
 
 setDefaultTimeout(240_000);
 const raw = toHistory(parseRawHistory(readFileSync(join(import.meta.dir, "fixtures/raw-indicator-history.csv"), "utf8")));
@@ -30,7 +30,8 @@ function checkBlocks(found: [string, Record<string, any>][]) {
   expect(found.length).toBeGreaterThan(10);
   for (const [path, m] of found) {
     expect(m.sample_split_date, path).toBe(BACKTEST_IN_SAMPLE_END);
-    expect(m.sample_split_date, path).toBe(adoptionDate(CURRENT_REGIME_VERSION));
+    // Issue 1791: pinned to v4's adoption date when v5 became the served version.
+    expect(m.sample_split_date, path).toBe(adoptionDate("v4"));
     expect(m.in_sample.label, path).toBe("in_sample");
     expect(m.out_of_sample.label, path).toBe("out_of_sample");
     expect(m.in_sample.end_date <= m.sample_split_date, path).toBe(true);

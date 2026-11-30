@@ -68,9 +68,9 @@ const BT_MEMO = new Map();
 // when a snapshot carries no indicator rows to count. A panel's part in the
 // composite comes from the snapshot's own `panels` (compositePanels).
 const PANEL_TIP = {
-  macro: { noun: "macro", count: 8, reads: "rates, credit, the dollar, jobs, volatility" },
+  macro: { noun: "macro", count: 8, reads: "rates, credit, the dollar, jobs, the federal deficit" },
   onchain: { noun: "on-chain", count: 10, reads: "DeFi TVL, stablecoin float, active addresses, valuation, trend" },
-  factor: { noun: "equity factor", count: 8, reads: "trend, breadth, momentum, style, valuation" },
+  factor: { noun: "equity factor", count: 12, reads: "trend, breadth, momentum, style, valuation, volatility and option skew" },
 };
 // The panels the composite averages when a snapshot does not list them: all
 // three since v0.10.0 (#1709).
@@ -91,9 +91,9 @@ export function registerRegimeView(Alpine) {
     latest: null,
     history: [],
     // The methodology line on show (issue 1753): `?methodology=<version>` on
-    // this page's own URL asks the API for that version's line (v5 is published
-    // beside the main line) and its tag is shown beside the title. With no
-    // parameter the page asks for, and shows, exactly what it always did.
+    // this page's own URL asks the API for that version's line (v4 is an
+    // earlier line) and its tag is shown beside the title. With no parameter
+    // the page asks for the served line, v5 since issue 1791.
     methodology: null,
     // Freshness of the served snapshot (backend computes it). When `stale`, the
     // analytics pipeline isn't refreshing in this deployment and the charts below
@@ -188,7 +188,8 @@ export function registerRegimeView(Alpine) {
       }
     },
     // The labels are the API's: since methodology v4 (D84) the regime is cut on
-    // the composite and each panel on its own index. Market context reads the
+    // the composite and each panel on its own index. Under v5 (issue 1791) the
+    // composite is the mid-rank of the panel mean within every kept mean. Market context reads the
     // index levels, as the session page does: the composite and each panel's
     // index, on one 0 to 1 scale.
     _apply(data) {
@@ -238,7 +239,7 @@ export function registerRegimeView(Alpine) {
       const lo = (+this.bucketPct("risk_off") / 100).toFixed(2);
       const hi = (+this.bucketPct("risk_on") / 100).toFixed(2);
       const names = this.compositePanels().map((p) => PANEL_TIP[/** @type {keyof typeof PANEL_TIP} */ (p)]?.noun || this.panelLabel(p).toLowerCase());
-      return `The composite is the mean of the ${listOf(names)} indices, on a scale of 0 to 1: risk-off below ${lo}, risk-on above ${hi}, neutral between. The label switches after 5 consecutive trading days in a new bucket.`;
+      return `The composite is where the mean of the ${listOf(names)} indices ranks among every daily mean kept to date, on a scale of 0 to 1: risk-off below ${lo}, risk-on above ${hi}, neutral between. The label switches after 5 consecutive trading days in a new bucket.`;
     },
     panelTip(p) {
       const t = PANEL_TIP[p];
@@ -397,7 +398,7 @@ export function registerRegimeView(Alpine) {
     nameTail(name) { const s = String(name ?? ""); const i = s.lastIndexOf(" "); return i < 0 ? s : s.slice(i + 1); },
     // Orientation in one clause. The full account of what sign-aligning does
     // belongs to the "Risk-on" column header tip, where it is read once,
-    // instead of being restated in all 26 rows.
+    // instead of being restated in all 30 rows.
     signClause(sign) {
       return sign == null || sign >= 0
         ? "Sign +1: a rising value reads as risk-on."
@@ -704,8 +705,8 @@ export function registerRegimeView(Alpine) {
 
     // Backtests: one market at a time behind the switch, every market's
     // table still in the page.
-    // The backtest's own windows. The split is the engine's
-    // BACKTEST_IN_SAMPLE_END (backend/src/analytics/analyze/backtest.ts,
+    // The backtest's own windows. The split is the served version's
+    // (REGIME_BACKTEST_RULES.v5 in packages/analyst-sdk/src/analyze/backtest.ts,
     // 2024-01-31); the ends are the strategy's own start and end dates.
     btWindow(key) {
       const s = this.latest?.backtest?.[key]?.composite || Object.values(this.latest?.backtest?.[key] || {})[0] || {};

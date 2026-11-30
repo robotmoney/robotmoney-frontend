@@ -12,6 +12,7 @@ import { analyseDrift } from "../src/audit/drift.ts";
 import { writeReport } from "../src/audit/report.ts";
 import { replayRun, SDK_TOO_OLD } from "../src/audit/replay.ts";
 import { CURRENT_REGIME_VERSION, REGIME_PUBLISHED_PANELS } from "@robotmoney/analyst-sdk/src/analyze/regime-versions.ts";
+import { UNLABELLED_REPLAY_VERSION } from "@robotmoney/analyst-sdk/src/replay/replay.ts";
 import { analyseRevisions } from "../src/audit/revisions.ts";
 import { analyseRuns, loadRuns } from "../src/audit/runs.ts";
 import { LEDGER_BACKUP, ledgerRepo, PUBLISHED_DAYS, putAppendTable, readAppendTable, REPLAY_BACKUP, REPLAY_RUNS, replayRepo } from "./support/audit-fixture.ts";
@@ -135,8 +136,10 @@ describe("replay from the frozen vintage", () => {
     expect(r.backtestCorrelations).toMatchObject({ exact: r.backtestCorrelations!.leaves, different: 0 });
     // The SDK's own comparison of the as-of rows (every compared field, exactly).
     expect(r.asofDiff).toEqual({ match: true, differing: [], beyondRounding: [] });
-    // No methodology table: the run is on the main line and replays under the current version and its published panels.
-    expect(r.methodology).toEqual({ label: null, version: CURRENT_REGIME_VERSION, line: "main", panels: [...REGIME_PUBLISHED_PANELS[CURRENT_REGIME_VERSION]] });
+    // No methodology table: the run is on the main line and replays under the unlabelled-run version (v4,
+    // issue 1791: pinned when v5 became CURRENT_REGIME_VERSION) and its published panels.
+    expect(CURRENT_REGIME_VERSION).toBe("v5");
+    expect(r.methodology).toEqual({ label: null, version: UNLABELLED_REPLAY_VERSION, line: "main", panels: [...REGIME_PUBLISHED_PANELS[UNLABELLED_REPLAY_VERSION]] });
   }, 180_000);
 
   test("a run that failed has no vintage, and is refused with a clear message", async () => {

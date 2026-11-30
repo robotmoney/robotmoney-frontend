@@ -7,7 +7,7 @@
 // once and writes the day's reading into two places:
 //
 //   - the page's "Data for machine readers" <noscript> block: the reading, the
-//     26 indicators, as text and a table;
+//     30 indicators, as text and a table;
 //   - the route's schema.org Dataset: the date and each headline figure.
 //
 // It is as fresh as the last prerender, and it says its date. The prerender
@@ -109,7 +109,7 @@ export function withLiveRegime(ldJson: string, latest: Latest | null | undefined
   ds.dateModified = latest.date;
   ds.variableMeasured = [
     pv("Regime", REGIME_LABEL[latest.regime] || latest.regime, { description: "The composite's reading: risk-on, neutral or risk-off.", valueReference: { "@type": "DefinedTermSet", name: "Regime states", hasDefinedTerm: ["Risk-on", "Neutral", "Risk-off"].map((t) => ({ "@type": "DefinedTerm", name: t })) } }),
-    pv("Composite", typeof latest.composite === "number" ? +latest.composite.toFixed(4) : null, { ...unit, description: "The mean of the macro and on-chain panel indices." }),
+    pv("Composite", typeof latest.composite === "number" ? +latest.composite.toFixed(4) : null, { ...unit, description: "Where the mean of the macro, on-chain and equity factor panel indices ranks among every kept daily mean to date." }),
     ...panelsOf(latest).map((p) => pv(`${PANEL_LABEL[p] || p} index`, typeof latest[p + "Index"] === "number" ? +latest[p + "Index"].toFixed(4) : null, unit)),
   ].filter(Boolean);
   // Every "<" escaped, as seo.js does, so the block can never close its script.

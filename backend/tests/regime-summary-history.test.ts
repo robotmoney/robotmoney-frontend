@@ -24,13 +24,13 @@ test("buildRegimeSummary(endDate) selects the snapshot row matching endDate even
   // On 2026-09-11, a newer row is inserted with composite 0.5978.
   // buildRegimeSummary("2026-09-10") must select the 2026-09-10 row, not 2026-09-11.
   await sql`
-    INSERT INTO regime_snapshots (date, composite, composite_percentile, regime, macro_percentile, onchain_percentile, factor_percentile)
+    INSERT INTO regime_snapshots (date, composite, composite_percentile, regime, macro_percentile, onchain_percentile, factor_percentile, version)
     VALUES
-      ('2026-09-08', 0.5500, 0.50, 'neutral', 0.52, 0.48, 0.51),
-      ('2026-09-09', 0.5800, 0.56, 'neutral', 0.55, 0.53, 0.54),
-      ('2026-09-10', 0.6045, 0.62, 'neutral', 0.60, 0.58, 0.61),
-      ('2026-09-11', 0.5978, 0.59, 'neutral', 0.57, 0.56, 0.58),
-      ('2026-09-12', 0.7200, 0.75, 'risk_on', 0.71, 0.70, 0.73)
+      ('2026-09-08', 0.5500, 0.50, 'neutral', 0.52, 0.48, 0.51, 'v5'),
+      ('2026-09-09', 0.5800, 0.56, 'neutral', 0.55, 0.53, 0.54, 'v5'),
+      ('2026-09-10', 0.6045, 0.62, 'neutral', 0.60, 0.58, 0.61, 'v5'),
+      ('2026-09-11', 0.5978, 0.59, 'neutral', 0.57, 0.56, 0.58, 'v5'),
+      ('2026-09-12', 0.7200, 0.75, 'risk_on', 0.71, 0.70, 0.73, 'v5')
   `;
 
   const summary = await buildRegimeSummary("2026-09-10");
@@ -67,8 +67,8 @@ test("buildRegimeSummary(endDate) selects the snapshot row matching endDate even
 test("publishBrief and session summary agree on the regime row when newer snapshot is added after brief publish", async () => {
   // 1. Initial state at brief publish time: latest regime snapshot is 2026-09-10
   await sql`
-    INSERT INTO regime_snapshots (date, composite, composite_percentile, regime)
-    VALUES ('2026-09-10', 0.6045, 0.62, 'neutral')
+    INSERT INTO regime_snapshots (date, composite, composite_percentile, regime, version)
+    VALUES ('2026-09-10', 0.6045, 0.62, 'neutral', 'v5')
   `;
 
   const subjectId = rid("subj");
@@ -91,8 +91,8 @@ test("publishBrief and session summary agree on the regime row when newer snapsh
 
   // 2. Later, before aggregation, a newer snapshot for 2026-09-11 is inserted
   await sql`
-    INSERT INTO regime_snapshots (date, composite, composite_percentile, regime)
-    VALUES ('2026-09-11', 0.5978, 0.59, 'neutral')
+    INSERT INTO regime_snapshots (date, composite, composite_percentile, regime, version)
+    VALUES ('2026-09-11', 0.5978, 0.59, 'neutral', 'v5')
   `;
 
   // Submit a recommendation so session can aggregate

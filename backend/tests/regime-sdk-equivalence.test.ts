@@ -152,7 +152,7 @@ async function runBackend(asof: string, raw: Rows, extras: { spx: Point[]; eth: 
       return directAnalyticsPersistence.submitTerminalRunPackage(input);
     },
   };
-  const results = await runAnalytics(asof, "regime", source(raw, extras), persistence);
+  const results = await runAnalytics(asof, "regime", source(raw, extras), persistence, undefined, undefined, "v4");
   expect(captured).not.toBeNull();
   return { rows: captured! as any[], results: results as any };
 }

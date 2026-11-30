@@ -227,7 +227,7 @@ test("overview: regime + research freshness (RESEARCH_STALE_DAYS)", async () => 
       { id: "DEFI_TVL", panel: "onchain", raw_date: today },
     ]);
     await sql`
-      INSERT INTO regime_snapshots (date, indicators) VALUES (${today}, ${sql.json(indicators)})
+      INSERT INTO regime_snapshots (date, indicators, version) VALUES (${today}, ${sql.json(indicators)}, 'v5')
       ON CONFLICT (date) DO UPDATE SET indicators = EXCLUDED.indicators`;
     await sql`INSERT INTO research_signals (signal_key, date, payload) VALUES ('channel-divergence', ${today}, ${sql.json(jsonValue({}))}) ON CONFLICT (signal_key, date) DO NOTHING`;
     await sql`INSERT INTO research_signals (signal_key, date, payload) VALUES ('late-cycle-signals', ${today}, ${sql.json(jsonValue({}))}) ON CONFLICT (signal_key, date) DO NOTHING`;
@@ -260,7 +260,7 @@ test("overview: #398 regression — a today-dated regime_snapshots row with STAL
     // The row's own `date` (today) mirrors the pipeline's forward-fill; only
     // the embedded indicators' raw_date is old. Pre-fix, this read as fresh.
     await sql`
-      INSERT INTO regime_snapshots (date, indicators) VALUES (${today}, ${sql.json(indicators)})
+      INSERT INTO regime_snapshots (date, indicators, version) VALUES (${today}, ${sql.json(indicators)}, 'v5')
       ON CONFLICT (date) DO UPDATE SET indicators = EXCLUDED.indicators`;
 
     const res = await call(req("GET", "/api/admin/overview", OPERATOR));

@@ -11,7 +11,7 @@
 import type { RawIndicatorHistory } from "./types.ts";
 import { ALL_PANELS, DAY_RULE, DAY_RULES, INDICATORS, PANELS, type DayRule, type Indicator, type Panel } from "./analyze/indicators.ts";
 import type { RegimeComputeResult } from "./analyze/compute.ts";
-import { CURRENT_REGIME_VERSION, REGIME_VERSIONS, isRegimeVersion, regimeRulesOf, type RegimeRules, type RegimeVersion } from "./analyze/regime-versions.ts";
+import { DEFAULT_COMPUTE_VERSION, REGIME_VERSIONS, isRegimeVersion, regimeRulesOf, type RegimeRules, type RegimeVersion } from "./analyze/regime-versions.ts";
 import { cutAtAsof, latestCompleteDay, missingOnDay, type MissingIndicator } from "./prepare.ts";
 import { StoredRatioOnlyError, resolveInputHistory } from "./series-ids.ts";
 import { MODELS, modelOf, type RegimeModel } from "./model/models.ts";
@@ -87,7 +87,8 @@ export interface RunOptions {
   // with it.
   model?: RegimeVersion | RegimeModel;
   // The methodology version to compute (issue 1652). Default
-  // CURRENT_REGIME_VERSION. A published run replays under the version it was
+  // DEFAULT_COMPUTE_VERSION (v4, issue 1791), not the served version: pass
+  // CURRENT_REGIME_VERSION for the served model. A published run replays under the version it was
   // stamped with: "v3" cuts the labels on the rolling percentile, "v4" on the
   // composite and panel indices.
   version?: RegimeVersion;
@@ -130,9 +131,9 @@ function modelOfOptions(opts: RunOptions): { model: RegimeModel; version: Regime
     if (typeof opts.model === "string" && opts.version !== undefined && opts.version !== opts.model) {
       throw new RangeError(`model ${opts.model} and version ${opts.version} name two methodologies`);
     }
-    return { model, version: opts.version ?? (isRegimeVersion(model.id) ? model.id : CURRENT_REGIME_VERSION) };
+    return { model, version: opts.version ?? (isRegimeVersion(model.id) ? model.id : DEFAULT_COMPUTE_VERSION) };
   }
-  const version = opts.version ?? CURRENT_REGIME_VERSION;
+  const version = opts.version ?? DEFAULT_COMPUTE_VERSION;
   const preset = MODELS[version];
   // The rules in force (issue 1765, D-g): opts.rules checked whole, else the preset of `version`.
   const rules = regimeRulesOf(version, opts.rules);

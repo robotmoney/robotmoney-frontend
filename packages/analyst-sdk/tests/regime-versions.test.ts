@@ -1,15 +1,17 @@
 // Decision D88: methodology tags are consecutive (v3, v4, ...) with no gaps.
-// Decision D96 (issue 1753) amends D88 item 2: the current version is the last
-// one declared main, and a version computed beside it (v5) is listed after it.
+// Decision D96 (issue 1753) amends D88 item 2, and its amendment (issue 1791)
+// restates it: the current version is declared directly and is the served
+// version (v5), frozen beside the main kind.
 import { describe, expect, test } from "bun:test";
 import {
-  BESIDE_REGIME_VERSIONS, CURRENT_REGIME_VERSION, REGIME_COMPOSITE_NORMALISATION, REGIME_KEPT_HISTORY, REGIME_KNOWLEDGE_TIME, REGIME_LABEL_CUT,
+  BESIDE_REGIME_VERSIONS, CURRENT_REGIME_VERSION, DEFAULT_COMPUTE_VERSION, REGIME_COMPOSITE_NORMALISATION, REGIME_KEPT_HISTORY, REGIME_KNOWLEDGE_TIME, REGIME_LABEL_CUT,
   REGIME_DERIVED_SERIES, REGIME_LINE, REGIME_LOOKBACK, REGIME_MISSING_PANEL, REGIME_OBSERVATION_WINDOWS, REGIME_REGISTRY, REGIME_RULES, REGIME_VERSIONS,
   REGIME_PORTFOLIO_BACKTESTS,
 } from "../src/analyze/regime-versions.ts";
 import { OPTIMIZERS_PRESET } from "../src/allocate/weighting-rules.ts";
 import { INDICATORS } from "../src/analyze/indicators.ts";
-import { REGIME_BACKTEST_RULES } from "../src/analyze/backtest.ts";
+import { BACKTEST_IN_SAMPLE_END, REGIME_BACKTEST_RULES } from "../src/analyze/backtest.ts";
+import { UNLABELLED_REPLAY_VERSION } from "../src/replay/replay.ts";
 
 describe("REGIME_VERSIONS (D88)", () => {
   test("starts at v3 and steps by one with no gaps", () => {
@@ -27,15 +29,21 @@ describe("REGIME_VERSIONS (D88)", () => {
     expect([...REGIME_VERSIONS]).toEqual(["v3", "v4", "v5"]);
   });
 
-  // Decision D96 amends D88 item 2: a version computed beside the served one is listed after it.
-  test("CURRENT_REGIME_VERSION is v4, the last version declared main; v5 is declared beside", () => {
+  // Issue 1791 (D96 amended, D88 item 2 restated): CURRENT_REGIME_VERSION is
+  // declared directly and is the served version. REGIME_LINE names where a
+  // version's rows are frozen, not which version is served.
+  test("CURRENT_REGIME_VERSION is v5, frozen beside the main kind; BESIDE_REGIME_VERSIONS excludes it; the v4 pins hold", () => {
+    expect(CURRENT_REGIME_VERSION).toBe("v5");
     expect(REGIME_LINE).toEqual({ v3: "main", v4: "main", v5: "beside" });
-    expect(CURRENT_REGIME_VERSION).toBe("v4");
-    const main = REGIME_VERSIONS.filter((v) => REGIME_LINE[v] === "main");
-    expect(CURRENT_REGIME_VERSION).toBe(main[main.length - 1]!);
-    expect(BESIDE_REGIME_VERSIONS).toEqual(["v5"]);
+    expect(BESIDE_REGIME_VERSIONS).not.toContain(CURRENT_REGIME_VERSION);
+    expect(BESIDE_REGIME_VERSIONS).toEqual([]);
     // Every beside version is listed after every main one.
     expect(REGIME_VERSIONS.map((v) => REGIME_LINE[v])).toEqual(["main", "main", "beside"]);
+    // Pinned to v4 so no v3 or v4 figure, golden or archive fixture moves.
+    expect(BACKTEST_IN_SAMPLE_END).toBe("2026-11-17");
+    expect(BACKTEST_IN_SAMPLE_END).toBe(adoptionDate("v4"));
+    expect(DEFAULT_COMPUTE_VERSION).toBe("v4");
+    expect(UNLABELLED_REPLAY_VERSION).toBe("v4");
   });
 });
 

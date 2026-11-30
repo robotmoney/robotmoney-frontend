@@ -2,7 +2,7 @@ import { ALL_PANELS, PANELS, type Indicator, type Panel, type PanelMembership } 
 import type { DerivedSeries } from "../transform/derived.ts";
 import { OPTIMIZERS_PRESET } from "../allocate/weighting-rules.ts";
 import {
-  CURRENT_REGIME_VERSION, PRESETS, REGIME_VERSIONS, type CompositeNormalisation, type LabelCut, type MissingPanelRule, type ModelFacts, type RegimeLookback, type RegimeRules,
+  CURRENT_REGIME_VERSION, DEFAULT_COMPUTE_VERSION, PRESETS, REGIME_VERSIONS, type CompositeNormalisation, type LabelCut, type MissingPanelRule, type ModelFacts, type RegimeLookback, type RegimeRules,
   type RegimeVersion, type WeightRefresh,
 } from "../model/presets.ts";
 
@@ -14,7 +14,7 @@ import {
 // REGIME_PUBLISHED_PANELS are platform tables, not model properties, and are
 // stated here.
 export {
-  REGIME_VERSIONS, CURRENT_REGIME_VERSION, WEIGHT_REFRESH_ANCHOR,
+  REGIME_VERSIONS, CURRENT_REGIME_VERSION, DEFAULT_COMPUTE_VERSION, WEIGHT_REFRESH_ANCHOR,
   type RegimeVersion, type LookbackWindow, type RegimeLookback, type WeightRefresh, type MissingPanelRule, type CompositeNormalisation, type LabelCut,
   type RegimeRules,
 } from "../model/presets.ts";
@@ -24,9 +24,13 @@ const view = <T>(field: (preset: ModelFacts) => T): Readonly<Record<RegimeVersio
   Object.freeze(Object.fromEntries(REGIME_VERSIONS.map((v) => [v, field(PRESETS[v])])) as Record<RegimeVersion, T>);
 
 /**
- * Where a version is published (issue 1753, decision D96). `main`: the served
- * line (regime_snapshots, every reader of the main line). `beside`: its own
- * labelled line, read only by a request that names the version.
+ * Where a version's rows are frozen (issue 1753, decision D96). `main`: the
+ * `regime_snapshots` artifact kind (and the regime_snapshots table). `beside`:
+ * its own labelled line, the `regime_beside_snapshots` kind. It never names
+ * which version is served: that is CURRENT_REGIME_VERSION (issue 1791), whose
+ * line is read wherever it is frozen. v5 stays `beside`, because every v5
+ * artifact already frozen is of that kind, and the replay check, the kept-day
+ * read and the SDK replay read the kind from this table.
  */
 export type RegimeLine = "main" | "beside";
 export const REGIME_LINE: Readonly<Record<RegimeVersion, RegimeLine>> = Object.freeze({ v3: "main", v4: "main", v5: "beside" });
@@ -49,8 +53,12 @@ export const REGIME_PORTFOLIO_BACKTESTS: Readonly<Record<RegimeVersion, Portfoli
   v5: Object.freeze({ preset: OPTIMIZERS_PRESET }),
 });
 
-/** The versions published beside the main line, in tag order. */
-export const BESIDE_REGIME_VERSIONS: readonly RegimeVersion[] = Object.freeze(REGIME_VERSIONS.filter((v) => REGIME_LINE[v] === "beside"));
+/**
+ * The versions published beside the served one, in tag order: frozen beside
+ * the main kind and not CURRENT_REGIME_VERSION (issue 1791). A producer tick
+ * runs the served version, then these. Empty while v5 is served.
+ */
+export const BESIDE_REGIME_VERSIONS: readonly RegimeVersion[] = Object.freeze(REGIME_VERSIONS.filter((v) => REGIME_LINE[v] === "beside" && v !== CURRENT_REGIME_VERSION));
 
 /**
  * The artifact kind a line's regime rows are frozen under (issue 1753,
@@ -186,9 +194,9 @@ export const REGIME_RULES: Readonly<Record<RegimeVersion, RegimeRules>> = view((
 
 /**
  * The rules in force: `rules` when given (checked, a RangeError names a bad
- * field), else the preset of `version` (default the current version).
+ * field), else the preset of `version` (default DEFAULT_COMPUTE_VERSION, v4).
  */
-export function regimeRulesOf(version: RegimeVersion = CURRENT_REGIME_VERSION, rules?: RegimeRules): RegimeRules {
+export function regimeRulesOf(version: RegimeVersion = DEFAULT_COMPUTE_VERSION, rules?: RegimeRules): RegimeRules {
   if (rules === undefined) return REGIME_RULES[version];
   if (rules === null || typeof rules !== "object") throw new RangeError("rules must be a RegimeRules object");
   if (typeof rules.knowledgeTime !== "boolean") throw new RangeError(`rules.knowledgeTime must be a boolean, got ${JSON.stringify(rules.knowledgeTime)}`);

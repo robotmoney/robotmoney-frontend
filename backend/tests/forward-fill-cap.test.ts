@@ -305,7 +305,8 @@ test(
     const origFetch = globalThis.fetch;
     (globalThis as any).fetch = () => Promise.reject(new Error("network disabled for forward-fill-cap test"));
     try {
-      await runAnalytics(asof, "regime", liveDataSource, directAnalyticsPersistence);
+      // v4 (issue 1791): its rows reach the regime_snapshots table this test reads.
+      await runAnalytics(asof, "regime", liveDataSource, directAnalyticsPersistence, undefined, undefined, "v4");
     } finally {
       (globalThis as any).fetch = origFetch;
     }

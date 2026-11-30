@@ -97,7 +97,8 @@ async function run(collect: boolean) {
       return directAnalyticsPersistence.submitTerminalRunPackage(input);
     },
   };
-  await runAnalytics(asof, "regime", fixtureSource(collect), persistence, noopTelemetrySink);
+  // v4 (issue 1791: the run names its version, the served v5 keeps its history).
+  await runAnalytics(asof, "regime", fixtureSource(collect), persistence, noopTelemetrySink, undefined, "v4");
   expect(captured).not.toBeNull();
   return captured!;
 }

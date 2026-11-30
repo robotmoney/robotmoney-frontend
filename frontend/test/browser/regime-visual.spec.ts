@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { mapEqSnapshotToDto } from "../../../backend/src/analytics/report/regime-eq-map.ts";
+import { V5_INDICATORS } from "../../../packages/analyst-sdk/src/analyze/indicators.ts";
 import { navigate } from "./navigation.ts";
 
 const vendorScripts = {
@@ -30,6 +31,31 @@ const vendorScripts = {
 function regimeDto() {
   const gz = join(process.cwd(), "backend/tests/fixtures/regime/regime-eq-snapshot.json.gz");
   return mapEqSnapshotToDto(JSON.parse(gunzipSync(readFileSync(gz)).toString("utf8")));
+}
+
+// Issue 1791: the served line is methodology v5. Its answer names `v5`, its
+// rows have no trailing percentile (the composite's and every panel's are
+// null) and its as-of row carries the 30 indicators of V5_INDICATORS, VIX in
+// the equity factor panel and the four derived ones.
+function v5Dto() {
+  const dto = regimeDto() as any;
+  const byId = new Map(dto.latest.indicators.map((i: any) => [i.id, i]));
+  const template = dto.latest.indicators.find((i: any) => i.panel === "factor");
+  const indicators = V5_INDICATORS.map((ind) => {
+    const base = (byId.get(ind.id) ?? template) as Record<string, unknown>;
+    return {
+      ...base, id: ind.id, name: ind.name, panel: ind.panel, sign: ind.sign, unit: ind.unit,
+      source_url: ind.source_url, description: ind.description, derivation: ind.derivation, interpretation: ind.interpretation,
+    };
+  });
+  const nulls = { compositePercentile: null, macroPercentile: null, onchainPercentile: null, factorPercentile: null };
+  return {
+    ...dto,
+    methodology: "v5",
+    source: "ledger",
+    latest: { ...dto.latest, ...nulls, version: "v5", indicators },
+    history: dto.history.map((h: any) => ({ ...h, ...nulls, version: "v5" })),
+  };
 }
 
 async function stub(page: Page) {
@@ -191,4 +217,33 @@ test("each panel table fits its card, at every width, with its tab open", async 
     }));
     expect(doc.scrollWidth, `no horizontal page overflow at ${width}px`).toBeLessThanOrEqual(doc.innerWidth);
   }
+});
+
+// Issue 1791: /regime renders the served v5 answer. Its null percentiles never
+// reach the page as NaN or undefined, every one of its 30 indicators has a
+// row, and the backtest panel says the figures are hypothetical (D94 as amended).
+test("a stubbed v5 answer with null percentiles renders 30 indicator rows, no NaN or undefined, and a hypothetical backtest", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await stub(page);
+  await page.route("**/api/dashboards/regime-snapshots*", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(v5Dto()) }));
+  await page.goto("/");
+  await navigate(page, "/regime");
+  await expect(page.locator(".rv__spark-svg").first()).toBeVisible();
+  await expect(page.locator(".rv__market")).toHaveCount(3);
+
+  await expect(page.locator("a.rv__ind-name")).toHaveCount(30);
+  const tabs = page.getByRole("tab");
+  await expect(tabs).toHaveCount(3);
+  await expect(tabs.nth(2).locator(".rv__tab-n")).toHaveText("12");
+
+  const note = page.locator('[data-testid="regime-backtest-hypothetical"]:visible');
+  await expect(note).toHaveCount(1);
+  await expect(note).toContainText("Hypothetical backtest");
+
+  const text = await page.locator("#view").innerText();
+  expect(text).not.toMatch(/\bNaN\b/);
+  expect(text).not.toMatch(/\bundefined\b/);
+  // No methodology tag without ?methodology= on the page's URL.
+  await expect(page.locator('[data-testid="regime-methodology"]')).toHaveCount(0);
 });

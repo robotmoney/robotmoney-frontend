@@ -37,7 +37,7 @@
 import { INDICATORS, PANELS, type Indicator, type Panel } from "./indicators.ts";
 import { MAX_FORWARD_FILL_DAYS } from "../transform/math.ts";
 import {
-  CURRENT_REGIME_VERSION,
+  DEFAULT_COMPUTE_VERSION,
   isRegimeVersion,
   regimeRulesOf,
   type RegimeLookback,
@@ -124,7 +124,7 @@ function positionalOptions(
   panels: Panel[] = PANELS,
   ages?: Record<string, number[]>,
   maxForwardFillDays: number = MAX_FORWARD_FILL_DAYS,
-  version: RegimeVersion = CURRENT_REGIME_VERSION,
+  version: RegimeVersion = DEFAULT_COMPUTE_VERSION,
   lookback?: RegimeLookback,
   indicators: readonly Indicator[] = INDICATORS,
   opts: { recordWeightFits?: boolean; rules?: RegimeRules } = {},

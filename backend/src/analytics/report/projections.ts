@@ -12,8 +12,8 @@ import { rowToSnapshot, shapeRegimeSnapshots, type RegimeStaleness } from "./reg
 // never the newest run's recomputation the compatibility tables hold. The
 // tables are read only on a database where no run has published anything.
 import { getAnalyticsReadMode } from "../cutover/read-mode.ts";
-import { MAIN_REGIME_LINE, besideRegimeLine, ledgerCurrentLatestResearchSignal, ledgerPublishedRegimeHistory, type RegimeLineSelector } from "../cutover/ledger-current.ts";
-import { REGIME_LINE, type RegimeVersion } from "../analyze/regime-versions.ts";
+import { ledgerCurrentLatestResearchSignal, ledgerPublishedRegimeHistory, regimeLineOf } from "../cutover/ledger-current.ts";
+import { CURRENT_REGIME_VERSION, type RegimeVersion } from "../analyze/regime-versions.ts";
 import type { RegimeSnapshotRow } from "./regime-projection.ts";
 import { toDbRow } from "./regime-eq-map.ts";
 import { on, registerQuery } from "../../db/registry.ts";
@@ -39,11 +39,11 @@ const recentSnapshots = registerQuery({
   object: "regime_snapshots",
   privileges: ["SELECT"],
   site: "src/analytics/report/projections:fetchRegimeSnapshots",
-  purpose: "Read the newest `range` regime snapshots dated no later than today, in compatibility read mode.",
+  purpose: "Read the newest `range` regime snapshots of the served version dated no later than today, in compatibility read mode.",
   callers: ["src/api/routes/dashboards"],
   probe: {
-    statement: "SELECT * FROM regime_snapshots WHERE date <= $1::date ORDER BY date DESC LIMIT $2",
-    params: ["2026-01-01", 30],
+    statement: "SELECT * FROM regime_snapshots WHERE date <= $1::date AND version = $2 ORDER BY date DESC LIMIT $3",
+    params: ["2026-01-01", "v5", 30],
   },
 });
 
@@ -141,14 +141,20 @@ export type RegimeReadSource = "regime_snapshots" | "ledger";
 // explicitly in the SAME release, or its backtest panel goes blank.
 //
 // `methodology` (issue 1753, decision D96): the line of one methodology
-// version, named in the response's `methodology` field. A version published
-// beside the main line (v5) is read from its own frozen artifacts
-// (`regime_beside_snapshots`); a main-line version from the main line's
+// version, named in the response's `methodology` field. A version frozen
+// beside the main kind (v5) is read from its own frozen artifacts
+// (`regime_beside_snapshots`); a main-kind version from the main kind's
 // artifacts stamped with it. Only the ledger is read, and only rows that have
 // a label are served (a beside line also keeps unlabelled rows, so a later run
 // can rebuild its record). A version that has published nothing answers
-// `latest` null and an empty history. Absent, the response is the main line,
-// byte for byte as before, with no `methodology` field.
+// `latest` null and an empty history.
+//
+// Absent (issue 1791, D96 as amended): the served line, the line of
+// CURRENT_REGIME_VERSION (v5), the same rows as naming it, and the response
+// names it in `methodology`. The regime_snapshots table is read only on a
+// database where the served line has published nothing (compatibility mode),
+// and then only its rows stamped with the served version, so a v4 row is never
+// the default answer.
 export async function fetchRegimeSnapshots(
   range: number,
   includeBacktest = false,
@@ -161,25 +167,25 @@ export async function fetchRegimeSnapshots(
   methodology?: RegimeVersion;
 }> {
   const today = new Date().toISOString().slice(0, 10);
-  if (methodology !== undefined) {
-    const line: RegimeLineSelector = REGIME_LINE[methodology] === "beside" ? besideRegimeLine(methodology) : { ...MAIN_REGIME_LINE, version: methodology };
-    const rows = ((await ledgerPublishedRegimeHistory(today, sql, line)) ?? []).filter((r) => r.regime != null);
-    return { ...shapeRegimeSnapshots(rows.slice(-range).map(ledgerRowToSnapshot), today, includeBacktest), source: "ledger", methodology };
-  }
+  const version = methodology ?? CURRENT_REGIME_VERSION;
   // Issue 1182 (D83): every day's PUBLISHED row, selected from the frozen
   // ledger in both read modes (cutover/ledger-current.ts states the rule).
-  // regime_snapshots, which every run rewrites for every day, is read only
-  // when no run has published anything (compatibility mode).
-  const published = await ledgerPublishedRegimeHistory(today);
+  const published = await ledgerPublishedRegimeHistory(today, sql, regimeLineOf(version));
+  if (methodology !== undefined) {
+    const rows = (published ?? []).filter((r) => r.regime != null);
+    return { ...shapeRegimeSnapshots(rows.slice(-range).map(ledgerRowToSnapshot), today, includeBacktest), source: "ledger", methodology };
+  }
+  // regime_snapshots, which every main-kind run rewrites for every day, is
+  // read only when the served line has published nothing (compatibility mode).
   const mode = await getAnalyticsReadMode();
   const source: RegimeReadSource = published !== null || mode === "ledger" ? "ledger" : "regime_snapshots";
   const full =
     source === "ledger"
-      ? (published ?? []).slice(-range).map(ledgerRowToSnapshot)
+      ? (published ?? []).filter((r) => r.regime != null).slice(-range).map(ledgerRowToSnapshot)
       : (
           await on(sql, recentSnapshots)`
     SELECT * FROM regime_snapshots
-    WHERE date <= ${today}
+    WHERE date <= ${today} AND version = ${version}
     ORDER BY date DESC
     LIMIT ${range}
   `
@@ -190,7 +196,7 @@ export async function fetchRegimeSnapshots(
   // aliasing caused — they're now separate objects, one full (minus backtest
   // unless asked for) and one projected, rather than the same object twice.
   // The shaping is the SDK's shapeRegimeSnapshots (issue 1751).
-  return { ...shapeRegimeSnapshots(full, today, includeBacktest), source };
+  return { ...shapeRegimeSnapshots(full, today, includeBacktest), source, methodology: version };
 }
 
 // ─── the /optimizers figures (issue 1767) ─────────────────────────────────

@@ -7,6 +7,6 @@ export {
 } from "./compare.ts";
 export { DISCRETE_TOL, numericDiff, type Difference, type NumericDiff } from "./numeric-diff.ts";
 export {
-  replayRun, publicationCandidates, historyOfInputs, UnknownRunError,
+  replayRun, publicationCandidates, historyOfInputs, UnknownRunError, UNLABELLED_REPLAY_VERSION,
   type ReplayOptions, type ReplayResult, type ReplayedRun, type ReplayKept, type PublishedRunCandidate,
 } from "./replay.ts";

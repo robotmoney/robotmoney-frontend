@@ -229,21 +229,11 @@ test(
         SELECT COUNT(*)::int AS n FROM analytics_report_snapshots WHERE run_id = ${ledger.runId}::bigint`;
       expect(reportRowsForRun).toBe(1);
     }
-    // publishBrief resolves to the newest report snapshot for the session's
-    // date whose run also FROZE regime rows — the run that published the
-    // regime projection the brief body reads. Both runs here are regime runs,
-    // so that is the second one. (A research-only run for the same date is
-    // deliberately NOT a candidate; see analytics-output-snapshots.test.ts.)
-    const [newestReportForAsof] = await sql`
-      SELECT rs.id::text AS id FROM analytics_report_snapshots rs
-      JOIN analytics_output_snapshots os
-        ON os.run_id = rs.run_id AND os.artifact_kind = 'regime_snapshots'
-       AND os.payload_bytes <> convert_to('[]', 'UTF8')
-      WHERE rs.asof = ${ASOF}::date ORDER BY rs.id DESC LIMIT 1`;
-
-    // publishBrief for a session dated ASOF resolves swarm_briefs.report_snapshot_id
-    // to that REAL, non-null row — not NULL, which is what the review found in
-    // production before runAnalytics called submitTerminalRunPackage at all.
+    // publishBrief binds the report of the run whose rows its body shows: the
+    // served line's (issue 1791: v5, tests/regime-v5-served.test.ts and
+    // analytics-output-snapshots.test.ts). Both runs here are v3 runs of the
+    // main kind, which is not the served line, so the brief shows no regime
+    // row and binds no report: never one of a line it does not show.
     const subjectId = `analytics-suite-wiring-${crypto.randomUUID().slice(0, 8)}`;
     await swarmDomain.ensureSubject(subjectId, "Analytics Suite Wiring Subject");
     const session = await swarmDomain.openSession(subjectId);
@@ -252,9 +242,9 @@ test(
     // setting the column it is actually generated from.
     await fixtureDb`UPDATE swarm_sessions SET convened_at = ${ASOF}::date WHERE id = ${session.id}`;
     await swarmDomain.publishBrief(session.id, 60);
-    const [brief] = await sql`SELECT report_snapshot_id FROM swarm_briefs WHERE session_id = ${session.id}`;
-    expect(brief.report_snapshot_id).not.toBeNull();
-    expect(String(brief.report_snapshot_id)).toBe(newestReportForAsof!.id);
+    const [brief] = await sql`SELECT body, report_snapshot_id FROM swarm_briefs WHERE session_id = ${session.id}`;
+    expect((brief.body as { regime: unknown }).regime).toBeNull();
+    expect(brief.report_snapshot_id).toBeNull();
   },
   { timeout: 180_000 },
 );

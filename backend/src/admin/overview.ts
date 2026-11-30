@@ -12,6 +12,8 @@ import { getNextSwarmSession } from "../swarm/domain.ts";
 import { describeJudgeRefusal, latestRefusals, refusalsForSession } from "../swarm/judge-refusals.ts";
 import { dormancyThresholdSessions, quietSeats } from "../swarm/dormancy.ts";
 import { computeRegimeSnapshotStaleness, type RegimeStaleness } from "../analytics/report/regime-projection.ts";
+import { ledgerLabelledRegimeRows } from "../analytics/cutover/ledger-current.ts";
+import { CURRENT_REGIME_VERSION } from "../analytics/analyze/regime-versions.ts";
 import { loadRosterSeedManifest } from "../projects/seed/roster-seed.ts";
 import {
   describeMissingReceipt,
@@ -183,9 +185,9 @@ const latestRegime = registerQuery({
   object: "regime_snapshots",
   privileges: ["SELECT"],
   site: "src/admin/overview:getOverviewProjection.regime",
-  purpose: "Read the newest regime snapshot's indicators to judge its staleness.",
+  purpose: "Read the newest regime snapshot of the served version's indicators to judge its staleness, only when the served ledger line has published nothing.",
   callers: [ADMIN_ROUTE],
-  probe: { statement: "SELECT indicators FROM regime_snapshots ORDER BY date DESC LIMIT 1" },
+  probe: { statement: "SELECT indicators FROM regime_snapshots WHERE version = $1 ORDER BY date DESC LIMIT 1", params: ["v5"] },
 });
 
 const latestResearchDate = registerQuery({
@@ -327,8 +329,14 @@ export async function getOverviewProjection(): Promise<AdminOverview> {
   // #398), never from its `date` column — that column is forward-filled to
   // today on every pipeline run regardless of whether the underlying sources
   // actually refreshed, so it can never surface a frozen data source.
-  const [regimeRow] = await on(sql, latestRegime)<{ indicators: Parameters<typeof computeRegimeSnapshotStaleness>[0] }>`
-    SELECT indicators FROM regime_snapshots ORDER BY date DESC LIMIT 1`;
+  // Issue 1791: the newest labelled row of the served ledger line, the row the
+  // dashboard serves as latest. regime_snapshots is read only when that line
+  // has published nothing, and then only its rows stamped with the served version.
+  const served = await ledgerLabelledRegimeRows(serverDate, 1, { full: true });
+  const [regimeRow] = served !== null
+    ? served.map((r) => ({ indicators: r.indicators as unknown as Parameters<typeof computeRegimeSnapshotStaleness>[0] }))
+    : await on(sql, latestRegime)<{ indicators: Parameters<typeof computeRegimeSnapshotStaleness>[0] }>`
+    SELECT indicators FROM regime_snapshots WHERE version = ${CURRENT_REGIME_VERSION} ORDER BY date DESC LIMIT 1`;
   const regime = computeRegimeSnapshotStaleness(regimeRow?.indicators ?? null, serverDate);
   if (regime.stale) alerts.push({ level: "stale", source: "regime", message: "regime snapshot is stale" });
   else alerts.push({ level: "healthy", source: "regime", message: "regime snapshot is fresh" });

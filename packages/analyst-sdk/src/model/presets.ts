@@ -39,8 +39,9 @@
 // calendar (rules.weightRefresh), never on the run's last day, which v3 keeps.
 //
 // v5 (issue 1753, decision D96): the model ported from the downstream
-// experiment-lex-equity. It is computed and published beside the served line
-// (REGIME_LINE), never on it. Its registry is V5_INDICATORS
+// experiment-lex-equity. Its rows are frozen beside the main artifact kind
+// (REGIME_LINE), and since issue 1791 (D96 amended) it is the served version.
+// Its registry is V5_INDICATORS
 // (analyze/indicators.ts): VIX in the factor panel and four derived indicators.
 // Every day is computed on the day and kept (analyze/kept-regime.ts): weights
 // are refit every day, the composite is the mid-rank of the equal-weight panel
@@ -59,8 +60,21 @@ export { seriesMappingFor, storedUnderFor, type PresetSeries } from "./preset-se
 export const REGIME_VERSIONS = ["v3", "v4", "v5"] as const;
 export type RegimeVersion = (typeof REGIME_VERSIONS)[number];
 
-// The served methodology: the last version declared main (D88 item 2 as D96 amends it; REGIME_LINE).
-export const CURRENT_REGIME_VERSION: RegimeVersion = "v4";
+// The served methodology (D88 item 2 as D96 amends it, issue 1791): declared
+// directly. REGIME_LINE names where a version's rows are frozen, never which
+// version is served. Every reader's default answer, the producer's tick and a
+// run with no version name this version.
+export const CURRENT_REGIME_VERSION: RegimeVersion = "v5";
+
+/**
+ * The version an SDK library call computes when it names none (issue 1791):
+ * runRegime, runModel, computeRegime, regimeLabels, regimeRulesOf, the
+ * point-in-time labels and the `bun run regime` CLI. v4, pinned when v5 became
+ * the served version, so no SDK caller's figure, golden or archive fixture
+ * moves with the served line. A caller that wants the served model names
+ * CURRENT_REGIME_VERSION; the platform's runs always name their version.
+ */
+export const DEFAULT_COMPUTE_VERSION: RegimeVersion = "v4";
 
 /**
  * One lookback window of the regime engine (issue 1659). `trailing` is the

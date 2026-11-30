@@ -74,11 +74,12 @@ export interface LedgerRun {
 }
 
 /**
- * One regime run of `version` (default: the main line's) for `asof`, live on
- * that day, through the real persistence. `source` acquires through the
- * production capture path, so the run computes from the ledger.
+ * One regime run of `version` (default v4, the newest version frozen on the
+ * main kind; issue 1791: the served v5 is named) for `asof`, live on that day,
+ * through the real persistence. `source` acquires through the production
+ * capture path, so the run computes from the ledger.
  */
-export async function runRegime(asof: string, source: PoisonedSource, version?: RegimeVersion, persistence: AnalyticsPersistence = directAnalyticsPersistence): Promise<LedgerRun> {
+export async function runRegime(asof: string, source: PoisonedSource, version: RegimeVersion = "v4", persistence: AnalyticsPersistence = directAnalyticsPersistence): Promise<LedgerRun> {
   const results = await runAnalytics(asof, "regime", source, persistence, noopTelemetrySink, undefined, version, liveOn(asof));
   const ledger = (results as { __runLedger?: { runId: string } }).__runLedger!;
   return { runId: ledger.runId, results };
