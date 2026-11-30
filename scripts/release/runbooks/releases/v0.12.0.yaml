@@ -3,7 +3,8 @@
 # A full copy of the kitchen-sink template's steps: Q for stage, P and C for production, each
 # production step with a stage twin. A release only ADDS: every template step stays, unchanged and in
 # order, and each step this release adds carries `added: v0.12.0` (scripts/release/runbook.ts checks it).
-# Added (added: v0.12.0): the csvb install on the control machine (Q16a-csvb-install, C03a-csvb-install), and the version
+# Added (added: v0.12.0): the csvb install on the control machine (Q16a-csvb-install, C03a-csvb-install), the server image
+# build on the target (Q16b-server-image-build, C03b-server-image-build), and the version
 # checks Q38 to Q45 with their production twins C26 to C33 (scripts/release/version-checks/v0.12.0/). Every added step after
 # READY declares `after` (issue 1684). `web: release`: the release ships its own signed site bundle, web 0.5.0, through
 # the template's webRelease steps (issue 1783). The policy is docs/technical/release-runbooks.md.
@@ -25,7 +26,8 @@ notes: |
   C06a-web-tag cuts web/releases-0.5.x and web-v0.5.0 at the rc commit, C12b and C12c deploy and check it, and
   C12d-web-release publishes it. Nothing before the cutover creates that branch or tag. The deposit page (PR 1656),
   the /optimizers page (PR 1756) and the v5 copy (PR 1792) reach visitors only through this bundle. The server image
-  changes too (website-server/Caddyfile, the deposit wallet's CSP, PR 1656); the bundle deploy swaps onto it.
+  changes too (website-server/Caddyfile, the deposit wallet's CSP, PR 1656): Q16b/C03b-server-image-build build it
+  before the probe starts, and the site steps swap onto it.
 
   Scope. releases-0.12.x and qa/0.12.x-2026-11-30 were cut from main at 15f85410 (PR 1796, which holds PR 1784 at
   c7f44781 and PR 1792), never from releases-0.11.x. The only release-line commit not on main, the v0.11.0 squash
@@ -355,6 +357,19 @@ steps:
     irreversible: false
     onlyFor: "stage"
     maxMinutes: 10
+  - id: "Q16b-server-image-build"
+    standing: ["SC.5"]
+    host: "target"
+    phase: "qa"
+    added: "v0.12.0"
+    description: "Build the platform's server image robotmoney-website-server:<instance> from this release's website-server/Dockerfile.caddy (Caddy, the Caddyfile with the deposit wallet's CSP of PR 1656, the allowed-signers file and the bundle verifier; label robotmoney.web.server-commit = the release commit). No boot builds it (web-serving-architecture.md sections 3.2 and 5.3; v0.9.1 added the same step), and without it the site steps swap onto the previous release's server image, whose CSP the pre-check refuses (stage run 20261130T213134Z, Q24b). Tags an image only: no container starts, stops or changes, and a site image a host may serve is pinned by id"
+    cmds:
+      - ["docker", "build", "--pull", "-f", "website-server/Dockerfile.caddy", "--build-arg", "PLATFORM_COMMIT={commit}", "-t", "robotmoney-website-server:{instance}", "website-server"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    maxMinutes: 20
   - id: "Q17-probe-start"
     standing: ["SC.4"]
     host: "control"
@@ -1148,6 +1163,19 @@ steps:
     irreversible: false
     onlyFor: "prod"
     maxMinutes: 10
+  - id: "C03b-server-image-build"
+    standing: ["SC.5"]
+    host: "target"
+    phase: "cutover"
+    added: "v0.12.0"
+    description: "Build the platform's server image robotmoney-website-server:<instance> from this release's website-server/Dockerfile.caddy (Caddy, the Caddyfile with the deposit wallet's CSP of PR 1656, the allowed-signers file and the bundle verifier; label robotmoney.web.server-commit = the release commit). No boot builds it (web-serving-architecture.md sections 3.2 and 5.3; v0.9.1 added the same step), and without it the site steps swap onto the previous release's server image, whose CSP the pre-check refuses (stage run 20261130T213134Z, Q24b). Tags an image only: no container starts, stops or changes, and a site image a host may serve is pinned by id"
+    cmds:
+      - ["docker", "build", "--pull", "-f", "website-server/Dockerfile.caddy", "--build-arg", "PLATFORM_COMMIT={commit}", "-t", "robotmoney-website-server:{instance}", "website-server"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    maxMinutes: 20
   - id: "C04-probe-start"
     standing: ["SC.4"]
     host: "control"
