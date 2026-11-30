@@ -294,8 +294,9 @@ describe("v4: labels are cut on the composite and the panel indices (issue 1652)
   const run = runRegime(toHistory(parseRawHistory(csvText)));
   const v3 = runRegime(toHistory(parseRawHistory(csvText)), { version: "v3" });
 
-  test("the current version is v4, and the report and run carry the version they computed", () => {
-    expect(CURRENT_REGIME_VERSION).toBe("v4");
+  // Issue 1791: the served version is v5; a run that names no version computes DEFAULT_COMPUTE_VERSION, v4.
+  test("the served version is v5, a run with no version computes v4, and the report and run carry the version they computed", () => {
+    expect(CURRENT_REGIME_VERSION).toBe("v5");
     expect(run.version).toBe("v4");
     expect(reportObject.version).toBe("v4");
     expect(v3.version).toBe("v3");
@@ -315,7 +316,7 @@ describe("v4: labels are cut on the composite and the panel indices (issue 1652)
     }
     const rank = rollingPercentileRank(composite, ROLLING_WINDOW_DAYS);
     expect(rank.filter((r) => Number.isFinite(r) && r < 0.33).length).toBeGreaterThan(200);
-    const labels = regimeLabels(composite, rank, CURRENT_REGIME_VERSION);
+    const labels = regimeLabels(composite, rank, "v4");
     expect(labels.length).toBe(n);
     for (const l of labels) expect(l).toBe("neutral");
     // Non-vacuity: the v3 path cuts on the rank and reads risk-off.
@@ -349,12 +350,12 @@ describe("v4: labels are cut on the composite and the panel indices (issue 1652)
     // 60 quiet days near 0.5, then one jump to 0.2: risk-off the same day.
     const quiet = Array.from({ length: 60 }, (_, i) => 0.5 + 0.002 * Math.sin(i));
     const jump = [...quiet, 0.2, 0.2, 0.2];
-    const labels = regimeLabels(jump, rollingPercentileRank(jump, ROLLING_WINDOW_DAYS), CURRENT_REGIME_VERSION);
+    const labels = regimeLabels(jump, rollingPercentileRank(jump, ROLLING_WINDOW_DAYS), "v4");
     expect(labels.slice(0, 60).every((l) => l === "neutral")).toBe(true);
     expect(labels[60]).toBe("risk_off");
     // A slow drift below 0.33 is not a 2σ move: it waits for 5 days in the new bucket.
     const drift = [...quiet, ...Array.from({ length: 40 }, (_, i) => 0.5 - 0.005 * (i + 1))];
-    const d = regimeLabels(drift, [], CURRENT_REGIME_VERSION);
+    const d = regimeLabels(drift, [], "v4");
     const firstBelow = drift.findIndex((c) => c < 0.33);
     expect(d[firstBelow]).toBe("neutral");
     expect(d[firstBelow + 4]).toBe("risk_off");
@@ -429,8 +430,8 @@ describe("lookback windows are methodology parameters (issue 1659)", async () =>
     }
   });
 
-  test("the version stays v4 and the versions are [v3, v4, v5], v5 computed beside the served line (issue 1753)", () => {
-    expect(CURRENT_REGIME_VERSION).toBe("v4");
+  test("the served version is v5 (issue 1791) and the versions are [v3, v4, v5]", () => {
+    expect(CURRENT_REGIME_VERSION).toBe("v5");
     expect([...REGIME_VERSIONS]).toEqual(["v3", "v4", "v5"]);
   });
 
