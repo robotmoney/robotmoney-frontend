@@ -23,6 +23,7 @@ import type { Indicator } from "../src/analytics/analyze/indicators.ts";
 import type { Point } from "../src/analytics/types.ts";
 import * as swarmDomain from "../src/swarm/domain.ts";
 import { useCleanDatabase } from "./support/clean-db.ts";
+import { CURRENT_REGIME_VERSION } from "../src/analytics/analyze/regime-versions.ts";
 
 useCleanDatabase(import.meta.file);
 
@@ -44,15 +45,18 @@ function sha256Hex(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-async function beginRun(runKey: string, asof: string, toolId: string): Promise<string> {
+// `label` is the run's methodology label. A brief shows the served line, so a
+// run whose rows a brief binds to is stamped with the served version (issue 1791).
+async function beginRun(runKey: string, asof: string, toolId: string, label = "v-test"): Promise<string> {
+  const digest = (label === "v-test" ? "0" : "5").repeat(64);
   const [existing] = (await sql`
-    SELECT id FROM analytics_ledger_methodology_versions WHERE tool_id = ${toolId} AND config_digest = ${"0".repeat(64)}
+    SELECT id FROM analytics_ledger_methodology_versions WHERE tool_id = ${toolId} AND config_digest = ${digest}
   `) as unknown as { id: string }[];
   const methodology =
     existing ??
     (await sql`
       INSERT INTO analytics_ledger_methodology_versions (tool_id, version_label, config, config_digest)
-      VALUES (${toolId}, 'v-test', '{"k":"v"}'::jsonb, ${"0".repeat(64)})
+      VALUES (${toolId}, ${label}, '{"k":"v"}'::jsonb, ${digest})
       RETURNING id
     `.then((rows: unknown) => (rows as { id: string }[])[0]));
   const [run] = (await sql`
@@ -164,7 +168,7 @@ test("a same-date REPLACEMENT run appends its own independently addressable outp
 // none of the numbers the brief showed.
 test("publishBrief binds to the REGIME run's report snapshot, not the later research run's, for the same asof", async () => {
   const asof = "2026-08-04";
-  const regimeRunId = await beginRun(crypto.randomUUID(), asof, "regime");
+  const regimeRunId = await beginRun(crypto.randomUUID(), asof, "regime", CURRENT_REGIME_VERSION);
   const regimeResult = await submitTerminalRunPackage(packageFor(regimeRunId, asof, "the regime report for 2026-08-04"));
 
   // The 23:00 research run: a REAL terminal package for the same date whose
@@ -217,7 +221,7 @@ test("a brief published on day D at 07:00 binds to the previous night's regime r
   const dMinus1 = "2026-08-10"; // the 22:30 regime run's asof
   const d = "2026-08-11"; // the session's own date, one day later
 
-  const regimeRunId = await beginRun(crypto.randomUUID(), dMinus1, "regime");
+  const regimeRunId = await beginRun(crypto.randomUUID(), dMinus1, "regime", CURRENT_REGIME_VERSION);
   const nightlyResult = await submitTerminalRunPackage(
     packageFor(regimeRunId, dMinus1, `the regime report frozen at 22:30 on ${dMinus1}`),
   );

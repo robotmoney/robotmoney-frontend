@@ -37,7 +37,7 @@ import { INDICATORS } from "../src/analytics/analyze/indicators.ts";
 import { RATIO_IDS, RATIO_LEG_KEYS, STORED_UNDER, inputHistoryFromStorage } from "../src/analytics/extras.ts";
 import { withinTolerance } from "../src/analytics/source-tolerance.ts";
 import { requireComplete, runRegime } from "../../packages/analyst-sdk/src/run.ts";
-import { CURRENT_REGIME_VERSION, isRegimeVersion, type RegimeVersion } from "../src/analytics/analyze/regime-versions.ts";
+import { isRegimeVersion, type RegimeVersion } from "../src/analytics/analyze/regime-versions.ts";
 import { REGIME_ARTIFACT_KIND, REGIME_PUBLISHED_PANELS } from "../../packages/analyst-sdk/src/analyze/regime-versions.ts";
 import { ALL_PANELS } from "../../packages/analyst-sdk/src/analyze/indicators.ts";
 import { useCleanDatabase } from "./support/clean-db.ts";
@@ -55,10 +55,15 @@ const GROWTH_KEYS = Object.keys(STORED_UNDER).map((id) => `raw_indicator_history
 // AN-16: the as-of day of the mismatch run, and the date the seed and the provider disagree on.
 const MISMATCH_ASOF = "2026-09-24";
 
+// The runs replayed here are of v4, the recompute model whose published rows
+// replay from their vintage alone (issue 1791: the served v5 keeps its history,
+// and its replay is tests/regime-v5-sdk-equivalence.test.ts).
+const VERSION: RegimeVersion = "v4";
+
 async function publish(asof: string, obs: Observations): Promise<void> {
   const source = poisonedSource(obs, 2);
   try {
-    await runAnalytics(asof, "regime", source, directAnalyticsPersistence, noopTelemetrySink);
+    await runAnalytics(asof, "regime", source, directAnalyticsPersistence, noopTelemetrySink, undefined, VERSION);
   } finally {
     source.restore();
   }
@@ -114,8 +119,8 @@ describe("regime replay of every published run from 2026-09-21", () => {
 
   test("every field of each run's as-of row, and the label and composite of every published row, replay exactly from its vintage", () => {
     expect(runs.map((r) => r.asof)).toEqual(["2026-09-21", "2026-09-22", "2026-09-23", MISMATCH_ASOF]);
-    // A run made now is stamped with the current version (issue 1652).
-    for (const run of runs) expect(run.version).toBe(CURRENT_REGIME_VERSION);
+    // Each run is stamped with the version it computed (issue 1652).
+    for (const run of runs) expect(run.version).toBe(VERSION);
     const poison = poisonNetwork("during replay");
     try {
       for (const run of runs) {

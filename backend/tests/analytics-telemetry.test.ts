@@ -218,7 +218,8 @@ test(
       },
     };
 
-    const results = await runAnalytics(ASOF, "regime", hermeticDataSource, directAnalyticsPersistence, failingSink);
+    // v4 (issue 1791): its result is the regime block alone; a v5 run also reports its portfolio backtests.
+    const results = await runAnalytics(ASOF, "regime", hermeticDataSource, directAnalyticsPersistence, failingSink, undefined, "v4");
 
     // Canonical result is returned normally — same shape as any successful run.
     expect(results.regime).toBeDefined();

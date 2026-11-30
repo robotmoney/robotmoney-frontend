@@ -6,12 +6,31 @@
 // into the ledger tables through the owner handle; a run written now goes
 // through the production writer (submitTerminalRunPackage), which also
 // upserts the compatibility tables (last write wins, as in production).
+//
+// Issue 1791: a run is stamped with the served version (CURRENT_REGIME_VERSION,
+// v5) unless it names another, so the regime readers' default answer serves
+// it. A v5 run's rows are frozen under its own line's kind
+// (regime_beside_snapshots) and never written to the regime_snapshots table,
+// as the production writer does; a main-kind version (v3, v4) keeps the main
+// kind and the table.
 import { sql } from "../../src/db/client.ts";
+import { CURRENT_REGIME_VERSION, isRegimeVersion, regimeArtifactKindOf } from "../../src/analytics/analyze/regime-versions.ts";
 import { beginRun } from "../../src/analytics/store/run-ledger-store.ts";
 import { submitTerminalRunPackage } from "../../src/analytics/store/output-snapshot-store.ts";
 import { buildOutputArtifact, buildReportArtifact, type ResearchSignalArtifact } from "../../src/analytics/output-snapshots.ts";
 import type { RegimeSnapshotRow } from "../../src/analytics/report/regime-projection.ts";
 import { fixtureDb } from "./fixture-db.ts";
+
+/**
+ * The methodology a fixture run is stamped with when it names none, and the
+ * line servedComposites reads: CURRENT_REGIME_VERSION by default. A file that
+ * tests the publication rule on a main-kind line (v4: its rows also reach the
+ * regime_snapshots table) sets it with useFixtureVersion.
+ */
+let fixtureVersion: string = CURRENT_REGIME_VERSION;
+export function useFixtureVersion(version: string): void {
+  fixtureVersion = version;
+}
 
 /** A UTC day `offset` days from today, as YYYY-MM-DD. */
 export function day(offset: number): string {
@@ -27,7 +46,7 @@ export function regimeRow(date: string, composite: number, regime = "risk_on"): 
     macroRegime: null, onchainRegime: null, factorRegime: null,
     macroIndex: null, onchainIndex: null, factorIndex: null,
     macroPercentile: null, onchainPercentile: null, factorPercentile: null,
-    panelWeights: null, version: "v-test", source: "fixture",
+    panelWeights: null, version: fixtureVersion, source: "fixture",
     percentiles: {}, indicators: [], panels: null, bucketThresholds: null,
     backtest: null, correlations: null, extras: null,
   };
@@ -66,7 +85,7 @@ export interface RunSpec {
   regime?: RegimeSnapshotRow[];
   research?: ResearchSignalArtifact[];
   sourceLabel?: string;
-  /** The run's methodology version label (issue 1652). Default "v-test". */
+  /** The run's methodology version label (issue 1652). Default the fixture version (CURRENT_REGIME_VERSION unless useFixtureVersion set another). */
   version?: string;
 }
 
@@ -76,7 +95,7 @@ async function begin(spec: RunSpec): Promise<string> {
     asof: spec.asof,
     toolId: "regime",
     sourceLabel: spec.sourceLabel ?? "live",
-    methodology: { toolId: "regime", versionLabel: spec.version ?? "v-test", config: spec.version ? { issue: 1182, version: spec.version } : { issue: 1182 } },
+    methodology: { toolId: "regime", versionLabel: spec.version ?? fixtureVersion, config: spec.version ? { issue: 1182, version: spec.version } : { issue: 1182 } },
     buildIdentity: "issue-1182-test",
   });
   return runId;
@@ -104,11 +123,16 @@ export async function publishNow(spec: RunSpec): Promise<{ runId: string; report
  */
 export async function recordWrittenAt(spec: RunSpec & { writtenAt: string; compat?: boolean }): Promise<string> {
   const runId = await begin(spec);
-  const regime = buildOutputArtifact("regime_snapshots", spec.regime ?? []);
-  const research = buildOutputArtifact("research_signals", spec.research ?? []);
+  const label = spec.version ?? fixtureVersion;
+  const kind = isRegimeVersion(label) ? regimeArtifactKindOf(label) : "regime_snapshots";
+  const artifacts = [
+    [kind, buildOutputArtifact(kind, spec.regime ?? [])],
+    ...(kind === "regime_snapshots" ? [] : [["regime_snapshots", buildOutputArtifact("regime_snapshots", [])] as const]),
+    ["research_signals", buildOutputArtifact("research_signals", spec.research ?? [])],
+  ] as const;
   const report = buildReportArtifact(new TextEncoder().encode(`report ${runId} ${spec.asof}`));
   await fixtureDb.begin(async (tx) => {
-    for (const [kind, artifact] of [["regime_snapshots", regime], ["research_signals", research]] as const) {
+    for (const [kind, artifact] of artifacts) {
       await tx`
         INSERT INTO analytics_output_snapshots (run_id, artifact_kind, payload_bytes, checksum, created_at)
         VALUES (${runId}::bigint, ${kind}, ${Buffer.from(artifact.bytes)}, ${artifact.checksum}, ${spec.writtenAt}::timestamptz)`;
@@ -120,7 +144,7 @@ export async function recordWrittenAt(spec: RunSpec & { writtenAt: string; compa
   if (spec.compat) {
     const { saveRegimeSnapshots } = await import("../../src/analytics/store/regime-store.ts");
     const { persistResearchSignal } = await import("../../src/analytics/store/research-store.ts");
-    await saveRegimeSnapshots(spec.regime ?? []);
+    if (kind === "regime_snapshots") await saveRegimeSnapshots(spec.regime ?? []);
     for (const s of spec.research ?? []) await persistResearchSignal(s.key, s.date, s.payload);
   }
   return runId;
@@ -140,11 +164,16 @@ export async function setReadMode(mode: "compatibility" | "ledger"): Promise<voi
   await fixtureDb`UPDATE analytics_read_mode SET mode = ${mode}, updated_by = 'issue-1182-test' WHERE id = true`;
 }
 
-/** The served composite of each day, through the endpoint's projection, in one read mode. */
+/**
+ * The served composite of each day, through the endpoint's projection, in one
+ * read mode: the default answer, or the fixture version's line when a file set
+ * one other than the served version.
+ */
 export async function servedComposites(mode: "compatibility" | "ledger", range = 400): Promise<Record<string, number | null>> {
   await setReadMode(mode);
   const { fetchRegimeSnapshots } = await import("../../src/analytics/report/projections.ts");
-  const { history } = await fetchRegimeSnapshots(range);
+  const line = fixtureVersion !== CURRENT_REGIME_VERSION && isRegimeVersion(fixtureVersion) ? fixtureVersion : undefined;
+  const { history } = await fetchRegimeSnapshots(range, false, line);
   return Object.fromEntries(history.map((h) => [h.date, h.composite]));
 }
 

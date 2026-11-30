@@ -109,7 +109,10 @@ async function capturingErrors<T>(run: () => Promise<T>): Promise<{ value: T | n
   }
 }
 
-const TICK = { telemetry: noopTelemetrySink, now: new Date("2031-01-02T23:59:00Z") };
+// A tick of two models, v4 then v5: the order and isolation of a shared tick.
+// Since issue 1791 the default tick runs the served version, v5, alone (the
+// last test of this group).
+const TICK = { telemetry: noopTelemetrySink, now: new Date("2031-01-02T23:59:00Z"), versions: ["v4", "v5"] as const };
 const finished = (label: string) => new RegExp(`^(succeeded|degraded) ${label}$`);
 
 // Issue 1765: one regime tick begins every model's ledger run (main line
@@ -189,6 +192,19 @@ test("a regime tick's models share one run-scoped source, and a failed beside ru
     },
   })).rejects.toThrow(/regime tick takes no runner/);
   expect(refused).toEqual([]);
+}, 120_000);
+
+// Issue 1791: the default tick begins the served version's run alone; v4 no
+// longer runs on the schedule. Here its kept-days read is refused, so the
+// served run fails and the tick's error is its error.
+test("the default regime tick begins one run, of the served version v5, and no v4 run", async () => {
+  const { calls, persistence: store } = tickLedger();
+  const { error } = await capturingErrors(() =>
+    runProducerOnce("regime", "2031-01-02", { source: recordingSource(calls), persistence: store, tick: { telemetry: noopTelemetrySink, now: TICK.now } }));
+  expect(calls.filter((c) => c.startsWith("beginRun"))).toEqual(["beginRun v5"]);
+  expect(calls.some((c) => c.endsWith(" v4"))).toBe(false);
+  expect((error as Error).message).toBe("no kept days in this test");
+  expect(calls.slice(-3)).toEqual(["loadKeptRegimeDays v5", "failed v5", "package failed v5"]);
 }, 120_000);
 
 // Issue #509: the research producer must invoke the orchestrator ONCE per

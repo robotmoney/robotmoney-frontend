@@ -64,8 +64,8 @@ test("the rationale ladder check re-derives the stored rationale of a session wr
 
 test("an aggregated session's what_settles reads the composite, and its summary and text carry no percentile", async () => {
   await sql`
-    INSERT INTO regime_snapshots (date, composite, composite_percentile, regime)
-    VALUES ((clock_timestamp() AT TIME ZONE 'UTC')::date, 0.3767, 0.0306, 'risk_off')`;
+    INSERT INTO regime_snapshots (date, composite, composite_percentile, regime, version)
+    VALUES ((clock_timestamp() AT TIME ZONE 'UTC')::date, 0.3767, 0.0306, 'risk_off', 'v5')`;
   const subj = rid("rc");
   await ic.ensureSubject(subj, "Regime composite subject");
   const session = await ic.openSession(subj);

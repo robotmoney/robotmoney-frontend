@@ -187,7 +187,7 @@ describe("the default regime answer is the v5 line (issue 1791, the restatement)
 describe("every other reader reads the served v5 line, with v4 rows in regime_snapshots (issue 1791)", () => {
   test("the table still holds the v4 rows", async () => {
     const rows = await sql<{ date: string; version: string }[]>`SELECT date::text AS date, version FROM regime_snapshots ORDER BY date`;
-    expect(rows).toEqual(V4_DAYS.map((date) => ({ date, version: "v4" })));
+    expect([...rows]).toEqual(V4_DAYS.map((date) => ({ date, version: "v4" })));
   });
 
   test("the swarm brief's regime is the v5 line's newest row, bound to the report of the v5 run that froze it", async () => {

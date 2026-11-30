@@ -8,18 +8,22 @@ import type { RegimeSnapshot } from "../src/analytics/analyze/regime.ts";
 import { fetchRegimeSnapshots } from "../src/analytics/report/projections.ts";
 import { getRegimeSnapshots } from "../src/api/routes/dashboards.ts";
 import { useCleanDatabasePerTest } from "./support/clean-db.ts";
+import { CURRENT_REGIME_VERSION } from "../src/analytics/analyze/regime-versions.ts";
 
 // Own database per TEST, cloned from the migrated template: these tests each
 // start from an empty table, which used to mean wiping one the previous test
 // filled. See support/clean-db.ts.
 useCleanDatabasePerTest(import.meta.file);
 
+// Stamped with the served version (issue 1791): with no run in the ledger,
+// the endpoint serves only regime_snapshots rows of that version.
 function snap(date: string, composite: number): RegimeSnapshot {
   return {
     date, composite, compositePercentile: composite,
     regime: "neutral", macroRegime: "neutral", onchainRegime: "neutral", factorRegime: null,
     percentiles: {}, indicators: [],
-  };
+    version: CURRENT_REGIME_VERSION,
+  } as RegimeSnapshot;
 }
 
 test("fetchRegimeSnapshots: chronological history + latest = most recent", async () => {
@@ -57,4 +61,13 @@ test("getRegimeSnapshots route clamps range to [1, 3650]", async () => {
   const high = await getRegimeSnapshots(new URL("https://x/api?range=99999"));
   expect(high.history.length).toBe(4);
   expect(high.history.map((h) => h.date)).toEqual(["1991-03-01", "1991-03-02", "1991-03-03", "1991-03-04"]);
+});
+
+test("the compatibility read serves only rows stamped with the served version, and names it (issue 1791)", async () => {
+  await saveRegimeSnapshots([snap("1991-03-01", 0.1), { ...snap("1991-03-02", 0.2), version: "v4" } as RegimeSnapshot]);
+  const r = await fetchRegimeSnapshots(180);
+  expect(r.source).toBe("regime_snapshots");
+  expect(r.methodology).toBe(CURRENT_REGIME_VERSION);
+  expect(r.history.map((h) => h.date)).toEqual(["1991-03-01"]);
+  expect(r.latest!.date).toBe("1991-03-01");
 });

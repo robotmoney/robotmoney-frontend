@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 import { ROUTES } from "@robotmoney/contract";
+import { CURRENT_REGIME_VERSION } from "../src/analytics/analyze/regime-versions.ts";
 import { createHistoryDatabase } from "./support/history-database.ts";
 import { sql } from "../src/db/client.ts";
 import { fixtureDb } from "./support/fixture-db.ts";
@@ -141,12 +142,13 @@ async function submitRegimeAndResearch(
   signalKey: string,
   title: string,
   regimeRow: ReturnType<typeof regimeFixture> | ReturnType<typeof richRegimeRow> = regimeFixture(date, composite),
+  versionLabel = "v-test",
 ): Promise<void> {
   const beginRes = await call(
     req("POST", A.runs, {
       run: {
         runKey: crypto.randomUUID(), asof: date, toolId: "cutover-test", sourceLabel: "fixture",
-        methodology: { toolId: "cutover-test", versionLabel: "v-test", config: { k: "v" } },
+        methodology: { toolId: "cutover-test", versionLabel, config: { k: "v" } },
         buildIdentity: "cutover-build",
       },
     }),
@@ -376,7 +378,9 @@ describe("issue #979 AC3/AC4: current-read consumer equivalence and non-destruct
     // `source` comparison below are therefore genuinely populated, and with a
     // value neither writer would produce by default.
     await submitRawHistoryPoint(indicator, date, 3.25, RAW_SOURCE);
-    await submitRegimeAndResearch(date, 55, signalKey, "cutover-dto-check");
+    // Issue 1791: the regime readers serve the line of the served version
+    // (v5, frozen beside the main kind), so the run is stamped with it.
+    await submitRegimeAndResearch(date, 55, signalKey, "cutover-dto-check", { ...regimeFixture(date, 55), version: CURRENT_REGIME_VERSION }, CURRENT_REGIME_VERSION);
     await fixtureDb`UPDATE raw_indicator_history SET source = ${RAW_SOURCE} WHERE indicator = ${indicator}`;
 
     const subjectId = `cutover-subject-${crypto.randomUUID()}`;

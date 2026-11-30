@@ -1,7 +1,10 @@
 // Issue 1765 (phase 3, AC 17): one producer regime tick extracts once.
 //
-// A tick runs the main line (v4) and the methodology published beside it (v5)
-// over the real direct persistence and the committed-input fixture source
+// A tick of two models runs v4 first and v5 after it over the real direct
+// persistence. Since issue 1791 the default tick runs the served version, v5,
+// alone (tests/regime-v5-served.test.ts); a tick given two models
+// (RegimeTickOptions.versions) still shares one extract and one committed
+// read, which this file proves, over the real direct persistence and the committed-input fixture source
 // (tests/support/committed-inputs.ts poisonedSource, plus the five collected
 // series v5 reads). The source records every call and every acquisition, and
 // poisons every HTTP client and every further source call once its two
@@ -27,7 +30,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { sql } from "../src/db/client.ts";
 import { directAnalyticsPersistence } from "../src/analytics/store/direct.ts";
 import { noopTelemetrySink } from "../src/analytics/telemetry.ts";
-import { CURRENT_REGIME_VERSION, type RegimeVersion } from "../src/analytics/analyze/regime-versions.ts";
+import type { RegimeVersion } from "../src/analytics/analyze/regime-versions.ts";
 import type { AnalyticsPersistence, CommittedInputs } from "../src/analytics/persistence.ts";
 import { runProducerOnce } from "../src/producer/index.ts";
 import { useCleanDatabasePerTest } from "./support/clean-db.ts";
@@ -70,14 +73,18 @@ function counting(base: AnalyticsPersistence = directAnalyticsPersistence): Coun
   return out;
 }
 
-/** One producer regime tick for ASOF, live on that day, with a fresh fixture source that poisons after extract. */
-async function tick(obs: Observations, persistence: AnalyticsPersistence, versions?: readonly RegimeVersion[]): Promise<{ result: Record<string, any>; source: PoisonedSource }> {
+// The tick's first model, and the two models of the shared tick.
+const FIRST: RegimeVersion = "v4";
+const TWO: readonly RegimeVersion[] = [FIRST, "v5"];
+
+/** One producer regime tick for ASOF of `versions` (default v4 then v5), live on that day, with a fresh fixture source that poisons after extract. */
+async function tick(obs: Observations, persistence: AnalyticsPersistence, versions: readonly RegimeVersion[] = TWO): Promise<{ result: Record<string, any>; source: PoisonedSource }> {
   const source = poisonedSource(obs, EXTRACT_CALLS.length);
   try {
     const result = await runProducerOnce("regime", ASOF, {
       source,
       persistence,
-      tick: { telemetry: noopTelemetrySink, ...liveOn(ASOF), ...(versions ? { versions } : {}) },
+      tick: { telemetry: noopTelemetrySink, ...liveOn(ASOF), versions },
     });
     return { result: result as Record<string, any>, source };
   } finally {
@@ -105,10 +112,10 @@ async function regimeChecksum(runId: string): Promise<string> {
   return row!.checksum;
 }
 
-/** The main-line run of the latest tick (the newest v4 run). */
+/** The first model's run of the latest tick (the newest v4 run). */
 async function newestMainRun(): Promise<string> {
   const runs = await ledgerRuns();
-  return runs.filter((r) => r.label === CURRENT_REGIME_VERSION).at(-1)!.id;
+  return runs.filter((r) => r.label === FIRST).at(-1)!.id;
 }
 
 const floorRows = () => sql`SELECT indicator, date::text AS date, value, xmin::text AS xmin FROM raw_indicator_history ORDER BY indicator, date`;
@@ -124,7 +131,7 @@ afterEach(() => {
   errorSpy = null;
 });
 
-describe("one producer regime tick with v4 on the main line and v5 beside it (issue 1765, AC 17)", () => {
+describe("one producer regime tick of two models, v4 then v5 (issue 1765, AC 17)", () => {
   test("makes one acquisition pass and one committed read, freezes both vintages at one cutoff, and a repeat of the floor writes no raw point", async () => {
     const obs = await v5Observations();
     const first = counting();
@@ -187,7 +194,7 @@ describe("one producer regime tick with v4 on the main line and v5 beside it (is
 
   test("a beside run that throws leaves the main-line run's result and artifact as a tick without the beside model", async () => {
     const obs = await v5Observations();
-    const alone = await tick(obs, directAnalyticsPersistence, [CURRENT_REGIME_VERSION]);
+    const alone = await tick(obs, directAnalyticsPersistence, [FIRST]);
     expect((await ledgerRuns()).map((r) => r.label)).toEqual(["v4"]);
     const aloneChecksum = await regimeChecksum(await newestMainRun());
 
@@ -214,13 +221,13 @@ describe("one producer regime tick with v4 on the main line and v5 beside it (is
 
   test("a beside run whose beginRun throws is dropped, and the main-line run's result and artifact are a tick without it", async () => {
     const obs = await v5Observations();
-    const alone = await tick(obs, directAnalyticsPersistence, [CURRENT_REGIME_VERSION]);
+    const alone = await tick(obs, directAnalyticsPersistence, [FIRST]);
     const aloneChecksum = await regimeChecksum(await newestMainRun());
 
     const refusing: AnalyticsPersistence = {
       ...directAnalyticsPersistence,
       async beginRun(input) {
-        if (input.methodology.versionLabel !== CURRENT_REGIME_VERSION) throw new Error(`beginRun refused for ${input.methodology.versionLabel}`);
+        if (input.methodology.versionLabel !== FIRST) throw new Error(`beginRun refused for ${input.methodology.versionLabel}`);
         return directAnalyticsPersistence.beginRun(input);
       },
     };

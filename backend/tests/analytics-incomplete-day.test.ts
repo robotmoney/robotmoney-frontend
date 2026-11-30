@@ -12,6 +12,8 @@
 //     the producer passes) scores the latest complete day on or before it;
 //   - under score-newest (shipped), the same incomplete day publishes the
 //     figures main publishes for it.
+// Each run names methodology v4 (issue 1791): the served version, v5, keeps
+// its history, and this file tests the day rule on v4's recompute model.
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { runAnalytics } from "../src/analytics/index.ts";
 import type { AnalyticsPersistence } from "../src/analytics/persistence.ts";
@@ -128,7 +130,7 @@ describe("the analytics worker publishes only complete days", () => {
 
   test("an incomplete as-of day fails the run, persists no indicator row, composite, label or report, and logs the missing indicators and the day", async () => {
     const { state, persistence } = memory();
-    const err = await runAnalytics(D, "regime", source(early()), persistence, noopTelemetrySink, undefined, undefined, REQUIRE).then((): unknown => null, (e: unknown) => e);
+    const err = await runAnalytics(D, "regime", source(early()), persistence, noopTelemetrySink, undefined, "v4", REQUIRE).then((): unknown => null, (e: unknown) => e);
     expect(err).toBeInstanceOf(IncompleteDayError);
     expect((err as IncompleteDayError).incomplete).toEqual({ kind: "incomplete", asof: D, missing: [{ id: STALE_ID, lastObserved: lastHy() }] });
     // No indicator row was written.
@@ -151,7 +153,7 @@ describe("the analytics worker publishes only complete days", () => {
     const runs = [];
     for (let k = 0; k < 2; k++) {
       const { state, persistence } = memory();
-      const results: any = await runAnalytics(D, "regime", source(cut(history, D)), persistence, noopTelemetrySink, undefined, undefined, REQUIRE);
+      const results: any = await runAnalytics(D, "regime", source(cut(history, D)), persistence, noopTelemetrySink, undefined, "v4", REQUIRE);
       expect(state.packages.length).toBe(1);
       const pkg = state.packages[0]! as any;
       expect(pkg.status).toBe("succeeded");
@@ -168,7 +170,7 @@ describe("the analytics worker publishes only complete days", () => {
   test("under require-complete, a run on its own UTC date scores the latest complete day on or before it, HY_OAS's horizon day", async () => {
     const { state, persistence } = memory();
     const now = new Date(`${D}T21:30:00Z`);
-    const results: any = await runAnalytics(D, "regime", source(early()), persistence, noopTelemetrySink, undefined, undefined, { dayRule: "require-complete", now });
+    const results: any = await runAnalytics(D, "regime", source(early()), persistence, noopTelemetrySink, undefined, "v4", { dayRule: "require-complete", now });
     const scored = hyHorizon();
     expect(state.beganAsof).toEqual([D]);
     expect(results.regime.asof).toBe(scored);
@@ -179,7 +181,7 @@ describe("the analytics worker publishes only complete days", () => {
 
   test("under score-newest (shipped), the same incomplete day publishes the figures main publishes for it", async () => {
     const { state, persistence } = memory();
-    const results: any = await runAnalytics(D, "regime", source(early()), persistence, noopTelemetrySink);
+    const results: any = await runAnalytics(D, "regime", source(early()), persistence, noopTelemetrySink, undefined, "v4");
     expect(results.regime.asof).toBe(D);
     const pkg = state.packages[0]! as any;
     expect(pkg.status).toBe("succeeded");

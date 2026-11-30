@@ -69,10 +69,20 @@ test("runAnalytics(hermetic) persists regime + research OFFLINE (smoke/e2e path)
   const results = await runAnalytics(ASOF, undefined, hermeticDataSource, directAnalyticsPersistence);
   globalThis.fetch = realFetch;
 
-  expect(Object.keys(results).sort()).toEqual(["channel-divergence", "late-cycle-signals", "regime"]);
-  const [{ count }] = await sql`SELECT COUNT(*)::int AS count FROM regime_snapshots`;
+  // Issue 1791: the run computes the served version, v5. Its rows are frozen
+  // beside the main kind (none reach the regime_snapshots table) and served by
+  // the default regime answer; the v5 run also reports its portfolio backtests stage.
+  expect(Object.keys(results)).toEqual(expect.arrayContaining(["channel-divergence", "late-cycle-signals", "regime"]));
+  const [{ count }] = await sql`
+    SELECT COALESCE(SUM(cardinality(natural_keys)), 0)::int AS count FROM analytics_output_snapshots WHERE artifact_kind = 'regime_beside_snapshots'`;
   expect(count).toBeGreaterThan(1000); // full seeded 2018..today axis classified
-  const [latest] = await sql`SELECT composite, regime, version, panels, factor_index FROM regime_snapshots ORDER BY date DESC LIMIT 1`;
+  const [{ table }] = await sql`SELECT COUNT(*)::int AS table FROM regime_snapshots`;
+  expect(table).toBe(0);
+  const { fetchRegimeSnapshots } = await import("../src/analytics/report/projections.ts");
+  const served = await fetchRegimeSnapshots(3650);
+  expect(served.methodology).toBe("v5");
+  const latest = served.latest!;
+  expect(latest.date).toBe(ASOF);
   expect(Number(latest.composite)).toBeGreaterThanOrEqual(0);
   expect(latest.regime).not.toBeNull();
   // The /regime view renders one index card per panel from the asof row's `panels`.
@@ -80,9 +90,8 @@ test("runAnalytics(hermetic) persists regime + research OFFLINE (smoke/e2e path)
   // present on the latest row (regression guard for the dropped-`panels` bug that
   // hid the factor panel). `panels` is asof-only — historical rows stay NULL.
   expect(latest.panels).toEqual(["macro", "onchain", "factor"]);
-  expect(latest.factor_index).not.toBeNull();
-  const [{ nonnull }] = await sql`SELECT COUNT(*)::int AS nonnull FROM regime_snapshots WHERE panels IS NOT NULL`;
-  expect(nonnull).toBe(1); // exactly the asof/latest row carries panels
+  expect(latest.factorIndex).not.toBeNull();
+  expect(served.history.filter((h) => (h as { panels?: unknown }).panels != null).length).toBeLessThanOrEqual(1);
   for (const key of ["channel-divergence", "late-cycle-signals"]) {
     const rows = await sql`SELECT payload FROM research_signals WHERE signal_key = ${key} AND date = ${ASOF}`;
     expect(rows.length).toBe(1);

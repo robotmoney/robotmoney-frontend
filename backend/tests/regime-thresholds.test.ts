@@ -73,7 +73,7 @@ test("swarm domain labeling path (buildRegimeSummary NULL-label fallback) uses t
     // Upsert, because the loop deliberately reuses one date: correcting the day's
     // composite is an UPDATE, which is what "append-only" leaves available (and
     // what the production write path does anyway).
-    await sql`INSERT INTO regime_snapshots (date, composite, regime) VALUES ('2026-07-01', ${composite}, NULL)
+    await sql`INSERT INTO regime_snapshots (date, composite, regime, version) VALUES ('2026-07-01', ${composite}, NULL, 'v5')
               ON CONFLICT (date) DO UPDATE SET composite = EXCLUDED.composite, regime = NULL`;
     const summary = await buildRegimeSummary("2026-07-01", 1);
     expect(summary.regime).toBe(expected);
@@ -87,8 +87,8 @@ test("swarm domain labeling path (buildRegimeSummary NULL-label fallback) uses t
 test("buildRegimeSummary echoes a contrarian STORED label instead of re-deriving it", async () => {
   // 0.60 is "neutral" under canon — store the contrarian label on purpose.
   await sql`
-    INSERT INTO regime_snapshots (date, composite, regime, macro_regime, onchain_regime, factor_regime)
-    VALUES ('2026-07-02', 0.60, 'risk_on', 'risk_off', 'risk_on', 'risk_off')`;
+    INSERT INTO regime_snapshots (date, composite, regime, macro_regime, onchain_regime, factor_regime, version)
+    VALUES ('2026-07-02', 0.60, 'risk_on', 'risk_off', 'risk_on', 'risk_off', 'v5')`;
   const summary = await buildRegimeSummary("2026-07-02", 1);
   expect(summary.regime).toBe("risk_on"); // stored, NOT classifyRegime(0.60) === "neutral"
   expect(summary.macro_regime).toBe("risk_off");
@@ -98,8 +98,8 @@ test("buildRegimeSummary echoes a contrarian STORED label instead of re-deriving
 });
 
 test("LIVE aggregation path: buildRegimeSummary writes NO synthetic rows and emits no synthetic padding when regime_snapshots is sparse", async () => {
-  await sql`INSERT INTO regime_snapshots (date, composite, regime) VALUES ('2026-07-03', 0.52, 'neutral')`;
-  await sql`INSERT INTO regime_snapshots (date, composite, regime) VALUES ('2026-07-04', 0.61, 'neutral')`;
+  await sql`INSERT INTO regime_snapshots (date, composite, regime, version) VALUES ('2026-07-03', 0.52, 'neutral', 'v5')`;
+  await sql`INSERT INTO regime_snapshots (date, composite, regime, version) VALUES ('2026-07-04', 0.61, 'neutral', 'v5')`;
   const before = await snapshotCount();
   expect(before).toBe(2);
 
@@ -131,10 +131,10 @@ test("buildRegimeSummary history rows emit panel percentiles when source columns
   await sql`
     INSERT INTO regime_snapshots (
       date, composite, composite_percentile, regime,
-      macro_percentile, onchain_percentile, factor_percentile
+      macro_percentile, onchain_percentile, factor_percentile, version
     ) VALUES (
       '2026-07-09', 0.65, 0.72, 'risk_on',
-      0.81, NULL, 0.55
+      0.81, NULL, 0.55, 'v5'
     )`;
   const summary = await buildRegimeSummary("2026-07-09");
   expect(summary.history.length).toBe(1);
@@ -201,7 +201,7 @@ test("backfillRegimeHistory writes NO synthetic rows in a process that is not th
 }, 120_000);
 
 test("buildRegimeSummary output carries method === REGIME_METHOD.id", async () => {
-  await sql`INSERT INTO regime_snapshots (date, composite, regime) VALUES ('2026-07-08', 0.50, 'neutral')`;
+  await sql`INSERT INTO regime_snapshots (date, composite, regime, version) VALUES ('2026-07-08', 0.50, 'neutral', 'v5')`;
   const summary = await buildRegimeSummary("2026-07-08", 1);
   expect(summary.method).toBe(REGIME_METHOD.id);
 });
