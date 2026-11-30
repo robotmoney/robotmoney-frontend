@@ -18,7 +18,7 @@ import { handleSwarm } from "../src/api/routes/swarm.ts";
 import { directAnalyticsPersistence } from "../src/analytics/store/direct.ts";
 import { noopTelemetrySink } from "../src/analytics/telemetry.ts";
 import { runProducerOnce } from "../src/producer/index.ts";
-import { CURRENT_REGIME_VERSION } from "../src/analytics/analyze/regime-versions.ts";
+import { CURRENT_REGIME_VERSION, REGIME_ARTIFACT_KIND } from "../src/analytics/analyze/regime-versions.ts";
 import { computeRegimeSnapshotStaleness, type RegimeSnapshotRow } from "../src/analytics/report/regime-projection.ts";
 import { getOverviewProjection } from "../src/admin/overview.ts";
 import * as epoch from "../src/swarm/domain.ts";
@@ -125,8 +125,8 @@ describe("the producer tick runs the served version alone (issue 1791)", () => {
     for (const t of ticks) {
       const kinds = await sql<{ artifact_kind: string; natural_keys: string[] | null }[]>`
         SELECT artifact_kind, natural_keys FROM analytics_output_snapshots WHERE run_id = ${t.runs[0]!.id}::bigint ORDER BY artifact_kind`;
-      expect(kinds.find((k) => k.artifact_kind === "regime_snapshots")?.natural_keys).toEqual([]);
-      expect(kinds.some((k) => k.artifact_kind === "regime_beside_snapshots" && (k.natural_keys?.length ?? 0) > 0)).toBe(true);
+      expect(kinds.find((k) => k.artifact_kind === REGIME_ARTIFACT_KIND.main)?.natural_keys).toEqual([]);
+      expect(kinds.some((k) => k.artifact_kind === REGIME_ARTIFACT_KIND.beside && (k.natural_keys?.length ?? 0) > 0)).toBe(true);
     }
   });
 
