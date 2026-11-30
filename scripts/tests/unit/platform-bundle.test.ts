@@ -115,7 +115,7 @@ describe("build: the web version rule refuses before any pack or sign command ru
     for (const version of ["0.3.9", "0.3.0", "0.2.7"]) {
       withRoot((root) => {
         const b = buildDeps(origin(version));
-        expect(() => buildOnStage("v0.11.1", QA, b.deps, root)).toThrow(`not above web-v0.4.0`);
+        expect(() => buildOnStage("v0.12.0", QA, b.deps, root)).toThrow(`not above web-v0.4.0`);
         expect(b.exec).toEqual([]);
         expect(b.packed).toEqual([]);
         expect(b.signed).toEqual([]);
@@ -126,7 +126,7 @@ describe("build: the web version rule refuses before any pack or sign command ru
   test("origin's web/releases-A.B.x at another tree refuses; absent or at the same tree proceeds", () => {
     withRoot((root) => {
       const b = buildDeps(origin("0.5.0", { heads: new Map([["web/releases-0.5.x", OTHER]]) }));
-      expect(() => buildOnStage("v0.11.1", QA, b.deps, root)).toThrow("origin has web/releases-0.5.x");
+      expect(() => buildOnStage("v0.12.0", QA, b.deps, root)).toThrow("origin has web/releases-0.5.x");
       expect(b.exec).toEqual([]);
       expect(b.packed).toEqual([]);
       expect(b.signed).toEqual([]);
@@ -137,8 +137,8 @@ describe("build: the web version rule refuses before any pack or sign command ru
   test("a version above every tag on a new line proceeds: worktree, install, assembly, then pack and sign", () => {
     withRoot((root) => {
       const b = buildDeps(origin("0.5.0"));
-      const built = buildOnStage("v0.11.1", QA, b.deps, root);
-      expect(built).toMatchObject({ release: "v0.11.1", commit: QA, tree: TREE, version: "0.5.0" });
+      const built = buildOnStage("v0.12.0", QA, b.deps, root);
+      expect(built).toMatchObject({ release: "v0.12.0", commit: QA, tree: TREE, version: "0.5.0" });
       expect(b.exec.map((a) => a.slice(0, 3).join(" "))).toEqual(["git worktree add", "bun install --frozen-lockfile", expect.stringMatching(/^bash .*static-assembly\.sh/), "git worktree remove"]);
       expect(b.packed).toHaveLength(1);
       expect(b.signed).toHaveLength(1);
@@ -357,7 +357,7 @@ describe("check: the live check's checks 1 to 5, rolled back once on any failure
 const serves = (version = "0.5.0", commit = QA.slice(0, 8)) => (url: string): HttpResult =>
   url === `${T.publicOrigin}/version.json` ? { status: 200, body: JSON.stringify({ version, commit }) } : { status: 404, body: "" };
 
-const INPUT: PublishInput = { release: "v0.11.1", rcCommit: RC, tree: TREE, bundle: { file: `/store/robotmoney-web-0.5.0-${QA}.tar.gz`, sha256: "d".repeat(64), version: "0.5.0", commit: QA } };
+const INPUT: PublishInput = { release: "v0.12.0", rcCommit: RC, tree: TREE, bundle: { file: `/store/robotmoney-web-0.5.0-${QA}.tar.gz`, sha256: "d".repeat(64), version: "0.5.0", commit: QA } };
 
 describe("publish: the GitHub release for web-vA.B.C", () => {
   test("refuses with exit 1, and writes nothing, when production's /version.json names another version or commit", async () => {
@@ -387,7 +387,7 @@ describe("publish: the GitHub release for web-vA.B.C", () => {
     ]);
     const notes = w.written.get("/store/notes.md")!;
     expect(notes).toBe(renderPublishNotes(INPUT));
-    for (const fact of ["d".repeat(64), RC, QA, TREE, "v0.11.1"]) expect(notes).toContain(fact);
+    for (const fact of ["d".repeat(64), RC, QA, TREE, "v0.12.0"]) expect(notes).toContain(fact);
   });
 
   test("done with no write when the release already carries the three files", async () => {

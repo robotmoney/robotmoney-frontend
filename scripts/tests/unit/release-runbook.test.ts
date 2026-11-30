@@ -739,7 +739,7 @@ describe("the templates follow the owner's stage rules (issue 1684)", () => {
 });
 
 // Issue 1783: a kitchen-sink release can ship its own signed site bundle (`web: release`). The steps join the
-// template from v0.11.1 (since); the runbooks before it stay as they ran, and the step list and its hash are
+// template from v0.12.0 (since); the runbooks before it stay as they ran, and the step list and its hash are
 // the same for both values of the key.
 describe("the release's own site bundle: the web key and the webRelease steps (issue 1783)", () => {
   const body = readFileSync(templatePath("kitchen-sink"), "utf8");
@@ -762,7 +762,7 @@ describe("the release's own site bundle: the web key and the webRelease steps (i
     expect(twinProblems(template.steps, "template kitchen-sink")).toEqual([]);
     for (const id of NEW) {
       expect(step(id).webRelease, id).toBe(true);
-      expect(step(id).since, id).toBe("v0.11.1");
+      expect(step(id).since, id).toBe("v0.12.0");
       expect(step(id).host, id).toBe("control");
     }
     for (const [qa, prod] of [["Q13a-site-bundle", "P08a-site-bundle"], ["Q24b-site-bundle-deploy", "C12b-site-bundle-deploy"], ["Q24c-site-check", "C12c-site-check"]] as const) {
@@ -781,15 +781,15 @@ describe("the release's own site bundle: the web key and the webRelease steps (i
     expect(twinProblems(template.steps.filter((s) => s.id !== "Q24c-site-check"), "t").join()).toContain("C12c-site-check has no QA twin");
   });
 
-  test("checkAddOnly passes v0.6.2, v0.7.0 and v0.10.0 unchanged; a v0.11.1 runbook that lacks a new step is refused", () => {
+  test("checkAddOnly passes v0.6.2, v0.7.0 and v0.10.0 unchanged; a v0.12.0 runbook that lacks a new step is refused", () => {
     for (const r of ["v0.6.2", "v0.7.0", "v0.10.0"]) {
       const rb = loadReleaseRunbook(r);
       expect(checkAddOnly(template, rb), r).toEqual([]);
       expect(rb.steps.some((s) => NEW.includes(s.id)), r).toBe(false);
     }
-    expect(checkAddOnly(template, runbook(boundBy("v0.11.1"), "v0.11.1"))).toEqual([]);
+    expect(checkAddOnly(template, runbook(boundBy("v0.12.0"), "v0.12.0"))).toEqual([]);
     for (const id of NEW) {
-      expect(checkAddOnly(template, runbook(boundBy("v0.11.1").filter((s) => s.id !== id), "v0.11.1")).join(), id).toContain(`template step ${id} is missing`);
+      expect(checkAddOnly(template, runbook(boundBy("v0.12.0").filter((s) => s.id !== id), "v0.12.0")).join(), id).toContain(`template step ${id} is missing`);
     }
   });
 

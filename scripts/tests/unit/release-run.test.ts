@@ -353,7 +353,7 @@ describe("one step list for every target (D61 rule 2)", () => {
     // The preflight ends where the cutover's backup starts; the probe starts once the restore is proven.
     // P09-coingecko-credit (issue 1664) is the last preflight step.
     expect(ids.indexOf("P09-coingecko-credit")).toBe(ids.indexOf("C01-backup") - 1);
-    // P08a-site-bundle (web: release, since v0.11.1) sits between the log baseline and the credit check.
+    // P08a-site-bundle (web: release, since v0.12.0) sits between the log baseline and the credit check.
     expect(ids.indexOf("P08-log-baseline")).toBe(ids.indexOf("P08a-site-bundle") - 1);
     expect(ids.indexOf("P08a-site-bundle")).toBe(ids.indexOf("P09-coingecko-credit") - 1);
     expect(ids.indexOf("C03-restore-proof")).toBe(ids.indexOf("C04-probe-start") - 1);
@@ -1264,7 +1264,7 @@ describe("the phases: QA on stage, production's preflight, the cutover", () => {
     // Stage's upgrade, soak, then production's preflight and cutover, in the order they run.
     expect(RELEASE_STEPS.filter((s) => s.phase === "qa").map((s) => s.id).slice(5)).toEqual([
       "Q06-checkout", "Q07-host-identity", "Q08-install", "Q09-capture-checkout", "Q10-capture-identity", "Q11-capture-install", "Q12-state-baseline", "Q13-log-baseline",
-      // The release's own signed bundle (web: release, since v0.11.1): skipped under web: serving.
+      // The release's own signed bundle (web: release, since v0.12.0): skipped under web: serving.
       "Q13a-site-bundle",
       "Q14-backup", "Q15-backup-sums", "Q16-restore-proof", "Q17-probe-start", "Q18-migrate", "Q18a-maintenance-on", "Q18b-smoke-down", "Q18c-migrate-breaking", "Q19-env-rewrite", "Q20-set-identity", "Q21-tokens", "Q22-rolling-boot", "Q22a-full-boot", "Q23-ready", "Q24-site", "Q24b-site-bundle-deploy", "Q24c-site-check", "Q24a-maintenance-off", "Q25-probe-grade",
       "Q26-verify-version", "Q27-verify-product", "Q28-log-verdict", "Q29-soak-record", "Q30-compare-baseline", "Q31-host-guards", "Q32-soak-gate", "Q33-soak-checks", "Q34-collect-logs",
