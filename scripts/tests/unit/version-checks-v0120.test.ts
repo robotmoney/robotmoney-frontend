@@ -328,3 +328,26 @@ describe("the v0.12.0 runbook's scope and added steps (issue 1785)", () => {
     for (const s of ["D99 is Accepted", "regime_model", "D94", "D96", "issue 1794", "regime-main-line"]) expect(rb.notes ?? "", s).toContain(s);
   });
 });
+
+// Stage run 20261130T213134Z failed Q24b: PR 1656 changed website-server/Caddyfile, no boot builds the server image, and the
+// bundle swap ran on the previous release's image with its CSP. The release builds the image before each site swap.
+describe("Q16b/C03b-server-image-build (issue 1785, PR 1656's Caddyfile)", () => {
+  const rb = loadReleaseRunbook("v0.12.0");
+  const BUILD = ["docker", "build", "--pull", "-f", "website-server/Dockerfile.caddy", "--build-arg", "PLATFORM_COMMIT={commit}", "-t", "robotmoney-website-server:{instance}", "website-server"];
+  const buildsBefore = (steps: readonly { id: string; cmds: string[][] }[], build: string, swap: string): boolean => {
+    const b = steps.findIndex((s) => s.id === build);
+    return b >= 0 && b < steps.findIndex((s) => s.id === swap) && JSON.stringify(steps[b]!.cmds) === JSON.stringify([BUILD]);
+  };
+  test("each target builds this release's server image on the host before its site steps, with the same command", () => {
+    expect(buildsBefore(rb.steps, "Q16b-server-image-build", "Q24b-site-bundle-deploy")).toBe(true);
+    expect(buildsBefore(rb.steps, "C03b-server-image-build", "C12b-site-bundle-deploy")).toBe(true);
+    for (const id of ["Q16b-server-image-build", "C03b-server-image-build"]) {
+      const s = rb.steps.find((x) => x.id === id)!;
+      expect([s.host, s.irreversible, s.added], id).toEqual(["target", false, "v0.12.0"]);
+    }
+    // red: a runbook without the build, or with it after the swap, fails.
+    expect(buildsBefore(rb.steps.filter((s) => s.id !== "C03b-server-image-build"), "C03b-server-image-build", "C12b-site-bundle-deploy")).toBe(false);
+    const late = [...rb.steps.filter((s) => s.id !== "Q16b-server-image-build"), rb.steps.find((s) => s.id === "Q16b-server-image-build")!];
+    expect(buildsBefore(late, "Q16b-server-image-build", "Q24b-site-bundle-deploy")).toBe(false);
+  });
+});
