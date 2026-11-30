@@ -1,9 +1,9 @@
 // /optimizers (issue 1738): the regime's risk-on share, six optimizers with
 // today's mix, and each one's backtest.
 //
-// Runs against the assembled static site with every /api/** call answered 404,
-// so the page reads its figures from the committed /data/optimizers.json (the
-// route GET /api/dashboards/optimizers has no v5 snapshot to give). Which
+// Runs against the assembled static site. With every /api/** call answered
+// 404, the page reads its figures from the committed /data/optimizers.json
+// (the route GET /api/dashboards/optimizers has no v5 snapshot to give). Which
 // source the view picks is unit-tested in
 // scripts/tests/unit/optimizers-view-data.test.ts.
 import { expect, test, type Page } from "@playwright/test";
@@ -95,6 +95,52 @@ test.describe("/optimizers against the committed data file", () => {
     await open(page);
     await expect(page.locator('.nav__group[data-nav-section="research"] > .nav__top')).toHaveAttribute("aria-current", "true");
     await expect(page.locator('.nav a[href="/optimizers"]')).toHaveAttribute("aria-current", "page");
+  });
+});
+
+// Issue 1791: v5 is the served line, so the page names no methodology. It uses
+// each default answer when it names v5 (the API from 1791 on) and falls back to
+// the data file when it names none (the API before 1791, mid rolling upgrade).
+test.describe("/optimizers against the default answers (issue 1791)", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  const SERVED = { ...FILE, asof: "2026-11-27", snapshot_id: "served000001", run: { runId: "7", artifactId: "9", vintageId: null, methodology: "v5" } };
+  const REGIME = { date: "2026-11-29", regime: "risk_on", composite: 0.81, bucketThresholds: { risk_off: 0.33, risk_on: 0.67 } };
+
+  async function openWith(page: Page, methodology: string | undefined): Promise<string[]> {
+    const asked: string[] = [];
+    await mockVendorScripts(page);
+    const named = methodology === undefined ? {} : { methodology };
+    await page.route("**/api/**", (route) => {
+      const url = new URL(route.request().url());
+      asked.push(url.pathname + url.search);
+      if (url.pathname === "/api/dashboards/optimizers") {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ latest: SERVED, staleness: {}, source: "ledger", ...named }) });
+      }
+      if (url.pathname === "/api/dashboards/regime-snapshots") {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ latest: REGIME, history: [], staleness: {}, source: "ledger", ...named }) });
+      }
+      return route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "not found" }) });
+    });
+    await page.goto("/");
+    await navigate(page, ROUTE);
+    await expect(page.locator("#view .op-fig .rv__fig-d")).toContainText("grew $1 to", { timeout: 15_000 });
+    return asked;
+  }
+
+  test("answers that name v5 are used: today's regime is the API's, and no read names a methodology", async ({ page }) => {
+    const asked = await openWith(page, "v5");
+    await expect(page.locator("#view .rr-sec__aside").first()).toHaveText("Regime as of Nov 29, 2026");
+    const reads = asked.filter((u) => u.startsWith("/api/dashboards/"));
+    expect(reads.some((u) => u.startsWith("/api/dashboards/optimizers"))).toBe(true);
+    expect(reads.some((u) => u.startsWith("/api/dashboards/regime-snapshots"))).toBe(true);
+    for (const u of reads) expect(u).not.toContain("methodology");
+  });
+
+  test("answers that name no methodology fall back to the data file and its own regime day", async ({ page }) => {
+    await openWith(page, undefined);
+    const day = new Date(`${FILE.regime_model.date}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+    await expect(page.locator("#view .rr-sec__aside").first()).toHaveText(`Regime as of ${day}`);
   });
 });
 
