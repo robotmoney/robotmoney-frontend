@@ -50,7 +50,8 @@ describe("frontend/public/data/optimizers.json is the build from the fixture (is
 
   test("every key path of the file is in OptimizersSnapshot's shape", () => {
     const element = computePortfolioBacktests(fixtureInput(), REGIME_PORTFOLIO_BACKTESTS.v5!);
-    const served = shapeOptimizers(element, { checksum: "0".repeat(64), run: { runId: "1", artifactId: "1", vintageId: null, methodology: "v5" } }) as unknown as Json;
+    // Issue 1798: the route serves the line's panel mean as composite; any number stands in for it here.
+    const served = shapeOptimizers(element, { checksum: "0".repeat(64), run: { runId: "1", artifactId: "1", vintageId: null, methodology: "v5" }, composite: 0.5 }) as unknown as Json;
     const shape = keyPaths(served);
     const extra = [...keyPaths(file)].filter(([p, t]) => shape.get(p) !== t).map(([p, t]) => `${p}: ${t} against ${shape.get(p) ?? "absent"}`);
     expect(extra).toEqual([]);
