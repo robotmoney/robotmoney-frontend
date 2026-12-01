@@ -66,15 +66,18 @@ describe("narrow correlations input (issue 1751)", () => {
     const run = requireComplete(runRegime(raw));
     const extras = { spx: raw.SPX!, eth: raw.ETH! };
     const whole = computeCorrelations(run.dateAxis, run.result, extras);
-    const narrow: CorrelationInput = { composite: [...run.result.composite], panelIndices: { ...run.result.panelIndices }, panels: [...run.result.panels] };
+    // Issue 1798: under v5 the composite row correlates compositeRank, the label series, so the narrow input carries it.
+    const narrow: CorrelationInput = { composite: [...run.result.composite], compositeRank: [...run.result.compositeRank!], panelIndices: { ...run.result.panelIndices }, panels: [...run.result.panels] };
     expect(computeCorrelations(run.dateAxis, narrow, extras)).toEqual(whole);
     expect(whole).toEqual(run.correlations!);
     expect(Object.keys(whole.forward)).toEqual(["composite", ...run.result.panels]);
     expect(whole.forward.composite!.spx_30d!.n).toBeGreaterThan(100);
     // Without `panels` the included panels are read, the same set here.
-    expect(computeCorrelations(run.dateAxis, { composite: narrow.composite, panelIndices: narrow.panelIndices }, extras)).toEqual(whole);
+    expect(computeCorrelations(run.dateAxis, { composite: narrow.composite, compositeRank: narrow.compositeRank, panelIndices: narrow.panelIndices }, extras)).toEqual(whole);
+    // Without compositeRank the composite row reads the composite itself (v3 and v4), a different cell under v5.
+    expect(computeCorrelations(run.dateAxis, { composite: narrow.composite, panelIndices: narrow.panelIndices }, extras).forward.composite).not.toEqual(whole.forward.composite);
     // A changed composite changes the cell, so the equality is not vacuous.
-    const moved = computeCorrelations(run.dateAxis, { ...narrow, composite: narrow.composite.map((v, i) => v * Math.sin(i)) }, extras);
+    const moved = computeCorrelations(run.dateAxis, { ...narrow, compositeRank: narrow.compositeRank!.map((v, i) => v * Math.sin(i)) }, extras);
     expect(moved.forward.composite).not.toEqual(whole.forward.composite);
   }, 120_000);
 });

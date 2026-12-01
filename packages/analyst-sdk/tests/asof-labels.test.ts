@@ -105,6 +105,9 @@ describe("asofLabels", () => {
       expect(labels[i]!.asof).toBe(d.asof);
       expect(labels[i]!.label).toBe(r.result.regime[last] as never);
       expect(labels[i]!.composite).toBe(finite(r.result.composite[last]));
+      // Issue 1798: the composite is the panel mean, and compositeRank the rank the label is cut on.
+      expect(labels[i]!.compositeRank).toBe(finite(r.result.compositeRank![last]));
+      expect(labels[i]!.compositeRank).not.toBe(labels[i]!.composite);
       expect(labels[i]!.compositePercentile).toBe(finite(r.result.compositePercentile[last]));
       for (const p of r.result.panels) {
         expect(labels[i]!.panels[p]!.label).toBe(r.result.panelRegimes[p]![last] as never);
