@@ -987,11 +987,19 @@ caller names none. `REGIME_LINE` says where a version's rows are frozen: `v3` an
 `main`, `v5` `beside`. Name `v4` or `v3` to compute those.
 
 - **Rules.** `REGIME_RULES.v5`: values read by period date, calendar-day windows that
-  count carried days, weights refit every day, the composite mean taken over the panels
-  present, and the composite ranked within every kept mean to date
+  count carried days, weights refit every day, the composite taken as the mean of the
+  panels present, and the composite ranked within every kept mean to date
   (`compositeNormalisation: "percentile"` with an `inception` percentile lookback). Each
   day is computed on the day and kept (`keptHistory: true`). Both fields are absent on
   the `v3` and `v4` presets.
+- **Composite and rank (issue 1798, D100).** `composite` is the 1/n panel mean under
+  every version. Under `v5`, `compositeRank` (on `Combined`, `KeptRecord`,
+  `RegimeComputeResult` and the `v5` report) is its mid-rank among every kept mean since
+  inception, and the label is cut on it. `labelSeries(x)` returns the series a label is
+  cut on: `compositeRank` when there is one, else `composite`. `compositeMean` is a
+  deprecated alias of `composite`, kept for one minor. A stored `v5` row's `composite`
+  cell holds the rank; `servedComposite(row)` returns `{ composite, compositeRank }` as
+  the API serves them, and `shapeRegimeSnapshots` applies it to every row.
 - **Registry.** `REGIME_REGISTRY.v5` (`V5_INDICATORS`) has 30 indicators: `INDICATORS`
   with VIX scored in the factor panel, plus `FISCAL`, `VIX_TERM`, `SKEW` and
   `UPVOL_SHARE`. Each of the four is a `DerivedSeries` declaration (`V5_DERIVED_SERIES`).

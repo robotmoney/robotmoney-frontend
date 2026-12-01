@@ -71,6 +71,21 @@ import { canonicalStringify, sha256Hex } from "../analytics/run-ledger.ts";
 import { getAnalyticsReadMode } from "../analytics/cutover/read-mode.ts";
 import { SERVED_REGIME_LINE, ledgerCurrentBriefBySession, ledgerLabelledRegimeRows } from "../analytics/cutover/ledger-current.ts";
 import { CURRENT_REGIME_VERSION } from "../analytics/analyze/regime-versions.ts";
+import { servedComposite, type ServedComposite } from "../analytics/report/regime-projection.ts";
+
+// Issue 1798: a stored regime row's served composite (the 1/n panel mean) and
+// its rank since inception (v5: the stored `composite` cell, the series the
+// label is cut on), from snake_case or camelCase cells. The SDK's one mapping.
+function servedRegimeFigures(r: Record<string, unknown>): ServedComposite {
+  const n = (v: unknown): number | null => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+  return servedComposite({
+    version: typeof r.version === "string" ? r.version : null,
+    composite: n(r.composite),
+    macroIndex: n(r.macro_index ?? r.macroIndex),
+    onchainIndex: n(r.onchain_index ?? r.onchainIndex),
+    factorIndex: n(r.factor_index ?? r.factorIndex),
+  });
+}
 // Issue #562: a new member's public handle comes from its name, not from the
 // UUID applyMember minted for it. Leaf module — imports nothing from here, so
 // admin.ts can call it on the manual-add path too without a cycle.
@@ -3855,7 +3870,7 @@ const briefRegime = registerQuery({
   site: "src/swarm/domain:buildBriefBody.regime",
   purpose: "Read the newest regime snapshot of the served version dated no later than today (UTC), only when the served ledger line has published nothing.",
   callers: [ADMIN_ROUTE],
-  probe: { statement: "SELECT date, composite, regime, macro_regime, onchain_regime, factor_regime, macro_percentile, onchain_percentile, factor_percentile FROM regime_snapshots WHERE date <= $1::date AND version = $2 ORDER BY date DESC LIMIT 1", params: ["2000-01-01", "v5"] },
+  probe: { statement: "SELECT date, composite, regime, macro_regime, onchain_regime, factor_regime, macro_percentile, onchain_percentile, factor_percentile, macro_index, onchain_index, factor_index, version FROM regime_snapshots WHERE date <= $1::date AND version = $2 ORDER BY date DESC LIMIT 1", params: ["2000-01-01", "v5"] },
 });
 
 const briefRecent = registerQuery({
@@ -3937,18 +3952,30 @@ export async function buildBriefBody(
   // published nothing, and then only its rows stamped with the served version.
   const today = new Date().toISOString().slice(0, 10);
   const served = await ledgerLabelledRegimeRows(today, 1, {}, h);
-  let regimeRow: { date: string | Date; composite: unknown; regime: unknown; macro_regime: unknown; onchain_regime: unknown; factor_regime: unknown; macro_percentile: unknown; onchain_percentile: unknown; factor_percentile: unknown } | null;
+  // Issue 1798: `composite` is the served 1/n panel mean and `composite_rank`
+  // its rank since inception (v5), the SDK's servedComposite of the stored row.
+  type BriefRegimeRow = { date: string | Date; composite: unknown; composite_rank: unknown; regime: unknown; macro_regime: unknown; onchain_regime: unknown; factor_regime: unknown; macro_percentile: unknown; onchain_percentile: unknown; factor_percentile: unknown };
+  let regimeRow: BriefRegimeRow | null;
   if (served !== null) {
     const r = served[0];
-    regimeRow = r
+    const figures = r ? servedRegimeFigures(r as unknown as Record<string, unknown>) : null;
+    regimeRow = r && figures
       ? {
-          date: r.date, composite: r.composite, regime: r.regime,
+          date: r.date, composite: figures.composite, composite_rank: figures.compositeRank, regime: r.regime,
           macro_regime: r.macroRegime ?? null, onchain_regime: r.onchainRegime ?? null, factor_regime: r.factorRegime ?? null,
           macro_percentile: r.macroPercentile ?? null, onchain_percentile: r.onchainPercentile ?? null, factor_percentile: r.factorPercentile ?? null,
         }
       : null;
   } else {
-    regimeRow = (await on(sql, briefRegime)<{ date: string | Date; composite: unknown; regime: unknown; macro_regime: unknown; onchain_regime: unknown; factor_regime: unknown; macro_percentile: unknown; onchain_percentile: unknown; factor_percentile: unknown }>`SELECT date, composite, regime, macro_regime, onchain_regime, factor_regime, macro_percentile, onchain_percentile, factor_percentile FROM regime_snapshots WHERE date <= ${today}::date AND version = ${CURRENT_REGIME_VERSION} ORDER BY date DESC LIMIT 1`)[0] ?? null;
+    const r = (await on(sql, briefRegime)<Record<string, unknown> & { date: string | Date }>`SELECT date, composite, regime, macro_regime, onchain_regime, factor_regime, macro_percentile, onchain_percentile, factor_percentile, macro_index, onchain_index, factor_index, version FROM regime_snapshots WHERE date <= ${today}::date AND version = ${CURRENT_REGIME_VERSION} ORDER BY date DESC LIMIT 1`)[0];
+    const figures = r ? servedRegimeFigures(r) : null;
+    regimeRow = r && figures
+      ? {
+          date: r.date, composite: figures.composite, composite_rank: figures.compositeRank, regime: r.regime,
+          macro_regime: r.macro_regime, onchain_regime: r.onchain_regime, factor_regime: r.factor_regime,
+          macro_percentile: r.macro_percentile, onchain_percentile: r.onchain_percentile, factor_percentile: r.factor_percentile,
+        }
+      : null;
   }
   // Issue 1695: every reading the in-house agents use, all from this one
   // snapshot, so outside and in-house members read the same day. A missing
@@ -4595,7 +4622,7 @@ const regimeSummaryRead = registerQuery({
     statement: `SELECT date, composite, regime,
            macro_regime, onchain_regime, factor_regime,
            macro_index, onchain_index, factor_index,
-           macro_percentile, onchain_percentile, factor_percentile
+           macro_percentile, onchain_percentile, factor_percentile, version
     FROM regime_snapshots
     WHERE date <= $1 AND version = $2
     ORDER BY date DESC
@@ -4611,7 +4638,7 @@ async function summaryRegimeRows(endDate: string): Promise<Record<string, unknow
   const served = await ledgerLabelledRegimeRows(endDate, 14);
   if (served !== null) {
     return served.map((r) => ({
-      date: r.date, composite: r.composite, regime: r.regime,
+      date: r.date, composite: r.composite, regime: r.regime, version: r.version ?? null,
       macro_regime: r.macroRegime ?? null, onchain_regime: r.onchainRegime ?? null, factor_regime: r.factorRegime ?? null,
       macro_index: r.macroIndex ?? null, onchain_index: r.onchainIndex ?? null, factor_index: r.factorIndex ?? null,
       macro_percentile: r.macroPercentile ?? null, onchain_percentile: r.onchainPercentile ?? null, factor_percentile: r.factorPercentile ?? null,
@@ -4621,7 +4648,7 @@ async function summaryRegimeRows(endDate: string): Promise<Record<string, unknow
     SELECT date, composite, regime,
            macro_regime, onchain_regime, factor_regime,
            macro_index, onchain_index, factor_index,
-           macro_percentile, onchain_percentile, factor_percentile
+           macro_percentile, onchain_percentile, factor_percentile, version
     FROM regime_snapshots
     WHERE date <= ${endDate} AND version = ${CURRENT_REGIME_VERSION}
     ORDER BY date DESC
@@ -4635,13 +4662,19 @@ export async function buildRegimeSummary(endDate: string, minPoints = 8): Promis
     const n = typeof v === "number" ? v : Number(v);
     return typeof n === "number" && Number.isFinite(n) ? round(n) : null;
   };
+  // Issue 1798: `composite` is the served 1/n panel mean, `composite_rank` its
+  // rank since inception (v5); a missing label falls back to the label series.
   const history: RegimeSummary["history"] = chrono.map((r: any) => {
-    const c = num(r.composite);
+    const figures = servedRegimeFigures(r);
+    const c = num(figures.composite);
+    const rank = num(figures.compositeRank);
+    const cut = rank ?? c;
     return {
       date: typeof r.date === "string" ? r.date : new Date(r.date).toISOString().slice(0, 10),
       composite: c,
+      composite_rank: rank,
       composite_percentile: null,
-      regime: (r.regime ?? (c != null ? classifyRegime(c) : "neutral")) as RegimeLabel,
+      regime: (r.regime ?? (cut != null ? classifyRegime(cut) : "neutral")) as RegimeLabel,
       macro_percentile: num(r.macro_percentile),
       onchain_percentile: num(r.onchain_percentile),
       factor_percentile: num(r.factor_percentile),
@@ -4649,11 +4682,14 @@ export async function buildRegimeSummary(endDate: string, minPoints = 8): Promis
   });
 
   const latest = chrono[chrono.length - 1] as any;
-  const lc = latest ? num(latest.composite) ?? 0.5 : 0.5;
+  const latestFigures = latest ? servedRegimeFigures(latest) : null;
+  const lc = latestFigures ? num(latestFigures.composite) ?? 0.5 : 0.5;
+  const lr = latestFigures ? num(latestFigures.compositeRank) : null;
   return {
     composite: round(lc),
+    composite_rank: lr,
     composite_percentile: null,
-    regime: (latest?.regime ?? classifyRegime(lc)) as RegimeLabel,
+    regime: (latest?.regime ?? classifyRegime(lr ?? lc)) as RegimeLabel,
     macro_regime: (latest?.macro_regime ?? (num(latest?.macro_percentile ?? latest?.macro_index) != null ? classifyRegime(num(latest?.macro_percentile ?? latest?.macro_index)!) : "neutral")) as RegimeLabel,
     onchain_regime: (latest?.onchain_regime ?? (num(latest?.onchain_percentile ?? latest?.onchain_index) != null ? classifyRegime(num(latest?.onchain_percentile ?? latest?.onchain_index)!) : "neutral")) as RegimeLabel,
     factor_regime: (latest?.factor_regime ?? (num(latest?.factor_percentile ?? latest?.factor_index) != null ? classifyRegime(num(latest?.factor_percentile ?? latest?.factor_index)!) : "neutral")) as RegimeLabel,

@@ -111,10 +111,11 @@ test("LIVE aggregation path: buildRegimeSummary writes NO synthetic rows and emi
 
   // Rows carry real points only
   expect(summary.history[0].date).toBe("2026-07-03");
-  expect(summary.history[0].composite).toBe(0.52);
+  // Issue 1798: a v5 row's stored cell is the composite's rank, served as composite_rank.
+  expect(summary.history[0].composite_rank).toBe(0.52);
   expect(summary.history[0].regime).toBe("neutral");
   expect(summary.history[1].date).toBe("2026-07-04");
-  expect(summary.history[1].composite).toBe(0.61);
+  expect(summary.history[1].composite_rank).toBe(0.61);
   expect(summary.history[1].regime).toBe("neutral");
 
   // History rows return null for composite_percentile/macro_percentile/onchain_percentile/factor_percentile
@@ -140,7 +141,7 @@ test("buildRegimeSummary history rows emit panel percentiles when source columns
   expect(summary.history.length).toBe(1);
   const row = summary.history[0];
   expect(row.date).toBe("2026-07-09");
-  expect(row.composite).toBe(0.65);
+  expect(row.composite_rank).toBe(0.65); // the stored cell of a v5 row (issue 1798)
   // Issue 1660 (D86): the swarm is served the composite, so its percentile is null even when the column has one.
   expect(row.composite_percentile).toBeNull();
   expect(summary.composite_percentile).toBeNull();

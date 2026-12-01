@@ -107,10 +107,11 @@ export const WEIGHT_REFRESH_ANCHOR = "2018-01-01";
 export type MissingPanelRule = "rebase" | "nan";
 
 /**
- * How the composite is normalised (issue 1753). `none`: the composite is the
- * mean of the panel indices (v3, v4). `percentile`: the composite is the
- * mid-rank of that mean over the percentile lookback (v5: since inception), and
- * no second percentile of the composite or of a panel is computed.
+ * How the composite is normalised (issue 1753). The composite is always the
+ * mean of the panel indices. `none`: nothing more (v3, v4). `percentile`: the
+ * mid-rank of that mean over the percentile lookback (v5: since inception) is
+ * compositeRank, the series the composite label is cut on (issue 1798), and no
+ * second percentile of the composite or of a panel is computed.
  */
 export type CompositeNormalisation = "none" | "percentile";
 
@@ -249,10 +250,11 @@ const V5: ModelFacts = Object.freeze({
     weightRefresh: Object.freeze({ intervalDays: 1, anchor: WEIGHT_REFRESH_ANCHOR, refitOnLastDay: false }),
     missingPanel: "rebase",
     labelCut: "series",
-    // The composite is ranked within every kept mean since inception.
+    // The composite's rank (compositeRank) is taken within every kept mean since inception.
     lookback: Object.freeze({ rank: TRAILING_3Y, weight: TRAILING_3Y, percentile: Object.freeze({ kind: "inception" }) }),
     // The day the model was chosen. It is not v5's backtest split (REGIME_BACKTEST_RULES.v5).
     adoptionDate: "2026-11-23",
+    // compositeRank is the mid-rank of the composite (the 1/n panel mean); the label is cut on it (issue 1798).
     compositeNormalisation: "percentile",
     keptHistory: true,
   }),

@@ -109,6 +109,8 @@ export interface KeptRecordLike {
   dateAxis: string[];
   regime: (string | null)[];
   composite: number[];
+  /** The series the label is cut on under v5 (issue 1798); the frozen element's `composite` is it. */
+  compositeRank?: number[];
   panelRegimes: Record<string, (string | null)[]>;
 }
 
@@ -134,7 +136,8 @@ export function runPortfolioBacktests(
         methodology: x.version,
         dateAxis: r.dateAxis,
         regime: r.regime,
-        composite: r.composite,
+        // The label series (compositeRank under v5, issue 1798), so the frozen artifact is unchanged.
+        composite: r.compositeRank ?? r.composite,
         panelRegimes: r.panelRegimes,
         prices: {
           btc: x.portfolioPrices[PORTFOLIO_PRICE_KEYS.btc.inputId] ?? [],

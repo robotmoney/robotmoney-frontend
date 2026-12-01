@@ -281,7 +281,12 @@ export interface CorrelationsPayload {
 
 export interface RegimeSnapshot {
   date: string;
+  // The composite: the 1/n mean of the included panel indices (issue 1798).
   composite: number | null;
+  // The composite's mid-rank among every kept mean since inception, the
+  // series the regime label is cut on (0.33 / 0.67). v5 only; null under v3
+  // and v4, whose label is cut on the composite (v4) or its percentile (v3).
+  compositeRank: number | null;
   compositePercentile: number | null;
   regime: string | null;
   macroRegime: string | null;
@@ -427,8 +432,10 @@ export interface OptimizersSnapshot {
   covariance_full: number[][];
   expected_return: Record<string, number>;
   cash_rate: number;
-  // name: the methodology; source: "ledger run <id>"; the as-of day's label and composite
-  regime_model: { name: string; source: string; date: string; state: string | null; composite: number | null };
+  // name: the methodology; source: "ledger run <id>"; the as-of day's label,
+  // composite (the 1/n panel mean) and compositeRank (its rank since inception,
+  // the series the label is cut on; null under v3 and v4), issue 1798
+  regime_model: { name: string; source: string; date: string; state: string | null; composite: number | null; compositeRank: number | null };
   // the composite label on each date of the naive rule's sampled curve
   regime: { date: string; state: string | null }[];
   benchmarks: OptimizersBenchmark[];

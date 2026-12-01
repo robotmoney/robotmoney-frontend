@@ -6,13 +6,13 @@ import { sql } from "../../db/client.ts";
 import type { RegimeHistoryPoint, RegimeSnapshot } from "@robotmoney/contract";
 // The row→DTO projection lives in a pure, DB-free module so the offline
 // eq-snapshot mapper can reuse the EXACT same projection (see regime-projection.ts).
-import { rowToSnapshot, shapeRegimeSnapshots, type RegimeStaleness } from "./regime-projection.ts";
+import { rowToSnapshot, servedComposite, shapeRegimeSnapshots, type RegimeStaleness, type StoredRegimeSnapshot } from "./regime-projection.ts";
 // Issue 1182 (D83): in BOTH read modes these two reads serve the PUBLISHED
 // figures, selected from the frozen run ledger (cutover/ledger-current.ts),
 // never the newest run's recomputation the compatibility tables hold. The
 // tables are read only on a database where no run has published anything.
 import { getAnalyticsReadMode } from "../cutover/read-mode.ts";
-import { ledgerCurrentLatestResearchSignal, ledgerPublishedRegimeHistory, regimeLineOf } from "../cutover/ledger-current.ts";
+import { ledgerCurrentLatestResearchSignal, ledgerLabelledRegimeRows, ledgerPublishedRegimeHistory, regimeLineOf } from "../cutover/ledger-current.ts";
 import { CURRENT_REGIME_VERSION, type RegimeVersion } from "../analyze/regime-versions.ts";
 import type { RegimeSnapshotRow } from "./regime-projection.ts";
 import { toDbRow } from "./regime-eq-map.ts";
@@ -53,7 +53,9 @@ const recentSnapshots = registerQuery({
 // a new query param, nothing existing changes.
 export interface RegimeSummary {
   date: string;
+  // The 1/n panel mean, and under v5 its rank since inception, the series the label is cut on (issue 1798).
   composite: number | null;
+  compositeRank: number | null;
   compositePercentile: number | null;
   regime: string | null;
   macroIndex: number | null;
@@ -70,6 +72,7 @@ export function toRegimeSummary(latest: RegimeSnapshot | null, staleness: Regime
   return {
     date: latest.date,
     composite: latest.composite,
+    compositeRank: latest.compositeRank ?? null,
     compositePercentile: latest.compositePercentile,
     regime: latest.regime,
     macroIndex: latest.macroIndex ?? null,
@@ -106,9 +109,23 @@ export async function fetchLatestResearchSignal(key: string) {
 // serialized) into the same DTO shape rowToSnapshot produces from a raw SQL
 // row, so a caller cannot tell which mode answered it. By construction (issue
 // 1765): the row as the table would hold it (toDbRow, one cell per
-// SNAPSHOT_COLUMNS entry), through rowToSnapshot itself.
-export function ledgerRowToSnapshot(r: RegimeSnapshotRow): RegimeSnapshot {
-  return rowToSnapshot(toDbRow(r)) as unknown as RegimeSnapshot;
+// SNAPSHOT_COLUMNS entry), through rowToSnapshot itself. The stored row: a v5
+// row's `composite` cell is still the rank until shapeRegimeSnapshots serves
+// it (servedComposite, issue 1798).
+export function ledgerRowToSnapshot(r: RegimeSnapshotRow): StoredRegimeSnapshot {
+  return rowToSnapshot(toDbRow(r)) as unknown as StoredRegimeSnapshot;
+}
+
+/**
+ * The served composite (servedComposite, issue 1798: the 1/n panel mean) of
+ * one methodology's published labelled row on `date`, read from the ledger;
+ * null when that line has no labelled row on that day. The /optimizers answer
+ * serves it beside the rank its frozen artifact holds.
+ */
+export async function fetchServedCompositeOn(version: RegimeVersion, date: string): Promise<number | null> {
+  const rows = await ledgerLabelledRegimeRows(date, 1, { line: regimeLineOf(version) });
+  const r = rows?.find((x) => x.date === date);
+  return r ? servedComposite(r).composite : null;
 }
 
 // Which read path produced a regime response (issue #1095): the compatibility

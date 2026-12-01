@@ -40,6 +40,10 @@
 //     walk-forward rows serve the days before it, so the served history is
 //     restated once, from the v5 line production already published, with no
 //     migration and no rewrite (D84).
+//   - The rows are returned as stored: a v5 row's `composite` cell holds the
+//     composite's rank since inception. Every reader serves it through the
+//     SDK's servedComposite (issue 1798): the composite is the 1/n panel mean
+//     and the stored cell is compositeRank.
 //
 // The compatibility tables are NOT held to this rule: their writers still
 // upsert the newest run's rows (last write wins), and the parity sweep

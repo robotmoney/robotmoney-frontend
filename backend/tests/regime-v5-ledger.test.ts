@@ -28,6 +28,7 @@ import { provisionAnalyticsToken } from "./support/automation-auth.ts";
 import { useCleanDatabasePerTest } from "./support/clean-db.ts";
 import { liveOn } from "./support/committed-inputs.ts";
 import { ASOF, DAYS, FIVE_KEYS, addDays, artifact, artifactKinds, regimeTable, runRegime, sourceFor, v5Observations } from "./support/regime-v5.ts";
+import { servedComposite, type StoredCompositeCells } from "../src/analytics/report/regime-projection.ts";
 
 useCleanDatabasePerTest(import.meta.file);
 
@@ -110,7 +111,9 @@ describe("three v5 runs through the ledger (issue 1753)", () => {
           // Its report names the artifacts the kept days came from: one per earlier run, in order.
           expect(run.results.regime.kept.artifactIds).toEqual(await Promise.all(runs.slice(0, k).map(async (r) => (await artifact(r.runId, "regime_beside_snapshots"))!.id)));
         }
-        expect(run.results.regime).toMatchObject({ asof: day, rows: beside.rows.length, methodology: "v5", compositePercentile: null, regime: asofRow.regime, composite: asofRow.composite });
+        // Issue 1798: the report names the composite (the panel mean) and compositeRank, the stored cell.
+        expect(run.results.regime).toMatchObject({ asof: day, rows: beside.rows.length, methodology: "v5", compositePercentile: null, regime: asofRow.regime, compositeRank: asofRow.composite });
+        expect(run.results.regime.composite).toBe(servedComposite(asofRow as unknown as StoredCompositeCells).composite);
 
         // Its vintage holds the five collected storage keys, among the regime keys.
         const vintage = (await findVintageByRunAndTool(run.runId, "regime"))!;

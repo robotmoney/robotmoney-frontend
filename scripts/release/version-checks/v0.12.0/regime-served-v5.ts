@@ -7,7 +7,10 @@
 //   - the newest succeeded regime run is stamped v5 (v4 no longer runs on the schedule);
 //   - GET /api/dashboards/regime-snapshots without `methodology` answers 200 naming `methodology: "v5"`, its latest
 //     snapshot is stamped v5 and has a label, and every history row is stamped v5 and has a label (no served series
-//     mixes v4 and v5 rows, and the unlabelled walk-forward rows stay off it).
+//     mixes v4 and v5 rows, and the unlabelled walk-forward rows stay off it);
+//   - every served row (latest and history) carries compositeRank, a number in [0, 1], the rank since inception the
+//     label is cut on, and its composite is the 1/n mean of the panel indices it has (issue 1798: the composite is the
+//     panel mean, never its rank).
 import type { VersionCheck } from "../../version-check.ts";
 
 export const SERVED = "v5";
@@ -27,6 +30,30 @@ interface ServedRow {
   date?: unknown;
   version?: unknown;
   regime?: unknown;
+  composite?: unknown;
+  compositeRank?: unknown;
+  macroIndex?: unknown;
+  onchainIndex?: unknown;
+  factorIndex?: unknown;
+}
+
+export const PANEL_INDICES = ["macroIndex", "onchainIndex", "factorIndex"] as const;
+
+/**
+ * PURE. Why one served v5 row's composite is not the 1/n mean of the panel indices it has, or why it has no
+ * compositeRank in [0, 1] (issue 1798); empty when both hold. v5 averages the panels present that day ("rebase").
+ */
+export function servedCompositeProblems(row: ServedRow): string[] {
+  const at = String(row.date);
+  const out: string[] = [];
+  const rank = row.compositeRank;
+  if (typeof rank !== "number" || !Number.isFinite(rank) || rank < 0 || rank > 1) out.push(`${at}: compositeRank is ${JSON.stringify(rank ?? null)}, not a number in [0, 1]`);
+  const xs = PANEL_INDICES.map((k) => row[k]).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  if (xs.length === 0) return [...out, `${at}: no panel index to average`];
+  if (typeof row.composite !== "number") return [...out, `${at}: no composite`];
+  const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
+  if (Math.abs(mean - row.composite) > 1e-12) out.push(`${at}: composite ${row.composite} is not the 1/n mean ${mean} of its panel indices`);
+  return out;
 }
 
 /** PURE. Why the default regime-snapshots answer is not the v5 line; empty when it is. */
@@ -52,6 +79,10 @@ export function servedAnswerProblems(res: { status: number; text: string }): str
   if (other.length > 0) out.push(`${other.length} history row(s) are not stamped ${SERVED}, the first ${String(other[0]!.date)} (${String(other[0]!.version ?? "(none)")})`);
   const unlabelled = history.filter((h) => h.regime == null);
   if (unlabelled.length > 0) out.push(`${unlabelled.length} history row(s) have no label, the first ${String(unlabelled[0]!.date)}`);
+  // Issue 1798: every served row is the panel mean with its rank beside it. At most three rows are named.
+  const composite = [...(latest ? [latest] : []), ...history].flatMap(servedCompositeProblems);
+  out.push(...composite.slice(0, 3));
+  if (composite.length > 3) out.push(`${composite.length - 3} more composite problem(s)`);
   return out;
 }
 

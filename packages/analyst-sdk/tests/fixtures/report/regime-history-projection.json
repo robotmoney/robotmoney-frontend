@@ -397,6 +397,7 @@
     "latest": {
       "date": "2026-09-03",
       "composite": 0.71,
+      "compositeRank": null,
       "compositePercentile": 80,
       "regime": "risk_on",
       "macroRegime": "neutral",
@@ -493,6 +494,7 @@
       {
         "date": "2026-09-01",
         "composite": 0.5,
+        "compositeRank": null,
         "compositePercentile": 60,
         "regime": "neutral",
         "macroRegime": "neutral",
@@ -514,6 +516,7 @@
       {
         "date": "2026-09-02",
         "composite": 0.52,
+        "compositeRank": null,
         "compositePercentile": 62.5,
         "regime": "neutral",
         "macroRegime": "neutral",
@@ -535,6 +538,7 @@
       {
         "date": "2026-09-03",
         "composite": 0.71,
+        "compositeRank": null,
         "compositePercentile": 80,
         "regime": "risk_on",
         "macroRegime": "neutral",
@@ -591,6 +595,7 @@
     "latest": {
       "date": "2026-09-03",
       "composite": 0.71,
+      "compositeRank": null,
       "compositePercentile": 80,
       "regime": "risk_on",
       "macroRegime": "neutral",
@@ -694,6 +699,7 @@
       {
         "date": "2026-09-01",
         "composite": 0.5,
+        "compositeRank": null,
         "compositePercentile": 60,
         "regime": "neutral",
         "macroRegime": "neutral",
@@ -715,6 +721,7 @@
       {
         "date": "2026-09-02",
         "composite": 0.52,
+        "compositeRank": null,
         "compositePercentile": 62.5,
         "regime": "neutral",
         "macroRegime": "neutral",
@@ -736,6 +743,7 @@
       {
         "date": "2026-09-03",
         "composite": 0.71,
+        "compositeRank": null,
         "compositePercentile": 80,
         "regime": "risk_on",
         "macroRegime": "neutral",

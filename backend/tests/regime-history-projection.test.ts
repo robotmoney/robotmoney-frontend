@@ -22,6 +22,7 @@ function fullSnapshot(overrides: Partial<RegimeSnapshot> = {}): RegimeSnapshot {
   return {
     date: "2026-09-01",
     composite: 0.5,
+    compositeRank: null,
     compositePercentile: 60,
     regime: "neutral",
     macroRegime: "neutral",

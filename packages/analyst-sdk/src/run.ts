@@ -289,6 +289,8 @@ export function buildReport(run: RunResult, opts: { full?: boolean } = {}) {
     signed: at(result.signed[ind.id]),
     weight: result.weightsByPanel[ind.panel]?.[ind.id] ?? null,
   }));
+  // Under v5 the label is cut on compositeRank (issue 1798); a version without one states no such key.
+  const rank = result.compositeRank;
   return {
     version: run.version,
     asof: dateAxis[last] ?? null,
@@ -296,6 +298,7 @@ export function buildReport(run: RunResult, opts: { full?: boolean } = {}) {
     regime: {
       label: result.regime[last] ?? null,
       composite: at(result.composite),
+      ...(rank ? { compositeRank: at(rank) } : {}),
       compositePercentile: at(result.compositePercentile),
       panels,
     },
@@ -308,6 +311,7 @@ export function buildReport(run: RunResult, opts: { full?: boolean } = {}) {
           series: dateAxis.map((date, i) => ({
             date,
             composite: result.composite[i]!,
+            ...(rank ? { compositeRank: rank[i]! } : {}),
             compositePercentile: result.compositePercentile[i]!,
             regime: result.regime[i] ?? null,
           })),

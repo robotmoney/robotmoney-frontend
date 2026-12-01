@@ -5,8 +5,8 @@
 // never changes. It is its date, its panel indices and its signed scores. A
 // first run walks forward from its own inputs; a later run computes only its
 // own day. The kept days are laid on one daily axis (a day with no kept figure
-// is a gap) and the composite mean, the composite and every label are derived
-// from them in date order. All of it is causal, so a day computed alone equals
+// is a gap) and the composite (the mean), its rank (compositeRank) and every
+// label are derived from them in date order. All of it is causal, so a day computed alone equals
 // the same day inside a longer walk, and a day published late does not change
 // a row already published.
 //
@@ -105,10 +105,10 @@ export function walkForward(scores: DayScores, end: number, opts: KeptOptions = 
 
 /**
  * Lay the kept days on `dateAxis` (a day with none is a gap) and derive, in
- * date order, the composite mean, the composite (its mid-rank within every
- * kept mean up to the day, under composite normalisation "percentile") and the
- * labels: the composite label cut on the composite, each panel label on its
- * panel index, both smoothed by smoothRegimes.
+ * date order, the composite (the mean), compositeRank (its mid-rank within
+ * every kept mean up to the day, under composite normalisation "percentile")
+ * and the labels: the composite label cut on compositeRank (labelSeries), each
+ * panel label on its panel index, both smoothed by smoothRegimes.
  */
 export function deriveKeptRecord(dateAxis: string[], days: readonly KeptDay[], opts: KeptOptions = {}): KeptRecord {
   return keptRecord(dateAxis, days, settings(opts));
@@ -140,8 +140,10 @@ export function computeKeptRegime(
 
 /**
  * The rows a run publishes, in the stored row shape: one for every day it
- * computed that has a composite mean. `composite` and `regime` are null before
- * the record holds enough means, so a later run can rebuild the record from the
+ * computed that has a composite. The stored `composite` cell holds the label
+ * series, compositeRank under v5 (issue 1798: servedComposite serves the mean
+ * and the rank at read time). It and `regime` are null before the record
+ * holds enough means, so a later run can rebuild the record from the
  * rows; a reader serves only the rows that have a label. No trailing percentile
  * exists, so every percentile field is null. The as-of row also carries the
  * indicator details, the panel weights with their fit date (the as-of day), the

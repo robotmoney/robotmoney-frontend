@@ -19,8 +19,9 @@ export interface RegimeMethod {
 export const REGIME_METHOD: RegimeMethod;
 
 /**
- * Classify a regime composite score into its canonical label.
- * composite < REGIME_RISK_OFF → "risk_off"; composite >= REGIME_RISK_ON → "risk_on"; else "neutral".
+ * Classify the series the regime label is cut on into its canonical label:
+ * the composite under v4, its rank since inception (compositeRank) under v5
+ * (issue 1798). value < REGIME_RISK_OFF → "risk_off"; value >= REGIME_RISK_ON → "risk_on"; else "neutral".
  */
 export function classifyRegime(composite: number): RegimeLabel;
 

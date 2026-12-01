@@ -41,11 +41,13 @@ export interface CorrelationExtras {
   eth: Point[];
 }
 
-// What computeCorrelations reads of a regime result (issue 1751): the composite,
-// the panel indices and, optionally, which panels (default PANELS). A whole
-// RegimeComputeResult has this shape.
+// What computeCorrelations reads of a regime result (issue 1751): the composite
+// (and, under v5, compositeRank: the composite row reads the label series,
+// issue 1798), the panel indices and, optionally, which panels (default
+// PANELS). A whole RegimeComputeResult has this shape.
 export interface CorrelationInput {
   composite: number[];
+  compositeRank?: number[];
   panelIndices: Record<string, number[]>;
   panels?: readonly string[];
 }
@@ -57,7 +59,8 @@ export function computeCorrelations(
   result: CorrelationInput,
   extras: CorrelationExtras,
 ): CorrelationsPayload {
-  const indices: Record<string, number[]> = { composite: result.composite };
+  // The composite row correlates the label series (issue 1798): compositeRank under v5.
+  const indices: Record<string, number[]> = { composite: result.compositeRank ?? result.composite };
   for (const p of result.panels || PANELS) indices[p] = result.panelIndices[p];
   const priceMaps: Record<string, Map<string, number>> = {
     spx: toDateMap(extras.spx),

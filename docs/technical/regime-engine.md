@@ -45,6 +45,11 @@ by the kept driver of the same engine (`keptHistory`, §8.3, §13), not by
 computable and readable by an explicit methodology. Sections 2 to 11 describe
 the recompute model those versions share; §13 states where `v5` differs.
 
+**The composite is the 1/n panel mean under every version** (issue 1798,
+D100). Under `v5` the label is cut on a second figure, `compositeRank`: the
+mid-rank of that mean among every kept mean since inception. The served
+answer carries both (§13.3, §13.5).
+
 Since issue 1765 `computeRegime` is the recompute driver of the SDK's staged
 regime engine (`packages/analyst-sdk/src/engine/`, §8.3): every figure comes
 from its score, fit and combine stages, and `analyze/compute.ts` keeps the
@@ -202,9 +207,10 @@ a published number ships with a new methodology version.
 ## 5. Panel → composite → bucketing → smoothing
 
 This section is the recompute model of `v3` and `v4`. The served methodology,
-`v5` (issue 1791), keeps the bucketing and smoothing below, and cuts them on a
-different composite: the mid-rank of the equal-weight panel mean within every
-kept mean to date, with each panel's weights refit every day (§13.2, §13.3).
+`v5` (issue 1791), keeps the composite (the equal-weight panel mean), the
+bucketing and the smoothing below, and cuts the label on a different series:
+`compositeRank`, the mid-rank of the composite within every kept mean to date,
+with each panel's weights refit every day (§13.2, §13.3; issue 1798, D100).
 
 - **Panel index** — the weighted mean of that panel's sign-aligned percentiles
   on each day (`weightedMeanOnDay`, `engine/combine.ts`), using the
@@ -2565,12 +2571,20 @@ day is its date, its panel indices and its signed scores. The module lays the
 kept days on one daily axis, where a day with no kept figure is a gap, and
 derives in date order:
 
-- **Composite mean** m(t): the equal-weight mean of the included panel indices
-  present on t. It is undefined when none is present.
-- **Composite** c(t): the mid-rank of m(t) within every kept mean up to and
-  including t. It needs 30 means.
-- **Labels.** The composite label is cut at 0.33 and 0.67 on c and smoothed by
+- **Composite** m(t) (`composite`): the equal-weight mean of the included panel
+  indices present on t. It is undefined when none is present.
+- **Composite rank** r(t) (`compositeRank`): the mid-rank of m(t) within every
+  kept mean up to and including t. It needs 30 means.
+- **Labels.** The composite label is cut at 0.33 and 0.67 on r and smoothed by
   `smoothRegimes`. Each panel label follows the same rule on its panel index.
+  Whether the label should be cut on m instead of r is an open owner decision
+  (D100 item 6).
+
+Before issue 1798 the SDK named m `compositeMean` and r `composite` (D96 item
+4). `compositeMean` stays a deprecated alias of the composite for one SDK
+minor. Every reader of the label series (the labels, the correlations' composite
+row, the portfolio backtests' series and the stored row) reads `labelSeries`:
+r under `v5`, the composite under `v3` and `v4`.
 
 A kept day never changes, and a day published late does not change a row already
 published. `compositePercentile` and the panel percentiles are null: `v5` has no
@@ -2658,6 +2672,22 @@ when it names `v5`; an API before issue 1791 answered `v4` with no
 methodology, and the page then reads its data file. The release post-seal
 check (`scripts/release/sdk-lib.ts`) and the release replay tool replay the
 newest run of the served line.
+
+**The stored cell and the served figures (issue 1798, D100).** A `v5` row's
+stored `composite` cell holds r, for frozen rows and every new run, so no
+artifact byte, checksum or golden changed and no migration ran. Every reader of
+stored rows serves two figures through one SDK mapping, `servedComposite`
+(`report/regime-snapshots.ts`): `compositeRank` is the stored cell, and
+`composite` is `panelMean` of the row's panel indices over
+`REGIME_PUBLISHED_PANELS.v5`, bit-identical to the kept record's m. The
+regime-snapshots answer (every row, and the summary view), the swarm brief
+(`composite_rank`), the session regime summary (`composite_rank`), the
+`/optimizers` answer (`regime_model.compositeRank`, the frozen artifact's
+stored figure, beside the line's mean for its as-of day) and the pre-rendered
+regime page apply it. `v3` and `v4` rows are served as stored, with
+`compositeRank` null. The site prints the composite and states the rank in
+words; the dial's dot and its 0.33 / 0.67 cuts sit on `compositeRank`, and on
+`composite` when an older API sends no rank.
 
 The five raw series are collected by every regime run as collected series
 (§2.1). The committed-inputs read takes a methodology parameter (repeated, it

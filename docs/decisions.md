@@ -6935,3 +6935,20 @@ This amendment replaces items 2, 3, 9 and 10, and the first rejection, for the p
 
 **Rejected.** Storing the result on the `v5` as-of row's backtest or an extras field: the `v5` reference backtest must not change, and rich detail moves out of rows (issue 1765). Writing it to the `regime_snapshots` table, which a `v5` run never writes (D96 item 7). A dated published line selected per day under D83: the route serves the newest run's result, and past results stay in the frozen artifacts and the archives. A new timer, env key, compose change or cron change.
 
+
+## D100 — The `v5` composite is the 1/n panel mean, and its since-inception rank is a separate field, `compositeRank` (issue 1798; amends D96 item 4)
+
+**Status:** proposed. Drafted by the agent with issue 1798 (pr 1799) from the owner's finding of 2026-11-30 ("we have confused rank for composite"); the owner accepts it. `packages/analyst-sdk/src/engine/combine.ts` (`Combined`, `labelSeries`), `packages/analyst-sdk/src/engine/history.ts` (`KeptRecord`, `RegimeComputeResult`), `packages/analyst-sdk/src/report/regime-snapshots.ts` (`servedComposite`, `servedSnapshot`), `packages/analyst-sdk/src/report/optimizers.ts` (`shapeOptimizers`), `backend/src/swarm/domain.ts`, `backend/src/api/routes/dashboards.ts`, `contract/src/dashboards.d.ts`, `contract/src/swarm.d.ts`. Methodology in [`docs/technical/regime-engine.md` §13.3 and §13.5](technical/regime-engine.md#13-methodology-v5-the-served-line-issues-1753-and-1791-d96).
+
+**Decision.**
+
+1. **D96 item 4, amended.** The composite is the equal-weight mean of the included panels present that day, under every version, as D84 and D89 define it. Under `v5` the mid-rank of that mean within every kept mean to date is a second figure, `compositeRank`. The composite label is cut on `compositeRank` at 0.33 and 0.67, with the 5-day confirmation and the 2-sigma fast track. No label, backtest, correlation, portfolio backtest or `/optimizers` figure moves.
+2. **Storage is unchanged.** A `v5` row's stored `composite` cell keeps holding the rank, for frozen rows and for every new run. No artifact byte, checksum or golden changes, and no migration runs.
+3. **One read-time mapping.** `servedComposite` maps a stored row of a version whose rules rank the composite (`compositeNormalisation` `"percentile"`): `compositeRank` is the stored cell, and `composite` is `panelMean` of the row's panel indices over the panels its published runs averaged, in order. It is bit-identical to the kept record's composite. Every reader of stored rows applies it: the regime-snapshots answer (full and summary), the swarm brief (`composite_rank`), the session regime summary (`composite_rank`), the `/optimizers` answer (`regime_model.compositeRank`) and the pre-rendered regime page.
+4. **`v3` and `v4`.** Their stored `composite` is already the mean and is served as is, with `compositeRank` null. `compositePercentile` is not reused: its window is trailing three years, not since inception.
+5. **The contract.** `compositeRank` is additive. The contract moves from 0.5.14 to 0.5.15, inside the served site's `apiRange` `^0.5.0`. The site uses `composite` for both figures when an older API sends no `compositeRank`.
+6. **Open owner decision.** Whether the label should be cut on the composite rather than on `compositeRank` is open. Nothing here moves the cut.
+
+**Why.** Under `v5` the field named `composite` held a rank. The home dial printed 0.02 as the composite on a day whose panel mean was 0.32, and the copy said the composite averages the three panels. The audit found no calculation bug: the mix-up was naming.
+
+**Rejected.** A new stored column or a backfill: every frozen artifact would change, or two copies of one figure would drift. Reusing `compositePercentile` for the rank: a different window under `v3` and `v4`. Moving the label cut in the same change: an owner decision (item 6).

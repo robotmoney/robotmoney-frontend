@@ -36,14 +36,17 @@ export interface RegimeComputeResult {
   panelIndices: Record<string, number[]>;
   panelPercentiles: Record<string, number[]>;
   panelRegimes: Record<string, (string | null)[]>;
+  /** The composite: the 1/n mean of the included panel indices (issue 1798). */
   composite: number[];
+  /** The composite's rank the label is cut on, only under composite normalisation "percentile" (v5, issue 1798). */
+  compositeRank?: number[];
   compositePercentile: number[];
   regime: (string | null)[];
   /** The fit date of `weightsByPanel` (issue 1739): the refresh date those weights came from. */
   weightFitDate: string | null;
   /** Every fit of the run, only when the caller passes `recordWeightFits`. */
   weightFits?: { date: string; weights: Record<string, Record<string, number>> }[];
-  /** The mean of the panel indices, only under composite normalisation "percentile" (issue 1753): `composite` is its rank. */
+  /** @deprecated The same array as `composite` (issue 1798), only under composite normalisation "percentile". */
   compositeMean?: number[];
   // Legacy convenience fields, populated when the panel was computed.
   macroIndex?: number[];
@@ -173,6 +176,7 @@ function recomputedSet(dateAxis: string[], scores: StageScores, fits: readonly P
     weightFitDate: last ? dateAxis[last.day]! : null,
   };
   if (recordWeightFits) out.weightFits = fits.map((f) => ({ date: dateAxis[f.day]!, weights: Object.fromEntries(panels.map((p) => [p, { ...f.weights[p] }])) }));
+  if (c.compositeRank) out.compositeRank = c.compositeRank;
   if (c.compositeMean) out.compositeMean = c.compositeMean;
   if (panels.includes("macro")) {
     out.macroIndex = panelIndices.macro;
@@ -220,10 +224,12 @@ export interface KeptRecord {
   /** Whether the day has a kept figure. */
   kept: boolean[];
   panelIndices: Record<string, number[]>;
-  /** m(t): the equal-weight mean of the included panel indices present that day. */
-  compositeMean: number[];
-  /** c(t): the composite the methodology publishes. */
+  /** m(t), the composite: the equal-weight mean of the included panel indices present that day (issue 1798). */
   composite: number[];
+  /** r(t): the mid-rank of m(t) within every kept mean up to the day, under composite normalisation "percentile"; the composite label is cut on it. */
+  compositeRank?: number[];
+  /** @deprecated The same array as `composite` (issue 1798). */
+  compositeMean: number[];
   regime: (string | null)[];
   panelRegimes: Record<string, (string | null)[]>;
 }
@@ -290,10 +296,10 @@ export function keptDay(scores: DayScores, k: number, fit: DayFit): KeptDay {
 
 /**
  * Lay the kept days on `dateAxis` (a day with none is a gap) and derive, in
- * date order, the composite mean, the composite (its mid-rank within every
- * kept mean up to the day, under composite normalisation "percentile") and the
- * labels: the composite label cut on the composite, each panel label on its
- * panel index, both smoothed by smoothRegimes. A day off the axis, or given
+ * date order, the composite (the mean), its rank (compositeRank: its mid-rank
+ * within every kept mean up to the day, under composite normalisation
+ * "percentile") and the labels: the composite label cut on labelSeries, each
+ * panel label on its panel index, both smoothed by smoothRegimes. A day off the axis, or given
  * twice, is a RangeError.
  */
 export function keptRecord(dateAxis: string[], days: readonly KeptDay[], s: Pick<KeptSettings, "rules" | "panels" | "included">): KeptRecord {
@@ -312,7 +318,9 @@ export function keptRecord(dateAxis: string[], days: readonly KeptDay[], s: Pick
     }
   }
   const c = combinePanels(panelIndices, dateAxis.length, { rules: s.rules, panels: s.panels, included: s.included, percentiles: false, withMean: true });
-  return { dateAxis, kept, panelIndices, compositeMean: c.compositeMean!, composite: c.composite, regime: c.regime, panelRegimes: c.panelRegimes };
+  const out: KeptRecord = { dateAxis, kept, panelIndices, composite: c.composite, compositeMean: c.composite, regime: c.regime, panelRegimes: c.panelRegimes };
+  if (c.compositeRank) out.compositeRank = c.compositeRank;
+  return out;
 }
 
 /**
@@ -364,6 +372,7 @@ export function keptComputeResult(run: KeptRegimeRun, panels: Panel[]): RegimeCo
     weightFitDate: dateAxis[dateAxis.length - 1] ?? null,
     compositeMean: record.compositeMean,
   };
+  if (record.compositeRank) out.compositeRank = record.compositeRank;
   for (const p of panels) {
     out[`${p}Index`] = out.panelIndices[p];
     out[`${p}Percentile`] = out.panelPercentiles[p];

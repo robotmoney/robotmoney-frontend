@@ -124,12 +124,16 @@ export async function computeModel(run: LedgerRun, x: ComputeModelInput): Promis
     analyzeStatus = "warn";
   }
   const last = dateAxis.length - 1;
+  // The composite is the 1/n panel mean; under v5 the label is cut on its rank, compositeRank (issue 1798).
+  const rank = composite.compositeRank;
   const figure = {
     composite: nn(composite.composite[last]),
+    ...(rank ? { compositeRank: nn(rank[last]) } : {}),
     compositePercentile: nn(composite.compositePercentile[last]),
     regime: composite.regime[last] ?? null,
   };
-  log.stage("analyze", analyzeStatus, `computed regime ${version} composite=${figure.composite} regime=${figure.regime ?? "insufficient_history"}`, t0);
+  const rankText = rank ? ` compositeRank=${figure.compositeRank}` : "";
+  log.stage("analyze", analyzeStatus, `computed regime ${version} composite=${figure.composite}${rankText} regime=${figure.regime ?? "insufficient_history"}`, t0);
   log.artifact("analyze", "regime-composite", figure);
 
   t0 = new Date();

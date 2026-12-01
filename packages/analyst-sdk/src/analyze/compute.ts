@@ -50,7 +50,7 @@ export type { RegimeComputeResult } from "../engine/history.ts";
 export { lookbackDays } from "../engine/score.ts";
 export { WeightAnchorOutOfRangeError, fitPanelWeights } from "../engine/fit.ts";
 export {
-  CONFIRMATION_DAYS, FAST_TRACK_SIGMA, SIGMA_LOOKBACK_DAYS, bucketFn, panelMean, regimeLabels, smoothRegimes, weightedMeanOnDay,
+  CONFIRMATION_DAYS, FAST_TRACK_SIGMA, SIGMA_LOOKBACK_DAYS, bucketFn, labelSeries, panelMean, regimeLabels, smoothRegimes, weightedMeanOnDay,
 } from "../engine/combine.ts";
 
 /** computeRegime's options (issue 1765): every argument after the date axis, by name. */

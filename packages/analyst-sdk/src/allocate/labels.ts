@@ -12,6 +12,7 @@ import { runRegime, requireComplete, BACKFILL_START, type RunResult } from "../r
 import { INDICATORS, PANELS, type Panel } from "../analyze/indicators.ts";
 import { combineAggressiveN, combineConservativeN } from "../analyze/backtest.ts";
 import { CURRENT_REGIME_VERSION } from "../analyze/regime-versions.ts";
+import { labelSeries } from "../engine/combine.ts";
 
 export type RegimeState = "risk_off" | "neutral" | "risk_on";
 
@@ -41,7 +42,11 @@ export interface AsofLabel {
   /** Panel labels combined: any risk_off wins (conservative), or the majority (aggressive). */
   conservative: RegimeState | null;
   aggressive: RegimeState | null;
-  /** The composite the label is cut on (since v4, issue 1652), 0..1 with high meaning risk-on. */
+  /**
+   * The series the label is cut on, 0..1 with high meaning risk-on: the
+   * composite since v4 (issue 1652), its rank compositeRank under v5 (issue
+   * 1798), so no allocation input moves.
+   */
   composite: number | null;
   /** The composite's 3y rolling percentile. Information only: no label or signal reads it. */
   compositePercentile: number | null;
@@ -141,7 +146,7 @@ export function labelAt(run: RunResult, date: string, asof: string): AsofLabel {
     label: state(r.regime[i]),
     conservative: state(combineConservativeN(panelLabels)),
     aggressive: state(combineAggressiveN(panelLabels)),
-    composite: finite(r.composite[i]),
+    composite: finite(labelSeries(r)[i]),
     compositePercentile: finite(r.compositePercentile[i]),
     panels,
     indicators,

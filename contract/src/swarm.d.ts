@@ -257,7 +257,10 @@ export interface SwarmTakeReceipt {
 // JSON shape) — the camelCase DTO seam stops at the session's top-level keys.
 export interface RegimeHistoryPoint {
   date: string;
+  /** The composite: the 1/n mean of the panel indices (issue 1798). */
   composite: number | null;
+  /** The composite's rank since inception, the series the label is cut on (v5). Absent on an older stored summary. */
+  composite_rank?: number | null;
   /** null on a session aggregated after issue 1660 (D86); a number only on an older stored summary. */
   composite_percentile: number | null;
   regime: RegimeLabel;
@@ -271,7 +274,10 @@ export interface RegimeHistoryPoint {
 // Field names are snake_case on purpose — this object is stored and served
 // verbatim (archive fixtures and live sessions share the shape).
 export interface RegimeSummary {
+  /** The composite: the 1/n mean of the panel indices (issue 1798). */
   composite: number;
+  /** The composite's rank since inception, the series the label is cut on (v5); null under v3 and v4. Absent on an older stored summary. */
+  composite_rank?: number | null;
   /** null on a session aggregated after issue 1660 (D86): the swarm reads `composite`. A number only on an older stored summary. */
   composite_percentile: number | null;
   regime: RegimeLabel;

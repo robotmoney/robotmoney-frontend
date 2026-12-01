@@ -4,6 +4,8 @@
 // The served shapes are declared here because the SDK installs alone; a backend
 // test asserts they and the contract package's shapes are assignable both ways.
 import type { CorrelationsPayload } from "../analyze/correlations.ts";
+import { isRegimeVersion, REGIME_COMPOSITE_NORMALISATION, REGIME_MISSING_PANEL, REGIME_PUBLISHED_PANELS } from "../analyze/regime-versions.ts";
+import { panelMean } from "../engine/combine.ts";
 import { SNAPSHOT_COLUMNS, type SnapshotColumn } from "./snapshot-columns.ts";
 
 export type AnalyticsProvenance = "live" | "hermetic" | "fixture" | "seed";
@@ -51,7 +53,10 @@ export interface ServedBacktestMetrics {
 
 export interface RegimeSnapshot {
   date: string;
+  /** The composite: the 1/n mean of the included panel indices (issue 1798). */
   composite: number | null;
+  /** The composite's mid-rank among every kept mean since inception, the series the label is cut on (v5); null under v3 and v4. */
+  compositeRank: number | null;
   compositePercentile: number | null;
   regime: string | null;
   macroRegime: string | null;
@@ -80,6 +85,72 @@ export interface RegimeSnapshot {
 // A RegimeSnapshot as it appears in the response's `history` array (issue #866a).
 export type RegimeHistoryPoint = Omit<RegimeSnapshot, "backtest" | "correlations" | "indicators" | "percentiles">;
 
+// A stored row as rowToSnapshot reads it: one key per SNAPSHOT_COLUMNS entry,
+// before servedComposite (a v5 row's `composite` cell still holds the rank).
+export type StoredRegimeSnapshot = Omit<RegimeSnapshot, "compositeRank">;
+
+// ─── The served composite (issue 1798) ───────────────────────────────────────
+// A v5 row stores the composite's since-inception rank in its `composite`
+// cell (D96 item 4; no artifact byte changes). Every reader of a stored row
+// serves two figures instead: `composite`, the 1/n mean of the row's included
+// panel indices (panelMean under the version's missing-panel rule, over the
+// panels its published runs averaged, in order: the exact numbers the kept
+// record averaged, so the mean is bit-identical to its `composite`), and
+// `compositeRank`, the stored cell. A v3 or v4 row's `composite` is already
+// the mean: it is served as is, with compositeRank null.
+
+/** The two composite figures a stored row is served with. */
+export interface ServedComposite {
+  composite: number | null;
+  compositeRank: number | null;
+}
+
+/** What servedComposite reads of a stored row. */
+export interface StoredCompositeCells {
+  version?: string | null;
+  composite: number | null;
+  macroIndex?: number | null;
+  onchainIndex?: number | null;
+  factorIndex?: number | null;
+}
+
+/** Whether a version's stored `composite` cell holds the composite's rank (composite normalisation "percentile": v5). */
+export function storesCompositeRank(version: unknown): boolean {
+  return isRegimeVersion(version) && REGIME_COMPOSITE_NORMALISATION[version] === "percentile";
+}
+
+/** The served composite and compositeRank of one stored row (issue 1798). */
+export function servedComposite(row: StoredCompositeCells): ServedComposite {
+  const version = row.version;
+  if (!isRegimeVersion(version) || !storesCompositeRank(version)) return { composite: row.composite, compositeRank: null };
+  const cells: Record<string, number | null | undefined> = { macro: row.macroIndex, onchain: row.onchainIndex, factor: row.factorIndex };
+  const indices = REGIME_PUBLISHED_PANELS[version].map((p) => {
+    const v = cells[p];
+    return typeof v === "number" ? v : NaN;
+  });
+  const mean = panelMean(indices, REGIME_MISSING_PANEL[version]);
+  return { composite: Number.isFinite(mean) ? mean : null, compositeRank: row.composite };
+}
+
+/**
+ * A stored snapshot as served: servedComposite applied once, compositeRank
+ * placed right after `composite`. A snapshot that already has compositeRank is
+ * returned as is.
+ */
+export function servedSnapshot<T extends StoredRegimeSnapshot>(s: T): T & { compositeRank: number | null } {
+  if ((s as { compositeRank?: unknown }).compositeRank !== undefined) return s as T & { compositeRank: number | null };
+  const served = servedComposite(s);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(s)) {
+    if (k !== "composite") out[k] = v;
+    else {
+      out.composite = served.composite;
+      out.compositeRank = served.compositeRank;
+    }
+  }
+  return out as T & { compositeRank: number | null };
+}
+
 // Postgres hands numerics back as text; coerce to number|null. `null`/undefined
 // stay null so the DTO's nullable panel fields are honest.
 export const num = (v: unknown): number | null => (v == null ? null : Number(v));
@@ -89,7 +160,7 @@ export const num = (v: unknown): number | null => (v == null ? null : Number(v))
 // number cell goes through num(), a date to its YYYY-MM-DD day, a label as read,
 // and any other empty cell to the column's empty value (null, {} or [], fresh
 // for each row). The dashboard-level blobs carry data only on the as-of row.
-export function rowToSnapshot(r: any): RegimeSnapshot {
+export function rowToSnapshot(r: any): StoredRegimeSnapshot {
   const out: Record<string, unknown> = {};
   for (const c of SNAPSHOT_COLUMNS) {
     const v = r[c.column];
@@ -98,7 +169,7 @@ export function rowToSnapshot(r: any): RegimeSnapshot {
     else if (c.kind === "label") out[c.key] = v;
     else out[c.key] = v ?? freshEmpty(c.empty);
   }
-  return out as unknown as RegimeSnapshot;
+  return out as unknown as StoredRegimeSnapshot;
 }
 
 const freshEmpty = (empty: SnapshotColumn["empty"]): null | Record<string, never> | never[] => (empty === null ? null : Array.isArray(empty) ? [] : {});
@@ -119,7 +190,7 @@ const freshEmpty = (empty: SnapshotColumn["empty"]): null | Record<string, never
 // the live endpoint and the Playwright stub project history identically —
 // the parity this file's header promises, enforced by construction rather
 // than by two call sites staying in sync by hand.
-export function forHistory(s: RegimeSnapshot): RegimeHistoryPoint {
+export function forHistory<T extends StoredRegimeSnapshot>(s: T): Omit<T, "backtest" | "correlations" | "indicators" | "percentiles"> {
   const { backtest: _backtest, correlations: _correlations, indicators: _indicators, percentiles: _percentiles, ...rest } = s;
   return rest;
 }
@@ -252,12 +323,15 @@ export function computeRegimeSnapshotStaleness(
 // The pure part of GET /api/dashboards/regime-snapshots: `full` is the served
 // window, oldest first. `latest` keeps every field except backtest, which the
 // caller opts into (issue #866b); history rows are projected via forHistory
-// (issue #866a), so `latest` and `history[-1]` are separate objects.
+// (issue #866a), so `latest` and `history[-1]` are separate objects. Every
+// row is served through servedSnapshot (issue 1798): `composite` is the panel
+// mean and `compositeRank` the rank under v5.
 export function shapeRegimeSnapshots(
-  full: readonly RegimeSnapshot[],
+  stored: readonly StoredRegimeSnapshot[],
   serverDate: string,
   includeBacktest = false,
 ): { latest: RegimeSnapshot | null; history: RegimeHistoryPoint[]; staleness: RegimeStaleness } {
+  const full = stored.map(servedSnapshot);
   const latestFull = full.length ? full[full.length - 1]! : null;
   const staleness = computeRegimeSnapshotStaleness(latestFull?.indicators ?? null, serverDate);
   const latest = latestFull && !includeBacktest ? { ...latestFull, backtest: null } : latestFull;

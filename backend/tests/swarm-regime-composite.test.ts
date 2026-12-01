@@ -64,8 +64,8 @@ test("the rationale ladder check re-derives the stored rationale of a session wr
 
 test("an aggregated session's what_settles reads the composite, and its summary and text carry no percentile", async () => {
   await sql`
-    INSERT INTO regime_snapshots (date, composite, composite_percentile, regime, version)
-    VALUES ((clock_timestamp() AT TIME ZONE 'UTC')::date, 0.3767, 0.0306, 'risk_off', 'v5')`;
+    INSERT INTO regime_snapshots (date, composite, composite_percentile, regime, macro_index, onchain_index, factor_index, version)
+    VALUES ((clock_timestamp() AT TIME ZONE 'UTC')::date, 0.0306, 0.0306, 'risk_off', 0.3767, 0.3767, 0.3767, 'v5')`;
   const subj = rid("rc");
   await ic.ensureSubject(subj, "Regime composite subject");
   const session = await ic.openSession(subj);
@@ -85,7 +85,9 @@ test("an aggregated session's what_settles reads the composite, and its summary 
   await ic.aggregateSession(session.id);
 
   const [row] = (await sql`SELECT regime_summary, swarm_recommendation FROM swarm_sessions WHERE id = ${session.id}`) as any[];
+  // Issue 1798: the composite is the 1/n panel mean; the v5 row's stored cell is its rank.
   expect(row.regime_summary.composite).toBe(0.3767);
+  expect(row.regime_summary.composite_rank).toBe(0.0306);
   expect(row.regime_summary.composite_percentile).toBeNull();
   const rec = row.swarm_recommendation;
   expect(rec.disagreements.length).toBe(1);
