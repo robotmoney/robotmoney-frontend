@@ -161,7 +161,7 @@ test("the latest session: its facts, the judge's concerns as recorded, and every
   await expect(latest.locator(".rr-prose").last()).toHaveText("Whether to cut or add to Risk-off assets: the three views run from 46% to 58%, against a target of 50%.");
 
   const table = latest.locator(".sma__views table");
-  await expect(table.locator("thead th")).toHaveText(["Analyst", "Stance", /^Confidence/, "Risk-off assets", "Crypto", "US equities", "Commodities", "View"]);
+  await expect(table.locator("thead th")).toHaveText(["Analyst", "Stance", /^Confidence/, "Risk-off assets", "Crypto", "US equities", "Gold", "View"]);
   await expect(table.locator("tbody tr")).toHaveCount(3);
   await expect(table.locator("tbody tr").first().locator("td.q")).toHaveText(["60%", "46.0%", "8.0%", "20.0%", "26.0%", "View"]);
   await expect(table.locator("tbody tr").first().locator("td.q a")).toHaveAttribute("aria-label", "View Athena's signed view, session of 29 Nov 2026");
@@ -229,9 +229,9 @@ test("the history steps between the biggest moves, by mark, by arrow key, and pa
   await expect(history.locator(".sma__card")).toHaveCount(1);
 
   // The one target change on record, and the closed sleeve's band.
-  await expect(history.locator(".sma__flag")).toHaveText("4 Nov: Commodities replaces Small Cap Tokens; targets 50 / 7 / 29 / 14 in force");
+  await expect(history.locator(".sma__flag")).toHaveText("4 Nov: Gold replaces Small Cap Tokens; targets 50 / 7 / 29 / 14 in force");
   await expect(history.locator(".sma__bracket")).toHaveText("25 Oct to 27 Oct: no new weights, held at 24 Oct");
-  await expect(history.locator(".rr-area__legend li")).toContainText(["Risk-off assets", "Small Cap Tokens (until 4 Nov)", "Crypto", "US equities", "Commodities"]);
+  await expect(history.locator(".rr-area__legend li")).toContainText(["Risk-off assets", "Small Cap Tokens (until 4 Nov)", "Crypto", "US equities", "Gold"]);
   await expect(history.locator('.rr-area__svg polygon[data-mark="series"]')).toHaveCount(5);
 
   // 1M drops the bracket, which falls before it.

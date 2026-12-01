@@ -33,12 +33,12 @@ const STATE_LABEL = { risk_off: "Risk-off", neutral: "Neutral", risk_on: "Risk-o
 
 // One colour per asset group, the same on every ring, bar and picture: four
 // hues far apart, so no two groups can be confused. Risk-off is slate. The
-// data file keys commodities as `gold` (the bucket holds GLD).
+// data file keys the Gold sleeve as `gold` (the bucket holds GLD).
 const ASSET = {
   risk_off: { label: "Risk-off assets", colour: SERIES.slate },
   crypto: { label: "Crypto", colour: PALETTE.accent },
   us_equities: { label: "US equities", colour: SERIES.emerald },
-  gold: { label: "Commodities", colour: SERIES.sand },
+  gold: { label: "Gold", colour: SERIES.sand },
 };
 const RISK_ON = ["crypto", "us_equities", "gold"];
 const VOID = PALETTE.void;

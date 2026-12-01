@@ -31,7 +31,7 @@ const OTHER_COLOR = "#4a5268";
 const SLEEVE_HUES = new Set(BUCKET_ORDER.map((k) => bucketHue(k)));
 // Teal first: the largest outside holding gets the calmest hue.
 const ASSET_HUES = [SERIES.teal, ...CATEGORICAL.filter((h) => !SLEEVE_HUES.has(h) && h !== SERIES.teal)];
-// Gold moved to the Commodities sleeve after the framework manifest was
+// Gold tokens moved to the Gold sleeve (hard_assets) after the framework manifest was
 // written; the manifest still files it under Real World Assets.
 const SLEEVE_OVERRIDES = { GOLD: "hard_assets", PAXG: "hard_assets", XAUT: "hard_assets" };
 // Holdings beyond this fold into "Other", in the ring and in the chart.

@@ -1,5 +1,5 @@
 <!-- /optimizers: how the risk-on money is split. The regime sets the risk-on
-     share; one of six optimizers sets the mix of crypto, US equities and commodities
+     share; one of six optimizers sets the mix of crypto, US equities and gold
      inside it. Numbers: GET /api/dashboards/optimizers?methodology=v5, or
      public/data/optimizers.json (scripts/optimizers/build-data-file.ts) when the
      route has no v5 snapshot. Today's regime: methodology v5 from the regime API (?methodology=v5),
@@ -122,7 +122,7 @@
     <div class="rv__hero-art" x-data="orbitsHero()" aria-hidden="true"></div>
     <div class="rv__hero-inner">
       <h1 class="rv__title">Portfolio Optimizers</h1>
-      <p class="rv__hero-sub">The regime sets how much of the portfolio is in risk-on assets. An optimizer sets the mix of crypto, US equities and commodities inside that share. Six optimizers are shown here, each with today's mix and a backtest since 2018.</p>
+      <p class="rv__hero-sub">The regime sets how much of the portfolio is in risk-on assets. An optimizer sets the mix of crypto, US equities and gold inside that share. Six optimizers are shown here, each with today's mix and a backtest since 2018.</p>
     </div>
   </div>
 
@@ -184,7 +184,7 @@
             <ul class="rr-prose">
               <li><i :style="`background:${asset('crypto').colour}`" aria-hidden="true"></i>Crypto: BTC and ETH in equal amounts</li>
               <li><i :style="`background:${asset('us_equities').colour}`" aria-hidden="true"></i>US equities: S&P 500 index</li>
-              <li><i :style="`background:${asset('gold').colour}`" aria-hidden="true"></i>Commodities: gold (GLD)</li>
+              <li><i :style="`background:${asset('gold').colour}`" aria-hidden="true"></i>Gold: the gold price (GLD)</li>
             </ul>
           </div>
         </div>
@@ -197,7 +197,7 @@
         <span class="rr-sec__aside" x-show="data || loading" x-text="data ? `Prices to ${dateLong(data.asof)}` : ''"></span>
       </div>
       <div class="rr-prose rr-sub">
-        <p>Each optimizer sets weights for crypto, US equities and commodities from past daily returns. Weights are reset on the first trading day of each month.</p>
+        <p>Each optimizer sets weights for crypto, US equities and gold from past daily returns. Weights are reset on the first trading day of each month.</p>
       </div>
       <div class="op-cards">
         <template x-for="k in ['naive', 'inverse_vol', 'equal_risk', 'risk_budget', 'min_variance', 'markowitz']" :key="k">
@@ -220,14 +220,14 @@
                 <p class="rr-stat__sub op-readout" x-text="readout(k)"></p>
               </div>
               <div class="rr-prose">
-                <p x-show="k === 'naive'">Puts the same amount of money in crypto, US equities and commodities. It uses no data, so it is the baseline for the other five.</p>
+                <p x-show="k === 'naive'">Puts the same amount of money in crypto, US equities and gold. It uses no data, so it is the baseline for the other five.</p>
                 <p x-show="k === 'inverse_vol'">Gives each asset money in proportion to one over its volatility over the past year, so steadier assets get more. It ignores how the assets move together.</p>
                 <p x-show="k === 'equal_risk'">Sets the weights so each asset causes the same share of the mix's risk. It uses the volatility and covariance of the past year. It is also called equal risk or risk parity.</p>
-                <p x-show="k === 'risk_budget'">Works like risk budget: parity, but crypto causes 90% of the mix's risk. US equities and commodities cause 5% each.</p>
+                <p x-show="k === 'risk_budget'">Works like risk budget: parity, but crypto causes 90% of the mix's risk. US equities and gold cause 5% each.</p>
                 <p x-show="k === 'min_variance'">Picks the weights with the lowest expected swings for the whole mix, using the past year of returns. Crypto swings the most, so this optimizer holds little or no crypto.</p>
-                <p x-show="k === 'markowitz'">Uses an expected return for each asset: crypto 23.4%, US equities 7.5% and commodities 5.5% a year. It picks the weights with the highest Sharpe ratio, which is return above the cash rate divided by volatility. Covariance uses all daily returns since 2018.</p>
+                <p x-show="k === 'markowitz'">Uses an expected return for each asset: crypto 23.4%, US equities 7.5% and gold 5.5% a year. It picks the weights with the highest Sharpe ratio, which is return above the cash rate divided by volatility. Covariance uses all daily returns since 2018.</p>
               </div>
-              <p class="rr-meta__i rr-meta__i--list"><b x-show="k === 'naive'">w = 1/3 for each asset</b><b x-show="k === 'inverse_vol'">wᵢ = (1/σᵢ) ÷ (1/σ₁ + 1/σ₂ + 1/σ₃)</b><b x-show="k === 'equal_risk'">wᵢ(Σw)ᵢ ÷ wᵀΣw = 1/3 for each asset</b><b x-show="k === 'risk_budget'">wᵢ(Σw)ᵢ ÷ wᵀΣw = 90% crypto, 5% US equities, 5% commodities</b><b x-show="k === 'min_variance'">minimize wᵀΣw, with each w ≥ 0 and the weights adding to 1</b><b x-show="k === 'markowitz'">maximize (wᵀμ − r) ÷ √(wᵀΣw), with each w ≥ 0</b><span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="How to read the formula">i</button><span class="rm-tip__bub" role="tooltip" x-text="formulaTip(k)"></span></span></p>
+              <p class="rr-meta__i rr-meta__i--list"><b x-show="k === 'naive'">w = 1/3 for each asset</b><b x-show="k === 'inverse_vol'">wᵢ = (1/σᵢ) ÷ (1/σ₁ + 1/σ₂ + 1/σ₃)</b><b x-show="k === 'equal_risk'">wᵢ(Σw)ᵢ ÷ wᵀΣw = 1/3 for each asset</b><b x-show="k === 'risk_budget'">wᵢ(Σw)ᵢ ÷ wᵀΣw = 90% crypto, 5% US equities, 5% gold</b><b x-show="k === 'min_variance'">minimize wᵀΣw, with each w ≥ 0 and the weights adding to 1</b><b x-show="k === 'markowitz'">maximize (wᵀμ − r) ÷ √(wᵀΣw), with each w ≥ 0</b><span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="How to read the formula">i</button><span class="rm-tip__bub" role="tooltip" x-text="formulaTip(k)"></span></span></p>
               <p class="op-firm rr-stat__sub"><span class="rm-card-eyebrow">Inspired by</span><a class="rr-lnk" :href="firm(k).url" target="_blank" rel="noopener" x-text="firm(k).name"></a>. <span x-text="firm(k).text"></span></p>
               <div class="op-rings">
                 <div>

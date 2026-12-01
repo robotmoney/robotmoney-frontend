@@ -148,9 +148,9 @@ test("the targets table sets the swarm average against the targets in force", as
   await stub(page);
   await open(page);
   const rows = page.locator(".mpf__targets tbody tr");
-  await expect(rows.locator("th > span")).toHaveText(["Risk-off assets", "Crypto", "US equities", "Commodities"]);
+  await expect(rows.locator("th > span")).toHaveText(["Risk-off assets", "Crypto", "US equities", "Gold"]);
   await expect(rows.locator("td.mpf__holds")).toHaveText([
-    "USDC lending and savings: Aave, Morpho, Compound, Sky", "BTC and ETH, half each", "S&P 500", "Gold",
+    "USDC lending and savings: Aave, Morpho, Compound, Sky", "BTC and ETH, half each", "S&P 500", "The gold price (GLD)",
   ]);
   const col = (i: number) => rows.locator(`td:nth-of-type(${i})`);
   await expect(col(2)).toHaveText(["50.0%", "7.0%", "29.0%", "14.0%"]);
@@ -208,7 +208,7 @@ test("target history steps between the changes the briefs record, and marks the 
   // One band per sleeve the record holds, Small Cap Tokens in its own hue.
   await expect(hist.locator('.rr-area__svg polygon[data-mark="series"]')).toHaveCount(5);
   await expect(hist.locator(".rr-area__legend li")).toHaveText([
-    "Risk-off assets", "Small Cap Tokens (until 4 Nov)", "Crypto", "US equities", "Commodities", /^Update advised, not applied/,
+    "Risk-off assets", "Small Cap Tokens (until 4 Nov)", "Crypto", "US equities", "Gold", /^Update advised, not applied/,
   ]);
   await expect(hist.locator(".rr-area__svg line[stroke-dasharray]")).toHaveCount(4);
   await expect(hist.locator(".mpf__flag")).toHaveText(["4 Nov: targets 50 / 7 / 29 / 14 in force"]);
@@ -224,7 +224,7 @@ test("target history steps between the changes the briefs record, and marks the 
   const card = page.locator(".mpf__card");
   await expect(card.locator("strong")).toHaveText("4 Nov 2026 · Targets changed");
   await expect(card.locator(".mpf__mv")).toHaveText([
-    /Increase\s*US equities\s*0% to 29%\s*\+29\.0%/, /Commodities\s*new, 0% to 14%\s*\+14\.0%/, /Crypto\s*0% to 7%\s*\+7\.0%/,
+    /Increase\s*US equities\s*0% to 29%\s*\+29\.0%/, /Gold\s*new, 0% to 14%\s*\+14\.0%/, /Crypto\s*0% to 7%\s*\+7\.0%/,
     /Decrease\s*Risk-off assets\s*95% to 50%\s*−45\.0%/, /Small Cap Tokens\s*removed, 5% to 0%\s*−5\.0%/,
   ]);
   await expect(card.locator(".mpf__cardfoot")).toContainText("In force from 4 Nov 2026, the date the targets carry.");
@@ -255,7 +255,7 @@ test("target history steps between the changes the briefs record, and marks the 
   // Target changes: newest first, real "from" weights, a closed sleeve in its own column.
   const rows = hist.locator(".mpf__changes tbody tr");
   await expect(hist.locator(".mpf__changes thead th")).toHaveText([
-    "In force from", "Risk-off assets", "Small Cap Tokens", "Crypto", "US equities", "Commodities", "Largest change", /^First session on these targets/,
+    "In force from", "Risk-off assets", "Small Cap Tokens", "Crypto", "US equities", "Gold", "Largest change", /^First session on these targets/,
   ]);
   await expect(rows).toHaveText([
     /4 Nov 2026\s*50\.0%\s*–\s*7\.0%\s*29\.0%\s*14\.0%\s*Risk-off assets −45\.0%\s*7 Nov 2026/,

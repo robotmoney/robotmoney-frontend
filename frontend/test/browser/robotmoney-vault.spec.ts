@@ -270,8 +270,9 @@ test.describe("on a phone", () => {
     }));
     expect(widths.page).toBe(0);
     // The holdings and model tables scroll in their box; the empty rebalances
-    // table fits, so its fact line reads whole.
-    expect(widths.wraps.map((w) => [/vlt__(hold|model|rb)/.exec(w.table)![1], w.scrolls])).toEqual([["hold", true], ["rb", false], ["model", true]]);
+    // table fits, so its fact line reads whole, and so does the FAQ's table of
+    // what protects the money.
+    expect(widths.wraps.map((w) => [/vlt__(hold|model|rb|protect)/.exec(w.table)![1], w.scrolls])).toEqual([["hold", true], ["rb", false], ["model", true], ["protect", false]]);
     // The judge's chip sits beside its label on the strip's one hairline row,
     // as every other figure does, and inside the page.
     const judged = page.locator("#swarm .rr-meta__i").filter({ hasText: "Judge advised" });

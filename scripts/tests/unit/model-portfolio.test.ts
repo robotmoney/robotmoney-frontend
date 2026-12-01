@@ -63,14 +63,14 @@ const session = (date: string, release: string | null, regime = "neutral", extra
 describe("model portfolio targets (RM-224)", () => {
   test("rows carry the site's sleeve names and hues, in the published order", () => {
     const rows = targetRows(DTO);
-    expect(rows.map((r) => r.name)).toEqual(["Risk-off assets", "Crypto", "US equities", "Commodities"]);
+    expect(rows.map((r) => r.name)).toEqual(["Risk-off assets", "Crypto", "US equities", "Gold"]);
     expect(rows.map((r) => r.target)).toEqual([50, 7, 29, 14]);
     expect(rows.map((r) => r.hue)).toEqual(["#7e889e", "#00e5ff", "#10b981", "#f0dca0"]);
     expect(rows.map((r) => r.holds)).toEqual([
       "USDC lending and savings: Aave, Morpho, Compound, Sky",
       "BTC and ETH, half each",
       "S&P 500",
-      "Gold",
+      "The gold price (GLD)",
     ]);
     expect(riskOnShare(rows)).toBe(50);
   });
@@ -128,7 +128,7 @@ describe("sessions against the targets", () => {
       ["Small Cap Tokens", 5, 0, -5],
       ["Crypto", 0, 7, 7],
       ["US equities", 0, 29, 29],
-      ["Commodities", 0, 14, 14],
+      ["Gold", 0, 14, 14],
     ]);
   });
 });
@@ -173,11 +173,11 @@ describe("the target record, from the sessions' briefs", () => {
 
   test("a closed sleeve keeps its own name and hue, and its move reads as removed", () => {
     expect(recordBuckets(RECORD()).map((b) => [b.name, b.hue])).toEqual([
-      ["Risk-off assets", "#7e889e"], ["Small Cap Tokens", "#e8a640"], ["Crypto", "#00e5ff"], ["US equities", "#10b981"], ["Commodities", "#f0dca0"],
+      ["Risk-off assets", "#7e889e"], ["Small Cap Tokens", "#e8a640"], ["Crypto", "#00e5ff"], ["US equities", "#10b981"], ["Gold", "#f0dca0"],
     ]);
     expect(changeMoves(RECORD()[1]).map((m) => [m.name, m.was, m.now, m.diff, m.note])).toEqual([
       ["US equities", 0, 29, 29, ""],
-      ["Commodities", 0, 14, 14, "new"],
+      ["Gold", 0, 14, 14, "new"],
       ["Crypto", 0, 7, 7, ""],
       ["Risk-off assets", 95, 50, -45, ""],
       ["Small Cap Tokens", 5, 0, -5, "removed"],

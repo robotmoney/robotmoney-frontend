@@ -47,7 +47,7 @@ export const SERIES = {
   mint: "#9cffd2", // conservative strategy (light green)
   sand: "#e8a640", // aggressive strategy (warm)
   emerald: "#10b981", // stable / protocol wallet + stable fee slice
-  gold: "#f0dca0", // Commodities sleeve (pale gold; RM-224)
+  gold: "#f0dca0", // Gold sleeve (pale gold; RM-224)
   amber: "#e8a640", // bankr fee slice (warm, off Tailwind)
 };
 
@@ -68,7 +68,7 @@ export const CATEGORICAL = [
   SERIES.beacon,  // #ff7a29 beacon
   SERIES.teal,    // #5fb3a1 teal
   SERIES.mint,    // #9cffd2 mint   — 7th (light), rare
-  SERIES.gold,    // #f0dca0 gold   — 8th, the Commodities sleeve
+  SERIES.gold,    // #f0dca0 gold   — 8th, the Gold sleeve
 ];
 
 // One regime palette, site-wide. A regime reading keeps these hues wherever it

@@ -64,7 +64,7 @@ describe("modelRows", () => {
   test("rescales the model over the sleeves the vault holds, and marks the rest not held", () => {
     const rows = modelRows(allocation, vaultModel(fund()));
     const by = Object.fromEntries(rows.map((r: any) => [r.label, r]));
-    expect(rows.map((r: any) => r.label)).toEqual(["Risk-off assets", "Crypto", "US equities", "Commodities"]);
+    expect(rows.map((r: any) => r.label)).toEqual(["Risk-off assets", "Crypto", "US equities", "Gold"]);
     expect(by["Risk-off assets"].rescaled).toBeCloseTo(87.72, 2);
     expect(by["Crypto"].rescaled).toBeCloseTo(12.28, 2);
     expect(by["Risk-off assets"].vault).toBe(60);

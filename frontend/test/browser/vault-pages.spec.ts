@@ -22,7 +22,7 @@ const SLEEVE_RGB = {
   riskOff: "rgb(126, 136, 158)",     // Risk-off assets, slate
   crypto: "rgb(0, 229, 255)",        // Crypto, cyan
   usEquities: "rgb(16, 185, 129)",   // US equities, emerald
-  commodities: "rgb(240, 220, 160)", // Commodities, gold
+  commodities: "rgb(240, 220, 160)", // Gold
 };
 // The hues a series mark on these pages may wear.
 const VAULT_HUES = Object.values(SLEEVE_RGB);

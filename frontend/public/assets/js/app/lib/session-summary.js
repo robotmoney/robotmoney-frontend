@@ -50,7 +50,8 @@ export const RETIRED_BUCKETS = ["agent_tokens"];
 
 // Named, not humanised from the key. Since the 30 Nov 2026 handoff (RM-224) the
 // site names the four sleeves by what they hold, on every page: Risk-off assets,
-// Crypto, US equities, Commodities. The brief and the analysts still use the
+// Crypto, US equities, Gold (Gold replaced Commodities on 1 Dec, after the
+// deck of 30 Nov). The brief and the analysts still use the
 // framework's names; those, and every older name, still match through
 // LEGACY_LABELS and never print. Quoted analyst text keeps its own words.
 /** @type {Record<string, string>} */
@@ -59,7 +60,7 @@ const BUCKET_LABELS = {
   agent_tokens: "Small Cap Tokens",
   protocol_tokens: "Crypto",
   real_world_assets: "US equities",
-  hard_assets: "Commodities",
+  hard_assets: "Gold",
 };
 /** @type {Record<string, string[]>} */
 const LEGACY_LABELS = {
@@ -152,9 +153,10 @@ export function bucketLabel(idOrName) {
 // A constituent's name as a reader knows it. The allocation serves the
 // Real World Assets holding by its ticker, SPY; the site says S&P 500
 // (Philip and Lex, 2026-11-04). Tickers inside research ratios (IWM/SPY,
-// SPY/RSP) are a different thing and keep the ticker.
+// SPY/RSP) are a different thing and keep the ticker. The Gold sleeve's
+// holding reads "The gold price (GLD)", not "Gold" twice (canvas, 1 Dec 2026).
 /** @type {Record<string, string>} */
-const ASSET_LABELS = { spy: "S&P 500", sp500: "S&P 500" };
+const ASSET_LABELS = { spy: "S&P 500", sp500: "S&P 500", gold: "The gold price (GLD)" };
 /** @param {unknown} name */
 export function assetLabel(name) {
   const s = String(name ?? "");
@@ -166,7 +168,7 @@ export function assetLabel(name) {
 // vault page's lede.
 // A sleeve's short name, for a narrow column on a phone.
 /** @type {Record<string, string>} */
-const BUCKET_SHORT = { conservative_defi_yield: "Risk-off", agent_tokens: "Small caps", protocol_tokens: "Crypto", real_world_assets: "US equities", hard_assets: "Commodities" };
+const BUCKET_SHORT = { conservative_defi_yield: "Risk-off", agent_tokens: "Small caps", protocol_tokens: "Crypto", real_world_assets: "US equities", hard_assets: "Gold" };
 /** @param {unknown} idOrName */
 export function bucketShort(idOrName) {
   const i = bucketIndex(idOrName);

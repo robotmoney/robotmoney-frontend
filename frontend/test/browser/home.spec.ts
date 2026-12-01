@@ -112,7 +112,7 @@ const TARGETS: AllocationFramework = {
   asOf: "2026-11-04", source: "seed", managed: true, provenance: null,
 };
 // A sleeve's hue is keyed by the sleeve (bucketHue, RM-224): Risk-off assets
-// slate, Crypto cyan, US equities emerald, Commodities pale gold.
+// slate, Crypto cyan, US equities emerald, Gold pale gold.
 const TARGET_RGB = ["rgb(126, 136, 158)", "rgb(0, 229, 255)", "rgb(16, 185, 129)", "rgb(240, 220, 160)"];
 
 function loadGolden<T>(route: string): T {
@@ -345,7 +345,7 @@ test("the ring is the targets in force: four arcs in each sleeve's own hue, and 
   await expect(keys.nth(2)).toContainText("S&P 500");
   await expect(keys.nth(2)).not.toContainText("SPY");
   await expect(keys.nth(2).locator(".hm-keys__pct")).toHaveText("29%");
-  await expect(keys.nth(3)).toContainText("Commodities");
+  await expect(keys.nth(3)).toContainText("Gold");
   await expect(keys.nth(3)).toContainText("Gold");
   await expect(keys.nth(3).locator(".hm-keys__pct")).toHaveText("14%");
 
