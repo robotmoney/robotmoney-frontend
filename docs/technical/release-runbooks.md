@@ -348,13 +348,15 @@ command to continue. None of this runs on production.
 **Start it under the supervisor.**
 
 ```bash
-bun run release:supervise --target stage --go <stage go> [--run <run-ts>]
+bun run release:supervise --target stage --go <stage go> [--run <run-ts>] [--keep-stage]
 ```
 
 The supervisor (`scripts/release/supervise.ts`) detaches itself (`setsid`, stdin closed) and writes
 its output to `~/.local/state/robotmoney-release/stage/supervise-<run-ts>.log`. It outlives the shell
 or agent session that started it. Without `--run` it picks the run stamp, and every child it starts
 runs `release:run --target stage --go <go> --run <run-ts>`, so one supervisor writes one run.
+With `--keep-stage` the supervisor passes `--keep-stage` to every child and to its own detached
+re-spawn, so a passing run leaves the stage target up (for a review) instead of tearing it down.
 
 - **Pause.** On a child's exit 3 (a watch step's `notBefore`) it reads `pausedUntil` from run.json,
   sleeps until then, and resumes the same run.
