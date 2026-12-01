@@ -485,7 +485,7 @@ const SWARM_DETAIL = [
   { re: /^\/swarm\/members\/([^/]+)$/, kind: "Swarm Member", description: "A member of Robot Money's AI Investment Swarm: its lens, its public key and every signed take it has filed. Auto-generated content, not financial advice." },
   { re: /^\/swarm\/subjects\/([^/]+)$/, kind: "Swarm Portfolio", description: "A portfolio the Robot Money Investment Swarm reviews: its holdings and their history, and every recommendation the swarm has made for it." },
   { re: /^\/swarm\/(?:sessions\/[^/]+|\d{4}-\d{2}-\d{2}\/[^/]+)$/, kind: "Swarm Session", description: "One Investment Swarm session: each member's signed take, the recommendation they average to, and the judge's opinion. Auto-generated, not financial advice." },
-  { re: /^\/swarm\/takes\/[^/]+$/, kind: "Signed Take", description: "One swarm member's signed take on a portfolio, with its stance, confidence and reasoning, verified at read time. Auto-generated content, not financial advice." },
+  { re: /^\/swarm\/takes\/[^/]+$/, kind: "Signed View", description: "One swarm analyst's signed view on a portfolio, with its stance, confidence, weights and reasoning, verified at read time. Auto-generated content, not financial advice." },
   { re: /^\/swarm\/judgements\/[^/]+$/, kind: "Swarm Judgement", description: "The swarm judge's published opinion on one session, with the model and the hashes it came from. Auto-generated content, not financial advice." },
   { re: /^\/swarm\/apply\/[^/]+$/, kind: "Application Status", description: "The status of one application to the Robot Money Investment Swarm.", robots: "noindex, nofollow" },
 ];

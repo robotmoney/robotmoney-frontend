@@ -2,10 +2,10 @@ import { expect, test } from "@playwright/test";
 
 // The badge (frontend/public/views/swarm/{session,member,take}.html) is a
 // drawn mark, a one-word label, and an explanatory line shown on hover/focus.
-// On the session and member views it sits in the shared take card (.rr-take)
-// as the signature seal, and the seal is itself the link to the take's
-// rendered receipt: it replaced the separate "Verification receipt" link, so
-// the permalink assertions below target the seal's href.
+// On the member view it sits in the shared take card (.rr-take), and on the
+// session view beside the analyst's name in its row (.sn__views); either way
+// the seal is itself the link to the take's rendered receipt, so the permalink
+// assertions below target the seal's href.
 //
 // Its text is therefore NOT a safe discriminator, and the original hazard this
 // file guards against got worse rather than better: the old pair was
@@ -79,7 +79,8 @@ test("public swarm take shows an exact verified badge on the session view, membe
   // real rendered page (not raw JSON), exact positive badge text, no negative
   // class.
   await page.goto(`/swarm/sessions/${encodeURIComponent(session.id)}`);
-  const permalink = page.locator(`.rr-take a[data-verified-badge][data-take-id="${take.id}"][href="/swarm/takes/${take.id}"]`);
+  // On the session page the seal sits beside the analyst's name in its row (RM-225).
+  const permalink = page.locator(`.sn__views a[data-verified-badge][data-take-id="${take.id}"][href="/swarm/takes/${take.id}"]`);
   await expect(permalink).toBeVisible();
   await permalink.click();
   await expect(page).toHaveURL(new RegExp(`/swarm/takes/${take.id}$`));
@@ -131,10 +132,11 @@ test("public session view renders an unverified/tampered take as NOT verified", 
   await expectNegativeBadge(badge);
 });
 
-// A take's proposed weights are drawn once, on its receipt, as the ring the
-// subject and session pages draw. The take card on a member or session page
-// leaves them out: the take's own text already states them.
-test("a take's receipt draws its proposed weights as a ring", async ({ page }) => {
+// A signed view's proposed weights are drawn on its own page (RM-225: the
+// targets in force and the view as the same bar twice). With no brief to set
+// them against, as here where no session could be read, the view's weights
+// still show, alone, each sleeve named with its weight.
+test("a signed view with no brief to set its weights against draws them alone", async ({ page }) => {
   const takeId = "0d4f3a8e-5b8f-4c1e-9d1a-6f2b3c4d5e6f";
   const take = {
     id: takeId, memberId: "athena", memberName: "Athena", stance: "cautious", confidence: 0.74, verified: true, revision: 1,
@@ -154,9 +156,8 @@ test("a take's receipt draws its proposed weights as a ring", async ({ page }) =
   });
 
   await page.goto(`/swarm/takes/${takeId}`);
-  const section = page.locator("#take");
-  await expect(section.locator(".rr-ring svg [data-sleeve]")).toHaveCount(4);
-  await expect(section.locator(".rr-legend__row")).toHaveCount(4);
-  await section.locator(".rr-legend__row").filter({ hasText: "Small Cap Tokens" }).hover();
-  await expect(section.locator(".rr-ring figcaption")).toHaveText(/2%\s*Small Cap Tokens/);
+  const section = page.locator("#mix");
+  await expect(section.locator(".rm-mix__row")).toHaveCount(1);
+  await expect(section.locator(".rm-mix__seg")).toHaveCount(4);
+  await expect(section.locator(".rm-mix__legend > span")).toHaveText(["Risk-off assets 91.0%", "Small Cap Tokens 2.0%", "Crypto 2.0%", "US equities 5.0%"]);
 });

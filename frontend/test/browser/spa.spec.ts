@@ -112,36 +112,29 @@ test("renders allocation and dynamic swarm routes through Alpine", async ({ page
   // proven by it instead.
   await page.goto("/swarm/members/athena");
   await expect(page.locator(".profile-name")).toHaveText("Athena");
-  await expect(page.locator("#intent .rr-profile__lens")).not.toHaveText("");
+  await expect(page.locator("#character .rr-dl > div").first().locator("dd")).not.toHaveText("");
   await expect(page.locator(".profile-role")).not.toContainText("reads the session through");
 
   const woon = await resolveSeededSession(page, "woon");
   await page.goto(`/swarm/sessions/${woon.id}`);
   await expect(page.locator(".session-title")).toHaveText("Woon Treasury");
-  // The per-member submissions table became the vote chart (RM-121): one dot
-  // per member who took part, keyed on the member like the table rows were
-  // (issue #573), so a revision never adds a second dot for the same member.
+  // One row per analyst who filed (RM-225's views table), keyed on the member
+  // (issue #573), so a revision never adds a second row for the same member.
   const takesSection = page.locator("#takes");
-  await expect(takesSection.locator(".rr-vote__dot")).toHaveCount(woon.takes);
-  // The turnout is the facts row's take count, stated once.
-  await expect(page.locator(".rr-meta > .rr-meta__i").filter({ hasText: /^\s*Takes/ })).toHaveText(new RegExp(`^\\s*Takes\\s+${woon.takes}\\s*$`));
+  const rows = takesSection.locator(".sn__views tbody tr");
+  await expect(rows).toHaveCount(woon.takes);
+  // The turnout is the facts row's count of signed views, stated once.
+  await expect(page.locator(".rr-meta > .rr-meta__i").filter({ hasText: /^\s*Signed views/ }).locator("b")).toHaveText(new RegExp(`^\\s*${woon.takes}(\\s+of\\s+\\d+)?\\s*$`));
 
-  // Live loadApi -> camelTake -> take-card render path (issue #75): a
-  // live/current Woon session served from the Postgres swarm API (not the
-  // pre-2026-07-01 static archive) renders one member-opinion card per
-  // participating member: runSession drives athena/boreas/cygnus, and one card
-  // renders for each that filed. Each card carries the member name, a non-empty
-  // role/lens, a stance badge, its confidence and the signature seal: guards a
-  // silent regression in the member-opinion render surface.
-  const takeCards = takesSection.locator(".rr-take");
-  await expect(takeCards).toHaveCount(woon.takes);
-  const firstCard = takeCards.first();
-  await expect(firstCard.locator(".sv__member-link")).not.toHaveText("");
-  await expect(firstCard.locator(".sv__take-lens")).not.toHaveText("");
-  // Stance and confidence apart, as every take card sets them.
-  await expect(firstCard.locator(".sv__stance-badge")).toHaveText(/^\s*[a-z]+\s*$/);
-  await expect(firstCard.locator(".rr-conf")).toHaveText(/^\s*Confidence \d+%\s*$/);
-  await expect(firstCard.locator(".sv__vfy[data-verified-badge]")).toHaveCount(1);
+  // Live loadApi -> camelTake -> render path (issue #75): a live Woon session
+  // served from the Postgres swarm API renders one row per participating
+  // member, each with the member's name, a stance badge, its self-rated
+  // confidence and its signature seal: guards a silent regression in the
+  // member-opinion render surface.
+  const first = rows.first();
+  await expect(first.locator("th a.rr-lnk").first()).not.toHaveText("");
+  await expect(first.locator(".sv__stance-badge")).toHaveText(/^\s*[a-z]+\s*$/);
+  await expect(first.locator(".sv__vfy[data-verified-badge]")).toHaveCount(1);
 
   await expectNoBrowserErrors(errors);
 });

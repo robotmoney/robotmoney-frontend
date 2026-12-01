@@ -199,7 +199,7 @@
         <span class="rr-meta__i">Swarm view
           <template x-if="swarm && swarm.lead.length">
             <span class="vlt__badges"><template x-for="st in swarm.lead" :key="st">
-              <span class="rm-tip rm-tip--label"><button class="rm-tip__btn vlt__badgebtn" type="button" aria-expanded="false" :aria-label="`${st}: what it means`"><span class="sv__stance-badge" :style="stanceStyle(st)"><i :style="`background:${stanceColor(st)}`"></i><span x-text="st"></span></span></button><span class="rm-tip__bub" role="tooltip">The most common stance in the signed views: constructive, neutral, cautious or bearish.</span></span>
+              <span class="rm-tip rm-tip--label"><button class="rm-tip__btn vlt__badgebtn" type="button" aria-expanded="false" :aria-label="`${st}: what it means`"><span class="sv__stance-badge" :style="stanceStyle(st)"><i :style="`background:${stanceColor(st)}`"></i><span x-text="st"></span></span></button><span class="rm-tip__bub" role="tooltip">The most common stance in the signed views: bearish, cautious, neutral, constructive or bullish.</span></span>
             </template></span>
           </template>
           <template x-if="!swarm || !swarm.lead.length"><b>–</b></template>
@@ -207,7 +207,7 @@
         <span class="rr-meta__i"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Signed views</button><span class="rm-tip__bub" role="tooltip">Analysts who filed a view, out of those seated. Each view is signed with the analyst's own key.</span></span> <b x-text="swarm ? (swarm.seats ? `${swarm.filed} of ${swarm.seats}` : String(swarm.filed)) : dash">–</b></span>
         <span class="rr-meta__i">Judge advised
           <template x-if="swarm && swarm.call">
-            <span class="vlt__badges"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn vlt__badgebtn" type="button" aria-expanded="false" :aria-label="`${swarm.call.label}: what it means`"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${swarm.call.key}`"><i aria-hidden="true"></i><span x-text="swarm.call.label"></span></span></button><span class="rm-tip__bub" role="tooltip">Hold: keep the vault's target as it is. Update: act on the swarm's review. Both are advice, not changes.</span></span></span>
+            <span class="vlt__badges"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn vlt__badgebtn" type="button" aria-expanded="false" :aria-label="`${swarm.call.label}: what it means`"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${swarm.call.key}`"><i aria-hidden="true"></i><span x-text="swarm.call.label"></span></span></button><span class="rm-tip__bub" role="tooltip">Hold keeps the targets; Update rebalances to the swarm’s weights. Both are advice; signers decide.</span></span></span>
           </template>
           <template x-if="!swarm || !swarm.call"><b>–</b></template>
         </span>

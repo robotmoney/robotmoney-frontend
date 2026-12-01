@@ -378,7 +378,7 @@
                   <th scope="col">Signed views<span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="About signed views">i</button><span class="rm-tip__bub" role="tooltip">The analysts who filed a view in the session, each signed with its own key, by stance.</span></span></th>
                   <template x-for="c in tableCols()" :key="c.key"><th scope="col" class="q"><i data-mark="series" aria-hidden="true" :style="`background:${c.hue}`"></i><span x-text="c.label"></span></th></template>
                   <th scope="col">Largest change<span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="About largest change">i</button><span class="rm-tip__bub" role="tooltip">The sleeve whose swarm average moved most from the session before, in percentage points.</span></span></th>
-                  <th scope="col">Judge advised<span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="About judge advised">i</button><span class="rm-tip__bub" role="tooltip">Update: adopt the session's swarm average as the targets. Hold: keep the targets in force.</span></span></th>
+                  <th scope="col">Judge advised<span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="About judge advised">i</button><span class="rm-tip__bub" role="tooltip" x-text="adviceTip({})"></span></span></th>
                 </tr></thead>
                 <tbody>
                   <template x-for="r in tableRows()" :key="r.id">
