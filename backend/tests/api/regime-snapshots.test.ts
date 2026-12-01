@@ -76,7 +76,12 @@ const freshIndicators = (rawDate: string): JsonValue[] => [
 const snapRow = (date: string, indicators: readonly JsonValue[] = freshIndicators(date)) => ({
   date,
   version: "v5",
+  // A v5 row's stored cell is the composite's rank; its served composite is the
+  // mean of its panel indices (issue 1798). Every index is 0.42, so both are.
   composite: 0.42,
+  macroIndex: 0.42,
+  onchainIndex: 0.42,
+  factorIndex: 0.42,
   compositePercentile: 61,
   regime: "neutral",
   macroRegime: "neutral",
@@ -289,6 +294,7 @@ test("GET regime-snapshots?view=summary returns only the composite/panel read, n
   expect(Object.keys(body.summary).sort()).toEqual([
     "compositePercentile",
     "composite",
+    "compositeRank",
     "date",
     "factorIndex",
     "factorRegime",
@@ -301,12 +307,13 @@ test("GET regime-snapshots?view=summary returns only the composite/panel read, n
   ].sort());
   expect(body.summary.date).toBe(today());
   expect(body.summary.composite).toBe(0.42);
+  expect(body.summary.compositeRank).toBe(0.42);
   expect(body.summary.compositePercentile).toBe(61);
   expect(body.summary.regime).toBe("neutral");
   expect(body.summary.macroRegime).toBe("neutral");
   expect(body.summary.onchainRegime).toBeNull();
   expect(body.summary.factorRegime).toBeNull();
-  expect(body.summary.macroIndex).toBeNull();
+  expect(body.summary.macroIndex).toBe(0.42);
   expect(body.summary.staleness.stale).toBe(false);
 });
 
@@ -448,7 +455,8 @@ test("issue 1753: methodology=v4 keeps its body through v5 runs; methodology=v5,
   expect(Object.keys(v5).sort()).toEqual(["history", "latest", "methodology", "source", "staleness"]);
   expect(v5.methodology).toBe("v5");
   expect(v5.source).toBe("ledger");
-  expect(v5.history.map((h: any) => [h.date, h.composite, h.regime, h.version])).toEqual([[b, 0.71, "risk_on", "v5"], [c, 0.74, "risk_on", "v5"]]);
+  // Issue 1798: composite is the panel mean of 0.41, 0.52 and 0.63; compositeRank is the stored cell.
+  expect(v5.history.map((h: any) => [h.date, h.composite, h.compositeRank, h.regime, h.version])).toEqual([[b, 0.52, 0.71, "risk_on", "v5"], [c, 0.52, 0.74, "risk_on", "v5"]]);
   for (const h of v5.history) {
     expect(h.regime).not.toBeNull();
     expect(h.compositePercentile).toBeNull();
@@ -468,7 +476,7 @@ test("issue 1753: methodology=v4 keeps its body through v5 runs; methodology=v5,
   const summary = JSON.parse(await body("?view=summary&methodology=v5"));
   expect(Object.keys(summary).sort()).toEqual(["methodology", "summary"]);
   expect(summary.methodology).toBe("v5");
-  expect(summary.summary).toMatchObject({ date: c, composite: 0.74, compositePercentile: null, regime: "risk_on", macroIndex: 0.41, onchainIndex: 0.52, factorIndex: 0.63 });
+  expect(summary.summary).toMatchObject({ date: c, composite: 0.52, compositeRank: 0.74, compositePercentile: null, regime: "risk_on", macroIndex: 0.41, onchainIndex: 0.52, factorIndex: 0.63 });
   expect(v5.staleness.stale).toBe(false);
 
   // No parameter (issue 1791): the served line, the v5 line, row for row, named v5.
