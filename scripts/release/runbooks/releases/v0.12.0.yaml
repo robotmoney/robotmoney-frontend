@@ -15,7 +15,7 @@ notes: |
   v0.12.0 at the commit the rc tag names, in a new checkout (/root/rm-0120). The target files' `release` reads v0.12.0
   and prod's `checkout` names the new folder. Tracking issue 1785 (label release:v0.12.0).
 
-  Template: kitchen-sink. This release changes the api (contract 0.5.12 to 0.5.14), the database (one additive
+  Template: kitchen-sink. This release changes the api (contract 0.5.12 to 0.5.15), the database (one additive
   migration), the analytics engine (one engine, v5 served, the portfolio backtests stage) and the site, so it is a
   full-stack release.
 
@@ -29,10 +29,12 @@ notes: |
   changes too (website-server/Caddyfile, the deposit wallet's CSP, PR 1656): Q16b/C03b-server-image-build build it
   before the probe starts, and the site steps swap onto it.
 
-  Scope. releases-0.12.x and qa/0.12.x-2026-11-30 were cut from main at 15f85410 (PR 1796, which holds PR 1784 at
-  c7f44781 and PR 1792), never from releases-0.11.x. The only release-line commit not on main, the v0.11.0 squash
-  9e348601, touches no file that main lacks at the same or a later revision. The range v0.11.0..QA commit carries the
-  main commits of 15 PRs.
+  Scope. releases-0.12.x was cut from main at 15f85410 (PR 1796, which holds PR 1784 at c7f44781 and PR 1792), never
+  from releases-0.11.x, then fast-forwarded to main at fffb26d8 (PR 1801, the nav's Vaults menu, and PR 1799, the v5
+  composite and compositeRank). The QA branch qa/0.12.x-2026-12-01 is cut from that tip and carries the QA commits of
+  qa/0.12.x-2026-11-30 cherry-picked (-x); the older QA branch is never rewritten. The only release-line commit not on
+  main, the v0.11.0 squash 9e348601, touches no file that main lacks at the same or a later revision. The range
+  v0.11.0..QA commit carries the main commits of 17 PRs.
 
   Migration: 0137_portfolio_backtests_artifact.sql, compat: additive (PR 1782). It widens the artifact_kind CHECK to
   accept portfolio_backtests and rewrites no row. No `breaking:` list; the rolling upgrade applies. PRs 1792 and 1796
@@ -56,7 +58,10 @@ notes: |
   after the analytics-producer container started succeeded, every such run is stamped v5, and none failed.
   Q42-regime-served-v5 (added by PR 1792) then proves the ledger's newest regime run and the default answer are the v5
   line. The v0.11.0 regime-main-line check fails by design against a v5-served stack and is not carried. The
-  api-contract check expects 0.5.14, contract/package.json at the release commit (PR 1792 moved it from 0.5.13).
+  api-contract check expects 0.5.15, contract/package.json at the release commit (PR 1792 moved it from 0.5.13 to 0.5.14,
+  PR 1799 to 0.5.15). PR 1799 (issue 1798) serves the v5 composite as the 1/n panel mean and its rank since inception,
+  the series the label is cut on, as a new field compositeRank; Q42 requires both on every served row, the mean bit for
+  bit as the SDK's servedComposite computes it. The Analyst SDK ships as 0.10.0 (PR 1799 bumped it from 0.9.0).
   Q44-model-selection reads the model registry from the release checkout, not from a running image: no service image
   carries scripts/lib/model-registry.ts (backend/Dockerfile copies only the participant and scheduler scripts), and
   the release checkout is the code that resolves AGENT_MODEL on the host.
@@ -90,12 +95,12 @@ recovery: |
   restore the C01-backup dump with the write loss it implies. The version tags stay either way (v0.12.0, and
   web-v0.5.0 once C06a-web-tag ran).
   The site. A failed C12b-site-bundle-deploy or C12c-site-check reverts the swap itself (smoke:web's self-revert, or
-  C12c's rollback), so web-v0.4.0 serves again beside the v0.12.0 api; its apiRange ^0.5.0 accepts api 0.5.14. Fix
+  C12c's rollback), so web-v0.4.0 serves again beside the v0.12.0 api; its apiRange ^0.5.0 accepts api 0.5.15. Fix
   forward with a new web version (web-v0.5.0 is then spent: C12b to C12d refuse it).
   A backend-only rollback is not done on its own. If the backend must go back to the v0.11.0 images, the site goes back
   with it: web 0.5.0 describes v5 as the served regime, while the v0.11.0 api's default answer is the v4 line, and that
   line stays stale until the old producer's next tick (issue 1791). Roll the site back first, to the previous image
-  (web-v0.4.0), whose apiRange ^0.5.0 accepts both api 0.5.14 and 0.5.12:
+  (web-v0.4.0), whose apiRange ^0.5.0 accepts both api 0.5.15 and 0.5.12:
     bun smoke:web --host rm-frontend-prod-1 --instance rm_prod --rollback --origin https://robotmoney.network
   then roll the backend back. web-v0.5.0 is then spent; the fix ships as web-v0.5.1 with v0.12.1. Inspect the receipt
   and verify both site and API. Do not assume a deployment tool rolls back by itself.
@@ -115,6 +120,8 @@ scope:
   - {pr: 1784, what: "A kitchen-sink release can ship a new signed site bundle with the platform (web: release)", check: "Q24c-site-check"}
   - {pr: 1792, what: "Methodology v5 becomes the served regime on every surface (issue 1791, D96 amended): the tick runs v5 alone, contract 0.5.13 to 0.5.14", check: "Q42-regime-served-v5"}
   - {pr: 1796, what: "A call that names no regime version computes v5, the served methodology (issue 1795): DEFAULT_COMPUTE_VERSION removed", check: "Q45-analyst-sdk-options"}
+  - {pr: 1799, what: "The v5 composite is the 1/n panel mean, and its since-inception rank is a separate field, compositeRank (issue 1798): contract 0.5.14 to 0.5.15, analyst-sdk 0.9.0 to 0.10.0", check: "Q42-regime-served-v5"}
+  - {pr: 1801, what: "The nav's Vaults menu names one vault, with no figure and no sub-vaults (issue 1800)", check: "Q24c-site-check"}
 template: kitchen-sink
 steps:
   # ── QA: stage only, as often as needed. Every step here runs on the stage target and
@@ -862,7 +869,7 @@ steps:
     host: "target"
     phase: "qa"
     added: "v0.12.0"
-    description: "The api speaks contract 0.5.14 (PR 1782 and PR 1792): GET /api/version through the public origin reports api 0.5.14, contract/package.json at the release commit, and the release commit. Reads only"
+    description: "The api speaks contract 0.5.15 (PRs 1782, 1792 and 1799): GET /api/version through the public origin reports api 0.5.15, contract/package.json at the release commit, and the release commit. Reads only"
     cmds:
       - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "api-contract", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}", "--commit", "{commit}"]
     expectExit: 0
@@ -922,7 +929,7 @@ steps:
     host: "target"
     phase: "qa"
     added: "v0.12.0"
-    description: "v5 is the served regime (PR 1792, issue 1791, D96 amended): the newest succeeded regime run is stamped v5, and GET /api/dashboards/regime-snapshots without methodology answers 200 naming methodology v5, with a labelled v5 latest snapshot and a history of labelled v5 rows only. Runs after the regime-engine check, so it reads the new producer's tick. Reads only"
+    description: "v5 is the served regime (PR 1792, issue 1791, D96 amended): the newest succeeded regime run is stamped v5, and GET /api/dashboards/regime-snapshots without methodology answers 200 naming methodology v5, with a labelled v5 latest snapshot and a history of labelled v5 rows only, each row carrying compositeRank in [0, 1] and a composite equal to the 1/n mean of its panel indices (PR 1799, issue 1798). Runs after the regime-engine check, so it reads the new producer's tick. Reads only"
     cmds:
       - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "regime-served-v5", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
     expectExit: 0
@@ -1656,7 +1663,7 @@ steps:
     host: "target"
     phase: "cutover"
     added: "v0.12.0"
-    description: "The api speaks contract 0.5.14 (PR 1782 and PR 1792): GET /api/version through the public origin reports api 0.5.14, contract/package.json at the release commit, and the release commit. Reads only"
+    description: "The api speaks contract 0.5.15 (PRs 1782, 1792 and 1799): GET /api/version through the public origin reports api 0.5.15, contract/package.json at the release commit, and the release commit. Reads only"
     cmds:
       - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "api-contract", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}", "--commit", "{commit}"]
     expectExit: 0
@@ -1716,7 +1723,7 @@ steps:
     host: "target"
     phase: "cutover"
     added: "v0.12.0"
-    description: "v5 is the served regime (PR 1792, issue 1791, D96 amended): the newest succeeded regime run is stamped v5, and GET /api/dashboards/regime-snapshots without methodology answers 200 naming methodology v5, with a labelled v5 latest snapshot and a history of labelled v5 rows only. Runs after the regime-engine check, so it reads the new producer's tick. Reads only"
+    description: "v5 is the served regime (PR 1792, issue 1791, D96 amended): the newest succeeded regime run is stamped v5, and GET /api/dashboards/regime-snapshots without methodology answers 200 naming methodology v5, with a labelled v5 latest snapshot and a history of labelled v5 rows only, each row carrying compositeRank in [0, 1] and a composite equal to the 1/n mean of its panel indices (PR 1799, issue 1798). Runs after the regime-engine check, so it reads the new producer's tick. Reads only"
     cmds:
       - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "regime-served-v5", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
     expectExit: 0

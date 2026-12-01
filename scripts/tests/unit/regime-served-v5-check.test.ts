@@ -4,7 +4,8 @@ import { describe, expect, test } from "bun:test";
 import { SERVED, servedAnswerProblems, servedCompositeProblems, servedLedgerProblems } from "../../release/version-checks/v0.12.0/regime-served-v5.ts";
 
 // The 2026-11-30 stage row (issue 1798): the composite is the 1/n panel mean (compensated, D78: one ulp above the plain
-// float mean 0.32029618941024945 the check computes), compositeRank its rank since inception.
+// float mean 0.32029618941024945), compositeRank its rank since inception. The check computes the mean with the SDK's
+// servedComposite, the api's own, so it requires the compensated figure bit for bit.
 const STAGE = { macroIndex: 0.33213364572366744, onchainIndex: 0.29613291189648355, factorIndex: 0.3326220106105975, composite: 0.3202961894102495, compositeRank: 0.018465909090909092 };
 const row = (date: string, version = "v5", regime: string | null = "neutral") => ({ date, version, regime, ...STAGE });
 const answer = (body: Record<string, unknown>, status = 200) => ({ status, text: JSON.stringify(body) });
@@ -40,6 +41,10 @@ describe("regime-served-v5: the default regime-snapshots answer", () => {
   test("passes: the 2026-11-30 stage row, and a row averaging only the panels it has", () => {
     expect(servedCompositeProblems(row("2026-11-30"))).toEqual([]);
     expect(servedCompositeProblems({ date: "2026-11-30", macroIndex: 0.2, onchainIndex: 0.4, factorIndex: null, composite: 0.30000000000000004, compositeRank: 0.5 })).toEqual([]);
+  });
+  test("red: the plain float mean, one ulp off the compensated one the api serves, and a row with no panel index", () => {
+    expect(servedCompositeProblems({ ...row("2026-11-30"), composite: 0.32029618941024945 }).join()).toContain("is not the 1/n mean 0.3202961894102495");
+    expect(servedCompositeProblems({ date: "2026-11-30", composite: 0.5, compositeRank: 0.5 })).toEqual(["2026-11-30: no panel index to average"]);
   });
   test("red: a composite that is the rank (an API before issue 1798), and a row without compositeRank", () => {
     const rankAsComposite = { ...row("2026-11-30"), composite: STAGE.compositeRank };

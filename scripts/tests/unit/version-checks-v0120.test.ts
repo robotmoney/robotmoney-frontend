@@ -55,14 +55,14 @@ const producerDocker = (startedAt: string) => (args: readonly string[]) => {
 const BOOT = "2026-12-01T10:00:00.123456789Z";
 const run = (id: string, label: string, outcome: string | null): PostBootRun => ({ id, label, outcome });
 
-describe("Q38-api-contract/C26-api-contract (PRs 1782, 1792)", () => {
+describe("Q38-api-contract/C26-api-contract (PRs 1782, 1792, 1799)", () => {
   test("the expected contract is contract/package.json's version at the QA tip", () => {
     const version = (JSON.parse(readFileSync(join(repoRoot, "contract", "package.json"), "utf8")) as { version: string }).version;
     expect(EXPECTED_CONTRACT).toBe(version);
-    expect(EXPECTED_CONTRACT).toBe("0.5.14");
+    expect(EXPECTED_CONTRACT).toBe("0.5.15");
   });
-  test("exit 0: api 0.5.14 and the release commit", async () => {
-    const r = await apiContract(ctxOf({ commit: SHA, http: { "/api/version": json({ api: "0.5.14", commit: SHA }) } }));
+  test("exit 0: api 0.5.15 and the release commit", async () => {
+    const r = await apiContract(ctxOf({ commit: SHA, http: { "/api/version": json({ api: "0.5.15", commit: SHA }) } }));
     expect(r.problems).toEqual([]);
     expect(exitOf(r)).toBe(0);
   });
@@ -74,6 +74,8 @@ describe("Q38-api-contract/C26-api-contract (PRs 1782, 1792)", () => {
     expect(apiContractProblems({ status: 503, text: "" }, SHA).problems.join()).toContain("503");
     expect(apiContractProblems({ status: 200, text: "<html>" }, SHA).problems.join()).toContain("not JSON");
     expect(apiContractProblems(json({ api: "0.5.13" }), undefined).problems.join()).toContain("reports api 0.5.13");
+    // The QA tip before PR 1799 (releases-0.12.x at 15f85410) spoke 0.5.14.
+    expect(apiContractProblems(json({ api: "0.5.14" }), undefined).problems.join()).toContain("reports api 0.5.14");
   });
 });
 
@@ -188,8 +190,10 @@ describe("Q41-optimizers/C29-optimizers (PRs 1756, 1782)", () => {
   });
 });
 
-describe("Q42-regime-served-v5/C30-regime-served-v5 (PR 1792; its pure decisions are also in regime-served-v5-check.test.ts)", () => {
-  const row = (date: string, version = "v5") => ({ date, version, regime: "neutral", composite: 0.5 });
+describe("Q42-regime-served-v5/C30-regime-served-v5 (PRs 1792, 1799; its pure decisions are also in regime-served-v5-check.test.ts)", () => {
+  // The 2026-11-30 stage row (issue 1798): composite the 1/n panel mean, compositeRank the label series.
+  const STAGE = { macroIndex: 0.33213364572366744, onchainIndex: 0.29613291189648355, factorIndex: 0.3326220106105975, composite: 0.3202961894102495, compositeRank: 0.018465909090909092 };
+  const row = (date: string, version = "v5") => ({ date, version, regime: "neutral", ...STAGE });
   const served = { latest: row("2026-12-01"), history: [row("2026-11-30"), row("2026-12-01")], staleness: {}, source: "ledger", methodology: "v5" };
   const db = (label: string) => (text: string) => (text.includes("version_label AS label") ? [{ label }] : []);
   test("exit 0: the newest regime run is v5 and the default answer is the v5 line", async () => {
@@ -200,6 +204,14 @@ describe("Q42-regime-served-v5/C30-regime-served-v5 (PR 1792; its pure decisions
     const r = await regimeServedV5(ctxOf({ db: db("v4"), http: { "/api/dashboards/regime-snapshots": json({ latest: row("2026-12-01", "v4"), history: [] }) } }));
     expect(exitOf(r)).toBe(1);
     expect(r.problems.join()).toContain("stamped v4");
+  });
+  test("exit 1: the default answer of the QA tip before PR 1799, whose composite is the rank and which has no compositeRank", async () => {
+    const { compositeRank: rank, ...noRank } = row("2026-12-01");
+    const before = { ...served, latest: { ...noRank, composite: rank }, history: [{ ...noRank, composite: rank }] };
+    const r = await regimeServedV5(ctxOf({ db: db("v5"), http: { "/api/dashboards/regime-snapshots": json(before) } }));
+    expect(exitOf(r)).toBe(1);
+    expect(r.problems.join()).toContain("compositeRank is null, not a number in [0, 1]");
+    expect(r.problems.join()).toContain("is not the 1/n mean");
   });
 });
 
@@ -283,8 +295,8 @@ describe("the v0.12.0 runbook's scope and added steps (issue 1785)", () => {
     expect(pending).toEqual(["0137_portfolio_backtests_artifact"]);
     for (const m of pending) expect(rb.scope.some((e) => e.what.includes(m) && e.check !== undefined), m).toBe(true);
   });
-  test("the scope lists the 15 PRs from v0.11.0 to the scope commit; every check names a step, every none a reason", () => {
-    expect(rb.scope.map((e) => e.pr).sort((a, b) => a - b)).toEqual([1656, 1756, 1762, 1768, 1770, 1774, 1775, 1777, 1779, 1780, 1781, 1782, 1784, 1792, 1796]);
+  test("the scope lists the 17 PRs from v0.11.0 to the scope commit; every check names a step, every none a reason", () => {
+    expect(rb.scope.map((e) => e.pr).sort((a, b) => a - b)).toEqual([1656, 1756, 1762, 1768, 1770, 1774, 1775, 1777, 1779, 1780, 1781, 1782, 1784, 1792, 1796, 1799, 1801]);
     const ids = new Set(rb.steps.map((s) => s.id));
     for (const e of rb.scope) {
       if (e.check !== undefined) expect(ids.has(e.check), `${e.pr} ${e.check}`).toBe(true);
@@ -334,7 +346,7 @@ describe("the v0.12.0 runbook's scope and added steps (issue 1785)", () => {
 describe("Q16b/C03b-server-image-build (issue 1785, PR 1656's Caddyfile)", () => {
   const rb = loadReleaseRunbook("v0.12.0");
   const BUILD = ["docker", "build", "--pull", "-f", "website-server/Dockerfile.caddy", "--build-arg", "PLATFORM_COMMIT={commit}", "-t", "robotmoney-website-server:{instance}", "website-server"];
-  const buildsBefore = (steps: readonly { id: string; cmds: string[][] }[], build: string, swap: string): boolean => {
+  const buildsBefore = (steps: readonly { id: string; cmds: readonly (readonly string[])[] }[], build: string, swap: string): boolean => {
     const b = steps.findIndex((s) => s.id === build);
     return b >= 0 && b < steps.findIndex((s) => s.id === swap) && JSON.stringify(steps[b]!.cmds) === JSON.stringify([BUILD]);
   };
