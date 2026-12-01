@@ -1,6 +1,6 @@
-// The site nav (RM-124): the served markup in index.html, the sections in
-// lib/site-nav.js that router.js syncNav() lights, and the vault list in
-// lib/vault-data.js. Three hand-kept lists that must agree, and one promise:
+// The site nav (RM-124): the served markup in index.html and the sections in
+// lib/site-nav.js that router.js syncNav() lights. Two hand-kept lists that
+// must agree, and one promise:
 // every link in the nav reaches a page that exists.
 //
 // Behaviour in the browser (hover, keys, the phone sheet) is
@@ -10,7 +10,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { NAV_SECTIONS, isCurrentLink, navSectionFor } from "../../../frontend/public/assets/js/app/lib/site-nav.js";
 import { NOT_FOUND_VIEW, viewFor } from "../../../frontend/public/assets/js/app/routes.js";
-import { VAULTS } from "../../../frontend/public/assets/js/app/lib/vault-data.js";
 
 const pub = join(import.meta.dir, "../../../frontend/public");
 const html = readFileSync(join(pub, "index.html"), "utf8");
@@ -119,23 +118,11 @@ describe("the nav markup", () => {
     }
   });
 
-  test("the Robot Money Vault leads, and the four vaults in lib/vault-data.js hang from it", () => {
+  test("the Vaults card names one vault, the Robot Money Vault, with no figure and no sub-vaults", () => {
     const vaults = groups.find((g) => g.key === "vaults")!.chunk;
-    const tree = vaults.slice(vaults.indexOf('href="/swarm/subjects/robotmoney-vault"'));
-    expect(tree.indexOf('<ul class="nav__tree">')).toBeGreaterThan(0);
-    const inTree = tree.slice(tree.indexOf('<ul class="nav__tree">'), tree.indexOf("</ul>"));
-    expect([...inTree.matchAll(/href="\/vault\/([a-z]+)"/g)].map((m) => m[1])).toEqual(VAULTS.map((v) => v.slug));
-  });
-
-  test("the vaults are the four in lib/vault-data.js, by name and token, in order", () => {
-    const vaults = groups.find((g) => g.key === "vaults")!.chunk;
-    const listed = [...vaults.matchAll(/href="\/vault\/([a-z]+)"><span class="nav__item-t">([^<]+)<\/span>\s*<span class="nav__item-f">([^ <]+)/g)]
-      .map((m) => ({ slug: m[1], name: m[2], symbol: m[3] }));
-    expect(listed).toEqual(VAULTS.map((v) => ({ slug: v.slug, name: v.name, symbol: v.symbol })));
-  });
-
-  test("a vault's name and its fact read apart without styles, for an agent reading the HTML", () => {
-    expect(nav).not.toContain('</span><span class="nav__item-f">');
+    expect(vaults).toContain('<a class="nav__item" href="/swarm/subjects/robotmoney-vault"><span class="nav__item-t">Robot Money Vault</span></a>');
+    expect(vaults).not.toContain('href="/vault/');
+    expect(vaults).not.toContain("x-text=");
   });
 
   test("the footer lists every page the nav reaches, and nothing that goes nowhere", () => {
@@ -147,12 +134,6 @@ describe("the nav markup", () => {
       if (/\.[a-z]+$/.test(href)) expect(existsSync(join(pub, href)), href).toBe(true);
       else expect(existsSync(join(pub, viewFor(href))), `${href} -> ${viewFor(href)}`).toBe(true);
     }
-  });
-
-  test("a vault's value has a slot on the Robot Money Vault and on each vault", () => {
-    const vaults = groups.find((g) => g.key === "vaults")!.chunk;
-    const slots = [...vaults.matchAll(/x-text="vaultFigure\('([a-z]+)'\)"/g)].map((m) => m[1]);
-    expect(slots).toEqual(["total", ...VAULTS.map((v) => v.slug)]);
   });
 
   test("desktop and phone read one list: no second copy of the links", () => {
