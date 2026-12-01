@@ -113,7 +113,7 @@
                  @pointermove="move($event)" @mouseleave="point = null" @click.outside="point = null; pinned = null" @keydown.escape="point = null; pinned = null">
               <div class="rm-dial__arc" x-ref="arc">
                 <div class="rm-dial__svg" x-html="svg()"></div>
-                <p class="rm-dial__v"><b class="rm-dial__n" x-text="reading()"></b><span class="rm-dial__name">Composite</span></p>
+                <p class="rm-dial__v"><b class="rm-dial__n" x-text="reading()"></b><span class="rm-dial__name" x-text="ranked() ? 'Composite rank' : 'Composite'">Composite</span></p>
                 <div class="rm-dial__tip" role="tooltip" :id="tipId" :class="{ 'is-open': open }" :style="tipStyle()" :data-side="tipSide()">
                   <p class="rm-dial__tip-h" x-text="tip(at).title"></p>
                   <p x-text="tip(at).body"></p>

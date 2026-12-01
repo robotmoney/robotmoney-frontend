@@ -517,19 +517,19 @@ test("the market regime reads under the portfolio, and is fetched only as the se
   await expectNoBrowserErrors(errors);
 });
 
-// Issue 1798 (owner, 2026-12-01): against a v5 API the dial's dot and cuts read
-// the rank the label is cut on, the bowl prints the composite (the panel mean),
-// the rank is said in words, and the year chart draws the composite itself with
+// Issue 1798 (owner, 2026-12-01): against a v5 API the dial's dot, its cuts and
+// the number in its bowl read the rank the label is cut on, named "Composite
+// rank"; the rank is said in words, and the year chart draws the composite itself with
 // the label as bands and no cut lines. The older stub above has no compositeRank
 // and its composite is both, so its chart keeps the cuts.
-test("a v5 answer with compositeRank: the dial on the rank, the composite in the bowl and on the chart", async ({ page }) => {
+test("a v5 answer with compositeRank: the dial and its number on the rank, the composite on the chart", async ({ page }) => {
   const errors = failOnBrowserErrors(page);
   await stubHome(page, { regime: regimeSnapshotsV5() });
   await openHome(page);
   const block = page.locator(".hm-reg");
   await block.scrollIntoViewIfNeeded();
-  await expect(block.locator(".rm-dial__n")).toHaveText("0.32");
-  await expect(block.locator(".rm-dial__name")).toHaveText("Composite");
+  await expect(block.locator(".rm-dial__n")).toHaveText("0.31");
+  await expect(block.locator(".rm-dial__name")).toHaveText("Composite rank");
   await expect(block.locator(".hm-reg__now")).toHaveText("Risk-off");
   await expect(block.locator(".hm-reg__since")).toHaveText(
     /^Since [A-Z][a-z]{2} \d{1,2}, 2026\. The composite is the mean of the macro, on-chain and equity factor panels, on a scale of 0 to 1\. Today it is lower than 69% of days since 2018, and the label is cut on that rank\.$/);

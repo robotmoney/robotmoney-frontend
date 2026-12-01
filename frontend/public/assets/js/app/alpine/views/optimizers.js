@@ -224,8 +224,8 @@ export function registerOptimizersView(Alpine) {
     // The site's regime dial (alpine/regime-dial.js), fed as /regime feeds it.
     dialModel() {
       const r = this.regime;
-      // The dot sits on the rank the label is cut on; the bowl prints the composite when known.
-      const m = { value: r?.compositeRank ?? r?.composite, ...(r?.compositeRank != null ? { composite: r.composite } : {}), riskOff: r?.cuts?.risk_off ?? 0.33, riskOn: r?.cuts?.risk_on ?? 0.67, regime: r?.state };
+      // The dot and the printed number sit on the rank the label is cut on (the composite for an older answer).
+      const m = { value: r?.compositeRank ?? r?.composite, ...(r?.compositeRank != null ? { ranked: true } : {}), riskOff: r?.cuts?.risk_off ?? 0.33, riskOn: r?.cuts?.risk_on ?? 0.67, regime: r?.state };
       return r && regimeDialValid(m) ? m : null;
     },
     scaleLabel() { return this.states().map((s) => `${s.label}: ${this.pct(s.riskOff * 100)} risk-off assets, ${this.pct(s.riskOn * 100)} risk-on assets`).join("; "); },

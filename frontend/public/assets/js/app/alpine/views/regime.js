@@ -339,8 +339,8 @@ export function registerRegimeView(Alpine) {
     // The top-line dial's reading (alpine/regime-dial.js); null without a
     // composite or cuts, and the plain readout stands in.
     dialModel() {
-      // The dot and the cuts sit on the label series (compositeRank under v5);
-      // the bowl prints the composite.
+      // The dot, the cuts and the printed number sit on the label series
+      // (compositeRank under v5), so the bowl and the dot agree.
       const m = dialModelOf(this.latest, { riskOff: +this.bucketPct("risk_off") / 100, riskOn: +this.bucketPct("risk_on") / 100, regime: this.latest?.regime });
       return regimeDialValid(m) ? m : null;
     },

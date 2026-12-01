@@ -4,7 +4,7 @@
 // panel indices; under v5 (issue 1791) the API's label is cut on its rank since
 // inception (compositeRank, issue 1798). The dial's dot and its cuts read the
 // label series (the rank, lib/regime-dial.js dialModelOf), so they agree with the
-// label; the bowl prints the composite. The year chart and its last dot read the
+// label, and the bowl prints that same rank. The year chart and its last dot read the
 // composite itself, with the label as background bands and no cut lines: the
 // cuts are levels of the rank, not of the composite (owner, 2026-12-01). An older
 // API sends no rank, and its composite is the label series: the chart then

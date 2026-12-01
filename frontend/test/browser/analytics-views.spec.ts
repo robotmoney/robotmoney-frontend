@@ -444,6 +444,9 @@ test("a v5 history with compositeRank: the chart draws the composite with no cut
   await expect(page.locator("#history-sec .rr-area__y span")).toHaveText(["1.00", "0.50", "0.00"]);
   await expect(page.locator("#history-sec .rv__lg").first()).toContainText("Composite");
   await expect(page.locator("#history-sec .rv__lg", { hasText: "Rank" })).toHaveCount(0);
+  // The top-line dial prints the rank its dot sits on, and the line under it names it the composite's rank.
+  await expect(page.locator("#composite .rm-dial__n")).toHaveText("0.90");
+  await expect(page.locator("#composite .rr-stat__sub:visible")).toHaveText("The composite's rank among every day since 2018, which the label is cut on");
 });
 
 // The backtest table's first figure is a multiple, not dollars.
