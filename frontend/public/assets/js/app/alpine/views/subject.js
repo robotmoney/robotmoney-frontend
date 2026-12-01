@@ -15,7 +15,7 @@ import * as weightChange from "../../lib/weight-change.js";
 import { RANGES, inRange, rangeAdds } from "../../lib/timeframe.js";
 import { nearestReading, shareChartSvg, shareChartTicks, shareChartXs } from "../../lib/share-chart.js";
 import { STANCE_COLORS, stanceColor } from "../../lib/stance.js";
-import { adviceCall, analystAbsent, analystCount, analystSeats, isJudge, judgeHref, judgeName, loadRoster } from "../../lib/judgements.js";
+import { ADVICE_TIP, adviceCall, analystAbsent, analystCount, analystSeats, isJudge, judgeHref, judgeName, loadRoster } from "../../lib/judgements.js";
 import { VAULT_SUBJECT_ID } from "../../lib/allocation-subject.js";
 import { watchFold } from "../../lib/fold.js";
 import { vaultModel, flowReadable } from "./robotmoney-vault.js";
@@ -764,29 +764,10 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
     rsOf(/** @type {any} */ s) { return this.rec(s)?.release_safety || this.rec(s)?.releaseSafety || null; },
     // Update or Hold, or null when the judge filed no judgement.
     advice(/** @type {any} */ s) { return adviceCall(this.rsOf(s)); },
-    // What the judge's call means for this subject. On a book the swarm does
-    // not run, the call says whether the read is sound to act on; whoever
-    // runs the book decides (docs: release_safety is advice, release is a
-    // human call). On a weights subject it is about the targets.
-    whoDecides() {
-      if (this.isVault()) return "the vault's signers decide";
-      return `${this.operatorDisplay() || "its operator"} decides`;
-    },
     isWeights() { return this.subject?.recommendationType === "bucket_weights"; },
-    adviceTip(/** @type {any} */ call) {
-      if (this.isWeights()) {
-        return call?.key === "hold"
-          ? "Hold keeps the targets; Update moves them to the swarm’s weights. Both are advice: signers apply changes."
-          : "Update moves the targets to the swarm’s weights; Hold keeps them. Both are advice: signers apply changes.";
-      }
-      return call?.key === "hold"
-        ? `The judge advises against acting on this read yet. Advice only: ${this.whoDecides()} what changes.`
-        : `The judge finds this read sound to act on. Advice only: ${this.whoDecides()} what changes.`;
-    },
-    adviceHeadTip() {
-      if (this.isWeights()) return "Hold keeps the targets; Update moves them to the swarm’s weights. Both are advice: signers apply changes.";
-      return `Update: the read is sound to act on. Hold: not yet. Advice only: ${this.whoDecides()} what changes.`;
-    },
+    // One sentence on every subject (RM-225): lib/judgements.js ADVICE_TIP.
+    adviceTip() { return ADVICE_TIP; },
+    adviceHeadTip() { return ADVICE_TIP; },
     noJudgementTip() { return "The judge filed no judgement for this session, so it carries no advice."; },
     // The judge's concerns, exactly as recorded.
     concerns(/** @type {any} */ s) {

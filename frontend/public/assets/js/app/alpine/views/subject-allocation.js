@@ -20,7 +20,7 @@ import { helpers, camelSession, camelTake, loadArchiveSession, takeHref } from "
 import { sessionSummary, bucketHue, bucketLabel, bucketRank, isRetiredBucket, BUCKET_ORDER } from "../../lib/session-summary.js";
 import { sessionTakes } from "../../lib/session-takes.js";
 import { stanceColor } from "../../lib/stance.js";
-import { adviceCall, analystAbsent, analystSeats, isJudge, judgeHref, judgeName, loadRoster } from "../../lib/judgements.js";
+import { ADVICE_TIP, adviceCall, analystAbsent, analystSeats, isJudge, judgeHref, judgeName, loadRoster } from "../../lib/judgements.js";
 import { shareChartSvg, shareChartXs, nearestReading } from "../../lib/share-chart.js";
 import { RANGES, rangeAdds, rangeStart } from "../../lib/timeframe.js";
 import { changeClass, changeLabel, fmtPctTrim } from "../../lib/weight-change.js";
@@ -93,10 +93,6 @@ const pct1 = (pct) => (pct == null || !Number.isFinite(pct) ? NONE : `${pct.toFi
 const tenth = (d) => Math.round(d * 10) / 10;
 
 const STANCE_TIP = "the analyst's own call on the model portfolio, one of five from bearish to bullish.";
-const ADVICE_TIP = {
-  hold: "The judge advises keeping the targets in force. The swarm average stays on the record as advice.",
-  update: "The judge advises adopting this swarm average as the targets. They move only once it is applied.",
-};
 
 /** A sessions-list or detail row as the page reads it. @param {any} raw */
 function rowOf(raw) {
@@ -313,7 +309,7 @@ export function registerSubjectAllocation(Alpine) {
     bucketHue(/** @type {string} */ k) { return bucketHue(k); },
     stanceColor(/** @type {string} */ s) { return stanceColor(s); },
     stanceTip(/** @type {string} */ s) { return `${cap(String(s || "neutral"))}: ${STANCE_TIP}`; },
-    adviceTip(/** @type {any} */ call) { return call ? ADVICE_TIP[call.key] || "" : ""; },
+    adviceTip(/** @type {any} */ call) { return call ? ADVICE_TIP : ""; },
     noJudgementTip() { return "The judge filed no judgement for this session, so it carries no advice."; },
     regimeName(/** @type {string} */ r) { return r ? cap(this.regimeLabel(r)) : ""; },
     takeHref(/** @type {any} */ t) { return takeHref(t); },

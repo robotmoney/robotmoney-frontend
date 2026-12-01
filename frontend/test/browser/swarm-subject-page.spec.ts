@@ -280,11 +280,12 @@ test("the recommendation: the call, the judge's read as a quote, the split and t
   await expect(memo.locator(".sbj__rec-list").first().locator("li")).toHaveText(["Whether Woon should cut risk now"]);
   await expect(memo.locator(".sbj__rec-list").last().locator("li")).toHaveText(["The brief omits the hourly rows.", "Woon's read is thin."]);
   await expect(memo.locator(".sbj__advice-t")).toHaveText("Advice only. peaq decides whether to act, and makes any trade itself.");
-  // The verdict explains itself, in what the call means for a book the swarm does not run.
+  // The verdict explains itself in one sentence on every subject (RM-225),
+  // the history's header too; the footnote says who decides.
   await memo.locator(".sbj__memo-head .rm-tip__btn").hover();
   await expect(memo.locator(".sbj__memo-head .rm-tip__bub")).toBeVisible();
-  await expect(memo.locator(".sbj__memo-head .rm-tip__bub")).toHaveText("The judge advises against acting on this read yet. Advice only: peaq decides what changes.");
-  await expect(page.locator(".sbj__history thead .rm-tip__bub").last()).toContainText("Advice only: peaq decides");
+  await expect(memo.locator(".sbj__memo-head .rm-tip__bub")).toHaveText("Hold keeps the targets; Update rebalances to the swarm’s weights.");
+  await expect(page.locator(".sbj__history thead .rm-tip__bub").last()).toContainText("Update rebalances to the swarm’s weights");
   // No donut, no stance board and no signed-views table: the roster carries them.
   await expect(latest.locator(".sbj__stancering, .sv__wdonut, .sbj__standcard, .sbj__views")).toHaveCount(0);
   // The footer links the disclaimer; the page repeats none (David, 5 Dec).

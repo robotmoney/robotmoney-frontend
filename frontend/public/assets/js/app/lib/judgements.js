@@ -208,8 +208,8 @@ const THIN_CONCERN = /^thinly supported\b/i;
 const UNNAMED_CONCERN = /^judge withheld release without naming a specific concern\.?$/i;
 
 /**
- * A hold, in words: "Advises: Hold · 2 takes, below the minimum of 3", and the
- * reason alone ("2 takes, below the minimum of 3") for beside the call's badge
+ * A hold, in words: "Advises: Hold · 2 signed views, below the minimum of 3", and
+ * the reason alone ("2 signed views, below the minimum of 3") for beside the call's badge
  * (adviceCall). The reason is the count when support is thin, or the one
  * concern when there is one; anything more is listed under it. null for a
  * call that is not a hold, which has no reason to give.
@@ -226,7 +226,7 @@ export function adviceOf(rs) {
     .map((/** @type {unknown} */ c) => String(c ?? "").trim())
     .filter((/** @type {string} */ c) => c && !UNNAMED_CONCERN.test(c) && !(thin && THIN_CONCERN.test(c)));
   const parts = ["Advises: Hold"];
-  if (thin && counted) parts.push(`${n} ${n === 1 ? "take" : "takes"}, below the minimum of ${min}`);
+  if (thin && counted) parts.push(`${n} ${n === 1 ? "signed view" : "signed views"}, below the minimum of ${min}`);
   else if (concerns.length === 1) parts.push(/** @type {string} */ (concerns.shift()).replace(/\.$/, ""));
   // `reason` is the line without its call, for beside the call's badge.
   return { line: parts.join(" · "), reason: parts[1] || "", concerns };
@@ -236,8 +236,14 @@ export function adviceOf(rs) {
 // 2026-09-21). Update: the recommendation should become the target. Hold: the
 // target stays as it is. Either way the recommendation is published. The data
 // says "hold" or "safe"; "safe" is never printed, since on a money page it
-// reads as a safety claim about the vault. Hold wears the attention hue,
-// Update none (.rr-advice-badge). Swapping a word is this table.
+// reads as a safety claim about the vault. Hold is grey (nothing happens),
+// Update wears Beacon (it asks for action): .rr-advice-badge, 30 Nov 2026.
+// Swapping a word is this table.
+// What the call means, in one sentence on every subject: the model portfolio,
+// the vault, a treasury or a wallet (David, 30 Nov 2026, RM-225). It never
+// says the call "moves the model portfolio". Two lines in a phone's bubble:
+// a longer clause wrapped to a third.
+export const ADVICE_TIP = "Hold keeps the targets; Update rebalances to the swarm’s weights. Both are advice; signers decide.";
 /** @type {Record<"hold" | "safe", { key: "hold" | "update", label: string }>} */
 export const ADVICE_CALLS = { hold: { key: "hold", label: "Hold" }, safe: { key: "update", label: "Update" } };
 // Whether a judge's call has anything to act on: a recommendation that sets

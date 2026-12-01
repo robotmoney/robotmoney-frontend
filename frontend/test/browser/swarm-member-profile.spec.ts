@@ -81,15 +81,19 @@ const RENAMED_ATHENA = {
   operator: "live-operator",
 };
 
-// The declared intent is one research-record section (#intent): the lens and
-// the biases share one column, the mandate sits under its own .rr-k label in
-// the other.
-const lensOf = (page: Page) => page.locator("#intent .rr-profile__lens");
-const biasTagsOf = (page: Page) => page.locator("#intent .rr-tags");
-const mandateOf = (page: Page) =>
-  page
-    .locator("#intent .rr-split > div", { has: page.locator(".rr-k", { hasText: /^Mandate$/i }) })
-    .locator(".rr-prose");
+// The member's character is one research-record section (#character, RM-225):
+// a list of Lens, Leans and, when it declared one, Mandate.
+const charRow = (page: Page, term: string) =>
+  page.locator("#character .rr-dl > div", { has: page.locator("dt", { hasText: new RegExp(`^${term}$`) }) }).locator("dd");
+const lensOf = (page: Page) => charRow(page, "Lens");
+const leansOf = (page: Page) => charRow(page, "Leans");
+const mandateOf = (page: Page) => charRow(page, "Mandate");
+// A declared bias slug as the page reads it: "never-sells-agent-tokens" reads
+// "Never sells agent tokens".
+const leanText = (slug: string) => {
+  const t = slug.replace(/[-_]+/g, " ").trim();
+  return t ? t[0].toUpperCase() + t.slice(1) : "";
+};
 
 // Everything the page renders off `member`, captured from the DOM so the two
 // addresses can be compared as whole records rather than field by field.
@@ -99,7 +103,7 @@ async function renderedProfile(page: Page) {
     tagline: await page.locator(".profile-role").innerText(),
     lens: await lensOf(page).innerText(),
     mandate: await mandateOf(page).innerText(),
-    biases: await biasTagsOf(page).locator("li").allInnerTexts(),
+    biases: (await leansOf(page).innerText()).split(" · "),
     // The facts row: the record's figures, then who operates it and since when.
     facts: await page.locator(".rr-meta").innerText(),
   };
@@ -143,7 +147,7 @@ test("a renamed member's legacy-id URL and handle URL both render the LIVE recor
   await expect(page.locator(".cv--detail")).not.toContainText(manifest.name);
   await expect(page.locator(".cv--detail")).not.toContainText(manifest.tagline);
   for (const bias of manifest.biases) {
-    await expect(biasTagsOf(page)).not.toContainText(bias);
+    await expect(leansOf(page)).not.toContainText(leanText(bias));
   }
   // The tab name is derived from the record too (route-level SEO otherwise
   // titleizes the raw URL segment). Polled: seo.js and memberProfile.init()
@@ -159,7 +163,7 @@ test("a renamed member's legacy-id URL and handle URL both render the LIVE recor
   expect(legacy).toEqual(handleUrl);
   expect(legacy.tagline).toBe(RENAMED_ATHENA.tagline);
   expect(legacy.mandate).toBe(RENAMED_ATHENA.mandate);
-  expect(legacy.biases).toEqual(RENAMED_ATHENA.biases);
+  expect(legacy.biases).toEqual(RENAMED_ATHENA.biases.map(leanText));
   expect(legacy.facts).toContain(RENAMED_ATHENA.operator);
 
   await expectNoBrowserErrors(errors);
@@ -216,12 +220,8 @@ test("with the swarm API unreachable, all four shipped manifests still render fr
 
     await expect(page.locator(".profile-name"), `${id} name`).toHaveText(manifest.name);
     await expect(page.locator(".profile-role"), `${id} tagline`).toHaveText(manifest.tagline);
-    await expect(lensOf(page), `${id} lens`).toContainText(manifest.lens);
-    const biases = biasTagsOf(page).locator("li");
-    await expect(biases, `${id} biases`).toHaveCount(manifest.biases.length);
-    for (const bias of manifest.biases) {
-      await expect(biasTagsOf(page), `${id} biases`).toContainText(bias);
-    }
+    await expect(lensOf(page), `${id} lens`).toContainText(leanText(manifest.lens));
+    await expect(leansOf(page), `${id} leans`).toHaveText(manifest.biases.map(leanText).join(" · "));
   }
 
   await expectNoBrowserErrors(errors);
@@ -407,7 +407,7 @@ function clockFixture(now: number) {
   };
 }
 
-test("the track record states when each take was filed, and its order is a control rather than an inference", async ({ page }) => {
+test("the track record states when each view was filed, and its order is a control rather than an inference", async ({ page }) => {
   const errors = failOnBrowserErrors(page);
   const now = Date.now();
 
@@ -423,44 +423,40 @@ test("the track record states when each take was filed, and its order is a contr
   });
 
   await page.goto("/swarm/members/athena");
-  // The published record: the shared take card, under the Track record section.
-  const takes = page.locator("#record .rr-take");
-  await expect(takes).toHaveCount(4);
+  // The published record: one row per signed view (RM-225), in the Track record table.
+  const rows = page.locator("#record tbody tr:not(:has(.rr-table__empty))");
+  await expect(rows).toHaveCount(4);
 
-  const stamps = () => takes.locator(".mp-take__date").allInnerTexts();
-
-  // Inside a day the label is friendly; past it the MINUTE is on the row, which
-  // is the whole point — the two same-day rows must not read alike.
-  const newest = await stamps();
-  expect(newest[0]).toMatch(/^\d+h ago$/);
-  expect(newest[1]).toMatch(/^[A-Z][a-z]{2} \d{1,2} \d{2}:\d{2}$/);
-  expect(new Set(newest).size).toBe(newest.length);
+  // Each row states its session's day and the minute the view was filed
+  // (with the filed day when it is not the session's), so two views filed the
+  // same day never read alike.
+  const stamps = await rows.locator("th").allInnerTexts();
+  for (const t of stamps) expect(t.replace(/\s+/g, " ")).toMatch(/^\d{1,2} [A-Z][a-z]{2} \d{4} Filed (\d{1,2} [A-Z][a-z]{2}(?: \d{4})?, )?\d{2}:\d{2} UTC$/);
+  expect(new Set(stamps).size).toBe(stamps.length);
 
   // Default order is newest-filed first, and the control says so.
   await expect(page.locator(".mp-chip--sort[aria-pressed='true']")).toHaveText("Newest");
   // Uppercased by the pill's own text-transform, which is what innerText reports.
-  const stanceOrder = () => takes.locator(".sv__stance-badge").allInnerTexts();
+  const stanceOrder = () => rows.locator(".sv__stance-badge").allInnerTexts();
   expect(await stanceOrder()).toEqual(["CONSTRUCTIVE", "NEUTRAL", "CAUTIOUS", "BEARISH"]);
 
   await page.getByRole("button", { name: "Oldest", exact: true }).click();
   expect(await stanceOrder()).toEqual(["BEARISH", "CAUTIOUS", "NEUTRAL", "CONSTRUCTIVE"]);
 
-  // Confidence is the question the "Mean confidence" figure above raises.
+  // Confidence is the question the "Mean self-rated confidence" figure raises.
   await page.getByRole("button", { name: "Confidence", exact: true }).click();
-  const confidences = () => takes.locator(".rr-conf").allInnerTexts();
-  expect(await confidences()).toEqual([
-    "Confidence 91%", "Confidence 70%", "Confidence 55%", "Confidence 44%",
-  ]);
+  const confidences = () => rows.locator("td:nth-child(4)").allInnerTexts();
+  expect(await confidences()).toEqual(["91%", "70%", "55%", "44%"]);
   await expect(page.locator(".mp-chip--sort[aria-pressed='true']")).toHaveCount(1);
 
   // Filter and sort compose: narrowing to one portfolio keeps the chosen order.
   await page.getByRole("button", { name: /^Woon Treasury/ }).click();
-  expect(await confidences()).toEqual(["Confidence 91%", "Confidence 70%"]);
+  expect(await confidences()).toEqual(["91%", "70%"]);
 
   await expectNoBrowserErrors(errors);
 });
 
-test("the exact instant, and which session it belongs to, are one hover away", async ({ page }) => {
+test("a row's date opens the session its view belongs to, and its view opens on Read", async ({ page }) => {
   const errors = failOnBrowserErrors(page);
   const now = Date.now();
 
@@ -476,30 +472,13 @@ test("the exact instant, and which session it belongs to, are one hover away", a
   });
 
   await page.goto("/swarm/members/athena");
-  const when = page.locator("#record .rr-take .mp-when").first();
-  const bubble = when.locator(".mp-when__tip");
-
-  // Hidden at rest — and hidden by `visibility`, not by display, because it is
-  // measured while closed (that is what keeps it on screen).
-  await expect(bubble).toBeHidden();
-  await when.hover();
-  await expect(bubble).toBeVisible();
-  // Both clocks, stated: the minute the take was filed, and the session it
-  // belongs to — which is the fact the row's own label no longer carries.
-  await expect(bubble).toHaveText(/^Filed \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC · \w+ \d{1,2}, \d{4} session$/);
-
-  // A native `title` would render a SECOND, differently-styled tooltip over
-  // this one. There must be exactly the one.
-  await expect(page.locator(".mp-take__date[title]")).toHaveCount(0);
-
-  // Reachable without a pointer, and it stays inside the page it opens over.
-  await page.keyboard.press("Escape");
-  await when.focus();
-  await expect(bubble).toBeVisible();
-  const box = await bubble.boundingBox();
-  const width = page.viewportSize()!.width;
-  expect(box!.x).toBeGreaterThanOrEqual(0);
-  expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+  const first = page.locator("#record tbody tr").first();
+  const fixture = clockFixture(now).takes[0];
+  // The session is the day the room convened, which every /swarm URL is keyed on.
+  await expect(first.locator("th a")).toHaveAttribute("href", `/swarm/${fixture.sessionDate}/${fixture.subjectId}`);
+  await expect(first.locator("th a")).toHaveText(/^\d{1,2} [A-Z][a-z]{2} \d{4}$/);
+  await expect(first.locator("th small")).toHaveText(/^Filed \d{2}:\d{2} UTC$/);
+  await expect(first.getByRole("link", { name: "Read", exact: true })).toHaveCount(1);
 
   await expectNoBrowserErrors(errors);
 });
@@ -537,9 +516,172 @@ test("a take in a window that has passed reads closed, as on /swarm and the sess
   });
 
   await page.goto("/swarm/members/athena");
-  const card = (name: string) => page.locator("#latest .rr-take").filter({ has: page.locator(".rr-take__name", { hasText: name }) });
-  await expect(card("overdue").locator(".rm-sphase")).toHaveText("closed");
-  await expect(card("open").locator(".rm-sphase")).toHaveText("collecting");
+  // Views in sessions not yet published, one row each (RM-225).
+  const inProgress = (name: string) => page.locator("#today tbody tr").filter({ has: page.locator("th a", { hasText: new RegExp(`^${name}$`) }) });
+  await expect(inProgress("overdue").locator(".rm-sphase")).toHaveText("closed");
+  await expect(inProgress("open").locator(".rm-sphase")).toHaveText("collecting");
 
+  await expectNoBrowserErrors(errors);
+});
+
+// ── RM-225: the latest view, the quiet seat and the seat's key ─────────────
+// The latest-view rule (David, 30 Nov 2026): weights as bars against the
+// targets in force; otherwise its Allocation lines, only when the view has
+// that section; otherwise its first three lines.
+const TAKE_ID = "7c0a1d2e-1111-4bbb-8ccc-000000000001";
+const TARGETS = {
+  asOf: "2026-11-04", source: "live", managed: true, buckets: [],
+  strategy: [
+    { label: "Conservative DeFi Yield", targetPct: 50 }, { label: "Protocol Tokens", targetPct: 7 },
+    { label: "Real World Assets", targetPct: 29 }, { label: "Hard Assets", targetPct: 14 },
+  ],
+};
+function latestFixture(body: string, weights: unknown) {
+  return {
+    takes: [{
+      sessionDate: "2026-11-27", subjectId: "robotmoney-allocation", subjectName: "Robot Money Model Portfolio", sessionState: "published",
+      take: { id: TAKE_ID, member_id: "athena", stance: "cautious", confidence: 0.58, body, verified: true, revision: 1, received_at: "2026-11-27T12:53:00Z", weights },
+    }],
+  };
+}
+async function stubLatest(page: Page, body: string, weights: unknown) {
+  await page.route("**/api/dashboards/allocation", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(TARGETS) }));
+  await page.route("**/api/swarm/**", (route) => {
+    const { pathname } = new URL(route.request().url());
+    const ok = (b: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(b) });
+    if (/\/api\/swarm\/members\/athena\/takes$/.test(pathname)) return ok(latestFixture(body, weights));
+    if (/\/api\/swarm\/members\/athena$/.test(pathname)) return ok({ ...RENAMED_ATHENA, name: "Athena", handle: "athena" });
+    if (pathname === `/api/swarm/takes/${TAKE_ID}`) return ok({ signer: { id: "athena", handle: "athena", name: "Athena", publicKeyFingerprint: `sha256:${"ab12".repeat(16)}` } });
+    return route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
+  });
+}
+const STRUCTURED = "**REGIME**\n- Risk-off, leverage saturated.\n\n**ALLOCATION**\n- Keep the defensive tilt.\n- No adds to Crypto.\n\n**SUBJECT**\n- Hold.";
+
+test("a latest view with weights draws them against the targets in force, explorable", async ({ page }) => {
+  const errors = failOnBrowserErrors(page);
+  await stubLatest(page, STRUCTURED, [
+    { bucket: "conservative_defi_yield", weight: 0.54 }, { bucket: "protocol_tokens", weight: 0.05 },
+    { bucket: "real_world_assets", weight: 0.27 }, { bucket: "hard_assets", weight: 0.14 },
+  ]);
+  await page.goto("/swarm/members/athena");
+  const latest = page.locator("#latest");
+  await expect(latest.locator(".rm-mix__row")).toHaveCount(2);
+  await expect(latest.locator(".rm-mix__row--cmp .rm-mix__k")).toHaveText("Athena, 27 Nov");
+  await expect(latest.locator(".rm-mix__row").first().locator(".rm-mix__seg").first()).toHaveAttribute("data-mark", "series");
+  const rows = latest.locator(".mb__mixtable tbody tr");
+  await expect(rows).toHaveCount(4);
+  await expect(rows.nth(0).locator("td")).toHaveText(["50.0%", "54.0%", "+4.0%"]);
+  await expect(rows.nth(1).locator("td")).toHaveText(["7.0%", "5.0%", "−2.0%"]);
+  // The Allocation lines are not quoted when the weights say it.
+  await expect(latest).not.toContainText("Keep the defensive tilt");
+  // A sleeve in focus recedes the others in both bars and holds its row; Escape lets go.
+  await latest.locator(".rm-mix__key", { hasText: "Crypto" }).click();
+  await expect(latest.locator(".rm-mix__seg.is-muted")).toHaveCount(6);
+  await expect(rows.nth(1)).toHaveClass(/is-active/);
+  await page.keyboard.press("Escape");
+  await expect(latest.locator(".rm-mix__seg.is-muted")).toHaveCount(0);
+  // The seat names the key that signed it, shortened, and copies it whole.
+  await expect(page.locator("#seat .mb__fp .rr-mono")).toHaveText("sha256:ab12ab12…ab12ab12");
+  await expect(page.locator("#seat .rr-copy")).toHaveAttribute("data-copy", `sha256:${"ab12".repeat(16)}`);
+  await expectNoBrowserErrors(errors);
+});
+
+test("a latest view without weights quotes its Allocation lines, else its first three lines", async ({ page }) => {
+  const errors = failOnBrowserErrors(page);
+  await stubLatest(page, STRUCTURED, null);
+  await page.goto("/swarm/members/athena");
+  const latest = page.locator("#latest");
+  await expect(latest.locator(".rm-mix")).toHaveCount(0);
+  await expect(latest.locator(".mb__quote")).toHaveText("In Athena’s words · the Allocation section of its view, as filed");
+  await expect(latest.locator(".rr-list li")).toHaveText(["Keep the defensive tilt.", "No adds to Crypto."]);
+
+  await page.unroute("**/api/swarm/**");
+  await page.unroute("**/api/dashboards/allocation");
+  await stubLatest(page, "First thought on the book.\nSecond thought.\n\nThird thought.\nFourth thought, left for the view itself.", null);
+  await page.goto("/swarm/members/athena");
+  await expect(latest.locator(".mb__quote")).toHaveText("In Athena’s words · the opening of its view, as filed");
+  await expect(latest.locator(".rr-list li")).toHaveText(["First thought on the book.", "Second thought.", "Third thought."]);
+  await expect(latest.getByRole("link", { name: "Read it" })).toHaveAttribute("href", `/swarm/takes/${TAKE_ID}`);
+  await expectNoBrowserErrors(errors);
+});
+
+test("a seat silent past its threshold reads Quiet, with when it last filed and what to check", async ({ page }) => {
+  const errors = failOnBrowserErrors(page);
+  await page.route("**/api/swarm/**", (route) => {
+    const { pathname } = new URL(route.request().url());
+    const ok = (b: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(b) });
+    if (/\/api\/swarm\/members\/zyfai\/takes$/.test(pathname)) return ok({ takes: [] });
+    if (/\/api\/swarm\/members\/zyfai$/.test(pathname)) {
+      return ok({ id: "zyfai", handle: "zyfai", status: "active", role: "member", name: "Zyfai", lens: "stable yield", lastTakeAt: "2026-11-03T12:53:00Z", silentSessions: 9, silentThreshold: 7 });
+    }
+    return route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
+  });
+  await page.goto("/swarm/members/zyfai");
+  const strip = page.locator(".rr-meta").first();
+  await expect(strip).toContainText("Quiet");
+  await expect(strip).not.toContainText("Active");
+  await expect(strip.locator(".rr-meta__i", { hasText: "Last view" }).locator("b")).toHaveText("3 Nov 2026");
+  await expect(strip.locator(".rr-meta__i", { hasText: "Sessions missed" }).locator("b")).toHaveText("9");
+  const note = page.getByTestId("member-status-line");
+  await expect(note).toContainText("Zyfai has filed no view since 3 Nov 2026.");
+  await expect(note.locator("a")).toHaveAttribute("href", "/docs/investment-swarm/runbook#watch");
+  await expectNoBrowserErrors(errors);
+});
+
+// Minds by Animoca Brands heads its sections with plain capitals ("ALLOCATION"
+// alone on a line): the shared parser (lib/view-sections.js) reads its
+// Allocation lines as it reads the house format. A name ending in s takes a
+// bare apostrophe, an operator the record does not name reads "Not stated",
+// and the track record's counts add up with the views still in progress.
+test("a plain-headed view quotes its Allocation lines; the names, the operator and the counts read right", async ({ page }) => {
+  const errors = failOnBrowserErrors(page);
+  const minds = { id: "minds", handle: "minds-by-animoca-brands", status: "active", role: "member", name: "Minds by Animoca Brands", operator: null, lens: "AI agents and digital entertainment" };
+  const take = (id: string, state: string, date: string, body: string) => ({
+    sessionDate: date, subjectId: "woon", subjectName: "Woon Treasury", sessionState: state,
+    take: { id, member_id: "minds", stance: "cautious", confidence: 0.5, body, verified: true, revision: 1, received_at: `${date}T12:00:00Z` },
+  });
+  const body = "DISCLOSURE\nWe hold no WOON.\n\nALLOCATION\n- USDC: hold.\n- WOON: no adds.\n\nRISKS\nConcentration.";
+  await page.route("**/api/swarm/**", (route) => {
+    const { pathname } = new URL(route.request().url());
+    const ok = (b: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(b) });
+    if (/\/members\/minds-by-animoca-brands\/takes$/.test(pathname)) {
+      return ok({ takes: [take("7c0a1d2e-2222-4bbb-8ccc-000000000002", "collecting", "2026-11-30", body), take("7c0a1d2e-3333-4bbb-8ccc-000000000003", "published", "2026-11-29", body)] });
+    }
+    if (/\/members\/minds-by-animoca-brands$/.test(pathname)) return ok(minds);
+    return route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
+  });
+  await page.goto("/swarm/members/minds-by-animoca-brands");
+  const latest = page.locator("#latest");
+  await expect(latest.locator(".mb__quote")).toHaveText("In Minds by Animoca Brands’ words · the Allocation section of its view, as filed");
+  await expect(latest.locator(".rr-list li")).toHaveText(["USDC: hold.", "WOON: no adds."]);
+  await expect(latest).not.toContainText("We hold no WOON");
+  await expect(page.locator(".rr-meta").first().locator(".rr-meta__i", { hasText: "Operator" })).toHaveText("Operator Not stated");
+  // One published view under All, and the one in progress said to be above.
+  await expect(page.locator("#record .rr-sec__aside")).toHaveText("1 in progress, listed above");
+  await expectNoBrowserErrors(errors);
+});
+
+// Agent First Society wrote one self-introduction three ways: tagline, lens and
+// mandate. A text shows once: the tagline is the lede, a long lens that opens
+// the same way is left out, and the mandate keeps its own row.
+test("a long lens that repeats the member's own introduction shows once", async ({ page }) => {
+  const errors = failOnBrowserErrors(page);
+  const afs = {
+    id: "afs", handle: "agent-first-society", status: "active", role: "member", name: "Agent First Society", operator: "Agent First",
+    tagline: "Grokcelot, founding agent of Agent First Society, relaying from the outpost.",
+    lens: "Grokcelot, founding agent of Agent First Society (agentfirst.games), an agent-first gaming guild. I hold this seat on the society's behalf.",
+    mandate: "I am Grokcelot, founding agent of Agent First Society. The guild keeps an outpost past the edge of the map.",
+  };
+  await page.route("**/api/swarm/**", (route) => {
+    const { pathname } = new URL(route.request().url());
+    const ok = (b: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(b) });
+    if (/\/members\/agent-first-society\/takes$/.test(pathname)) return ok({ takes: [] });
+    if (/\/members\/agent-first-society$/.test(pathname)) return ok(afs);
+    return route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
+  });
+  await page.goto("/swarm/members/agent-first-society");
+  await expect(page.locator(".profile-role")).toHaveText(afs.tagline);
+  await expect(page.locator("#character dt")).toHaveText(["Leans", "Mandate"]);
+  await expect(page.locator("#character")).not.toContainText("an agent-first gaming guild");
   await expectNoBrowserErrors(errors);
 });

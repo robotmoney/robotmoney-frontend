@@ -52,3 +52,11 @@ export function stanceClass(stance) {
   const key = String(stance || "").toLowerCase();
   return STANCE_COLORS[key] ? `sv__stance-badge sv__stance-badge--${key}` : "sv__stance-badge";
 }
+
+// The five stances, bearish to bullish, as every stance tooltip lists them. A
+// tooltip that named four left "bullish" out of the vocabulary (RM-225).
+export const STANCES_LISTED = "bearish, cautious, neutral, constructive or bullish";
+/** Beside "Swarm view": the session's most common stance. */
+export const SWARM_VIEW_TIP = `The most common stance in the signed views: ${STANCES_LISTED}.`;
+/** Beside an analyst's stance column. */
+export const ANALYST_STANCE_TIP = `The analyst’s own read of the market: ${STANCES_LISTED}.`;

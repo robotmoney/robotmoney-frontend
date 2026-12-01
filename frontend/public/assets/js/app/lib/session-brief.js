@@ -169,7 +169,10 @@ export function sessionBrief() {
           .map((x, i) => ({ key: `${key}-${i}`, text: x.text, href: x.href && isKnownPage(x.href) ? x.href : "" }));
       const day = (/** @type {unknown} */ v) => {
         const d = new Date(`${String(v || "").slice(0, 10)}T00:00:00Z`);
-        return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+        // "28 Nov", the date form every swarm page writes (RM-225). Spelled
+        // here, not by a locale: en-GB writes September "Sept".
+        const mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        return Number.isNaN(d.getTime()) ? "" : `${d.getUTCDate()} ${mon[d.getUTCMonth()]}`;
       };
       const human = (/** @type {unknown} */ k) => {
         const t = String(k || "").replace(/[_-]+/g, " ").trim();
@@ -247,7 +250,7 @@ export function sessionBrief() {
       const schema = b.takeSchema && typeof b.takeSchema === "object" ? Object.keys(b.takeSchema) : [];
       if (schema.length) {
         /** @type {Record<string, string>} */
-        const said = { body: "written take", stance: "stance", confidence: "confidence", weights: "target weights" };
+        const said = { body: "written view", stance: "stance", confidence: "confidence", weights: "target weights" };
         // An optional field is asked for as optional: every live schema marks
         // weights optional, on subjects whose sessions publish none.
         const optional = (/** @type {string} */ k) => Boolean(b.takeSchema[k] && typeof b.takeSchema[k] === "object" && b.takeSchema[k].optional);
