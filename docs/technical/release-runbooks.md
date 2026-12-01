@@ -723,7 +723,12 @@ step start before an earlier irreversible step ends; and one that does not wait 
 prefixes stripped. Real ordering stays expressible: a check that reads what another builds names it
 (archive-routes after archive-records). The template's read-only SDK checks (Q35 to Q37, C23 to
 C25) wait only for READY from release v0.7.3 on (`afterSince: v0.7.3`); a runbook of an earlier
-release keeps them as it ran, without `after`.
+release keeps them as it ran, without `after`. A template step whose `after` list changes carries
+`afterChangedSince: vA.B.C` and `afterBefore: [<ids>]`, the list earlier releases ran; like `changedSince`, a
+release before it may keep `afterBefore`, and a later one carries the list as it now reads. From v0.12.0 the SDK
+checks also wait for the site check (Q24c, C12c), which ends after any site swap: in stage run 20261130T223819Z
+Q36 read the public origin inside Q24b's swap and got a 502 (issue 1785). Every added check that reads the public
+origin names the site check too.
 
 The runner stays the only writer of `run.json`; a running step returns its record to it. On stage, a
 failed step is recorded, the steps whose `after` names it (directly or through another) are recorded

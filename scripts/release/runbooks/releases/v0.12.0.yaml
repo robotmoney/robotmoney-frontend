@@ -778,8 +778,10 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "stage"
-    after: ["Q23-ready"]
+    after: ["Q23-ready", "Q24c-site-check"]
     afterSince: "v0.7.3"
+    afterChangedSince: "v0.12.0"
+    afterBefore: ["Q23-ready"]
     changedSince: "v0.9.2"
     before:
       description: "The public archive routes answer 200 with format 1 (the backups listing and the first backup's record), not 404"
@@ -798,8 +800,10 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "stage"
-    after: ["Q23-ready"]
+    after: ["Q23-ready", "Q24c-site-check"]
     afterSince: "v0.7.3"
+    afterChangedSince: "v0.12.0"
+    afterBefore: ["Q23-ready"]
     maxMinutes: 90
     changedSince: "v0.9.2"
     before:
@@ -819,8 +823,10 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "stage"
-    after: ["Q23-ready"]
+    after: ["Q23-ready", "Q24c-site-check"]
     afterSince: "v0.7.3"
+    afterChangedSince: "v0.12.0"
+    afterBefore: ["Q23-ready"]
     maxMinutes: 30
     changedSince: "v0.9.2"
     before:
@@ -877,7 +883,7 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-api-contract.json", "required": true}
     irreversible: false
     onlyFor: "stage"
-    after: ["Q23-ready"]
+    after: ["Q23-ready", "Q24c-site-check"]
     maxMinutes: 5
   - id: "Q39-regime-engine"
     standing: ["SV.7"]
@@ -937,7 +943,7 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-regime-served-v5.json", "required": true}
     irreversible: false
     onlyFor: "stage"
-    after: ["Q23-ready", "Q39-regime-engine"]
+    after: ["Q23-ready", "Q24c-site-check", "Q39-regime-engine"]
     maxMinutes: 5
   - id: "Q43-deposit-early-access"
     standing: ["SV.7"]
@@ -1591,8 +1597,10 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "prod"
-    after: ["C11-ready"]
+    after: ["C11-ready", "C12c-site-check"]
     afterSince: "v0.7.3"
+    afterChangedSince: "v0.12.0"
+    afterBefore: ["C11-ready"]
     changedSince: "v0.9.2"
     before:
       description: "The public archive routes answer 200 with format 1 (the backups listing and the first backup's record), not 404"
@@ -1611,8 +1619,10 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "prod"
-    after: ["C11-ready"]
+    after: ["C11-ready", "C12c-site-check"]
     afterSince: "v0.7.3"
+    afterChangedSince: "v0.12.0"
+    afterBefore: ["C11-ready"]
     maxMinutes: 90
     changedSince: "v0.9.2"
     before:
@@ -1632,8 +1642,10 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "prod"
-    after: ["C11-ready"]
+    after: ["C11-ready", "C12c-site-check"]
     afterSince: "v0.7.3"
+    afterChangedSince: "v0.12.0"
+    afterBefore: ["C11-ready"]
     maxMinutes: 30
     changedSince: "v0.9.2"
     before:
@@ -1671,7 +1683,7 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-api-contract.json", "required": true}
     irreversible: false
     onlyFor: "prod"
-    after: ["C11-ready"]
+    after: ["C11-ready", "C12c-site-check"]
     maxMinutes: 5
   - id: "C27-regime-engine"
     standing: ["SV.7"]
@@ -1731,7 +1743,7 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-regime-served-v5.json", "required": true}
     irreversible: false
     onlyFor: "prod"
-    after: ["C11-ready", "C27-regime-engine"]
+    after: ["C11-ready", "C12c-site-check", "C27-regime-engine"]
     maxMinutes: 5
   - id: "C31-deposit-early-access"
     standing: ["SV.7"]

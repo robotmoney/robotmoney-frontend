@@ -478,10 +478,13 @@ describe("a step's after list", () => {
     expect("errors" in since && since.errors.join()).toContain("afterSince goes with after");
   });
 
-  test("the template's read-only SDK checks wait only for READY, from release v0.7.3 on", () => {
+  test("the template's read-only SDK checks wait only for READY from release v0.7.3 on, and for the site check too from v0.12.0", () => {
     for (const id of SDK) {
       const s = template.steps.find((x) => x.id === id)!;
-      expect(s.after, id).toEqual([id.startsWith("Q") ? "Q23-ready" : "C11-ready"]);
+      const q = id.startsWith("Q");
+      expect(s.after, id).toEqual(q ? ["Q23-ready", "Q24c-site-check"] : ["C11-ready", "C12c-site-check"]);
+      expect(s.afterChangedSince, id).toBe("v0.12.0");
+      expect(s.afterBefore, id).toEqual([q ? "Q23-ready" : "C11-ready"]);
       expect(s.afterSince, id).toBe("v0.7.3");
       expect(s.irreversible, id).toBe(false);
     }
@@ -885,5 +888,37 @@ describe("the steps that run side by side from v0.12.0 (issue 1785)", () => {
     const rb = loadReleaseRunbook("v0.12.0");
     for (const [id, after] of Object.entries(PARALLEL)) expect(rb.steps.find((s) => s.id === id)!.after, id).toEqual(after);
     expect(checkAddOnly(template, { ...rb, steps: rb.steps.map((s) => (s.id === "Q27-verify-product" ? { ...s, after: undefined, afterSince: undefined } : s)) }).join()).toContain("Q27-verify-product");
+  });
+});
+
+// Stage run 20261130T223819Z (issue 1785): Q36-sdk-quickstart read the public origin inside Q24b's 1.3 s site swap and
+// got a 502. From v0.12.0 the read-only checks through the public origin (Q35 to Q37, C23 to C25) also wait for the site
+// check, which ends after any swap. afterChangedSince/afterBefore let an earlier runbook keep the after list it ran.
+describe("afterChangedSince: a template step's after list changed from one release on (issue 1785)", () => {
+  const SDK_CHECKS = ["Q35-archive-routes", "Q36-sdk-quickstart", "Q37-sdk-tests", "C23-archive-routes", "C24-sdk-quickstart", "C25-sdk-tests"];
+  test("v0.12.0 carries the new lists; v0.9.2, v0.10.0 and v0.11.0 keep the old ones and still only add", () => {
+    const rb = loadReleaseRunbook("v0.12.0");
+    for (const id of SDK_CHECKS) expect(rb.steps.find((s) => s.id === id)!.after, id).toEqual(id.startsWith("Q") ? ["Q23-ready", "Q24c-site-check"] : ["C11-ready", "C12c-site-check"]);
+    expect(checkAddOnly(template, rb)).toEqual([]);
+    expect(twinProblems(rb.steps, "v0.12.0")).toEqual([]);
+    for (const r of ["v0.10.0", "v0.11.0"]) {
+      const old = loadReleaseRunbook(r);
+      for (const id of SDK_CHECKS) expect(old.steps.find((s) => s.id === id)!.after, `${r} ${id}`).toEqual([id.startsWith("Q") ? "Q23-ready" : "C11-ready"]);
+      expect(checkAddOnly(template, old), r).toEqual([]);
+    }
+    expect(stepListHash(loadReleaseRunbook("v0.10.0").steps)).toBe("1192e172e6a4c409c41f46e503b566a7fba4cc46cc6b63de1228e18c2cfdc539");
+  });
+  test("red: v0.12.0 with the old list is an edit, an older runbook with any third list is an edit, and the two fields go together", () => {
+    const rb = loadReleaseRunbook("v0.12.0");
+    const oldList = { ...rb, steps: rb.steps.map((s) => (s.id === "Q36-sdk-quickstart" ? { ...s, after: ["Q23-ready"] } : s)) };
+    expect(checkAddOnly(template, oldList).join()).toContain("Q36-sdk-quickstart differs from the template's step");
+    const v011 = loadReleaseRunbook("v0.11.0");
+    const wrong = { ...v011, steps: v011.steps.map((s) => (s.id === "Q36-sdk-quickstart" ? { ...s, after: ["Q23-ready", "Q37-sdk-tests"] } : s)) };
+    expect(checkAddOnly(template, wrong).join()).toContain("Q36-sdk-quickstart differs from the template's step");
+    const q36 = template.steps.find((s) => s.id === "Q36-sdk-quickstart")!;
+    const raw = { ...q36 } as Record<string, unknown>;
+    delete raw.afterBefore;
+    expect(JSON.stringify(parseStep(raw, "t"))).toContain("afterChangedSince and afterBefore go together");
+    expect(JSON.stringify(parseStep({ ...q36, afterChangedSince: "next" }, "t"))).toContain("afterChangedSince is a release name");
   });
 });

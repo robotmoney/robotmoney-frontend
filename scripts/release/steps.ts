@@ -190,6 +190,14 @@ export interface StepTemplate {
    * 1684). Like `since`, the hash never sees either.
    */
   readonly changedSince?: string;
+  /**
+   * The first release whose runbook must carry this template step's `after` as
+   * it now reads (`vA.B.C`, issue 1785). An earlier release's runbook keeps the
+   * list it ran, `afterBefore` (./runbook.ts checkAddOnly). Like `since`, the
+   * hash never sees either; the list a runbook carries is the one it hashes.
+   */
+  readonly afterChangedSince?: string;
+  readonly afterBefore?: readonly string[];
   readonly before?: {
     readonly description: string; readonly cmds: readonly (readonly string[])[]; readonly host?: StepHost;
     readonly notBefore?: NotBeforeTemplate; readonly maxMinutes?: number;

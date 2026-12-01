@@ -116,7 +116,7 @@ export function scopeProblems(scope: unknown, steps: readonly Pick<RunbookStep, 
 const STEP_KEYS = new Set([
   "id", "standing", "description", "host", "phase", "cmds", "env", "bootEnv", "expectExit", "receipts", "irreversible",
   "onlyFor", "notBefore", "triage", "maxMinutes", "cloneFrom", "gateAbsent", "added", "since", "stageOnly", "breakingOnly", "webRelease",
-  "after", "afterSince", "changedSince", "before",
+  "after", "afterSince", "changedSince", "before", "afterChangedSince", "afterBefore",
 ]);
 const HOSTS: readonly StepHost[] = ["target", "capture", "control"];
 /** The three phases, in the order they run (owner, 2026-10-16): QA is every stage step, preflight and cutover are production's. */
@@ -181,6 +181,10 @@ export function parseStep(raw: unknown, where: string): { step: RunbookStep } | 
   if (raw.after !== undefined && raw.irreversible === true) errors.push(`${at}: an irreversible step carries no after; it waits for every earlier step`);
   if (raw.afterSince !== undefined && !(typeof raw.afterSince === "string" && /^v\d+\.\d+\.\d+$/.test(raw.afterSince))) errors.push(`${at}: afterSince is a release name (vA.B.C)`);
   if (raw.afterSince !== undefined && raw.after === undefined) errors.push(`${at}: afterSince goes with after`);
+  if (raw.afterChangedSince !== undefined && !(typeof raw.afterChangedSince === "string" && /^v\d+\.\d+\.\d+$/.test(raw.afterChangedSince))) errors.push(`${at}: afterChangedSince is a release name (vA.B.C)`);
+  if ((raw.afterChangedSince === undefined) !== (raw.afterBefore === undefined)) errors.push(`${at}: afterChangedSince and afterBefore go together`);
+  if (raw.afterBefore !== undefined && !(isStringArray(raw.afterBefore) && raw.afterBefore.length > 0 && raw.afterBefore.every((a) => a !== ""))) errors.push(`${at}: afterBefore is a non-empty list of earlier step ids`);
+  if (raw.afterChangedSince !== undefined && raw.after === undefined) errors.push(`${at}: afterChangedSince goes with after`);
   if (raw.changedSince !== undefined && !(typeof raw.changedSince === "string" && /^v\d+\.\d+\.\d+$/.test(raw.changedSince))) errors.push(`${at}: changedSince is a release name (vA.B.C)`);
   if ((raw.changedSince === undefined) !== (raw.before === undefined)) errors.push(`${at}: changedSince and before go together`);
   const b = raw.before;
@@ -201,7 +205,7 @@ export function parseStep(raw: unknown, where: string): { step: RunbookStep } | 
     receipts: (raw.receipts as ReceiptSpec[]).map((r) => ({ dir: r.dir, pattern: r.pattern, required: r.required })),
     irreversible: raw.irreversible,
   };
-  for (const k of ["env", "bootEnv", "onlyFor", "triage", "maxMinutes", "cloneFrom", "gateAbsent", "added", "since", "stageOnly", "breakingOnly", "webRelease", "after", "afterSince", "changedSince", "before"] as const) {
+  for (const k of ["env", "bootEnv", "onlyFor", "triage", "maxMinutes", "cloneFrom", "gateAbsent", "added", "since", "stageOnly", "breakingOnly", "webRelease", "after", "afterSince", "changedSince", "before", "afterChangedSince", "afterBefore"] as const) {
     if (raw[k] !== undefined) step[k] = raw[k];
   }
   if (nb !== undefined) step.notBefore = { afterStep: (nb as NotBeforeTemplate).afterStep, hours: (nb as NotBeforeTemplate).hours };
@@ -423,11 +427,13 @@ export function checkAddOnly(fullTemplate: Template, runbook: ReleaseRunbook): s
       else if (t > next) for (const missed of template.steps.slice(next, t)) out.push(`${where}: template step ${missed.id} is missing (a release never deletes a step)`);
       if (t >= next) next = t + 1;
       if (step.added !== undefined) out.push(`${where}: ${step.id} is a template step, so it carries no added`);
-      const { added: _added, since: _since, afterSince: _afterSince, changedSince: _changedSince, before: _before, ...body } = step;
-      const { since: _tsince, afterSince: tAfterSince, changedSince: tChangedSince, before: tBefore, ...templateFull } = template.steps[t]!;
+      const { added: _added, since: _since, afterSince: _afterSince, changedSince: _changedSince, before: _before, afterChangedSince: _afterChangedSince, afterBefore: _afterBefore, ...body } = step;
+      const { since: _tsince, afterSince: tAfterSince, changedSince: tChangedSince, before: tBefore, afterChangedSince: tAfterChangedSince, afterBefore: tAfterBefore, ...templateFull } = template.steps[t]!;
       // A template step's after binds the releases from its afterSince on; an earlier release's runbook may keep the step as it ran, without it.
       const { after: _tafter, ...templateNoAfter } = templateFull;
       const accepted: object[] = [templateFull];
+      // A template step whose after list changed from afterChangedSince on (issue 1785): an earlier release may keep the list it ran, afterBefore.
+      if (tAfterChangedSince !== undefined && tAfterBefore !== undefined && releaseBefore(runbook.release, tAfterChangedSince)) accepted.push({ ...templateFull, after: tAfterBefore });
       if (tAfterSince !== undefined && releaseBefore(runbook.release, tAfterSince)) accepted.push(templateNoAfter);
       // Likewise a template step changed from changedSince on (issue 1501): an earlier release may keep the description and commands it ran.
       if (tChangedSince !== undefined && tBefore !== undefined && releaseBefore(runbook.release, tChangedSince)) accepted.push(...accepted.map((a) => ({ ...a, ...tBefore })));

@@ -324,10 +324,12 @@ describe("the v0.12.0 runbook's scope and added steps (issue 1785)", () => {
     const thisFile = readFileSync(import.meta.path, "utf8");
     for (const f of files) expect(thisFile, f).toContain(`version-checks/v0.12.0/${f}`);
   });
-  test("the site checks wait for the release's own bundle; the regime checks wait for the new producer's tick", () => {
+  test("the checks through the public origin wait for the release's own bundle; the regime checks wait for the new producer's tick", () => {
     const step = (id: string) => rb.steps.find((s) => s.id === id)!;
-    for (const id of ["Q41-optimizers", "Q43-deposit-early-access"]) expect(step(id).after, id).toContain("Q24c-site-check");
-    for (const id of ["C29-optimizers", "C31-deposit-early-access"]) expect(step(id).after, id).toContain("C12c-site-check");
+    // Every added check that reads the public origin waits for the site check, which ends after any swap (issue 1785,
+    // stage run 20261130T223819Z: Q36 read the origin inside Q24b's swap and got a 502).
+    for (const id of ["Q38-api-contract", "Q41-optimizers", "Q42-regime-served-v5", "Q43-deposit-early-access"]) expect(step(id).after, id).toContain("Q24c-site-check");
+    for (const id of ["C26-api-contract", "C29-optimizers", "C30-regime-served-v5", "C31-deposit-early-access"]) expect(step(id).after, id).toContain("C12c-site-check");
     for (const id of ["Q40-portfolio-backtests", "Q42-regime-served-v5"]) expect(step(id).after, id).toContain("Q39-regime-engine");
     expect(step("Q41-optimizers").after).toContain("Q40-portfolio-backtests");
   });
