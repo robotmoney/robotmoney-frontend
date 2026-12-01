@@ -203,10 +203,13 @@ export function registerOptimizersView(Alpine) {
     _regimeFrom(snap) {
       const l = snap?.latest;
       if (snap?.methodology === LABELS_FROM && l && STATES.includes(l.regime)) {
-        return { state: l.regime, date: l.date, composite: l.composite ?? null, cuts: l.bucketThresholds || null };
+        return { state: l.regime, date: l.date, composite: l.composite ?? null, compositeRank: l.compositeRank, cuts: l.bucketThresholds || null };
       }
+      // The committed data file's regime_model.composite is the rank the label
+      // is cut on (it predates compositeRank, issue 1798): with no rank beside
+      // it, the dial reads it as the label series, as an older API's composite.
       const rm = this.data?.regime_model;
-      return rm && STATES.includes(rm.state) ? { state: rm.state, date: rm.date, composite: rm.composite ?? null, cuts: null } : null;
+      return rm && STATES.includes(rm.state) ? { state: rm.state, date: rm.date, composite: rm.composite ?? null, compositeRank: rm.compositeRank, cuts: null } : null;
     },
 
     // ── the split ────────────────────────────────────────────────────────
@@ -221,7 +224,8 @@ export function registerOptimizersView(Alpine) {
     // The site's regime dial (alpine/regime-dial.js), fed as /regime feeds it.
     dialModel() {
       const r = this.regime;
-      const m = { value: r?.composite, riskOff: r?.cuts?.risk_off ?? 0.33, riskOn: r?.cuts?.risk_on ?? 0.67, regime: r?.state };
+      // The dot sits on the rank the label is cut on; the bowl prints the composite when known.
+      const m = { value: r?.compositeRank ?? r?.composite, ...(r?.compositeRank != null ? { composite: r.composite } : {}), riskOff: r?.cuts?.risk_off ?? 0.33, riskOn: r?.cuts?.risk_on ?? 0.67, regime: r?.state };
       return r && regimeDialValid(m) ? m : null;
     },
     scaleLabel() { return this.states().map((s) => `${s.label}: ${this.pct(s.riskOff * 100)} risk-off assets, ${this.pct(s.riskOn * 100)} risk-on assets`).join("; "); },

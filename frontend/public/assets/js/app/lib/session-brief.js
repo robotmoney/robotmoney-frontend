@@ -33,14 +33,18 @@ export function normalizeRegime(raw) {
   if (!raw || typeof raw !== "object") return null;
   const pick = (/** @type {string} */ camel, /** @type {string} */ snake) =>
     num(raw[camel] !== undefined ? raw[camel] : raw[snake]);
-  // Levels only, never ranks (RM-211): the composite and each panel's index on
-  // their own 0 to 1 scale, as the regime page reads them since #1663. The
+  // Levels on the track (RM-211): the composite (the 1/n mean of the panel
+  // indices) and each panel's index on their own 0 to 1 scale, as the regime
+  // page reads them since #1663. `compositeRank` is the composite's rank since
+  // inception, the series the label is cut on (v5, issue 1798); an older
+  // reading has none, and its composite is the label series. The
   // percentiles a reading may also carry (`composite_percentile`, the panels'
   // `*_percentile`) rank a level against its last three years, and nothing on
   // the site draws them. A session's stored reading carries no panel index
   // today, so its panels come through as labels only.
   const out = {
     composite: pick("composite", "composite"),
+    compositeRank: pick("compositeRank", "composite_rank"),
     regime: String(raw.regime || ""),
     macro: pick("macroIndex", "macro_index"),
     onchain: pick("onchainIndex", "onchain_index"),
@@ -101,9 +105,7 @@ export function sessionBrief() {
       if (b.composite !== null) {
         rows.push({ key: "composite", label: "Composite", v: b.composite, regime: b.regime, kind: "lead", at: at(b.composite),
           href: "/regime#composite",
-          about: this.backdropFactorIn
-            ? "Macro, on-chain and equity factor averaged. Its cuts set the regime."
-            : "Macro and on-chain averaged. Its cuts set the regime." });
+          about: `${this.backdropFactorIn ? "Macro, on-chain and equity factor averaged." : "Macro and on-chain averaged."} ${b.compositeRank !== null ? "Its rank since 2018, cut at the regime's thresholds, sets the regime." : "Its cuts set the regime."}` });
       }
       /** @type {Record<string, string>} */
       const about = {
@@ -122,9 +124,11 @@ export function sessionBrief() {
       }
       return rows;
     },
-    // Zones only from the reading's own cuts; none today.
+    // Zones only from the reading's own cuts; none today. A reading with a
+    // rank is cut on the rank, not on the composite this track draws, so it
+    // gets no zones.
     signalZones() {
-      const c = this.backdrop?.cuts;
+      const c = this.backdrop?.compositeRank === null ? this.backdrop?.cuts : null;
       if (!c) return [];
       const at = (/** @type {number} */ p) => `${(p * 100).toFixed(1)}%`;
       return [
@@ -134,7 +138,7 @@ export function sessionBrief() {
       ].map((z) => ({ ...z, left: at(z.from), width: at(z.to - z.from) }));
     },
     signalCuts() {
-      const c = this.backdrop?.cuts;
+      const c = this.backdrop?.compositeRank === null ? this.backdrop?.cuts : null;
       return c ? [`${(c.riskOff * 100).toFixed(1)}%`, `${(c.riskOn * 100).toFixed(1)}%`] : [];
     },
 

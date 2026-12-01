@@ -92,9 +92,10 @@
               <div class="rr-context__head">
                 <h3 class="rr-subhead__h">Top-line regime</h3>
               </div>
-              <!-- The dial: where today's composite sits between risk-off and
-                   risk-on, the regime named in its middle. Each state explains
-                   itself on hover, focus or tap: where the composite has to sit
+              <!-- The dial: where today's label series (the composite's rank
+                   since 2018, or the composite from an older API) sits between
+                   risk-off and risk-on, the regime named in its middle. Each
+                   state explains itself on hover, focus or tap: where it has to sit
                    to read it, and for today's, how the label moves. Without a
                    composite or thresholds it gives way to the plain readout. -->
               <template x-if="dialModel()">
@@ -103,8 +104,8 @@
                      @keydown.escape="point = null; pinned = null">
                   <div class="rm-dial__arc" x-ref="arc">
                     <div class="rm-dial__svg" x-html="svg()"></div>
-                    <!-- The reading in the bowl: the composite the dot marks,
-                         with the regime it reads as under it. -->
+                    <!-- The reading in the bowl: the composite (the dot marks its
+                         rank), with the regime it reads as under it. -->
                     <p class="rm-dial__v">
                       <b class="rm-dial__n" x-text="reading()"></b>
                       <span class="rm-dial__name" x-text="regimeLabel(latest.regime)"></span>
@@ -501,7 +502,7 @@
     <section class="rr-sec" id="methodology-sec" aria-labelledby="methodology">
       <div class="rr-sec__head"><h2 class="rr-sec__h" id="methodology">Methodology</h2></div>
       <!-- The bucket thresholds come from the snapshot (bucketPct). -->
-      <p class="rv__method-lead" x-show="latest">Composite = the mid-rank of (macro + on-chain + equity factor) / 3 within every kept daily mean to date. Each panel is a weighted mean of sign-aligned 3-year rolling percentile ranks; weights within a panel are refit every day, inversely proportional to each indicator's mean absolute correlation with the rest of the panel. A composite below <span x-text="(+bucketPct('risk_off') / 100).toFixed(2)"></span> reads risk-off and above <span x-text="(+bucketPct('risk_on') / 100).toFixed(2)"></span> reads risk-on.</p>
+      <p class="rv__method-lead" x-show="latest">Composite = (macro + on-chain + equity factor) / 3. The label is cut on its rank: the mid-rank of the composite within every kept daily composite since 2018. Each panel is a weighted mean of sign-aligned 3-year rolling percentile ranks; weights within a panel are refit every day, inversely proportional to each indicator's mean absolute correlation with the rest of the panel. A rank below <span x-text="(+bucketPct('risk_off') / 100).toFixed(2)"></span> reads risk-off and above <span x-text="(+bucketPct('risk_on') / 100).toFixed(2)"></span> reads risk-on.</p>
 
       <h3 class="rr-subhead__h" id="panels">Panels</h3>
       <div class="rr-tablewrap">
@@ -521,7 +522,7 @@
         <div><dt>Normalization</dt><dd>A rolling 3-year percentile rank per indicator, sign-aligned so +1 always means risk-on.</dd></div>
         <div><dt>Weighting</dt><dd>Point-in-time inverse correlation within each panel, refit every day. Each day's weights use only the trailing 3-year window, so there is no look-ahead. Redundant inputs are discounted automatically, without manual sub-grouping. No indicator carries less than 5% or more than 25%.</dd></div>
         <div><dt>Composite</dt><dd>The equal-weight mean of the macro, on-chain and equity factor panel indices, a third each, then its mid-rank within every kept mean to date, cut at 0.33 / 0.67 on that 0 to 1 scale.</dd></div>
-        <div><dt>Smoothing</dt><dd>The published label switches after <strong>5 consecutive trading days</strong> in the new bucket, or at once on a single-day move in the composite larger than <strong>2σ</strong>. The wait filters out flips at a boundary; the 2σ rule lets a sharp move through.</dd></div>
+        <div><dt>Smoothing</dt><dd>The published label switches after <strong>5 consecutive trading days</strong> in the new bucket, or at once on a single-day move in the composite's rank larger than <strong>2σ</strong>. The wait filters out flips at a boundary; the 2σ rule lets a sharp move through.</dd></div>
         <div><dt>Storage</dt><dd>Each day is computed once, on the day, and kept: a later run never changes a published day. The history is served from the frozen analytics ledger.</dd></div>
       </dl>
 

@@ -55,8 +55,9 @@ const RESEARCH_REVISED = "2026-09-24";
 // issue 1791).
 const REGIME_DATA_URL = ORIGIN + "/api/dashboards/regime-snapshots?range=3650";
 const REGIME_VARIABLES = [
-  { "@type": "PropertyValue", name: "Regime", description: "The composite's reading: risk-on, neutral or risk-off." },
-  { "@type": "PropertyValue", name: "Composite", minValue: 0, maxValue: 1, description: "Where the mean of the macro, on-chain and equity factor panel indices ranks among every kept daily mean to date; below 0.33 reads risk-off, above 0.67 risk-on." },
+  { "@type": "PropertyValue", name: "Regime", description: "The label cut on the composite's rank: risk-on, neutral or risk-off." },
+  { "@type": "PropertyValue", name: "Composite", minValue: 0, maxValue: 1, description: "The equal-weight mean of the macro, on-chain and equity factor panel indices." },
+  { "@type": "PropertyValue", name: "Composite rank", minValue: 0, maxValue: 1, description: "Where the composite ranks among every kept daily composite since 2018; below 0.33 reads risk-off, above 0.67 risk-on." },
   { "@type": "PropertyValue", name: "Macro index", minValue: 0, maxValue: 1, description: "A weighted mean of 8 macro indicators, 0 risk-off to 1 risk-on." },
   { "@type": "PropertyValue", name: "On-chain index", minValue: 0, maxValue: 1, description: "A weighted mean of 10 on-chain indicators, 0 risk-off to 1 risk-on." },
   { "@type": "PropertyValue", name: "Equity factor index", minValue: 0, maxValue: 1, description: "A weighted mean of 12 equity factor indicators, 0 risk-off to 1 risk-on." },
@@ -964,7 +965,7 @@ export function routeStructuredData(pathname) {
       ...(m.modified ? { dateModified: m.modified } : {}),
       isAccessibleForFree: true,
       keywords: ["market regime", "risk-on", "risk-off", "cross-asset", "macro indicators", "on-chain indicators", "equity factors", "crypto"],
-      measurementTechnique: "Methodology v5: rolling 3-year percentile ranks of 30 open-data indicators in three panels (macro, on-chain, equity factor, with VIX in the equity factor panel and four derived indicators: FISCAL, VIX_TERM, SKEW and UPVOL_SHARE), sign-aligned so high reads risk-on and weighted within each panel by inverse correlation, refit every day. The composite is the mid-rank of the equal-weight mean of the three panels within every kept mean to date, cut at 0.33 and 0.67, with a 5-day or 2-sigma confirmation before the label switches.",
+      measurementTechnique: "Methodology v5: rolling 3-year percentile ranks of 30 open-data indicators in three panels (macro, on-chain, equity factor, with VIX in the equity factor panel and four derived indicators: FISCAL, VIX_TERM, SKEW and UPVOL_SHARE), sign-aligned so high reads risk-on and weighted within each panel by inverse correlation, refit every day. The composite is the equal-weight mean of the three panels; the label is cut on its mid-rank within every kept composite to date, at 0.33 and 0.67, with a 5-day or 2-sigma confirmation before the label switches.",
       // The figures a snapshot carries. The prerender adds each one's value on
       // the day it ran (scripts/lib/regime-snapshot.ts).
       variableMeasured: REGIME_VARIABLES,

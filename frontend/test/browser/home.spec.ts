@@ -75,6 +75,16 @@ function regimeSnapshots(days = 400) {
   return { latest: { ...history[days - 1], bucketThresholds: { risk_off: 0.33, risk_on: 0.67 } }, history };
 }
 
+// The same days as a v5 API serves them since issue 1798: `composite` is the
+// 1/n panel mean (here a flat 0.32, the 2026-11-30 stage level) and the label
+// is cut on `compositeRank`, the rank since inception (the wave above, ending
+// at 0.31).
+function regimeSnapshotsV5(days = 400) {
+  const old = regimeSnapshots(days);
+  const v5 = (r: { composite: number }) => ({ ...r, composite: 0.32029618941024945, compositeRank: r.composite, compositePercentile: null });
+  return { latest: v5(old.latest), history: old.history.map(v5) };
+}
+
 interface AllocationFramework {
   strategy: { label: string; targetPct: number }[];
   buckets: { key: string; label: string; items: { label: string; targetPct: number }[] }[];
@@ -473,9 +483,10 @@ test("the market regime reads under the portfolio, and is fetched only as the se
   expect(reads).toBe(1);
   await expect(block.locator(".rm-dial__name")).toHaveText("Composite");
   await expect(block.locator(".hm-reg__now")).toHaveText("Risk-off");
-  // The label is cut on the composite and holds after five readings below 0.33.
+  // An older API (no compositeRank): the label is cut on the composite and
+  // holds after five readings below 0.33.
   await expect(block.locator(".hm-reg__since")).toHaveText(
-    /^Since [A-Z][a-z]{2} \d{1,2}, 2026\. The composite averages macro, on-chain and equity factor conditions, on a scale of 0 to 1\.$/);
+    /^Since [A-Z][a-z]{2} \d{1,2}, 2026\. The composite is the mean of the macro, on-chain and equity factor panels, on a scale of 0 to 1\.$/);
   await expect(block.getByRole("link", { name: "See the market regime" })).toHaveAttribute("href", "/regime");
 
   await expect(block.locator(".hm-reg__cap .hm-k")).toHaveText("Composite, last 12 months");
@@ -503,6 +514,30 @@ test("the market regime reads under the portfolio, and is fetched only as the se
   await page.keyboard.press("Escape");
   await expect(block.locator(".rr-area__tip")).toHaveCount(0);
 
+  await expectNoBrowserErrors(errors);
+});
+
+// Issue 1798: against a v5 API the bowl prints the composite (the panel mean),
+// the rank is said in words, and the dot, the chart and its cuts read the rank.
+// The older stub above has no compositeRank and its composite is both.
+test("a v5 answer with compositeRank: the composite in the bowl, the rank in words, the chart on the rank", async ({ page }) => {
+  const errors = failOnBrowserErrors(page);
+  await stubHome(page, { regime: regimeSnapshotsV5() });
+  await openHome(page);
+  const block = page.locator(".hm-reg");
+  await block.scrollIntoViewIfNeeded();
+  await expect(block.locator(".rm-dial__n")).toHaveText("0.32");
+  await expect(block.locator(".rm-dial__name")).toHaveText("Composite");
+  await expect(block.locator(".hm-reg__now")).toHaveText("Risk-off");
+  await expect(block.locator(".hm-reg__since")).toHaveText(
+    /^Since [A-Z][a-z]{2} \d{1,2}, 2026\. The composite is the mean of the macro, on-chain and equity factor panels, on a scale of 0 to 1\. Today it is lower than 69% of days since 2018, and the label is cut on that rank\.$/);
+  await expect(block.locator(".hm-reg__cap .hm-k")).toHaveText("Composite rank since 2018, last 12 months");
+  await expect(block.locator(".rr-area__y span")).toHaveText(["1.00", "0.67", "0.50", "0.33", "0.00"]);
+  const plot = block.locator(".rr-area__plot");
+  await plot.focus();
+  await page.keyboard.press("End");
+  await expect(block.locator(".rr-area__tip li")).toContainText("Rank");
+  await expect(block.locator(".rr-area__tip li b")).toHaveText("0.31");
   await expectNoBrowserErrors(errors);
 });
 

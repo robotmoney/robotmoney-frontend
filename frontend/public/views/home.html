@@ -136,7 +136,7 @@
       </div>
       <figure class="rr-area rv__fig hm-reg__chart">
         <figcaption class="hm-reg__cap">
-          <span class="hm-k">Composite, last 12 months</span>
+          <span class="hm-k" x-text="ranked() ? 'Composite rank since 2018, last 12 months' : 'Composite, last 12 months'">Composite, last 12 months</span>
           <span class="rv__lg-key hm-reg__key" x-show="yearReady()">
             <template x-for="r in bgLegend()" :key="r.label">
               <span class="rv__legend-item"><span class="rv__legend-swatch" :class="{ 'is-outline': r.outline }" :style="`background:${r.bg}`"></span> <span x-text="r.label"></span></span>
