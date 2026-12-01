@@ -10,7 +10,7 @@
 // object literal would hand both surfaces the same slot.
 import { api, ROUTES } from "./api.js";
 import { CATEGORICAL } from "./chart-theme.js";
-import { bucketLabel } from "./session-summary.js";
+import { bucketHue, bucketLabel } from "./session-summary.js";
 import { isLocalHost, vaultForBucket } from "./vault-data.js";
 
 export function allocationFramework() {
@@ -40,7 +40,7 @@ export function allocationFramework() {
         // label is the framework's first name.
         label: r?.label ? bucketLabel(r.label) : `Sleeve ${i + 1}`,
         pct: Number.isFinite(Number(r?.targetPct)) ? Number(r.targetPct) : null,
-        hue: CATEGORICAL[i % CATEGORICAL.length],
+        hue: r?.label ? bucketHue(r.label, i) : CATEGORICAL[i % CATEGORICAL.length],
       }));
     },
     // Bar width, clamped to the scale. A framework whose weights do not sum to

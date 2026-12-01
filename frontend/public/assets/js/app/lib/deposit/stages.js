@@ -42,21 +42,22 @@ export const STAGE = Object.freeze({
 });
 
 /** Stages that still have a time ahead of them. */
+/** @type {readonly string[]} */
 export const IN_FLIGHT = Object.freeze([STAGE.PENDING, STAGE.ON_HOLD, STAGE.NOTICE]);
 
 const EPS = 1e-9;
 /** @param {any} r */
-export const filledOf = (r) => r.fills.reduce((s, f) => s + f.amountIn, 0);
+export const filledOf = (r) => r.fills.reduce((/** @type {number} */ s, /** @type {any} */ f) => s + f.amountIn, 0);
 /** @param {any} r */
-export const outOf = (r) => r.fills.reduce((s, f) => s + f.out, 0);
+export const outOf = (r) => r.fills.reduce((/** @type {number} */ s, /** @type {any} */ f) => s + f.out, 0);
 /** @param {any} r */
-export const matchedOf = (r) => r.fills.reduce((s, f) => s + (f.matchedIn || 0), 0);
+export const matchedOf = (r) => r.fills.reduce((/** @type {number} */ s, /** @type {any} */ f) => s + (f.matchedIn || 0), 0);
 /** Unfilled and still able to fill. @param {any} r */
 export const liveRemaining = (r) => (!r.closed && !r.expired && !r.cancelled && !r.released && !r.noticeDone ? Math.max(0, r.remaining) : 0);
 
 /**
  * The next batch a pending request of epoch `epoch` can join, at or after `now`.
- * @param {number} epoch @param {number} now @param {typeof DEFAULT_FLOW} [f]
+ * @param {number} epoch @param {number} now @param {typeof DEFAULT_FLOW & { anchorIndex?: number, anchorTime?: number }} [f]
  */
 export function nextBatchFor(epoch, now, f = DEFAULT_FLOW) {
   // The first epoch whose batch is still ahead: settleableAt(k) >= now.
@@ -83,9 +84,9 @@ export function stageOf(r, now, f = DEFAULT_FLOW) {
     return { stage: STAGE.PENDING, at: nextBatchFor(r.epoch, now, f), note: "Joins the next batch, at the price that batch sets." };
   }
   if (live) return { stage: STAGE.PENDING, at: nextBatchFor(r.epoch, now, f), note: "Part has filled. The rest joins the next batch." };
-  const held = r.fills.filter((x) => dep && !x.claimed && x.unlockAt > now);
-  if (held.length) return { stage: STAGE.ON_HOLD, at: Math.max(...held.map((x) => x.unlockAt)), note: "Filled. It is yours to claim once its hold ends." };
-  if (r.fills.some((x) => !x.claimed)) return { stage: STAGE.READY, at: null, note: dep ? "Your shares are ready." : "Your USDC is ready." };
+  const held = r.fills.filter((/** @type {any} */ x) => dep && !x.claimed && x.unlockAt > now);
+  if (held.length) return { stage: STAGE.ON_HOLD, at: Math.max(...held.map((/** @type {any} */ x) => x.unlockAt)), note: "Filled. It is yours to claim once its hold ends." };
+  if (r.fills.some((/** @type {any} */ x) => !x.claimed)) return { stage: STAGE.READY, at: null, note: dep ? "Your shares are ready." : "Your USDC is ready." };
   return { stage: STAGE.CLAIMED, at: null, note: dep ? "The shares are in your wallet." : "The USDC is in your wallet." };
 }
 
@@ -105,4 +106,4 @@ export const canGiveNotice = (r, now, f = DEFAULT_FLOW) => r.kind === "redeem" &
 /** Whether a noticed redemption's unfilled shares can be taken back. @param {any} r */
 export const canTakeBack = (r) => !!r.noticeDone && !r.closed && r.remaining > EPS;
 /** Fills whose shares or USDC can be taken at `now`. @param {any} r @param {number} now */
-export const claimableFills = (r, now) => r.fills.filter((x) => !x.claimed && x.unlockAt <= now);
+export const claimableFills = (r, now) => r.fills.filter((/** @type {any} */ x) => !x.claimed && x.unlockAt <= now);

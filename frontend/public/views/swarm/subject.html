@@ -1,794 +1,499 @@
-<!-- Public swarm subject page, as a research record (RM-121). It opens the way
-     a session opens (breadcrumb, head, one hairline row of facts), then:
-     the latest recommendation and why, the book when the subject has one, and
-     the recommendation history, one row per session. A session and the subject
-     it reviews read as one document.
-     Sections render only when the subject carries what they draw. -->
-<section class="cv cv--detail" x-data="subjectProfile()">
+<!-- Public swarm subject page (RM-224): one template for every portfolio the
+     swarm reviews, drawn on its record. Profile and wallets, the holdings and
+     how they moved, the latest session with each analyst's signed view, and
+     the session history. robotmoney-allocation has its own view
+     (swarm/subject-allocation.html). -->
+<section class="cv cv--detail sbj" x-data="subjectPage()">
   <div class="sv__body sv__body--narrow rr">
-    <!-- The same skeleton as /swarm and a member's page: it holds the page's
-         height, so nothing visible moves when the subject lands. -->
     <p class="rm-visually-hidden" role="status" x-show="loading">Loading subject</p>
     <div class="sv__skel" x-show="loading" aria-hidden="true">
       <div class="sv__skel-h"></div>
-      <div class="sv__skel-cols">
-        <div class="sv__skel-box"></div><div class="sv__skel-box"></div><div class="sv__skel-box"></div>
-      </div>
+      <div class="sv__skel-cols"><div class="sv__skel-box"></div><div class="sv__skel-box"></div><div class="sv__skel-box"></div></div>
       <div class="sv__skel-h"></div>
       <div class="sv__skel-card"></div><div class="sv__skel-card"></div>
     </div>
-    <!-- x-if, not x-show: a hidden error node is still an error node for a
-         reader's find-in-page and for a test's locator. -->
-    <template x-if="error"><div class="rr-head"><p class="sv__error" x-text="error"></p><p class="rr-links"><a class="rr-lnk" href="/swarm">Swarm</a></p></div></template>
+    <template x-if="!loading && error">
+      <div class="rr-head">
+        <p class="sv__error" x-text="error"></p>
+        <p class="rr-links"><button type="button" class="rr-more" @click="retry()"><span>Try again</span></button> <a class="rr-lnk" href="/swarm">Swarm</a></p>
+      </div>
+    </template>
 
-    <template x-if="!loading && subject">
+    <template x-if="!loading && !error && subject">
       <div>
         <nav class="rr-crumbs" aria-label="Breadcrumb">
           <a href="/swarm">Swarm</a><span aria-hidden="true">/</span>
           <span aria-current="page" x-text="subject.name"></span>
         </nav>
-
         <header class="rr-head">
-          <!-- The operator is named only when it is not this house: peaq
-               running Woon Treasury is the fact the slot exists for. -->
-          <p class="sv__eyebrow sv__eyebrow--quiet"><span x-text="subjectKind()">portfolio</span><template x-if="operatorLabel()"><span> · operator <span x-text="operatorLabel()"></span></span></template></p>
+          <p class="sv__eyebrow sv__eyebrow--quiet" x-text="eyebrow()"></p>
           <h1 class="sv__detail-title" x-text="subject.name"></h1>
-          <template x-if="subjectLede()"><p class="sv__lede sv__lede--compact" x-text="subjectLede()"></p></template>
-          <template x-if="subject.homepage || subject.xHandle">
-            <p class="rr-links sp-links">
-              <template x-if="subject.homepage">
-                <a class="rr-lnk" :href="subject.homepage" rel="noopener noreferrer" target="_blank" x-text="hostOf(subject.homepage)"></a>
+          <!-- The subject's own words, three lines until a reader asks for the rest. -->
+          <template x-if="lede()">
+            <div class="rr-lede-box" x-data="{ more: false, long: false }"
+                 x-init="$nextTick(() => { long = $refs.l.scrollHeight > $refs.l.clientHeight + 1 })"
+                 @resize.window.debounce.200ms="if (!more) long = $refs.l.scrollHeight > $refs.l.clientHeight + 1">
+              <p class="sv__lede sv__lede--compact rr-lede" :class="more ? '' : 'is-clamped'" x-ref="l" x-text="lede()"></p>
+              <template x-if="long || more">
+                <button type="button" class="rr-more rr-lede__more" @click="more = !more" :aria-expanded="more ? 'true' : 'false'"><span x-text="more ? 'Less' : 'More'"></span></button>
               </template>
-              <template x-if="subject.xHandle">
-                <a class="rr-lnk" :href="`https://x.com/${String(subject.xHandle).replace(/^@/, '')}`" rel="noopener noreferrer" target="_blank"
-                   x-text="'@' + String(subject.xHandle).replace(/^@/, '')"></a>
-              </template>
+            </div>
+          </template>
+          <template x-if="product() || homepage() || xLink()">
+            <p class="rr-links">
+              <template x-if="product()"><a class="rr-lnk" :href="product().href" x-text="product().lead"></a></template>
+              <template x-if="homepage()"><a class="rr-lnk" :href="homepage().href" rel="noopener noreferrer" target="_blank" x-text="homepage().label"></a></template>
+              <template x-if="xLink()"><a class="rr-lnk" :href="xLink().href" rel="noopener noreferrer" target="_blank" x-text="xLink().label"></a></template>
             </p>
           </template>
         </header>
 
-        <!-- The facts only this row states. The latest session's date is the
-             way into it, below; the book's total is the Holdings figure; and
-             with no session the history says so where the list would be. The
-             row itself goes when none of its items would draw. -->
-        <div class="rr-meta" x-show="metaFacts().length || sessionCount() || backdrop?.regime || isFramework()">
-          <template x-for="f in metaFacts()" :key="f.key">
-            <span class="rr-meta__i"><span x-text="f.label"></span><template x-if="f.tip"><span class="rm-tip"><button class="rm-tip__btn" type="button" :aria-label="`About ${f.label}`">i</button><span class="rm-tip__bub" role="tooltip" x-text="f.tip"></span></span></template>
-              <b :class="f.cls ? `alp__mv ${f.cls}` : ''" x-text="f.value"></b></span>
+        <!-- The page's facts: what the book is worth, the latest session and
+             what the judge advised, and the regime it was read in. -->
+        <div class="rr-meta rr-meta--head">
+          <template x-if="holdingsState() === 'current'">
+            <span class="rr-meta__i"><span x-text="valueWord()"></span> <b x-text="fmtUsd(pricedTotal())"></b></span>
           </template>
-          <template x-if="sessionCount()"><span class="rr-meta__i">Sessions <b x-text="sessionCount()"></b></span></template>
-          <!-- The regime by name only: its composite score is a market signal,
-               read on the session's market context and the regime page, not a
-               fact about the portfolio. -->
-          <template x-if="backdrop?.regime">
-            <span class="rr-meta__i">Regime
-              <i :style="`background:${regimeColor(backdrop?.regime)}`" aria-hidden="true"></i>
-              <b x-text="regimeLabel(backdrop?.regime)"></b>
+          <template x-if="holdingsState() === 'current'">
+            <span class="rr-meta__i">As of <b x-text="fmtDay(lastReading()?.date)"></b></span>
+          </template>
+          <template x-if="holdingsState() === 'stale'">
+            <span class="rr-meta__i"><span x-text="valueWord()"></span> <b>Not current</b></span>
+          </template>
+          <template x-if="holdingsState() === 'stale'">
+            <span class="rr-meta__i"><span x-text="`${walletWord()}s last read`"></span> <b x-text="lastReadLabel()"></b></span>
+          </template>
+          <template x-if="latest()">
+            <span class="rr-meta__i">Latest session <a class="rr-lnk" :href="sessionHref(latest())" x-text="fmtDay(whenOf(latest()))"></a></span>
+          </template>
+          <template x-if="!latest()">
+            <span class="rr-meta__i">Latest session <b>None yet</b></span>
+          </template>
+          <template x-if="!latest() && nextSessionAt && !collecting">
+            <span class="rr-meta__i">First session opens <b x-text="fmtStampShort(nextSessionAt)"></b></span>
+          </template>
+          <template x-if="latest()">
+            <span class="rr-meta__i">Judge advised
+              <template x-if="advice(latest())">
+                <b class="sbj__metabadge"><span class="rm-tip rm-tip--label">
+                  <button class="rm-tip__btn sbj__badgebtn" type="button" :aria-label="`${advice(latest()).label}: what it means`">
+                    <span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${advice(latest()).key}`"><i aria-hidden="true"></i><span x-text="advice(latest()).label"></span></span>
+                  </button>
+                  <span class="rm-tip__bub" role="tooltip" x-text="adviceTip(advice(latest()))"></span>
+                </span></b>
+              </template>
+              <template x-if="!advice(latest())"><b>No judgement</b></template>
             </span>
           </template>
-          <template x-if="isFramework()">
-            <a class="rr-meta__lnk" href="/model-portfolio">Model portfolio</a>
+          <template x-if="regimeOf(latest())">
+            <span class="rr-meta__i">Regime <b x-text="regimeOf(latest())"></b></span>
           </template>
         </div>
 
-        <!-- THE LATEST RECOMMENDATION. The mix (or the actions) on the
-             left; what it proposes and why on the right, and the one prominent
-             way into the session. Before the first session, the ring's bare
-             track with the fact inside. -->
-        <template x-if="!latest()">
-          <section class="rr-sec" id="latest" aria-labelledby="latest-h">
-            <div class="rr-sec__head"><h2 class="rr-sec__h" id="latest-h">Latest recommendation</h2></div>
-            <figure class="rr-ring rr-ring--empty">
-              <svg class="sv__wdonut" viewBox="0 0 42 42" aria-hidden="true" focusable="false"><circle cx="21" cy="21" r="15.9155" fill="none" stroke="var(--color-border)" stroke-width="4"></circle></svg>
-              <figcaption><span class="rr-empty__t">No recommendation yet</span></figcaption>
-            </figure>
+        <!-- A SESSION IN PROGRESS, in the first screen (David, 30 Nov): its
+             phase, the views filed so far against the seats, when the window
+             closes, and the way into it. The same .rr-live summary as the
+             model portfolio's subject page. -->
+        <template x-if="collecting">
+          <section class="rr-live" id="open" aria-labelledby="open-h">
+            <div class="rr-live__head">
+              <span :class="phaseClass(collecting)" x-text="phaseLabel(collecting)"></span>
+              <h2 class="rr-live__h" id="open-h">Session in progress</h2>
+            </div>
+            <p class="rr-live__facts">
+              <template x-if="collecting.takeCount != null">
+                <span>Signed views so far <b x-text="signedLabel(collecting, collecting.takeCount)"></b></span>
+              </template>
+              <template x-if="collecting.windowClosesAt">
+                <span><span x-text="phaseOf(collecting)?.isOpen ? 'Closes' : 'Window closed'"></span> <b x-text="fmtStampShort(collecting.windowClosesAt)"></b></span>
+              </template>
+              <a class="rr-lnk" :href="sessionHref(collecting)" x-text="`Session of ${fmtDay(whenOf(collecting))}`"></a>
+            </p>
           </section>
         </template>
-        <template x-if="latest()">
-          <section class="rr-sec" id="latest" aria-labelledby="latest-h">
-            <div class="rr-sec__head">
-              <h2 class="rr-sec__h" id="latest-h" x-text="hasLatestRecommendation() ? 'Latest recommendation' : 'Latest session'">Latest recommendation</h2>
+
+        <!-- PROFILE: who runs it and where its book is read from. -->
+        <section class="rr-sec" id="profile" aria-labelledby="profile-h">
+          <div class="rr-sec__head"><h2 class="rr-sec__h" id="profile-h">Profile</h2></div>
+          <div class="rr-split rr-split--rule">
+            <div>
+              <dl class="rr-dl">
+                <template x-if="operatorDisplay()"><div><dt>Operator</dt><dd x-text="operatorDisplay()"></dd></div></template>
+                <div><dt>Kind</dt><dd x-text="kindLabel()"></dd></div>
+                <template x-if="product()"><div><dt>Product page</dt><dd><a class="rr-lnk" :href="product().href" x-text="product().label"></a></dd></div></template>
+                <template x-if="homepage()"><div><dt>Website</dt><dd><a class="rr-lnk" :href="homepage().href" rel="noopener noreferrer" target="_blank" x-text="homepage().label"></a></dd></div></template>
+                <template x-if="xLink()"><div><dt>X</dt><dd><a class="rr-lnk" :href="xLink().href" rel="noopener noreferrer" target="_blank" x-text="xLink().label"></a></dd></div></template>
+                <div><dt x-text="`${walletWord()}s`"></dt><dd x-text="walletSummary()"></dd></div>
+                <template x-if="linkedMember()"><div><dt>In the swarm</dt><dd><a class="rr-lnk" :href="linkedMember().href" x-text="linkedMember().name"></a><span x-text="`, ${linkedMember().role}`"></span></dd></div></template>
+              </dl>
             </div>
-            <!-- Its newest session set no weights, so the target stood: the
-                 recommendation below is the one in force, and this names the
-                 newer session and since when, as /swarm and /allocation do. -->
-            <template x-if="heldBy()">
-              <div class="rr-meta rr-meta--lead">
-                <span class="rr-meta__i">Latest session <b><a class="rr-lnk" :href="sessionHref(heldBy())" x-text="formatDate(whenOf(heldBy()), 'short')"></a></b></span>
-                <span class="rr-meta__i">Recommendation <b>Held since <span x-text="formatDate(whenOf(latest()), 'short')"></span></b></span>
-              </div>
-            </template>
-            <div class="rr-split rr-split--rule">
-              <div>
-                <template x-if="hasExplorer()">
-                  <div>
-                    <!-- Conservative DeFi Yield, first in the published order, rests open. -->
-                    <div class="rr-x" x-data="sleeveExplorer()" @keydown.escape.window="close()" @pointerleave="leave()" x-effect="if (isVaultStack() && rest === null && explorerRows().length) rest = explorerRows()[0].key">
-                      <div class="rr-mix">
-                        <figure class="rr-ring" @pointerover="overRing($event)" @pointerout="cancelIntent()" @click="clickRing($event)">
-                          <span class="sv__wdonut-host" role="img" :aria-label="explorerLabel()"
-                                x-html="explorerSvg()"
-                                x-effect="active(); $nextTick(() => syncArcs($el))"></span>
-                          <figcaption>
-                            <b x-show="activeRow() || explorerCenter().value" x-text="activeRow() ? fmtPctTrim(activeRow().pct) : explorerCenter().value"></b>
-                            <span x-text="activeRow() ? activeRow().label : explorerCenter().label"></span>
-                          </figcaption>
-                        </figure>
-                        <div class="rr-legend" :class="legendBasis() ? 'rr-legend--cols' : ''">
-                          <template x-if="legendBasis()">
-                            <div class="rr-legend__head" aria-hidden="true"><span></span><span>Sleeve</span><span>Weight</span><span x-text="legendBasis()"></span><span>Change</span></div>
-                          </template>
-                          <template x-for="r in explorerRows()" :key="r.key">
-                            <button type="button" class="rr-legend__row" :data-sleeve-btn="r.key"
-                                    :class="{ 'is-active': active() === r.key, 'is-zero': !r.pct, 'is-muted': active() && active() !== r.key }"
-                                    :aria-expanded="pinned === r.key ? 'true' : 'false'" :aria-controls="`sleeve-${r.key}`"
-                                    @pointerenter="preview(r.key, $event)" @pointerleave="cancelIntent()" @focus="preview(r.key)" @blur="leave()" @click="toggle(r.key)">
-                              <i data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i>
-                              <span><span class="rr-legend__l" x-text="r.label"></span><template x-if="legendBasis() && bucketShort(r.key)"><span class="rr-legend__s" aria-hidden="true" x-text="bucketShort(r.key)"></span></template></span>
-                              <b x-text="fmtPctTrim(r.pct)"></b>
-                              <template x-if="hasBook()"><em class="rr-act" :class="`is-${r.action || 'none'}`" x-text="actionLabel(r.action)"></em></template>
-                              <template x-if="hasBook() && r.worth"><small class="rr-worth" x-text="r.worth"></small></template>
-                              <!-- Against the basis, in its own columns: the weight it is set against,
-                                   and the move in percentage points (empty when it did not move).
-                                   Not while the vault stack's Holdings shows the devnet fixture:
-                                   this measures the real book, and the book below is a different one. -->
-                              <template x-if="legendBasis()"><span class="rr-legend__was"><span class="rr-sr" x-text="`${legendBasis()} `"></span><span x-text="r.was == null || stackOnDevnet() ? '—' : fmtPctTrim(r.was)"></span></span></template>
-                              <template x-if="legendBasis()"><span class="rr-legend__d"><span class="rr-sr" x-show="r.d">Change </span><template x-if="r.d && !stackOnDevnet()"><span class="alp__mv" :class="changeClass(r.d)" x-text="changeLabel(r.d)"></span></template></span></template>
+            <div>
+              <p class="rr-k rr-sub" x-text="hasNft() ? `${walletWord()}s and contracts` : `${walletWord()}s`"></p>
+              <template x-if="!walletRows().length"><p class="rr-prose">None on record.</p></template>
+              <template x-if="walletRows().length">
+                <div class="rr-tablewrap rr-tablewrap--tips">
+                  <table class="rr-table rr-table--compact sbj__wallets">
+                    <thead><tr>
+                      <th scope="col" x-text="walletWord()"></th>
+                      <th scope="col">Network</th>
+                      <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Address</button><span class="rm-tip__bub" role="tooltip" x-text="explorerTip()"></span></span></th>
+                      <th scope="col" class="q"><span class="rr-sr">Copy</span></th>
+                    </tr></thead>
+                    <tbody>
+                      <template x-for="w in walletRows()" :key="w.key">
+                        <tr>
+                          <th scope="row" x-text="w.label"></th>
+                          <td class="rr-table__text" x-text="chainLabel(w.chain) || '–'"></td>
+                          <td class="rr-table__text">
+                            <template x-if="w.href"><a class="rr-lnk rr-mono" :href="w.href" target="_blank" rel="noopener noreferrer" x-text="truncAddress(w.address)"></a></template>
+                            <template x-if="!w.href"><span class="rr-mono" x-text="truncAddress(w.address)"></span></template>
+                          </td>
+                          <td class="q">
+                            <button type="button" class="rr-copy sbj__copy" :class="copied === w.address ? 'is-copied' : ''" :aria-label="`Copy the address of ${w.label.toLowerCase()}`" @click="copy(w.address)">
+                              <svg class="rr-copy__i" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5.5" y="5.5" width="8.5" height="8.5" stroke="currentColor" stroke-width="1.2"></rect><path d="M10.5 3.5V2H2v8.5h1.5" stroke="currentColor" stroke-width="1.2"></path></svg>
+                              <span x-text="copied === w.address ? 'Copied' : 'Copy'"></span>
                             </button>
-                          </template>
-                        </div>
-                      </div>
-                      <div class="rr-x__drawer" :class="activeRow() ? 'is-open' : ''" :inert="!activeRow()">
-                        <div class="rr-x__clip">
-                          <template x-if="panelRow()">
-                            <div class="rr-x__panel" :id="`sleeve-${panelRow().key}`" role="region" :aria-label="`${panelRow().label} breakdown`">
-                              <div class="rr-x__head">
-                                <p><i data-mark="series" :style="`background:${panelRow().hue}`" aria-hidden="true"></i><b x-text="panelRow().label"></b><template x-if="bucketNote(panelRow().key)"><span class="rm-tip"><button class="rm-tip__btn" type="button" :aria-label="`About ${panelRow().label}`">i</button><span class="rm-tip__bub" role="tooltip" x-text="bucketNote(panelRow().key)"></span></span></template><span x-text="panelRow().meta"></span></p>
-                              </div>
-                              <template x-if="panelRow().assets.length">
-                                <table class="rr-table rr-x__assets">
-                                  <thead><tr><th scope="col">Asset</th><th scope="col" class="q">% of sleeve</th><th scope="col" class="q">% of portfolio</th></tr></thead>
-                                  <tbody>
-                                    <template x-for="a in panelRow().assets" :key="a.key">
-                                      <tr>
-                                        <th scope="row"><i data-mark="series" :style="`background:${a.colour}`" aria-hidden="true"></i><span x-text="a.label"></span></th>
-                                        <td class="q" x-text="fmtPctTrim(a.ofSleeve)"></td>
-                                        <td class="q" x-text="a.ofAllocation == null ? '—' : fmtPctTrim(a.ofAllocation)"></td>
-                                      </tr>
-                                    </template>
-                                  </tbody>
-                                </table>
-                              </template>
-                              <template x-if="panelRow().action">
-                                <p class="rr-x__why"><span x-text="panelRow().rationale"></span></p>
-                              </template>
-                              <template x-if="!panelRow().assets.length && !panelRow().action">
-                                <p class="rr-note" style="margin:0" x-text="hasBook() ? 'No action' : 'No asset weights published'"></p>
-                              </template>
-                            </div>
-                          </template>
-                        </div>
-                      </div>
-                      <span class="rr-sr" role="status" x-text="status"></span>
-                    </div>
-                    <template x-if="hasBook() && String(latestBook()?.date || '').slice(0, 10) !== String(latest().date || '').slice(0, 10)">
-                      <p class="rr-note" x-text="`Holdings on ${formatDate(latestBook()?.date, 'short')}`"></p>
-                    </template>
-                  </div>
-                </template>
-                <!-- Member-authored actions only: a rollup's two hardcoded rows
-                     are left out here as they are on the session page. -->
-                <template x-if="authoredActionsOf(latest()).length && !hasBook()">
-                  <dl class="sr__acts">
-                    <template x-for="a in authoredActionsOf(latest())" :key="`${a.token}-${a.action}`">
-                      <div class="sr__act">
-                        <dt x-text="a.token"></dt>
-                        <dd><em class="rr-act" :class="`is-${String(a.action).toLowerCase()}`" x-text="actionLabel(a.action)"></em><span x-text="a.rationale || ''"></span></dd>
-                      </div>
-                    </template>
-                  </dl>
-                </template>
-                <!-- A weights subject's session with no weights reads as /swarm
-                     reads it: the ring's bare track. -->
-                <template x-if="isWeightsSubject() && recommendation(latest())?.kind !== 'weights'">
-                  <figure class="rr-ring rr-ring--empty">
-                    <svg class="sv__wdonut" viewBox="0 0 42 42" aria-hidden="true" focusable="false"><circle cx="21" cy="21" r="15.9155" fill="none" stroke="var(--color-border)" stroke-width="4"></circle></svg>
-                    <figcaption><span class="rr-empty__t" x-text="latest()?.swarmRecommendation ? 'No weights published' : 'No recommendation published'"></span></figcaption>
-                  </figure>
-                </template>
-                <template x-if="!isWeightsSubject() && ((recommendation(latest())?.kind === 'actions' && !authoredActionsOf(latest()).length) || recommendation(latest())?.kind === 'none')">
-                  <p class="rr-note" style="margin-top:0">No actions published</p>
-                </template>
-                <template x-if="!isWeightsSubject() && !recommendation(latest())">
-                  <p class="rr-note" style="margin-top:0">No recommendation published</p>
-                </template>
-
-                <!-- The weights in force, on the page about them. Behind a
-                     disclosure: the latest review already compares against the
-                     target its own session was handed. -->
-                <template x-if="hasTargetsCard()">
-                  <div class="rr-disc" style="margin-top:1.5rem" x-data="{ open: false }" :class="open ? 'is-open' : ''">
-                    <button type="button" class="rr-disc__btn" :aria-expanded="open ? 'true' : 'false'" aria-controls="targets-in-force" @click="open = !open">
-                      <span x-text="allocationTitle()">Target weights in force</span>
-                      <small x-show="allocationAsOf()" x-text="`Since ${allocationAsOf()}`"></small>
-                    </button>
-                    <div class="rr-disc__anim" id="targets-in-force" role="region" :aria-label="allocationTitle()" :inert="!open">
-                      <div class="rr-disc__clip"><div class="rr-disc__body">
-                        <div class="sv__sleeves sp-alloc__body" style="max-width:none">
-                          <template x-for="t in allocationTargets()" :key="t.label">
-                            <div class="sv__sleeve">
-                              <span class="sv__sleeve-n"><i class="sv__bucket-dot" :style="`background:${t.hue}`" aria-hidden="true"></i><span x-text="t.label"></span></span>
-                              <template x-if="sleeveBar(t) !== null">
-                                <span class="sv__sleeve-track"><i :style="`width:${sleeveBar(t)}%`"></i></span>
-                              </template>
-                              <template x-if="sleeveBar(t) === null"><span></span></template>
-                              <span class="sv__sleeve-v" x-text="t.pct === null ? '—' : `${t.pct}%`"></span>
-                            </div>
-                          </template>
-                        </div>
-                      </div></div>
-                    </div>
-                  </div>
-                </template>
-              </div>
-
-              <div x-data="{ more: false }">
-                <!-- Only what the legend cannot show: that no sleeve moved, or
-                     that there was no target to move from. A count of moves
-                     or actions is the legend's rows. -->
-                <template x-if="recommendation(latest())?.kind === 'weights' && !(latestMoves() || []).length && latestOutcome()">
-                  <p class="rr-k rr-sub" x-text="latestOutcome()"></p>
-                </template>
-                <template x-if="latestProse()">
-                  <div>
-                    <!-- Words a judge wrote carry its name. -->
-                    <template x-if="rationaleJudgeLabel(latest(), judgeRoster)">
-                      <p class="rr-k rr-sub" x-html="rationaleJudgeLabel(latest(), judgeRoster)"></p>
-                    </template>
-                    <div class="rr-prose" :class="!more && isLong(latestProse(), 480) ? 'is-clamped' : ''" style="--rr-lines:8"
-                         x-html="linkified(latestProse())"></div>
-                    <template x-if="isLong(latestProse(), 480)">
-                      <button type="button" class="rr-more" @click="more = !more" :aria-expanded="more ? 'true' : 'false'">
-                        <span x-text="more ? 'Show less' : (rationaleOf(latest()) ? 'Read full rationale' : 'Read full synthesis')"></span>
-                      </button>
-                    </template>
-                  </div>
-                </template>
-                <template x-if="stanceTally(latest()).length">
-                  <p class="rr-counts">
-                    <template x-for="x in stanceTally(latest())" :key="x.stance">
-                      <span :style="`color:${stanceColor(x.stance)}`"><i :style="`background:${stanceColor(x.stance)}`" aria-hidden="true"></i><span x-text="x.stance"></span><b x-text="x.n"></b></span>
-                    </template>
-                    <em x-text="[latest().swarmRecommendation?.quorum ? quorumText(latest(), judgeRoster) : '', meanConfidenceText(latest())].filter(Boolean).join(' · ')"></em>
-                  </p>
-                </template>
-                <a class="rr-cta" :href="sessionHref(latest())">
-                  <span x-text="`Read the ${formatDate(whenOf(latest()), 'short')} session`"></span><span aria-hidden="true">→</span>
-                </a>
-              </div>
+                          </td>
+                        </tr>
+                      </template>
+                    </tbody>
+                  </table>
+                </div>
+              </template>
+              <template x-if="hasNft()"><p class="rr-note">NFT contracts are declared and not valued.</p></template>
             </div>
-          </section>
-        </template>
+          </div>
+        </section>
 
-        <!-- THE BOOK, when the subject has one: its value and the wallets it is
-             read from, then its concentration over time and what is notable
-             in it. Today's positions are the latest recommendation's ring.
-             The Robot Money Vault (isVaultStack) reads as one book grouped by
-             vault: the router and the vaults it is read from, each
-             vault's weight against the weights in force, the positions under
-             their vault, and the vaults over time with the target drawn over
-             them. -->
-        <template x-if="snapshot || chartModel() || trackedWallets().length || nftContracts().length || (isVaultStack() && (stackSnapshot() || stackWallets().length))">
+        <!-- HOLDINGS: the latest reading, by holding, and how the book moved.
+             Not current, no reading and no wallet each keep the frame. -->
+        <template x-if="!isFramework()">
           <section class="rr-sec" id="holdings" aria-labelledby="hold-h">
             <div class="rr-sec__head">
               <h2 class="rr-sec__h" id="hold-h">Holdings</h2>
-              <template x-if="isVaultStack() && vaultStackLabel()"><span class="rr-sec__aside" data-vault-label x-text="vaultStackLabel()"></span></template>
+              <template x-if="holdingsState() === 'current'"><span class="rr-sec__aside" x-text="`As of ${asOfLabel()}`"></span></template>
             </div>
 
-            <template x-if="isVaultStack() && stackSnapshot()">
-              <div class="rr-stat">
-                <p class="rr-stat__v" x-text="vaultUsd(stackSnapshot()?.totalValueUsd)"></p>
-                <template x-if="vaultStatSub()"><p class="rr-stat__sub" x-text="vaultStatSub()"></p></template>
-                <template x-if="stackRouter()">
-                  <p class="rr-stat__sub">Router
-                    <template x-if="explorerHref(stackRouter().chain, stackRouter().address)"><a class="rr-lnk" :href="explorerHref(stackRouter().chain, stackRouter().address)" target="_blank" rel="noopener noreferrer" x-text="truncAddress(stackRouter().address)"></a></template>
-                    <template x-if="!explorerHref(stackRouter().chain, stackRouter().address)"><span class="sp-addr" x-text="truncAddress(stackRouter().address)"></span></template>
-                  </p>
-                </template>
+            <template x-if="holdingsState() !== 'current'">
+              <div class="rr-split rr-split--rule">
+                <div>
+                  <figure class="rr-ring rr-ring--empty">
+                    <svg class="sv__wdonut" viewBox="0 0 42 42" aria-hidden="true" focusable="false"><circle cx="21" cy="21" r="15.9155" fill="none" stroke="var(--color-border)" stroke-width="4"></circle></svg>
+                    <figcaption><span class="rr-empty__t" x-text="holdingsState() === 'stale' ? 'Not current' : holdingsState() === 'none' ? 'No data yet' : 'No wallets on record'"></span></figcaption>
+                  </figure>
+                </div>
+                <div>
+                  <p class="rr-prose" x-text="holdingsFact()"></p>
+                  <figure class="rr-area" style="margin-top:1.5rem">
+                    <figcaption class="rr-area__head"><h3 class="rr-subhead__h rr-subhead__h--minor">Over time</h3></figcaption>
+                    <div class="rr-empty rr-empty--chart rm-nodata"><p class="rm-nodata__h" x-text="chartEmpty().h"></p><template x-if="chartEmpty().t"><p class="rr-empty__t" x-text="chartEmpty().t"></p></template></div>
+                  </figure>
+                </div>
               </div>
             </template>
-            <!-- The vault stack's TVL over time, page wide under the total as a
-                 vault's own page draws it: the figure the team tracks first.
-                 The vaults' own rows are the Vaults table below, and the
-                 router is the fact under the total. -->
-            <template x-if="isVaultStack()">
-              <div id="tvl">
-                <template x-if="tvl().points.length < 2">
-                  <figure class="rr-area" style="margin-top:1.5rem">
-                    <figcaption class="rr-area__head"><h3 class="rr-subhead__h">TVL</h3></figcaption>
-                    <div class="rr-empty rr-empty--chart rm-nodata"><p class="rm-nodata__h" x-text="tvl().points.length ? 'Not enough data yet' : 'No data yet'"></p></div>
+
+            <template x-if="holdingsState() === 'current'">
+              <div>
+                <div class="rr-x" @pointerleave="focusTok = null">
+                  <div class="rr-mix">
+                    <figure class="rr-ring sbj__ring" @pointerover="ringOver($event)" @pointerout="focusTok = null">
+                      <span class="sv__wdonut-host" role="img" :aria-label="ringLabel()" x-html="ringSvg()" x-effect="focusTok; $nextTick(() => syncRing($el))"></span>
+                      <figcaption><b x-text="ringCenter().value"></b><span x-text="ringCenter().label"></span></figcaption>
+                    </figure>
+                    <ul class="rr-legend sbj__legend">
+                      <template x-for="r in ringRows()" :key="r.token">
+                        <li tabindex="0" :class="focusTok && focusTok !== r.token ? 'is-muted' : (focusTok === r.token ? 'is-active' : '')"
+                            @pointerenter="focusTok = r.token" @pointerleave="focusTok = null" @focus="focusTok = r.token" @blur="focusTok = null">
+                          <i data-mark="series" aria-hidden="true" :style="`background:${r.color}`"></i><span x-text="r.label"></span><b x-text="fmtPct1(r.share)"></b><small x-text="fmtUsd(r.value)"></small>
+                        </li>
+                      </template>
+                    </ul>
+                  </div>
+                </div>
+
+                <div class="rr-block" style="margin-top:2.5rem">
+                  <div class="rr-subhead"><h3 class="rr-subhead__h">By holding</h3></div>
+                  <div class="rr-tablewrap">
+                    <table class="rr-table rr-table--compact sbj__hold">
+                      <thead><tr>
+                        <th scope="col">Holding</th><th scope="col">Network</th>
+                        <th scope="col" class="q">Amount</th><th scope="col" class="q">Price</th><th scope="col" class="q">Value</th><th scope="col" class="q">Weight</th>
+                      </tr></thead>
+                      <tbody>
+                        <template x-for="r in holdingRows()" :key="`${r.token}-${r.chain}`">
+                          <tr tabindex="0" :class="isMuted(r.token) ? 'is-muted' : (focusTok && focusOf(r.token) === focusTok ? 'is-active' : '')"
+                              @pointerenter="focusTok = r.priced ? focusOf(r.token) : null" @pointerleave="focusTok = null" @focus="focusTok = r.priced ? focusOf(r.token) : null" @blur="focusTok = null">
+                            <th scope="row"><i data-mark="series" aria-hidden="true" :style="`background:${r.color}`"></i><span x-text="r.token"></span></th>
+                            <td class="rr-table__text" x-text="chainLabel(r.chain) || '–'"></td>
+                            <td class="q" x-text="fmtAmount(r.amount)"></td>
+                            <td class="q" :class="r.priced ? '' : 'sbj__muted'" x-text="r.priced ? fmtPrice(r.price) : 'No price'"></td>
+                            <td class="q" :class="r.priced ? '' : 'sbj__muted'" x-text="r.priced ? fmtUsd(r.value) : '–'"></td>
+                            <td class="q" :class="r.priced ? '' : 'sbj__muted'" x-text="r.priced ? fmtPct1(r.share) : '–'"></td>
+                          </tr>
+                        </template>
+                      </tbody>
+                      <tfoot><tr>
+                        <th scope="row" colspan="4" x-text="unpriced().length ? 'Total, priced holdings' : 'Total'"></th>
+                        <td class="q"><b x-text="fmtUsd(pricedTotal())"></b></td>
+                        <td class="q"><b>100.0%</b></td>
+                      </tr></tfoot>
+                    </table>
+                  </div>
+                  <template x-if="unpriced().length">
+                    <p class="rr-note" x-text="`No price for ${unpriced().map((r) => r.token).join(', ')} on ${fmtDay(lastReading()?.date)}. The value and the weights count priced holdings only.`"></p>
+                  </template>
+                </div>
+
+                <template x-if="!chartModel()">
+                  <figure class="rr-area" style="margin-top:2.25rem">
+                    <figcaption class="rr-area__head"><h3 class="rr-subhead__h">Over time</h3></figcaption>
+                    <div class="rr-empty rr-empty--chart rm-nodata"><p class="rm-nodata__h" x-text="chartEmpty().h"></p><template x-if="chartEmpty().t"><p class="rr-empty__t" x-text="chartEmpty().t"></p></template></div>
                   </figure>
                 </template>
-                <template x-if="tvl().points.length > 1">
-                  <figure class="rr-area" style="margin-top:1.5rem">
+                <template x-if="chartModel()">
+                  <figure class="rr-area sbj__chart" style="margin-top:2.25rem">
                     <figcaption class="rr-area__head">
-                      <h3 class="rr-subhead__h">TVL</h3>
-                      <span class="rr-sec__aside" x-text="tvlChange()"></span>
+                      <h3 class="rr-subhead__h">Over time</h3>
+                      <div class="sbj__headr">
+                        <p class="sbj__ends">
+                          <span><span x-text="chartEnds().first"></span> <b x-text="chartEnds().firstValue"></b></span>
+                          <span><span x-text="chartEnds().last"></span> <b x-text="chartEnds().lastValue"></b></span>
+                          <span><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Change</button><span class="rm-tip__bub" role="tooltip" x-text="`${valueWord()} move with deposits and withdrawals as well as prices.`"></span></span>
+                            <b class="alp__mv" :class="chartEnds().cls" x-text="chartEnds().change"></b></span>
+                        </p>
+                        <template x-if="rangeChips().length > 1">
+                          <div class="rm-chips" role="group" aria-label="Time range">
+                            <template x-for="c in rangeChips()" :key="c.key">
+                              <button type="button" class="rm-chip" :aria-pressed="range === c.key ? 'true' : 'false'" @click="setRange(c.key)" x-text="c.label"></button>
+                            </template>
+                          </div>
+                        </template>
+                      </div>
                     </figcaption>
                     <div class="rr-area__frame">
                       <div class="rr-area__y" aria-hidden="true">
-                        <template x-for="t in tvlYTicks()" :key="t.key"><span :style="`top:${t.top}%`" x-text="t.label"></span></template>
+                        <template x-for="t in chartYTicks()" :key="t.key"><span :style="`top:${t.top}%`" x-text="t.label"></span></template>
                       </div>
-                      <div class="rr-area__plot" tabindex="0" role="img" :aria-label="tvlLabel()"
-                           @pointermove="tvlMove($event)" @pointerdown="tvlMove($event)" @pointerleave="tvlAt = null" @keydown="tvlKey($event)" @blur="tvlAt = null">
-                        <div class="rr-area__svg" x-html="tvlSvg()"></div>
-                        <template x-for="p in tvlDots()" :key="p.key">
-                          <i class="rr-area__pt" :style="`left:${p.left}%;top:${p.top}%;background:var(--color-text-soft)`" aria-hidden="true"></i>
+                      <div class="rr-area__plot" tabindex="0" role="img" :aria-label="chartLabel()"
+                           @pointermove="chartMove($event)" @pointerdown="chartMove($event)" @pointerleave="chartAt = null" @keydown="chartKey($event)" @blur="chartAt = null">
+                        <div class="rr-area__svg" x-html="chartSvg()" x-effect="focusTok; range; $nextTick(() => syncBands($el))"></div>
+                        <template x-if="chartPoint(chartAt)">
+                          <div class="rr-area__cross" :style="`left:${chartPoint(chartAt).left}%`"></div>
                         </template>
-                        <template x-if="tvlPoint(tvlAt)">
-                          <div class="rr-area__cross" :style="`left:${tvlPoint(tvlAt).left}%`"></div>
-                        </template>
-                        <template x-if="tvlPoint(tvlAt)">
-                          <i class="rr-area__pt is-on" :style="`left:${tvlPoint(tvlAt).left}%;top:${tvlPoint(tvlAt).top}%;background:var(--color-text-soft)`" aria-hidden="true"></i>
-                        </template>
-                        <template x-if="tvlPoint(tvlAt)">
-                          <div class="rr-area__tip" :class="tvlPoint(tvlAt).left > 62 ? 'is-left' : ''" :style="`left:${tvlPoint(tvlAt).left}%`">
-                            <p class="rr-area__tip-h" style="margin:0"><b x-text="tvlPoint(tvlAt).date"></b><span x-text="tvlPoint(tvlAt).value"></span></p>
+                        <template x-if="chartPoint(chartAt)">
+                          <div class="rr-area__tip" :class="chartPoint(chartAt).left > 62 ? 'is-left' : ''" :style="`left:${chartPoint(chartAt).left}%`">
+                            <p class="rr-area__tip-h"><b x-text="chartPoint(chartAt).date"></b><span x-text="chartPoint(chartAt).total"></span></p>
+                            <ul>
+                              <template x-for="it in chartPoint(chartAt).items" :key="it.token">
+                                <li :class="focusTok && focusTok !== it.token ? 'is-muted' : ''"><i :style="`background:${it.color}`" :data-mark="it.mark || undefined"></i><span x-text="it.label"></span><b x-text="it.value"></b></li>
+                              </template>
+                            </ul>
                           </div>
                         </template>
                       </div>
                       <div class="rr-area__x" aria-hidden="true">
-                        <template x-for="t in tvlXTicks()" :key="t.key"><span :class="[t.cls, t.i === tvlAt ? 'is-on' : '']" :style="`left:${t.left}%`" x-text="t.label"></span></template>
+                        <template x-for="t in chartXTicks()" :key="t.key"><span :class="[t.cls, t.i === chartAt ? 'is-on' : '']" :style="`left:${t.left}%`" x-text="t.label"></span></template>
                       </div>
                     </div>
+                    <ul class="rr-area__legend">
+                      <template x-for="l in chartLegend()" :key="l.token">
+                        <li :class="focusTok && focusTok !== l.token ? 'is-muted' : ''" @pointerenter="focusTok = l.token" @pointerleave="focusTok = null">
+                          <i :style="`background:${l.color}`" :data-mark="l.mark || undefined" aria-hidden="true"></i><span x-text="l.label"></span>
+                        </li>
+                      </template>
+                    </ul>
                   </figure>
                 </template>
               </div>
             </template>
-            <!-- The book's value beside exactly what it is read from: every
-                 tracked wallet and declared contract in one table, so a reader
-                 knows what "the book" is before reading about it. -->
-            <div class="rr-split rr-bookhead" x-show="!isVaultStack()">
-              <template x-if="!isVaultStack() && snapshot">
-                <div class="rr-stat">
-                  <p class="rr-stat__v" x-text="fmtUsd(snapshot?.totalValueUsd)"></p>
-                  <template x-if="bookStatSub()"><p class="rr-stat__sub" x-text="bookStatSub()"></p></template>
-                </div>
-              </template>
-              <template x-if="!isVaultStack() && bookSources().length">
+          </section>
+        </template>
+
+        <!-- LATEST SESSION: who filed, what the judge advised and why, and each
+             analyst's lens beside a way into its signed view. -->
+        <section class="rr-sec" id="latest" aria-labelledby="latest-h">
+          <div class="rr-sec__head">
+            <h2 class="rr-sec__h" id="latest-h">Latest session</h2>
+            <template x-if="latest()">
+              <span class="rr-sec__aside sbj__aside"><span :class="phaseClass(latest())" x-text="phaseLabel(latest())"></span><a class="rr-lnk" :href="sessionHref(latest())" x-text="`Session of ${fmtDay(whenOf(latest()))}`"></a></span>
+            </template>
+          </div>
+
+          <template x-if="collecting && latest()">
+            <p class="rr-note sbj__stays" x-text="`The ${fmtDayShort(whenOf(latest()))} session stays the latest until the one in progress is published.`"></p>
+          </template>
+
+          <template x-if="!latest()">
+            <div class="rr-split rr-split--rule">
+              <div>
+                <figure class="rr-ring rr-ring--empty">
+                  <svg class="sv__wdonut" viewBox="0 0 42 42" aria-hidden="true" focusable="false"><circle cx="21" cy="21" r="15.9155" fill="none" stroke="var(--color-border)" stroke-width="4"></circle></svg>
+                  <figcaption><span class="rr-empty__t">No session yet</span></figcaption>
+                </figure>
+              </div>
+              <div>
+                <p class="rr-prose" x-text="collecting ? `The swarm is reviewing ${subject.name} for the first time.` : nextSessionAt ? `The swarm has not reviewed ${subject.name} yet. Its first session opens on ${fmtStamp(nextSessionAt)}.` : `The swarm has not reviewed ${subject.name} yet.`"></p>
+              </div>
+            </div>
+          </template>
+
+          <template x-if="latest()">
+            <div>
+              <div class="rr-meta">
+                <template x-if="latest().publishedAt"><span class="rr-meta__i">Published <b x-text="fmtStampShort(latest().publishedAt)"></b></span></template>
+                <span class="rr-meta__i">Signed views <b x-text="signedLabel(latest(), latestTakes.length || latest().takeCount || 0)"></b>
+                  <template x-if="latestTakes.length">
+                    <span class="sv__vfy rr-vfy" tabindex="0" :class="verifyBadge().cls" :aria-label="`${verifyBadge().label}. ${verifyBadge().tip}`">
+                      <svg class="sv__vfy-mark" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1.4" y="1.4" width="13.2" height="13.2" stroke="currentColor" stroke-width="1.2"></rect><path stroke="currentColor" stroke-width="1.7" stroke-linecap="square" :d="verifyBadge().path"></path></svg>
+                      <span class="sv__vfy-label" x-text="verifyBadge().label"></span>
+                      <span class="sv__vfy-tip" aria-hidden="true" x-text="verifyBadge().tip"></span>
+                    </span>
+                  </template>
+                </span>
+                <span class="rr-meta__i"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Mean self-rated confidence</button><span class="rm-tip__bub" role="tooltip">The average of the confidence each analyst gave its own view, from 0 to 100%.</span></span> <b x-text="meanConfidence()"></b></span>
+              </div>
+
+              <div class="sbj__three">
                 <div>
-                  <div class="rr-subhead"><h3 class="rr-subhead__h" x-text="bookSources().some((w) => w.kind !== 'Wallet') ? 'Wallets and contracts' : 'Wallets'">Wallets</h3></div>
-                  <div class="rr-tablewrap">
-                    <table class="rr-table rr-table--compact rr-sources">
-                      <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Chain</th><th scope="col" class="q">Address</th></tr></thead>
+                  <p class="rr-k" x-text="judgeOf(latest())?.name ? `Judge · ${judgeOf(latest()).name}` : 'Judge'"></p>
+                  <p class="sbj__big">
+                    <template x-if="advice(latest())">
+                      <span class="rm-tip rm-tip--label">
+                        <button class="rm-tip__btn sbj__badgebtn" type="button" :aria-label="`${advice(latest()).label}: what it means`">
+                          <span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${advice(latest()).key}`"><i aria-hidden="true"></i><span x-text="advice(latest()).label"></span></span>
+                        </button>
+                        <span class="rm-tip__bub" role="tooltip" x-text="adviceTip(advice(latest()))"></span>
+                      </span>
+                    </template>
+                    <template x-if="!advice(latest())">
+                      <span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">No judgement</button><span class="rm-tip__bub" role="tooltip" x-text="noJudgementTip()"></span></span>
+                    </template>
+                  </p>
+                  <template x-if="advice(latest()) && concerns(latest()).length">
+                    <div>
+                      <p class="rr-k" style="margin:1rem 0 0.375rem">Its concerns, as recorded</p>
+                      <ul class="rr-list sbj__quotes"><template x-for="(c, i) in concerns(latest())" :key="i"><li x-text="`“${c}”`"></li></template></ul>
+                    </div>
+                  </template>
+                  <template x-if="advice(latest()) && !concerns(latest()).length"><p class="rr-note" style="margin:0.75rem 0 0">No concerns recorded.</p></template>
+                  <template x-if="judgeOf(latest())?.judgementHref"><a class="rr-lnk sbj__more" :href="judgeOf(latest()).judgementHref">The judgement</a></template>
+                </div>
+                <div>
+                  <p class="rr-k">Swarm view</p>
+                  <p class="sbj__big" x-text="swarmView(latest(), latestTakes) || '–'"></p>
+                  <template x-if="stanceDots(latest(), latestTakes).n">
+                    <p class="rr-note sbj__dots" style="margin:0.75rem 0 0">
+                      <template x-for="d in stanceDots(latest(), latestTakes).dots" :key="d.key"><i aria-hidden="true" :style="`background:${d.color}`"></i></template>
+                      <span class="rr-sr" x-text="stanceDots(latest(), latestTakes).words"></span>
+                      <span aria-hidden="true" x-text="stanceDots(latest(), latestTakes).n"></span>
+                    </p>
+                  </template>
+                </div>
+                <div>
+                  <p class="rr-k">Where they disagree · as recorded by the judge</p>
+                  <template x-if="disagreements(latest()).length">
+                    <ul class="rr-list sbj__quotes"><template x-for="(d, i) in disagreements(latest())" :key="i"><li x-text="`“${d}”`"></li></template></ul>
+                  </template>
+                  <template x-if="!disagreements(latest()).length"><p class="rr-note" style="margin:0.75rem 0 0">No disagreement recorded.</p></template>
+                </div>
+              </div>
+
+              <div class="rr-block" style="margin-top:3rem">
+                <div class="rr-subhead"><h3 class="rr-subhead__h">Signed views</h3></div>
+                <template x-if="!viewRows().length">
+                  <p class="rr-note" x-text="latest().takeCount ? 'The signed views could not be loaded.' : 'No signed view was filed.'"></p>
+                </template>
+                <template x-if="viewRows().length">
+                  <div class="rr-tablewrap rr-tablewrap--tips">
+                    <table class="rr-table rr-table--compact sbj__views">
+                      <thead><tr>
+                        <th scope="col">Analyst</th><th scope="col">Stance</th><th scope="col" class="q">Confidence</th>
+                        <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Lens</button><span class="rm-tip__bub" role="tooltip">The angle each analyst reviews from, as it declared when it joined. Hover a lens for its stated biases.</span></span></th>
+                        <th scope="col">Operator</th><th scope="col" class="q"><span class="rr-sr">Signed view</span></th>
+                      </tr></thead>
                       <tbody>
-                        <template x-for="w in bookSources()" :key="`${w.kind}-${w.chain}-${w.address || w.name}`">
+                        <template x-for="v in viewRows()" :key="v.key">
                           <tr>
-                            <th scope="row" x-text="w.name"></th>
-                            <td x-text="w.kind"></td>
-                            <td x-text="chainLabel(w.chain)"></td>
-                            <td class="q">
-                              <template x-if="explorerHref(w.chain, w.address)">
-                                <a class="rr-lnk" :href="explorerHref(w.chain, w.address)" target="_blank" rel="noopener noreferrer" x-text="truncAddress(w.address)"></a>
+                            <th scope="row"><a class="rr-lnk" :href="v.href" x-text="v.name"></a></th>
+                            <td>
+                              <span class="rm-tip rm-tip--label">
+                                <button class="rm-tip__btn sbj__badgebtn" type="button" :aria-label="`${v.stance || 'Stance'}: what it means`"><span :class="stanceClass(v.stance)" :style="stanceStyle(v.stance)"><i :style="`background:${stanceColor(v.stance)}`"></i><span x-text="v.stance || '–'"></span></span></button>
+                                <span class="rm-tip__bub" role="tooltip" x-text="stanceTip(v.stance)"></span>
+                              </span>
+                            </td>
+                            <td class="q" x-text="v.confidence"></td>
+                            <!-- One line; the whole lens, and the biases it states, on hover. -->
+                            <td class="rr-table__text sbj__lens" x-data="{ cut: false }">
+                              <template x-if="v.lens">
+                                <span class="rm-tip rm-tip--label" :class="cut || v.biases ? '' : 'sbj__lens--plain'"
+                                      x-init="requestAnimationFrame(() => requestAnimationFrame(() => { cut = isCut($el) }))"
+                                      @pointerenter="cut = isCut($el)" @focusin="cut = isCut($el)" @resize.window.debounce.200ms="cut = isCut($el)">
+                                  <button class="rm-tip__btn rm-tip__btn--text sbj__lens-t" type="button" :tabindex="cut || v.biases ? 0 : -1" x-text="v.lens"></button>
+                                  <span class="rm-tip__bub" role="tooltip" x-text="lensTip(v, cut)"></span>
+                                </span>
                               </template>
-                              <template x-if="!explorerHref(w.chain, w.address)"><span class="sp-addr" x-text="w.address || '—'"></span></template>
+                              <template x-if="!v.lens"><span class="sbj__muted">Not stated</span></template>
+                            </td>
+                            <td class="rr-table__text" :class="v.operator ? '' : 'sbj__muted'" x-text="v.operator || 'Not stated'"></td>
+                            <td class="q">
+                              <template x-if="v.read"><a class="rr-lnk" :href="v.read" :aria-label="v.readLabel">Read</a></template>
                             </td>
                           </tr>
                         </template>
                       </tbody>
                     </table>
                   </div>
-                </div>
-              </template>
-            </div>
-
-            <!-- The book over time, full width: share of the book by position,
-                 stacked to 100%. The crosshair snaps to a reading and lists
-                 every position's share on that date; a legend entry puts its
-                 band in focus. -->
-            <!-- What the book holds today, exactly: every position, largest
-                 first, in the colour its band takes in the chart below. It
-                 opens with a title like the Wallets table beside the figure,
-                 which is why .rr-positions wraps the scroller rather than
-                 being it. -->
-            <!-- The vault stack: each sleeve's weight of the book against the
-                 weights in force. A row or an arc brings its sleeve forward in
-                 the ring and the table and nothing opens, so nothing below
-                 moves: what each sleeve holds is By position, under it. -->
-            <template x-if="isVaultStack() && vaultGroups().length">
-              <div class="rr-block" style="margin-top:2.25rem">
-                <div class="rr-subhead"><h3 class="rr-subhead__h">By sleeve</h3></div>
-                <div class="rr-x" x-data="vaultStackExplorer()" @keydown.escape.window="close()" @pointerleave="leave()" x-effect="if (rest === null && explorerRows().length) rest = explorerRows()[0].key">
-                  <div class="rr-mix">
-                    <figure class="rr-ring" @pointerover="overRing($event)" @pointerout="cancelIntent()" @click="clickRing($event)">
-                      <span class="sv__wdonut-host" role="img" :aria-label="explorerLabel()"
-                            x-html="explorerSvg()"
-                            x-effect="active(); $nextTick(() => syncArcs($el))"></span>
-                      <figcaption>
-                        <b x-show="activeRow() || explorerCenter().value" x-text="activeRow() ? fmtPctTrim(activeRow().pct) : explorerCenter().value"></b>
-                        <span x-text="activeRow() ? activeRow().label : explorerCenter().label"></span>
-                      </figcaption>
-                    </figure>
-                    <!-- One table for the vaults: each vault's value, its share
-                         of the book, the target in force and the drift between
-                         them, as /allocation's Vaults table reads them. -->
-                    <div class="rr-legend rr-legend--cols rr-legend--value rr-legend--drift">
-                      <div class="rr-legend__head" aria-hidden="true"><span></span><span>Sleeve</span><span>Value</span><span>Actual</span><span>Target</span><span>Drift</span></div>
-                      <template x-for="r in explorerRows()" :key="r.key">
-                        <button type="button" class="rr-legend__row" :data-sleeve-btn="r.key"
-                                :class="{ 'is-active': active() === r.key, 'is-zero': !r.pct, 'is-muted': active() && active() !== r.key }"
-                                :aria-pressed="pinned === r.key ? 'true' : 'false'"
-                                @pointerenter="preview(r.key, $event)" @pointerleave="cancelIntent()" @focus="preview(r.key)" @blur="leave()" @click="toggle(r.key)">
-                          <i data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i>
-                          <span><span class="rr-legend__l" x-text="r.label"></span><span class="rr-legend__s" aria-hidden="true" x-text="r.short"></span><small class="rr-legend__tk" x-text="r.symbol"></small></span>
-                          <span class="rr-legend__was rr-legend__v"><span class="rr-sr">Value </span><span x-text="vaultUsd(r.value)"></span></span>
-                          <b><span class="rr-sr">Actual </span><span x-text="fmtPctTrim(r.pct)"></span></b>
-                          <span class="rr-legend__was rr-legend__t"><span class="rr-sr">Target </span><span x-text="r.was == null ? '—' : fmtPctTrim(r.was)"></span></span>
-                          <span class="rr-legend__d"><span class="rr-sr" x-show="r.d">Drift </span><template x-if="r.d"><span class="alp__mv" :class="changeClass(r.d)" x-text="changeLabel(r.d)"></span></template></span>
-                        </button>
-                      </template>
-                    </div>
-                  </div>
-                  <span class="rr-sr" role="status" x-text="status"></span>
-                </div>
+                </template>
+                <template x-if="absentRows().length">
+                  <p class="rr-note" style="margin-top:0.75rem">No view from <template x-for="(a, i) in absentRows()" :key="a.id"><span><a class="rr-lnk" :href="a.href" x-text="a.name"></a><span x-text="i < absentRows().length - 2 ? ', ' : i === absentRows().length - 2 ? ' and ' : '.'"></span></span></template></p>
+                </template>
               </div>
-            </template>
+            </div>
+          </template>
+        </section>
 
-            <!-- Any other book, or a vault stack with no vault in it: the plain
-                 positions table, empty when there is no reading. -->
-            <template x-if="!isVaultStack() || !vaultGroups().length">
-              <div class="rr-positions">
-                <div class="rr-subhead">
-                  <h3 class="rr-subhead__h">By token</h3>
-                  <template x-if="snapshot?.date"><span class="rr-sec__aside" x-text="`As of ${formatDate(snapshot.date, 'short')}`"></span></template>
-                </div>
-                <div class="rr-tablewrap"><table class="rr-table rr-table--compact">
-                  <thead>
-                    <tr><th scope="col">Token</th><th scope="col">Chain</th><th scope="col" class="q">Amount</th><th scope="col" class="q">Price</th><th scope="col" class="q">Value</th><th scope="col" class="q">Weight</th></tr>
-                  </thead>
+        <!-- SESSION HISTORY: every published session, newest first. -->
+        <section class="rr-sec" id="history" aria-labelledby="history-h">
+          <div class="rr-sec__head">
+            <h2 class="rr-sec__h" id="history-h">Session history</h2>
+            <template x-if="historyAside()"><span class="rr-sec__aside" x-text="historyAside()"></span></template>
+          </div>
+          <template x-if="!sessions.length"><p class="rr-note">No sessions yet.</p></template>
+          <template x-if="sessions.length">
+            <div>
+              <div class="rr-tablewrap rr-tablewrap--tips">
+                <table class="rr-table rr-table--compact sbj__history">
+                  <thead><tr>
+                    <th scope="col">Session</th><th scope="col">Signed views</th><th scope="col">Regime</th>
+                    <th scope="col"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button">Judge advised</button><span class="rm-tip__bub" role="tooltip" x-text="adviceHeadTip()"></span></span></th>
+                  </tr></thead>
                   <tbody>
-                    <template x-for="p in positionRows()" :key="`${p.token}-${p.chain}`">
-                      <tr>
-                        <th scope="row"><i data-mark="series" :style="`background:${positionColor(p.token)}`" aria-hidden="true"></i><span x-text="p.token"></span></th>
-                        <td x-text="chainLabel(p.chain)"></td>
-                        <td class="q" x-text="fmtAmount(p.balance)"></td>
-                        <td class="q" x-text="fmtPrice(p.price_usd)"></td>
-                        <td class="q" x-text="fmtUsd(p.value_usd)"></td>
-                        <td class="q"><span class="rr-share"><i :style="`width:${Math.max(0, Math.min(100, p.share * 100))}%;background:${positionColor(p.token)}`" aria-hidden="true"></i><span x-text="fmtPct1(p.share)"></span></span></td>
+                    <template x-for="s in sessions" :key="s.id">
+                      <tr class="sbj__row" @click="if (!$event.target.closest('a, button')) $el.querySelector('a')?.click()">
+                        <th scope="row"><a class="rr-lnk" :href="sessionHref(s)" x-text="fmtDay(whenOf(s))"></a></th>
+                        <td class="rr-table__text sbj__dots">
+                          <template x-for="d in stanceDots(s).dots" :key="d.key"><i aria-hidden="true" :style="`background:${d.color}`"></i></template>
+                          <span class="rr-sr" x-text="stanceDots(s).words"></span>
+                          <span x-text="s.takeCount ?? stanceDots(s).n"></span>
+                        </td>
+                        <td class="rr-table__text" x-text="regimeOf(s) || '–'"></td>
+                        <td>
+                          <template x-if="advice(s)"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${advice(s).key}`"><i aria-hidden="true"></i><span x-text="advice(s).label"></span></span></template>
+                          <template x-if="!advice(s)"><span class="rm-tip rm-tip--label rm-tip--end sbj__muted"><button class="rm-tip__btn rm-tip__btn--text" type="button">No judgement</button><span class="rm-tip__bub" role="tooltip" x-text="noJudgementTip()"></span></span></template>
+                        </td>
                       </tr>
                     </template>
-                    <template x-if="!positionRows().length">
-                      <tr><td class="rr-table__empty" colspan="6"><span class="rr-empty__t" x-text="snapshot ? 'No positions' : 'No holdings read yet'"></span></td></tr>
-                    </template>
                   </tbody>
-                </table></div>
+                </table>
               </div>
-            </template>
-
-            <!-- A line needs two readings: with one, the chart's frame says so.
-                 With none, the positions table above already has. -->
-            <template x-if="!chartModel() && snapshot">
-              <figure class="rr-area" style="margin-top:2.25rem">
-                <figcaption class="rr-area__head"><h3 class="rr-subhead__h" :class="isVaultStack() ? '' : 'rr-subhead__h--minor'" x-text="isVaultStack() ? 'Sleeves over time' : 'Over time'">Over time</h3></figcaption>
-                <div class="rr-empty rr-empty--chart rm-nodata"><p class="rm-nodata__h" x-text="chartEmptyTitle()"></p><template x-if="chartEmptyLabel()"><p class="rr-empty__t" x-text="chartEmptyLabel()"></p></template></div>
-              </figure>
-            </template>
-            <template x-if="chartModel()">
-              <figure class="rr-area" style="margin-top:2.25rem">
-                <figcaption class="rr-area__head">
-                  <h3 class="rr-subhead__h" :class="isVaultStack() ? '' : 'rr-subhead__h--minor'" x-text="isVaultStack() ? 'Sleeves over time' : 'Over time'">Over time</h3>
-                </figcaption>
-                <div class="rr-area__frame">
-                  <div class="rr-area__y" aria-hidden="true">
-                    <template x-for="t in [100, 75, 50, 25, 0]" :key="t"><span :style="`top:${100 - t}%`" x-text="`${t}%`"></span></template>
-                  </div>
-                  <div class="rr-area__plot" tabindex="0" role="img" :aria-label="chartLabel()"
-                       @pointermove="chartMove($event)" @pointerdown="chartMove($event)" @pointerleave="chartAt = null" @keydown="chartKey($event)" @blur="chartAt = null">
-                    <div class="rr-area__svg" x-html="chartSvg()" x-effect="chartFocus; $nextTick(() => syncBands($el))"></div>
-                    <template x-if="chartPoint(chartAt)">
-                      <div class="rr-area__cross" :style="`left:${chartPoint(chartAt).left}%`"></div>
-                    </template>
-                    <template x-if="chartPoint(chartAt)">
-                      <div class="rr-area__tip" :class="chartPoint(chartAt).left > 62 ? 'is-left' : ''" :style="`left:${chartPoint(chartAt).left}%`">
-                        <p class="rr-area__tip-h"><b x-text="chartPoint(chartAt).date"></b><span x-text="chartPoint(chartAt).total"></span></p>
-                        <ul>
-                          <template x-for="it in chartPoint(chartAt).items" :key="it.token">
-                            <li :class="chartFocus && chartFocus !== it.token ? 'is-muted' : ''"><i :style="`background:${it.color}`" :data-mark="it.mark"></i><span x-text="it.label"></span><b x-text="it.pct"></b></li>
-                          </template>
-                        </ul>
-                      </div>
-                    </template>
-                  </div>
-                  <div class="rr-area__x" aria-hidden="true">
-                    <template x-for="t in chartXTicks()" :key="t.key"><span :class="[t.cls, t.i === chartAt ? 'is-on' : '']" :style="`left:${t.left}%`" x-text="t.label"></span></template>
-                  </div>
-                </div>
-                <ul class="rr-area__legend">
-                  <template x-for="l in concentrationLegend()" :key="l.token">
-                    <li :class="chartFocus && chartFocus !== l.token ? 'is-muted' : ''" @pointerenter="chartFocus = l.target ? null : l.token" @pointerleave="chartFocus = null">
-                      <i :class="l.target ? 'is-target' : ''" :style="l.target ? '' : `background:${l.color}`" :data-mark="l.mark" aria-hidden="true"></i><span x-text="l.label"></span>
-                    </li>
-                  </template>
-                </ul>
-              </figure>
-            </template>
-
-            <!-- The vault stack's positions, by vault or as one list. By
-                 vault, each vault heads its group in the published order and
-                 folds; a header sorts what each vault holds, never the vaults,
-                 so a sort moves no row out of its group. Every share is a
-                 share of the whole book. Fixed columns, so neither a sort nor
-                 a fold moves a column. Chain renders only when positions span
-                 chains; it stays the second column, the one .rr-positions
-                 drops on a phone. -->
-            <template x-if="isVaultStack() && vaultGroups().length">
-              <div class="rr-positions rr-positions--stack">
-                <div class="rr-subhead">
-                  <h3 class="rr-subhead__h">By position</h3>
-                  <div class="rr-subhead__tools">
-                    <template x-if="stackSnapshot()?.date"><span class="rr-sec__aside" x-text="`As of ${formatDate(stackSnapshot().date, 'short')}`"></span></template>
-                    <div class="rm-chips" role="group" aria-label="Positions view">
-                      <button type="button" class="rm-chip" :aria-pressed="posView === 'vault' ? 'true' : 'false'" @click="posView = 'vault'">By sleeve</button>
-                      <button type="button" class="rm-chip" :aria-pressed="posView === 'all' ? 'true' : 'false'" @click="posView = 'all'">All</button>
-                    </div>
-                  </div>
-                </div>
-                <div class="rr-tablewrap"><table class="rr-table rr-table--compact rr-postable">
-                  <colgroup><col class="rr-postable__name"><col x-show="stackMultiChain()" class="rr-postable__chain"><col class="rr-postable__n"><col class="rr-postable__n"><col class="rr-postable__n"><col class="rr-postable__share"></colgroup>
-                  <thead>
-                    <tr><th scope="col">Position</th><th scope="col" x-show="stackMultiChain()">Chain</th>
-                      <template x-for="c in [['amount', 'Amount'], ['price', 'Price'], ['value', 'Value'], ['share', 'Weight']]" :key="c[0]">
-                        <th scope="col" class="q" :aria-sort="posSortState(c[0])"><button type="button" class="rr-sort" @click="sortPositions(c[0])" x-text="c[1]"></button></th>
-                      </template>
-                    </tr>
-                  </thead>
-                  <template x-if="posView === 'vault'">
-                    <template x-for="g in groupedPositions()" :key="g.slug">
-                      <tbody :class="posClosed[g.slug] ? 'is-closed' : ''">
-                        <tr class="rr-group">
-                          <th scope="rowgroup">
-                            <button type="button" class="rr-fold" :aria-expanded="posClosed[g.slug] ? 'false' : 'true'" :aria-label="`${posClosed[g.slug] ? 'Show' : 'Hide'} ${g.name} positions`" @click="togglePosGroup(g.slug)"><span aria-hidden="true"></span></button>
-                            <template x-if="g.color">
-                              <span class="rr-group__id"><i class="rr-dot" data-mark="series" :style="`background:${g.color}`" aria-hidden="true"></i><a class="rr-lnk" :href="`/vault/${g.slug}`" x-text="g.name || g.symbol"></a><small x-text="g.name ? g.symbol : ''"></small></span>
-                            </template>
-                            <template x-if="!g.color"><span class="rr-group__id" x-text="g.symbol"></span></template>
-                          </th>
-                          <td x-show="stackMultiChain()"></td>
-                          <td class="q"></td>
-                          <td class="q"></td>
-                          <td class="q" x-text="vaultUsd(g.value)"></td>
-                          <td class="q">
-                            <span class="rr-share">
-                              <i :data-mark="g.color ? 'series' : null" :style="g.color ? `width:${Math.max(0, Math.min(100, g.share * 100))}%;background:${g.color}` : ''" aria-hidden="true"></i>
-                              <span x-text="fmtPct1(g.share)"></span>
-                            </span>
-                          </td>
-                        </tr>
-                        <template x-for="p in g.positions" :key="`${g.slug}-${p.token}-${p.chain}`">
-                          <tr class="rr-in" x-show="!posClosed[g.slug]">
-                            <th scope="row">
-                              <template x-if="positionHref(p)"><a class="rr-lnk" :href="positionHref(p)" target="_blank" rel="noopener noreferrer" x-text="p.label"></a></template>
-                              <template x-if="!positionHref(p)"><span x-text="p.label"></span></template>
-                            </th>
-                            <td x-show="stackMultiChain()" x-text="chainLabel(p.chain)"></td>
-                            <td class="q" x-text="fmtAmount(p.balance)"></td>
-                            <td class="q" x-text="fmtPrice(p.price_usd)"></td>
-                            <td class="q" x-text="vaultUsd(p.value)"></td>
-                            <td class="q">
-                              <span class="rr-share">
-                                <i :data-mark="g.color ? 'series' : null" :style="g.color ? `width:${Math.max(0, Math.min(100, p.share * 100))}%;background:${g.color}` : ''" aria-hidden="true"></i>
-                                <span x-text="fmtPct1(p.share)"></span>
-                              </span>
-                            </td>
-                          </tr>
-                        </template>
-                      </tbody>
-                    </template>
-                  </template>
-                  <template x-if="posView === 'all'">
-                    <tbody>
-                      <template x-for="p in sortedPositions()" :key="`${p.group.slug}-${p.token}-${p.chain}`">
-                        <tr>
-                          <th scope="row">
-                            <span class="rr-group__id"><i class="rr-dot" :data-mark="p.group.color ? 'series' : null" :style="p.group.color ? `background:${p.group.color}` : ''" aria-hidden="true"></i>
-                              <template x-if="positionHref(p)"><a class="rr-lnk" :href="positionHref(p)" target="_blank" rel="noopener noreferrer" x-text="p.label"></a></template>
-                              <template x-if="!positionHref(p)"><span x-text="p.label"></span></template>
-                              <small x-text="p.group.name || p.group.symbol"></small></span>
-                          </th>
-                          <td x-show="stackMultiChain()" x-text="chainLabel(p.chain)"></td>
-                          <td class="q" x-text="fmtAmount(p.balance)"></td>
-                          <td class="q" x-text="fmtPrice(p.price_usd)"></td>
-                          <td class="q" x-text="vaultUsd(p.value)"></td>
-                          <td class="q">
-                            <span class="rr-share">
-                              <i :data-mark="p.group.color ? 'series' : null" :style="p.group.color ? `width:${Math.max(0, Math.min(100, p.share * 100))}%;background:${p.group.color}` : ''" aria-hidden="true"></i>
-                              <span x-text="fmtPct1(p.share)"></span>
-                            </span>
-                          </td>
-                        </tr>
-                      </template>
-                    </tbody>
-                  </template>
-                </table></div>
-              </div>
-            </template>
-
-            <!-- Not for the vault stack: its archived notes restate the target
-                 weights and name internal files. -->
-            <template x-if="!isVaultStack() && (snapshot?.notable || []).length">
-              <div class="rr-block rr-area__notes">
-                <div class="rr-subhead"><h3 class="rr-subhead__h">Highlights</h3></div>
-                <ul class="rr-list">
-                  <template x-for="n in (snapshot?.notable || [])" :key="n"><li x-text="n"></li></template>
-                </ul>
-              </div>
-            </template>
-          </section>
-        </template>
-
-        <!-- ACTIVITY: every vault's deposits and withdrawals, newest first,
-             ten to a page, as a vault's own page lists its own. Only where a
-             source serves activity (the Base feed does not). -->
-        <template x-if="isVaultStack() && stackActivity">
-          <section class="rr-sec" id="activity" aria-labelledby="sact-h">
-            <div class="rr-sec__head">
-              <h2 class="rr-sec__h" id="sact-h">Activity</h2>
-            </div>
-            <div class="rr-tablewrap"><table class="rr-table rr-table--compact rr-activity" :class="{ 'has-tx': stackActivityHasTx(), 'has-account': stackActivityHasAccount() }">
-              <thead>
-                <tr><th scope="col">Date</th><th scope="col">Sleeve</th><th scope="col">Event</th><th scope="col" class="rr-activity__acct">Account</th><th scope="col" class="q">Shares</th><th scope="col" class="q">Assets</th><th scope="col" class="q rr-activity__tx">Transaction</th></tr>
-              </thead>
-              <tbody>
-                <template x-for="(a, i) in stackActivityRows()" :key="`${stackActivityPage}-${i}-${a.vault}-${a.t}`">
-                  <tr>
-                    <th scope="row" x-text="formatDate(a.t, 'short')"></th>
-                    <td><i class="rr-dot" data-mark="series" :style="`background:${a.color}`" aria-hidden="true"></i><a class="rr-lnk" :href="`/vault/${a.vault}`" x-text="a.name || a.symbol"></a></td>
-                    <td x-text="activityEvent(a)"></td>
-                    <td class="rr-activity__acct">
-                      <template x-if="stackAccountHref(a)"><a class="rr-lnk" :href="stackAccountHref(a)" target="_blank" rel="noopener noreferrer" x-text="truncAddress(a.account)"></a></template>
-                      <template x-if="!stackAccountHref(a)"><span class="sp-addr" x-text="a.account ? truncAddress(a.account) : '—'"></span></template>
-                    </td>
-                    <td class="q" x-text="activityAmount(a)"></td>
-                    <td class="q" x-text="activityValue(a)"></td>
-                    <td class="q rr-activity__tx">
-                      <template x-if="a.tx && explorerHref('base', a.tx)"><a class="rr-lnk" :href="explorerHref('base', a.tx)" target="_blank" rel="noopener noreferrer" x-text="truncAddress(a.tx)"></a></template>
-                      <template x-if="!a.tx"><span>—</span></template>
-                    </td>
-                  </tr>
+              <nav class="rr-pager sbj__pager" aria-label="Session history pages">
+                <span role="status" x-text="historyCount()"></span>
+                <template x-if="!historyDone">
+                  <button type="button" class="rr-btn" :disabled="historyBusy" @click="showEarlier()"><span x-text="historyBusy ? 'Loading' : 'Show earlier'"></span></button>
                 </template>
-                <template x-if="!stackActivity.length">
-                  <tr><td class="rr-table__empty" colspan="7"><span class="rr-empty__t">No activity yet</span></td></tr>
-                </template>
-              </tbody>
-            </table></div>
-            <template x-if="stackActivityPaged()">
-              <nav class="rr-pager" aria-label="Activity pages">
-                <span role="status" x-text="stackActivityRange()"></span>
-                <div>
-                  <button type="button" class="rr-btn" :disabled="stackActivityPage === 0" @click="stackActivityPage -= 1">Newer</button>
-                  <button type="button" class="rr-btn" :disabled="(stackActivityPage + 1) * 10 >= stackActivity.length" @click="stackActivityPage += 1">Older</button>
-                </div>
               </nav>
-            </template>
-          </section>
-        </template>
-
-        <!-- THE RECOMMENDATION HISTORY. One row per published session, newest
-             first, paged: a session is the process, the recommendation is what
-             it produced, and a session that produced none says so. A weights
-             subject shows each mix and its moves against the target THAT
-             session was handed; a portfolio shows how the room leaned, the
-             outcome, and the positions it moved. -->
-        <section class="rr-sec sp-sessions" id="history" aria-labelledby="hist-h" :aria-busy="historyBusy ? 'true' : 'false'">
-          <div class="rr-sec__head">
-            <h2 class="rr-sec__h" id="hist-h">Recommendation history</h2>
-            <!-- Only where the API searches this subject's sessions before
-                 it pages them (#1007). The browser-side index and the archive
-                 have no search to offer, so they show no box. -->
-            <template x-if="historyMode === 'server'">
-              <div class="rr-search" role="search">
-                <label class="rm-visually-hidden" for="history-q">Search the recommendation history</label>
-                <input class="rr-search__in" id="history-q" type="search" maxlength="200" placeholder="Date or reasoning"
-                       autocomplete="off" spellcheck="false"
-                       @input.debounce.250ms="searchHistory($event.target.value)" @search="searchHistory($event.target.value)">
-              </div>
-            </template>
-          </div>
-
-          <template x-if="isWeightsSubject()">
-            <div class="rr-tablewrap rr-tablewrap--tips">
-              <table class="rr-table sp-weights" :style="`--sleeves:${sleeveColumns().length}`">
-                <thead>
-                  <tr>
-                    <th scope="col">Session</th>
-                    <template x-for="c in sleeveColumns()" :key="c.key">
-                      <th scope="col" class="q"><span class="sp-h" x-text="c.label"></span><span class="sp-h-short" aria-hidden="true" x-text="c.short"></span><template x-if="bucketNote(c.key)"><span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" :aria-label="`About ${c.label}`">i</button><span class="rm-tip__bub" role="tooltip" x-text="bucketNote(c.key)"></span></span></template></th>
-                    </template>
-                  </tr>
-                </thead>
-                <tbody>
-                  <template x-for="row in sessions" :key="row.id">
-                    <tr class="sv__session-card">
-                      <th scope="row">
-                        <a class="rr-lnk sv__session-title" :href="sessionHref(row)" x-text="formatDate(whenOf(row), 'short')"></a>
-                        <small x-text="[rowTime(row), row.takes == null ? '' : `${row.takes} ${row.takes === 1 ? 'take' : 'takes'}`].filter(Boolean).join(' · ')"></small>
-                        <template x-if="rowState(row)"><small class="sp-state" x-text="rowState(row)"></small></template>
-                      </th>
-                      <!-- Each sleeve's weight, and under it its move against the
-                           target that session was handed, in percentage points. -->
-                      <template x-for="c in rowCells(row)" :key="c.key">
-                        <td class="q" :class="c.v === 0 ? 'is-zero' : ''">
-                          <span x-text="c.v == null ? '—' : pctLabel(c.v)"></span>
-                          <template x-if="moveAt(row, c.key)">
-                            <span class="alp__mv sp-move" :class="changeClass(moveAt(row, c.key).d)" x-text="changeLabel(moveAt(row, c.key).d)"></span>
-                          </template>
-                        </td>
-                      </template>
-                    </tr>
-                  </template>
-                  <template x-if="!sessions.length">
-                    <tr><td class="rr-table__empty" :colspan="sleeveColumns().length + 1"><span class="rr-empty__t" x-text="historyEmptyLabel()"></span></td></tr>
-                  </template>
-                </tbody>
-              </table>
+              <template x-if="historyError"><p class="sv__error" x-text="historyError"></p></template>
             </div>
-          </template>
-
-          <template x-if="!isWeightsSubject()">
-            <div class="rr-tablewrap">
-              <table class="rr-table rr-stack" style="min-width:36rem">
-                <thead>
-                  <tr><th scope="col">Session</th><th scope="col">Consensus</th><th scope="col">Recommendation</th></tr>
-                </thead>
-                <tbody>
-                  <template x-for="row in sessions" :key="row.id">
-                    <tr class="sv__session-card">
-                      <th scope="row">
-                        <a class="rr-lnk sv__session-title" :href="sessionHref(row)" x-text="formatDate(whenOf(row), 'short')"></a>
-                        <small x-text="[rowTime(row), row.takes == null ? '' : `${row.takes} ${row.takes === 1 ? 'take' : 'takes'}`].filter(Boolean).join(' · ')"></small>
-                      </th>
-                      <td>
-                        <template x-if="lean(row)">
-                          <span class="sv__stance-badge" :style="leanBadgeStyle(row)"><i x-show="leanStance(row)" :style="leanDotStyle(row)"></i><span x-text="leanLabel(row)"></span></span>
-                        </template>
-                        <template x-if="!lean(row)"><span>—</span></template>
-                      </td>
-                      <!-- What moved, then how many positions it held: the moves are
-                           what a reader scans a history for. -->
-                      <td class="rr-rowacts">
-                        <template x-if="row.failed"><span class="rr-note" style="margin:0">This session could not be loaded</span></template>
-                        <template x-if="!row.failed && !recommendation(row)"><span class="rr-note" style="margin:0">No recommendation published</span></template>
-                        <template x-for="a in rowActions(row)" :key="`${a.token}-${a.action}`">
-                          <span><em class="rr-act" :class="`is-${a.action}`" x-text="a.label"></em><span x-text="a.token"></span></span>
-                        </template>
-                        <template x-if="rowHeld(row).length && rowActions(row).length">
-                          <span class="rm-tip rm-tip--label rm-tip--end rr-held"><button class="rm-tip__btn rm-tip__btn--text" type="button" x-text="`${rowHeld(row).length} held`"></button><span class="rm-tip__bub" role="tooltip" x-text="`Held: ${rowHeld(row).join(', ')}`"></span></span>
-                        </template>
-                        <template x-if="rowHeld(row).length && !rowActions(row).length">
-                          <span class="rm-tip rm-tip--label rm-tip--end rr-held"><button class="rm-tip__btn rm-tip__btn--text" type="button" x-text="`All ${rowHeld(row).length} held`"></button><span class="rm-tip__bub" role="tooltip" x-text="`Held: ${rowHeld(row).join(', ')}`"></span></span>
-                        </template>
-                        <template x-if="recommendation(row)?.kind === 'text'"><span class="rr-rowtext" x-text="recommendation(row).text"></span></template>
-                        <template x-if="recommendation(row) && recommendation(row).kind !== 'text' && !rowActions(row).length && !rowHeld(row).length"><span class="rr-note" style="margin:0">No actions</span></template>
-                      </td>
-                    </tr>
-                  </template>
-                  <template x-if="!sessions.length">
-                    <tr><td class="rr-table__empty" colspan="3"><span class="rr-empty__t" x-text="historyEmptyLabel()"></span></td></tr>
-                  </template>
-                </tbody>
-              </table>
-            </div>
-          </template>
-
-          <template x-if="historyError"><p class="rr-note" role="alert" x-text="historyError"></p></template>
-          <template x-if="hasPages()">
-            <nav class="rr-pager" aria-label="History pages">
-              <span role="status" x-text="historyBusy ? 'Loading…' : historyRange()"></span>
-              <div>
-                <button type="button" class="rr-btn" :disabled="historyBusy || historyPage === 0" @click="goHistory(historyPage - 1)">Newer</button>
-                <button type="button" class="rr-btn" :disabled="historyBusy || !hasOlder()" @click="goHistory(historyPage + 1)">Older</button>
-              </div>
-            </nav>
           </template>
         </section>
       </div>
@@ -799,47 +504,4 @@
       <p class="rm-disclaimer__body" x-text="text"></p>
     </section>
   </div>
-
-  <style>
-    /* An address with no explorer to link: whole, wrapping anywhere. */
-    .sp-addr { overflow-wrap: anywhere; }
-    /* Page-local: the book's chart and wallet list. The record's components
-       are shared in views.css (.rr-*). */
-    .sp-wallets li { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-    .sp-wallet__label { font-size: 0.8rem; }
-    .sp-wallets code { font-family: var(--font-mono); font-size: 0.72rem; color: var(--color-text-muted); }
-    .sp-sessions .sv__session-card { display: table-row; border: 0; padding: 0; background: none; }
-    /* The reset above outranks views.css's .rr-stack row on a phone, so the
-       portfolio history gives each session back its grid, padding and rule. */
-    @media (max-width: 640px) {
-      .sp-sessions .rr-stack tbody tr.sv__session-card { display: grid; padding: 0.75rem 0; border-bottom: 1px solid var(--color-border); }
-    }
-    .sp-sessions .sv__session-title { font-family: var(--font-sans); font-size: 0.8125rem; text-transform: none; letter-spacing: 0; }
-    /* Five columns fit any page width now the change column is gone, so the
-       table never scrolls, and its header tips are never clipped. */
-    .sp-sessions .sp-weights { min-width: 0; }
-    .sp-sessions .sp-weights .sp-h-short { display: none; }
-    /* A sleeve's move sits under its weight, in its own column. */
-    .sp-sessions .sp-weights .sp-move { display: block; margin-top: 0.125rem; font-size: 0.6875rem; }
-    .sp-sessions .sp-weights .sp-state { display: block; margin-top: 0.125rem; color: var(--color-text-muted); }
-    /* The weights history on a phone: the date and the sleeve figures stay
-       side by side on one grid line (a sleeve's head keeps its swatch, and its
-       move sits under it), so nothing scrolls sideways. */
-    @media (max-width: 640px) {
-      .sp-sessions .sp-weights thead tr, .sp-sessions .sp-weights tbody tr.sv__session-card { display: grid; grid-template-columns: 6.5rem repeat(var(--sleeves, 4), minmax(0, 1fr)); }
-      .sp-sessions .sp-weights tbody tr.sv__session-card { align-items: baseline; border-bottom: 1px solid var(--color-border); }
-      /* Every head cell runs the band's full height, its name set at the
-         bottom, so a two-line short name does not step the band. */
-      .sp-sessions .sp-weights thead tr { align-items: stretch; }
-      .sp-sessions .sp-weights thead th { display: flex; flex-direction: column; justify-content: flex-end; }
-      .sp-sessions .sp-weights thead th.q { align-items: flex-end; }
-      /* A phone heads each column with its short name; the full name stays
-         for screen readers, and the tip is left to the desktop table. */
-      .sp-sessions .sp-weights thead th.q .sp-h { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-      .sp-sessions .sp-weights thead th.q .sp-h-short { display: inline; }
-      .sp-sessions .sp-weights thead th.q .rm-tip { display: none; }
-      .sp-sessions .sp-weights th, .sp-sessions .sp-weights td { padding-inline: 0.375rem; border-bottom: 0; }
-      .sp-sessions .sp-weights tbody th a { white-space: nowrap; }
-    }
-  </style>
 </section>

@@ -35,7 +35,7 @@ export function shareChartXs(dates) {
  * edge in its own colour, separated from its neighbour by a hairline of the
  * page ground, with faint gridlines over them (at 50% one position is the
  * majority of the book). `overlay` is drawn last (a target line).
- * @param {{ xs: number[], series: { token: string, color: string, shares: number[], mark?: string }[], overlay?: string }} m
+ * @param {{ xs: number[], series: { token: string, color: string, shares: number[], mark?: string, gaps?: boolean }[], overlay?: string }} m
  */
 export function shareChartSvg({ xs, series, overlay = "" }) {
   const y = (/** @type {number} */ frac) => (100 - clamp(frac * 100)).toFixed(2);
@@ -51,8 +51,23 @@ export function shareChartSvg({ xs, series, overlay = "" }) {
     const mark = b.mark ? ` data-mark="${esc(b.mark)}"` : "";
     fills.push(`<polygon data-token="${tok}"${mark} points="${upper.concat(lower).join(" ")}" fill="${b.color}" fill-opacity="0.62"`
       + ` stroke="var(--color-void)" stroke-width="1" vector-effect="non-scaling-stroke"/>`);
-    edges.push(`<polyline data-token="${tok}"${mark} points="${upper.join(" ")}" fill="none" stroke="${b.color}"`
-      + ` stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`);
+    // `gaps`: the edge runs only where the band holds something, so a band
+    // at zero (a sleeve not yet open, or closed) draws no line along its
+    // neighbour's top.
+    /** @type {string[][]} */
+    const runs = [];
+    /** @type {string[]} */
+    let run = [];
+    upper.forEach((pt, i) => {
+      if (!b.gaps || (b.shares[i] || 0) > 0) run.push(pt);
+      else if (run.length) { runs.push(run); run = []; }
+    });
+    if (run.length) runs.push(run);
+    for (const r of runs) {
+      if (r.length < 2) continue;
+      edges.push(`<polyline data-token="${tok}"${mark} points="${r.join(" ")}" fill="none" stroke="${b.color}"`
+        + ` stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`);
+    }
   }
   const grid = [25, 50, 75].map((t) => `<line x1="0" x2="1000" y1="${100 - t}" y2="${100 - t}"`
     + ` stroke="rgba(237,239,241,${t === 50 ? 0.22 : 0.1})" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join("");

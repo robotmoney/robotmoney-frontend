@@ -98,7 +98,7 @@
     <link rel="stylesheet" href="/assets/css/sections/deposit.css?v=a8934f1d" />
 
     <!-- Data-driven view styles (regime + swarm). -->
-    <link rel="stylesheet" href="/assets/css/views.css?v=5a8deecc" />
+    <link rel="stylesheet" href="/assets/css/views.css?v=7ec35f6d" />
     <link rel="stylesheet" href="/assets/css/docs-shell.css?v=3b5cd222" />
 
     <!-- Analytics dashboard theme scope (issue #379): every rule inside
@@ -132,7 +132,8 @@
          does not run JavaScript reads the whole site map. Behaviour:
          alpine/site-nav.js. Sections: lib/site-nav.js, whose keys match
          data-nav-section below; scripts/tests/unit/site-nav.test.ts holds
-         them equal.
+         them equal. Vaults names the one vault, /vault, with no figure (#1800;
+         the older vault is deprecated and not surfaced, RM-224).
          ANALYTICS is deliberately absent: it pointed at
          https://analytics.robotmoney.net/projects, which does not serve, and a
          nav item that 404s is worse than no nav item. -->
@@ -156,9 +157,9 @@
                 <div class="nav__panel" id="nav-p-vaults" :class="{ 'nav__panel--open': isOpen('vaults') }" @keydown="onPanelKey($event, 'vaults')">
                   <div class="nav__card">
                     <div class="nav__col">
-                      <p class="nav__label">Vaults</p>
+                      <p class="nav__label">Vault</p>
                       <ul class="nav__list">
-                        <li><a class="nav__item" href="/swarm/subjects/robotmoney-vault"><span class="nav__item-t">Robot Money Vault</span></a></li>
+                        <li><a class="nav__item" href="/vault"><span class="nav__item-t">Robot Money Vault</span></a></li>
                       </ul>
                       <p class="nav__label">Portfolio</p>
                       <ul class="nav__list">
@@ -262,7 +263,7 @@
                       <ul class="nav__list">
                         <li><a class="nav__item" href="/treasury"><span class="nav__item-t">Treasury</span></a></li>
                         <li><a class="nav__item" href="/swarm/subjects/robotmoney-treasury"><span class="nav__item-t">RM Protocol Labs Treasury</span></a></li>
-                        <li><a class="nav__item" href="/vault/rmusdc#contract"><span class="nav__item-t">Contracts</span></a></li>
+                        <li><a class="nav__item" href="/vault#contracts"><span class="nav__item-t">Contracts</span></a></li>
                       </ul>
                     </div>
                   </div>
@@ -308,10 +309,7 @@
             <div class="footer__col">
               <h4 class="footer__heading">Vaults</h4>
               <div class="footer__links">
-                <a href="/swarm/subjects/robotmoney-vault" class="footer__link">Robot Money Vault</a>
-                <a href="/vault/rmusdc" class="footer__link">Conservative DeFi Yield</a>
-                <a href="/vault/rmproto" class="footer__link">Protocol Tokens</a>
-                <a href="/vault/rmrwa" class="footer__link">Real World Assets</a>
+                <a href="/vault" class="footer__link">Robot Money Vault</a>
                 <a href="/model-portfolio" class="footer__link">Model portfolio</a>
                 <a href="/early-access" class="footer__link">Early access</a>
               </div>
@@ -361,7 +359,7 @@
                 <a href="/faq" class="footer__link">FAQ</a>
                 <a href="/treasury" class="footer__link">Treasury</a>
                 <a href="/swarm/subjects/robotmoney-treasury" class="footer__link">RM Protocol Labs Treasury</a>
-                <a href="/vault/rmusdc#contract" class="footer__link">Contracts</a>
+                <a href="/vault#contracts" class="footer__link">Contracts</a>
               </div>
             </div>
 

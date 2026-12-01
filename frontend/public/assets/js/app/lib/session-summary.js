@@ -19,7 +19,7 @@
 // changes /swarm's archive links, which is its own change with its own
 // evidence, not a side effect of this one.
 import { stanceColor, stanceStyle } from "./stance.js";
-import { CATEGORICAL } from "./chart-theme.js";
+import { CATEGORICAL, PALETTE, SERIES } from "./chart-theme.js";
 import { actionLabel } from "./sleeve-explorer.js";
 import { vaultBySlug } from "./vault-data.js";
 import { BUCKET_NOTES } from "./sleeve-notes.js";
@@ -48,22 +48,37 @@ export const BUCKET_ORDER = ["conservative_defi_yield", "agent_tokens", "protoco
 // Agent Tokens closed with RM-190, and Hard Assets took its place.
 export const RETIRED_BUCKETS = ["agent_tokens"];
 
-// Named, not humanised from the key. Small Cap Tokens is RM-97's name
-// (2026-09-15); RM-190 gave Conservative DeFi Yield its own name back, because
-// "Fixed Income" read as bonds. Older names still match through LEGACY_LABELS
-// and never print.
+// Named, not humanised from the key. Since the 30 Nov 2026 handoff (RM-224) the
+// site names the four sleeves by what they hold, on every page: Risk-off assets,
+// Crypto, US equities, Commodities. The brief and the analysts still use the
+// framework's names; those, and every older name, still match through
+// LEGACY_LABELS and never print. Quoted analyst text keeps its own words.
 /** @type {Record<string, string>} */
 const BUCKET_LABELS = {
-  conservative_defi_yield: "Conservative DeFi Yield",
+  conservative_defi_yield: "Risk-off assets",
   agent_tokens: "Small Cap Tokens",
-  protocol_tokens: "Protocol Tokens",
-  real_world_assets: "Real World Assets",
-  hard_assets: "Hard Assets",
+  protocol_tokens: "Crypto",
+  real_world_assets: "US equities",
+  hard_assets: "Commodities",
 };
-/** @type {Record<string, string>} */
+/** @type {Record<string, string[]>} */
 const LEGACY_LABELS = {
-  conservative_defi_yield: "Fixed Income",
-  agent_tokens: "Agent Tokens",
+  conservative_defi_yield: ["Conservative DeFi Yield", "Fixed Income"],
+  agent_tokens: ["Agent Tokens"],
+  protocol_tokens: ["Protocol Tokens"],
+  real_world_assets: ["Real World Assets"],
+  hard_assets: ["Hard Assets"],
+};
+
+// One hue per sleeve, keyed by the sleeve, so a sleeve keeps its colour on
+// every page and through any change in the published order (RM-224).
+/** @type {Record<string, string>} */
+const BUCKET_HUES = {
+  conservative_defi_yield: SERIES.slate,
+  agent_tokens: SERIES.sand,
+  protocol_tokens: PALETTE.accent,
+  real_world_assets: SERIES.emerald,
+  hard_assets: SERIES.gold,
 };
 
 // A chain id as its proper name. The id stays the key everywhere else (the
@@ -89,14 +104,14 @@ export function weightEntries(weights) {
   return weights && typeof weights === "object" ? Object.entries(weights) : [];
 }
 
-// A sleeve's colour, by its position in the published order, whichever way the
-// sleeve is spelled ("agent_tokens" or "Agent Tokens"). One lookup for the
+// A sleeve's colour, keyed by the sleeve itself, whichever way the sleeve is
+// spelled ("agent_tokens" or "Agent Tokens"). One lookup for the
 // targets card, the ring, the handover and the session outcome, so a sleeve
 // cannot be two colours on one page.
 /** @param {unknown} idOrName */
 const bucketIndex = (idOrName) => {
   const n = normKey(idOrName);
-  return BUCKET_ORDER.findIndex((k) => normKey(k) === n || normKey(BUCKET_LABELS[k]) === n || normKey(LEGACY_LABELS[k]) === n);
+  return BUCKET_ORDER.findIndex((k) => normKey(k) === n || normKey(BUCKET_LABELS[k]) === n || (LEGACY_LABELS[k] || []).some((l) => normKey(l) === n));
 };
 // A sleeve's place in the published order, unknown sleeves last. Payloads do
 // not keep it: Postgres jsonb stores object keys shortest first, so a weights
@@ -122,7 +137,8 @@ export function retiredAndEmpty(idOrName, weight) {
 /** @param {unknown} idOrName @param {number} [fallback] */
 export function bucketHue(idOrName, fallback = 0) {
   const i = bucketIndex(idOrName);
-  return CATEGORICAL[(i >= 0 ? i : fallback) % CATEGORICAL.length];
+  if (i >= 0) return BUCKET_HUES[BUCKET_ORDER[i]];
+  return CATEGORICAL[fallback % CATEGORICAL.length];
 }
 // The published name, for a sleeve spelled any way at all: humanising
 // "conservative_defi_yield" gives "Conservative Defi Yield", which is not it.
@@ -150,7 +166,7 @@ export function assetLabel(name) {
 // vault page's lede.
 // A sleeve's short name, for a narrow column on a phone.
 /** @type {Record<string, string>} */
-const BUCKET_SHORT = { conservative_defi_yield: "DeFi yield", agent_tokens: "Small caps", protocol_tokens: "Protocol tokens", real_world_assets: "RWA", hard_assets: "Hard assets" };
+const BUCKET_SHORT = { conservative_defi_yield: "Risk-off", agent_tokens: "Small caps", protocol_tokens: "Crypto", real_world_assets: "US equities", hard_assets: "Commodities" };
 /** @param {unknown} idOrName */
 export function bucketShort(idOrName) {
   const i = bucketIndex(idOrName);
@@ -371,7 +387,7 @@ export const sessionSummary = {
       if (v !== null && v !== "" && Number.isFinite(Number(v))) by[normKey(k)] = Number(v) * 100;
     }
     const rows = BUCKET_ORDER
-      .map((key, i) => ({ key, label: BUCKET_LABELS[key], pct: by[normKey(key)] ?? by[normKey(BUCKET_LABELS[key])], colour: CATEGORICAL[i % CATEGORICAL.length] }))
+      .map((key) => ({ key, label: BUCKET_LABELS[key], pct: by[normKey(key)] ?? by[normKey(BUCKET_LABELS[key])], colour: BUCKET_HUES[key] }))
       .filter((r) => Number.isFinite(r.pct));
     return rows.length ? rows : null;
   },

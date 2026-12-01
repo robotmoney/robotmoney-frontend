@@ -573,8 +573,8 @@ a.rv__ind-name:hover .rv__ind-info { color: var(--color-text); }
    on /allocation). --compact carried a second, tighter cap on top of this one,
    so the same paragraph also wrapped differently depending on which page it
    was on. */
-.sv__lede { margin: 0.75rem 0 0; color: var(--color-text-muted); font-size: 1.05rem; line-height: 1.7; }
-.sv__lede--compact { font-size: 0.95rem; }
+.sv__lede { margin: 0.75rem 0 0; color: var(--color-text-soft); font-size: 1.25rem; line-height: 1.7; }
+.sv__lede--compact { font-size: 1.0625rem; }
 .sv__rail-grid { display: grid; gap: 1.5rem; margin-bottom: 4rem; }
 .sv__rail-grid--compact { margin: 0 0 2rem; }
 .sv__panel { border: 1px solid var(--color-border); padding: 1.25rem; background: rgba(255,255,255,0.015); }
@@ -1775,9 +1775,9 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
 .rr .rr-crumbs a:focus-visible, .rr .rr-recnav a:focus-visible, .rr a.rr-meta__lnk:focus-visible, .rr a.rr-sec__aside:focus-visible {
   color: var(--color-text); border-bottom-color: var(--color-text); }
 .rr a:focus-visible, .rr button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
-.rr-k { margin: 0; font-family: var(--font-mono); font-size: 0.625rem; line-height: 1.5; text-transform: uppercase;
+.rr-k { margin: 0; font-family: var(--font-mono); font-size: 0.6875rem; line-height: 1.5; text-transform: uppercase;
   letter-spacing: 0.11em; color: var(--color-text-muted); }
-.rr-note { margin: 0.75rem 0 0; font-size: 0.75rem; line-height: 1.65; color: var(--color-text-muted); }
+.rr-note { margin: 0.75rem 0 0; font-size: 0.875rem; line-height: 1.65; color: var(--color-text-soft); }
 .rr-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .rr-crumbs { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 0 0 2.25rem; }
@@ -1786,21 +1786,33 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
 .rr-head { padding-bottom: 1.5rem; }
 .rr-head .sv__eyebrow { margin: 0 0 0.75rem; }
 .rr-when { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 1rem; margin: 0.75rem 0 0;
-  font-size: 0.875rem; color: var(--color-text-soft); }
+  font-size: 0.9375rem; color: var(--color-text-soft); }
 .rr-when .rm-sphase { font-size: 0.625rem; }
 .rr-links { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1rem 0 0; font-size: 0.75rem; color: var(--color-text-soft); }
 
-/* Facts as label and figure on one hairline row, not as bordered chips. */
-.rr-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.5rem; padding: 0.75rem 0;
-  border-block: 1px solid var(--color-border); font-size: 0.75rem; color: var(--color-text-muted); }
+/* Facts as a ruled grid: a mono label over a 20px figure, each cell as wide
+   as the row allows and never narrower than 10rem (RM-224). */
+.rr-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); align-items: start;
+  gap: 0; padding: 0; border-top: 1px solid var(--color-border); font-size: 0.75rem; color: var(--color-text-muted); }
 /* A row of facts that opens a section, above a figure: clear of it. */
 .rr-meta--lead { margin-bottom: 1.5rem; }
-.rr-meta__i { display: inline-flex; align-items: center; gap: 0.5rem; white-space: nowrap; }
+.rr-meta__i { display: flex; flex-direction: column; align-items: flex-start; gap: 0.375rem; padding: 1rem 1.5rem 1rem 0;
+  white-space: normal; font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--color-text-muted); }
 /* A list of names in the strip (a session's absent members) wraps within the
    column; one row of them ran past a phone's edge. */
-.rr-meta__i--list { flex-wrap: wrap; row-gap: 0.25rem; white-space: normal; }
+/* A list of names (who is still to file) takes the strip's whole row, at body size, so a name never breaks. */
+.rr-meta__i--list { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; column-gap: 1rem; row-gap: 0.25rem; white-space: normal; }
 .rr-meta__i--list > a { white-space: nowrap; }
+.rr-meta__i--list > a, .rr-meta__i--list > .rr-lnk { font-size: 1rem; }
+/* A label with its (i) keeps the tip beside it; the figure takes the row under both. */
+.rr-meta__i:has(> .rm-tip):not(.rr-meta__i--list) { display: grid; grid-template-columns: max-content 1fr; align-items: center;
+  justify-items: start; gap: 0.375rem; }
+.rr-meta__i:has(> .rm-tip):not(.rr-meta__i--list) > :not(.rm-tip) { grid-column: 1 / -1; }
 .rr-meta__i b { font-family: var(--font-mono); font-weight: 500; color: var(--color-text); font-variant-numeric: tabular-nums; }
+/* The figure under the label: sans at 20px. */
+.rr-meta__i > b, .rr-meta__i > a, .rr-meta__i > .rr-lnk { font-family: var(--font-sans); font-size: 1.25rem; font-weight: 400;
+  letter-spacing: 0; text-transform: none; color: var(--color-text); }
 /* A copy button beside a figure in the strip (a member's referral code): the
    footer's outlined Copy, sized to the row, with a square copy mark. */
 .rr-copy { display: inline-flex; align-items: center; gap: 0.375rem; min-height: 1.75rem; padding: 0 0.5rem;
@@ -1812,6 +1824,9 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
 .rr-meta__i i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
 /* The live mark stays square beside the round regime dot it would inherit. */
 .rr-meta__i .rm-pulse { width: 0.4rem; height: 0.4rem; border-radius: 0; }
+/* A reading dot before a figure sits beside it, not above it. */
+.rr-meta__i > i:not(.rm-pulse) { margin: 0.6875rem 0 -1.5625rem; }
+.rr-meta__i > i:not(.rm-pulse) + b, .rr-meta__i > i:not(.rm-pulse) + span { padding-left: 1rem; }
 .rr-meta__lnk { position: relative; margin-left: auto; }
 /* A 13px (i) and a 21px link are too small to hit on a phone, and the tip is
    the only way to learn what a figure means: each gets an invisible tap area. */
@@ -1823,19 +1838,20 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
 .rr-sec { padding: 2.25rem 0; border-bottom: 1px solid var(--color-border); scroll-margin-top: 6rem; }
 .rr-sec:last-of-type { border-bottom: 0; }
 .rr-sec__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem 1.5rem; margin: 0 0 1.5rem; }
-.rr-sec__h { margin: 0; font-family: var(--font-display); font-stretch: var(--font-display-stretch); font-weight: 700;
-  font-size: 1.6875rem; line-height: 1.15; letter-spacing: -0.015em; text-transform: uppercase; color: var(--color-text); }
+/* Section heads in sentence case at 28px; the condensed caps stay for the page title only (RM-224). */
+.rr-sec__h { margin: 0; font-family: var(--font-sans); font-weight: 500;
+  font-size: 1.75rem; line-height: 1.2; letter-spacing: 0; color: var(--color-text); }
 .rr-sec__aside { font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
 /* A block's title inside a section (Wallets, Positions, the chart): the
    section heading's face a size down, so it reads as a subtitle and not as
    the mono label a figure carries. Its fact sits on the right, in the
    section aside's voice. */
 .rr-subhead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.25rem 1rem; margin: 0 0 1rem; }
-.rr-subhead__h { margin: 0; font-family: var(--font-display); font-weight: 700; font-size: 1.0625rem; line-height: 1.2;
-  letter-spacing: -0.005em; text-transform: uppercase; color: var(--color-text); }
+.rr-subhead__h { margin: 0; font-family: var(--font-sans); font-weight: 500; font-size: 1.25rem; line-height: 1.2;
+  letter-spacing: 0; color: var(--color-text); }
 /* A part of a block (Positions' "Over time"): the block title's face a step
    smaller and quieter, so it reads as inside the block, not beside it. */
-.rr-subhead__h--minor { font-size: 0.8125rem; color: var(--color-text-soft); }
+.rr-subhead__h--minor { font-size: 1rem; color: var(--color-text-soft); }
 /* One sub-heading style inside every section: the mono label. The outcome of
    a recommendation, the synthesis, the market reading, a take's call and the
    state of its signatures all open the same way. */
@@ -1852,14 +1868,15 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
 }
 
 /* Prose, clamped until a reader asks for all of it. */
-.rr-prose { font-size: 0.9375rem; line-height: 1.7; color: var(--color-text-soft); overflow-wrap: anywhere; }
+.rr-prose { font-size: 1.0625rem; line-height: 1.7; color: var(--color-text); overflow-wrap: anywhere; }
 .rr-prose > :first-child { margin-top: 0; }
 .rr-prose p { margin: 0 0 0.75rem; }
 .rr-prose.is-clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--rr-lines, 6); overflow: hidden; }
 .rr-prose.is-clamped > * { display: inline; }
 .rr-prose.is-clamped > * + *::before { content: " "; }
 
-/* A disclosure row: a hairline, a label, a count, a plus. Always-mounted
+/* A disclosure row: a hairline, a label, a count, a plus that turns to a minus.
+   (Rotated 45 degrees, the plus read as a close.) Always-mounted
    content on a 0fr/1fr grid row, per the motion rule. */
 .rr-disc { border-top: 1px solid var(--color-border); }
 .rr-disc + .rr-disc { border-top: 0; }
@@ -1868,7 +1885,7 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
 .rr-disc__btn small { font-size: 0.75rem; color: var(--color-text-muted); }
 .rr-disc__btn::after { content: "+"; margin-left: auto; font-family: var(--font-mono); color: var(--color-text-soft);
   transition: transform 300ms var(--ease-out-expo); }
-.rr-disc.is-open > .rr-disc__btn::after { transform: rotate(45deg); }
+.rr-disc.is-open > .rr-disc__btn::after { content: "\2212"; transform: none; }
 .rr-disc__btn:hover::after { color: var(--color-text); }
 .rr-disc__anim { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 300ms var(--ease-out-expo); }
 .rr-disc.is-open > .rr-disc__anim { grid-template-rows: 1fr; }
@@ -1953,7 +1970,7 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
 .rr-context__head { display: flex; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
 
 .rr-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
-.rr-list li { position: relative; padding-left: 1rem; font-size: 0.875rem; line-height: 1.6; color: var(--color-text-soft); }
+.rr-list li { position: relative; padding-left: 1rem; font-size: 0.9375rem; line-height: 1.6; color: var(--color-text); }
 .rr-list li::before { content: ""; position: absolute; left: 0; top: 0.8em; width: 0.375rem; height: 1px; background: var(--color-text-muted); }
 .rr-block ~ .rr-block { margin-top: 2.25rem; }
 /* A list inside a list item (Drift's three changes in one transaction): a
@@ -2097,8 +2114,8 @@ a.sv__vfy { text-decoration: none; }
 
 /* Evidence as label/value rows. */
 .rr-dl { margin: 0; }
-.rr-dl > div { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 1rem; padding: 0.75rem 0; border-bottom: 1px solid var(--color-border); font-size: 0.875rem; }
-.rr-dl dt { color: var(--color-text-muted); }
+.rr-dl > div { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 1rem; padding: 0.75rem 0; border-bottom: 1px solid var(--color-border); font-size: 0.9375rem; }
+.rr-dl dt { color: var(--color-text-soft); }
 .rr-dl dd { margin: 0; color: var(--color-text); overflow-wrap: anywhere; }
 /* What the swarm was handed sits under that list: the same sans labels, and
    its regime facts as label and figure in a row rather than bordered chips
@@ -2130,8 +2147,8 @@ a.sv__vfy { text-decoration: none; }
    scroll container no longer clips it, as on the regime dashboard's panels. */
 @media (min-width: 700px) { .rr-tablewrap--tips { overflow: visible; } }
 .rr-table { width: 100%; min-width: 44rem; border-collapse: collapse; text-align: left; }
-.rr-table th, .rr-table td { padding: 0.75rem 0.625rem; border-bottom: 1px solid var(--color-border); font-size: 0.75rem; vertical-align: middle; }
-.rr-table thead th { background: var(--color-surface); font-family: var(--font-mono); font-size: 0.625rem; font-weight: 400; color: var(--color-text-muted); vertical-align: bottom; }
+.rr-table th, .rr-table td { padding: 0.75rem 0.625rem; border-bottom: 1px solid var(--color-border); font-size: 0.875rem; vertical-align: middle; }
+.rr-table thead th { background: var(--color-surface); font-family: var(--font-mono); font-size: 0.6875rem; font-weight: 400; color: var(--color-text-soft); vertical-align: bottom; }
 .rr-table thead th small { display: block; margin-top: 0.25rem; font-size: 0.625rem; }
 /* A column a reader can sort by: the heading is the button, in the heading's
    own voice, with the direction after it once it is the order. */
@@ -2152,9 +2169,9 @@ a.sv__vfy { text-decoration: none; }
 .rr-table tbody tr.is-last > th, .rr-table tbody tr.is-last > td { border-bottom: 0; }
 /* A figure's or a name's qualifier under it in the same cell (an amount's
    parenthetical): a muted second line. */
-.rr-table tbody th small, .rr-table td small { display: block; margin-top: 0.25rem; font-size: 0.75rem; color: var(--color-text-muted); }
+.rr-table tbody th small, .rr-table td small { display: block; margin-top: 0.25rem; font-size: 0.8125rem; color: var(--color-text-soft); }
 .rr-table tbody th small { font-weight: 400; }
-.rr-table td { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--color-text-soft); }
+.rr-table td { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--color-text); }
 .rr-table .q { text-align: right; }
 .rr-table td.is-zero { color: var(--color-text-muted); }
 /* A cell that holds words rather than a figure (an attack's name, the
@@ -2364,13 +2381,14 @@ a.sv__vfy { text-decoration: none; }
 .rr-advice { margin: 0 0 1rem; }
 .rr-advice__l { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin: 0; font-size: 0.875rem; line-height: 1.6; color: var(--color-text); }
 .rr-advice__k { font-size: 0.75rem; color: var(--color-text-muted); }
-/* The judge's call, in the stance badge's shape (.sv__stance-badge): Hold in
-   Beacon, the brand's point for attention; Update in no hue at all, since
-   green would read as money and a stance colour as a market view. */
-.rr-advice-badge--hold { border-color: color-mix(in srgb, var(--color-beacon) 40%, transparent); color: var(--color-beacon); }
-.rr-advice-badge--hold i { background: var(--color-beacon); }
-.rr-advice-badge--update { border-color: var(--color-border-light); color: var(--color-text-soft); }
-.rr-advice-badge--update i { background: var(--color-text-muted); }
+/* The judge's call, in the stance badge's shape (.sv__stance-badge). Hold
+   means nothing happens, so it takes no hue; Update calls for action, so it
+   takes Beacon, the brand's point for attention (David, 30 Nov 2026, RM-224).
+   Never green: green would read as money, and a stance colour as a view. */
+.rr-advice-badge--hold { border-color: var(--color-border-light); color: var(--color-text-soft); }
+.rr-advice-badge--hold i { background: var(--color-text-muted); }
+.rr-advice-badge--update { border-color: color-mix(in srgb, var(--color-beacon) 40%, transparent); color: var(--color-beacon); }
+.rr-advice-badge--update i { background: var(--color-beacon); }
 /* A record card's reason to hold, over the judge's own words. */
 .rr-advice__why { margin: 0 0 0.5rem; font-size: 0.875rem; color: var(--color-text); }
 .rr-advice .rr-list { margin-top: 0.5rem; }
@@ -2584,7 +2602,7 @@ a.sv__vfy { text-decoration: none; }
 .rr-steps > div { padding: 1rem 1.5rem 0 0; }
 .rr-steps > div + div { padding-left: 1.5rem; border-left: 1px solid var(--color-border); }
 .rr-steps__t { margin: 0.5rem 0 0.5rem; font-size: 0.875rem; font-weight: 500; color: var(--color-text); }
-.rr-steps__d { margin: 0; font-size: 0.875rem; line-height: 1.65; color: var(--color-text-soft); }
+.rr-steps__d { margin: 0; font-size: 0.9375rem; line-height: 1.65; color: var(--color-text-soft); }
 .rr-steps__d b { font-weight: 500; color: var(--color-text); }
 @media (max-width: 760px) {
   .rr-steps { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
@@ -2626,7 +2644,7 @@ a.sv__vfy { text-decoration: none; }
 .rr-profile { display: flex; align-items: flex-start; gap: 1rem; }
 .rr-profile__mark { flex: none; width: 4.5rem; height: 4.5rem; }
 /* The lens is a value under its label, not a sub-heading: body text. */
-.rr-profile__lens { margin: 0; font-size: 1rem; font-weight: 500; color: var(--color-text); }
+.rr-profile__lens { margin: 0; font-size: 1.125rem; font-weight: 500; color: var(--color-text); }
 .rr-tags { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
 .rr-tags li { padding: 0.25rem 0.5rem; border: 1px solid var(--color-border-light); font-family: var(--font-mono);
   font-size: 0.625rem; letter-spacing: 0.04em; color: var(--color-text-soft); }
@@ -2779,4 +2797,430 @@ a.sv__vfy { text-decoration: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .blog-card__title { transition: none; }
+}
+
+/* ===== RM-224: swarm subject page (/swarm/subjects/:id) ===== */
+/* Wider bubbles on a desktop; a phone's are pinned across the screen (components.css). */
+@media (min-width: 700px) {
+  .sbj .rm-tip__bub { width: min(24rem, 80vw); max-width: min(24rem, calc(100vw - 2rem)); }
+  .sbj #latest .rr-block .rm-tip__bub { width: min(31rem, 80vw); max-width: min(31rem, calc(100vw - 2rem)); }
+  .sbj #latest .sbj__lens .rm-tip__bub { width: min(40rem, 80vw); max-width: min(40rem, calc(100vw - 2rem)); }
+}
+.sbj .rr-meta__i > .rm-tip--label > .rm-tip__btn--text { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; }
+/* Judge, swarm view, disagreements: three ruled cells, stacked on a phone. */
+.sbj__three { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); margin-top: 1.5rem; border: 1px solid var(--color-border); }
+.sbj__three > div { padding: 1.25rem 1.5rem; border-right: 1px solid var(--color-border); }
+.sbj__three > div:last-child { border-right: 0; }
+@media (max-width: 860px) {
+  .sbj__three > div { border-right: 0; border-bottom: 1px solid var(--color-border); }
+  .sbj__three > div:last-child { border-bottom: 0; }
+}
+.sbj__big { margin: 0.5rem 0 0; font-size: 1.25rem; }
+.sbj__more { display: inline-block; margin-top: 0.75rem; font-size: 0.875rem; }
+.sbj__aside { display: inline-flex; align-items: center; gap: 1rem; }
+.sbj__quotes li { font-size: 0.875rem; line-height: 1.6; margin-top: 0.5rem; }
+.sbj__muted, .sbj__muted .rm-tip__btn--text { color: var(--color-text-muted); }
+.sbj__badgebtn { width: auto; height: auto; display: inline-flex; padding: 0; border: 0; border-radius: 0; background: none; cursor: help; text-decoration: none; }
+/* Stance dots: round, because a stance is a reading. */
+.sbj__dots { white-space: nowrap; }
+p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
+.sbj__dots i { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; margin-right: 0.1875rem; vertical-align: middle; }
+/* The chart's head: its two ends and the change, then the range chips. */
+.sbj__headr { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.75rem; }
+.sbj__ends { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 1.75rem; margin: 0; font-size: 0.875rem; color: var(--color-text-muted); }
+.sbj__ends b { margin-left: 0.5rem; font-weight: 400; font-size: 1.0625rem; color: var(--color-text); font-variant-numeric: tabular-nums; }
+.sbj__ends b.alp__mv.up { color: var(--color-green); }
+.sbj__ends b.alp__mv.down { color: var(--color-warn); }
+/* One holding in focus across the ring, its legend and the table. */
+.sbj__ring circle[data-token] { cursor: pointer; transition: opacity 200ms var(--ease-out-expo); }
+.sbj__legend li { cursor: default; transition: opacity 160ms var(--ease-out-expo); }
+.sbj__legend li.is-muted, .sbj__hold tbody tr.is-muted { opacity: 0.45; }
+.sbj__legend li.is-active, .sbj__hold tbody tr.is-active { background: var(--color-surface); }
+.sbj__legend li:focus-visible, .sbj__hold tbody tr:focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
+.sbj__hold tbody tr { transition: opacity 160ms var(--ease-out-expo); }
+.sbj__hold th > i, .sbj__wallets th > i { display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.625rem; vertical-align: middle; }
+.sbj__copy { min-height: 2.75rem; }
+/* The whole history row opens its session. */
+.sbj__row { cursor: pointer; }
+.sbj__row:hover .rr-lnk { text-decoration-color: var(--color-text); }
+.sbj__pager .rr-btn { min-height: 2.75rem; }
+.sbj__stays { margin: 0 0 1.5rem; }
+/* A session in progress, summarised in the first screen. Shared by both
+   subject pages (this one and the model portfolio's): the phase chip and the
+   heading, then the views so far, the window and the way in, in one hairline
+   frame. Its detail, where a page has any, follows below. */
+.rr-live { margin: 1.75rem 0 0; padding: 1rem 1.25rem 1.125rem; border: 1px solid var(--color-border); }
+.rr-live__head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.875rem; }
+.rr-live__h { margin: 0; font-family: var(--font-sans); font-size: 1.25rem; font-weight: 500; line-height: 1.3; letter-spacing: 0; text-transform: none; color: var(--color-text); }
+.rr-live__facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.375rem 1.75rem; margin: 0.625rem 0 0; font-size: 0.875rem; line-height: 1.6; color: var(--color-text-muted); }
+.rr-live__facts b { margin-left: 0.375rem; font-weight: 400; color: var(--color-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rr-live__facts .rr-lnk { white-space: nowrap; }
+/* Both subject pages: the lede three lines until More (two on a phone), and
+   on a phone a tighter head and facts strip, so a session in progress shows
+   in the first screen without dropping anything. */
+.rr-lede.is-clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.rr-lede__more { margin-top: 0.5rem; }
+@media (max-width: 640px) {
+  .rr-lede.is-clamped { -webkit-line-clamp: 2; }
+  .sbj .rr-crumbs, .sma .rr-crumbs { margin-bottom: 1.25rem; }
+  .sbj .rr-head, .sma .rr-head { padding-bottom: 1rem; }
+  .sbj .rr-head .sv__eyebrow, .sma .rr-head .sv__eyebrow { margin-bottom: 0.5rem; }
+  .rr-meta--head .rr-meta__i { padding: 0.625rem 1rem 0.625rem 0; gap: 0.25rem; }
+  .rr-meta--head .rr-meta__i > b, .rr-meta--head .rr-meta__i > a, .rr-meta--head .rr-meta__i > .rr-lnk { font-size: 1.0625rem; }
+  .rr-live { margin-top: 1rem; padding: 0.75rem 1rem 0.875rem; }
+  .rr-lede-box ~ .rr-links { margin-top: 0.75rem; }
+  .rr-live__facts { margin-top: 0.5rem; }
+}
+/* The model portfolio's in-progress section opens on the summary, close under the facts strip. */
+.sma__open { padding-top: 0; }
+.sma__open > .sma__still { margin-top: 1.25rem; }
+@media (prefers-reduced-motion: reduce) {
+  .sbj__ring circle[data-token], .sbj__legend li, .sbj__hold tbody tr { transition: none; }
+}
+.sbj .rr-vfy .sv__vfy-label { text-transform: none; }
+.sbj__metabadge { display: flex; align-items: center; }
+/* A declared lens can run to a paragraph: one line, cut on the button only so
+   its tip (a sibling) is never clipped; the whole lens is in the tip. */
+.sbj__lens .rm-tip { max-width: 100%; }
+.sbj__lens-t { display: block; max-width: 24rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.sbj__lens--plain .sbj__lens-t { text-decoration: none; cursor: default; }
+.sbj__lens--plain .rm-tip__bub { display: none; }
+@media (max-width: 700px) { .sbj__lens-t { max-width: 14rem; } }
+/* A table that scrolls on a phone holds its screen-reader labels too. */
+.sbj .rr-tablewrap { position: relative; }
+.sbj__hold tbody th { white-space: nowrap; }
+.sbj__history tbody th a { white-space: nowrap; }
+
+/* ===== RM-224: model portfolio swarm page (/swarm/subjects/robotmoney-allocation) ===== */
+/* Board SubjectModelFinal; its page-local mpf__* rules, under .sma. */
+.sma .rr-table i[data-mark], .sma .rr-table th i[data-mark] { display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.5rem; vertical-align: 0.05em; }
+.sma .rr-table .q { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sma .rr-table tfoot th, .sma .rr-table tfoot td { font-weight: 500; color: var(--color-text); border-top: 1px solid var(--color-border-light); }
+.sma .rr-meta__i > .rm-tip--label > .rm-tip__btn--text { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; }
+.sma .rr-vfy .sv__vfy-label { text-transform: none; }
+/* On a phone a long label wraps beside its (i), inside its column. */
+.sma .rr-meta__i:has(> .rm-tip):not(.rr-meta__i--list) { grid-template-columns: minmax(0, auto) 1fr; }
+/* The scroll box holds its table's positioned marks, so a phone does not scroll sideways. */
+.sma .rr-tablewrap { position: relative; }
+.sma .rm-tip__bub { width: min(22rem, 80vw); max-width: min(22rem, calc(100vw - 2rem)); }
+/* A badge that explains itself: the badge is the tooltip's trigger. */
+.sma__tipbadge > .rm-tip__btn--text { display: inline-flex; text-decoration: none; cursor: help; }
+.sma__muted { color: var(--color-text-muted); }
+/* A read that failed: a short block, not half a screen. */
+.sma__readerr { min-height: 0; padding: 2.25rem 0; border-top: 1px solid var(--color-border); }
+.sma__readerr .rr-missing__acts { margin-top: 1.25rem; }
+.sma__retry { margin-left: 0.75rem; min-height: 2.75rem; }
+.sma__outcome { margin-bottom: 2.25rem; }
+.sma .rr-split + .sma__views, .sma .rr-meta + .sma__views { margin-top: 3rem; }
+.sma__concerns-k { margin: 1rem 0 0.5rem; }
+.sma__disagree-k { margin-top: 1.5rem; }
+.sma__judgement { display: inline-block; margin-top: 1rem; }
+/* Stance dots: round, because a stance is a reading. */
+.sma__dots { display: flex; align-items: center; gap: 0.25rem; }
+.sma__dot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; margin-right: 0.1875rem; vertical-align: 0.05em; }
+.sma__nowrap, .sma .rr-table tbody th { white-space: nowrap; }
+.sma__time { display: block; margin-top: 0.125rem; font-family: var(--font-mono); font-size: 0.75rem; font-weight: 400; color: var(--color-text-muted); }
+/* The history: the marks over the plot step between the biggest moves. */
+.sma__marks { position: relative; height: 2.75rem; margin-left: 2.75rem; }
+.sma__mark { position: absolute; top: 0.5rem; width: 1.75rem; height: 1.75rem; margin-left: -0.875rem; display: grid; place-items: center; padding: 0;
+  border: 1px solid var(--color-text); border-radius: 50%; background: var(--color-void); color: var(--color-text);
+  font-family: var(--font-mono); font-size: 0.875rem; line-height: 1; cursor: pointer; }
+.sma__mark::before { content: ""; position: absolute; inset: -0.5rem; }
+.sma__mark[aria-pressed="true"] { background: var(--color-text); color: var(--color-void); }
+.sma__mark:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
+.sma__lane { position: relative; margin-left: 2.75rem; height: 4.5rem; font-size: 0.875rem; color: var(--color-text-soft); }
+.sma__bracket { position: absolute; top: 0.5rem; height: 0.5rem; border: 1px solid var(--color-text-muted); border-bottom: 0; box-sizing: border-box; }
+.sma__bracket span { position: absolute; top: 0.75rem; left: 50%; transform: translateX(-50%); white-space: nowrap; }
+.sma__flag { position: absolute; top: 3rem; transform: translateX(-100%); padding-right: 0.5rem; white-space: nowrap; border-right: 1px dashed var(--color-text-muted); }
+.sma__flag.is-flip { transform: none; padding: 0 0 0 0.5rem; border-right: 0; border-left: 1px dashed var(--color-text-muted); }
+.sma__lane.is-flag { height: 2.5rem; }
+.sma__lane.is-flag .sma__flag { top: 0.5rem; }
+.sma__step { display: none; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 0.75rem;
+  font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
+.sma__step .rr-btn { min-height: 2.75rem; }
+.sma .rr-area__legend span { font-size: 0.875rem; }
+/* The move card. */
+.sma__card { margin-top: 1.5rem; border: 1px solid var(--color-border-light); background: var(--color-surface); }
+.sma__cardhead { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: 1rem 1.25rem; border-bottom: 1px solid var(--color-border); }
+.sma__cardhead strong { font-weight: 500; font-size: 1.0625rem; }
+.sma__cardhead .rr-btn { min-height: 2.75rem; }
+.sma__cardgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
+.sma__cardgrid > div { padding: 1rem 1.25rem; border-right: 1px solid var(--color-border); }
+.sma__cardgrid > div:last-child { border-right: 0; }
+.sma__cardtext { margin: 0.375rem 0 0; font-size: 0.875rem; line-height: 1.65; color: var(--color-text); }
+.sma__cardk { margin-top: 1rem; }
+.sma__mv { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr) auto; gap: 0.5rem; margin-top: 0.625rem; font-size: 0.875rem; }
+.sma__mv > span:first-child { color: var(--color-text-muted); }
+.sma__mv small { display: block; font-family: var(--font-mono); font-size: 0.8125rem; color: var(--color-text-soft); }
+.sma__cardfoot { display: flex; flex-wrap: wrap; gap: 1.25rem; padding: 0.875rem 1.25rem; border-top: 1px solid var(--color-border); font-size: 0.875rem; }
+.sma__all { margin-top: 2.5rem; }
+.sma__pager { flex-wrap: wrap; gap: 0.75rem 1.5rem; font-size: 0.875rem; }
+.sma__pager > div { align-items: center; gap: 1.25rem; }
+.sma__pager .rr-btn { min-height: 2.75rem; }
+@media (max-width: 860px) {
+  .sma__cardgrid > div { border-right: 0; border-bottom: 1px solid var(--color-border); }
+  .sma__cardgrid > div:last-child { border-bottom: 0; }
+  .sma__lane, .sma__lane.is-flag { height: auto; display: grid; gap: 0.5rem; padding-top: 0.5rem; }
+  .sma__bracket, .sma__flag, .sma__flag.is-flip { position: static; transform: none; width: auto !important; height: auto; border: 0; padding: 0; white-space: normal; }
+  .sma__bracket span { position: static; transform: none; white-space: normal; }
+  .sma__mark { width: 1.5rem; height: 1.5rem; margin-left: -0.75rem; font-size: 0.75rem; }
+  .sma__mark::before { inset: -0.625rem; }
+  .sma__mark[aria-pressed="false"] { display: none; }
+  .sma__step { display: flex; }
+}
+
+/* ===== RM-224: model portfolio (/model-portfolio) ===== */
+/* views/allocation.html. The page about the targets: hero, facts strip,
+   targets table and ring, Target history, Target changes, Performance, Ways to
+   use it, How the weights are set. Built on .rr-*; .mpf* is what the page adds.
+   The page-local alp__* sheet it carried is gone. */
+.mpf { background: var(--color-void); color: var(--color-text); padding: 0 0 5rem; font-family: var(--font-sans); }
+.mpf .a2-hero { position: relative; width: 100%; min-height: 30rem; display: flex; align-items: center; overflow: hidden;
+  border-bottom: 1px solid var(--color-border); background: var(--color-void); }
+.mpf .a2-hero__viz { position: absolute; inset: 0; z-index: 0; }
+.mpf .a2-hero__viz svg { display: block; width: 100%; height: 100%; }
+.mpf .a2-hero__inner { position: relative; z-index: 2; width: 100%; max-width: 80rem; margin-inline: auto; padding: 7rem 1.5rem 2.5rem; box-sizing: border-box; }
+.mpf .a2-hero__title { margin: 0 0 1.25rem; }
+.mpf .a2-hero__lede { margin: 0; font-size: 1.0625rem; line-height: 1.65; }
+/* The art sits on the right of the band, so the text column stops short of
+   it: the column narrows, the lede still runs its full width. */
+@media (min-width: 1024px) {
+  .mpf .a2-hero__inner { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  .mpf .a2-hero__inner > * { grid-column: 1; }
+}
+.mpf__body { max-width: 80rem; margin: 0 auto; padding: 0 1.5rem; overflow-x: clip; box-sizing: border-box; }
+.mpf__meta { border-top: 0; }
+/* A dot before a linked value: the value clears the dot as a <b> does. */
+.mpf__meta .rr-meta__i > i ~ a, .mpf__meta .rr-meta__i > i ~ b { padding-left: 1rem; }
+/* The advice badge is the value, on the value's line, and its own tip. */
+.mpf__meta .rr-meta__i.mpf__advice:has(> .rm-tip) { display: flex; flex-direction: column; align-items: flex-start; }
+.mpf__meta .mpf__advice > .rm-tip { margin-top: 0.375rem; }
+/* The advice badge is its own tooltip trigger: no dotted rule under a badge. */
+.mpf__badgebtn { text-decoration: none; }
+.mpf__badgebtn .sv__stance-badge { cursor: default; }
+.mpf__btn { min-height: 2.75rem; }
+/* Two lines at most: the definitions run to about 105 characters. */
+.mpf .rm-tip__bub { width: min(22rem, 80vw); max-width: min(22rem, calc(100vw - 2rem)); }
+.mpf__mix { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1.5rem 2.75rem; align-items: start; }
+.mpf__mix .rr-ring, .mpf__mix .sv__wdonut { width: 11.5rem; height: 11.5rem; }
+@media (max-width: 860px) { .mpf__mix { grid-template-columns: minmax(0, 1fr); justify-items: center; } .mpf__mix > div { justify-self: stretch; } }
+.mpf .rr-table i { display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.5rem; vertical-align: 0.05em; }
+.mpf .rr-table .q { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mpf .rr-table tfoot th, .mpf .rr-table tfoot td { font-weight: 500; color: var(--color-text); border-top: 1px solid var(--color-border-light); }
+.mpf__holds { color: var(--color-text-soft); font-size: 0.875rem; }
+.mpf .rr-table .mpf__holds-sm { display: none; }
+.mpf__status { margin: 1rem 0 0; padding: 0.875rem 1rem; border: 1px solid var(--color-border); background: var(--color-surface);
+  font-size: 0.875rem; line-height: 1.6; color: var(--color-text); }
+.mpf__status--row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; }
+.mpf__changed { margin-bottom: 1.5rem; }
+.mpf__changed .rr-tablewrap { margin-top: 1rem; }
+.mpf__changed ~ .mpf__mix, .mpf__status + .mpf__mix { margin-top: 1.5rem; }
+/* Skeletons hold the height of what replaces them. */
+.mpf__skelmix { display: grid; grid-template-columns: 11.5rem minmax(0, 1fr); gap: 2.75rem; background: none; animation: none; }
+.mpf__skelring { height: 11.5rem; border-radius: 50%; }
+.mpf__skelhist { height: 26rem; }
+@media (max-width: 860px) { .mpf__skelmix { grid-template-columns: minmax(0, 1fr); } .mpf__skelring { width: 11.5rem; justify-self: center; } }
+
+/* Target history: change markers over the plot, labels under it. */
+.mpf .rr-area__frame { grid-template-rows: 16rem 1.75rem; }
+.mpf__marks { position: relative; height: 2.75rem; margin-left: 2.75rem; }
+.mpf__mark { position: absolute; top: 0.5rem; width: 1.75rem; height: 1.75rem; margin-left: -0.875rem; display: grid; place-items: center;
+  padding: 0; border: 1px solid var(--color-text); border-radius: 50%; background: var(--color-void); color: var(--color-text);
+  font-family: var(--font-mono); font-size: 0.875rem; line-height: 1; cursor: pointer; }
+.mpf__mark::before { content: ""; position: absolute; inset: -0.5rem; }
+.mpf__mark[aria-pressed="true"] { background: var(--color-text); color: var(--color-void); }
+.mpf__mark:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
+/* A mark at the plot's left edge sits on the y-axis gutter, not over it. */
+.mpf__lane { position: relative; margin-left: 2.75rem; height: 2.5rem; font-size: 0.875rem; color: var(--color-text-soft); }
+.mpf__flag { position: absolute; top: 0.5rem; transform: translateX(-100%); padding-right: 0.5rem; white-space: nowrap;
+  border-right: 1px dashed var(--color-text-muted); }
+.mpf__flag.is-right { transform: none; padding: 0 0 0 0.5rem; border-right: 0; border-left: 1px dashed var(--color-text-muted); }
+.mpf__dash { width: 0 !important; height: 0.75rem !important; background: none !important; border-left: 1px dashed var(--color-text); }
+.mpf__step { display: none; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 0.75rem;
+  font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
+.mpf__step .rr-btn { min-height: 2.75rem; }
+.mpf__card { margin-top: 1.5rem; border: 1px solid var(--color-border-light); background: var(--color-surface); }
+.mpf__cardhead { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 1rem 1.25rem; border-bottom: 1px solid var(--color-border); }
+.mpf__cardhead strong { font-weight: 500; font-size: 1.0625rem; }
+.mpf__cardgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
+.mpf__cardgrid > div { padding: 1rem 1.25rem; border-right: 1px solid var(--color-border); }
+.mpf__cardgrid > div:last-child { border-right: 0; }
+.mpf__set { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem; margin-top: 0.625rem; max-width: 24rem; font-size: 0.875rem; }
+.mpf__set i { display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.5rem; vertical-align: 0.05em; }
+.mpf__set b { font-family: var(--font-mono); font-weight: 400; font-variant-numeric: tabular-nums; }
+.mpf__cardfoot { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; padding: 0.875rem 1.25rem; border-top: 1px solid var(--color-border); font-size: 0.875rem; color: var(--color-text-soft); }
+.mpf__mv { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr) auto; gap: 0.5rem; margin-top: 0.625rem; font-size: 0.875rem; }
+.mpf__mv > span:first-child { color: var(--color-text-muted); }
+.mpf__mv i { display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.5rem; vertical-align: 0.05em; }
+.mpf__mv small { display: block; font-family: var(--font-mono); font-size: 0.8125rem; color: var(--color-text-soft); }
+.mpf__changes td.is-empty { color: var(--color-text-muted); }
+/* Wide: it scrolls inside its box on a phone, each cell on one line. */
+.mpf__changes th, .mpf__changes td { white-space: nowrap; }
+.mpf__block { margin-top: 2.5rem; }
+@media (max-width: 860px) {
+  .mpf .a2-hero { min-height: 24rem; }
+  .mpf__cardgrid > div { border-right: 0; border-bottom: 1px solid var(--color-border); }
+  .mpf__cardgrid > div:last-child { border-bottom: 0; }
+  .mpf__lane { height: auto; display: grid; gap: 0.5rem; padding-top: 0.5rem; }
+  .mpf__flag, .mpf__flag.is-right { position: static; transform: none; border: 0; padding: 0; white-space: normal; }
+  .mpf__mark { width: 1.5rem; height: 1.5rem; margin-left: -0.75rem; font-size: 0.75rem; }
+  .mpf__mark::before { inset: -0.625rem; }
+  .mpf__mark[aria-pressed="false"] { display: none; }
+  .mpf__step { display: flex; }
+}
+
+/* Performance. */
+.mpf__perf { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 2.25rem; align-items: start; }
+@media (max-width: 860px) { .mpf__perf { grid-template-columns: minmax(0, 1fr); } }
+.mpf__perf .rr-table { min-width: 0; }
+.mpf__perf caption { caption-side: top; text-align: left; padding: 0 0 0.5rem; }
+.mpf__perfhead { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; }
+/* The empty chart keeps the frame's height (16rem plot, 1.75rem axis). */
+.mpf__perfempty { min-height: 17.75rem; }
+.mpf__risk { margin-top: 1.75rem; }
+.mpf__lg { display: flex; flex-wrap: wrap; gap: 0.5rem; list-style: none; margin: 0.75rem 0 0; padding: 0; }
+.mpf__lgbtn { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; padding: 0 0.875rem; border: 1px solid var(--color-border);
+  border-radius: 0; background: none; color: var(--color-text); font: inherit; font-size: 0.8125rem; white-space: nowrap; cursor: pointer; }
+.mpf__lgbtn:hover { border-color: var(--color-text-muted); }
+.mpf__lgbtn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.mpf__lgbtn[aria-disabled="true"] { cursor: default; }
+.mpf__lgbtn[aria-disabled="true"]:hover { border-color: var(--color-border); }
+/* "3-month T-bills" and "S&P 500, held" never break inside a name. */
+.mpf__perf tbody th { white-space: nowrap; }
+@media (max-width: 640px) { .mpf .mpf__perf thead th.q { white-space: normal; } .mpf .mpf__perf th, .mpf .mpf__perf td { padding-inline: 0.375rem; } }
+.mpf__lgbtn i { display: inline-block; width: 0.875rem; height: 0.1875rem; }
+.mpf__lgbtn[aria-pressed="false"] { color: var(--color-text-muted); border-style: dashed; }
+.mpf__lgbtn[aria-pressed="false"] i { opacity: 0.35; }
+.mpf__backtest { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.5rem 1.5rem; margin-top: 1.5rem;
+  padding: 1rem 1.25rem; border: 1px solid var(--color-border); font-size: 0.875rem; }
+.mpf__inlinek { display: inline; margin-right: 0.75rem; }
+
+/* Ways to use it. Cards keep one typed arrow (AGENTS.md, one arrow per link). */
+.mpf__ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: 1.5rem; }
+.mpf__way { display: flex; flex-direction: column; gap: 0.75rem; padding: 1.5rem; border: 1px solid var(--color-border); color: var(--color-text); text-decoration: none; }
+.mpf__way:hover { border-color: var(--color-border-light); }
+.mpf__way:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 4px; }
+.mpf__way > b { font-weight: 500; font-size: 1.25rem; }
+.mpf__way > span:not(.rr-k) { color: var(--color-text-soft); font-size: 0.9375rem; line-height: 1.6; }
+.mpf__way em { font-style: normal; margin-top: auto; font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.12em; text-transform: uppercase; }
+
+/* How the weights are set. */
+.mpf__howlede { margin: 0 0 1.75rem; }
+.mpf__steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); gap: 1.5rem; }
+.mpf__steps li { border-top: 1px solid var(--color-border-light); padding-top: 1rem; }
+.mpf__steps h3 { margin: 0.5rem 0 0; font-size: 1.0625rem; font-weight: 500; }
+.mpf__steps p { margin: 0.5rem 0 0; font-size: 0.875rem; line-height: 1.65; color: var(--color-text-soft); }
+.mpf__steps .rr-lnk { display: inline-block; margin-top: 0.625rem; font-size: 0.875rem; }
+/* The closing disclosure takes the section rule above it as its own. */
+.mpf #info { padding-top: 0; }
+.mpf #info > .rr-disc { border-top: 0; }
+.mpf__info { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 0.75rem 2.5rem; padding: 0 0 1.25rem; }
+.mpf__info p { margin: 0; font-size: 0.875rem; line-height: 1.7; color: var(--color-text-soft); }
+
+/* Below 640px "What it holds" folds under the sleeve's name. */
+@media (max-width: 640px) {
+  .mpf .rm-wide { display: none; }
+  .mpf .mpf__targets { min-width: 0; }
+  .mpf .mpf__targets thead th, .mpf .mpf__targets thead th.q { white-space: normal; }
+  .mpf .mpf__targets thead .rm-tip { display: inline; }
+  .mpf .mpf__targets thead .rm-tip__btn--text { white-space: normal; text-align: inherit; }
+  .mpf .rr-table .mpf__holds-sm { display: block; white-space: normal; color: var(--color-text-soft); font-size: 0.8125rem; margin-top: 0.25rem; }
+  .mpf .mpf__targets tbody th { white-space: normal; }
+  .mpf .mpf__targets th, .mpf .mpf__targets td { padding-inline: 0.3125rem; }
+}
+
+/* ===== RM-224: Robot Money Vault (/vault) ===== */
+/* The one vault's page (views/robotmoney-vault.html), ported from the
+   VaultFinal board's page-local block. Built on the rr-* record system. */
+.vlt { background: var(--color-void); color: var(--color-text); padding: 0 0 5rem; font-family: var(--font-sans); }
+.vlt .a2-hero { position: relative; width: 100%; min-height: 29rem; display: flex; align-items: center; overflow: hidden; border-bottom: 1px solid var(--color-border); background: var(--color-void); }
+.vlt .a2-hero__viz { position: absolute; inset: 0; z-index: 0; }
+.vlt .a2-hero__viz svg { display: block; width: 100%; height: 100%; }
+/* The text keeps to the left half, so the lede ends before the ring art
+   begins: the column narrows, the text never takes a max-width (RM-217). */
+.vlt .a2-hero__inner { position: relative; z-index: 2; width: 100%; max-width: 80rem; margin-inline: auto; padding: 2.5rem 1.5rem; box-sizing: border-box;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 3rem; }
+.vlt .a2-hero__inner > * { grid-column: 1; }
+.vlt .a2-hero__title { font-family: var(--font-display); font-weight: 700; text-transform: uppercase; letter-spacing: -0.01em; line-height: 1.05; margin: 0 0 1.25rem; }
+.vlt .a2-hero__lede { margin: 0; max-width: none; font-size: 1.0625rem; line-height: 1.65; color: var(--color-text-muted); }
+.vlt__acts { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: center; margin-top: 2rem; }
+/* Full width, its 77rem column set by the padding: the clip edge is then the
+   window's, so a first-column tip nudged inside the page is never cut off. */
+.vlt__body { padding: 0 max(1.5rem, calc((100% - 77rem) / 2)); overflow-x: clip; }
+.vlt__meta { border-top: 0; }
+.vlt__meta .rr-meta__i { font-size: 0.8125rem; color: var(--color-text-muted); }
+.vlt__box { margin: 0.5rem 0 0; padding: 0.875rem 1rem; border: 1px solid var(--color-border); background: var(--color-surface); font-size: 0.875rem; line-height: 1.6; color: var(--color-text-soft); }
+.vlt__box .rr-k { display: inline; margin-right: 0.75rem; }
+.vlt__box--warn { border-color: color-mix(in srgb, var(--color-warn) 45%, transparent); }
+.vlt__box--row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; }
+.vlt__box--row .rr-btn { min-height: 2.75rem; }
+.vlt__box .vlt__k--warn { color: var(--color-warn); }
+.vlt__block { margin-top: 2.25rem; }
+/* A chart with no series yet: the ghost holds the chart's height. */
+.vlt__chart { min-height: 17.75rem; border-bottom: 1px solid var(--color-border-light); }
+.vlt__ring { width: 11.5rem; height: 11.5rem; }
+.vlt__legend li:last-of-type { border-bottom: 0; }
+.vlt__legend-empty { margin: 0; color: var(--color-text-muted); }
+.vlt__nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: 2.25rem 3rem; margin-top: 2.25rem; }
+.vlt .rr-dl { margin: 0; }
+.vlt .rr-dl > div { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 1rem; padding: 0.625rem 0; border-bottom: 1px solid var(--color-border); font-size: 0.875rem; }
+.vlt .rr-dl > div:last-of-type { border-bottom: 0; }
+.vlt .rr-dl dt { color: var(--color-text-soft); }
+.vlt .rr-dl dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: tabular-nums; text-align: right; color: var(--color-text); }
+.vlt .rr-dl dd.is-empty { color: var(--color-text-muted); }
+.vlt .rr-dl dd.is-text { font-family: var(--font-sans); }
+.vlt__addr { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0.5rem 0.75rem; }
+.vlt__hold, .vlt__model, .vlt__rb { min-width: 44rem; }
+.vlt__hold th, .vlt__hold td, .vlt__model th, .vlt__model td, .vlt__rb th, .vlt__rb td { white-space: nowrap; }
+.vlt__hold i, .vlt__model i { display: inline-block; width: 0.4375rem; height: 0.4375rem; margin-right: 0.5rem; vertical-align: 0.1em; }
+.vlt__hold i.vlt__hollow, .vlt__model i.vlt__hollow { background: transparent; border: 1px solid var(--color-text-muted); box-sizing: border-box; }
+.vlt__hold i.vlt__cash { background: var(--color-text-soft); }
+.vlt__grp th, .vlt__grp td { padding-top: 1rem; font-weight: 500; color: var(--color-text); }
+.vlt__hold tbody th[scope="row"] { padding-left: 1.5rem; font-weight: 400; }
+.vlt__hold .vlt__tot th[scope="row"] { padding-left: 0.625rem; }
+.vlt .q.is-empty, .vlt td.is-empty { color: var(--color-text-muted); }
+.vlt td.vlt__none { text-align: left; white-space: normal; padding-top: 1rem; padding-bottom: 1rem; }
+.vlt td.vlt__none--fact { display: table-cell; }
+/* No rebalance rows yet: the table fits the column, so its one fact line
+   reads without scrolling on a phone. */
+.vlt .vlt__rb--empty { min-width: 0; }
+@media (max-width: 640px) { .vlt .vlt__rb--empty th { white-space: normal; padding-inline: 0.3125rem; } }
+.vlt td.vlt__none--fact .rm-nodata__h { display: block; margin-bottom: 0.375rem; color: var(--color-text-muted); }
+.vlt td.vlt__none--fact .vlt__fact { display: block; font-family: var(--font-sans); font-size: 0.875rem; color: var(--color-text-soft); }
+.vlt__tot th, .vlt__tot td { font-weight: 500; color: var(--color-text); }
+.vlt__lede { margin: 0 0 1.5rem; }
+.vlt__facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); gap: 2.5rem 3rem; }
+.vlt__facts .rr-subhead { margin-bottom: 0.25rem; }
+.vlt__legal { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); gap: 0.75rem 3rem; }
+.vlt__legal p { margin: 0; font-size: 0.875rem; line-height: 1.65; color: var(--color-text-muted); }
+.vlt__faq .rr-disc:last-child > .rr-disc__btn { border-bottom: 0; }
+.vlt__faq p { margin: 0; font-size: 0.875rem; line-height: 1.65; color: var(--color-text-soft); }
+.vlt__swarm .rr-meta { border-top: 0; padding-top: 0; }
+.vlt__swarmline { margin: 0.75rem 0 0; }
+.vlt__badges { display: inline-flex; flex-wrap: wrap; gap: 0.5rem; }
+.vlt .rr-meta > .rr-lnk { font-size: 0.875rem; }
+.vlt .rm-chips { align-self: center; }
+.vlt #important { border-bottom: 0; }
+.vlt__updated { margin: 0.75rem 0 0; font-size: 0.875rem; color: var(--color-text-muted); }
+.vlt__aside { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 1.25rem; margin: 0; font-size: 0.875rem; color: var(--color-text-muted); }
+/* Download (CSV) is a button that reads as the record pages' links. */
+.vlt .vlt__linkbtn { padding: 0; border: 0; border-bottom: 1px solid var(--color-link-line); border-radius: 0; background: none; font: inherit; color: var(--color-link); cursor: pointer; }
+.vlt .vlt__linkbtn:hover, .vlt .vlt__linkbtn:focus-visible { border-bottom-color: var(--color-link); }
+.vlt .rr-dl dt .rm-tip__btn--text { font: inherit; color: inherit; }
+.vlt .vlt__badgebtn { width: auto; height: auto; display: inline-flex; padding: 0; border: 0; border-radius: 0; background: none; cursor: help; text-decoration: none; }
+.vlt .rr-meta__i > .rm-tip--label > .rm-tip__btn--text { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; }
+.vlt .rm-tip__bub { width: min(24rem, 80vw); max-width: min(24rem, calc(100vw - 2rem)); }
+/* On a phone the bubble is the shared pinned sheet, edge to edge, so a tip
+   keeps to two lines. */
+@media (max-width: 699px) { .vlt .rm-tip__bub { width: auto; max-width: none; } }
+/* Under 900px the ring would sit behind the text: the art drops to a band
+   below it instead. */
+@media (max-width: 899px) {
+  .vlt .a2-hero { flex-direction: column; align-items: stretch !important; min-height: 0; }
+  .vlt .a2-hero__inner { display: block; }
+  .vlt .a2-hero__viz { position: relative; inset: auto; order: 2; height: 11rem; margin-top: -1rem; }
+}
+@media (max-width: 640px) {
+  .vlt .a2-hero__title { font-size: 2.75rem; }
+  .vlt__acts .btn-primary { width: 100%; justify-content: center; }
 }

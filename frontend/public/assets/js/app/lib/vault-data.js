@@ -16,7 +16,7 @@
 // Every weight here is in basis points (0 to 10000). null is never 0: a layer
 // nobody reported stays null, prints "—", and is never renormalised into a
 // complete-looking allocation.
-import { CATEGORICAL } from "./chart-theme.js";
+import { PALETTE, SERIES } from "./chart-theme.js";
 import { changeClass, changeLabel, fmtPctTrim } from "./weight-change.js";
 import { BUCKET_NOTES } from "./sleeve-notes.js";
 
@@ -28,7 +28,7 @@ import { BUCKET_NOTES } from "./sleeve-notes.js";
  * @property {string} [legacyName] The sleeve's first framework name, still what the API sends; matched, never printed.
  * @property {string} bucket      The framework's bucket id.
  * @property {string} key         The allocation DTO's bucket key.
- * @property {string} color       CATEGORICAL by the sleeve's place in BUCKET_ORDER: one hue everywhere.
+ * @property {string} color       The sleeve's own hue (bucketHue): one hue everywhere.
  * @property {string} category
  * @property {string | null} baseAddress  The production contract on Base, where one exists.
  */
@@ -75,9 +75,8 @@ import { BUCKET_NOTES } from "./sleeve-notes.js";
  */
 
 // In the framework's published bucket order (session-summary.js BUCKET_ORDER).
-// Each colour is the sleeve's own slot in that order, not the vault's index
-// here, so color === bucketHue(bucket): rmPROTO keeps CATEGORICAL[2] with the
-// slot before it closed.
+// Each colour is the sleeve's own hue, keyed by the sleeve (RM-224), so
+// color === bucketHue(bucket) on every page.
 /** @type {VaultIdentity[]} */
 export const VAULTS = [
   {
@@ -88,7 +87,7 @@ export const VAULTS = [
     legacyName: "Fixed Income",
     bucket: "conservative_defi_yield",
     key: "defi-yield",
-    color: CATEGORICAL[0],
+    color: SERIES.slate,
     category: "Lending",
     // The ERC-4626 vault on Base; source of truth frontend/public/skill.md.
     baseAddress: "0x4f835c9f54bcf17daf9040f60cb72951ccbb49dd",
@@ -99,7 +98,7 @@ export const VAULTS = [
     name: "Protocol Tokens",
     bucket: "protocol_tokens",
     key: "protocol-tokens",
-    color: CATEGORICAL[2],
+    color: PALETTE.accent,
     category: "Token basket",
     baseAddress: null,
   },
@@ -109,7 +108,7 @@ export const VAULTS = [
     name: "Real World Assets",
     bucket: "real_world_assets",
     key: "rwa",
-    color: CATEGORICAL[3],
+    color: SERIES.emerald,
     category: "Token basket",
     baseAddress: null,
   },
@@ -129,7 +128,7 @@ export const RETIRED_VAULTS = [
     legacyName: "Agent Tokens",
     bucket: "agent_tokens",
     key: "agent-tokens",
-    color: CATEGORICAL[1],
+    color: SERIES.sand,
     category: "Token basket",
     baseAddress: null,
   },
@@ -859,14 +858,14 @@ export function fmtBps(v) {
 }
 
 // A gap as the class and the label weight-change.js gives every move on the
-// site: percentage points, no arrow. A zero gap is a reading ("0 pp", flat); a
+// site: percentage points, no arrow. A zero gap is a reading ("0%", flat); a
 // missing one is "—" with no class.
 /** @param {unknown} v @returns {{ cls: string, label: string }} */
 export function gapParts(v) {
   const n = numberOrNull(v);
   if (n === null) return { cls: "", label: "—" };
   const d = Math.round(n) / 100;
-  if (d === 0) return { cls: "flat", label: "0 pp" };
+  if (d === 0) return { cls: "flat", label: "0%" };
   return { cls: changeClass(d), label: changeLabel(d) };
 }
 

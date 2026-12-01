@@ -1,0 +1,259 @@
+import { describe, expect, test } from "bun:test";
+import {
+  callsSince,
+  changeMoves,
+  compareRows,
+  fmtDay,
+  historyModel,
+  holdsLine,
+  justChanged,
+  listDays,
+  modelSession,
+  perfLines,
+  rangeChips,
+  recordBuckets,
+  regimeSince,
+  riskOnShare,
+  stepChange,
+  targetRecord,
+  targetRows,
+  toggleLine,
+  updatesNotApplied,
+} from "../../../frontend/public/assets/js/app/lib/model-portfolio.js";
+
+// The allocation DTO as production served it on 30 Nov 2026.
+const DTO = {
+  strategy: [
+    { label: "Conservative DeFi Yield", targetPct: 50 },
+    { label: "Protocol Tokens", targetPct: 7 },
+    { label: "Real World Assets", targetPct: 29 },
+    { label: "Hard Assets", targetPct: 14 },
+  ],
+  buckets: [
+    { key: "defi-yield", label: "Conservative DeFi Yield", items: [{ label: "Aave", targetPct: 25 }, { label: "Morpho", targetPct: 25 }, { label: "Compound", targetPct: 25 }, { label: "Sky", targetPct: 25 }] },
+    { key: "protocol-tokens", label: "Protocol Tokens", items: [{ label: "BTC", targetPct: 50 }, { label: "ETH", targetPct: 50 }] },
+    { key: "rwa", label: "Real World Assets", items: [{ label: "SPY", targetPct: 100 }] },
+    { key: "hard-assets", label: "Hard Assets", items: [{ label: "Gold", targetPct: 100 }] },
+  ],
+  asOf: "2026-11-04",
+};
+
+const session = (date: string, release: string | null, regime = "neutral", extra: Record<string, unknown> = {}) => ({
+  id: `00000000-0000-4000-8000-0000000000${date.slice(-2)}`,
+  date,
+  subjectId: "robotmoney-allocation",
+  state: "published",
+  publishedAt: `${date}T13:07:20.000Z`,
+  regimeSummary: { regime },
+  swarmRecommendation: {
+    type: "bucket_weights",
+    quorum: { submitted: 6 },
+    weights: [
+      { bucket: "conservative_defi_yield", weight: 0.54333333 },
+      { bucket: "hard_assets", weight: 0.17666667 },
+      { bucket: "protocol_tokens", weight: 0.05 },
+      { bucket: "real_world_assets", weight: 0.23 },
+    ],
+    release_safety: release ? { release } : undefined,
+  },
+  referenceAllocation: { asof: "2026-11-04", buckets: [{ id: "conservative_defi_yield", target_weight: 0.5 }, { id: "protocol_tokens", target_weight: 0.07 }, { id: "real_world_assets", target_weight: 0.29 }, { id: "hard_assets", target_weight: 0.14 }] },
+  ...extra,
+});
+
+describe("model portfolio targets (RM-224)", () => {
+  test("rows carry the site's sleeve names and hues, in the published order", () => {
+    const rows = targetRows(DTO);
+    expect(rows.map((r) => r.name)).toEqual(["Risk-off assets", "Crypto", "US equities", "Commodities"]);
+    expect(rows.map((r) => r.target)).toEqual([50, 7, 29, 14]);
+    expect(rows.map((r) => r.hue)).toEqual(["#7e889e", "#00e5ff", "#10b981", "#f0dca0"]);
+    expect(rows.map((r) => r.holds)).toEqual([
+      "USDC lending and savings: Aave, Morpho, Compound, Sky",
+      "BTC and ETH, half each",
+      "S&P 500",
+      "Gold",
+    ]);
+    expect(riskOnShare(rows)).toBe(50);
+  });
+
+  test("a closed sleeve at 0% is left out", () => {
+    const rows = targetRows({ strategy: [{ label: "Conservative DeFi Yield", targetPct: 100 }, { label: "Agent Tokens", targetPct: 0 }], buckets: [] });
+    expect(rows.map((r) => r.name)).toEqual(["Risk-off assets"]);
+  });
+
+  test("holdsLine states unequal parts", () => {
+    expect(holdsLine("protocol_tokens", [{ label: "BTC", pct: 60 }, { label: "ETH", pct: 40 }])).toBe("BTC 60%, ETH 40%");
+    expect(holdsLine("x", [])).toBe("");
+  });
+});
+
+describe("sessions against the targets", () => {
+  test("a session reduces to its average, call, regime and analysts", () => {
+    const m = modelSession(session("2026-11-29", "hold"))!;
+    expect(m.avg).toEqual({ conservative_defi_yield: 54.3, protocol_tokens: 5, real_world_assets: 23, hard_assets: 17.7 });
+    expect(m.call).toBe("hold");
+    expect(m.regime).toBe("neutral");
+    expect(m.analysts).toBe(6);
+    expect(m.href).toBe("/swarm/sessions/00000000-0000-4000-8000-000000000029");
+    expect(modelSession(session("2026-11-22", "safe"))!.call).toBe("update");
+    expect(modelSession(session("2026-11-07", null))!.call).toBeNull();
+  });
+
+  test("the difference is of the two printed tenths", () => {
+    const rows = compareRows(targetRows(DTO), modelSession(session("2026-11-29", "hold")));
+    expect(rows.map((r) => [r.avg, r.diff])).toEqual([[54.3, 4.3], [5, -2], [23, -6], [17.7, 3.7]]);
+    expect(compareRows(targetRows(DTO), null)[0].avg).toBeNull();
+  });
+
+  test("calls since the targets were set, oldest first", () => {
+    const sessions = ["2026-11-29", "2026-11-22", "2026-11-03"].map((d) => modelSession(session(d, d === "2026-11-22" ? "safe" : "hold"))!);
+    expect(callsSince(sessions, "2026-11-04").map((s) => s.date)).toEqual(["2026-11-22", "2026-11-29"]);
+    expect(callsSince(sessions, null)).toEqual([]);
+  });
+
+  test("the regime's run", () => {
+    const s = [["2026-11-29", "neutral"], ["2026-11-21", "neutral"], ["2026-11-20", "risk_off"]].map(([d, r]) => modelSession(session(d, "hold", r))!);
+    expect(regimeSince(s)).toBe("2026-11-21");
+  });
+
+  test("targets newer than the latest session's brief read as just changed", () => {
+    const latest = modelSession(session("2026-11-29", "hold"))!;
+    expect(justChanged(targetRows(DTO), "2026-11-04", latest)).toBeNull();
+    const older = modelSession(session("2026-11-03", "hold", "neutral", {
+      referenceAllocation: { asof: "2026-06-02", buckets: [{ id: "conservative_defi_yield", target_weight: 0.95 }, { id: "agent_tokens", target_weight: 0.05 }] },
+    }))!;
+    const c = justChanged(targetRows(DTO), "2026-11-04", older)!;
+    expect(c.from).toBe("2026-06-02");
+    expect(c.rows.map((r) => [r.name, r.was, r.now, r.diff])).toEqual([
+      ["Risk-off assets", 95, 50, -45],
+      ["Small Cap Tokens", 5, 0, -5],
+      ["Crypto", 0, 7, 7],
+      ["US equities", 0, 29, 29],
+      ["Commodities", 0, 14, 14],
+    ]);
+  });
+});
+
+// Sessions as production briefs them: 95/5/0/0 (as of 2 Jun) from 13 Jun, a
+// session with no brief on record, then 50/7/29/14 (as of 4 Nov).
+const OLD_REF = { asof: "2026-06-02", buckets: [{ id: "conservative_defi_yield", target_weight: 0.95 }, { id: "agent_tokens", target_weight: 0.05 }, { id: "protocol_tokens", target_weight: 0 }, { id: "real_world_assets", target_weight: 0 }] };
+const BRIEFED = () => [
+  session("2026-06-05", null, "risk_off", { referenceAllocation: null }),
+  session("2026-06-13", "hold", "risk_off", { referenceAllocation: OLD_REF }),
+  session("2026-08-10", "hold", "risk_off", { referenceAllocation: null }),
+  session("2026-10-30", "safe", "risk_off", { referenceAllocation: OLD_REF }),
+  session("2026-10-31", "hold", "risk_off", { referenceAllocation: OLD_REF }),
+  session("2026-11-04", "hold"),
+  session("2026-11-18", "safe"),
+  session("2026-11-29", "hold"),
+].map((s) => modelSession(s)!);
+const RECORD = () => targetRecord(BRIEFED(), DTO);
+
+describe("the target record, from the sessions' briefs", () => {
+  test("each distinct set of weights is a change, dated by its own as-of", () => {
+    const r = RECORD();
+    expect(r.map((c) => [c.date, c.source, c.session?.date])).toEqual([["2026-06-02", "asof", "2026-06-13"], ["2026-11-04", "asof", "2026-11-04"]]);
+    expect(r[0].from).toBeNull();
+    expect(r[1].from).toEqual({ conservative_defi_yield: 95, agent_tokens: 5, protocol_tokens: 0, real_world_assets: 0 });
+    expect(r[1].weights).toEqual({ conservative_defi_yield: 50, protocol_tokens: 7, real_world_assets: 29, hard_assets: 14 });
+  });
+
+  test("a brief with no as-of takes the first session's date; served targets newer than every brief close the record", () => {
+    const noAsOf = BRIEFED().map((s) => (s.ref ? { ...s, ref: { ...s.ref, asOf: null } } : s));
+    expect(targetRecord(noAsOf, DTO).map((c) => [c.date, c.source])).toEqual([["2026-06-13", "session"], ["2026-11-04", "session"]]);
+    const onlyOld = BRIEFED().filter((s) => s.date < "2026-11-04");
+    expect(targetRecord(onlyOld, DTO).map((c) => [c.date, c.source])).toEqual([["2026-06-02", "asof"], ["2026-11-04", "served"]]);
+  });
+
+  test("a set that returns after another counts again", () => {
+    const back = [...BRIEFED(), modelSession(session("2026-11-30", "hold", "neutral", { referenceAllocation: OLD_REF }))!];
+    expect(targetRecord(back, null).map((c) => [c.date, c.source, c.weights.conservative_defi_yield])).toEqual([
+      ["2026-06-02", "asof", 95], ["2026-11-04", "asof", 50], ["2026-11-30", "session", 95],
+    ]);
+  });
+
+  test("a closed sleeve keeps its own name and hue, and its move reads as removed", () => {
+    expect(recordBuckets(RECORD()).map((b) => [b.name, b.hue])).toEqual([
+      ["Risk-off assets", "#7e889e"], ["Small Cap Tokens", "#e8a640"], ["Crypto", "#00e5ff"], ["US equities", "#10b981"], ["Commodities", "#f0dca0"],
+    ]);
+    expect(changeMoves(RECORD()[1]).map((m) => [m.name, m.was, m.now, m.diff, m.note])).toEqual([
+      ["US equities", 0, 29, 29, ""],
+      ["Commodities", 0, 14, 14, "new"],
+      ["Crypto", 0, 7, 7, ""],
+      ["Risk-off assets", 95, 50, -45, ""],
+      ["Small Cap Tokens", 5, 0, -5, "removed"],
+    ]);
+    expect(changeMoves(RECORD()[0])).toEqual([]);
+  });
+
+  test("an Update is not applied when no change took effect before the next session", () => {
+    expect(updatesNotApplied(BRIEFED(), RECORD())).toEqual(["2026-10-30", "2026-11-18"]);
+    // A change the day after an Update reads as following it.
+    const followed = [...BRIEFED().filter((s) => s.date !== "2026-10-31")];
+    expect(updatesNotApplied(followed, RECORD())).toEqual(["2026-11-18"]);
+  });
+});
+
+describe("target history and timeframes", () => {
+  test("a record shorter than a month offers one chip, named for its start", () => {
+    expect(rangeChips("2026-11-04", "2026-11-30")).toEqual([{ key: "all", label: "Since 4 Nov" }]);
+    expect(rangeChips("2026-11-04", "2027-03-01").map((c) => c.label)).toEqual(["1M", "3M", "YTD", "Since 4 Nov"]);
+    expect(rangeChips("2026-06-02", "2026-11-30", "Since inception").map((c) => c.label)).toEqual(["1M", "3M", "Since inception"]);
+  });
+
+  test("the bands hold flat between changes, with each change and each Update not applied on the axis", () => {
+    const m = historyModel({ changes: RECORD(), end: "2026-11-30", updates: ["2026-10-30", "2026-11-18"] });
+    expect(m.from).toBe("2026-06-02");
+    expect(m.xs.map((x) => Math.round(x))).toEqual([0, 856, 856, 1000]);
+    expect(m.series.map((s) => [s.token, s.shares])).toEqual([
+      ["conservative_defi_yield", [0.95, 0.95, 0.5, 0.5]],
+      ["agent_tokens", [0.05, 0.05, 0, 0]],
+      ["protocol_tokens", [0, 0, 0.07, 0.07]],
+      ["real_world_assets", [0, 0, 0.29, 0.29]],
+      ["hard_assets", [0, 0, 0.14, 0.14]],
+    ]);
+    expect(m.changes.map((c) => [c.i, c.date])).toEqual([[0, "2026-06-02"], [1, "2026-11-04"]]);
+    expect(m.updates.map((u) => u.date)).toEqual(["2026-10-30", "2026-11-18"]);
+    expect(m.ticks.map((t) => t.label)).toEqual(["2 Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "30 Nov"]);
+  });
+
+  test("a range opens on the targets in force at its start", () => {
+    const m = historyModel({ changes: RECORD(), end: "2026-11-30", range: "1m" });
+    expect(m.from).toBe("2026-10-31");
+    expect(m.changes.map((c) => c.i)).toEqual([1]);
+    expect(m.series.find((s) => s.token === "conservative_defi_yield")!.shares).toEqual([0.95, 0.95, 0.5, 0.5]);
+  });
+
+  test("markers step and clamp", () => {
+    expect(stepChange(null, -1, 1)).toBe(0);
+    expect(stepChange(0, 1, 1)).toBe(0);
+    expect(stepChange(1, -1, 3)).toBe(0);
+    expect(stepChange(null, 1, 0)).toBeNull();
+  });
+
+  test("days list as a reader says them", () => {
+    expect(listDays(["2026-11-18", "2026-11-21", "2026-11-22"])).toBe("18, 21 and 22 Nov");
+    expect(listDays(["2026-10-30", "2026-11-18"])).toBe("30 Oct and 18 Nov");
+    expect(listDays(["2026-11-18"])).toBe("18 Nov");
+    expect(listDays(["2026-10-30", "2026-11-18", "2026-11-21", "2026-11-22"])).toBe("30 Oct, and 18, 21 and 22 Nov");
+    expect(listDays(["2026-09-01", "2026-10-02", "2026-11-03"])).toBe("1 Sep, 2 Oct, and 3 Nov");
+    expect(fmtDay("2026-11-04")).toBe("4 Nov 2026");
+  });
+});
+
+describe("performance line toggles", () => {
+  test("the model portfolio's line cannot be switched off", () => {
+    const lines = perfLines();
+    expect(toggleLine(lines, "model")).toBe(lines);
+  });
+
+  test("at least one line stays on", () => {
+    let lines = perfLines();
+    lines = toggleLine(lines, "sp500");
+    lines = toggleLine(lines, "tbills");
+    expect(lines.filter((l) => l.on).map((l) => l.key)).toEqual(["model"]);
+    lines = toggleLine(lines, "sp500");
+    expect(lines.find((l) => l.key === "sp500")!.on).toBe(true);
+    const unlocked = lines.map((l) => ({ ...l, locked: false, on: l.key === "tbills" }));
+    expect(toggleLine(unlocked, "tbills")).toBe(unlocked);
+  });
+});

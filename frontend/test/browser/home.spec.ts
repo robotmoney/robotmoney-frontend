@@ -52,6 +52,7 @@ const CATEGORICAL_RGB = [
   "rgb(255, 122, 41)",
   "rgb(95, 179, 161)",
   "rgb(156, 255, 210)",
+  "rgb(240, 220, 160)",
 ];
 
 const SESSION_ID = "8f0d6c21-4a5e-4a1c-9f2b-7c1de2a44b10";
@@ -110,10 +111,9 @@ const TARGETS: AllocationFramework = {
   ],
   asOf: "2026-11-04", source: "seed", managed: true, provenance: null,
 };
-// A sleeve's hue is its place in the published order (bucketHue), and
-// Small Cap Tokens keeps its slot though closed: the four open sleeves wear
-// CATEGORICAL 0, 2, 3 and 4.
-const TARGET_RGB = [0, 2, 3, 4].map((i) => CATEGORICAL_RGB[i]);
+// A sleeve's hue is keyed by the sleeve (bucketHue, RM-224): Risk-off assets
+// slate, Crypto cyan, US equities emerald, Commodities pale gold.
+const TARGET_RGB = ["rgb(126, 136, 158)", "rgb(0, 229, 255)", "rgb(16, 185, 129)", "rgb(240, 220, 160)"];
 
 function loadGolden<T>(route: string): T {
   const goldens = JSON.parse(readFileSync(join(repoRoot, "goldens/api-goldens.json"), "utf8")) as {
@@ -273,7 +273,7 @@ test("copy, CTAs and routes: the approved page, no em dash, coming soon only on 
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   await expect.poll(veilAlpha).toBeLessThan(0.1);
 
-  await expect(page.locator("#model a").filter({ hasText: "Recommendation history" }))
+  await expect(page.locator("#model a").filter({ hasText: "Session history" }))
     .toHaveAttribute("href", "/swarm/subjects/robotmoney-allocation");
   await expect(page.locator("#made a").filter({ hasText: "Check the math" }))
     .toHaveAttribute("href", `/swarm/sessions/${SESSION_ID}`);
@@ -320,13 +320,13 @@ test("copy, CTAs and routes: the approved page, no em dash, coming soon only on 
   await expectNoBrowserErrors(errors);
 });
 
-test("the ring is the targets in force: four CATEGORICAL arcs in the published order, and the session that set them", async ({ page }) => {
+test("the ring is the targets in force: four arcs in each sleeve's own hue, and the session that set them", async ({ page }) => {
   const errors = failOnBrowserErrors(page);
   await stubHome(page, { framework: { ...TARGETS, provenance: { sessionId: SESSION_ID } } });
   await openHome(page);
 
   await expect(page.locator(".hm-aside")).toContainText("In force since Nov 4, 2026");
-  await expect(page.locator(".hm-aside a")).toHaveAttribute("href", `/swarm/sessions/${SESSION_ID}`);
+  await expect(page.locator(".hm-aside a").first()).toHaveAttribute("href", `/swarm/sessions/${SESSION_ID}`);
 
   const arcs = page.locator('.hm-ring circle[data-mark="series"]');
   await expect(arcs).toHaveCount(4);
@@ -336,16 +336,16 @@ test("the ring is the targets in force: four CATEGORICAL arcs in the published o
   await page.locator(".hm-model").scrollIntoViewIfNeeded();
   const keys = page.locator(".hm-keys li");
   await expect(keys).toHaveCount(4);
-  await expect(keys.nth(0)).toContainText("Conservative DeFi Yield");
+  await expect(keys.nth(0)).toContainText("Risk-off assets");
   await expect(keys.nth(0).locator(".hm-keys__pct")).toHaveText("50%", { timeout: 3_000 });
-  await expect(keys.nth(1)).toContainText("Protocol Tokens");
+  await expect(keys.nth(1)).toContainText("Crypto");
   await expect(keys.nth(1)).toContainText("BTC, ETH");
   await expect(keys.nth(1).locator(".hm-keys__pct")).toHaveText("7%");
-  await expect(keys.nth(2)).toContainText("Real World Assets");
+  await expect(keys.nth(2)).toContainText("US equities");
   await expect(keys.nth(2)).toContainText("S&P 500");
   await expect(keys.nth(2)).not.toContainText("SPY");
   await expect(keys.nth(2).locator(".hm-keys__pct")).toHaveText("29%");
-  await expect(keys.nth(3)).toContainText("Hard Assets");
+  await expect(keys.nth(3)).toContainText("Commodities");
   await expect(keys.nth(3)).toContainText("Gold");
   await expect(keys.nth(3).locator(".hm-keys__pct")).toHaveText("14%");
 
@@ -355,8 +355,8 @@ test("the ring is the targets in force: four CATEGORICAL arcs in the published o
 
   await keys.locator(".hm-keys__row").first().hover();
   const tok = page.locator(".hm-ring__tok");
-  await expect(tok).toHaveText("rmUSDC");
-  await expect(tok).toHaveAttribute("href", "/vault/rmusdc");
+  await expect(tok).toHaveText("rmFUND");
+  await expect(tok).toHaveAttribute("href", "/vault");
   await expect(page.locator(".hm-ring circle[data-sleeve].is-muted")).toHaveCount(3);
 
   // Once scrolled, the bar is a dark veil over a blur, dark enough that the
@@ -378,13 +378,15 @@ test("the ring is the targets in force: four CATEGORICAL arcs in the published o
   await expectNoBrowserErrors(errors);
 });
 
-test("seeded targets, as production has them: no receipt beside the date, and Check the math opens the latest session", async ({ page }) => {
+test("seeded targets, as production has them: no receipt beside the date, the latest session linked, and Check the math opens it", async ({ page }) => {
   const errors = failOnBrowserErrors(page);
   await stubHome(page, { framework: TARGETS });
   await openHome(page);
 
   await expect(page.locator(".hm-aside")).toContainText("In force since Nov 4, 2026");
-  await expect(page.locator(".hm-aside a")).toHaveCount(0);
+  await expect(page.locator(".hm-aside")).toContainText("Latest session");
+  await expect(page.locator(".hm-aside a")).toHaveCount(1);
+  await expect(page.locator(".hm-aside a")).toHaveAttribute("href", "/swarm/subjects/robotmoney-allocation");
   await expect(page.locator('.hm-ring circle[data-mark="series"]')).toHaveCount(4);
   await expect(page.locator("#made a").filter({ hasText: "Check the math" }))
     .toHaveAttribute("href", `/swarm/sessions/${SESSION_ID}`);
@@ -392,27 +394,24 @@ test("seeded targets, as production has them: no receipt beside the date, and Ch
   await expectNoBrowserErrors(errors);
 });
 
-test("targets unreadable: the latest recommendation stands in, dated and with its receipt", async ({ page }) => {
+test("targets unreadable: a session's advice never stands in for the portfolio, so the ring stays empty", async ({ page }) => {
   const errors = failOnBrowserErrors(page);
   await stubHome(page, { framework: null });
   await openHome(page);
 
-  await expect(page.locator(".hm-aside")).toContainText("Sep 1, 2026");
-  await expect(page.locator(".hm-aside a")).toHaveAttribute("href", `/swarm/sessions/${SESSION_ID}`);
-  await page.locator(".hm-model").scrollIntoViewIfNeeded();
-  const keys = page.locator(".hm-keys li");
-  await expect(keys).toHaveCount(4);
-  await expect(keys.nth(0).locator(".hm-keys__pct")).toHaveText("90%", { timeout: 3_000 });
+  await expect(page.locator(".hm-ring__empty")).toHaveText("No data yet");
+  await expect(page.locator('.hm-ring circle[data-mark="series"]')).toHaveCount(0);
+  await expect(page.locator(".hm-keys")).toBeHidden();
 
   await expectNoBrowserErrors(errors, { allowNetworkNoise: true });
 });
 
-test("neither targets nor a published recommendation: a bare ring and No recommendation yet", async ({ page }) => {
+test("neither targets nor a published recommendation: a bare ring and No data yet", async ({ page }) => {
   const errors = failOnBrowserErrors(page);
   await stubHome(page, { sessions: [], framework: null });
   await openHome(page);
 
-  await expect(page.locator(".hm-ring__empty")).toHaveText("No recommendation yet");
+  await expect(page.locator(".hm-ring__empty")).toHaveText("No data yet");
   await expect(page.locator('.hm-ring circle[data-mark="series"]')).toHaveCount(0);
   await expect(page.locator(".hm-keys")).toBeHidden();
   await expect(page.locator(".hm-ring .sv__wdonut circle")).toHaveCount(1);
