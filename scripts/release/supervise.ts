@@ -46,7 +46,7 @@ export interface SuperviseArgs {
 
 export function parseSuperviseArgs(argv: readonly string[]): SuperviseArgs | { error: string } {
   const out: Partial<SuperviseArgs> = {};
-  const valued: Record<string, keyof SuperviseArgs> = { "--target": "target", "--go": "go", "--run": "run", "--journal-root": "journalRoot" };
+  const valued: Record<string, Exclude<keyof SuperviseArgs, "keepStage">> = { "--target": "target", "--go": "go", "--run": "run", "--journal-root": "journalRoot" };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--keep-stage") { out.keepStage = true; continue; }
     const key = valued[argv[i]!];
