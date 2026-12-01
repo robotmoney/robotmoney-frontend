@@ -16,10 +16,13 @@ import { CURRENT_REGIME_VERSION } from "../src/analytics/analyze/regime-versions
 useCleanDatabasePerTest(import.meta.file);
 
 // Stamped with the served version (issue 1791): with no run in the ledger,
-// the endpoint serves only regime_snapshots rows of that version.
+// the endpoint serves only regime_snapshots rows of that version. A v5 row's
+// stored cell is the composite's rank, and its served composite is the mean of
+// its panel indices (issue 1798): every index is `composite`, so both are.
 function snap(date: string, composite: number): RegimeSnapshot {
   return {
     date, composite, compositePercentile: composite,
+    macroIndex: composite, onchainIndex: composite, factorIndex: composite,
     regime: "neutral", macroRegime: "neutral", onchainRegime: "neutral", factorRegime: null,
     percentiles: {}, indicators: [],
     version: CURRENT_REGIME_VERSION,
@@ -39,6 +42,7 @@ test("fetchRegimeSnapshots: chronological history + latest = most recent", async
   expect(history.map((h) => h.date)).toEqual(["1991-03-01", "1991-03-02", "1991-03-03", "1991-03-04"]);
   expect(latest!.date).toBe("1991-03-04");
   expect(latest!.composite).toBeCloseTo(0.4, 9);
+  expect(latest!.compositeRank).toBe(0.4);
 });
 
 test("getRegimeSnapshots route clamps range to [1, 3650]", async () => {
