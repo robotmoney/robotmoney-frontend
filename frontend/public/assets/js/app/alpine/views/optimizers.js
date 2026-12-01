@@ -205,9 +205,9 @@ export function registerOptimizersView(Alpine) {
       if (snap?.methodology === LABELS_FROM && l && STATES.includes(l.regime)) {
         return { state: l.regime, date: l.date, composite: l.composite ?? null, compositeRank: l.compositeRank, cuts: l.bucketThresholds || null };
       }
-      // The committed data file's regime_model.composite is the rank the label
-      // is cut on (it predates compositeRank, issue 1798): with no rank beside
-      // it, the dial reads it as the label series, as an older API's composite.
+      // The data file's regime_model carries the composite (the panel mean) and
+      // compositeRank (the label series) as the route serves them (issue 1798);
+      // a regime_model with no rank reads its composite as both.
       const rm = this.data?.regime_model;
       return rm && STATES.includes(rm.state) ? { state: rm.state, date: rm.date, composite: rm.composite ?? null, compositeRank: rm.compositeRank, cuts: null } : null;
     },
