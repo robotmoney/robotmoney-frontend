@@ -41,6 +41,7 @@ import {
   freezeVintage,
   findVintageByRunAndTool,
   loadCommittedInputs,
+  rememberCommittedRead,
   regimeStorageKeysForAll,
   loadFrozenVintage,
   VintageConflictError,
@@ -852,7 +853,10 @@ async function handleAnalyticsUnbounded(req: Request, url: URL): Promise<{ statu
     if (methodologies.some((m) => !isRegimeVersion(m))) {
       return { status: 400, body: { error: `methodology must be one of ${REGIME_VERSIONS.join(", ")}` } };
     }
-    return { status: 200, body: await loadCommittedInputs(regimeStorageKeysForAll(methodologies), asof, undefined, knownBy ?? undefined) };
+    const read = await loadCommittedInputs(regimeStorageKeysForAll(methodologies), asof, undefined, knownBy ?? undefined);
+    // Issue 1785: the run sends these versionIds back to POST vintages; the freeze takes their rows from here.
+    rememberCommittedRead(read);
+    return { status: 200, body: read };
   }
 
   // Issue 1753: the kept days of a methodology frozen beside the main kind
