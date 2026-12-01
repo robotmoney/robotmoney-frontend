@@ -249,3 +249,16 @@ export const COMPOSITE_AREA = {
   above: { line: REGIME.risk_on, fill: rgba(REGIME.risk_on, 0.16) },
   below: { line: REGIME.risk_off, fill: rgba(REGIME.risk_off, 0.14) },
 };
+
+/**
+ * A composite reading's dot (the chart's latest-value dot and its hover tip's
+ * mark): the regime colour of the band the reading sits in, neutral grey from
+ * the lower cut up to the upper one, risk-on green at or above the upper cut,
+ * risk-off beacon below the lower one (owner, 2026-12-01). Only the dot reads
+ * the cuts; the line and its fill keep splitting at COMPOSITE_AREA.base.
+ * @param {number | null | undefined} v @param {number} [riskOff] @param {number} [riskOn]
+ */
+export function compositeDotColor(v, riskOff = 0.33, riskOn = 0.67) {
+  if (v == null || !Number.isFinite(+v)) return REGIME.neutral;
+  return +v >= riskOn ? REGIME.risk_on : +v < riskOff ? REGIME.risk_off : REGIME.neutral;
+}

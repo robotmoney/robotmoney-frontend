@@ -154,7 +154,7 @@
                 <template x-for="b in yearBands()" :key="b.key"><i :style="`left:${b.left}%;width:${b.width}%;background:${b.bg}`"></i></template>
               </div>
               <div class="rr-area__svg" x-html="yearSvg()"></div>
-              <template x-if="yearLast()"><i class="hm-reg__last" :style="`left:${yearLast().left}%;top:${yearLast().top}%`" aria-hidden="true"></i></template>
+              <template x-if="yearLast()"><i class="hm-reg__last" :style="`left:${yearLast().left}%;top:${yearLast().top}%;background:${yearLast().color}`" aria-hidden="true"></i></template>
               <template x-if="yearPoint()"><div class="rr-area__cross" :style="`left:${yearPoint().left}%`"></div></template>
               <template x-if="yearPoint()">
                 <div class="rr-area__tip" :class="{ 'is-left': yearPoint().left > 62, 'is-past-mid': yearPoint().left > 50 }" :style="`left:${yearPoint().left}%`">
