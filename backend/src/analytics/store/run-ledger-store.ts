@@ -308,9 +308,10 @@ const insertVintageMembers = registerQuery({
   purpose: "Persist a vintage's membership as runs of consecutive version ids, one unnest statement, in the transaction that froze it (issues #1035, 1785).",
   callers: [ANALYTICS_ROUTE],
   probe: {
+    // The call site's statement itself; empty arrays insert no row, so no parent row is needed.
     statement: `INSERT INTO analytics_vintage_members (vintage_id, source_value_version_id, last_source_value_version_id, source_key)
-          SELECT $1::bigint, u.f, u.l, u.k FROM unnest($2::bigint[], $3::bigint[], $4::text[]) AS u(f, l, k) WHERE false`,
-    params: [1, "{1}", "{NULL}", "{probe}"],
+          SELECT $1::bigint, u.f, u.l, u.k FROM unnest($2::bigint[], $3::bigint[], $4::text[]) AS u(f, l, k)`,
+    params: [1, "{}", "{}", "{}"],
   },
 });
 
