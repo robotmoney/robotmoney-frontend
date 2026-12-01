@@ -272,10 +272,12 @@ test.describe("on a phone", () => {
     // The holdings and model tables scroll in their box; the empty rebalances
     // table fits, so its fact line reads whole.
     expect(widths.wraps.map((w) => [/vlt__(hold|model|rb)/.exec(w.table)![1], w.scrolls])).toEqual([["hold", true], ["rb", false], ["model", true]]);
-    // The judge's chip sits under its label, as every other figure does.
+    // The judge's chip sits beside its label on the strip's one hairline row,
+    // as every other figure does, and inside the page.
     const judged = page.locator("#swarm .rr-meta__i").filter({ hasText: "Judge advised" });
     const [label, chip] = await Promise.all([judged.boundingBox(), judged.locator(".rr-advice-badge").boundingBox()]);
-    expect(chip!.y - label!.y).toBeGreaterThan(12);
+    expect(Math.abs(chip!.y + chip!.height / 2 - (label!.y + label!.height / 2))).toBeLessThan(4);
+    expect(chip!.x + chip!.width).toBeLessThanOrEqual(390);
     // The lede ends above the hero art, which drops below the text.
     const [lede, art] = await Promise.all([page.locator(".vlt .a2-hero__lede").boundingBox(), page.locator(".vlt .a2-hero__viz").boundingBox()]);
     expect(art!.y).toBeGreaterThanOrEqual(lede!.y + lede!.height);

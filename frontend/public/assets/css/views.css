@@ -1790,29 +1790,17 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
 .rr-when .rm-sphase { font-size: 0.625rem; }
 .rr-links { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1rem 0 0; font-size: 0.75rem; color: var(--color-text-soft); }
 
-/* Facts as a ruled grid: a mono label over a 20px figure, each cell as wide
-   as the row allows and never narrower than 10rem (RM-224). */
-.rr-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); align-items: start;
-  gap: 0; padding: 0; border-top: 1px solid var(--color-border); font-size: 0.75rem; color: var(--color-text-muted); }
+/* Facts as label and figure on one hairline row, not as bordered chips. */
+.rr-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.5rem; padding: 0.75rem 0;
+  border-block: 1px solid var(--color-border); font-size: 0.75rem; color: var(--color-text-muted); }
 /* A row of facts that opens a section, above a figure: clear of it. */
 .rr-meta--lead { margin-bottom: 1.5rem; }
-.rr-meta__i { display: flex; flex-direction: column; align-items: flex-start; gap: 0.375rem; padding: 1rem 1.5rem 1rem 0;
-  white-space: normal; font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.08em;
-  text-transform: uppercase; color: var(--color-text-muted); }
+.rr-meta__i { display: inline-flex; align-items: center; gap: 0.5rem; white-space: nowrap; }
 /* A list of names in the strip (a session's absent members) wraps within the
    column; one row of them ran past a phone's edge. */
-/* A list of names (who is still to file) takes the strip's whole row, at body size, so a name never breaks. */
-.rr-meta__i--list { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; column-gap: 1rem; row-gap: 0.25rem; white-space: normal; }
+.rr-meta__i--list { flex-wrap: wrap; row-gap: 0.25rem; white-space: normal; }
 .rr-meta__i--list > a { white-space: nowrap; }
-.rr-meta__i--list > a, .rr-meta__i--list > .rr-lnk { font-size: 1rem; }
-/* A label with its (i) keeps the tip beside it; the figure takes the row under both. */
-.rr-meta__i:has(> .rm-tip):not(.rr-meta__i--list) { display: grid; grid-template-columns: max-content 1fr; align-items: center;
-  justify-items: start; gap: 0.375rem; }
-.rr-meta__i:has(> .rm-tip):not(.rr-meta__i--list) > :not(.rm-tip) { grid-column: 1 / -1; }
 .rr-meta__i b { font-family: var(--font-mono); font-weight: 500; color: var(--color-text); font-variant-numeric: tabular-nums; }
-/* The figure under the label: sans at 20px. */
-.rr-meta__i > b, .rr-meta__i > a, .rr-meta__i > .rr-lnk { font-family: var(--font-sans); font-size: 1.25rem; font-weight: 400;
-  letter-spacing: 0; text-transform: none; color: var(--color-text); }
 /* A copy button beside a figure in the strip (a member's referral code): the
    footer's outlined Copy, sized to the row, with a square copy mark. */
 .rr-copy { display: inline-flex; align-items: center; gap: 0.375rem; min-height: 1.75rem; padding: 0 0.5rem;
@@ -1824,9 +1812,6 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
 .rr-meta__i i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
 /* The live mark stays square beside the round regime dot it would inherit. */
 .rr-meta__i .rm-pulse { width: 0.4rem; height: 0.4rem; border-radius: 0; }
-/* A reading dot before a figure sits beside it, not above it. */
-.rr-meta__i > i:not(.rm-pulse) { margin: 0.6875rem 0 -1.5625rem; }
-.rr-meta__i > i:not(.rm-pulse) + b, .rr-meta__i > i:not(.rm-pulse) + span { padding-left: 1rem; }
 .rr-meta__lnk { position: relative; margin-left: auto; }
 /* A 13px (i) and a 21px link are too small to hit on a phone, and the tip is
    the only way to learn what a figure means: each gets an invisible tap area. */
@@ -2806,7 +2791,6 @@ a.sv__vfy { text-decoration: none; }
   .sbj #latest .rr-block .rm-tip__bub { width: min(31rem, 80vw); max-width: min(31rem, calc(100vw - 2rem)); }
   .sbj #latest .sbj__lens .rm-tip__bub { width: min(40rem, 80vw); max-width: min(40rem, calc(100vw - 2rem)); }
 }
-.sbj .rr-meta__i > .rm-tip--label > .rm-tip__btn--text { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; }
 /* Judge, swarm view, disagreements: three ruled cells, stacked on a phone. */
 .sbj__three { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); margin-top: 1.5rem; border: 1px solid var(--color-border); }
 .sbj__three > div { padding: 1.25rem 1.5rem; border-right: 1px solid var(--color-border); }
@@ -2865,8 +2849,6 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
   .sbj .rr-crumbs, .sma .rr-crumbs { margin-bottom: 1.25rem; }
   .sbj .rr-head, .sma .rr-head { padding-bottom: 1rem; }
   .sbj .rr-head .sv__eyebrow, .sma .rr-head .sv__eyebrow { margin-bottom: 0.5rem; }
-  .rr-meta--head .rr-meta__i { padding: 0.625rem 1rem 0.625rem 0; gap: 0.25rem; }
-  .rr-meta--head .rr-meta__i > b, .rr-meta--head .rr-meta__i > a, .rr-meta--head .rr-meta__i > .rr-lnk { font-size: 1.0625rem; }
   .rr-live { margin-top: 1rem; padding: 0.75rem 1rem 0.875rem; }
   .rr-lede-box ~ .rr-links { margin-top: 0.75rem; }
   .rr-live__facts { margin-top: 0.5rem; }
@@ -2896,10 +2878,7 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .sma .rr-table i[data-mark], .sma .rr-table th i[data-mark] { display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.5rem; vertical-align: 0.05em; }
 .sma .rr-table .q { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sma .rr-table tfoot th, .sma .rr-table tfoot td { font-weight: 500; color: var(--color-text); border-top: 1px solid var(--color-border-light); }
-.sma .rr-meta__i > .rm-tip--label > .rm-tip__btn--text { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; }
 .sma .rr-vfy .sv__vfy-label { text-transform: none; }
-/* On a phone a long label wraps beside its (i), inside its column. */
-.sma .rr-meta__i:has(> .rm-tip):not(.rr-meta__i--list) { grid-template-columns: minmax(0, auto) 1fr; }
 /* The scroll box holds its table's positioned marks, so a phone does not scroll sideways. */
 .sma .rr-tablewrap { position: relative; }
 .sma .rm-tip__bub { width: min(22rem, 80vw); max-width: min(22rem, calc(100vw - 2rem)); }
@@ -2989,12 +2968,6 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
   .mpf .a2-hero__inner > * { grid-column: 1; }
 }
 .mpf__body { max-width: 80rem; margin: 0 auto; padding: 0 1.5rem; overflow-x: clip; box-sizing: border-box; }
-.mpf__meta { border-top: 0; }
-/* A dot before a linked value: the value clears the dot as a <b> does. */
-.mpf__meta .rr-meta__i > i ~ a, .mpf__meta .rr-meta__i > i ~ b { padding-left: 1rem; }
-/* The advice badge is the value, on the value's line, and its own tip. */
-.mpf__meta .rr-meta__i.mpf__advice:has(> .rm-tip) { display: flex; flex-direction: column; align-items: flex-start; }
-.mpf__meta .mpf__advice > .rm-tip { margin-top: 0.375rem; }
 /* The advice badge is its own tooltip trigger: no dotted rule under a badge. */
 .mpf__badgebtn { text-decoration: none; }
 .mpf__badgebtn .sv__stance-badge { cursor: default; }
@@ -3147,8 +3120,6 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 /* Full width, its 77rem column set by the padding: the clip edge is then the
    window's, so a first-column tip nudged inside the page is never cut off. */
 .vlt__body { padding: 0 max(1.5rem, calc((100% - 77rem) / 2)); overflow-x: clip; }
-.vlt__meta { border-top: 0; }
-.vlt__meta .rr-meta__i { font-size: 0.8125rem; color: var(--color-text-muted); }
 .vlt__box { margin: 0.5rem 0 0; padding: 0.875rem 1rem; border: 1px solid var(--color-border); background: var(--color-surface); font-size: 0.875rem; line-height: 1.6; color: var(--color-text-soft); }
 .vlt__box .rr-k { display: inline; margin-right: 0.75rem; }
 .vlt__box--warn { border-color: color-mix(in srgb, var(--color-warn) 45%, transparent); }
@@ -3195,10 +3166,8 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .vlt__legal p { margin: 0; font-size: 0.875rem; line-height: 1.65; color: var(--color-text-muted); }
 .vlt__faq .rr-disc:last-child > .rr-disc__btn { border-bottom: 0; }
 .vlt__faq p { margin: 0; font-size: 0.875rem; line-height: 1.65; color: var(--color-text-soft); }
-.vlt__swarm .rr-meta { border-top: 0; padding-top: 0; }
 .vlt__swarmline { margin: 0.75rem 0 0; }
 .vlt__badges { display: inline-flex; flex-wrap: wrap; gap: 0.5rem; }
-.vlt .rr-meta > .rr-lnk { font-size: 0.875rem; }
 .vlt .rm-chips { align-self: center; }
 .vlt #important { border-bottom: 0; }
 .vlt__updated { margin: 0.75rem 0 0; font-size: 0.875rem; color: var(--color-text-muted); }
@@ -3208,7 +3177,6 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .vlt .vlt__linkbtn:hover, .vlt .vlt__linkbtn:focus-visible { border-bottom-color: var(--color-link); }
 .vlt .rr-dl dt .rm-tip__btn--text { font: inherit; color: inherit; }
 .vlt .vlt__badgebtn { width: auto; height: auto; display: inline-flex; padding: 0; border: 0; border-radius: 0; background: none; cursor: help; text-decoration: none; }
-.vlt .rr-meta__i > .rm-tip--label > .rm-tip__btn--text { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; }
 .vlt .rm-tip__bub { width: min(24rem, 80vw); max-width: min(24rem, calc(100vw - 2rem)); }
 /* On a phone the bubble is the shared pinned sheet, edge to edge, so a tip
    keeps to two lines. */

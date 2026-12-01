@@ -50,7 +50,7 @@
 
         <!-- The page's facts: what the book is worth, the latest session and
              what the judge advised, and the regime it was read in. -->
-        <div class="rr-meta rr-meta--head">
+        <div class="rr-meta">
           <template x-if="holdingsState() === 'current'">
             <span class="rr-meta__i"><span x-text="valueWord()"></span> <b x-text="fmtUsd(pricedTotal())"></b></span>
           </template>

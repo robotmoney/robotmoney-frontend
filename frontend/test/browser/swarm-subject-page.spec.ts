@@ -329,7 +329,7 @@ test("a session in progress: one summary under the facts strip, and none inside 
     while (n && n.tagName === "TEMPLATE") n = n.nextElementSibling;
     return [p?.className, n?.id];
   });
-  expect(order).toEqual(["rr-meta rr-meta--head", "profile"]);
+  expect(order).toEqual(["rr-meta", "profile"]);
   // Not drawn again inside the latest session, which stays the published one.
   await expect(page.locator("#latest .rm-sphase")).toHaveText("published");
   await expect(page.locator("#latest .rr-note").first()).toContainText("stays the latest until the one in progress is published");
