@@ -2,8 +2,8 @@
 // the analytics report stage (analytics/report/projections.ts); these handlers
 // only parse/clamp request params and forward. API paths, DTOs, and response
 // shapes are unchanged.
-import { fetchRegimeSnapshots, fetchLatestResearchSignal, toRegimeSummary, fetchNewestPortfolioBacktests } from "../../analytics/report/projections.ts";
-import { computeRegimeStaleness } from "../../analytics/report/regime-projection.ts";
+import { fetchRegimeSnapshots, fetchLatestResearchSignal, toRegimeSummary, fetchNewestPortfolioBacktests, fetchServedCompositeOn } from "../../analytics/report/projections.ts";
+import { computeRegimeStaleness, storesCompositeRank } from "../../analytics/report/regime-projection.ts";
 import { shapeOptimizers } from "../../analytics/report/optimizers.ts";
 import type { OptimizersResponse } from "@robotmoney/contract";
 import { REGIME_VERSIONS, isRegimeVersion, type RegimeVersion } from "../../analytics/analyze/regime-versions.ts";
@@ -114,10 +114,15 @@ export async function optimizersResponse(url: URL): Promise<{ status: number; bo
     const body: OptimizersResponse = { latest: null, staleness: { ...computeRegimeStaleness(null, today) }, source: "ledger", methodology: v };
     return { status: 200, body };
   }
+  // Issue 1798: a v5 artifact holds the composite's rank; the served composite
+  // is the 1/n panel mean of that line's row on the artifact's as-of day.
+  const m = found.element.methodology;
+  const composite = isRegimeVersion(m) && storesCompositeRank(m) ? await fetchServedCompositeOn(m, found.element.regime_model.date) : undefined;
   const latest = shapeOptimizers(found.element, {
     checksum: found.checksum,
     run: { runId: found.runId, artifactId: found.artifactId, vintageId: found.vintageId, methodology: found.methodology },
     includeBacktests,
+    ...(composite !== undefined ? { composite } : {}),
   });
   const body: OptimizersResponse = {
     latest,
@@ -153,7 +158,8 @@ export async function getRegimeSnapshots(url: URL) {
 }
 
 // GET /api/dashboards/regime-snapshots?view=summary → today's classifier read
-// alone (~500 bytes against ~500 KB): composite, the three panel indices,
+// alone (~500 bytes against ~500 KB): composite (the 1/n panel mean), its rank
+// compositeRank (v5, the series the label is cut on), the three panel indices,
 // their labels, and staleness. A separate function (rather than a branch
 // inside getRegimeSnapshots) so that function's return type stays the single
 // { latest, history, staleness } shape every existing caller already expects

@@ -42,7 +42,7 @@ function sdkRows(run: KeptRegimeRun, input: RawIndicatorHistory, asof: string) {
   const extras = { spx: cutAtAsof(input["SPX"] ?? [], asof), eth: cutAtAsof(input["ETH"] ?? [], asof), tbill3m: cutAtAsof(input["TBILL3M"] ?? [], asof) };
   const labels = { regime: record.regime, panelRegimes: record.panelRegimes, panels: PANELS };
   const backtest = stripDailyFromSnapshot(computeBacktest(record.dateAxis, labels, extras, REGIME_BACKTEST_RULES.v5));
-  const correlations = computeCorrelations(record.dateAxis, { composite: record.composite, panelIndices: record.panelIndices, panels: PANELS }, extras);
+  const correlations = computeCorrelations(record.dateAxis, { composite: record.composite, compositeRank: record.compositeRank, panelIndices: record.panelIndices, panels: PANELS }, extras); // the composite row reads compositeRank (issue 1798)
   const rows = keptRegimeRows(run, { source: "fixture", backtest, correlations });
   return { rows, backtest, labels, extras };
 }

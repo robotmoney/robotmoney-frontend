@@ -381,7 +381,9 @@ export function inputsDigest(input: JudgeInput, scheme: string = DIGEST_SCHEME):
  */
 //
 // derivation-v1: `regimeComposite` is `regimeSummary.composite_percentile`.
-// derivation-v2 (issue 1660): `regimeComposite` is `regimeSummary.composite`.
+// derivation-v2 (issue 1660): `regimeComposite` is `regimeSummary.composite`,
+// since issue 1798 the served 1/n panel mean (a v5 summary carries its rank
+// beside it as `composite_rank`, which no digest reads).
 export const DIGEST_SCHEME = "derivation-v2" as const;
 
 /** Every scheme `canonicalizeDigestInputs()` can still recompute, oldest first. */

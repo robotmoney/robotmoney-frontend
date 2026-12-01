@@ -130,7 +130,11 @@ export const REGIME_OBSERVATION_WINDOWS: Readonly<Record<RegimeVersion, boolean>
 /** The composite rule of every version when an included panel has no index on a day (issue 1741; MissingPanelRule). */
 export const REGIME_MISSING_PANEL: Readonly<Record<RegimeVersion, MissingPanelRule>> = view((m) => m.rules.missingPanel);
 
-/** How every version normalises its composite (issue 1753; CompositeNormalisation). A preset that states none reads "none". */
+/**
+ * How every version normalises its composite (issue 1753; CompositeNormalisation).
+ * A preset that states none reads "none". "percentile" produces compositeRank
+ * beside the composite, never a new composite (issue 1798).
+ */
 export const REGIME_COMPOSITE_NORMALISATION: Readonly<Record<RegimeVersion, CompositeNormalisation>> = view((m) => m.rules.compositeNormalisation ?? "none");
 
 /**

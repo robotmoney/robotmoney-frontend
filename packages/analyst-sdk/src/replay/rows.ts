@@ -21,6 +21,7 @@ import { ALL_PANELS, INDICATORS, type Indicator, type Panel } from "../analyze/i
 import { REGIME_REGISTRY, REGIME_WEIGHT_REFRESH } from "../analyze/regime-versions.ts";
 import type { KeptRegimeRun } from "../analyze/kept-regime.ts";
 import type { RunPrepared, RunResult } from "../run.ts";
+import { labelSeries } from "../engine/combine.ts";
 
 /** The dashboard-level blobs and the provenance a run's rows carry. */
 export interface PublishedRowsOptions {
@@ -104,7 +105,8 @@ function recomputedRows(run: RunResult, opts: PublishedRowsOptions): RegimeSnaps
       : null;
     rows.push({
       date: dateAxis[i]!,
-      composite: nn(r2.composite[i]),
+      // The stored `composite` cell holds the label series: under v5 the rank (issue 1798).
+      composite: nn(labelSeries(r2)[i]),
       compositePercentile: nn(r2.compositePercentile[i]),
       regime: r2.regime[i] ?? null,
       macroRegime: r2.macroRegime?.[i] ?? null,
@@ -141,11 +143,12 @@ function keptRows(run: KeptRegimeRun, opts: PublishedRowsOptions): RegimeSnapsho
   const rows: RegimeSnapshotRow[] = [];
   for (const day of run.computed) {
     const i = at.get(day.date)!;
-    if (!Number.isFinite(record.compositeMean[i])) continue;
+    if (!Number.isFinite(record.composite[i])) continue;
     const isAsof = i === lastIdx;
     rows.push({
       date: day.date,
-      composite: nn(record.composite[i]),
+      // The stored `composite` cell holds compositeRank under v5 (issue 1798): servedComposite maps it at read time.
+      composite: nn(labelSeries(record)[i]),
       compositePercentile: null,
       regime: record.regime[i] ?? null,
       macroRegime: record.panelRegimes.macro?.[i] ?? null,

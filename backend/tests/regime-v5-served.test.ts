@@ -20,6 +20,7 @@ import { noopTelemetrySink } from "../src/analytics/telemetry.ts";
 import { runProducerOnce } from "../src/producer/index.ts";
 import { CURRENT_REGIME_VERSION, REGIME_ARTIFACT_KIND } from "../src/analytics/analyze/regime-versions.ts";
 import { computeRegimeSnapshotStaleness, type RegimeSnapshotRow } from "../src/analytics/report/regime-projection.ts";
+import { panelMean } from "../../packages/analyst-sdk/src/engine/combine.ts";
 import { getOverviewProjection } from "../src/admin/overview.ts";
 import * as epoch from "../src/swarm/domain.ts";
 import { buildBriefBody, buildRegimeSummary } from "../src/swarm/domain.ts";
@@ -238,5 +239,65 @@ describe("every other reader reads the served v5 line, with v4 rows in regime_sn
       expect((res!.body as { dates: string[] }).dates).toEqual([d]);
     }
     expect(await regimeTable()).toBe(tableBefore);
+  });
+});
+
+// Issue 1798 (D100): the v5 composite is the 1/n panel mean, and its rank since
+// inception is a separate field, compositeRank. The stored cell keeps the rank:
+// servedComposite maps it at read time on every reader.
+describe("every served v5 row carries the panel mean as composite and the stored rank as compositeRank (issue 1798)", () => {
+  const storedRows = async (): Promise<Map<string, RegimeSnapshotRow>> => {
+    const [art] = await sql<{ payload_bytes: Uint8Array }[]>`
+      SELECT payload_bytes FROM analytics_output_snapshots WHERE run_id = ${ticks[0]!.runs[0]!.id}::bigint AND artifact_kind = ${REGIME_ARTIFACT_KIND.beside}`;
+    const rows = JSON.parse(new TextDecoder().decode(art!.payload_bytes)) as RegimeSnapshotRow[];
+    return new Map(rows.map((r) => [r.date, r]));
+  };
+
+  test("on every served day the composite is panelMean of the panel indices, bit for bit, and compositeRank is the stored cell", async () => {
+    const stored = await storedRows();
+    const dflt = await regimeAnswer("?range=3650");
+    const served = [...dflt.body.history, dflt.body.latest];
+    let checked = 0;
+    for (const h of served) {
+      const indices = [h.macroIndex, h.onchainIndex, h.factorIndex].map((v: number | null) => (v == null ? NaN : v));
+      expect(Object.is(h.composite, panelMean(indices, "rebase")), h.date).toBe(true);
+      const s = stored.get(h.date);
+      if (s) {
+        expect(Object.is(h.compositeRank, s.composite), h.date).toBe(true);
+        checked += 1;
+      }
+      expect(h.compositeRank).toBeGreaterThanOrEqual(0);
+      expect(h.compositeRank).toBeLessThanOrEqual(1);
+      expect(h.compositePercentile).toBeNull();
+    }
+    expect(checked).toBeGreaterThan(1000);
+    // Two figures, not one: the stored rank is not the mean.
+    expect(served.some((h) => h.composite !== h.compositeRank)).toBe(true);
+    const keys = Object.keys(dflt.body.latest);
+    expect(keys.indexOf("compositeRank")).toBe(keys.indexOf("composite") + 1);
+  });
+
+  test("the summary view, the swarm brief and the session summary carry the same two figures", async () => {
+    const latest = v5Rows.at(-1);
+    const r = await getRegimeSnapshotsSummary(new URL(`http://backend.test${ROUTES.dashboards.regimeSnapshots}?view=summary`));
+    expect(r.summary).toMatchObject({ composite: latest.composite, compositeRank: latest.compositeRank });
+    const subjectId = await activeSubject(`v5_rank_${crypto.randomUUID().slice(0, 8)}`, 1800);
+    const session = await epoch.openSession(subjectId);
+    const [s] = await sql<any[]>`SELECT * FROM swarm_sessions WHERE id = ${session.id}`;
+    const { body } = await buildBriefBody(s, new Date().toISOString(), undefined, sql);
+    const regime = body["regime"] as Record<string, unknown>;
+    expect({ composite: regime.composite, composite_rank: regime.composite_rank }).toEqual({ composite: latest.composite, composite_rank: latest.compositeRank });
+    const summary = await buildRegimeSummary(DAYS[2]);
+    const round4 = (v: number) => Math.round(v * 1e4) / 1e4;
+    expect({ composite: summary.composite, composite_rank: summary.composite_rank }).toEqual({ composite: round4(latest.composite), composite_rank: round4(latest.compositeRank) });
+  });
+
+  test("v4 keeps its composite and compositePercentile, with compositeRank null", async () => {
+    const v4 = await regimeAnswer("?range=3650&methodology=v4");
+    const before = v4Before.body as { history: Record<string, unknown>[]; latest: Record<string, unknown> };
+    for (const [i, h] of (v4.body.history as Record<string, unknown>[]).entries()) {
+      expect({ composite: h.composite, compositePercentile: h.compositePercentile, compositeRank: h.compositeRank }).toEqual({ composite: before.history[i]!.composite, compositePercentile: before.history[i]!.compositePercentile, compositeRank: null });
+    }
+    expect(v4.body.latest.compositeRank).toBeNull();
   });
 });

@@ -31,11 +31,13 @@ import {
   fitPanelWeights,
   keptDayOf,
   keptRegimeRows,
+  panelMean,
   parseRawHistory,
   prepareRegimeInputs,
   requireComplete,
   runRegime,
   scoreDays,
+  servedComposite,
   smoothRegimes,
   toHistory,
   walkForward,
@@ -229,7 +231,7 @@ describe("the day (issue 1753)", () => {
     const later = computeKeptRegime(smallRaw(), { ...small, asof: addDays(START, cut), start: START, kept });
     const i = cut;
     expect(same(later.record.composite[i]!, first.record.composite[i]!)).toBe(true);
-    expect(same(later.record.compositeMean[i]!, first.record.compositeMean[i]!)).toBe(true);
+    expect(same(later.record.compositeRank![i]!, first.record.compositeRank![i]!)).toBe(true);
     expect(later.record.regime[i]).toBe(first.record.regime[i]!);
     for (const p of ALL_PANELS) expect(later.record.panelRegimes[p]![i]).toBe(first.record.panelRegimes[p]![i]!);
     // It publishes exactly one row, its own day; the first run publishes every day that has a composite mean.
@@ -258,7 +260,9 @@ describe("the kept record (issue 1753)", () => {
   const record = deriveKeptRecord(axis, days);
   const dayAt = new Map(days.map((d) => [d.date, d]));
 
-  test("the composite mean is the mean of the panels present; undefined on a gap or when none is present", () => {
+  test("the composite is the mean of the panels present; undefined on a gap or when none is present", () => {
+    // Issue 1798: compositeMean is a deprecated alias of the composite, the same array.
+    expect(record.compositeMean).toBe(record.composite);
     axis.forEach((date, i) => {
       const d = dayAt.get(date);
       const present = d ? PANELS.map((p) => d.panelIndices[p]!).filter(Number.isFinite) : [];
@@ -273,31 +277,32 @@ describe("the kept record (issue 1753)", () => {
     expect(record.compositeMean[22]!).toBeCloseTo((d22.panelIndices["macro"]! + d22.panelIndices["onchain"]!) / 2, 15);
   });
 
-  test("the composite is the mid-rank within every kept mean up to the day, defined from the 30th mean", () => {
+  test("compositeRank is the composite's mid-rank within every kept mean up to the day, defined from the 30th mean", () => {
+    const rank = record.compositeRank!;
     const seen: number[] = [];
     axis.forEach((_, i) => {
-      const m = record.compositeMean[i]!;
+      const m = record.composite[i]!;
       if (!Number.isFinite(m)) {
-        expect(record.composite[i]!).toBeNaN();
+        expect(rank[i]!).toBeNaN();
         return;
       }
       seen.push(m);
       if (seen.length < 30) {
-        expect(record.composite[i]!).toBeNaN();
+        expect(rank[i]!).toBeNaN();
         return;
       }
       const below = seen.filter((v) => v < m).length;
       const equal = seen.filter((v) => v === m).length;
-      expect(record.composite[i]!).toBe((below + 0.5 * equal) / seen.length);
+      expect(rank[i]!).toBe((below + 0.5 * equal) / seen.length);
     });
     // 30 means are present on day 31 (days 0..31 without the gap and the empty day).
-    expect(record.composite[30]!).toBeNaN();
-    expect(Number.isFinite(record.composite[31]!)).toBe(true);
-    expect(record.composite).toEqual(rollingPercentileRank(record.compositeMean, Infinity));
+    expect(rank[30]!).toBeNaN();
+    expect(Number.isFinite(rank[31]!)).toBe(true);
+    expect(rank).toEqual(rollingPercentileRank(record.composite, Infinity));
   });
 
-  test("labels equal smoothRegimes on the composite and on each panel index", () => {
-    expect(record.regime).toEqual(smoothRegimes(record.composite, bucketFn));
+  test("labels equal smoothRegimes on compositeRank and on each panel index", () => {
+    expect(record.regime).toEqual(smoothRegimes(record.compositeRank!, bucketFn));
     for (const p of ALL_PANELS) expect(record.panelRegimes[p]).toEqual(smoothRegimes(record.panelIndices[p]!, bucketFn));
     expect(record.regime.filter((l) => l !== null).length).toBeGreaterThan(40);
   });
@@ -308,6 +313,7 @@ describe("the kept record (issue 1753)", () => {
     const shorter = deriveKeptRecord(axis.slice(0, 60), days.filter((d) => d.date <= axis[59]!));
     for (let i = 0; i < 60; i++) {
       expect(same(shorter.composite[i]!, record.composite[i]!)).toBe(true);
+      expect(same(shorter.compositeRank![i]!, record.compositeRank![i]!)).toBe(true);
       expect(shorter.regime[i]).toBe(record.regime[i]!);
     }
   });
@@ -450,7 +456,7 @@ describe("runRegime with version v5 (issue 1753)", () => {
     expect(engine.dateAxis).toEqual(run.dateAxis);
     for (let i = 0; i <= last; i++) {
       expect(same(engine.composite[i]!, run.result.composite[i]!)).toBe(true);
-      expect(same(engine.compositeMean![i]!, run.result.compositeMean![i]!)).toBe(true);
+      expect(same(engine.compositeRank![i]!, run.result.compositeRank![i]!)).toBe(true);
       expect(engine.regime[i]).toBe(run.result.regime[i]!);
       for (const panel of PANELS) {
         expect(same(engine.panelIndices[panel]![i]!, run.result.panelIndices[panel]![i]!)).toBe(true);
@@ -459,6 +465,44 @@ describe("runRegime with version v5 (issue 1753)", () => {
     }
     expect(engine.weightsByPanel).toEqual(run.result.weightsByPanel);
     expect(engine.weightFitDate).toBe(asof);
+  });
+
+  // Issue 1798: the composite is the 1/n panel mean and compositeRank its rank. The stored cell keeps the rank, and
+  // servedComposite, the one read-time mapping, serves both from a stored row.
+  test("servedComposite maps every labelled stored row to the kept record's composite and its stored rank, bit for bit", () => {
+    const kept = run.keptRun!;
+    const { record } = kept;
+    const at = new Map(record.dateAxis.map((d, i) => [d, i]));
+    const rows = keptRegimeRows(kept, { source: "fixture" });
+    const labelled = rows.filter((r) => r.regime != null);
+    expect(labelled.length).toBeGreaterThan(1000);
+    for (const r of labelled) {
+      const i = at.get(r.date)!;
+      // The stored cell is the rank (no stored byte changes); the label is cut on it.
+      expect(Object.is(r.composite, record.compositeRank![i]!)).toBe(true);
+      const served = servedComposite(r);
+      expect(Object.is(served.compositeRank, r.composite)).toBe(true);
+      expect(Object.is(served.composite, record.composite[i]!), r.date).toBe(true);
+      expect(Object.is(served.composite, record.compositeMean[i]!)).toBe(true);
+      expect(Object.is(served.composite, panelMean(PANELS.map((p) => record.panelIndices[p]![i]!), "rebase"))).toBe(true);
+    }
+    // The report names both figures under v5; the composite is the mean.
+    const report = buildReport(run);
+    expect(Object.is(report.regime.composite, record.composite[last]!)).toBe(true);
+    expect(Object.is((report.regime as { compositeRank?: number | null }).compositeRank, record.compositeRank![last]!)).toBe(true);
+  });
+
+  test("servedComposite maps the 2026-11-30 stage row to the composite 0.3202961894102495 and compositeRank 0.018465909090909092", () => {
+    const stage = { date: "2026-11-30", version: "v5", composite: 0.018465909090909092, macroIndex: 0.33213364572366744, onchainIndex: 0.29613291189648355, factorIndex: 0.3326220106105975 };
+    // The audit's 0.32029618941024945 is the plain float sum over 3. The platform's mean is compensated (D78): the
+    // exactly rounded mean, one ulp above it, the number the kept record averaged and ranked.
+    expect(servedComposite(stage)).toEqual({ composite: 0.3202961894102495, compositeRank: 0.018465909090909092 });
+    expect((stage.macroIndex + stage.onchainIndex + stage.factorIndex) / 3).toBe(0.32029618941024945);
+    expect(Math.abs(servedComposite(stage).composite! - 0.32029618941024945)).toBeLessThanOrEqual(Number.EPSILON);
+    // A panel missing that day is left out of the mean (v5's missing-panel rule "rebase").
+    expect(servedComposite({ ...stage, factorIndex: null }).composite).toBe(panelMean([stage.macroIndex, stage.onchainIndex], "rebase"));
+    // v3 and v4 store the mean: served as is, with no rank.
+    for (const version of ["v3", "v4", null, "v2"]) expect(servedComposite({ ...stage, version })).toEqual({ composite: stage.composite, compositeRank: null });
   });
 
   test("an input naming the VIX_TERM denominator keeps it; one that omits it reads the VIX stream", () => {

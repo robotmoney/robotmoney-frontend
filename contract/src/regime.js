@@ -31,9 +31,10 @@ export const REGIME_METHOD = /** @type {const} */ ({
 
 
 /**
- * Classify a regime composite score into its canonical label.
- * composite < 0.33 → "risk_off"; composite >= 0.67 → "risk_on"; else "neutral".
- * @param {number} composite
+ * Classify the series the regime label is cut on into its canonical label:
+ * the composite under v4, its rank since inception (compositeRank) under v5
+ * (issue 1798). value < 0.33 → "risk_off"; value >= 0.67 → "risk_on"; else "neutral".
+ * @param {number} composite the label series
  * @returns {"risk_off" | "neutral" | "risk_on"}
  */
 export function classifyRegime(composite) {

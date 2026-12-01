@@ -83,6 +83,8 @@ describe("package entry exports methodology v5 and the kept record (issue 1753)"
     for (const name of [
       "computeKeptRegime", "keptRegimeRows", "withDerivedSeries", "scoreDays", "fitDay", "keptDayOf", "walkForward", "deriveKeptRecord",
       "panelMean", "smoothRegimes", "bucketFn", "derivedInputIds", "seriesMappingFor", "storedUnderFor",
+      // Issue 1798: the label series and the served composite of a stored row.
+      "labelSeries", "servedComposite", "servedSnapshot", "storesCompositeRank",
     ] as const) {
       expect(typeof sdk[name], name).toBe("function");
     }

@@ -36,6 +36,7 @@ import {
 } from "../analyze/regime-versions.ts";
 import { computeBacktest, stripDailyFromSnapshot } from "../analyze/backtest.ts";
 import { computeCorrelations } from "../analyze/correlations.ts";
+import { labelSeries } from "../engine/combine.ts";
 import { cutAtAsof } from "../prepare.ts";
 import { resolveInputHistory } from "../series-ids.ts";
 import { modelOf, type RegimeModel } from "../model/models.ts";
@@ -242,7 +243,7 @@ function keptRunRows(run: KeptRegimeRun, model: RegimeModel, input: RawIndicator
   let backtest: unknown = null;
   let correlations: unknown = null;
   try {
-    correlations = computeCorrelations(dateAxis, { composite: record.composite, panelIndices: record.panelIndices, panels: [...o.included] }, extras);
+    correlations = computeCorrelations(dateAxis, { composite: labelSeries(record), panelIndices: record.panelIndices, panels: [...o.included] }, extras);
     backtest = stripDailyFromSnapshot(computeBacktest(dateAxis, { regime: record.regime, panelRegimes: record.panelRegimes, panels: [...o.included] }, extras, model.backtest));
   } catch (e) {
     notes.push(`backtest/correlations failed: ${(e as Error).message}`);

@@ -18,7 +18,7 @@ import { CURRENT_REGIME_VERSION, isRegimeVersion, regimeArtifactKindOf } from ".
 import { beginRun } from "../../src/analytics/store/run-ledger-store.ts";
 import { submitTerminalRunPackage } from "../../src/analytics/store/output-snapshot-store.ts";
 import { buildOutputArtifact, buildReportArtifact, type ResearchSignalArtifact } from "../../src/analytics/output-snapshots.ts";
-import type { RegimeSnapshotRow } from "../../src/analytics/report/regime-projection.ts";
+import { storesCompositeRank, type RegimeSnapshotRow } from "../../src/analytics/report/regime-projection.ts";
 import { fixtureDb } from "./fixture-db.ts";
 
 /**
@@ -40,11 +40,16 @@ export function day(offset: number): string {
 /** Noon UTC of a day, as an ISO instant. */
 export const noon = (d: string): string => `${d}T12:00:00Z`;
 
+// Issue 1798: a row of a version that stores the composite's rank (v5) has every
+// panel index equal to `composite`, so its served composite (the panel mean)
+// and its compositeRank (the stored cell) are both `composite`.
+const indicesOf = (composite: number) => (storesCompositeRank(fixtureVersion) ? { macroIndex: composite, onchainIndex: composite, factorIndex: composite } : null);
+
 export function regimeRow(date: string, composite: number, regime = "risk_on"): RegimeSnapshotRow {
   return {
     date, composite, compositePercentile: 0.5, regime,
     macroRegime: null, onchainRegime: null, factorRegime: null,
-    macroIndex: null, onchainIndex: null, factorIndex: null,
+    ...(indicesOf(composite) ?? { macroIndex: null, onchainIndex: null, factorIndex: null }),
     macroPercentile: null, onchainPercentile: null, factorPercentile: null,
     panelWeights: null, version: fixtureVersion, source: "fixture",
     percentiles: {}, indicators: [], panels: null, bucketThresholds: null,
@@ -61,7 +66,7 @@ export function richRegimeRow(date: string, composite: number): RegimeSnapshotRo
   return {
     ...regimeRow(date, composite),
     macroRegime: "neutral", onchainRegime: "risk_on", factorRegime: "risk_off",
-    macroIndex: 0.41, onchainIndex: 0.73, factorIndex: 0.22,
+    ...(indicesOf(composite) ?? { macroIndex: 0.41, onchainIndex: 0.73, factorIndex: 0.22 }),
     macroPercentile: 0.44, onchainPercentile: 0.81, factorPercentile: 0.19,
     panelWeights: { macro: { VIX: 0.55 }, onchain: { DEFI_TVL: 0.45 } },
     percentiles: { VIX: 0.31, DEFI_TVL: 0.88 },

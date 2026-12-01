@@ -14,7 +14,7 @@ import type { RegimeHistoryPoint, RegimeSnapshot } from "@robotmoney/contract";
 // Import the row type from the pure projection module (NOT the store) so this
 // mapper — shared with the root-scoped Playwright stub — never transitively
 // reaches the Postgres client. Keeps the module genuinely I/O-free.
-import { rowToSnapshot, forHistory, type RegimeSnapshotRow } from "./regime-projection.ts";
+import { rowToSnapshot, forHistory, servedSnapshot, type RegimeSnapshotRow } from "./regime-projection.ts";
 import { SNAPSHOT_COLUMNS } from "./published-rows.ts";
 
 // One enriched per-indicator object in the canonical snapshot.
@@ -155,7 +155,8 @@ export function mapEqSnapshotToDto(snap: EqSnapshot): {
   const chronological = [...byDate.values()].sort((a, b) =>
     a.date < b.date ? -1 : a.date > b.date ? 1 : 0,
   );
-  const full = chronological.map((r) => rowToSnapshot(toDbRow(r)));
+  // Served through the same servedSnapshot mapping shapeRegimeSnapshots applies (issue 1798).
+  const full = chronological.map((r) => servedSnapshot(rowToSnapshot(toDbRow(r))) as unknown as RegimeSnapshot);
   const latest = full.length ? full[full.length - 1] : null;
   // Same forHistory projection the live endpoint applies (issue #866a) — the
   // parity this file's header promises, shared by construction.

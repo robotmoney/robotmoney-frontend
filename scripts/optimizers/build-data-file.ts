@@ -27,8 +27,13 @@ const LEX_GOLDEN = join(FIXTURES, "lex-equity-golden/outputs.json");
 export const DATA_FILE = join(ROOT, "frontend/public/data/optimizers.json");
 const SOURCE = "fixture optimizers-page (csv-backups 2026-11-17T000000Z) and lex-equity-golden v5 labels";
 
-/** The data file: the served snapshot without its `run`. */
-export type OptimizersDataFile = Omit<OptimizersSnapshot, "run">;
+/**
+ * The data file: the served snapshot without its `run`. Its regime_model has no
+ * compositeRank (issue 1798): the committed file is not regenerated, and its
+ * `composite` is the element's frozen figure, the series the label is cut on
+ * (the v5 rank), which the page reads as the dial value.
+ */
+export type OptimizersDataFile = Omit<OptimizersSnapshot, "run" | "regime_model"> & { regime_model: Omit<OptimizersSnapshot["regime_model"], "compositeRank"> };
 
 /** The stage's input from the fixture: the golden's v5 labels on a full daily axis and the five stored price series. */
 export function fixtureInput(): PortfolioBacktestsStageInput {
@@ -58,7 +63,8 @@ export function buildDataFile(): OptimizersDataFile {
   const element = computePortfolioBacktests(fixtureInput(), REGIME_PORTFOLIO_BACKTESTS.v5!);
   const { checksum } = buildOutputArtifact("portfolio_backtests", [element]);
   const { run: _run, ...snap } = shapeOptimizers(element, { checksum, run: { runId: "", artifactId: "", vintageId: null, methodology: element.methodology } });
-  return { ...snap, regime_model: { ...snap.regime_model, source: SOURCE } };
+  const { compositeRank, ...model } = snap.regime_model;
+  return { ...snap, regime_model: { ...model, source: SOURCE, composite: compositeRank } };
 }
 
 /** The first path where two JSON values differ (numbers compared as doubles), or null when they are equal. */

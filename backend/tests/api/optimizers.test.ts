@@ -24,6 +24,8 @@ import { REGIME_PORTFOLIO_BACKTESTS, REGIME_VERSIONS } from "../../src/analytics
 import { canonicalStringify } from "../../src/analytics/output-snapshots.ts";
 import { shapeOptimizers, type OptimizersSnapshot as SdkSnapshot, type PortfolioBacktestsElement } from "../../../packages/analyst-sdk/src/report/optimizers.ts";
 import { useCleanDatabase } from "../support/clean-db.ts";
+import { regimeRow } from "../support/regime-publications.ts";
+import type { RegimeSnapshotRow } from "../../src/analytics/report/regime-projection.ts";
 import { optimizersFixtureInput, portfolioArtifact } from "../support/regime-v5.ts";
 
 useCleanDatabase(import.meta.file);
@@ -45,14 +47,14 @@ const TOP_LEVEL = [
 ];
 
 /** A v5 run for `asof` whose terminal package freezes `element`, with a frozen vintage. */
-async function frozenV5Run(asof: string, element: PortfolioBacktestsElement): Promise<string> {
+async function frozenV5Run(asof: string, element: PortfolioBacktestsElement, regimeSnapshots: RegimeSnapshotRow[] = []): Promise<string> {
   const { runId, methodologyVersionId } = await beginRun({
     runKey: crypto.randomUUID(), asof, toolId: "regime", sourceLabel: "fixture",
     methodology: { toolId: "regime", versionLabel: "v5", config: { toolId: "regime", regimeVersion: "v5" } }, buildIdentity: "issue-1767-optimizers-route",
   });
   await directAnalyticsPersistence.freezeVintage({ runId, toolId: "regime", knowledgeTimeCutoff: new Date().toISOString(), marketTimeCutoff: asof, methodologyVersionId, buildIdentity: "issue-1767-optimizers-route" });
   await directAnalyticsPersistence.submitTerminalRunPackage({
-    runId, asof, status: "succeeded", regimeSnapshots: [], researchSignals: [], portfolioBacktests: [element],
+    runId, asof, status: "succeeded", regimeSnapshots, researchSignals: [], portfolioBacktests: [element],
     reportBytes: new TextEncoder().encode(canonicalStringify({ asof, toolId: "regime", results: {} })),
   });
   return runId;
@@ -89,7 +91,11 @@ describe("GET /api/dashboards/optimizers (issue 1767)", () => {
     // An older run first, then the newest one (a later as-of day).
     const older: PortfolioBacktestsElement = { ...element, asof: "2026-11-15", regime_model: { ...element.regime_model, date: "2026-11-15" } };
     await frozenV5Run("2026-11-15", older);
-    const newest = await frozenV5Run("2026-11-16", element);
+    // Issue 1798: the newest run also publishes its as-of row (the 2026-11-30 stage panel indices), whose stored
+    // `composite` cell is the rank the artifact froze.
+    const rank = element.regime_model.composite!;
+    const asofRow = { ...regimeRow("2026-11-16", rank, element.regime_model.state ?? "risk_off"), version: "v5", macroIndex: 0.33213364572366744, onchainIndex: 0.29613291189648355, factorIndex: 0.3326220106105975 };
+    const newest = await frozenV5Run("2026-11-16", element, [asofRow]);
     const stored = (await portfolioArtifact(newest))!;
     const [{ vintage_id }] = await (await import("../../src/db/client.ts")).sql<{ vintage_id: string }[]>`SELECT id::text AS vintage_id FROM analytics_data_vintages WHERE run_id = ${newest}::bigint`;
 
@@ -98,11 +104,14 @@ describe("GET /api/dashboards/optimizers (issue 1767)", () => {
     const body = (await res.json()) as OptimizersResponse;
     expect(body.source).toBe("ledger");
     expect(body.methodology).toBe("v5");
-    const expected = shapeOptimizers(JSON.parse(stored.text)[0], { checksum: stored.checksum, run: { runId: newest, artifactId: stored.id, vintageId: vintage_id, methodology: "v5" } });
+    const expected = shapeOptimizers(JSON.parse(stored.text)[0], { checksum: stored.checksum, run: { runId: newest, artifactId: stored.id, vintageId: vintage_id, methodology: "v5" }, composite: 0.3202961894102495 });
     expect(JSON.stringify(body.latest)).toBe(JSON.stringify(expected));
     expect(Object.keys(body.latest!)).toEqual(TOP_LEVEL);
     expect(body.latest!.snapshot_id).toBe(stored.checksum.slice(0, 12));
     expect(body.latest!.regime_model).toMatchObject({ name: "v5", source: `ledger run ${newest}`, date: "2026-11-16" });
+    // Issue 1798: the composite is the line's panel mean on the as-of day, and the frozen figure is its rank.
+    expect(body.latest!.regime_model.composite).toBe(0.3202961894102495);
+    expect(body.latest!.regime_model.compositeRank).toBe(rank);
     expect(body.latest!.engines.map((e) => e.key)).toEqual(["naive", "inverse_vol", "equal_risk", "risk_budget", "min_variance", "markowitz"]);
     expect(body.latest!.benchmarks.map((b) => b.key)).toEqual(["cash", "sp500", "eth"]);
     expect(body.staleness).toMatchObject({ asof: "2026-11-16" });

@@ -17,6 +17,12 @@ export {
   overallObservationDate,
   computeRegimeSnapshotStaleness,
   shapeRegimeSnapshots,
+  servedComposite,
+  servedSnapshot,
+  storesCompositeRank,
   type RegimeStaleness,
+  type StoredRegimeSnapshot,
+  type ServedComposite,
+  type StoredCompositeCells,
 } from "../../../../packages/analyst-sdk/src/report/regime-snapshots.ts";
 export type { JsonValue, RegimeSnapshotRow } from "../../../../packages/analyst-sdk/src/report/canonical.ts";

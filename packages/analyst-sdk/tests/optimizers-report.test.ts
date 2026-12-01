@@ -105,7 +105,10 @@ describe("shapeOptimizers (issue 1767)", () => {
 
   test("takes regime from the naive curve's dates, names the run, and serves the figures and the snapshot id", () => {
     expect(snap.regime.map((r) => r.date)).toEqual(NAIVE_DATES);
-    expect(snap.regime_model).toEqual({ name: "v5", source: "ledger run 42", date: "2026-01-09", state: "risk_off", composite: 0.09 });
+    // Issue 1798: a v5 element stores the rank; the composite is the caller's panel mean, null when none is given.
+    expect(snap.regime_model).toEqual({ name: "v5", source: "ledger run 42", date: "2026-01-09", state: "risk_off", composite: null, compositeRank: 0.09 });
+    expect(shapeOptimizers(element(), { checksum, run, composite: 0.32 }).regime_model).toEqual({ name: "v5", source: "ledger run 42", date: "2026-01-09", state: "risk_off", composite: 0.32, compositeRank: 0.09 });
+    expect(shapeOptimizers({ ...element(), methodology: "v4" }, { checksum, run, composite: 0.32 }).regime_model).toEqual({ name: "v4", source: "ledger run 42", date: "2026-01-09", state: "risk_off", composite: 0.09, compositeRank: null });
     expect(snap.snapshot_id).toBe(checksum.slice(0, 12));
     expect(snap.run).toEqual(run);
     expect(snap.cash_rate).toBe(0.04);

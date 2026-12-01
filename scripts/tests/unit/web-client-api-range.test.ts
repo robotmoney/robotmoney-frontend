@@ -57,6 +57,9 @@ describe("frontend/package.json declares an API range that admits this tree's co
     const version = readContractVersion();
     expect(apiVersionInRange(version, range)).toBe(true);
     expect(runCli(repoRoot)).toEqual({ code: 0, out: `apiRange "${range}" admits contract version ${version}.\n` });
+    // Issue 1798: compositeRank is additive within 0.5.x, so the served site accepts 0.5.15 and the API before it.
+    expect(version).toBe("0.5.15");
+    for (const v of ["0.5.14", "0.5.15"]) expect(apiVersionInRange(v, range), v).toBe(true);
   });
 
   test("in range passes", () => {

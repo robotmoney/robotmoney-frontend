@@ -41,8 +41,10 @@ export interface AsofLabel {
   /** Panel labels combined: any risk_off wins (conservative), or the majority (aggressive). */
   conservative: RegimeState | null;
   aggressive: RegimeState | null;
-  /** The composite the label is cut on (since v4, issue 1652), 0..1 with high meaning risk-on. */
+  /** The composite, the 1/n panel mean, 0..1 with high meaning risk-on (issue 1798). */
   composite: number | null;
+  /** Under v5 the composite's rank since inception, the series the label is cut on; null under v3 and v4 (issue 1798). */
+  compositeRank: number | null;
   /** The composite's 3y rolling percentile. Information only: no label or signal reads it. */
   compositePercentile: number | null;
   /** Per panel (macro, onchain): its label, index and percentile. */
@@ -142,6 +144,7 @@ export function labelAt(run: RunResult, date: string, asof: string): AsofLabel {
     conservative: state(combineConservativeN(panelLabels)),
     aggressive: state(combineAggressiveN(panelLabels)),
     composite: finite(r.composite[i]),
+    compositeRank: r.compositeRank ? finite(r.compositeRank[i]) : null,
     compositePercentile: finite(r.compositePercentile[i]),
     panels,
     indicators,
@@ -160,7 +163,7 @@ export function asofLabel(raw: RawIndicatorHistory, d: DecisionDate, opts: { sta
   for (const ind of INDICATORS) indicators[ind.id] = null;
   const panels: Record<string, PanelLabel> = {};
   for (const p of opts.panels ?? PANELS) panels[p] = { label: null, index: null, percentile: null };
-  return { date: d.date, asof: d.asof, label: null, conservative: null, aggressive: null, composite: null, compositePercentile: null, panels, indicators };
+  return { date: d.date, asof: d.asof, label: null, conservative: null, aggressive: null, composite: null, compositeRank: null, compositePercentile: null, panels, indicators };
 }
 
 export interface AsofLabelsOptions {
