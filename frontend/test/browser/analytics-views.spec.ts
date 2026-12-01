@@ -429,6 +429,23 @@ test("the regime history draws the composite, 0 to 1, marked at the cuts", async
   await expect(row.locator("b")).toHaveText(/^\d\.\d\d$/);
 });
 
+// Issue 1798 (owner, 2026-12-01): against a v5 answer the label is cut on
+// compositeRank, which the dial shows. The history chart draws the composite
+// itself, with the label as bands and no cut lines on its axis, and no rank line.
+test("a v5 history with compositeRank: the chart draws the composite with no cut lines and no rank line", async ({ page }) => {
+  await stubEnvironment(page);
+  const dto = loadRegimeStub();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const r of [...dto.history, dto.latest] as any[]) r.compositeRank = 0.9;
+  await page.route("**/api/dashboards/regime-snapshots*", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(dto) }));
+  await page.goto("/");
+  await navigate(page, "/regime");
+  await expect(page.locator("#history-sec .rr-area__y span")).toHaveText(["1.00", "0.50", "0.00"]);
+  await expect(page.locator("#history-sec .rv__lg").first()).toContainText("Composite");
+  await expect(page.locator("#history-sec .rv__lg", { hasText: "Rank" })).toHaveCount(0);
+});
+
 // The backtest table's first figure is a multiple, not dollars.
 test("the backtest table gives each strategy's result as a multiple", async ({ page }) => {
   await stubEnvironment(page);

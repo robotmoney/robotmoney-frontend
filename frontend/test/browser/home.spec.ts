@@ -517,10 +517,12 @@ test("the market regime reads under the portfolio, and is fetched only as the se
   await expectNoBrowserErrors(errors);
 });
 
-// Issue 1798: against a v5 API the bowl prints the composite (the panel mean),
-// the rank is said in words, and the dot, the chart and its cuts read the rank.
-// The older stub above has no compositeRank and its composite is both.
-test("a v5 answer with compositeRank: the composite in the bowl, the rank in words, the chart on the rank", async ({ page }) => {
+// Issue 1798 (owner, 2026-12-01): against a v5 API the dial's dot and cuts read
+// the rank the label is cut on, the bowl prints the composite (the panel mean),
+// the rank is said in words, and the year chart draws the composite itself with
+// the label as bands and no cut lines. The older stub above has no compositeRank
+// and its composite is both, so its chart keeps the cuts.
+test("a v5 answer with compositeRank: the dial on the rank, the composite in the bowl and on the chart", async ({ page }) => {
   const errors = failOnBrowserErrors(page);
   await stubHome(page, { regime: regimeSnapshotsV5() });
   await openHome(page);
@@ -531,13 +533,17 @@ test("a v5 answer with compositeRank: the composite in the bowl, the rank in wor
   await expect(block.locator(".hm-reg__now")).toHaveText("Risk-off");
   await expect(block.locator(".hm-reg__since")).toHaveText(
     /^Since [A-Z][a-z]{2} \d{1,2}, 2026\. The composite is the mean of the macro, on-chain and equity factor panels, on a scale of 0 to 1\. Today it is lower than 69% of days since 2018, and the label is cut on that rank\.$/);
-  await expect(block.locator(".hm-reg__cap .hm-k")).toHaveText("Composite rank since 2018, last 12 months");
-  await expect(block.locator(".rr-area__y span")).toHaveText(["1.00", "0.67", "0.50", "0.33", "0.00"]);
+  await expect(block.locator(".hm-reg__cap .hm-k")).toHaveText("Composite, last 12 months");
+  await expect(block.locator(".rr-area__y span")).toHaveText(["1.00", "0.50", "0.00"]);
+  await expect(block.locator(".rv__bands i").first()).toBeAttached();
+  // The chart's last dot sits on the composite (0.32 of the 0 to 1 axis), not on the rank (0.31).
+  const last = await block.locator(".hm-reg__last").getAttribute("style");
+  expect(last).toContain("67.97");
   const plot = block.locator(".rr-area__plot");
   await plot.focus();
   await page.keyboard.press("End");
-  await expect(block.locator(".rr-area__tip li")).toContainText("Rank");
-  await expect(block.locator(".rr-area__tip li b")).toHaveText("0.31");
+  await expect(block.locator(".rr-area__tip li")).toContainText("Composite");
+  await expect(block.locator(".rr-area__tip li b")).toHaveText("0.32");
   await expectNoBrowserErrors(errors);
 });
 
