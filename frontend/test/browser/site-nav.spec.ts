@@ -1,6 +1,6 @@
 // The site nav (RM-124): the section a page sits in, the desktop panels by
 // pointer and by key, the phone sheet, and the links an agent reads without
-// JavaScript. The markup, the sections and the vault list are pinned in
+// JavaScript. The markup and the sections are pinned in
 // scripts/tests/unit/site-nav.test.ts; this is what a reader does with them.
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
@@ -27,10 +27,9 @@ test.describe("desktop", () => {
     await navigate(page, "/vault/rmproto");
     await expect(page.locator(".nav__top--active")).toHaveCount(1);
     await expect(top(page, "vaults")).toHaveClass(/nav__top--active/);
-    await expect(page.locator('.nav a[aria-current="page"]')).toHaveCount(1);
-    await expect(page.locator('.nav a[href="/vault/rmproto"]')).toHaveAttribute("aria-current", "page");
-    // rmAGENT closed with its sleeve: the card no longer lists it.
-    await expect(page.locator('.nav a[href="/vault/rmagent"]')).toHaveCount(0);
+    // The card names one vault and no sub-vaults, so no link here is current.
+    await expect(panel(page, "vaults").locator('a[href^="/vault/"]')).toHaveCount(0);
+    await expect(page.locator('.nav a[aria-current="page"]')).toHaveCount(0);
     const underline = top(page, "vaults").locator(".nav__underline");
     await expect(underline).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
     // Monochrome, like every link on the site: never the accent.
@@ -40,6 +39,8 @@ test.describe("desktop", () => {
     await navigate(page, "/swarm/subjects/robotmoney-vault");
     await expect(top(page, "vaults")).toHaveClass(/nav__top--active/);
     await expect(top(page, "swarm")).not.toHaveClass(/nav__top--active/);
+    await expect(page.locator('.nav a[aria-current="page"]')).toHaveCount(1);
+    await expect(page.locator('.nav a[href="/swarm/subjects/robotmoney-vault"]')).toHaveAttribute("aria-current", "page");
 
     await navigate(page, "/regime/indicators");
     await expect(top(page, "research")).toHaveClass(/nav__top--active/);
@@ -232,9 +233,9 @@ test.describe("desktop", () => {
     await expect(page).toHaveURL(/\/swarm#history$/);
 
     await top(page, "vaults").click();
-    await panel(page, "vaults").locator('a[href="/vault/rmusdc"]').click();
+    await panel(page, "vaults").locator('a[href="/swarm/subjects/robotmoney-vault"]').click();
     await expect(panel(page, "vaults")).toBeHidden();
-    await expect(page).toHaveURL(/\/vault\/rmusdc$/);
+    await expect(page).toHaveURL(/\/swarm\/subjects\/robotmoney-vault$/);
   });
 });
 
