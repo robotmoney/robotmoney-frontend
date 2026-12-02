@@ -315,7 +315,7 @@ test("a history row's advice: Update, Hold, or none", async ({ page }) => {
   await expect(page.locator(".rr-hist")).not.toContainText("Rebalance");
   // Every advice badge explains itself, in the one sentence every subject uses.
   const tip = rows.nth(0).locator(".rm-tip__bub").last();
-  await expect(tip).toHaveText("Hold keeps the targets; Update rebalances to the swarm’s weights. Both are advice; signers decide.");
+  await expect(tip).toHaveText("Hold keeps the targets; Update rebalances to the swarm’s weights.");
 });
 
 // The takes live on the session page, one click from each history row. The

@@ -182,7 +182,7 @@
                 </div>
                 <div class="rm-mix__row rm-mix__row--cmp">
                   <span class="rr-k rm-mix__k"><span x-text="`Swarm average, ${fmtDayShort(whenOf(session))}`"></span><template x-if="!changedSince()"><span class="rm-mix__na">Not applied</span></template></span>
-                  <div class="rm-mix__bar" role="img" :aria-label="`Swarm average, not applied: ${barLabel(explorerRows(), 'other')}`">
+                  <div class="rm-mix__bar" role="img" :aria-label="`Swarm average${changedSince() ? '' : ', not applied'}: ${barLabel(explorerRows(), 'other')}`">
                     <template x-for="r in explorerRows()" :key="r.key">
                       <span class="rm-mix__seg" data-mark="series" :class="segClass(r.other) + (active() && active() !== r.key ? ' is-muted' : '') + (active() === r.key ? ' is-active' : '')"
                             :style="`--c:${r.hue};flex:${r.other} 0 0`" x-text="segLabel(r.other)"
@@ -476,6 +476,53 @@
               </template>
             </table>
           </div>
+
+          <!-- RISK AGAINST THE RECOMMENDATION (RM-225, 2 Dec): each signed
+               view's risk-on share against the share the briefed regime sets,
+               and its expected yearly swing, worked out from its weights and the
+               covariance /optimizers publishes (lib/view-risk.js). The swarm
+               average is the cyan line. Pointing at or focusing a view's dot
+               names it, in both rows at once. -->
+          <template x-if="isWeightsSubject() && viewList().length">
+            <figure class="sn__risk" x-init="loadRisk()" @pointerleave="riskFocus = null">
+              <p class="rr-k rr-sub">Risk against the recommendation</p>
+              <div class="sn__risk-row">
+                <span class="rr-k sn__risk-k"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Risk-on share</button><span class="rm-tip__bub" role="tooltip" x-text="riskOnTip"></span></span></span>
+                <div class="sn__risk-plot">
+                <div class="sn__risk-track" role="group" aria-label="Each signed view's risk-on share, 0 to 100%" x-data="{ lanes: riskLanes('riskOn') }" :style="`height:${riskTrackH('riskOn')}px`">
+                  <template x-if="riskRegimeSets() != null">
+                    <span class="sn__risk-ref" :style="`left:${riskRegimeSets()}%`"><span x-text="`Regime sets ${pctOf(riskRegimeSets())}`"></span></span>
+                  </template>
+                  <template x-if="riskAvg().riskOn != null"><span class="sn__risk-avg" :style="`left:${riskAvg().riskOn}%`" aria-hidden="true"></span></template>
+                  <template x-for="r in riskRows()" :key="r.key">
+                    <button type="button" class="sn__risk-dot" :class="riskFocus ? (riskFocus === r.key ? 'is-active' : 'is-muted') : ''" :style="`left:${r.riskOn}%;top:calc(50% + ${lanes[r.key] || 0}px)`"
+                            :aria-label="`${r.name}: ${pctOf(r.riskOn)} risk-on`" @pointerenter="riskFocus = r.key" @focus="riskFocus = r.key" @blur="riskFocus = null"></button>
+                  </template>
+                </div>
+                <span class="sn__risk-axis" aria-hidden="true"><span>0%</span><span>50%</span><span>100%</span></span>
+                </div>
+              </div>
+              <template x-if="riskModel && riskAvg().swing != null">
+                <div class="sn__risk-row">
+                  <span class="rr-k sn__risk-k"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Expected yearly swing</button><span class="rm-tip__bub" role="tooltip" x-text="swingTip"></span></span></span>
+                  <div class="sn__risk-plot">
+                  <div class="sn__risk-track" role="group" :aria-label="`Each signed view's expected yearly swing, 0 to ${riskScale()}%`" x-data="{ lanes: riskLanes('swing') }" :style="`height:${riskTrackH('swing')}px`">
+                    <span class="sn__risk-avg" :style="`left:${riskAt(riskAvg().swing)}%`" aria-hidden="true"></span>
+                    <template x-for="r in riskRows().filter((x) => x.swing != null)" :key="r.key">
+                      <button type="button" class="sn__risk-dot" :class="riskFocus ? (riskFocus === r.key ? 'is-active' : 'is-muted') : ''" :style="`left:${riskAt(r.swing)}%;top:calc(50% + ${lanes[r.key] || 0}px)`"
+                              :aria-label="`${r.name}: ${pctOf(r.swing)} expected yearly swing`" @pointerenter="riskFocus = r.key" @focus="riskFocus = r.key" @blur="riskFocus = null"></button>
+                    </template>
+                  </div>
+                  <span class="sn__risk-axis" aria-hidden="true"><span>0%</span><span x-text="`${riskScale() / 2}%`"></span><span x-text="`${riskScale()}%`"></span></span>
+                  </div>
+                </div>
+              </template>
+              <figcaption class="sn__risk-foot">
+                <span class="sn__risk-read" aria-live="polite" x-text="riskReadout()"></span>
+                <span class="sn__risk-key"><span><i class="sn__risk-key-dot" aria-hidden="true"></i>Signed view</span><span><i class="sn__risk-key-avg" aria-hidden="true"></i>Swarm average</span><template x-if="riskRegimeSets() != null"><span><i class="sn__risk-key-ref" aria-hidden="true"></i>The regime's share</span></template></span>
+              </figcaption>
+            </figure>
+          </template>
 
           <template x-if="inTheirWords().length">
             <div class="sn__words">

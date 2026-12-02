@@ -161,13 +161,14 @@ test("the latest session: its facts, the judge's concerns as recorded, and every
   await expect(latest.locator(".rr-prose").last()).toHaveText("Whether to cut or add to Risk-off assets: the three views run from 46% to 58%, against a target of 50%.");
 
   const table = latest.locator(".sma__views table");
-  await expect(table.locator("thead th")).toHaveText(["Analyst", "Stance", /^Confidence/, "Risk-off assets", "Crypto", "US equities", "Gold", "View"]);
+  // Each view's risk-on share and yearly swing sit after its weights (RM-225, 2 Dec).
+  await expect(table.locator("thead th")).toHaveText(["Analyst", "Stance", /^Confidence/, "Risk-off assets", "Crypto", "US equities", "Gold", /^Risk-on/, /^Yearly swing/, "View"]);
   await expect(table.locator("tbody tr")).toHaveCount(3);
-  await expect(table.locator("tbody tr").first().locator("td.q")).toHaveText(["60%", "46.0%", "8.0%", "20.0%", "26.0%", "View"]);
+  await expect(table.locator("tbody tr").first().locator("td.q")).toHaveText(["60%", "46.0%", "8.0%", "20.0%", "26.0%", "54.0%", /^\d+\.\d%$/, "View"]);
   await expect(table.locator("tbody tr").first().locator("td.q a")).toHaveAttribute("aria-label", "View Athena's signed view, session of 29 Nov 2026");
   await expect(table.locator("tfoot tr").first()).toContainText("Swarm average");
   await expect(table.locator("tfoot tr").last().locator("th")).toHaveText("Targets in force, since 4 Nov");
-  await expect(table.locator("tfoot tr").last().locator("td.q")).toHaveText(["50.0%", "7.0%", "29.0%", "14.0%"]);
+  await expect(table.locator("tfoot tr").last().locator("td.q")).toHaveText(["50.0%", "7.0%", "29.0%", "14.0%", "50.0%", /^\d+\.\d%$/]);
   await expect(latest.locator(".sma__views > .rr-note")).toHaveText("No view from Zyfai or ShodAI.");
 
   // The stance badge explains itself.

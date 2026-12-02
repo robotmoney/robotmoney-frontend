@@ -265,7 +265,7 @@ test("the latest session: the judge's call and concerns as recorded, each analys
   // swarm does not run.
   await judge.locator(".sbj__badgebtn").hover();
   await expect(judge.locator(".rm-tip__bub")).toBeVisible();
-  await expect(judge.locator(".rm-tip__bub")).toHaveText("Hold keeps the targets; Update rebalances to the swarm’s weights. Both are advice; signers decide.");
+  await expect(judge.locator(".rm-tip__bub")).toHaveText("Hold keeps the targets; Update rebalances to the swarm’s weights.");
   // One sentence on every subject (RM-225), the header's too.
   await expect(page.locator(".sbj__history thead .rm-tip__bub")).toContainText("Update rebalances to the swarm’s weights");
   await expect(latest.locator(".sbj__three > div").nth(1)).toContainText("Cautious");

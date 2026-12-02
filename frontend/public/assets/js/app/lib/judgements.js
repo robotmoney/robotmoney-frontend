@@ -241,9 +241,9 @@ export function adviceOf(rs) {
 // Swapping a word is this table.
 // What the call means, in one sentence on every subject: the model portfolio,
 // the vault, a treasury or a wallet (David, 30 Nov 2026, RM-225). It never
-// says the call "moves the model portfolio". Two lines in a phone's bubble:
-// a longer clause wrapped to a third.
-export const ADVICE_TIP = "Hold keeps the targets; Update rebalances to the swarm’s weights. Both are advice; signers decide.";
+// says the call "moves the model portfolio", nor that it waits for signers:
+// once #1813 ships an Update on the model portfolio applies itself.
+export const ADVICE_TIP = "Hold keeps the targets; Update rebalances to the swarm’s weights.";
 /** @type {Record<"hold" | "safe", { key: "hold" | "update", label: string }>} */
 export const ADVICE_CALLS = { hold: { key: "hold", label: "Hold" }, safe: { key: "update", label: "Update" } };
 // Whether a judge's call has anything to act on: a recommendation that sets

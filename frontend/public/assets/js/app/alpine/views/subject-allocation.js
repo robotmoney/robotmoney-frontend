@@ -27,6 +27,7 @@ import { changeClass, changeLabel, fmtPctTrim } from "../../lib/weight-change.js
 import { timeLeft } from "../../lib/relative-time.js";
 import { weightMap, bucketKeys, biggestMoves, sleeveMoves, largestMove, widestSpread, weightlessRuns } from "../../lib/swarm-average.js";
 import { REGIME_RISK_ON } from "../../lib/model-portfolio.js";
+import { riskOnShare, regimeShare, viewRisk, loadRiskModel } from "../../lib/view-risk.js";
 
 const SUBJECT_ID = "robotmoney-allocation";
 // The list's own ceiling per page; a runaway cursor stops here.
@@ -411,14 +412,27 @@ export function registerSubjectAllocation(Alpine) {
     // sleeve), against the share the regime it was briefed with sets.
     /** @param {any} row */
     riskOnLine(row) {
-      if (!row?.w) return "";
-      const off = row.w[BUCKET_ORDER[0]];
-      const total = Object.values(row.w).reduce((/** @type {number} */ t, /** @type {any} */ v) => t + (Number(v) || 0), 0);
-      if (off == null || !total) return "";
-      const lead = `The swarm average holds ${pct1(total - off)} in risk-on assets`;
+      // One definition of the share, every page (lib/view-risk.js).
+      const on = riskOnShare(row?.w);
+      if (on == null) return "";
+      const lead = `The swarm average holds ${pct1(on)} in risk-on assets`;
       const k = row.regimeSummary?.regime;
-      const sets = k ? REGIME_RISK_ON[/** @type {keyof typeof REGIME_RISK_ON} */ (k)] : undefined;
+      const sets = regimeShare(k);
       return sets == null ? `${lead}.` : `${lead}; the regime it was briefed with, ${this.regimeName(k)}, sets ${sets}%.`;
+    },
+    // Each view's risk, the swarm average's and the targets' (RM-225, 2 Dec):
+    // the risk-on share and the expected yearly swing, from the weights and
+    // the covariance /optimizers publishes. The covariance is read only once
+    // a views table is on the page.
+    /** @type {any} */
+    riskModel: null,
+    riskOnTip: "The weights outside the risk-off sleeve. The briefed regime sets 5%, 50% or 95%.",
+    swingTip: "The yearly swing these weights would have had over the past year. The risk-off sleeve counts as cash.",
+    async loadRisk() { if (!this.riskModel) this.riskModel = await loadRiskModel(); },
+    /** @param {unknown} w @param {any} row @param {"riskOn" | "swing"} field */
+    riskCell(w, row, field) {
+      const r = viewRisk(w, row?.regimeSummary?.regime, this.riskModel);
+      return r[field] == null ? NONE : pct1(r[field]);
     },
     // Where the signed views spread widest, in one sentence.
     /** @param {any} row @param {any[]} takes */

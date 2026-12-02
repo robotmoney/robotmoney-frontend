@@ -265,7 +265,7 @@ test("a judgement's own page: who advised what, why, in its own words, the views
   await expect(fact("Concerns").locator("b")).toHaveText("2");
   await expect(fact("Views read").locator("b")).toHaveText("3");
   // The badge explains itself, in the sentence every subject uses.
-  await expect(fact("Advice").locator(".rm-tip__bub")).toHaveText("Hold keeps the targets; Update rebalances to the swarm’s weights. Both are advice; signers decide.");
+  await expect(fact("Advice").locator(".rm-tip__bub")).toHaveText("Hold keeps the targets; Update rebalances to the swarm’s weights.");
 
   // Why: every concern word for word, then where the views differ. What would
   // settle a question is not printed.
@@ -376,7 +376,7 @@ test("a judge's page: the role, the sessions it judged instead of takes, and its
   await expect(rows.nth(1).locator("td").nth(2).locator("span").first()).toHaveText("0");
   await expect(rows.nth(2).locator(".rr-advice-badge--update")).toHaveText("Update");
   // Every badge explains itself, in the sentence every subject uses.
-  await expect(rows.nth(0).locator(".rm-tip__bub")).toHaveText("Hold keeps the targets; Update rebalances to the swarm’s weights. Both are advice; signers decide.");
+  await expect(rows.nth(0).locator(".rm-tip__bub")).toHaveText("Hold keeps the targets; Update rebalances to the swarm’s weights.");
   // How it judges: its lens, and what its advice means; no mandate, no "What it checks".
   await expect(page.locator("#judging dt")).toHaveText(["Lens", "Its advice", "How Hold is set"]);
   // A judge files no takes, so none are asked for.
@@ -644,8 +644,14 @@ test("a signed view on the model portfolio: its weights against the targets in f
   // Every byte once: Allocation and Subject are its reasoning; Regime and Lens
   // are its notes on the brief, folded under it.
   const why = page.locator("#why");
-  await expect(why.locator(".tk__h")).toHaveText(["Allocation", "Subject"]);
-  await expect(why).toContainText("Lift yield and gold; trim SPY.");
+  // The analyst report (RM-225, 2 Dec): part one is what it read and found;
+  // its Allocation lines go with its weights in part three.
+  await expect(why.locator(".rr-sec__h")).toHaveText("Reads and researches");
+  await expect(why.locator(".tk__h")).toHaveText(["Subject"]);
+  await expect(page.locator("#mix .rr-sec__h")).toHaveText("Files its weights");
+  await expect(page.locator("#mix .tk__alloc .tk__h")).toHaveText("Allocation, as filed");
+  await expect(page.locator("#mix .tk__alloc")).toContainText("Lift yield and gold; trim SPY.");
+  await expect(why).not.toContainText("Lift yield and gold; trim SPY.");
   await expect(why).not.toContainText("Macro at the 3rd percentile.");
   const read = page.locator("#read");
   await expect(read.locator(".rr-dl").first().locator("dd")).toHaveText(["Neutral", "0.336", "Risk-off", "Neutral", "Neutral"]);

@@ -105,14 +105,49 @@
           <p class="rr-note tk__superseded">A later revision replaced this view. <a class="rr-lnk" :href="`/swarm/takes/${encodeURIComponent(supersededBy?.id || '')}`">Read the current one</a></p>
         </template>
 
-        <!-- THE VIEW: its weights against the targets in force when it was
+        <!-- THE ANALYST REPORT (RM-225, 2 Dec), in three parts as an analyst
+             works: it reads and researches, weighs its reasons, and files its
+             weights. A part shows only what is served.
+
+             PART ONE, READS AND RESEARCHES: its words, as filed, less its
+             Allocation lines (they go with its weights), and its memo. Its notes
+             on the regime and its lens sit under the brief they answer. -->
+        <template x-if="readsParts().length || memoHref(take.memoUrl) || (memo && !memoIsEcho())">
+          <section class="rr-sec" id="why" aria-labelledby="why-h">
+            <div class="rr-sec__head"><h2 class="rr-sec__h" id="why-h">Reads and researches</h2></div>
+            <template x-if="readsParts().length"><p class="rr-k rr-sub" x-text="`In ${possessive(name())} words, as filed`"></p></template>
+            <template x-for="s in readsParts()" :key="s.i">
+              <div class="tk__part-sec">
+                <template x-if="readsHeads() && s.head"><p class="rr-k tk__h" x-text="s.head"></p></template>
+                <div class="sv__take-body rr-prose" x-html="linkified(s.text)"></div>
+              </div>
+            </template>
+            <!-- A memo the member hosted with us, when it says more than the view:
+                 the backend can store the view's own text as its memo (memoIsEcho). -->
+            <template x-if="memo && !memoIsEcho()">
+              <div class="tk__part-sec">
+                <p class="rr-k tk__h" x-text="memo?.title || 'Memo'"></p>
+                <div class="sv__take-body rr-prose" x-html="linkified(memo?.body || '')"></div>
+              </div>
+            </template>
+            <template x-if="memoHref(take.memoUrl)">
+              <a class="rr-lnk rr-take__act" :href="memoHref(take.memoUrl)" target="_blank" rel="noopener noreferrer">Read memo</a>
+            </template>
+          </section>
+        </template>
+
+        <!-- PART TWO, WEIGHS ITS REASONS: how much each part of its reasoning
+             counted, its feelings scores and its findings with citations. Not
+             served yet (#1811, RM-228): absent until it is. -->
+
+        <!-- PART THREE, FILES ITS WEIGHTS: its weights against the targets in force when it was
              filed, as the same bar twice (lib/mix-bars.js), with the ring's
              explorer: hovering or focusing a sleeve recedes the others and
              opens what it holds; a click keeps it open. A view that proposes no
              weights (a portfolio review's) has no such section. -->
         <template x-if="explorerRows().length">
           <section class="rr-sec" id="mix" aria-labelledby="mix-h">
-            <div class="rr-sec__head"><h2 class="rr-sec__h" id="mix-h">The view</h2></div>
+            <div class="rr-sec__head"><h2 class="rr-sec__h" id="mix-h">Files its weights</h2></div>
             <div class="rr-x" x-data="sleeveExplorer()" @keydown.escape.window="close()" @pointerleave="leave()">
               <div class="rm-mix">
                 <div class="rm-mix__row">
@@ -205,13 +240,28 @@
                 <span> Since its last view on <a class="rr-lnk" :href="sinceLast().href" x-text="sinceLast().day"></a>: <span x-text="[sinceLast().weights, sinceLast().conf].filter(Boolean).join('; ')"></span>.</span>
               </template>
             </p>
+            <!-- Its risk, worked out from its weights (lib/view-risk.js). -->
+            <template x-if="viewRisk().riskOn != null">
+              <div class="rr-meta tk__risk" x-init="loadRisk()">
+                <span class="rr-meta__i"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Risk-on share</button><span class="rm-tip__bub" role="tooltip" x-text="riskOnTip"></span></span> <b x-text="pct1(viewRisk().riskOn)"></b><template x-if="viewRisk().regimeSets != null"><span class="rr-dim sw__sub" x-text="`the regime it was briefed with sets ${pct1(viewRisk().regimeSets)}`"></span></template></span>
+                <template x-if="viewRisk().swing != null">
+                  <span class="rr-meta__i"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Expected yearly swing</button><span class="rm-tip__bub" role="tooltip" x-text="swingTip"></span></span> <b x-text="pct1(viewRisk().swing)"></b><template x-if="avgRisk()?.swing != null"><span class="rr-dim sw__sub" x-text="`swarm average ${pct1(avgRisk().swing)}`"></span></template></span>
+                </template>
+              </div>
+            </template>
+            <template x-if="allocationWords()">
+              <div class="tk__part-sec tk__alloc">
+                <p class="rr-k tk__h">Allocation, as filed</p>
+                <div class="sv__take-body rr-prose" x-html="linkified(allocationWords().text)"></div>
+              </div>
+            </template>
           </section>
         </template>
         <!-- Weights with no brief to set them against (the archive's): the
              view's own weights, alone. -->
         <template x-if="!explorerRows().length && loneRows().length">
           <section class="rr-sec" id="mix" aria-labelledby="mix-h">
-            <div class="rr-sec__head"><h2 class="rr-sec__h" id="mix-h">The view</h2></div>
+            <div class="rr-sec__head"><h2 class="rr-sec__h" id="mix-h">Files its weights</h2></div>
             <div class="rm-mix">
               <div class="rm-mix__row">
                 <span class="rr-k rm-mix__k" x-text="viewLabel()"></span>
@@ -223,33 +273,21 @@
               </div>
             </div>
             <p class="rr-note rm-mix__legend"><template x-for="r in loneRows()" :key="r.key"><span><i :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="`${r.label} ${fmtPct1(r.other)}`"></span></span></template></p>
-          </section>
-        </template>
-
-        <!-- THE REASONING: its words, as filed. Its notes on the regime and
-             its lens sit under the brief they answer. -->
-        <template x-if="reasoning().length || memoHref(take.memoUrl)">
-          <section class="rr-sec" id="why" aria-labelledby="why-h">
-            <div class="rr-sec__head"><h2 class="rr-sec__h" id="why-h">The reasoning</h2></div>
-            <template x-if="reasoning().length"><p class="rr-k rr-sub" x-text="`In ${possessive(name())} words, as filed`"></p></template>
-            <template x-for="s in reasoning()" :key="s.i">
-              <div class="tk__part-sec">
-                <template x-if="showHeads() && s.head"><p class="rr-k tk__h" x-text="s.head"></p></template>
-                <div class="sv__take-body rr-prose" x-html="linkified(s.text)"></div>
+            <!-- Its risk, worked out from its weights (lib/view-risk.js). -->
+            <template x-if="viewRisk().riskOn != null">
+              <div class="rr-meta tk__risk" x-init="loadRisk()">
+                <span class="rr-meta__i"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Risk-on share</button><span class="rm-tip__bub" role="tooltip" x-text="riskOnTip"></span></span> <b x-text="pct1(viewRisk().riskOn)"></b><template x-if="viewRisk().regimeSets != null"><span class="rr-dim sw__sub" x-text="`the regime it was briefed with sets ${pct1(viewRisk().regimeSets)}`"></span></template></span>
+                <template x-if="viewRisk().swing != null">
+                  <span class="rr-meta__i"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Expected yearly swing</button><span class="rm-tip__bub" role="tooltip" x-text="swingTip"></span></span> <b x-text="pct1(viewRisk().swing)"></b><template x-if="avgRisk()?.swing != null"><span class="rr-dim sw__sub" x-text="`swarm average ${pct1(avgRisk().swing)}`"></span></template></span>
+                </template>
               </div>
             </template>
-            <template x-if="memoHref(take.memoUrl)">
-              <a class="rr-lnk rr-take__act" :href="memoHref(take.memoUrl)" target="_blank" rel="noopener noreferrer">Read memo</a>
+            <template x-if="allocationWords()">
+              <div class="tk__part-sec tk__alloc">
+                <p class="rr-k tk__h">Allocation, as filed</p>
+                <div class="sv__take-body rr-prose" x-html="linkified(allocationWords().text)"></div>
+              </div>
             </template>
-          </section>
-        </template>
-
-        <!-- A memo the member hosted with us, when it says more than the view:
-             the backend can store the view's own text as its memo (memoIsEcho). -->
-        <template x-if="memo && !memoIsEcho()">
-          <section class="rr-sec" id="memo" aria-labelledby="memo-h">
-            <div class="rr-sec__head"><h2 class="rr-sec__h" id="memo-h" x-text="memo?.title || 'Memo'"></h2></div>
-            <div class="sv__take-body rr-prose" x-html="linkified(memo?.body || '')"></div>
           </section>
         </template>
 

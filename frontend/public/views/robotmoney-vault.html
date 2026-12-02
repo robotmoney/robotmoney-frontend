@@ -207,7 +207,7 @@
         <span class="rr-meta__i"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Signed views</button><span class="rm-tip__bub" role="tooltip">Analysts who filed a view, out of those seated. Each view is signed with the analyst's own key.</span></span> <b x-text="swarm ? (swarm.seats ? `${swarm.filed} of ${swarm.seats}` : String(swarm.filed)) : dash">–</b></span>
         <span class="rr-meta__i">Judge advised
           <template x-if="swarm && swarm.call">
-            <span class="vlt__badges"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn vlt__badgebtn" type="button" aria-expanded="false" :aria-label="`${swarm.call.label}: what it means`"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${swarm.call.key}`"><i aria-hidden="true"></i><span x-text="swarm.call.label"></span></span></button><span class="rm-tip__bub" role="tooltip">Hold keeps the targets; Update rebalances to the swarm’s weights. Both are advice; signers decide.</span></span></span>
+            <span class="vlt__badges"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn vlt__badgebtn" type="button" aria-expanded="false" :aria-label="`${swarm.call.label}: what it means`"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${swarm.call.key}`"><i aria-hidden="true"></i><span x-text="swarm.call.label"></span></span></button><span class="rm-tip__bub" role="tooltip">Hold keeps the targets; Update rebalances to the swarm’s weights.</span></span></span>
           </template>
           <template x-if="!swarm || !swarm.call"><b>–</b></template>
         </span>

@@ -242,7 +242,9 @@ export function registerSwarmView(Alpine) {
         const sessions = raws.map((s) => modelSession(s)).filter(Boolean);
         const asOf = this.allocationFw?.asOf ? String(this.allocationFw.asOf).slice(0, 10) : null;
         const since = callsSince(sessions, asOf);
-        const updates = since.filter((s) => s.call === "update").map((s) => s.date);
+        // An Update the targets followed set them that day: only the ones
+      // after the targets were set went unapplied.
+      const updates = since.filter((s) => s.call === "update" && s.date > asOf).map((s) => s.date);
         let why = "";
         if (asOf) {
           why = `${since.length} ${since.length === 1 ? "session" : "sessions"} since the last change.`;
