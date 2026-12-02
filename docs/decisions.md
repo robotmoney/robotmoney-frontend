@@ -5493,15 +5493,24 @@ the axis or alignment primitives for regime inputs. Seam internals are pinned by
 > Earlier decisions and the code review notes name `e2e.yml`. That is the
 > workflow this decision replaces, so read those as the four workflows below.
 
-**Decision.** There is no `e2e.yml`. Four workflows replace it, and each is its own
+**Decision.** There is no `e2e.yml`. Three workflows replace it, and each is its own
 check with its own live stack:
 
 | Workflow | Domain | What it runs (`scripts/smoke-ci-checks.ts --check …`) |
 |---|---|---|
-| `e2e-lifecycle.yml` | the stack runs itself | `scripts/smoke-e2e.ts --attached --keep`: the scheduler, the participants, one turnover |
 | `e2e-swarm.yml` | the swarm publishes | `swarm-session`, `starter-agent`, `live-smoke`, `verify-live` |
-| `e2e-web.yml` | the web client on a live api | `frontend` (core surfaces), `browser` (the Playwright specs) |
+| `e2e-web.yml` | the web client on a live api | `frontend` (core surfaces), `browser` (the Playwright specs that need a live api) |
 | `e2e-onboarding.yml` | admission by a live model | `onboarding` (the §11 R8 real-inference sweep), opt-in |
+
+**Amended 2026-12-02 (docs/plans/ci-reduction-engineering.md, parts 2 and 3).** A
+fourth domain, `e2e-lifecycle.yml`, ran `scripts/smoke-e2e.ts --attached --keep`
+(the scheduler, the participants, one turnover). It is removed:
+`scripts/tests/integration/smoke-e2e.test.ts` runs the same script on its own boot
+and checks that each named check was reached, and every path the lifecycle filter
+listed selects `integration`. `e2e-web`'s `browser` check runs only the specs that
+need a live api (`liveSpecs()` in `scripts/web-client/static-specs.ts`); every other
+spec runs only in `web-client.yml`. `P.ci` still finds an `e2e-*` run (`e2e-swarm`,
+`e2e-web`).
 
 The setup and the teardown are shared, not copied: `.github/actions/e2e-setup`
 (toolchain, host deps, the unattended `bun smoke --local blank --migrate --seed`

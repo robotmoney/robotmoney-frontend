@@ -1,4 +1,4 @@
-# e2e, domain 2 of 4: the SWARM. Does the swarm pipeline publish, and does the
+# e2e, domain 1 of 3: the SWARM. Does the swarm pipeline publish, and does the
 # stack reach a healthy LIVE steady state? Against its own freshly booted stack:
 # the swarm session driver (two live sessions through the real worker queue, the
 # cross-role denials), the repo-native starter agent (with its two missing-
@@ -7,9 +7,34 @@
 # research signals), and the product invariants (verify-live, tier readonly).
 #
 # The live-smoke and verify-live checks assert what the session driver
-# publishes, so they stay in this domain and run after it. See e2e-lifecycle.yml
-# for how the four e2e-*.yml domains divide the old e2e.yml, and for the CI
-# taxonomy class and draft deferral that apply here too.
+# publishes, so they stay in this domain and run after it.
+#
+# The old single e2e.yml booted one stack and ran every domain against it in one
+# 15-minute step, so a red X said "e2e" and nothing else. Each e2e-*.yml now
+# boots its own stack (the boot is about a minute), runs one domain, and is its
+# own check (D60):
+#   e2e-swarm       this file: the swarm session driver, the starter agent, the live steady state
+#   e2e-web         the core-surface checks and the Playwright specs that need a live api
+#   e2e-onboarding  the opt-in real-inference onboarding eval (§11 R8)
+# A fourth domain, e2e-lifecycle (scheduler, participants, one turnover), was
+# removed (docs/plans/ci-reduction-engineering.md, part 3):
+# scripts/tests/integration/smoke-e2e.test.ts runs the same lifecycle on its own
+# boot. The shared setup and teardown are the composite actions in .github/
+# actions/e2e-setup and e2e-teardown. Which domain owns which
+# `scripts/smoke-ci-checks.ts --check` is enforced by
+# scripts/tests/unit/smoke-ci-check-select.test.ts.
+#
+# Each domain also owns its own path filter: an ALLOW LIST of the shared boot
+# plus the paths that domain exercises, in its own `changes` job. A PR runs only
+# the domains its files touch, so a frontend-only change boots the e2e-web stack
+# and no other. Which paths select which domain is pinned by
+# scripts/tests/unit/ci-gate-path-filters.test.ts.
+#
+# CI taxonomy class: system-correctness. Per the taxonomy gating matrix this is
+# DEFERRED until a PR is ready for review: it must SKIP on draft PRs and RUN once
+# the PR is marked ready-for-review, plus on push to the default branch and on
+# the nightly mirror (issue #373, enforced by
+# scripts/tests/unit/nightly-mirrors-merge-set.test.ts).
 name: e2e-swarm
 env:
   CI_CLASS: system-correctness

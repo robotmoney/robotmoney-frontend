@@ -1,8 +1,8 @@
-# e2e, domain 4 of 4: ONBOARDING, the real-inference admission eval (Stage 7,
+# e2e, domain 3 of 3: ONBOARDING, the real-inference admission eval (Stage 7,
 # docs/plans/onboarding-ic-workflow.md §11 R8, issue #289). A member-agent
 # container, driven by a live model, reads the onboarding skill, registers
 # through the REST API, and must reach the active roster on a freshly booted
-# LIVE stack. See e2e-lifecycle.yml for how the four e2e-*.yml domains divide
+# LIVE stack. See e2e-swarm.yml for how the three e2e-*.yml domains divide
 # the old e2e.yml, and for the CI taxonomy class and draft deferral that apply
 # here too.
 #

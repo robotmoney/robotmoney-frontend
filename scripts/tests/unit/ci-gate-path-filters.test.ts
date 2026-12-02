@@ -24,8 +24,8 @@ const read = (name: string) => readFileSync(join(wfDir, name), "utf8");
 // PATH_GATED_WORKFLOWS — duplicated rather than imported, per this repo's
 // convention that sibling unit files stay independent of each other's
 // internals (see that file's own header comment).
-const E2E_WORKFLOWS = ["e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"];
-const PATH_GATED_WORKFLOWS = ["backend.yml", "contract.yml", "analyst-sdk.yml", "csvb.yml", "integration.yml", "web-client.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"];
+const E2E_WORKFLOWS = ["e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"];
+const PATH_GATED_WORKFLOWS = ["backend.yml", "contract.yml", "analyst-sdk.yml", "csvb.yml", "integration.yml", "web-client.yml", "research-pipeline.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"];
 
 interface FilterStep {
   uses?: string;
@@ -107,37 +107,38 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
   // list), so an edit to a workflow's filters: block that changes
   // classification for any path below is caught here.
   //
-  // The four e2e-*.yml domains each carry an ALLOW LIST: the shared boot (every
-  // domain) plus the paths that domain exercises. Lifecycle, swarm and web take
-  // the whole backend (web's specs read live data any backend module can
-  // break), onboarding takes only the swarm and api code, and a frontend file
-  // runs e2e-web alone.
+  // The three e2e-*.yml domains each carry an ALLOW LIST: the shared boot (every
+  // domain) plus the paths that domain exercises. Swarm and web take the whole
+  // backend (web's specs read live data any backend module can break),
+  // onboarding takes only the swarm and api code, and a frontend file runs
+  // e2e-web alone. The lifecycle domain is gone (ci-reduction part 3): its
+  // inputs select integration, whose smoke-e2e.test.ts runs the same lifecycle.
   const CASES: Array<[string, string[]]> = [
-    ["backend/src/api/routes.ts", ["backend.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
+    ["backend/src/api/routes.ts", ["backend.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
     // Issue #602: a compose file must ALSO select integration.yml. That job
     // owns scripts/tests/integration/smoke-compose-config.test.ts, the only
     // suite that renders `docker compose config` and asserts what the api
     // service is handed — so a PR touching nothing but a compose file has to
     // run it, or the assertions covering that very file are skipped pre-merge.
-    ["docker-compose.yml", ["backend.yml", "integration.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
+    ["docker-compose.yml", ["backend.yml", "integration.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
     // The stage overlay is appended only by `bun run smoke -- --static-port`,
     // which no e2e boot passes, so it selects no e2e domain.
     ["docker-compose.stage.yml", ["backend.yml", "integration.yml"]],
     // Backend internals the boot does not import: the domains that take the
     // whole backend (lifecycle, swarm, web), never onboarding unless it is
     // swarm or api code.
-    ["backend/src/analytics/extract/geckoterminal.ts", ["backend.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "integration.yml"]],
-    ["backend/src/analytics/x.ts", ["backend.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "integration.yml"]],
-    ["backend/src/chain/token-prices.ts", ["backend.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "integration.yml"]],
-    ["backend/src/swarm/apply.ts", ["backend.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
-    ["backend/src/swarm/x.ts", ["backend.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
+    ["backend/src/analytics/extract/geckoterminal.ts", ["backend.yml", "research-pipeline.yml", "e2e-swarm.yml", "e2e-web.yml", "integration.yml"]],
+    ["backend/src/analytics/x.ts", ["backend.yml", "research-pipeline.yml", "e2e-swarm.yml", "e2e-web.yml", "integration.yml"]],
+    ["backend/src/chain/token-prices.ts", ["backend.yml", "research-pipeline.yml", "e2e-swarm.yml", "e2e-web.yml", "integration.yml"]],
+    ["backend/src/swarm/apply.ts", ["backend.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
+    ["backend/src/swarm/x.ts", ["backend.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
     // Backend files the boot itself imports or runs select every domain.
-    ["backend/src/db/target-lock.ts", ["backend.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
-    ["backend/migrations/0001_backends.sql", ["backend.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
-    ["backend/scripts/smoke-prepare.ts", ["backend.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
+    ["backend/src/db/target-lock.ts", ["backend.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
+    ["backend/migrations/0001_backends.sql", ["backend.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
+    ["backend/scripts/smoke-prepare.ts", ["backend.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
     // The backend image copies contract/ and the checks import it.
     // web-client takes the whole contract since e2e-web runs only the live specs (ci-reduction part 2).
-    ["contract/src/index.ts", ["contract.yml", "web-client.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
+    ["contract/src/index.ts", ["contract.yml", "web-client.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
     // Issue #1095: the SDK is its own gated workflow AND the backend's, because
     // the backend re-exports it and copies it into its image. The domains that
     // take the whole backend take it too.
@@ -145,18 +146,18 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
     // through src/replay, which reaches the engine and model code), node/
     // through bin/backups-dir.ts, the inventory and universe data, and the
     // raw-history fixture its audit builds runs from, so each selects csvb.yml.
-    ["packages/analyst-sdk/src/run.ts", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
-    ["packages/analyst-sdk/src/replay/replay.ts", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
-    ["packages/analyst-sdk/src/engine/run-model.ts", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
-    ["packages/analyst-sdk/node/backups-dir.ts", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
-    ["packages/analyst-sdk/bin/backups-dir.ts", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
-    ["packages/analyst-sdk/package.json", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
-    ["packages/analyst-sdk/inventory/research-series.json", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
-    ["packages/analyst-sdk/universe/base-universe.json", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
-    ["packages/analyst-sdk/tests/fixtures/raw-indicator-history.csv", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
+    ["packages/analyst-sdk/src/run.ts", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-swarm.yml", "e2e-web.yml", "integration.yml"]],
+    ["packages/analyst-sdk/src/replay/replay.ts", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-swarm.yml", "e2e-web.yml", "integration.yml"]],
+    ["packages/analyst-sdk/src/engine/run-model.ts", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-swarm.yml", "e2e-web.yml", "integration.yml"]],
+    ["packages/analyst-sdk/node/backups-dir.ts", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-swarm.yml", "e2e-web.yml", "integration.yml"]],
+    ["packages/analyst-sdk/bin/backups-dir.ts", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-swarm.yml", "e2e-web.yml", "integration.yml"]],
+    ["packages/analyst-sdk/package.json", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-swarm.yml", "e2e-web.yml", "integration.yml"]],
+    ["packages/analyst-sdk/inventory/research-series.json", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-swarm.yml", "e2e-web.yml", "integration.yml"]],
+    ["packages/analyst-sdk/universe/base-universe.json", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-swarm.yml", "e2e-web.yml", "integration.yml"]],
+    ["packages/analyst-sdk/tests/fixtures/raw-indicator-history.csv", ["analyst-sdk.yml", "backend.yml", "csvb.yml", "research-pipeline.yml", "e2e-swarm.yml", "e2e-web.yml", "integration.yml"]],
     // An SDK command csvb never loads, and an SDK test, do not select csvb.yml.
-    ["packages/analyst-sdk/bin/regime.ts", ["analyst-sdk.yml", "backend.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
-    ["packages/analyst-sdk/tests/replay.test.ts", ["analyst-sdk.yml", "backend.yml", "research-pipeline.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml"]],
+    ["packages/analyst-sdk/bin/regime.ts", ["analyst-sdk.yml", "backend.yml", "research-pipeline.yml", "e2e-swarm.yml", "e2e-web.yml", "integration.yml"]],
+    ["packages/analyst-sdk/tests/replay.test.ts", ["analyst-sdk.yml", "backend.yml", "research-pipeline.yml", "e2e-swarm.yml", "e2e-web.yml", "integration.yml"]],
     // csvb's own code: its suite, and the backend's (packages/**), which runs
     // the csvb and archive route parity.
     ["packages/csvb/src/audit/replay.ts", ["backend.yml", "csvb.yml"]],
@@ -173,19 +174,19 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
     ["scripts/tests/integration/smoke-compose-config.test.ts", ["integration.yml"]],
     ["scripts/tests/support/dead-docker.ts", ["integration.yml"]],
     // The shared boot.
-    ["scripts/smoke.ts", ["integration.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
-    ["scripts/stack/naming.ts", ["integration.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
-    [".github/actions/e2e-setup/action.yml", ["integration.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
-    ["test-fixtures/smoke/empty-roster.credentials.json", ["e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
-    ["scripts/lib/swarm/inference.ts", ["integration.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
-    ["scripts/lib/member-agent/Dockerfile", ["integration.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
-    ["scripts/lib/rmpc-fetch.ts", ["integration.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
-    ["scripts/lib/onboarding-eval.ts", ["integration.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
-    ["scripts/agent/member-agent.ts", ["integration.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
-    ["package.json", ["integration.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
-    ["bun.lock", ["integration.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
+    ["scripts/smoke.ts", ["integration.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
+    ["scripts/stack/naming.ts", ["integration.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
+    [".github/actions/e2e-setup/action.yml", ["integration.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
+    ["test-fixtures/smoke/empty-roster.credentials.json", ["e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
+    ["scripts/lib/swarm/inference.ts", ["integration.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
+    ["scripts/lib/member-agent/Dockerfile", ["integration.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
+    ["scripts/lib/rmpc-fetch.ts", ["integration.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
+    ["scripts/lib/onboarding-eval.ts", ["integration.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
+    ["scripts/agent/member-agent.ts", ["integration.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
+    ["package.json", ["integration.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
+    ["bun.lock", ["integration.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
     // Each domain's own entry points and its own workflow file.
-    ["scripts/system-scheduler.ts", ["integration.yml", "e2e-lifecycle.yml"]],
+    ["scripts/system-scheduler.ts", ["integration.yml"]],
     ["scripts/starter-swarm-agent.ts", ["integration.yml", "e2e-swarm.yml"]],
     ["scripts/verify-live.ts", ["integration.yml", "e2e-swarm.yml"]],
     ["evals/onboarding/isolated.ts", ["integration.yml", "e2e-onboarding.yml"]],
@@ -224,9 +225,9 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
     ["frontend/public/skills/swarm-onboarding/SKILL.md", ["web-client.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
     // Issue #1040: the api image the integration job builds takes its inputs
     // from backend/ and contract/, so each file that image copies selects it.
-    ["backend/Dockerfile", ["backend.yml", "integration.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
-    ["contract/package.json", ["contract.yml", "integration.yml", "web-client.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
-    ["scripts/stack/stack.ts", ["integration.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
+    ["backend/Dockerfile", ["backend.yml", "integration.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
+    ["contract/package.json", ["contract.yml", "integration.yml", "web-client.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
+    ["scripts/stack/stack.ts", ["integration.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml"]],
     ["docker-compose.smoke.yml", ["backend.yml", "integration.yml"]],
     ["scripts/tests/integration/onboarding-eval-infra.test.ts", ["integration.yml"]],
     ["docs/x.md", []],
@@ -308,6 +309,36 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
         expect(first.done, `${file}: '${pattern}' matches no file`).toBe(false);
       }
     }
+  });
+
+  // ── the deleted e2e-lifecycle domain (docs/plans/ci-reduction-engineering.md, part 3) ──
+  // e2e-lifecycle ran scripts/smoke-e2e.ts --attached on a booted stack.
+  // scripts/tests/integration/smoke-e2e.test.ts runs the same script with its
+  // own boot, so every tracked file the lifecycle filter selected must select
+  // integration, or a change there would lose its only lifecycle run. The list
+  // is the lifecycle filter as it stood when the workflow was deleted.
+  const LIFECYCLE_FILTER = [
+    "stacks/**", ".github/actions/e2e-setup/**", ".github/actions/e2e-teardown/**", ".github/workflows/e2e-lifecycle.yml",
+    "package.json", "bun.lock", "docker-compose.yml", "backend/Dockerfile", "backend/package.json", "backend/bun.lock",
+    "backend/migrations/**", "backend/schema/**", "backend/seed-data/**", "backend/scripts/**", "backend/src/acceptance-path.ts",
+    "backend/src/deploy-policy.ts", "backend/src/db/target-lock.ts", "website-server/Dockerfile", "contract/**", "scripts/smoke*.ts",
+    "scripts/smoke-ci-checks.ts", "scripts/stack/**", "scripts/lib/**", "scripts/agent/**", "test-fixtures/**", "shared-fixtures/**",
+    "backend/**", "packages/analyst-sdk/**", "scripts/system-scheduler.ts",
+  ];
+  const tracked = Bun.spawnSync(["git", "ls-files"], { cwd: repoRoot }).stdout.toString().split("\n").filter(Boolean);
+
+  test("every tracked file the deleted e2e-lifecycle filter selected selects integration", () => {
+    expect(tracked.length, "git ls-files lists the tree").toBeGreaterThan(1000);
+    const integration = patternsFor("integration.yml");
+    const lost = tracked.filter((f) => pathMatches(f, LIFECYCLE_FILTER) && !pathMatches(f, integration));
+    expect(lost, `these files selected e2e-lifecycle and select no integration run: ${lost.slice(0, 20).join(", ")}`).toEqual([]);
+  });
+
+  test("red control: dropping one lifecycle input from integration's filter names its files", () => {
+    const without = patternsFor("integration.yml").filter((p) => p !== "stacks/**");
+    const lost = tracked.filter((f) => pathMatches(f, LIFECYCLE_FILTER) && !pathMatches(f, without));
+    expect(lost.length).toBeGreaterThan(0);
+    expect(lost.every((f) => f.startsWith("stacks/"))).toBe(true);
   });
 
   // ── unclassified-directory guard ───────────────────────────────────────────

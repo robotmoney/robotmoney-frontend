@@ -1,4 +1,4 @@
-# e2e, domain 3 of 4: the WEB client against a LIVE stack. The core-surface
+# e2e, domain 2 of 3: the WEB client against a LIVE stack. The core-surface
 # checks (scripts/smoke-frontend-check.ts, the loud-failure guard that keeps a
 # broken smoke off main; self-tested by scripts/tests/integration/
 # smoke-frontend-check.test.ts) and the Playwright specs that need a live api
@@ -8,8 +8,8 @@
 # web-client.yml (D45). The ones that need a real api (liveSpecs() in
 # scripts/web-client/static-specs.ts: five live-api specs and the live route
 # sweep, which holds the CSP the real nginx sends) run only here
-# (docs/plans/ci-reduction-engineering.md, part 2). See e2e-lifecycle.yml for
-# how the four e2e-*.yml domains divide the old e2e.yml, and for the CI taxonomy
+# (docs/plans/ci-reduction-engineering.md, part 2). See e2e-swarm.yml for how
+# the three e2e-*.yml domains divide the old e2e.yml, and for the CI taxonomy
 # class and draft deferral that apply here too.
 name: e2e-web
 env:

@@ -115,6 +115,15 @@ jobs:
               # website-server proofs run against an image built from here, so
               # a change to the server config selects them.
               - 'website-server/**'
+              # The inputs the deleted e2e-lifecycle domain booted
+              # (docs/plans/ci-reduction-engineering.md, part 3):
+              # smoke-e2e.test.ts runs the same lifecycle on its own boot, so
+              # the stack definitions, the fixtures the boot seats and the SDK
+              # the backend image copies select this job.
+              - 'stacks/**'
+              - 'test-fixtures/**'
+              - 'shared-fixtures/**'
+              - 'packages/analyst-sdk/**'
 
   integration:
     needs: [changes]
