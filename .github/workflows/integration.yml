@@ -103,8 +103,21 @@ jobs:
               - 'scripts/tests/unit/support/**'
               - 'evals/**'
               # The api image onboarding-eval-infra.test.ts builds takes its
-              # inputs from both trees (issue #1040).
-              - 'backend/**'
+              # inputs from both trees (issue #1040). The backend is listed
+              # positively, every folder but backend/tests, which no service
+              # runs (docs/plans/ci-reduction-engineering.md, part 5);
+              # ci-gate-path-filters.test.ts fails when a new backend folder is
+              # in no list.
+              - 'backend/Dockerfile'
+              - 'backend/package.json'
+              - 'backend/bun.lock'
+              - 'backend/bunfig.toml'
+              - 'backend/tsconfig.json'
+              - 'backend/migrations/**'
+              - 'backend/schema/**'
+              - 'backend/scripts/**'
+              - 'backend/seed-data/**'
+              - 'backend/src/**'
               - 'contract/**'
               - '.github/**'
               - 'tsconfig.json'

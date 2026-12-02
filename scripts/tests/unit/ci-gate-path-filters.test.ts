@@ -89,6 +89,9 @@ function quantifierFor(file: string): "some" | "every" {
   return step?.with?.["predicate-quantifier"] === "every" ? "every" : "some";
 }
 
+/** Every tracked file in the checkout. */
+const tracked = Bun.spawnSync(["git", "ls-files"], { cwd: repoRoot }).stdout.toString().split("\n").filter(Boolean);
+
 /** Every PATH_GATED_WORKFLOWS file whose real filter would trigger for `path`. */
 function classify(path: string): string[] {
   return PATH_GATED_WORKFLOWS.filter((f) => pathMatches(path, patternsFor(f), quantifierFor(f)));
@@ -242,10 +245,40 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
     });
   }
 
-  test("integration.yml's live filter lists backend/** and contract/** (the api image inputs, issue #1040)", () => {
+  test("integration.yml's live filter lists the backend the image copies and contract/** (the api image inputs, issue #1040)", () => {
     const patterns = Object.values(extractFilters("integration.yml")).flat();
-    expect(patterns).toContain("backend/**");
+    expect(patterns).toContain("backend/src/**");
+    expect(patterns).toContain("backend/Dockerfile");
     expect(patterns).toContain("contract/**");
+  });
+
+  // ── backend test changes stop booting e2e stacks (docs/plans/ci-reduction-engineering.md, part 5) ──
+  // e2e-swarm, e2e-web and integration list the backend positively, every
+  // entry but backend/tests, which the image copies and no service runs. A new
+  // backend folder in no list would silently stop selecting the stacks.
+  const STACK_FILTERS = ["e2e-swarm.yml", "e2e-web.yml", "integration.yml"];
+  const backendEntries = (): string[] =>
+    [...new Set(tracked.filter((f) => f.startsWith("backend/")).map((f) => f.split("/").length > 2 ? `backend/${f.split("/")[1]}/` : f))].sort();
+  /** PURE. Each backend entry (a folder ends in /) other than tests/ that a filter does not select. */
+  function unlistedBackend(entries: readonly string[], patterns: readonly string[]): string[] {
+    return entries.filter((e) => e !== "backend/tests/").filter((e) => !pathMatches(e.endsWith("/") ? `${e}x.ts` : e, [...patterns]));
+  }
+
+  test("every backend folder and file except tests selects e2e-swarm, e2e-web and integration", () => {
+    const entries = backendEntries();
+    expect(entries).toContain("backend/src/");
+    expect(entries).toContain("backend/tests/");
+    for (const wf of STACK_FILTERS) expect(unlistedBackend(entries, patternsFor(wf)), wf).toEqual([]);
+  });
+
+  test("a change only under backend/tests selects backend and no stack", () => {
+    expect(classify("backend/tests/api/public-analytics.test.ts")).toEqual(["backend.yml"]);
+    for (const wf of STACK_FILTERS) expect(patternsFor(wf), wf).not.toContain("backend/**");
+  });
+
+  test("red control: a planted new backend folder in no list is named", () => {
+    const entries = [...backendEntries(), "backend/newsvc/"];
+    for (const wf of STACK_FILTERS) expect(unlistedBackend(entries, patternsFor(wf)), wf).toEqual(["backend/newsvc/"]);
   });
 
   test("the fixture table is not vacuous — every PATH_GATED_WORKFLOWS file is triggered by at least one case, and at least one case triggers none", () => {
@@ -325,18 +358,20 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
     "scripts/smoke-ci-checks.ts", "scripts/stack/**", "scripts/lib/**", "scripts/agent/**", "test-fixtures/**", "shared-fixtures/**",
     "backend/**", "packages/analyst-sdk/**", "scripts/system-scheduler.ts",
   ];
-  const tracked = Bun.spawnSync(["git", "ls-files"], { cwd: repoRoot }).stdout.toString().split("\n").filter(Boolean);
+  // backend/tests/ is the one exception: no stack runs it (part 5), and the
+  // backend job runs it on every change there.
+  const lifecycleInputs = () => tracked.filter((f) => pathMatches(f, LIFECYCLE_FILTER) && !f.startsWith("backend/tests/"));
 
   test("every tracked file the deleted e2e-lifecycle filter selected selects integration", () => {
     expect(tracked.length, "git ls-files lists the tree").toBeGreaterThan(1000);
     const integration = patternsFor("integration.yml");
-    const lost = tracked.filter((f) => pathMatches(f, LIFECYCLE_FILTER) && !pathMatches(f, integration));
+    const lost = lifecycleInputs().filter((f) => !pathMatches(f, integration));
     expect(lost, `these files selected e2e-lifecycle and select no integration run: ${lost.slice(0, 20).join(", ")}`).toEqual([]);
   });
 
   test("red control: dropping one lifecycle input from integration's filter names its files", () => {
     const without = patternsFor("integration.yml").filter((p) => p !== "stacks/**");
-    const lost = tracked.filter((f) => pathMatches(f, LIFECYCLE_FILTER) && !pathMatches(f, without));
+    const lost = lifecycleInputs().filter((f) => !pathMatches(f, without));
     expect(lost.length).toBeGreaterThan(0);
     expect(lost.every((f) => f.startsWith("stacks/"))).toBe(true);
   });

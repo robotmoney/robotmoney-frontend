@@ -120,7 +120,14 @@ jobs:
               - 'test-fixtures/**'
               - 'shared-fixtures/**'
               # The swarm's own surface.
-              - 'backend/**'
+              # The backend the stack runs, listed positively (a `some` filter
+              # cannot subtract): every folder but backend/tests, which no
+              # service runs (docs/plans/ci-reduction-engineering.md, part 5).
+              # The boot list above holds the rest. ci-gate-path-filters.test.ts
+              # fails when a new backend folder is in no list.
+              - 'backend/src/**'
+              - 'backend/bunfig.toml'
+              - 'backend/tsconfig.json'
               - 'packages/analyst-sdk/**'
               - 'website-server/**'
               - 'scripts/starter-swarm-agent.ts'
