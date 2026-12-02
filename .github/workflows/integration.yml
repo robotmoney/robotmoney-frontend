@@ -98,6 +98,9 @@ jobs:
               - 'scripts/tests/fixtures/**'
               - 'scripts/tests/integration/**'
               - 'scripts/tests/support/**'
+              # The helpers the SDK README and release-check suites import
+              # (ci-reduction part 4); the rest of scripts/tests/unit stays out.
+              - 'scripts/tests/unit/support/**'
               - 'evals/**'
               # The api image onboarding-eval-infra.test.ts builds takes its
               # inputs from both trees (issue #1040).
@@ -163,7 +166,16 @@ jobs:
       # scripts/tests/unit without paying for these.
       - name: Integration cost class (scripts/tests/integration)
         shell: bash
-        run: bun run test:integration 2>&1 | tee "$RUNNER_TEMP/integration-bun-test.log"
+        run: bun run test:integration -- --reporter=junit --reporter-outfile="$RUNNER_TEMP/integration.junit.xml" 2>&1 | tee "$RUNNER_TEMP/integration-bun-test.log"
+      # Issue 1765: the SDK README's commands and the SDK release checks ran
+      # with their full case counts, nothing skipped. They spawn sparse clones,
+      # installs and real processes, so they moved here from unit.yml
+      # (docs/plans/ci-reduction-engineering.md, part 4) with their pins.
+      - name: SDK README commands and release checks ran (issue 1765)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/integration.junit.xml"
+          scripts/tests/integration/analyst-sdk-readme-commands.test.ts:22
+          scripts/tests/integration/sdk-checks.test.ts:32
       # Issue 1422: the nginx edge cache and client-identity proof runs against
       # the real website-server image and Docker networks. Its absence or
       # exclusion is a red job, not a green one.

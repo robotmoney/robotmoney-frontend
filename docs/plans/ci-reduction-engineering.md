@@ -186,9 +186,8 @@ Main plan: step 1.5.
 
 **Changes**
 
-- Move `scripts/tests/unit/sdk-checks.test.ts` and
-  `scripts/tests/unit/analyst-sdk-readme-commands.test.ts` to `scripts/tests/integration/`. Their
-  imports may need new relative paths.
+- Move `sdk-checks.test.ts` and `analyst-sdk-readme-commands.test.ts` from `scripts/tests/unit/`
+  to `scripts/tests/integration/`. Their imports may need new relative paths.
 - Move their two suite-count pins (32 and 22 tests) from the "Analytics engine guards ran" step in
   `unit.yml` to `integration.yml`.
 - Add a budget step to `unit.yml` after the test step. It runs a new

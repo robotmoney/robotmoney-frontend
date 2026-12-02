@@ -113,6 +113,12 @@ jobs:
           sed -E 's/\x1b\[[0-9;]*m//g' /tmp/test-unit.log > /tmp/test-unit.plain
           grep -qE '^ *[1-9][0-9]* pass$' /tmp/test-unit.plain
           grep -qE '^ *0 fail$' /tmp/test-unit.plain
+      # The unit tier finishes in under 5 minutes (docs/plans/ci-reduction-engineering.md,
+      # part 4): the run stays under 180 s and no file over 20 s. A slow test
+      # goes red the day it lands and is named here; move it to
+      # scripts/tests/integration or make it fast.
+      - name: Unit time budget (180 s total, 20 s per file)
+        run: bun scripts/checks/assert-junit-budget.ts /tmp/test-unit.junit.xml --total 180 --per-file 20
       # Test plan (issue #819): prove it from this job's OWN output, not
       # merely from the selector's directory scoping — a scripts/tests/
       # integration file must never actually execute inside test:unit.
@@ -201,14 +207,14 @@ jobs:
       # preparation seam (D59), the SDK's purity and its node/ fs edge, the
       # README's commands, the SDK release checks, and the analytics docs
       # guard. Each minimum is the count measured on the branch that added it.
+      # The README's commands and the SDK release checks run in integration.yml
+      # since they spawn installs and processes (ci-reduction part 4).
       - name: Analytics engine guards ran (issue 1765)
         run: >-
           bun scripts/checks/assert-junit-suites.ts /tmp/test-unit.junit.xml
           scripts/tests/unit/analyst-sdk-one-row-builder.test.ts:22
           scripts/tests/unit/regime-seam-guard.test.ts:14
           scripts/tests/unit/analyst-sdk-purity.test.ts:71
-          scripts/tests/unit/analyst-sdk-readme-commands.test.ts:22
-          scripts/tests/unit/sdk-checks.test.ts:32
           scripts/tests/unit/check-docs-analytics.test.ts:12
       # Issue 1783: a kitchen-sink release that ships its own signed site bundle
       # (web: release). The platform-bundle suite drives build's version rule,
