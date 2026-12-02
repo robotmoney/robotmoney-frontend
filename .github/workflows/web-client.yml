@@ -96,6 +96,11 @@ jobs:
               # contract bump that leaves frontend/package.json's apiRange
               # behind must re-run this gate.
               - 'contract/package.json'
+              # The whole contract selects it too, since e2e-web stopped
+              # running the specs that stub the api
+              # (docs/plans/ci-reduction-engineering.md, part 2): e2e-web used
+              # to cover a contract change with every spec.
+              - 'contract/**'
               - 'scripts/web-client/**'
               - 'scripts/lib/api-range.ts'
               # The view specs run against the assembled site, so the scripts
@@ -166,8 +171,9 @@ jobs:
       # ── (e) BLOCKING: the view specs, against the assembled site ────────
       # Every spec that stubs /api/** itself runs here, with no api and no
       # Docker, so a view/copy PR gets its page coverage without waiting on
-      # e2e.yml's live smoke boot (D45). The few specs that need a real api are
-      # named in scripts/web-client/static-specs.ts and still run in e2e.yml.
+      # e2e-web.yml's live smoke boot (D45). The few specs that need a real api
+      # are named in scripts/web-client/static-specs.ts and run only in
+      # e2e-web.yml; every other spec runs only here.
       - name: View specs (assembled site, no api)
         run: bun run --cwd frontend check:static -- --reporter=line
 

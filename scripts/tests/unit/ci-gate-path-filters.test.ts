@@ -136,7 +136,8 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
     ["backend/migrations/0001_backends.sql", ["backend.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
     ["backend/scripts/smoke-prepare.ts", ["backend.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
     // The backend image copies contract/ and the checks import it.
-    ["contract/src/index.ts", ["contract.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
+    // web-client takes the whole contract since e2e-web runs only the live specs (ci-reduction part 2).
+    ["contract/src/index.ts", ["contract.yml", "web-client.yml", "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
     // Issue #1095: the SDK is its own gated workflow AND the backend's, because
     // the backend re-exports it and copies it into its image. The domains that
     // take the whole backend take it too.

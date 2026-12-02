@@ -17,10 +17,9 @@
 // runs from the repo root whatever directory it is invoked from.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { staticSpecFiles } from "./static-specs.ts";
+import { FIXTURE_SPECS, staticSpecFiles } from "./static-specs.ts";
 import { repoRoot } from "./version.ts";
 
-const FIXTURE_SPECS = ["preview-smoke", "api-unreachable", "api-range-mismatch", "footer-version", "preview-routes"];
 const LIVE_SPECS = ["preview-routes"];
 
 const args = process.argv.slice(2);
@@ -34,7 +33,7 @@ const passthrough = apiIdx === -1 ? args : [...args.slice(0, apiIdx), ...args.sl
 
 if (api === "static") process.exit(await runStatic(passthrough));
 
-const specs = api === "fixtures" ? FIXTURE_SPECS : LIVE_SPECS;
+const specs = api === "fixtures" ? [...FIXTURE_SPECS] : LIVE_SPECS;
 const env = { ...process.env, ...(api === "fixtures" ? {} : { PREVIEW_API: api }) };
 
 console.log(`web-client browser check: api=${api} specs=${specs.join(",")}`);
