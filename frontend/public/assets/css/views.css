@@ -3037,12 +3037,9 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .mpf__adv.is-on { transform: scale(1.8); }
 .rr-area__legend .mpf__adv, .mpf__tipadv .mpf__adv { position: static; margin: 0; flex: none; }
 /* The change picked. */
-.mpf__card { position: relative; margin-top: 1.25rem; border: 1px solid var(--color-border-light); background: var(--color-surface);
+.mpf__card { position: relative; margin: 0.25rem 0 1rem; border: 1px solid var(--color-border-light); background: var(--color-surface);
   animation: mpf-card-in 280ms var(--ease-out-expo) both; }
 @keyframes mpf-card-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
-.mpf__caret { position: absolute; top: -6px; left: min(calc(2.75rem + (100% - 2.75rem) * var(--sel) / 100), calc(100% - 1rem)); width: 11px; height: 11px;
-  margin-left: -5.5px; transform: rotate(45deg); background: var(--color-surface); border-top: 1px solid var(--color-border-light);
-  border-left: 1px solid var(--color-border-light); transition: left 320ms var(--ease-out-expo); }
 .mpf__cardhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem 1rem; padding: 1rem 1.25rem;
   border-bottom: 1px solid var(--color-border); }
 .mpf__cardhead strong { display: block; font-weight: 500; font-size: 1.0625rem; }
@@ -3063,19 +3060,28 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .mpf__bar i { position: absolute; left: 0; top: 0; bottom: 0; transition: width 420ms var(--ease-out-expo); }
 .mpf__bar-now { opacity: 0.85; }
 .mpf__bar-was { z-index: 1; box-sizing: border-box; border: 1px solid var(--color-text-soft); background: transparent; }
-.mpf__bar-was[style*="width:0%"], .mpf__bar-now[style*="width:0%"] { display: none; }
 .mpf__step { display: none; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 0.75rem;
   font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
 .mpf__step .rr-btn { min-height: 2.75rem; }
 .mpf__cardfoot { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; padding: 0.875rem 1.25rem; border-top: 1px solid var(--color-border); font-size: 0.875rem; color: var(--color-text-soft); }
-/* A row of Target changes picks its change on the chart. */
-.mpf__rowpick { padding: 0; border: 0; border-bottom: 1px solid var(--color-link-line); background: none; color: inherit; font: inherit; cursor: pointer;
-  transition: border-color 100ms var(--ease-out-expo); }
-.mpf__rowpick:hover, .mpf__rowpick[aria-pressed="true"] { border-bottom-color: var(--color-text); }
+/* Target changes leads; a row opens its change in place, and the chart's
+   tab for it lights. The detail holds the visible width of the box on a
+   phone while the wide table scrolls under it. */
+.mpf__chgrow { cursor: pointer; }
+.mpf__chgrow:hover > * { background: var(--color-surface); }
+.mpf__rowpick { display: inline-flex; align-items: center; gap: 0.625rem; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.mpf__rowpick > span:last-child { border-bottom: 1px solid var(--color-link-line); transition: border-color 100ms var(--ease-out-expo); }
+.mpf__rowpick:hover > span:last-child, .mpf__rowpick[aria-expanded="true"] > span:last-child { border-bottom-color: var(--color-text); }
+.mpf__rowpick:focus-visible { outline: 2px solid var(--color-text); outline-offset: 3px; }
+.mpf__chev { width: 0.4375rem; height: 0.4375rem; border-right: 1px solid currentColor; border-bottom: 1px solid currentColor; transform: rotate(-45deg);
+  transition: transform 200ms var(--ease-out-expo); }
+.mpf__rowpick[aria-expanded="true"] .mpf__chev { transform: rotate(45deg); }
+.mpf__changes .mpf__detailrow > td { padding: 0; white-space: normal; border-top: 0; }
+.mpf__detailrow .mpf__card { position: sticky; left: 0; max-width: calc(100vw - 3rem); font-family: var(--font-sans); }
 .mpf__changes tr.is-on > * { background: var(--color-surface); }
 @media (prefers-reduced-motion: reduce) {
   .mpf__bands svg, .mpf__card { animation: none; }
-  .mpf__bar i, .mpf__caret, .mpf__rule, .mpf__mark, .mpf__adv { transition: none; }
+  .mpf__bar i, .mpf__chev, .mpf__rule, .mpf__mark, .mpf__adv { transition: none; }
 }
 .mpf__changes td.is-empty { color: var(--color-text-muted); }
 /* Wide: it scrolls inside its box on a phone, each cell on one line. */

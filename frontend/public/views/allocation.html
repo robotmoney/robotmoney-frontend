@@ -125,7 +125,7 @@
 
       <template x-if="model()">
         <div>
-          <figure class="rr-area mpf__hist" :style="`--sel:${selLeft()}`">
+          <figure class="rr-area mpf__hist">
             <ul class="rr-area__legend mpf__advlegend" aria-label="The judge's advice, one point a session">
               <template x-if="laneKinds().has('update')"><li class="mpf__lgadv"><i aria-hidden="true" class="mpf__adv is-update"></i><span class="rm-tip rm-tip--label"><button type="button" class="rm-tip__btn rm-tip__btn--text">Update advised, not applied</button><span class="rm-tip__bub" role="tooltip" x-text="updatesTip()"></span></span></li></template>
               <template x-if="laneKinds().has('applied')"><li class="mpf__lgadv"><i aria-hidden="true" class="mpf__adv is-applied"></i><span>Update advised and applied</span></li></template>
@@ -172,32 +172,6 @@
             </ul>
           </figure>
 
-          <template x-if="change()">
-            <div class="mpf__card" role="region" :aria-label="`Targets ${change().from ? 'changed' : 'set'} ${fmtDay(change().date)}`" :style="`--sel:${selLeft()}`">
-              <span class="mpf__caret" aria-hidden="true"></span>
-              <div class="mpf__cardhead">
-                <div><strong x-text="`${fmtDay(change().date)} · Targets ${change().from ? 'changed' : 'set'}`"></strong><span class="mpf__cardsub" x-text="`${weightsSlash(change().weights)} in force`"></span></div>
-                <div class="mpf__cardnav">
-                  <button type="button" class="rr-btn mpf__btn mpf__navbtn" @click="step(-1)" :disabled="!canStep(-1)">Earlier change</button>
-                  <button type="button" class="rr-btn mpf__btn mpf__navbtn" @click="step(1)" :disabled="!canStep(1)">Later change</button>
-                  <button type="button" class="rr-btn mpf__btn" @click="closeCard()">Close</button>
-                </div>
-              </div>
-              <div class="mpf__rows" role="table" :aria-label="`Each sleeve before and after ${fmtDay(change().date)}`">
-                <div class="mpf__row mpf__row--head" role="row"><span role="columnheader">Sleeve</span><span role="columnheader" class="q">Before</span><span aria-hidden="true"></span><span role="columnheader" class="q">After</span><span role="columnheader" class="q">Change</span></div>
-                <template x-for="r in panelRows()" :key="r.bucket">
-                  <div class="mpf__row" role="row">
-                    <span class="mpf__rowname" role="rowheader"><i data-mark="series" aria-hidden="true" :style="`background:${r.hue}`"></i><span x-text="r.name"></span><small x-show="r.note" x-text="r.note"></small></span>
-                    <span class="q mpf__was" role="cell" x-text="r.was == null ? '–' : fmtPct1(r.was)"></span>
-                    <span class="mpf__bar" aria-hidden="true"><i class="mpf__bar-was" :style="`width:${r.was ?? 0}%`"></i><i class="mpf__bar-now" data-mark="series" :style="`width:${r.now}%;background:${r.hue}`"></i></span>
-                    <b class="q mpf__now" role="cell" x-text="fmtPct1(r.now)"></b>
-                    <span class="q" role="cell"><span class="alp__mv" :class="r.was == null ? '' : changeClass(r.diff)" x-text="r.was == null ? 'Set' : changeLabel(r.diff)"></span></span>
-                  </div>
-                </template>
-              </div>
-              <div class="mpf__cardfoot"><span x-text="sourceNote(change())"></span><template x-if="change().session"><span>First session on these targets: <a class="rr-lnk" :href="change().session.href" x-text="fmtDay(change().session.date)"></a></span></template></div>
-            </div>
-          </template>
         </div>
       </template>
 
@@ -210,19 +184,46 @@
             <th scope="col">Largest change</th>
             <th scope="col"><span class="rm-tip rm-tip--label rm-tip--end"><button type="button" class="rm-tip__btn rm-tip__btn--text">First session on these targets</button><span class="rm-tip__bub" role="tooltip">The first published session whose brief carried these targets.</span></span></th>
           </tr></thead>
-          <tbody>
-            <template x-for="r in tableRows()" :key="r.c.date + r.i">
-              <tr :class="selected === r.i ? 'is-on' : ''">
-                <th scope="row"><button type="button" class="mpf__rowpick" :aria-pressed="selected === r.i ? 'true' : 'false'" @click="selectChange(r.i)" x-text="fmtDay(r.c.date)"></button></th>
+          <template x-for="r in tableRows()" :key="r.c.date + r.i">
+            <tbody :class="selected === r.i ? 'is-open' : ''">
+              <tr class="mpf__chgrow" :class="selected === r.i ? 'is-on' : ''" @click="rowClick($event, r.i)">
+                <th scope="row"><button type="button" class="mpf__rowpick" :data-row="r.i" :aria-expanded="selected === r.i ? 'true' : 'false'" :aria-controls="`chg-${r.i}`" @click="selectChange(r.i)"><span class="mpf__chev" aria-hidden="true"></span><span x-text="fmtDay(r.c.date)"></span></button></th>
                 <template x-for="b in tableBuckets()" :key="b.bucket"><td class="q" :class="r.c.weights[b.bucket] == null ? 'is-empty' : ''" x-text="r.c.weights[b.bucket] == null ? '–' : fmtPct1(r.c.weights[b.bucket])"></td></template>
                 <td><template x-if="r.top"><span><span x-text="r.top.name"></span> <span class="alp__mv" :class="changeClass(r.top.diff)" x-text="changeLabel(r.top.diff)"></span></span></template><template x-if="!r.top"><span>First targets</span></template></td>
                 <td><template x-if="r.c.session"><a class="rr-lnk" :href="r.c.session.href" x-text="fmtDay(r.c.session.date)"></a></template><template x-if="!r.c.session"><span>–</span></template></td>
               </tr>
-            </template>
-            <template x-if="!record().length">
-              <tr><td class="rr-table__empty" colspan="8"><span class="rr-empty__t" x-text="loading ? 'Loading' : 'The target changes could not be loaded'"></span></td></tr>
-            </template>
-          </tbody>
+              <template x-if="selected === r.i">
+                <tr class="mpf__detailrow"><td :colspan="tableBuckets().length + 3" :id="`chg-${r.i}`">
+                      <div class="mpf__card" role="region" :aria-label="`Targets ${change().from ? 'changed' : 'set'} ${fmtDay(change().date)}`">
+                        <div class="mpf__cardhead">
+                          <div><strong x-text="`${fmtDay(change().date)} · Targets ${change().from ? 'changed' : 'set'}`"></strong><span class="mpf__cardsub" x-text="`${weightsSlash(change().weights)} in force`"></span></div>
+                          <div class="mpf__cardnav">
+                            <button type="button" class="rr-btn mpf__btn mpf__navbtn" @click="step(-1)" :disabled="!canStep(-1)">Earlier change</button>
+                            <button type="button" class="rr-btn mpf__btn mpf__navbtn" @click="step(1)" :disabled="!canStep(1)">Later change</button>
+                            <button type="button" class="rr-btn mpf__btn" @click="closeCard()">Close</button>
+                          </div>
+                        </div>
+                        <div class="mpf__rows" role="table" :aria-label="`Each sleeve before and after ${fmtDay(change().date)}`">
+                          <div class="mpf__row mpf__row--head" role="row"><span role="columnheader">Sleeve</span><span role="columnheader" class="q">Before</span><span aria-hidden="true"></span><span role="columnheader" class="q">After</span><span role="columnheader" class="q">Change</span></div>
+                          <template x-for="r in panelRows()" :key="r.bucket">
+                            <div class="mpf__row" role="row">
+                              <span class="mpf__rowname" role="rowheader"><i data-mark="series" aria-hidden="true" :style="`background:${r.hue}`"></i><span x-text="r.name"></span><small x-show="r.note" x-text="r.note"></small></span>
+                              <span class="q mpf__was" role="cell" x-text="r.was == null ? '–' : fmtPct1(r.was)"></span>
+                              <span class="mpf__bar" aria-hidden="true"><i class="mpf__bar-was" x-show="r.was > 0" :style="`width:${r.was ?? 0}%`"></i><i class="mpf__bar-now" data-mark="series" x-show="r.now > 0" :style="`width:${r.now}%;background:${r.hue}`"></i></span>
+                              <b class="q mpf__now" role="cell" x-text="fmtPct1(r.now)"></b>
+                              <span class="q" role="cell"><span class="alp__mv" :class="r.was == null ? '' : changeClass(r.diff)" x-text="r.was == null ? 'Set' : changeLabel(r.diff)"></span></span>
+                            </div>
+                          </template>
+                        </div>
+                        <div class="mpf__cardfoot"><span x-text="sourceNote(change())"></span><template x-if="change().session"><span>First session on these targets: <a class="rr-lnk" :href="change().session.href" x-text="fmtDay(change().session.date)"></a></span></template></div>
+                      </div>
+                </td></tr>
+              </template>
+            </tbody>
+          </template>
+          <template x-if="!record().length">
+            <tbody><tr><td class="rr-table__empty" colspan="8"><span class="rr-empty__t" x-text="loading ? 'Loading' : 'The target changes could not be loaded'"></span></td></tr></tbody>
+          </template>
         </table></div>
       </div>
     </section>

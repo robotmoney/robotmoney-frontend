@@ -239,13 +239,20 @@ test("target history steps between the changes the briefs record, and marks the 
   await updates.locator(".rm-tip__btn").hover();
   await expect(updates.locator(".rm-tip__bub")).toHaveText("On 30 Oct, and 18, 21 and 22 Nov; the targets did not change.");
 
-  // Each change is a date tab with a rule through the bands; the panel under
-  // the chart rests on the latest, before and after for every sleeve.
+  // Each change is a date tab with a rule through the bands. Nothing is open
+  // at first: Target changes leads, and a row opens its change under it,
+  // before and after for every sleeve (David, 2 Dec).
   const marks = hist.locator(".mpf__mark");
   await expect(marks).toHaveText(["2 Jun", "4 Nov"]);
+  await expect(hist.locator('.mpf__mark[aria-pressed="true"]')).toHaveCount(0);
+  const card = page.locator(".mpf__card");
+  await expect(card).toHaveCount(0);
+  const row = (d: string) => hist.locator(".mpf__changes .mpf__rowpick", { hasText: d });
+  await row("4 Nov 2026").click();
+  await expect(row("4 Nov 2026")).toHaveAttribute("aria-expanded", "true");
+  await expect(hist.locator(".mpf__changes tbody.is-open .mpf__detailrow .mpf__card")).toHaveCount(1);
   await expect(marks.nth(1)).toHaveAttribute("aria-pressed", "true");
   await expect(hist.locator(".mpf__rule.is-on")).toHaveCount(1);
-  const card = page.locator(".mpf__card");
   await expect(card.locator("strong")).toHaveText("4 Nov 2026 · Targets changed");
   await expect(card.locator(".mpf__cardsub")).toHaveText("50 / 7 / 29 / 14 in force");
   await expect(card.locator(".mpf__row:not(.mpf__row--head)")).toHaveText([
@@ -254,6 +261,9 @@ test("target history steps between the changes the briefs record, and marks the 
   ]);
   await expect(card.locator(".mpf__cardfoot")).toContainText("In force from 4 Nov 2026, the date the targets carry.");
   await expect(card.locator(".mpf__cardfoot a")).toHaveText("7 Nov 2026");
+  // A second click closes it.
+  await row("4 Nov 2026").click();
+  await expect(card).toHaveCount(0);
 
   // The readout under the pointer: the day, the targets in force, the advice.
   const plot = hist.locator(".rr-area__plot");
@@ -264,28 +274,29 @@ test("target history steps between the changes the briefs record, and marks the 
   await page.mouse.move(0, 0);
   await expect(hist.locator(".mpf__tip")).toHaveCount(0);
 
-  // Arrow keys on the plot step between changes; the first one was set, not changed.
+  // Arrow keys on the plot open the latest change, then step; the first one
+  // was set, not changed.
   await plot.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(card.locator("strong")).toHaveText("4 Nov 2026 · Targets changed");
   await page.keyboard.press("ArrowLeft");
   await expect(card.locator("strong")).toHaveText("2 Jun 2026 · Targets set");
   await expect(card.locator(".mpf__row:not(.mpf__row--head) .mpf__now")).toHaveText(["95.0%", "5.0%"]);
   await expect(card.locator(".mpf__row:not(.mpf__row--head) .alp__mv")).toHaveText(["Set", "Set"]);
   await page.keyboard.press("ArrowRight");
   await expect(card.locator("strong")).toHaveText("4 Nov 2026 · Targets changed");
-  // Close puts focus back on its tab; Escape closes too.
+  // Close puts focus back on its row; Escape closes too.
   await card.locator(".rr-btn", { hasText: "Close" }).click();
   await expect(card).toHaveCount(0);
-  await expect(marks.nth(1)).toBeFocused();
+  await expect(row("4 Nov 2026")).toBeFocused();
+  // A date tab opens its change in the table.
   await marks.nth(0).click();
   await expect(card.locator("strong")).toHaveText("2 Jun 2026 · Targets set");
+  await expect(row("2 Jun 2026")).toHaveAttribute("aria-expanded", "true");
+  await expect(hist.locator(".mpf__changes tbody tr.is-on")).toHaveCount(1);
   await plot.focus();
   await page.keyboard.press("Escape");
   await expect(card).toHaveCount(0);
-
-  // A row of Target changes picks its change on the chart.
-  await hist.locator(".mpf__changes .mpf__rowpick", { hasText: "4 Nov 2026" }).click();
-  await expect(card.locator("strong")).toHaveText("4 Nov 2026 · Targets changed");
-  await expect(hist.locator(".mpf__changes tbody tr.is-on")).toHaveCount(1);
 
   // A range opens on the targets in force at its start.
   await hist.locator(".rm-chip", { hasText: "1M" }).click();
@@ -420,7 +431,7 @@ test("arrow keys on a marker move the selection and the focus together", async (
   await stub(page);
   await open(page);
   const marks = page.locator("#history .mpf__mark");
-  // One tab stop for the group: the selected marker.
+  // One tab stop for the group: the selected tab, else the latest.
   await expect(marks.nth(1)).toHaveAttribute("tabindex", "0");
   await expect(marks.nth(0)).toHaveAttribute("tabindex", "-1");
   await marks.nth(1).focus();
@@ -517,7 +528,7 @@ test("on a phone what a sleeve holds folds under its name, changes step, and not
   const step = page.locator(".mpf__step");
   await expect(step).toBeVisible();
   await expect(step.locator(".rr-btn")).toHaveText(["Earlier change", "Later change"]);
-  await page.locator(".mpf__card .rr-btn", { hasText: "Close" }).click();
+  await expect(page.locator(".mpf__card")).toHaveCount(0);
   await step.locator(".rr-btn").first().click();
   await expect(page.locator(".mpf__card")).toHaveCount(1);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

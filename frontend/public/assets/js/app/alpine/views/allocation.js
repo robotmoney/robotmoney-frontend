@@ -174,7 +174,6 @@ export function registerAllocationView(Alpine) {
         this.stale = null;
       }
       if (dto && !read.error) writeSaved({ dto, sessions: read.sessions, savedAt: new Date().toISOString() });
-      if (this.selected == null && this.record().length) this.selected = this.record().length - 1;
       this.loading = false;
       this.retrying = false;
     },
@@ -349,25 +348,25 @@ export function registerAllocationView(Alpine) {
     // The changes drawn in the range picked, each with its index in the record.
     changes() { return this.model()?.changes ?? []; },
     change() { return this.selected == null ? null : this.record()[this.selected] ?? null; },
-    // Where the change picked sits on the chart, for the panel's pointer.
-    selLeft() {
-      const m = this.model();
-      const c = this.change();
-      return m && c ? leftOf(c.date, m.from, m.to) : 0;
-    },
     panelRows() { const c = this.change(); return c ? changeRows(c) : []; },
-    // A row of the Target changes table picks its change and brings the
-    // chart, and the panel under it, into view.
-    selectChange(/** @type {number} */ i) {
-      this.selected = i;
-      const fig = document.querySelector(".mpf__hist");
-      const top = fig?.getBoundingClientRect().top ?? 0;
-      if (fig && (top < 0 || top > window.innerHeight * 0.6)) {
-        const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        fig.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
-      }
+    // A row of the Target changes table opens its change under it; a second
+    // click closes it. A click on the row's link goes where it points.
+    selectChange(/** @type {number} */ i) { this.selected = this.selected === i ? null : i; },
+    rowClick(/** @type {MouseEvent} */ e, /** @type {number} */ i) {
+      if (/** @type {HTMLElement} */ (e.target).closest("a, button")) return;
+      this.selectChange(i);
     },
-    pick(/** @type {number} */ i) { this.selected = this.selected === i ? null : i; },
+    // A date tab opens its change in the Target changes table, and shows it.
+    pick(/** @type {number} */ i) {
+      this.selected = this.selected === i ? null : i;
+      if (this.selected != null) this.reveal(this.selected);
+    },
+    reveal(/** @type {number} */ i) {
+      this.$nextTick(() => {
+        const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        document.getElementById(`chg-${i}`)?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "nearest" });
+      });
+    },
     step(/** @type {number} */ dir) {
       const shown = this.changes();
       const at = shown.findIndex((c) => c.i === this.selected);
@@ -384,6 +383,10 @@ export function registerAllocationView(Alpine) {
     // On a marker, focus moves with the selection; on the plot it stays put.
     keyStep(/** @type {KeyboardEvent} */ e) {
       const shown = this.changes();
+      const onTab = /** @type {HTMLElement} */ (e.currentTarget)?.classList?.contains("mpf__mark");
+      if (this.selected == null && onTab && ["ArrowLeft", "ArrowDown", "ArrowRight", "ArrowUp"].includes(e.key)) {
+        this.selected = Number(/** @type {HTMLElement} */ (e.currentTarget).dataset.change);
+      }
       const before = this.selected;
       if (e.key === "ArrowLeft" || e.key === "ArrowDown") { e.preventDefault(); this.step(-1); }
       else if (e.key === "ArrowRight" || e.key === "ArrowUp") { e.preventDefault(); this.step(1); }
@@ -391,8 +394,7 @@ export function registerAllocationView(Alpine) {
       else if (e.key === "End") { e.preventDefault(); this.selected = shown.length ? shown[shown.length - 1].i : null; }
       else if (e.key === "Escape") { this.selected = null; return; }
       else return;
-      const onMark = /** @type {HTMLElement} */ (e.currentTarget)?.classList?.contains("mpf__mark");
-      if (onMark && this.selected != null && this.selected !== before) {
+      if (onTab && this.selected != null && this.selected !== before) {
         const i = this.selected;
         this.$nextTick(() => /** @type {HTMLElement | null} */ (document.querySelector(`.mpf [data-change="${i}"]`))?.focus());
       }
@@ -406,7 +408,7 @@ export function registerAllocationView(Alpine) {
     closeCard() {
       const i = this.selected;
       this.selected = null;
-      this.$nextTick(() => /** @type {HTMLElement | null} */ (document.querySelector(`.mpf [data-change="${i}"]`))?.focus());
+      this.$nextTick(() => /** @type {HTMLElement | null} */ (document.querySelector(`.mpf__rowpick[data-row="${i}"]`))?.focus());
     },
     moves() { const c = this.change(); return c ? changeMoves(c) : []; },
     moveSub(/** @type {any} */ m) {
