@@ -488,14 +488,16 @@ export function changeMoves(c) {
 }
 
 // The judge's Update calls the targets did not follow: no change took effect
-// after the session and by the next one (or by today, for the latest).
+// on the session's day or after it, by the next one (or by today, for the
+// latest). The same day counts: once an Update sets the targets itself
+// (#1813), the change carries the session's own date.
 /** @param {ModelSession[]} sessions @param {TargetChange[]} changes */
 export function updatesNotApplied(sessions, changes) {
   const asc = sessions.slice().sort((a, b) => a.date.localeCompare(b.date));
   return asc.flatMap((s, i) => {
     if (s.call !== "update") return [];
     const next = asc[i + 1]?.date ?? "9999-12-31";
-    return changes.some((c) => c.date > s.date && c.date <= next) ? [] : [s.date];
+    return changes.some((c) => c.date >= s.date && c.date <= next) ? [] : [s.date];
   });
 }
 

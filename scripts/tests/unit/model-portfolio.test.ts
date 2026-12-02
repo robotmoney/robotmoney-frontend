@@ -193,6 +193,9 @@ describe("the target record, from the sessions' briefs", () => {
     // A change the day after an Update reads as following it.
     const followed = [...BRIEFED().filter((s) => s.date !== "2026-10-31")];
     expect(updatesNotApplied(followed, RECORD())).toEqual(["2026-11-18"]);
+    // An Update that sets the targets itself (#1813) changes them on its own day.
+    const sameDay = [...RECORD(), { date: "2026-11-18", source: "session" as const, weights: { conservative_defi_yield: 48, protocol_tokens: 8, real_world_assets: 28, hard_assets: 16 }, from: RECORD()[1].weights, session: null }];
+    expect(updatesNotApplied(BRIEFED(), sameDay)).toEqual(["2026-10-30"]);
   });
 });
 
