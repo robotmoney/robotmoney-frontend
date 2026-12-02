@@ -103,21 +103,44 @@ the specs that stub the api. Only five spec files need a live api, listed in
 Saves about 9 min of `e2e-web` wall time. The web release gate (W03) still dispatches the same
 workflow and job.
 
-### 1.3 `integration` stops booting the lifecycle a second time
+### 1.3 Remove the `e2e-lifecycle` workflow
 
-`scripts/tests/integration/smoke-e2e.test.ts` runs `scripts/smoke-e2e.ts` with its own boot.
-`e2e-lifecycle` runs the same script with `--attached`.
+`e2e-lifecycle` runs `scripts/smoke-e2e.ts --attached` on a booted stack.
+`scripts/tests/integration/smoke-e2e.test.ts` runs the same script with its own boot, and checks
+that each named check was reached. So the workflow proves nothing the integration suite does not.
+No release gate reads it: `P.ci` needs one `e2e-*` check run, and `e2e-swarm` and `e2e-web` remain.
 
-- Move the "each named check was reached" assertion into `e2e-lifecycle`.
-- Keep the fixture-key test in the unit tier.
-- Delete the real boot from the integration suite.
-- Add any path the test covered to the `e2e-lifecycle` filter.
+- Delete `.github/workflows/e2e-lifecycle.yml`.
+- Check that the integration filter selects every path the lifecycle filter listed. It already
+  takes `scripts/*`, `backend/**`, `contract/**`, compose and the lockfiles.
+- Update the unit tests that name the workflow: `ci-gate-path-filters`, `ci-workflows-structure`,
+  `e2e-split-structure` and `evals-guard`.
+- Update the e2e split text in `docs/decisions.md` and the other `e2e-*.yml` headers, which call
+  it domain 1 of 4.
 
-Saves about 5 min of `integration`.
+Saves one stack boot and about 7 min of runner time on every run that selected it.
+
+### 1.5 The unit tier finishes in under 5 minutes
+
+The unit job takes 7 to 9 min. Its test step took 394 s, and two files took 268 s of it:
+
+| File | Time | What it does |
+|---|---|---|
+| `sdk-checks.test.ts` | 199 s | sparse clones, real `bun`, `git` and `curl` against a fake api |
+| `analyst-sdk-readme-commands.test.ts` | 69 s | exports the SDK package and runs its README |
+
+Both spawn real processes and installs, so they are integration-class work.
+
+- Move both files to `scripts/tests/integration/`, or into the `analyst-sdk` job.
+- Move their suite-count guards out of `unit.yml` with them.
+- Add a budget guard to `unit.yml`: the job fails when the test step runs over 3 min, or when
+  one file in the JUnit report runs over 20 s. A slow test then goes red at once.
+
+Expected job time: about 2 min of tests and 1 min of setup.
 
 ### 1.4 Backend test changes stop booting e2e stacks
 
-`backend/**` selects `e2e-lifecycle`, `e2e-swarm`, `e2e-web` and `integration` on a pull request.
+`backend/**` selects `e2e-swarm`, `e2e-web` and `integration` on a pull request.
 A change only under `backend/tests/**` cannot change how the stack runs. The backend image copies
 that folder, but no service runs it.
 
@@ -136,7 +159,6 @@ not a CI cache, so the no-cache rule (D65) holds. Playwright has `--shard` too.
 | `backend` | 4 | about 9 min |
 | `analyst-sdk` | 4 | about 6 min, bounded by the 275 s labels file |
 | `web-client` view specs | 4 | about 4 min |
-| `unit` | 2 | about 5 min |
 
 These are estimates from one run's file times plus setup. Measure after the first sharded run.
 
@@ -243,9 +265,10 @@ These texts also need an edit in the same PR:
 |---|---|---|---|
 | 1 | Cancel superseded PR runs (1.1) | low | no |
 | 2 | Live-only specs in `e2e-web` (1.2) | low | no |
-| 3 | Remove the duplicate lifecycle boot (1.3) | low | no |
+| 3 | Remove `e2e-lifecycle` (1.3) | low | no |
+| 3a | Unit tier under 5 minutes (1.5) | low | no |
 | 4 | Shard `integration` | medium | no |
-| 5 | Shard `backend`, `analyst-sdk`, `web-client`, `unit` | medium | no |
+| 5 | Shard `backend`, `analyst-sdk`, `web-client` | medium | no |
 | 6 | Narrow backend filters (1.4) | medium | no |
 | 7 | Input-hash reuse (step 3) | high | yes, the no-cache rule (D65) |
 | 8 | Integration subject groups and file splits | medium | no |
