@@ -845,15 +845,16 @@ describe("the coverage that replaces the per-PR eval is really there", () => {
   // Issue #1040: the inference-off rails test (onboarding-eval-infra.test.ts)
   // used to run twice per push: once in `bun run test:integration` and once in
   // its own workflow. Every push paid two member-agent builds.
-  // It now runs in exactly one push-triggered job, integration.yml's.
-  test("exactly one push-triggered job executes onboarding-eval-infra.test.ts, and it is integration.yml's `integration`", () => {
+  // It now runs in exactly one push-triggered job, integration.yml's shard job
+  // (docs/plans/ci-reduction-engineering.md, part 6), in one of its shards.
+  test("exactly one push-triggered job executes onboarding-eval-infra.test.ts, and it is integration.yml's `integration-shard`", () => {
     const wfDir = join(repoRoot, ".github/workflows");
     const workflows = readdirSync(wfDir)
       .filter((f) => f.endsWith(".yml"))
       .map((f) => ({ file: f, text: readFileSync(join(wfDir, f), "utf8") }));
     const pkg = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as { scripts: Record<string, string> };
     const jobs = pushJobsExecuting(INFRA_TEST, workflows, pkg.scripts);
-    expect(jobs).toEqual(["integration.yml#integration"]);
+    expect(jobs).toEqual(["integration.yml#integration-shard"]);
     expect(existsSync(join(wfDir, "onboarding-eval-rails.yml"))).toBe(false);
   });
 
