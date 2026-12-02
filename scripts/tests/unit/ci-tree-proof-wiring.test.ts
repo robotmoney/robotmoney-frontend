@@ -83,6 +83,16 @@ describe("same-tree reuse wiring", () => {
       if (!shardJob) continue;
       const wf = parse(file);
       const fan = shardJob.replace(/-shard$/, "");
+      if (file === "integration.yml") {
+        // The subject groups (part 9): every job requires the plan's proof
+        // list, which integration-groups.test.ts holds to name every shard,
+        // the fan-in and the setup.
+        for (const id of [`${fan}-setup`, shardJob, fan]) {
+          const c = wf.jobs[id]!.steps!.find((s) => isProof(s) && s.with?.mode === "check")!;
+          expect(String(c.with!.require), `${file}:${id}`).toBe("${{ needs.changes.outputs.proofs }}");
+        }
+        continue;
+      }
       const n = (wf.jobs[shardJob] as { strategy?: { matrix?: { shard?: number[] } } }).strategy!.matrix!.shard!;
       const group = [`${fan}-setup`, ...n.map((i) => `${fan}-shard-${i}`), fan];
       for (const id of [`${fan}-setup`, shardJob, fan]) {

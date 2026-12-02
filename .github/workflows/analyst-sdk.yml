@@ -304,12 +304,15 @@ jobs:
         run: >-
           bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
           tests/backtest-drift.test.ts:19
-      # Issue 1399: the as-of label suite ran, the 419-run hindsight case included.
+      # Issue 1399: the as-of label suite ran, the 419-run hindsight case
+      # included. It is two files since ci-reduction part 9, so its halves land
+      # in different shards: 9 cases, and 3 in the hindsight half.
       - name: As-of label suite ran (issue 1399)
         if: steps.proof.outputs.hit != 'true'
         run: >-
           bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
-          tests/asof-labels.test.ts:11
+          tests/asof-labels.test.ts:9
+          tests/asof-labels-hindsight.test.ts:3
       # Issue 1402: the sleeve signal suite ran (grammar, fixture date, missing data).
       - name: Sleeve signal suite ran (issue 1402)
         if: steps.proof.outputs.hit != 'true'

@@ -68,6 +68,9 @@ function pushJobsExecuting(
   scripts: Record<string, string>,
 ): string[] {
   const covers = (cmd: string): boolean => {
+    // integration.yml's shards run one subject group's files, listed by
+    // scripts/tests/integration/groups.ts (ci-reduction part 9).
+    if (/groups\.ts files/.test(cmd) && /bun test \$files/.test(cmd) && testPath.startsWith("scripts/tests/integration/")) return true;
     for (const m of cmd.matchAll(/bun test\s+([^\s|;&]+)/g)) {
       const target = m[1]!.replace(/\/$/, "");
       if (testPath === target || testPath.startsWith(`${target}/`)) return true;

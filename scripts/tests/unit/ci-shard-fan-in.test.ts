@@ -17,7 +17,7 @@ interface Job {
   name?: string;
   if?: string;
   needs?: string | string[];
-  strategy?: { matrix?: { shard?: unknown[] } };
+  strategy?: { matrix?: { shard?: unknown[] } | string };
   steps?: Step[];
 }
 interface Wf { jobs?: Record<string, Job> }
@@ -56,11 +56,19 @@ export function fanInProblems(label: string, text: string, spec: ShardSpec): str
   for (const need of [spec.shard, spec.setup]) {
     if (!gate.includes(`needs.${need}.result`)) out.push(`${label}: the fan-in's first step does not check that ${need} passed`);
   }
-  const shards = shard.strategy?.matrix?.shard ?? [];
-  if (shards.length < 2) out.push(`${label}: ${spec.shard} has no shard matrix`);
+  const matrix = shard.strategy?.matrix;
   const shardRun = (shard.steps ?? []).map((s) => s.run ?? "").join("\n");
-  const n = /--shard=\$\{\{ matrix\.shard \}\}\/(\d+)/.exec(shardRun)?.[1];
-  if (Number(n) !== shards.length) out.push(`${label}: ${spec.shard} runs --shard=…/${n ?? "?"} over ${shards.length} shards`);
+  if (typeof matrix === "string") {
+    // A generated matrix (integration's subject groups, part 9): each entry
+    // carries its shard and its group's shard count.
+    if (!/fromJSON\(needs\.changes\.outputs\.matrix\)/.test(matrix)) out.push(`${label}: ${spec.shard}'s matrix is not the changes job's plan`);
+    if (!shardRun.includes("--shard=${{ matrix.shard }}/${{ matrix.of }}")) out.push(`${label}: ${spec.shard} does not run --shard=<shard>/<of>`);
+  } else {
+    const shards = matrix?.shard ?? [];
+    if (shards.length < 2) out.push(`${label}: ${spec.shard} has no shard matrix`);
+    const n = /--shard=\$\{\{ matrix\.shard \}\}\/(\d+)/.exec(shardRun)?.[1];
+    if (Number(n) !== shards.length) out.push(`${label}: ${spec.shard} runs --shard=…/${n ?? "?"} over ${shards.length} shards`);
+  }
   const shardName = shard.name ?? spec.shard;
   if (shardName === spec.fanIn || shardName.replace(/\$\{\{[^}]*\}\}/g, "") === spec.fanIn) out.push(`${label}: the shard job carries the fan-in's check name`);
   for (const id of [spec.shard, spec.setup]) {

@@ -3,7 +3,8 @@
   "files": {
     "tests/an-behaviours.test.ts": 5,
     "tests/archive-reader.test.ts": 1775,
-    "tests/asof-labels.test.ts": 298360,
+    "tests/asof-labels-hindsight.test.ts": 112000,
+    "tests/asof-labels.test.ts": 186000,
     "tests/backtest-cli.test.ts": 259,
     "tests/backtest-drift.test.ts": 16633,
     "tests/backtest.test.ts": 17354,

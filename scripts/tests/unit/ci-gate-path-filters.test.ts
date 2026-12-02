@@ -15,6 +15,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { filtersYaml } from "../integration/groups.ts";
 
 const repoRoot = join(import.meta.dir, "..", "..", "..");
 const wfDir = join(repoRoot, ".github", "workflows");
@@ -50,6 +51,9 @@ function filtersFromYamlText(text: string, label: string): Record<string, string
   if (!changesJob) throw new Error(`${label} has no "changes" job — expected one carrying a dorny/paths-filter step`);
   const step = (changesJob.steps ?? []).find((s) => (s.uses ?? "").startsWith("dorny/paths-filter@"));
   if (!step?.with?.filters) throw new Error(`${label}'s changes job has no dorny/paths-filter step with a filters: block`);
+  // integration.yml builds its filter from scripts/tests/integration/groups.ts
+  // (docs/plans/ci-reduction-engineering.md, part 9): read the same source.
+  if (step.with.filters.trim() === "${{ steps.groups.outputs.filters }}") return Bun.YAML.parse(filtersYaml()) as Record<string, string[]>;
   const parsed = Bun.YAML.parse(step.with.filters) as Record<string, string[]>;
   if (Object.keys(parsed).length === 0) throw new Error(`${label}'s filters: block parsed to zero filter keys`);
   return parsed;
@@ -98,9 +102,9 @@ function classify(path: string): string[] {
 }
 
 describe("ci-gate path-filter classification (distributed dorny/paths-filter — no ci-gate.yml; see issue #348)", () => {
-  test("every PATH_GATED_WORKFLOWS file declares exactly one filter key in its changes job", () => {
+  test("every PATH_GATED_WORKFLOWS file declares exactly one filter key in its changes job (integration: one per subject group)", () => {
     for (const file of PATH_GATED_WORKFLOWS) {
-      expect(Object.keys(extractFilters(file)).length, file).toBe(1);
+      expect(Object.keys(extractFilters(file)).length, file).toBe(file === "integration.yml" ? 3 : 1);
     }
   });
 
@@ -168,7 +172,8 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
     // prove, so a change there alone selects backend.yml.
     // scripts/release stays out of integration (see the directory guard below).
     ["scripts/ops/analytics-storage-baseline.ts", ["backend.yml", "integration.yml"]],
-    ["scripts/release/analytics-load-check.ts", ["backend.yml"]],
+    // integration's rest group lists scripts/release (part 9).
+    ["scripts/release/analytics-load-check.ts", ["backend.yml", "integration.yml"]],
     // A unit test cannot change what the integration suite or the live stack
     // sees, so a PR touching only unit tests selects neither (unit.yml, which
     // is not path-gated, still runs it).
@@ -391,7 +396,7 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
     // scripts/ci: CI's own tooling, the minutes report and the tree proof
     // (docs/plans/ci-reduction-engineering.md); the unit tier tests their pure
     // parts, and no integration suite loads them.
-    const SKIPPED_BY_INTEGRATION = new Set(["scripts/tests/unit", "scripts/release", "scripts/vendor", "scripts/optimizers", "scripts/ci"]);
+    const SKIPPED_BY_INTEGRATION = new Set(["scripts/tests/unit", "scripts/vendor", "scripts/optimizers", "scripts/ci"]);
     const patterns = patternsFor("integration.yml");
     const dirs = [
       ...readdirSync(join(repoRoot, "scripts"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => `scripts/${d.name}`),

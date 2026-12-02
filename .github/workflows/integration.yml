@@ -72,82 +72,55 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      scripts: ${{ steps.filter.outputs.scripts }}
+      any: ${{ steps.plan.outputs.any }}
+      groups: ${{ steps.plan.outputs.groups }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      proofs: ${{ steps.plan.outputs.proofs }}
+      fanin: ${{ steps.plan.outputs.fanin }}
+      website: ${{ steps.plan.outputs.website }}
+      shards: ${{ steps.plan.outputs.shards }}
     steps:
       - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+      # The suite is split by subject (docs/plans/ci-reduction-engineering.md,
+      # part 9): smoke boot, website server and the rest. Each group has its
+      # own path list, all in scripts/tests/integration/groups.ts, so a change
+      # runs only the groups whose inputs it touches. The filter below is that
+      # file's output, never a hand copy; ci-gate-path-filters.test.ts and
+      # integration-groups.test.ts read the same lists.
+      - name: The subject groups' path lists
+        id: groups
+        run: |
+          {
+            echo 'filters<<EOF_GROUP_FILTERS'
+            bun scripts/tests/integration/groups.ts filters
+            echo 'EOF_GROUP_FILTERS'
+          } >> "$GITHUB_OUTPUT"
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
         id: filter
         with:
-          filters: |
-            scripts:
-              # Everything under scripts/ EXCEPT scripts/tests/unit/**: a unit
-              # test cannot change what an integration test sees. Listed
-              # positively because a `some` filter cannot subtract; the unit
-              # test ci-gate-path-filters.test.ts fails if a new scripts/ or
-              # scripts/tests/ directory is neither listed here nor named there
-              # as skipped, so an unclassified directory cannot silently skip.
-              - 'scripts/*'
-              - 'scripts/agent/**'
-              - 'scripts/audits/**'
-              - 'scripts/checks/**'
-              - 'scripts/fusion/**'
-              - 'scripts/lib/**'
-              - 'scripts/ops/**'
-              - 'scripts/stack/**'
-              - 'scripts/web-client/**'
-              - 'scripts/tests/fixtures/**'
-              - 'scripts/tests/integration/**'
-              - 'scripts/tests/support/**'
-              # The helpers the SDK README and release-check suites import
-              # (ci-reduction part 4); the rest of scripts/tests/unit stays out.
-              - 'scripts/tests/unit/support/**'
-              - 'evals/**'
-              # The api image onboarding-eval-infra.test.ts builds takes its
-              # inputs from both trees (issue #1040). The backend is listed
-              # positively, every folder but backend/tests, which no service
-              # runs (docs/plans/ci-reduction-engineering.md, part 5);
-              # ci-gate-path-filters.test.ts fails when a new backend folder is
-              # in no list.
-              - 'backend/Dockerfile'
-              - 'backend/package.json'
-              - 'backend/bun.lock'
-              - 'backend/bunfig.toml'
-              - 'backend/tsconfig.json'
-              - 'backend/migrations/**'
-              - 'backend/schema/**'
-              - 'backend/scripts/**'
-              - 'backend/seed-data/**'
-              - 'backend/src/**'
-              - 'contract/**'
-              - '.github/**'
-              - 'tsconfig.json'
-              - 'package.json'
-              - 'bun.lock'
-              # Issue #602: smoke-compose-config.test.ts asserts the rendered
-              # compose environment, so a compose-only change must select this
-              # job rather than skip the assertions that cover it.
-              - 'docker-compose*.yml'
-              # Issue 1624: the route and header table and the other
-              # website-server proofs run against an image built from here, so
-              # a change to the server config selects them.
-              - 'website-server/**'
-              # The inputs the deleted e2e-lifecycle domain booted
-              # (docs/plans/ci-reduction-engineering.md, part 3):
-              # smoke-e2e.test.ts runs the same lifecycle on its own boot, so
-              # the stack definitions, the fixtures the boot seats and the SDK
-              # the backend image copies select this job.
-              - 'stacks/**'
-              - 'test-fixtures/**'
-              - 'shared-fixtures/**'
-              - 'packages/analyst-sdk/**'
-              # Same-tree reuse (part 8): the proof action and its decision.
-              - 'scripts/ci/tree-proof.ts'
+          filters: ${{ steps.groups.outputs.filters }}
+      # A push, the nightly and a dispatch run every group (D45 amendment); a
+      # pull request runs the groups its change selects.
+      - name: The groups, shards and proofs this run tests
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          CHANGED: ${{ steps.filter.outputs.changes }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then sel="$CHANGED"; else sel='["smoke","website","rest"]'; fi
+          bun scripts/tests/integration/groups.ts outputs "${sel:-[]}" >> "$GITHUB_OUTPUT"
 
-  # ── sharded (docs/plans/ci-reduction-engineering.md, part 6) ──────────────
-  # The suite runs in five shards balanced by the committed timings file
+  # ── sharded (docs/plans/ci-reduction-engineering.md, parts 6 and 9) ───────
+  # Each selected subject group runs in its own shards (groups.ts: smoke 4,
+  # website 1, rest 2), balanced by the committed timings file
   # (scripts/tests/integration/.timings.json, from `bun test --timings`; a
-  # committed file, not a cache, D65). The one-off steps run once in
-  # integration-setup. The fan-in job keeps the name `integration`, which P.ci
+  # committed file, not a cache, D65). The one-off route-table steps run once
+  # in integration-setup, with the website group. Each pin in the fan-in runs
+  # when its file's group ran. The fan-in job keeps the name `integration`, which P.ci
   # reads (scripts/release/preflight.ts REQUIRED_CI): it runs under always(),
   # fails unless the setup and every shard passed, and holds every suite-count
   # pin and console-line check over the joined shard reports and logs. A fan-in
@@ -157,8 +130,9 @@ jobs:
     needs: [changes]
     # Deferred until ready-for-review: run on push (non-PR) and on non-draft PRs;
     # skip while the PR is still a draft. Path-gated ONLY on pull_request: a
-    # push to main always runs regardless of needs.changes' output.
-    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.scripts == 'true') }}
+    # push to main always runs regardless of needs.changes' output. The
+    # route-table steps belong to the website group: they run when it does.
+    if: ${{ needs.changes.outputs.website == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.any == 'true')) }}
     runs-on: ubuntu-latest
     # actions: read lists the tree proofs (.github/actions/tree-proof).
     permissions:
@@ -173,7 +147,7 @@ jobs:
         with:
           mode: check
           job: integration-setup
-          require: integration-shard-1 integration-shard-2 integration-shard-3 integration-shard-4 integration-shard-5 integration
+          require: ${{ needs.changes.outputs.proofs }}
       - uses: oven-sh/setup-bun@v2
         if: steps.proof.outputs.hit != 'true'
         with:
@@ -231,8 +205,8 @@ jobs:
 
   integration-shard:
     needs: [changes]
-    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.scripts == 'true') }}
-    name: integration-shard-${{ matrix.shard }}
+    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.any == 'true') }}
+    name: integration-${{ matrix.group }}-${{ matrix.shard }}
     runs-on: ubuntu-latest
     # actions: read lists the tree proofs (.github/actions/tree-proof).
     permissions:
@@ -240,8 +214,8 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5]
+      # One entry per shard of each selected group: {group, shard, of}.
+      matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
       # Same-tree reuse (D65, its one exception; .github/actions/tree-proof):
@@ -250,8 +224,8 @@ jobs:
         uses: ./.github/actions/tree-proof
         with:
           mode: check
-          job: integration-shard-${{ matrix.shard }}
-          require: integration-setup integration-shard-1 integration-shard-2 integration-shard-3 integration-shard-4 integration-shard-5 integration
+          job: integration-${{ matrix.group }}-${{ matrix.shard }}
+          require: ${{ needs.changes.outputs.proofs }}
       - uses: oven-sh/setup-bun@v2
         if: steps.proof.outputs.hit != 'true'
         with:
@@ -283,23 +257,28 @@ jobs:
       # Docker- and network-backed suites. This job is the only place they run
       # per-PR, which is exactly what the split buys: cheaper jobs can select
       # scripts/tests/unit without paying for these.
-      - name: Integration cost class (scripts/tests/integration), one shard of five
+      - name: Integration cost class (scripts/tests/integration), one shard of one group
         if: steps.proof.outputs.hit != 'true'
         shell: bash
+        env:
+          GROUP: ${{ matrix.group }}
         run: |
           mkdir -p "$RUNNER_TEMP/integration-out"
-          bun run test:integration -- --shard=${{ matrix.shard }}/5 --timings=scripts/tests/integration/.timings.json --reporter=junit --reporter-outfile="$RUNNER_TEMP/integration-out/integration.junit.xml" 2>&1 | tee "$RUNNER_TEMP/integration-out/integration-bun-test.log"
+          files=$(bun scripts/tests/integration/groups.ts files "$GROUP")
+          [ -n "$files" ] || { echo "::error::the $GROUP group lists no test file"; exit 1; }
+          # shellcheck disable=SC2086
+          bun test $files --shard=${{ matrix.shard }}/${{ matrix.of }} --timings=scripts/tests/integration/.timings.json --reporter=junit --reporter-outfile="$RUNNER_TEMP/integration-out/integration.junit.xml" 2>&1 | tee "$RUNNER_TEMP/integration-out/integration-bun-test.log"
       - name: Record this tree's proof
         if: success() && steps.proof.outputs.hit != 'true'
         uses: ./.github/actions/tree-proof
         with:
           mode: record
-          job: integration-shard-${{ matrix.shard }}
+          job: integration-${{ matrix.group }}-${{ matrix.shard }}
       - name: Upload this shard's report and log
         if: steps.proof.outputs.hit != 'true' && (always())
         uses: actions/upload-artifact@v4
         with:
-          name: integration-shard-${{ matrix.shard }}
+          name: integration-shard-${{ matrix.group }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/integration-out
           retention-days: 7
           if-no-files-found: error
@@ -308,7 +287,7 @@ jobs:
     needs: [changes, integration-setup, integration-shard]
     # always(): a failed shard must turn this check red, never skip it. The
     # gate keeps a draft or filtered-out PR skipped, as before the split.
-    if: ${{ always() && (github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.scripts == 'true')) }}
+    if: ${{ always() && (github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.any == 'true')) }}
     runs-on: ubuntu-latest
     # actions: read lists the tree proofs (.github/actions/tree-proof).
     permissions:
@@ -319,6 +298,8 @@ jobs:
         run: |
           setup='${{ needs.integration-setup.result }}'
           shards='${{ needs.integration-shard.result }}'
+          # The setup job runs with the website group; skipped is right only when that group is not selected.
+          if [ '${{ needs.changes.outputs.website }}' != true ] && [ "$setup" = skipped ]; then setup=success; fi
           if [ "$setup" != success ] || [ "$shards" != success ]; then
             echo "::error::integration-setup is $setup and integration-shard is $shards: the integration suite did not pass"
             exit 1
@@ -330,8 +311,8 @@ jobs:
         uses: ./.github/actions/tree-proof
         with:
           mode: check
-          job: integration
-          require: integration-setup integration-shard-1 integration-shard-2 integration-shard-3 integration-shard-4 integration-shard-5
+          job: ${{ needs.changes.outputs.fanin }}
+          require: ${{ needs.changes.outputs.proofs }}
       - uses: oven-sh/setup-bun@v2
         if: steps.proof.outputs.hit != 'true'
         with:
@@ -343,20 +324,21 @@ jobs:
         with:
           pattern: integration-shard-*
           path: ${{ runner.temp }}/shards
-      # The console-line checks below read one log, the five shard logs joined.
+      # The console-line checks below read one log, every shard's log joined.
       - name: Join the shard logs
         if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
+          want='${{ needs.changes.outputs.shards }}'
           n=$(ls "$RUNNER_TEMP"/shards/*/integration-bun-test.log | wc -l)
-          [ "$n" -eq 5 ] || { echo "::error::expected 5 shard logs, found $n"; exit 1; }
+          [ "$n" -eq "$want" ] || { echo "::error::expected $want shard logs, found $n"; exit 1; }
           cat "$RUNNER_TEMP"/shards/*/integration-bun-test.log > "$RUNNER_TEMP/integration-bun-test.log"
       # Issue 1765: the SDK README's commands and the SDK release checks ran
       # with their full case counts, nothing skipped. They spawn sparse clones,
       # installs and real processes, so they moved here from unit.yml
       # (docs/plans/ci-reduction-engineering.md, part 4) with their pins.
       - name: SDK README commands and release checks ran (issue 1765)
-        if: steps.proof.outputs.hit != 'true'
+        if: steps.proof.outputs.hit != 'true' && contains(fromJSON(needs.changes.outputs.groups), 'rest')
         run: >-
           bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
           scripts/tests/integration/analyst-sdk-readme-commands.test.ts:22
@@ -365,7 +347,7 @@ jobs:
       # the real website-server image and Docker networks. Its absence or
       # exclusion is a red job, not a green one.
       - name: Public archive proxy proof ran (issue 1422)
-        if: steps.proof.outputs.hit != 'true'
+        if: steps.proof.outputs.hit != 'true' && contains(fromJSON(needs.changes.outputs.groups), 'website')
         shell: bash
         run: |
           f=scripts/tests/integration/public-archive-proxy.test.ts
@@ -375,7 +357,7 @@ jobs:
       # Issue 1561: the web content release's host steps (W06-W08) run against a
       # real booted stack. Its absence or exclusion is a red job, not a green one.
       - name: Web content release proof ran (issue 1561)
-        if: steps.proof.outputs.hit != 'true'
+        if: steps.proof.outputs.hit != 'true' && contains(fromJSON(needs.changes.outputs.groups), 'rest')
         shell: bash
         run: |
           f=scripts/tests/integration/web-content-release.test.ts
@@ -386,7 +368,7 @@ jobs:
       # stopped; this proof runs against the real image. Its absence or
       # exclusion is a red job, not a green one.
       - name: Website-server maintenance proof ran (issue 1501)
-        if: steps.proof.outputs.hit != 'true'
+        if: steps.proof.outputs.hit != 'true' && contains(fromJSON(needs.changes.outputs.groups), 'website')
         shell: bash
         run: |
           f=scripts/tests/integration/website-server-maintenance.test.ts
@@ -399,7 +381,7 @@ jobs:
       # stub server's run cannot stand in for a skipped real-image run, and N/N
       # means every row of the phase passed (issue 1625).
       - name: Website-server route and header table ran (issue 1624)
-        if: steps.proof.outputs.hit != 'true'
+        if: steps.proof.outputs.hit != 'true' && contains(fromJSON(needs.changes.outputs.groups), 'website')
         shell: bash
         run: |
           f=scripts/tests/integration/website-server-routes.test.ts
@@ -415,7 +397,7 @@ jobs:
       # suite, and the route and header table passed against it with every row
       # in both api states. Its absence or exclusion is a red job.
       - name: Immutable website-server image proof ran (issue 1627)
-        if: steps.proof.outputs.hit != 'true'
+        if: steps.proof.outputs.hit != 'true' && contains(fromJSON(needs.changes.outputs.groups), 'website')
         shell: bash
         run: |
           f=scripts/tests/integration/website-server-bundle-image.test.ts
@@ -432,7 +414,7 @@ jobs:
       # proof (four swaps under a 10 rps probe, no failure outside a gap, one
       # previous image). Their absence or exclusion is a red job.
       - name: Web image swap proofs ran (issue 1628)
-        if: steps.proof.outputs.hit != 'true'
+        if: steps.proof.outputs.hit != 'true' && contains(fromJSON(needs.changes.outputs.groups), 'website')
         shell: bash
         run: |
           for f in scripts/tests/integration/smoke-web-lifecycle.test.ts scripts/tests/integration/smoke-web-rolling.test.ts; do
@@ -449,7 +431,7 @@ jobs:
       # as the rollback target, a restarted site container serves the same
       # release, and --rollback starts nginx again. Absence or exclusion is red.
       - name: First rollout and restart proofs ran (issue 1632)
-        if: steps.proof.outputs.hit != 'true'
+        if: steps.proof.outputs.hit != 'true' && contains(fromJSON(needs.changes.outputs.groups), 'website')
         shell: bash
         run: |
           f=scripts/tests/integration/smoke-web-first-rollout.test.ts
@@ -467,7 +449,7 @@ jobs:
       # bounded retire finishes inside its bound, and the whole first rollout
       # and rollback keep the gap inside the limit with a stream open.
       - name: Held-stream swap proofs ran
-        if: steps.proof.outputs.hit != 'true'
+        if: steps.proof.outputs.hit != 'true' && contains(fromJSON(needs.changes.outputs.groups), 'website')
         shell: bash
         run: |
           f=scripts/tests/integration/smoke-web-held-stream.test.ts
@@ -483,4 +465,4 @@ jobs:
         uses: ./.github/actions/tree-proof
         with:
           mode: record
-          job: integration
+          job: ${{ needs.changes.outputs.fanin }}
