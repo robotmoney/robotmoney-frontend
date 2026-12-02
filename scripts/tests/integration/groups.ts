@@ -85,7 +85,8 @@ export const GROUPS: Readonly<Record<GroupName, Group>> = Object.freeze({
   smoke: { files: SMOKE, shards: 4, paths: COMMON },
   // smoke-web-lifecycle.test.ts runs the maintenance switch, the one release script it spawns.
   website: { files: WEBSITE, shards: 1, paths: [...COMMON, "scripts/release/maintenance.ts"] },
-  rest: { files: (f: string) => !SMOKE(f) && !WEBSITE(f), shards: 2, paths: [...COMMON, "scripts/release/**"] },
+  // The SDK suites run csvb (packages/csvb) as well as the release scripts.
+  rest: { files: (f: string) => !SMOKE(f) && !WEBSITE(f), shards: 2, paths: [...COMMON, "scripts/release/**", "packages/csvb/**"] },
 });
 export const GROUP_NAMES = Object.keys(GROUPS) as GroupName[];
 

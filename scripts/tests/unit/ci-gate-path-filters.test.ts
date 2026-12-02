@@ -167,7 +167,8 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
     ["packages/analyst-sdk/tests/replay.test.ts", ["analyst-sdk.yml", "backend.yml", "research-pipeline.yml", "e2e-swarm.yml", "e2e-web.yml", "integration.yml"]],
     // csvb's own code: its suite, and the backend's (packages/**), which runs
     // the csvb and archive route parity.
-    ["packages/csvb/src/audit/replay.ts", ["backend.yml", "csvb.yml"]],
+    // integration's rest group runs csvb through the SDK suites (part 9).
+    ["packages/csvb/src/audit/replay.ts", ["backend.yml", "csvb.yml", "integration.yml"]],
     // Issue 1765: backend tests import the operator and release tools they
     // prove, so a change there alone selects backend.yml.
     // scripts/release stays out of integration (see the directory guard below).

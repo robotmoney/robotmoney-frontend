@@ -255,6 +255,13 @@ jobs:
         if: steps.proof.outputs.hit != 'true'
         working-directory: backend
         run: bun install --frozen-lockfile
+      # sdk-checks.test.ts and analyst-sdk-readme-commands.test.ts run csvb
+      # (packages/csvb), so its own dependencies are installed, as unit.yml did
+      # before they moved here (docs/plans/ci-reduction-engineering.md, part 4).
+      - name: Install csvb deps
+        if: steps.proof.outputs.hit != 'true'
+        working-directory: packages/csvb
+        run: bun install --frozen-lockfile
       # Docker- and network-backed suites. This job is the only place they run
       # per-PR, which is exactly what the split buys: cheaper jobs can select
       # scripts/tests/unit without paying for these.
