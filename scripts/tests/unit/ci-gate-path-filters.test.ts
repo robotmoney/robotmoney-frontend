@@ -321,7 +321,10 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
     // web-client runs `check:appkit` on them, and no integration suite loads them.
     // scripts/optimizers: the /optimizers data file's build (issue 1738); the unit
     // tier runs it (optimizers-data-file.test.ts), and no integration suite loads it.
-    const SKIPPED_BY_INTEGRATION = new Set(["scripts/tests/unit", "scripts/release", "scripts/vendor", "scripts/optimizers"]);
+    // scripts/ci: CI's own tooling, the minutes report and the tree proof
+    // (docs/plans/ci-reduction-engineering.md); the unit tier tests their pure
+    // parts, and no integration suite loads them.
+    const SKIPPED_BY_INTEGRATION = new Set(["scripts/tests/unit", "scripts/release", "scripts/vendor", "scripts/optimizers", "scripts/ci"]);
     const patterns = patternsFor("integration.yml");
     const dirs = [
       ...readdirSync(join(repoRoot, "scripts"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => `scripts/${d.name}`),
