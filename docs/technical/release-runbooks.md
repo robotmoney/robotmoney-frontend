@@ -73,7 +73,10 @@ session, runbook corrections included, is committed straight to that branch and 
 fast-forward (owner, 2026-10-16). No pull request opens into a QA branch. A pushed QA branch is never rewritten:
 no force push, reset or rebase. A new base means a new branch, `qa/A.B.x-<YYYY-MM-DD>-2`, and the
 session report names which branch each piece of evidence ran on. Every CI workflow runs on a push
-to `qa/**`, so the commit stage runs carries its own green CI (SP.7).
+to `qa/**`, so the commit stage runs carries its own green CI (SP.7). A `qa/**` job may pass by a
+proof for its own tree: a job whose identical git tree already passed in a green run of this
+repository ends green with a link to that run (D65, its one exception). The squash onto
+`releases-*` has the QA tip's tree, so its jobs reuse the QA tip's results.
 
 ## 3. Release candidates and version tags
 

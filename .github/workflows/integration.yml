@@ -140,6 +140,8 @@ jobs:
               - 'test-fixtures/**'
               - 'shared-fixtures/**'
               - 'packages/analyst-sdk/**'
+              # Same-tree reuse (part 8): the proof action and its decision.
+              - 'scripts/ci/tree-proof.ts'
 
   # ── sharded (docs/plans/ci-reduction-engineering.md, part 6) ──────────────
   # The suite runs in five shards balanced by the committed timings file
@@ -158,9 +160,22 @@ jobs:
     # push to main always runs regardless of needs.changes' output.
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.scripts == 'true') }}
     runs-on: ubuntu-latest
+    # actions: read lists the tree proofs (.github/actions/tree-proof).
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v4
+      # Same-tree reuse (D65, its one exception; .github/actions/tree-proof):
+      # a hit ends this job green with a link to the run that passed this tree.
+      - id: proof
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: check
+          job: integration-setup
+          require: integration-shard-1 integration-shard-2 integration-shard-3 integration-shard-4 integration-shard-5 integration
       - uses: oven-sh/setup-bun@v2
+        if: steps.proof.outputs.hit != 'true'
         with:
           bun-version: "1.4.4"
           no-cache: true
@@ -172,9 +187,11 @@ jobs:
       # sees that generic failure instead of admin-live.spec.ts's own loud-skip
       # message. Provision node so the guard exercises the real spec load path.
       - uses: actions/setup-node@v4
+        if: steps.proof.outputs.hit != 'true'
         with:
           node-version: "20"
       - name: Install root tooling
+        if: steps.proof.outputs.hit != 'true'
         run: bun install --frozen-lockfile
       # Installed BEFORE test steps (issue #108): scripts/tests/
       # integration/smoke-edgar-bootstrap.test.ts spawns backend/scripts/edgar-seed-bootstrap.ts
@@ -182,11 +199,13 @@ jobs:
       # node_modules (@robotmoney/contract) resolvable — the same reason the
       # rest of this job's backend steps need it, just moved earlier.
       - name: Install deps
+        if: steps.proof.outputs.hit != 'true'
         working-directory: backend
         run: bun install --frozen-lockfile
       # Issue 1625: the same table, unchanged, against the Caddy spike image
       # (website-server/Dockerfile.caddy), run read-only as a non-root user.
       - name: Website-server route and header table against Caddy (issue 1625)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           set -o pipefail
@@ -200,21 +219,41 @@ jobs:
       # 404 rule, each changed in a scratch copy of nginx.conf, must each turn
       # the table red on the row that guards it.
       - name: Website-server route and header table red control (issue 1624)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: bash scripts/tests/support/website-routes-red-control.sh
+      - name: Record this tree's proof
+        if: success() && steps.proof.outputs.hit != 'true'
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: record
+          job: integration-setup
 
   integration-shard:
     needs: [changes]
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.scripts == 'true') }}
     name: integration-shard-${{ matrix.shard }}
     runs-on: ubuntu-latest
+    # actions: read lists the tree proofs (.github/actions/tree-proof).
+    permissions:
+      actions: read
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
+      # Same-tree reuse (D65, its one exception; .github/actions/tree-proof):
+      # a hit ends this job green with a link to the run that passed this tree.
+      - id: proof
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: check
+          job: integration-shard-${{ matrix.shard }}
+          require: integration-setup integration-shard-1 integration-shard-2 integration-shard-3 integration-shard-4 integration-shard-5 integration
       - uses: oven-sh/setup-bun@v2
+        if: steps.proof.outputs.hit != 'true'
         with:
           bun-version: "1.4.4"
           no-cache: true
@@ -226,9 +265,11 @@ jobs:
       # sees that generic failure instead of admin-live.spec.ts's own loud-skip
       # message. Provision node so the guard exercises the real spec load path.
       - uses: actions/setup-node@v4
+        if: steps.proof.outputs.hit != 'true'
         with:
           node-version: "20"
       - name: Install root tooling
+        if: steps.proof.outputs.hit != 'true'
         run: bun install --frozen-lockfile
       # Installed BEFORE test steps (issue #108): scripts/tests/
       # integration/smoke-edgar-bootstrap.test.ts spawns backend/scripts/edgar-seed-bootstrap.ts
@@ -236,18 +277,26 @@ jobs:
       # node_modules (@robotmoney/contract) resolvable — the same reason the
       # rest of this job's backend steps need it, just moved earlier.
       - name: Install deps
+        if: steps.proof.outputs.hit != 'true'
         working-directory: backend
         run: bun install --frozen-lockfile
       # Docker- and network-backed suites. This job is the only place they run
       # per-PR, which is exactly what the split buys: cheaper jobs can select
       # scripts/tests/unit without paying for these.
       - name: Integration cost class (scripts/tests/integration), one shard of five
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/integration-out"
           bun run test:integration -- --shard=${{ matrix.shard }}/5 --timings=scripts/tests/integration/.timings.json --reporter=junit --reporter-outfile="$RUNNER_TEMP/integration-out/integration.junit.xml" 2>&1 | tee "$RUNNER_TEMP/integration-out/integration-bun-test.log"
+      - name: Record this tree's proof
+        if: success() && steps.proof.outputs.hit != 'true'
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: record
+          job: integration-shard-${{ matrix.shard }}
       - name: Upload this shard's report and log
-        if: always()
+        if: steps.proof.outputs.hit != 'true' && (always())
         uses: actions/upload-artifact@v4
         with:
           name: integration-shard-${{ matrix.shard }}
@@ -261,6 +310,10 @@ jobs:
     # gate keeps a draft or filtered-out PR skipped, as before the split.
     if: ${{ always() && (github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.scripts == 'true')) }}
     runs-on: ubuntu-latest
+    # actions: read lists the tree proofs (.github/actions/tree-proof).
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: The one-off steps and every shard passed
         run: |
@@ -271,17 +324,28 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@v4
+      # Same-tree reuse (D65, its one exception; .github/actions/tree-proof):
+      # a hit ends this job green with a link to the run that passed this tree.
+      - id: proof
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: check
+          job: integration
+          require: integration-setup integration-shard-1 integration-shard-2 integration-shard-3 integration-shard-4 integration-shard-5
       - uses: oven-sh/setup-bun@v2
+        if: steps.proof.outputs.hit != 'true'
         with:
           bun-version: "1.4.4"
           no-cache: true
       - name: Download every shard's report and log
+        if: steps.proof.outputs.hit != 'true'
         uses: actions/download-artifact@v4
         with:
           pattern: integration-shard-*
           path: ${{ runner.temp }}/shards
       # The console-line checks below read one log, the five shard logs joined.
       - name: Join the shard logs
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           n=$(ls "$RUNNER_TEMP"/shards/*/integration-bun-test.log | wc -l)
@@ -292,6 +356,7 @@ jobs:
       # installs and real processes, so they moved here from unit.yml
       # (docs/plans/ci-reduction-engineering.md, part 4) with their pins.
       - name: SDK README commands and release checks ran (issue 1765)
+        if: steps.proof.outputs.hit != 'true'
         run: >-
           bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
           scripts/tests/integration/analyst-sdk-readme-commands.test.ts:22
@@ -300,6 +365,7 @@ jobs:
       # the real website-server image and Docker networks. Its absence or
       # exclusion is a red job, not a green one.
       - name: Public archive proxy proof ran (issue 1422)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           f=scripts/tests/integration/public-archive-proxy.test.ts
@@ -309,6 +375,7 @@ jobs:
       # Issue 1561: the web content release's host steps (W06-W08) run against a
       # real booted stack. Its absence or exclusion is a red job, not a green one.
       - name: Web content release proof ran (issue 1561)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           f=scripts/tests/integration/web-content-release.test.ts
@@ -319,6 +386,7 @@ jobs:
       # stopped; this proof runs against the real image. Its absence or
       # exclusion is a red job, not a green one.
       - name: Website-server maintenance proof ran (issue 1501)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           f=scripts/tests/integration/website-server-maintenance.test.ts
@@ -331,6 +399,7 @@ jobs:
       # stub server's run cannot stand in for a skipped real-image run, and N/N
       # means every row of the phase passed (issue 1625).
       - name: Website-server route and header table ran (issue 1624)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           f=scripts/tests/integration/website-server-routes.test.ts
@@ -346,6 +415,7 @@ jobs:
       # suite, and the route and header table passed against it with every row
       # in both api states. Its absence or exclusion is a red job.
       - name: Immutable website-server image proof ran (issue 1627)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           f=scripts/tests/integration/website-server-bundle-image.test.ts
@@ -362,6 +432,7 @@ jobs:
       # proof (four swaps under a 10 rps probe, no failure outside a gap, one
       # previous image). Their absence or exclusion is a red job.
       - name: Web image swap proofs ran (issue 1628)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           for f in scripts/tests/integration/smoke-web-lifecycle.test.ts scripts/tests/integration/smoke-web-rolling.test.ts; do
@@ -378,6 +449,7 @@ jobs:
       # as the rollback target, a restarted site container serves the same
       # release, and --rollback starts nginx again. Absence or exclusion is red.
       - name: First rollout and restart proofs ran (issue 1632)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           f=scripts/tests/integration/smoke-web-first-rollout.test.ts
@@ -395,6 +467,7 @@ jobs:
       # bounded retire finishes inside its bound, and the whole first rollout
       # and rollback keep the gap inside the limit with a stream open.
       - name: Held-stream swap proofs ran
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           f=scripts/tests/integration/smoke-web-held-stream.test.ts
@@ -405,3 +478,9 @@ jobs:
             grep -qE "^smoke-web-held-stream $line" "$RUNNER_TEMP/integration-bun-test.log" \
               || { echo "::error::the held-stream proof did not reach: $line"; exit 1; }
           done
+      - name: Record this tree's proof
+        if: success() && steps.proof.outputs.hit != 'true'
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: record
+          job: integration

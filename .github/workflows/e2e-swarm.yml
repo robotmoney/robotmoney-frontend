@@ -132,29 +132,46 @@ jobs:
               - 'website-server/**'
               - 'scripts/starter-swarm-agent.ts'
               - 'scripts/verify-live.ts'
+              # Same-tree reuse (part 8): the proof action and its decision.
+              - '.github/actions/tree-proof/**'
+              - 'scripts/ci/tree-proof.ts'
 
   e2e-swarm:
     needs: [changes]
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.e2e == 'true') }}
     runs-on: ubuntu-latest
+    # actions: read lists the tree proofs (.github/actions/tree-proof).
+    permissions:
+      actions: read
+      contents: read
     # The ceiling for the whole job. The session driver took ~5 minutes live; the
     # rest is headroom for a slow model or provider.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # Same-tree reuse (D65, its one exception; .github/actions/tree-proof):
+      # a hit ends this job green with a link to the run that passed this tree.
+      - id: proof
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: check
+          job: e2e-swarm
       - name: Boot a LIVE smoke stack
+        if: steps.proof.outputs.hit != 'true'
         id: stack
         uses: ./.github/actions/e2e-setup
         with:
           opencode-api-key: ${{ secrets.OPENCODE_API_KEY }}
           agent-model: ${{ vars.AGENT_MODEL || '' }}
       - name: Swarm session (two live sessions, the cross-role denials)
+        if: steps.proof.outputs.hit != 'true'
         run: bun --no-env-file scripts/smoke-ci-checks.ts --check swarm-session
         env:
           CI: "true"
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
       - name: Starter agent (REST, with its two missing-credential guards)
+        if: steps.proof.outputs.hit != 'true'
         run: bun --no-env-file scripts/smoke-ci-checks.ts --check starter-agent
         env:
           CI: "true"
@@ -164,19 +181,27 @@ jobs:
       # credit is counted per account. CI reads the keyless free hosts and keeps
       # 'live' price provenance (issue 147); a keyless 429 degrades honestly.
       - name: Live steady state (published sessions, regime, wallets, vaults, research)
+        if: steps.proof.outputs.hit != 'true'
         run: bun --no-env-file scripts/smoke-ci-checks.ts --check live-smoke
         env:
           CI: "true"
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
       - name: Product invariants (verify-live, tier readonly)
+        if: steps.proof.outputs.hit != 'true'
         run: bun --no-env-file scripts/smoke-ci-checks.ts --check verify-live
         env:
           CI: "true"
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
+      - name: Record this tree's proof
+        if: success() && steps.proof.outputs.hit != 'true'
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: record
+          job: e2e-swarm
       - name: Tear down this job's smoke stack
-        if: always()
+        if: steps.proof.outputs.hit != 'true' && (always())
         uses: ./.github/actions/e2e-teardown
         with:
           smoke-project: ${{ steps.stack.outputs.smoke-project }}

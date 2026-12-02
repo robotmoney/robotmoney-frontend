@@ -113,6 +113,9 @@ jobs:
               - 'website-server/**'
               # The vendored wallet kit's pinned inputs and rebuild (issue 1615).
               - 'scripts/vendor/**'
+              # Same-tree reuse (part 8): the proof action and its decision.
+              - '.github/actions/tree-proof/**'
+              - 'scripts/ci/tree-proof.ts'
 
   # ── sharded (docs/plans/ci-reduction-engineering.md, part 7) ──────────────
   # The part 6 pattern: web-client-setup runs the one-off steps once,
@@ -127,22 +130,39 @@ jobs:
     # Path-gated ONLY on pull_request: a push to main always runs regardless.
     if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.web-client == 'true' }}
     runs-on: ubuntu-latest
+    # actions: read lists the tree proofs (.github/actions/tree-proof).
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v4
+      # Same-tree reuse (D65, its one exception; .github/actions/tree-proof):
+      # a hit ends this job green with a link to the run that passed this tree.
+      - id: proof
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: check
+          job: web-client-setup
+          require: web-client-shard-1 web-client-shard-2 web-client-shard-3 web-client-shard-4 web-client
       - uses: oven-sh/setup-bun@v2
+        if: steps.proof.outputs.hit != 'true'
         with:
           bun-version: "1.4.4"
           no-cache: true
       # Playwright's CLI/transform runs on Node.js; `bunx playwright test`
       # shells out to it. `setup-bun` does NOT provide node.
       - uses: actions/setup-node@v4
+        if: steps.proof.outputs.hit != 'true'
         with:
           node-version: "20"
       - name: Install root tooling
+        if: steps.proof.outputs.hit != 'true'
         run: bun install --frozen-lockfile
       - name: Install Chromium
+        if: steps.proof.outputs.hit != 'true'
         run: bunx playwright install chromium
       - name: Guard against private repo links in shipped HTML
+        if: steps.proof.outputs.hit != 'true'
         run: |
           if grep -rnq "github.com/robotmoney/robotmoney-frontend" frontend/public/views/; then
             echo "Error: Found private repo link (github.com/robotmoney/robotmoney-frontend) in frontend/public/views/."
@@ -156,33 +176,39 @@ jobs:
       # version, or the site built from this commit would tell every reader
       # to reload against the API built from the same commit.
       - name: Site API range admits the contract version
+        if: steps.proof.outputs.hit != 'true'
         run: bun scripts/web-client/api-range.ts
 
       # ── (f) BLOCKING: the vendored wallet kit is what its pins build ────
       # Rebuilds rm-appkit-<version>.min.js from scripts/vendor/appkit/ in a
       # temp dir and fails on any byte or banner difference (issue 1615).
       - name: Vendored AppKit bundle matches its pinned inputs
+        if: steps.proof.outputs.hit != 'true'
         run: bun run check:appkit
 
       # ── (a) BLOCKING: the client's own unit tests ───────────────────────
       - name: Web client unit tests
+        if: steps.proof.outputs.hit != 'true'
         run: bun run --cwd frontend test
 
       # ── (b) BLOCKING: the html builds ───────────────────────────────────
       - name: Static assembly + prerender
+        if: steps.proof.outputs.hit != 'true'
         run: bun run --cwd frontend assemble
 
       # ── (c)+(d) BLOCKING: preview loads, console stays clean ────────────
       - name: Preview checks (fixtures — goldens answer /api/*)
+        if: steps.proof.outputs.hit != 'true'
         run: bun run --cwd frontend check -- --reporter=line
 
       # ── ADVISORY: live prod/stage, never blocks this PR's merge ─────────
       - name: Preview route sweep against production (advisory)
+        if: steps.proof.outputs.hit != 'true'
         id: check_prod
         continue-on-error: true
         run: bun run --cwd frontend check:prod -- --reporter=line
       - name: Report production sweep result
-        if: always()
+        if: steps.proof.outputs.hit != 'true' && (always())
         run: |
           if [ "${{ steps.check_prod.outcome }}" = "success" ]; then
             echo "✅ Preview route sweep against **production** passed." >> "$GITHUB_STEP_SUMMARY"
@@ -191,11 +217,18 @@ jobs:
           fi
 
       - name: Preview route sweep against stage (advisory)
+        if: steps.proof.outputs.hit != 'true'
         id: check_stage
         continue-on-error: true
         run: bun run --cwd frontend check:stage -- --reporter=line
+      - name: Record this tree's proof
+        if: success() && steps.proof.outputs.hit != 'true'
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: record
+          job: web-client-setup
       - name: Report stage sweep result
-        if: always()
+        if: steps.proof.outputs.hit != 'true' && (always())
         run: |
           if [ "${{ steps.check_stage.outcome }}" = "success" ]; then
             echo "✅ Preview route sweep against **stage** passed." >> "$GITHUB_STEP_SUMMARY"
@@ -208,28 +241,45 @@ jobs:
     if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.web-client == 'true' }}
     name: web-client-shard-${{ matrix.shard }}
     runs-on: ubuntu-latest
+    # actions: read lists the tree proofs (.github/actions/tree-proof).
+    permissions:
+      actions: read
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
+      # Same-tree reuse (D65, its one exception; .github/actions/tree-proof):
+      # a hit ends this job green with a link to the run that passed this tree.
+      - id: proof
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: check
+          job: web-client-shard-${{ matrix.shard }}
+          require: web-client-setup web-client-shard-1 web-client-shard-2 web-client-shard-3 web-client-shard-4 web-client
       - uses: oven-sh/setup-bun@v2
+        if: steps.proof.outputs.hit != 'true'
         with:
           bun-version: "1.4.4"
           no-cache: true
       # Playwright's CLI/transform runs on Node.js; `bunx playwright test`
       # shells out to it. `setup-bun` does NOT provide node.
       - uses: actions/setup-node@v4
+        if: steps.proof.outputs.hit != 'true'
         with:
           node-version: "20"
       - name: Install root tooling
+        if: steps.proof.outputs.hit != 'true'
         run: bun install --frozen-lockfile
       - name: Install Chromium
+        if: steps.proof.outputs.hit != 'true'
         run: bunx playwright install chromium
 
       # ── (b) BLOCKING: the html builds ───────────────────────────────────
       - name: Static assembly + prerender
+        if: steps.proof.outputs.hit != 'true'
         run: bun run --cwd frontend assemble
 
       # ── (e) BLOCKING: the view specs, against the assembled site ────────
@@ -239,11 +289,18 @@ jobs:
       # are named in scripts/web-client/static-specs.ts and run only in
       # e2e-web.yml; every other spec runs only here.
       - name: View specs (assembled site, no api)
+        if: steps.proof.outputs.hit != 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/web-client-out"
           PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/web-client-out/view-specs.json" bun run --cwd frontend check:static -- --shard=${{ matrix.shard }}/4 --reporter=line,json
+      - name: Record this tree's proof
+        if: success() && steps.proof.outputs.hit != 'true'
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: record
+          job: web-client-shard-${{ matrix.shard }}
       - name: Upload this shard's report
-        if: always()
+        if: steps.proof.outputs.hit != 'true' && (always())
         uses: actions/upload-artifact@v4
         with:
           name: web-client-shard-${{ matrix.shard }}
@@ -257,6 +314,10 @@ jobs:
     # gate keeps a filtered-out PR skipped, as before the split.
     if: ${{ always() && (github.event_name != 'pull_request' || needs.changes.outputs.web-client == 'true') }}
     runs-on: ubuntu-latest
+    # actions: read lists the tree proofs (.github/actions/tree-proof).
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: The one-off steps and every shard passed
         run: |
@@ -266,7 +327,17 @@ jobs:
             echo "::error::web-client-setup is $setup and web-client-shard is $shards: the web-client suite did not pass"
             exit 1
           fi
+      - uses: actions/checkout@v4
+      # Same-tree reuse (D65, its one exception; .github/actions/tree-proof):
+      # a hit ends this job green with a link to the run that passed this tree.
+      - id: proof
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: check
+          job: web-client
+          require: web-client-setup web-client-shard-1 web-client-shard-2 web-client-shard-3 web-client-shard-4
       - name: Download every shard's report
+        if: steps.proof.outputs.hit != 'true'
         uses: actions/download-artifact@v4
         with:
           pattern: web-client-shard-*
@@ -275,12 +346,19 @@ jobs:
       # short selection is red, never green. 491 cases in the static specs
       # (playwright test --list, 2026-12-02).
       - name: View specs ran (count pinned)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           n=$(ls "$RUNNER_TEMP"/shards/*/view-specs.json | wc -l)
           [ "$n" -eq 4 ] || { echo "::error::expected 4 shard reports, found $n"; exit 1; }
           jq -s -e 'map(.stats) | ((map(.expected + .flaky) | add) >= 491) and ((map(.skipped) | add) == 0) and ((map(.unexpected) | add) == 0)' "$RUNNER_TEMP"/shards/*/view-specs.json \
             || { echo "::error::the view specs ran short, skipped or failed"; jq -s 'map(.stats)' "$RUNNER_TEMP"/shards/*/view-specs.json; exit 1; }
+      - name: Record this tree's proof
+        if: success() && steps.proof.outputs.hit != 'true'
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: record
+          job: web-client
 
   # ── BLOCKING: a real wallet deposit on an anvil fork of Base (issue 1778) ──
   # frontend/test/deposit-fork/: a test wallet connects through the page's own
@@ -292,31 +370,54 @@ jobs:
     needs: [changes]
     if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.web-client == 'true' }}
     runs-on: ubuntu-latest
+    # actions: read lists the tree proofs (.github/actions/tree-proof).
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v4
+      # Same-tree reuse (D65, its one exception; .github/actions/tree-proof):
+      # a hit ends this job green with a link to the run that passed this tree.
+      - id: proof
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: check
+          job: deposit-fork
       - uses: oven-sh/setup-bun@v2
+        if: steps.proof.outputs.hit != 'true'
         with:
           bun-version: "1.4.4"
           no-cache: true
       - uses: actions/setup-node@v4
+        if: steps.proof.outputs.hit != 'true'
         with:
           node-version: "20"
       # foundry-toolchain v1.9.0. Its cache holds ~/.foundry/cache/rpc, where
       # anvil keeps the fork's reads under base/<block>; keyed on the fork block
       # (FORK_BLOCK in frontend/test/deposit-fork/anvil.ts).
       - uses: foundry-rs/foundry-toolchain@b00af27efadbc7b4ca8b82abbd903b17cc874d2a
+        if: steps.proof.outputs.hit != 'true'
         with:
           version: v1.8.5
           cache-key: deposit-fork-base-63480000
           cache-restore-keys: deposit-fork-base-63480000
       - name: Install root tooling
+        if: steps.proof.outputs.hit != 'true'
         run: bun install --frozen-lockfile
       - name: Install Chromium
+        if: steps.proof.outputs.hit != 'true'
         run: bunx playwright install chromium
       - name: Deposit on the fork
+        if: steps.proof.outputs.hit != 'true'
         run: bun run test:deposit-fork
       - name: Two tests ran, none skipped
-        if: always()
+        if: steps.proof.outputs.hit != 'true' && (always())
         run: |
           jq -e '.stats.expected == 2 and .stats.skipped == 0 and .stats.unexpected == 0 and .stats.flaky == 0' playwright-report/deposit-fork.json \
             || { echo "deposit-fork report:"; jq '.stats' playwright-report/deposit-fork.json; exit 1; }
+      - name: Record this tree's proof
+        if: success() && steps.proof.outputs.hit != 'true'
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: record
+          job: deposit-fork

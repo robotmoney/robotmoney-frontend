@@ -78,27 +78,45 @@ jobs:
               - '.github/workflows/csvb.yml'
               # The suite guard the job runs (issue 1421).
               - 'scripts/checks/assert-junit-suites.ts'
+              # Same-tree reuse (part 8): the proof action and its decision.
+              - '.github/actions/tree-proof/**'
+              - 'scripts/ci/tree-proof.ts'
 
   csvb:
     needs: [changes]
     # Deferred until ready-for-review: run on push (non-PR) and on non-draft PRs.
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.csvb == 'true') }}
     runs-on: ubuntu-latest
+    # actions: read lists the tree proofs (.github/actions/tree-proof).
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v4
+      # Same-tree reuse (D65, its one exception; .github/actions/tree-proof):
+      # a hit ends this job green with a link to the run that passed this tree.
+      - id: proof
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: check
+          job: csvb
       - uses: oven-sh/setup-bun@v2
+        if: steps.proof.outputs.hit != 'true'
         with:
           bun-version: "1.4.4"
           no-cache: true
       - name: Install
+        if: steps.proof.outputs.hit != 'true'
         working-directory: packages/csvb
         run: bun install --frozen-lockfile
       - name: Typecheck
+        if: steps.proof.outputs.hit != 'true'
         working-directory: packages/csvb
         run: bunx tsc --noEmit
       # tests/pg.ts starts one named Postgres container per suite and removes
       # exactly that container. A missing Docker fails the run loudly.
       - name: csvb tests (Postgres in Docker)
+        if: steps.proof.outputs.hit != 'true'
         working-directory: packages/csvb
         run: bun test --timeout=120000 --reporter=junit --reporter-outfile="$RUNNER_TEMP/csvb.junit.xml"
       # Issues 1477 and 1608: the ported backup and audit suites ran with at least their
@@ -111,6 +129,7 @@ jobs:
       # minimum is its count after the audit moved onto the SDK's replay
       # ('replay from the frozen vintage' among them).
       - name: csvb suites ran (issues 1477, 1608)
+        if: steps.proof.outputs.hit != 'true'
         run: >-
           bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/csvb.junit.xml"
           tests/backup.test.ts:28
@@ -119,3 +138,9 @@ jobs:
           tests/boundary.test.ts:2
           tests/serve.test.ts:25
           tests/api-fill.test.ts:22
+      - name: Record this tree's proof
+        if: success() && steps.proof.outputs.hit != 'true'
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: record
+          job: csvb

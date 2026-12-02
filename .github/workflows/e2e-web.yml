@@ -118,17 +118,32 @@ jobs:
               - 'scripts/preview-server.ts'
               - 'scripts/web-client/**'
               - 'goldens/**'
+              # Same-tree reuse (part 8): the proof action and its decision.
+              - '.github/actions/tree-proof/**'
+              - 'scripts/ci/tree-proof.ts'
 
   e2e-web:
     needs: [changes]
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.e2e == 'true') }}
     runs-on: ubuntu-latest
+    # actions: read lists the tree proofs (.github/actions/tree-proof).
+    permissions:
+      actions: read
+      contents: read
     # The ceiling for the whole job. The specs took ~10 minutes live; the rest is
     # headroom for a slow provider.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # Same-tree reuse (D65, its one exception; .github/actions/tree-proof):
+      # a hit ends this job green with a link to the run that passed this tree.
+      - id: proof
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: check
+          job: e2e-web
       - name: Boot a LIVE smoke stack
+        if: steps.proof.outputs.hit != 'true'
         id: stack
         uses: ./.github/actions/e2e-setup
         with:
@@ -141,18 +156,21 @@ jobs:
       # driver first, as the old single e2e job did. The first live run failed
       # without it.
       - name: Swarm session (seeds the published sessions the specs read)
+        if: steps.proof.outputs.hit != 'true'
         run: bun --no-env-file scripts/smoke-ci-checks.ts --check swarm-session
         env:
           CI: "true"
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
       - name: Core-surface checks (smoke-frontend-check)
+        if: steps.proof.outputs.hit != 'true'
         run: bun --no-env-file scripts/smoke-ci-checks.ts --check frontend
         env:
           CI: "true"
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
       - name: Playwright specs on the live stack
+        if: steps.proof.outputs.hit != 'true'
         run: bun --no-env-file scripts/smoke-ci-checks.ts --check browser
         env:
           CI: "true"
@@ -162,12 +180,18 @@ jobs:
       # never green. 50 cases in the five live-api specs and one per sitemap
       # route in live-routes.spec.ts (40), measured on the branch that added it.
       - name: Live specs ran (count pinned)
-        if: always() && steps.stack.outcome == 'success'
+        if: steps.proof.outputs.hit != 'true' && (always() && steps.stack.outcome == 'success')
         run: |
           jq -e '(.stats.expected + .stats.flaky) >= 90 and .stats.skipped == 0 and .stats.unexpected == 0' playwright-report/e2e-web.json \
             || { echo "::error::the live specs ran short, skipped or failed"; jq '.stats' playwright-report/e2e-web.json; exit 1; }
+      - name: Record this tree's proof
+        if: success() && steps.proof.outputs.hit != 'true'
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: record
+          job: e2e-web
       - name: Tear down this job's smoke stack
-        if: always()
+        if: steps.proof.outputs.hit != 'true' && (always())
         uses: ./.github/actions/e2e-teardown
         with:
           smoke-project: ${{ steps.stack.outputs.smoke-project }}

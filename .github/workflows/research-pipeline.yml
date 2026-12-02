@@ -92,6 +92,9 @@ jobs:
               # The extractors and indicator math moved to the SDK (issue #1095);
               # backend/src/analytics/extract/* are now wrappers around them.
               - 'packages/analyst-sdk/**'
+              # Same-tree reuse (part 8): the proof action and its decision.
+              - '.github/actions/tree-proof/**'
+              - 'scripts/ci/tree-proof.ts'
 
   research-pipeline:
     needs: [changes]
@@ -100,17 +103,38 @@ jobs:
     # push to main always runs regardless of needs.changes' output.
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.research_pipeline == 'true') }}
     runs-on: ubuntu-latest
+    # actions: read lists the tree proofs (.github/actions/tree-proof).
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v4
+      # Same-tree reuse (D65, its one exception; .github/actions/tree-proof):
+      # a hit ends this job green with a link to the run that passed this tree.
+      - id: proof
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: check
+          job: research-pipeline
       - uses: oven-sh/setup-bun@v2
+        if: steps.proof.outputs.hit != 'true'
         with:
           bun-version: "1.4.4"
           no-cache: true
       - name: Install root tooling
+        if: steps.proof.outputs.hit != 'true'
         run: bun install --frozen-lockfile
       - name: Install deps
+        if: steps.proof.outputs.hit != 'true'
         working-directory: backend
         run: bun install --frozen-lockfile
       - name: GeckoTerminal / chain price resilience suite (ephemeral Postgres via Docker)
+        if: steps.proof.outputs.hit != 'true'
         working-directory: backend
         run: bun test tests/geckoterminal-resilience.test.ts tests/token-prices-resilience.test.ts
+      - name: Record this tree's proof
+        if: success() && steps.proof.outputs.hit != 'true'
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: record
+          job: research-pipeline
