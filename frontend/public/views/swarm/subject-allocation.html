@@ -119,12 +119,14 @@
 
               <div class="rr-block sma__views">
                 <div class="rr-subhead"><h3 class="rr-subhead__h" x-text="liveRow ? 'Signed views so far' : 'Signed views'"></h3></div>
-                <div class="rr-tablewrap rr-tablewrap--tips">
+                <div class="rr-tablewrap rr-tablewrap--tips" x-init="loadRisk()">
                   <table class="rr-table">
                     <thead><tr>
                       <th scope="col">Analyst</th><th scope="col">Stance</th>
                       <th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button">Confidence</button><span class="rm-tip__bub" role="tooltip">How sure the analyst says it is, 0 to 100%: its own rating.</span></span></th>
                       <template x-for="c in viewCols(leadRow(), leadTakes())" :key="c.key"><th scope="col" class="q"><i data-mark="series" aria-hidden="true" :style="`background:${c.hue}`"></i><span x-text="c.label"></span></th></template>
+                      <th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Risk-on</button><span class="rm-tip__bub" role="tooltip" x-text="riskOnTip"></span></span></th>
+                      <th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Yearly swing</button><span class="rm-tip__bub" role="tooltip" x-text="swingTip"></span></span></th>
                       <th scope="col" class="q"><span class="rr-sr">View</span></th>
                     </tr></thead>
                     <tbody>
@@ -134,15 +136,17 @@
                         <td><span class="rm-tip rm-tip--label sma__tipbadge"><button class="rm-tip__btn rm-tip__btn--text" type="button"><span :class="stanceClass(t.stance)" :style="stanceStyle(t.stance)"><i :style="`background:${stanceColor(t.stance)}`" aria-hidden="true"></i><span x-text="t.stance"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="stanceTip(t.stance)"></span></span></td>
                         <td class="q" x-text="fmtPct(t.confidence)"></td>
                         <template x-for="c in viewCols(leadRow(), leadTakes())" :key="c.key"><td class="q" x-text="takeWeight(t, c.key)"></td></template>
+                        <td class="q" x-text="riskCell(t.weights, leadRow(), 'riskOn')"></td>
+                        <td class="q" x-text="riskCell(t.weights, leadRow(), 'swing')"></td>
                         <td class="q"><template x-if="takeHref(t)"><a class="rr-lnk" :href="takeHref(t)" :aria-label="viewLabel(t, leadRow())">View</a></template></td>
                         </tr>
                       </template>
                       <template x-if="!leadTakes().length">
-                        <tr><td class="rr-table__empty" :colspan="viewCols(leadRow(), leadTakes()).length + 4"><span class="rr-empty__t" x-text="(liveRow ? liveTakesFailed : latestTakesFailed) ? 'The signed views could not be read just now' : (liveRow ? 'No signed views yet' : 'No signed views on the record')"></span></td></tr>
+                        <tr><td class="rr-table__empty" :colspan="viewCols(leadRow(), leadTakes()).length + 6"><span class="rr-empty__t" x-text="(liveRow ? liveTakesFailed : latestTakesFailed) ? 'The signed views could not be read just now' : (liveRow ? 'No signed views yet' : 'No signed views on the record')"></span></td></tr>
                       </template>
                     </tbody>
                     <tfoot>
-                      <tr x-show="leadW()"><th scope="row" colspan="3">Swarm average</th><template x-for="c in viewCols(leadRow(), leadTakes())" :key="c.key"><td class="q" x-text="leadWeight(c.key)"></td></template><td></td></tr>
+                      <tr x-show="leadW()"><th scope="row" colspan="3">Swarm average</th><template x-for="c in viewCols(leadRow(), leadTakes())" :key="c.key"><td class="q" x-text="leadWeight(c.key)"></td></template><td class="q" x-text="riskCell(leadW(), leadRow(), 'riskOn')"></td><td class="q" x-text="riskCell(leadW(), leadRow(), 'swing')"></td><td></td></tr>
                     </tfoot>
                   </table>
                 </div>

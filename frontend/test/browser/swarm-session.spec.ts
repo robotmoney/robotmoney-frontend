@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 // Issue #498 — browser coverage for the session-page data defects the v0
 // archive backport exposed. The first two were previously proven only by an
@@ -975,6 +977,34 @@ test("each analyst's view in a row: operator, stance, weights, what it would tra
   await expect(viewsTable(page).locator("thead .rm-tip__bub").first()).toHaveText("The analyst’s own read of the market: bearish, cautious, neutral, constructive or bullish.");
   await expect(page.locator("#takes .sn__wordlist li").first()).toContainText("“Ana line one.”");
   await expect(page.locator("#takes .rr-note")).toHaveText("One of three views came from RM Protocol Labs' own analysts: Ana.");
+});
+
+// Risk against the recommendation (RM-225, 2 Dec): each view's risk-on share
+// and expected yearly swing, worked out from its weights and the covariance
+// /optimizers publishes (the committed data file, while the route 404s).
+test("each view's risk-on share and yearly swing, the swarm average a line, a dot in focus named in both rows", async ({ page }) => {
+  await mockPair(page);
+  await page.goto(`/swarm/sessions/${CUR}`);
+
+  const fig = page.locator("#takes .sn__risk");
+  await expect(fig.locator(".sn__risk-row")).toHaveCount(2);
+  await expect(fig.locator(".sn__risk-row").first().locator(".sn__risk-dot")).toHaveCount(3);
+  await expect(fig.locator(".sn__risk-avg")).toHaveCount(2);
+  await expect(fig.locator(".sn__risk-read")).toHaveText(/^Swarm average · \d+\.\d% risk-on · \d+\.\d% expected yearly swing$/);
+
+  // Ana files 60 / 10 / 30: 40% risk-on, and the swing of 10% crypto and 30%
+  // US equities on the published covariance.
+  const data = JSON.parse(readFileSync(join(__dirname, "..", "..", "public", "data", "optimizers.json"), "utf8"));
+  const c = data.covariance_1y;
+  const swing = Math.round(Math.sqrt(0.1 * 0.1 * c[0][0] + 0.3 * 0.3 * c[1][1] + 2 * 0.1 * 0.3 * c[0][1]) * 1000) / 10;
+  const ana = fig.locator(".sn__risk-row").first().locator('.sn__risk-dot[aria-label^="Ana:"]');
+  await ana.hover();
+  await expect(fig.locator(".sn__risk-read")).toHaveText(`Ana · 40.0% risk-on · ${swing.toFixed(1)}% expected yearly swing`);
+  // The same analyst holds in both rows; the others recede.
+  await expect(fig.locator(".sn__risk-dot.is-active")).toHaveCount(2);
+  await expect(fig.locator(".sn__risk-row").first().locator(".sn__risk-dot.is-muted")).toHaveCount(2);
+  await page.mouse.move(5, 5);
+  await expect(fig.locator(".sn__risk-read")).toHaveText(/^Swarm average/);
 });
 
 test("the bars carry the explorer: a sleeve in focus recedes the others and opens what it holds", async ({ page }) => {

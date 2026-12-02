@@ -56,6 +56,7 @@ import * as tkJudge from "../lib/judgements.js";
 import * as tkSubj from "../lib/allocation-subject.js";
 import * as tkCard from "../lib/take-card.js";
 import * as tkVS from "../lib/view-sections.js";
+import * as tkRisk from "../lib/view-risk.js";
 
 // "Athena's", and "Minds by Animoca Brands'" for a name that ends in s.
 /** @param {unknown} name */
@@ -1004,6 +1005,30 @@ export function registerStaticViews(Alpine) {
     reasoning() { return this.sections().filter((s) => s.key !== "REGIME" && s.key !== "LENS"); },
     // A lone Allocation section reads without its head; anything more names each.
     showHeads() { const r = this.reasoning(); return r.length > 1 || (r.length === 1 && r[0].head && r[0].key !== "ALLOCATION"); },
+
+    // ── the analyst report (RM-225, 2 Dec) ────────────────────────────────
+    // Three parts, as an analyst works: it reads and researches, weighs its
+    // reasons, and files its weights. A part shows only what is served: how a
+    // view weighed its reasons is not served yet (#1811), so that part is
+    // absent until it is, never a placeholder.
+    hasWeights() { return this.explorerRows().length > 0 || this.loneRows().length > 0; },
+    // Part one: its words, less the Allocation lines, which go with its
+    // weights in part three when it filed weights.
+    readsParts() { return this.reasoning().filter((s) => !(this.hasWeights() && s.key === "ALLOCATION")); },
+    readsHeads() { const r = this.readsParts(); return r.length > 1 || (r.length === 1 && !!r[0].head); },
+    allocationWords() { return this.hasWeights() ? this.reasoning().find((s) => s.key === "ALLOCATION") || null : null; },
+    // Its risk, worked out from its weights (lib/view-risk.js): the risk-on
+    // share against the share the regime it was briefed with sets, and the
+    // expected yearly swing. The covariance is read only for a view with weights.
+    /** @type {any} */
+    riskModel: null,
+    riskOnTip: "The weights outside the risk-off sleeve. The briefed regime sets 5%, 50% or 95%.",
+    swingTip: "The yearly swing these weights would have had over the past year. The risk-off sleeve counts as cash.",
+    async loadRisk() { if (!this.riskModel) this.riskModel = await tkRisk.loadRiskModel(); },
+    briefedRegime() { return this.briefBody()?.regime?.regime || this.session?.regimeSummary?.regime || this.sessionRaw?.regimeSummary?.regime || null; },
+    viewRisk() { return tkRisk.viewRisk(this.viewWeights(), this.briefedRegime(), this.riskModel); },
+    avgRisk() { const a = this.swarmAverage(); return a ? tkRisk.viewRisk(a, this.briefedRegime(), this.riskModel) : null; },
+    pct1(v) { return v == null ? "–" : `${Number(v).toFixed(1)}%`; },
 
     // ── the brief ────────────────────────────────────────────────────────
     // The note under the regime, as the session page words it (RM-225): with

@@ -22,6 +22,7 @@ import { ADVICE_TIP, adviceCall, adviceOf, analystAbsent, analystSeats, isJudge 
 import { SWARM_VIEW_TIP, ANALYST_STANCE_TIP } from "./stance.js";
 import { operatorName, isHouseOperator, HOUSE_OPERATOR } from "./operator.js";
 import { quoteOf } from "./view-sections.js";
+import { viewRisk, loadRiskModel } from "./view-risk.js";
 import { sessionPhase } from "./session-phase.js";
 import { timeLeft } from "./relative-time.js";
 import { api, ROUTES, path } from "./api.js";
@@ -433,7 +434,9 @@ export function sessionRecord() {
       const h = this.handed();
       const asOf = self.allocation?.asOf ? String(self.allocation.asOf).slice(0, 10) : null;
       const day = String(self.session?.date || "").slice(0, 10);
-      if (!h || !asOf || asOf <= day) return null;
+      // A change on the session's own day counts: an Update that applied
+      // itself (#1813) sets the targets the day it is advised.
+      if (!h || !asOf || asOf < day) return null;
       const now = new Map((self.allocation?.strategy || []).map((/** @type {any} */ s) => {
         const rank = bucketRank(s.label);
         return [rank < BUCKET_ORDER.length ? BUCKET_ORDER[rank] : s.label, Number(s.targetPct)];
@@ -600,6 +603,75 @@ export function sessionRecord() {
           unverified: !t.verified && !t.archival,
         };
       }
+    },
+    // ── risk against the recommendation (RM-225, 2 Dec) ─────────────────
+    // Each signed view's risk-on share, against the share the regime it was
+    // briefed with sets, and its expected yearly swing, worked out from its
+    // weights (lib/view-risk.js). The covariance is read only here.
+    /** @type {{ assets: string[], cov: number[][], asof: string | null } | null} */
+    riskModel: null,
+    /** @type {string | null} */
+    riskFocus: null,
+    riskOnTip: "The weights outside the risk-off sleeve. The briefed regime sets 5%, 50% or 95%.",
+    swingTip: "The yearly swing these weights would have had over the past year. The risk-off sleeve counts as cash.",
+    async loadRisk() {
+      const self = /** @type {any} */ (this);
+      if (!self.riskModel) self.riskModel = await loadRiskModel();
+    },
+    briefedRegime() {
+      const self = /** @type {any} */ (this);
+      return self.regimeRead()?.regime || self.session?.regimeSummary?.regime || null;
+    },
+    riskRows() {
+      const self = /** @type {any} */ (this);
+      const reg = this.briefedRegime();
+      return this.viewList().map((v) => ({ key: v.id, name: v.name, ...viewRisk(v.w, reg, self.riskModel) }));
+    },
+    riskAvg() {
+      const self = /** @type {any} */ (this);
+      return viewRisk(this.avgMap(), this.briefedRegime(), self.riskModel);
+    },
+    riskRegimeSets() { return this.riskAvg().regimeSets; },
+    // The swing axis: to the next 5% past the widest swing, 10% at least.
+    riskScale() {
+      const all = [...this.riskRows().map((r) => r.swing), this.riskAvg().swing].filter((v) => v != null);
+      return Math.max(10, Math.ceil((Math.max(0, ...all) + 0.5) / 5) * 5);
+    },
+    riskAt(/** @type {number | null} */ swing) { return swing == null ? 0 : Math.min(100, (swing / this.riskScale()) * 100); },
+    // Dots that would touch step into lanes above and below the track, so no
+    // view hides another: 3.5% apart at least, a 12px dot on a phone's track.
+    // { key: vertical offset in px } for one track.
+    riskLanes(/** @type {"riskOn" | "swing"} */ field) {
+      const pos = this.riskRows().filter((r) => r[field] != null)
+        .map((r) => ({ key: r.key, x: field === "swing" ? this.riskAt(r.swing) : Number(r.riskOn) }))
+        .sort((a, b) => a.x - b.x);
+      const OFFSETS = [0, -14, 14, -28, 28, -42, 42];
+      /** @type {number[]} */
+      const ends = [];
+      /** @type {Record<string, number>} */
+      const out = {};
+      for (const p of pos) {
+        let lane = ends.findIndex((end) => p.x - end >= 3.5);
+        if (lane < 0) { lane = ends.length; ends.push(p.x); } else ends[lane] = p.x;
+        out[p.key] = OFFSETS[Math.min(lane, OFFSETS.length - 1)];
+      }
+      return out;
+    },
+    // The track's height: its dots' lanes, and room for the regime's label.
+    riskTrackH(/** @type {"riskOn" | "swing"} */ field) {
+      const lanes = Object.values(this.riskLanes(field)).map((v) => Math.abs(v));
+      return 32 + 2 * Math.max(0, ...lanes);
+    },
+
+    riskReadout() {
+      const rows = this.riskRows();
+      const self = /** @type {any} */ (this);
+      const f = rows.find((r) => r.key === self.riskFocus);
+      const r = f || this.riskAvg();
+      const parts = [f ? f.name : "Swarm average"];
+      if (r.riskOn != null) parts.push(`${this.pctOf(r.riskOn)} risk-on`);
+      if (r.swing != null) parts.push(`${this.pctOf(r.swing)} expected yearly swing`);
+      return parts.join(" · ");
     },
     avgTrade() {
       const h = this.handed();
