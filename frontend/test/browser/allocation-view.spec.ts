@@ -180,12 +180,13 @@ test("the targets table sets the swarm average against the targets in force", as
   await tip.locator(".rm-tip__btn").hover();
   await expect(tip.locator(".rm-tip__bub")).toHaveText("Latest recommendation minus current target: 50.0% to 54.3% is +4.3%.");
   await expect(page.locator(".mpf__targets thead .rm-tip__bub").nth(1)).toHaveText(
-    "The swarm average of 29 Nov 2026: the mean of the weights the 6 analysts filed. A recommendation, not a change.");
+    "The swarm average of 29 Nov 2026: the mean of the weights the 6 analysts filed.");
 
-  // The one line under the table: the calls since the targets were set.
-  await expect(page.locator("#targets .mpf__status").last()).toHaveText(
-    "On the latest recommendation, 29 Nov, the judge advised Hold: keep the current targets. Before that, it advised Update on 18, 21 and 22 Nov; none was applied, so the targets are still those of 4 Nov 2026. All sessions");
-  await expect(page.locator("#targets .mpf__status a")).toHaveAttribute("href", "/swarm/subjects/robotmoney-allocation");
+  // Under the table only the way to every session: the facts strip and the
+  // history already carry the advice, so no sentence narrates it (David, 2 Dec).
+  await expect(page.locator("#targets .mpf__more a")).toHaveText("All sessions");
+  await expect(page.locator("#targets .mpf__more a")).toHaveAttribute("href", "/swarm/subjects/robotmoney-allocation");
+  await expect(page.locator("#targets")).not.toContainText("none was applied");
 });
 
 test("the facts strip reads the latest session, its advice and its regime", async ({ page }) => {
@@ -196,7 +197,7 @@ test("the facts strip reads the latest session, its advice and its regime", asyn
   const badge = fact(page, "Judge advised").locator(".rr-advice-badge");
   await expect(badge).toHaveText("Hold");
   await badge.hover();
-  await expect(fact(page, "Judge advised").locator(".rm-tip__bub")).toHaveText("The judge advised keeping the targets in force as they are.");
+  await expect(fact(page, "Judge advised").locator(".rm-tip__bub")).toHaveText("The judge advised keeping the current targets.");
   await expect(fact(page, "Regime").locator("a")).toHaveText("Neutral");
   // A reading is a round dot.
   const dot = await fact(page, "Regime").locator("i").evaluate((e) => [getComputedStyle(e).borderRadius, e.getBoundingClientRect().width]);
@@ -214,7 +215,6 @@ test("target history steps between the changes the briefs record, and marks the 
   await expect(hist.locator(".rm-chip")).toHaveText(["1M", "3M", "Since inception"]);
   // One band per sleeve the record holds, Small Cap Tokens in its own hue.
   await expect(hist.locator('.rr-area__svg polygon[data-mark="series"]')).toHaveCount(5);
-  await expect(hist.locator(".mpf__histsum")).toHaveText("The targets have changed once since they were first set on 2 Jun 2026.");
   // The sleeves are named under the chart; the judge's advice over it, with its lane.
   await expect(hist.locator(".rr-area__legend:not(.mpf__advlegend) li")).toHaveText([
     "Risk-off assets", "Small Cap Tokens (until 4 Nov)", "Crypto", "US equities", "Gold",
@@ -433,18 +433,19 @@ test("arrow keys on a marker move the selection and the focus together", async (
   await expect(page.locator(".mpf__card strong")).toHaveText("4 Nov 2026 · Targets changed");
 });
 
-test("how the weights are set: the regime and an optimizer, then the swarm, the judge and the signers", async ({ page }) => {
+test("how the weights are set: the regime, an optimizer, then the swarm and the judge", async ({ page }) => {
   await stub(page);
   await open(page);
   const how = page.locator("#how");
   await expect(how.locator("h3")).toHaveText([
-    "The regime sets the risk-on share", "An optimizer splits it",
-    "The swarm reviews, the judge advises", "Two of three signers apply a change",
+    "The regime sets the risk-on share", "An optimizer splits it", "The swarm recommends, the judge decides",
   ]);
   await expect(how).toContainText("first trading day of each month");
   await expect(how.locator('a[href="/regime"]')).toHaveText("Regime");
   await expect(how.locator('a[href="/optimizers"]')).toHaveText("Optimizers");
   await expect(page.locator(".a2-hero__lede")).toContainText("an optimizer splits it");
+  // No step narrates a signer: the model portfolio's targets move on Update (#1813).
+  await expect(how).not.toContainText("signers");
   // The optimizers are a step of the process, not a way to use the portfolio.
   await expect(page.locator('#use .mpf__way[href="/optimizers"]')).toHaveCount(0);
 });

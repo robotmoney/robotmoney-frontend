@@ -2986,6 +2986,7 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .mpf .mpf__targets tbody th { white-space: nowrap; }
 .mpf__status { margin: 1rem 0 0; padding: 0.875rem 1rem; border: 1px solid var(--color-border); background: var(--color-surface);
   font-size: 0.875rem; line-height: 1.6; color: var(--color-text); }
+.mpf__more { margin: 1rem 0 0; font-size: 0.875rem; }
 .mpf__status--row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; }
 .mpf__changed { margin-bottom: 1.5rem; }
 .mpf__changed .rr-tablewrap { margin-top: 1rem; }
@@ -3000,7 +3001,6 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
    rule through the bands; a readout under the pointer; the judge's advice as
    a lane of points under the chart; the change picked opens right below it,
    its pointer on the change. */
-.mpf__histsum { margin: 0 0 1.25rem; font-size: 1rem; color: var(--color-text-soft); }
 /* Rows: the judge's lane, the change tabs, the bands, the dates. */
 .mpf .rr-area__frame.mpf__frame { grid-template-rows: 1.5rem 2.25rem 18rem 1.75rem; }
 .mpf__frame .rr-area__y, .mpf__frame .rr-area__plot { grid-row: 3; }
@@ -3140,7 +3140,6 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .mpf .a2-hero__lede a:hover { border-bottom-color: var(--color-text); }
 
 /* How the weights are set. */
-.mpf__howlede { margin: 0 0 1.75rem; }
 .mpf__steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); gap: 1.5rem; }
 .mpf__steps > li { border-top: 1px solid var(--color-border-light); padding-top: 1rem; }
 /* The risk-on share each regime sets, today's outlined in white (a selected

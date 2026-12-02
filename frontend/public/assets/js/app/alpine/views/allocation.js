@@ -55,7 +55,6 @@ import {
   recordBuckets,
   regimeHue,
   regimeReading,
-  riskOnShare,
   stepChange,
   targetRecord,
   targetRows,
@@ -201,8 +200,6 @@ export function registerAllocationView(Alpine) {
     // flat or missing (lib/weight-change.js).
     changeClass,
     changeLabel,
-    weightsLine() { return this.rows().map((r) => fmtPctTrimBare(r.target)).join(" / "); },
-    riskOn() { return fmtPctTrimBare(riskOnShare(this.rows())); },
 
     // ── the facts strip ───────────────────────────────────────────────────
     sinceLabel() { return this.asOf() ? `Since ${fmtDay(this.asOf())}` : "–"; },
@@ -210,8 +207,8 @@ export function registerAllocationView(Alpine) {
     callLabel() { return this.call() === "update" ? "Update" : this.call() === "hold" ? "Hold" : ""; },
     callTip() {
       return this.call() === "update"
-        ? "The judge advised changing the targets. They stay in force until two of three signers apply a change."
-        : "The judge advised keeping the targets in force as they are.";
+        ? "The judge advised moving the targets to the latest recommendation."
+        : "The judge advised keeping the current targets.";
     },
     regime() { return this.market?.state ?? this.latest()?.regime ?? null; },
     regimeLabel() { return REGIME_LABEL[this.regime() ?? ""] ?? "–"; },
@@ -233,7 +230,7 @@ export function registerAllocationView(Alpine) {
       const s = this.averaged();
       if (!s) return "The swarm average of a session's signed views. No published session carries one yet.";
       const who = s.analysts ? `the ${s.analysts} analysts` : "the analysts";
-      return `The swarm average of ${fmtDay(s.date)}: the mean of the weights ${who} filed. A recommendation, not a change.`;
+      return `The swarm average of ${fmtDay(s.date)}: the mean of the weights ${who} filed.`;
     },
     diffTip() {
       const r = this.compared().find((x) => x.avg != null && x.diff) ?? this.compared().find((x) => x.avg != null);
@@ -241,30 +238,6 @@ export function registerAllocationView(Alpine) {
       return r ? `${base}: ${fmtPct1(r.target)} to ${fmtPct1(r.avg)} is ${changeLabel(r.diff)}.` : `${base}.`;
     },
     // The one line under the table: the calls since the last target change.
-    // Under the table: what the judge advised on the latest recommendation,
-    // then the Updates it advised since the targets last changed, none of
-    // them applied (an applied one would have changed the targets).
-    statusParts() {
-      const asOf = this.asOf();
-      if (!asOf || !this.sessionsLoaded) return [];
-      const latest = this.latest();
-      const others = this.updates().filter((d) => d !== latest?.date);
-      /** @type {string[]} */
-      const out = [];
-      if (latest) {
-        const when = fmtDayShort(latest.date);
-        out.push(latest.call === "hold" ? `On the latest recommendation, ${when}, the judge advised Hold: keep the current targets.`
-          : latest.call === "update" ? `On the latest recommendation, ${when}, the judge advised Update: move the targets to it once two of three signers apply it.`
-            : `The latest recommendation, ${when}, has no judgement yet.`);
-      } else if (!this.stale && !this.loading && this.sessionsLoaded) {
-        out.push(`No session has been published since ${fmtDay(asOf)}.`);
-      }
-      out.push(others.length
-        ? `Before that, it advised Update on ${listDays(others)}; none was applied, so the targets are still those of ${fmtDay(asOf)}.`
-        : `The targets have not changed since ${fmtDay(asOf)}.`);
-      return out;
-    },
-    statusText() { return this.statusParts().join(" "); },
 
     // The three regimes and the risk-on share each sets, today's marked.
     ladder() {
@@ -301,16 +274,6 @@ export function registerAllocationView(Alpine) {
       if (!m) return "";
       return shareChartSvg({ xs: m.xs, series: m.series, fillOpacity: 0.8, edges: false });
     },
-    // One line over the chart: how often the targets have changed.
-    historySummary() {
-      const r = this.record();
-      if (!r.length) return "";
-      const n = r.length - 1;
-      const set = fmtDay(r[0].date);
-      return n === 0 ? `The first targets, set on ${set}, are still in force.`
-        : `The targets have changed ${n === 1 ? "once" : `${WORDS[n] ?? n} times`} since they were first set on ${set}.`;
-    },
-
     // ── the advice lane: one mark per published session ────────────────────
     // One mark a day: the day's latest session (sessions come newest first).
     laneDots() {

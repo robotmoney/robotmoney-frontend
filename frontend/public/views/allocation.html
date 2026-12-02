@@ -105,7 +105,7 @@
                   </tbody>
                   <tfoot><tr><th scope="row">Total</th><td class="rm-wide"></td><td class="q" x-text="fmtPct1(total())"></td><td class="q" x-text="sessionsLoaded ? fmtPct1(avgTotal()) : ''"></td><td></td></tr></tfoot>
                 </table></div>
-                <p class="mpf__status"><span x-text="statusText()"></span> <a class="rr-lnk" :href="subjectHref">All sessions</a></p>
+                <p class="mpf__more"><a class="rr-lnk" :href="subjectHref">All sessions</a></p>
               </div>
             </div>
           </div>
@@ -126,7 +126,6 @@
       <template x-if="model()">
         <div>
           <figure class="rr-area mpf__hist" :style="`--sel:${selLeft()}`">
-            <p class="mpf__histsum" x-text="historySummary()"></p>
             <ul class="rr-area__legend mpf__advlegend" aria-label="The judge's advice, one point a session">
               <template x-if="laneKinds().has('update')"><li class="mpf__lgadv"><i aria-hidden="true" class="mpf__adv is-update"></i><span class="rm-tip rm-tip--label"><button type="button" class="rm-tip__btn rm-tip__btn--text">Update advised, not applied</button><span class="rm-tip__bub" role="tooltip" x-text="updatesTip()"></span></span></li></template>
               <template x-if="laneKinds().has('applied')"><li class="mpf__lgadv"><i aria-hidden="true" class="mpf__adv is-applied"></i><span>Update advised and applied</span></li></template>
@@ -271,16 +270,14 @@
 
     <section class="rr-sec" id="how" aria-labelledby="how-h">
       <div class="rr-sec__head"><h2 class="rr-sec__h" id="how-h">How the weights are set</h2></div>
-      <p class="rr-prose mpf__howlede" x-show="ready()" x-text="`The targets in force, ${weightsLine()} since ${fmtDay(asOf())}, put ${riskOn()}% in risk-on assets. The swarm reviews them every day.`"></p>
       <ol class="mpf__steps">
-        <li><span class="rr-k">Step 1</span><h3>The regime sets the risk-on share</h3><p>Thirty indicators in three panels give one regime a day. It sets the share in risk-on assets: crypto, US equities and gold.</p>
+        <li><span class="rr-k">Step 1</span><h3>The regime sets the risk-on share</h3><p>Thirty indicators in three panels give one regime a day.</p>
           <ul class="mpf__ladder" aria-label="Risk-on share by regime">
             <template x-for="l in ladder()" :key="l.key"><li :class="l.today ? 'is-today' : ''"><span x-text="l.label"></span><b x-text="`${l.share}%`"></b><small x-show="l.today">Today</small></li></template>
           </ul>
           <a class="rr-lnk" href="/regime">Regime</a></li>
-        <li><span class="rr-k">Step 2</span><h3>An optimizer splits it</h3><p>A method splits the risk-on share across crypto, US equities and gold, reset on the first trading day of each month.</p><a class="rr-lnk" href="/optimizers">Optimizers</a></li>
-        <li><span class="rr-k">Step 3</span><h3>The swarm reviews, the judge advises</h3><p>Each analyst files one signed view with its own weights; their mean is the swarm average. A judge reviews each session and advises Update or Hold.</p><a class="rr-lnk" :href="subjectHref">Sessions</a></li>
-        <li><span class="rr-k">Step 4</span><h3>Two of three signers apply a change</h3><p>The targets in force change only when two of three signers approve a change.</p></li>
+        <li><span class="rr-k">Step 2</span><h3>An optimizer splits it</h3><p>Crypto, US equities and gold, reset on the first trading day of each month.</p><a class="rr-lnk" href="/optimizers">Optimizers</a></li>
+        <li><span class="rr-k">Step 3</span><h3>The swarm recommends, the judge decides</h3><p>Analysts file signed weights; their mean is the swarm average. On Update, it becomes the targets in force.</p><a class="rr-lnk" :href="subjectHref">Sessions</a></li>
       </ol>
     </section>
 
