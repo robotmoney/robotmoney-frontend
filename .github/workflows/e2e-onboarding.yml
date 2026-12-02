@@ -109,8 +109,8 @@ on:
 # eval, and a push never cancels the eval its `real-eval` label started.
 # scripts/tests/unit/ci-concurrency.test.ts holds this block.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}{1}', github.event.pull_request.number, github.event.action == 'labeled' && format('-label-{0}', github.event.label.name) || '') || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}{1}', github.event.pull_request.number, github.event.action == 'labeled' && format('-label-{0}', github.event.label.name) || '') || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qa/') && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qa/')) }}
 
 jobs:
   # ── change detection ───────────────────────────────────────────────────────

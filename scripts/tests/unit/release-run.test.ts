@@ -49,7 +49,8 @@ import { exposesPostgresUrl, keysOutsideAllowlist, othersCanTraverse, scanForPos
 import type { StackStateRecord } from "../../lib/smoke-state.ts";
 import { ledgerNotInRepo, ledgerProblems, parseRunningVersion, reconcileLedger, repoMigrations, runningPinRef } from "../../release/ledger.ts";
 import { checkAddOnly, loadTemplate, parseReleaseRunbook, releaseBefore, templatePath, type ReleaseRunbook, type RunbookStep } from "../../release/runbook.ts";
-import { nextRcTag, rcStageProblems, rcTagsAt } from "../../release/tag.ts";
+import { nextRcTag, rcCiProblems, rcStageProblems, rcTagsAt } from "../../release/tag.ts";
+import { checkRunsGhArgs } from "../../release/ci-status.ts";
 import { epochProblems, inFlightCloseProblems, inFlightProblems, inFlightProblemsFor, parseSessionsFlag, paritySweep, paritySweepScheduleProblems, regimeCronProblems } from "../../release/schedule-parity.ts";
 import { baselineProblems, WOULD_CLEAR_SQL } from "../../release/baseline.ts";
 import { identityProblems } from "../../release/identity-check.ts";
@@ -1628,6 +1629,38 @@ describe("release tags (tag.ts rc after stage, C06-version-tag)", () => {
     expect(rcTagsAt("v0.6.0", ["v0.6.0-rc.1", "v0.6.0", "v0.6.01-rc.1"])).toEqual(["v0.6.0-rc.1"]);
     // red control: another release's rc never counts.
     expect(nextRcTag("v0.6.0", ["v0.6.1-rc.4"])).toBe("v0.6.0-rc.0");
+  });
+
+  // ci-reduction part 10: tag.ts rc reads the commit's CI, as P.ci does.
+  describe("tag.ts rc reads CI", () => {
+    const green = GREEN_CI.split("\n");
+    test("green runs on the rc commit allow the tag", () => {
+      expect(rcCiProblems(SHA, green, undefined)).toEqual([]);
+    });
+    test("red control: a red integration run refuses, naming it", () => {
+      const red = green.map((l) => (l.startsWith("integration\t") ? "integration\tcompleted\tfailure" : l));
+      expect(rcCiProblems(SHA, red, undefined)).toEqual([`${SHA.slice(0, 12)}: integration concluded failure`]);
+    });
+    test("red control: a pending run refuses, naming it, even with a green stage commit of the same tree", () => {
+      const pending = [...green, "integration-smoke-2\tin_progress\tnull"];
+      const stage = { commit: OTHER_SHA.replace(/^0/, "1"), sameTree: true, runs: green };
+      expect(rcCiProblems(SHA, pending, stage)).toEqual([`${SHA.slice(0, 12)}: integration-smoke-2 is in_progress`]);
+    });
+    test("a commit with no run yet passes on the stage commit's green runs for the same tree", () => {
+      const sc = "1".repeat(40);
+      expect(rcCiProblems(SHA, [], { commit: sc, sameTree: true, runs: green })).toEqual([]);
+      // red controls: another tree, a red stage commit, or no stage commit refuses.
+      expect(rcCiProblems(SHA, [], { commit: sc, sameTree: false, runs: green })[0]).toContain("has another tree");
+      expect(rcCiProblems(SHA, [], { commit: sc, sameTree: true, runs: green.map((l) => l.replace("success", "failure")) }).length).toBeGreaterThan(0);
+      expect(rcCiProblems(SHA, [], undefined)[0]).toContain("no check run yet");
+      expect(rcCiProblems(SHA, undefined, undefined)[0]).toContain("could not read");
+    });
+    test("tag.ts and preflight read check runs with the one shared gh call", () => {
+      expect(checkRunsGhArgs(SHA).join(" ")).toBe(`api repos/{owner}/{repo}/commits/${SHA}/check-runs?per_page=100 --paginate --jq .check_runs[] | "\\(.name)\\t\\(.status)\\t\\(.conclusion)"`);
+      const tag = readFileSync(join(import.meta.dir, "../../release/tag.ts"), "utf8");
+      const pre = readFileSync(join(import.meta.dir, "../../release/preflight.ts"), "utf8");
+      for (const src of [tag, pre]) expect(src).toContain("checkRunsGhArgs(");
+    });
   });
 });
 

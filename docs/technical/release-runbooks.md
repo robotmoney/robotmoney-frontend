@@ -97,7 +97,10 @@ The cycle (D70):
    the QA branch was cut, and the squash tree must equal the stage-passed tree.
 5. **Cut `vA.B.C-rc.N` at the squash commit** with
    `bun scripts/release/tag.ts rc --release vA.B.C --commit <squash> --stage-journal <passed stage run>`.
-   It refuses a commit whose tree is not the stage run's tree, and pushes the tag.
+   It refuses a commit whose tree is not the stage run's tree. It reads the commit's CI with the
+   same check-run read as `P.ci`: a red run refuses, and a pending run refuses until it ends, each
+   named. A commit with no run yet is judged by the stage commit of the same tree. Then it pushes
+   the tag. `P.ci` stays the backstop.
 6. **Production runs only by that rc tag.** SP.8 refuses a tag whose tree differs from the
    stage-passed tree.
 7. **A failure before the cutover** (any preflight step, or C01-backup to C04-probe-start) means the

@@ -1,6 +1,7 @@
-// Every workflow with a pull_request trigger cancels its own superseded PR runs,
-// and never cancels a push, the nightly or a dispatch
-// (docs/plans/ci-reduction-engineering.md, part 1). The concurrency block is
+// Every workflow with a pull_request trigger cancels its own superseded PR runs
+// and its superseded qa/** pushes, and never cancels a push to main or
+// releases-*, the nightly or a dispatch
+// (docs/plans/ci-reduction-engineering.md, parts 1 and 10). The concurrency block is
 // read semantically: its `group` and `cancel-in-progress` expressions are
 // evaluated against each event, so a reworded but equivalent block passes and
 // a block that shares a key across main runs is named.
@@ -48,6 +49,13 @@ export function concurrencyProblems(label: string, text: string): string[] {
   if (group(a) !== group(b)) out.push(`${label}: two pushes to one pull request get different groups, so neither cancels the other`);
   if (group(a) === group(other)) out.push(`${label}: two pull requests share a group`);
   if (!cancel(a)) out.push(`${label}: cancel-in-progress is not true for a pull request`);
+
+  // A qa/** push: one group per QA branch, cancelled by the next push to it (part 10).
+  const q1 = push(name, "qa/0.12.x-2026-12-02"), q2 = push(name, "qa/0.12.x-2026-12-02"), q3 = push(name, "qa/0.12.x-2026-12-02-2");
+  if (group(q1) !== group(q2)) out.push(`${label}: two pushes to one qa/** branch get different groups, so neither cancels the other`);
+  if (group(q1) === group(q3)) out.push(`${label}: two qa/** branches share a group`);
+  if (!cancel(q1)) out.push(`${label}: cancel-in-progress is not true for a qa/** push`);
+  if (group(q1) === group(a)) out.push(`${label}: a qa/** push shares the pull request's group`);
 
   // Pushes, the nightly and dispatches: the key holds the run id, nothing is cancelled.
   const cases: Array<[string, () => Ctx]> = [
@@ -107,6 +115,18 @@ describe("superseded pull request runs are cancelled; main, releases-*, nightly 
     const problems = concurrencyProblems("planted.yml", always);
     expect(problems).toContain("planted.yml: cancel-in-progress is true for a push to main");
     expect(problems).toContain("planted.yml: cancel-in-progress is true for the nightly");
+  });
+
+  test("red control: a branch key that also covers releases-* is named, and a missing qa case is named", () => {
+    const anyBranch = `${head}concurrency:\n  group: \${{ github.workflow }}-\${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && github.ref || github.run_id }}\n  cancel-in-progress: \${{ github.event_name == 'pull_request' || github.event_name == 'push' }}\njobs: {}\n`;
+    const problems = concurrencyProblems("planted.yml", anyBranch);
+    expect(problems).toContain("planted.yml: a push to releases-0.12.x shares one group across runs; its key must hold github.run_id");
+    expect(problems).toContain("planted.yml: cancel-in-progress is true for a push to releases-0.12.x");
+    const noQa = `${head}concurrency:\n  group: \${{ github.workflow }}-\${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}\n  cancel-in-progress: \${{ github.event_name == 'pull_request' }}\njobs: {}\n`;
+    expect(concurrencyProblems("planted.yml", noQa)).toEqual([
+      "planted.yml: two pushes to one qa/** branch get different groups, so neither cancels the other",
+      "planted.yml: cancel-in-progress is not true for a qa/** push",
+    ]);
   });
 
   test("red control: one group for every pull request is named", () => {
