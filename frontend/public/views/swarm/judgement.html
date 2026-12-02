@@ -1,11 +1,10 @@
-<!-- A consensus judge's public judgement, as a research record (RM-121): a
-     breadcrumb, the judge, one hairline row of facts, the judgement itself,
-     where it found the takes apart, then what pins it. A session's page shows
-     every judge's opinion in its own block; this is one opinion's permanent
-     address, as a take's receipt is. A judge scores no take and sets no
-     weight: its release call is advice, a Hold or Update badge (the data's
-     "safe" is never printed) with the reason to hold beside it. -->
-<section class="cv cv--detail" x-data="swarmJudgement()">
+<!-- A judge's public judgement at its own address (RM-225, the 30 Nov swarm
+     handoff): who advised what on which session, why, in its own words, the
+     signed views it read, and what pins it. The advice and the rationale can
+     disagree (RM-222); the page shows both as recorded and reconciles
+     neither. A judge scores no view and sets no weight: its call is advice, a
+     Hold or Update badge (the data's "safe" is never printed). -->
+<section class="cv cv--detail jg" x-data="swarmJudgement()">
   <div class="sv__body sv__body--narrow rr">
     <p class="rm-visually-hidden" role="status" x-show="loading">Loading judgement</p>
     <div class="sv__skel" x-show="loading" aria-hidden="true">
@@ -39,105 +38,143 @@
         <nav class="rr-crumbs" aria-label="Breadcrumb">
           <a href="/swarm">Swarm</a><span aria-hidden="true">/</span>
           <a :href="subjectHref()" x-text="subjectTitle()"></a><span aria-hidden="true">/</span>
-          <a :href="sessionHref()" x-text="formatDate(judgement.sessionOpenedAt || judgement.sessionDate, 'short')"></a><span aria-hidden="true">/</span>
+          <a :href="sessionHref()" x-text="sessionDay()"></a><span aria-hidden="true">/</span>
           <span aria-current="page">Judgement</span>
         </nav>
 
         <header class="rr-head">
-          <p class="sv__eyebrow sv__eyebrow--quiet">Verification receipt</p>
-          <!-- The judge is the page's subject. The way to its record is the
-               facts row and the links at the foot, so the title is plain. -->
-          <div class="rm-named">
-            <h1 class="sv__detail-title" x-text="judgeName()"></h1>
-            <span class="rm-role">Judge</span>
-          </div>
+          <p class="sv__eyebrow sv__eyebrow--quiet" x-text="`Judgement · ${subjectTitle()}`"></p>
+          <h1 class="sv__detail-title" x-text="title()"></h1>
+          <p class="rr-when">
+            <a class="rr-lnk" :href="sessionHref()" x-text="`Session of ${sessionDay()}`"></a>
+            <template x-if="recordedDayTime()"><span>Recorded <time :datetime="judgement.createdAt" x-text="recordedDayTime()"></time></span></template>
+          </p>
         </header>
 
         <div class="rr-meta">
-          <span class="rr-meta__i">Session <a class="rr-lnk" :href="sessionHref()" x-text="formatDate(judgement.sessionOpenedAt || judgement.sessionDate, 'short')"></a></span>
-          <span class="rr-meta__i">Subject <a class="rr-lnk" :href="subjectHref()" x-text="subjectTitle()"></a></span>
           <span class="rr-meta__i">Judge
-            <template x-if="judgeHref()"><a class="rr-lnk" :href="judgeHref()" x-text="judgeName()"></a></template>
-            <template x-if="!judgeHref()"><b x-text="judgeName()"></b></template>
+            <span class="jg__who">
+              <template x-if="judgeMark(24)"><span class="sv__mmark" aria-hidden="true" x-html="judgeMark(24)"></span></template>
+              <template x-if="judgeHref()"><a class="rr-lnk" :href="judgeHref()" x-text="judgeName()"></a></template>
+              <template x-if="!judgeHref()"><b x-text="judgeName()"></b></template>
+            </span>
           </span>
-          <template x-if="judgement.model"><span class="rr-meta__i">Model <b x-text="judgement.model"></b></span></template>
-          <template x-if="recordedAt()">
-            <span class="rr-meta__i">Recorded <b><time :datetime="judgement.createdAt" x-text="recordedAt()"></time></b></span>
+          <template x-if="call()">
+            <span class="rr-meta__i">Advice
+              <span class="rm-tip rm-tip--label"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${call().label}: what it means`"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${call().key}`"><i aria-hidden="true"></i><span x-text="call().label"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="adviceTip"></span></span>
+            </span>
           </template>
+          <span class="rr-meta__i">Concerns <b x-text="concerns().length"></b></span>
+          <template x-if="viewsRead()"><span class="rr-meta__i">Views read <b x-text="viewsRead()"></b></span></template>
+          <template x-if="modelUnchanged()"><span class="rr-meta__i">Model portfolio <b>Unchanged</b></span></template>
         </div>
 
-        <!-- The judgement: its advice on release when it advised a hold, then
-             its own account of why the takes support the session's read. -->
-        <section class="rr-sec" id="judgement" aria-labelledby="judgement-h">
-          <div class="rr-sec__head"><h2 class="rr-sec__h" id="judgement-h">The judgement</h2></div>
-          <template x-if="call()">
-            <div class="rr-advice">
-              <p class="rr-advice__l"><span class="rr-advice__k">Advice</span><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${call().key}`"><i aria-hidden="true"></i><span x-text="call().label"></span></span><template x-if="advice()?.reason"><span x-text="advice().reason"></span></template></p>
-              <template x-if="advice()?.concerns.length">
-                <ul class="rr-list"><template x-for="c in advice().concerns" :key="c"><li x-text="c"></li></template></ul>
+        <!-- WHY: the judge's concerns, word for word, and the questions it
+             found the views apart on. -->
+        <section class="rr-sec" id="why" aria-labelledby="why-h">
+          <div class="rr-sec__head"><h2 class="rr-sec__h" id="why-h" x-text="call() ? `Why ${call().label}` : 'Concerns'"></h2></div>
+          <div class="rr-advice">
+            <p class="rr-advice__l"><span class="rr-advice__k" x-text="concernsHead()"></span></p>
+            <template x-if="!concerns().length && call()?.key === 'update' && leadSentence()">
+              <p class="rr-prose jg__lead" x-text="`“${leadSentence()}”`"></p>
+            </template>
+            <template x-if="concerns().length">
+              <ul class="rr-list jg__concerns"><template x-for="(c, i) in concerns()" :key="i"><li x-text="`“${c}”`"></li></template></ul>
+            </template>
+          </div>
+          <template x-if="topics().length">
+            <div class="jg__differ">
+              <p class="rr-k rr-sub">Where views differ</p>
+              <template x-for="(t, i) in topics()" :key="i"><p class="rr-prose jg__topic" x-text="`“${t}”`"></p></template>
+            </div>
+          </template>
+        </section>
+
+        <!-- IN ITS WORDS: the rationale a model wrote, as recorded. A long one
+             opens on request. -->
+        <section class="rr-sec" id="rationale" aria-labelledby="rationale-h">
+          <div class="rr-sec__head"><h2 class="rr-sec__h" id="rationale-h" x-text="`In ${possessive(judgeName())} words`"></h2></div>
+          <template x-if="rationale()">
+            <div>
+              <div class="rr-prose jg__rat" id="jg-rationale" :class="ratLong() && !ratOpen ? 'is-clamped' : ''" style="--rr-lines:3" x-html="linkified(rationale())"></div>
+              <template x-if="ratLong()">
+                <button type="button" class="rr-more" aria-controls="jg-rationale" :aria-expanded="ratOpen ? 'true' : 'false'" @click="ratOpen = !ratOpen"><span x-text="ratOpen ? 'Show less' : 'Read the whole rationale'"></span></button>
               </template>
             </div>
           </template>
-          <template x-if="rationale()">
-            <div class="rr-prose" x-html="linkified(rationale())"></div>
-          </template>
-          <template x-if="!rationale() && !advice()">
-            <p class="rr-note" style="margin-top:0">No written rationale</p>
+          <template x-if="!rationale()">
+            <p class="rr-note">No written rationale</p>
           </template>
         </section>
 
-        <!-- Where it found the takes apart, each question open: every member's
-             stance and confidence, and a way to their take. -->
-        <section class="rr-sec" id="differ" aria-labelledby="differ-h">
-          <div class="rr-sec__head"><h2 class="rr-sec__h" id="differ-h">Where views differ</h2></div>
-          <template x-for="d in judgement.disagreements" :key="d.topic">
-            <div class="rr-block jd-q">
-              <p class="jd-q__t" x-text="d.topic"></p>
-              <!-- One row per member: the stance and confidence their take filed,
-                   and one way to the take. -->
-              <div class="rr-tablewrap">
-                <table class="rr-table rr-table--compact rr-views-t">
-                  <thead><tr><th scope="col">Member</th><th scope="col">Stance</th><th scope="col" class="q">Confidence</th><th scope="col" class="q"><span class="rr-sr">Take</span></th></tr></thead>
-                  <tbody>
-                    <template x-for="r in viewRows(d)" :key="r.key">
-                      <tr>
-                        <th scope="row"><span x-text="r.name"></span><template x-if="r.view"><small x-html="inlineMarks(r.view)"></small></template></th>
-                        <td><template x-if="r.stance"><span class="sv__stance-badge" :style="stanceStyle(r.stance)"><i :style="`background:${stanceColor(r.stance)}`"></i><span x-text="r.stance"></span></span></template></td>
-                        <td class="q" x-text="r.confidence"></td>
-                        <td class="q"><template x-if="r.href"><a class="rr-lnk" :href="r.href">Read take</a></template><template x-if="!r.href"><span class="rr-dim">No take</span></template></td>
-                      </tr>
-                    </template>
-                  </tbody>
-                </table>
-              </div>
+        <!-- THE VIEWS IT READ: each analyst's stance and self-rated confidence,
+             and the way to its signed view. -->
+        <section class="rr-sec" id="views" aria-labelledby="views-h">
+          <div class="rr-sec__head"><h2 class="rr-sec__h" id="views-h">The analyst views</h2></div>
+          <template x-if="viewRowsAll().length">
+            <div class="rr-tablewrap rr-tablewrap--tips">
+              <table class="rr-table rr-table--compact jg__views">
+                <thead>
+                  <tr>
+                    <th scope="col">Analyst</th>
+                    <th scope="col" class="jg__wide">Operator</th>
+                    <th scope="col">Stance</th>
+                    <th scope="col" class="q">Self-rated confidence<span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="About self-rated confidence">i</button><span class="rm-tip__bub" role="tooltip" x-text="confidenceTip"></span></span></th>
+                    <th scope="col" class="q"><span class="rr-sr">Signed view</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <template x-for="r in viewRowsAll()" :key="r.key">
+                    <tr>
+                      <th scope="row"><span class="rr-members__who"><span class="sv__mmark" aria-hidden="true" x-html="r.mark"></span><a class="rr-lnk" :href="r.memberHref" x-text="r.name"></a></span></th>
+                      <td class="rr-table__text jg__wide" :class="r.operator ? '' : 'rr-dim'" x-text="r.operator || '–'"></td>
+                      <td><template x-if="r.stance"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${r.stance}: what it means`"><span class="sv__stance-badge" :style="stanceStyle(r.stance)"><i :style="`background:${stanceColor(r.stance)}`"></i><span x-text="r.stance"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="stanceTip"></span></span></template></td>
+                      <td class="q" x-text="r.confidence || '–'"></td>
+                      <td class="q"><a class="rr-lnk" :href="r.href">Read</a></td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
             </div>
           </template>
-          <template x-if="!judgement.disagreements.length">
-            <p class="rr-note" style="margin-top:0">No disagreement recorded</p>
+          <template x-if="!viewRowsAll().length">
+            <div class="rr-empty rm-nodata"><p class="rm-nodata__h">No data available</p><p class="rr-empty__t">The session's signed views could not be read.</p></div>
           </template>
         </section>
 
-        <!-- What pins it: the prompt it was given and the take set it read,
-             each as a digest, and the record itself. -->
-        <section class="rr-sec" id="provenance" aria-labelledby="prov-h">
-          <div class="rr-sec__head"><h2 class="rr-sec__h" id="prov-h">Provenance</h2></div>
-          <dl class="rr-dl">
-            <template x-if="judgement.promptHash">
-              <div><dt>Prompt hash</dt><dd class="rr-mono" :title="judgement.promptHash" x-text="shortHash(judgement.promptHash)"></dd></div>
-            </template>
-            <template x-if="judgement.inputsDigest">
-              <div><dt>Inputs digest</dt><dd class="rr-mono" :title="judgement.inputsDigest" x-text="shortHash(judgement.inputsDigest)"></dd></div>
-            </template>
-            <template x-if="recordHref()">
-              <div><dt>Judgement record</dt><dd><a :href="recordHref()" target="_blank" rel="noopener">Judgement JSON</a></dd></div>
-            </template>
-          </dl>
-        </section>
+        <!-- PROVENANCE, folded: whether the session published this advice,
+             the model, and the digests that pin what it read. -->
+        <div class="rr-disc rr-disc--lead jg__prov" x-data="{ open: false }" :class="open ? 'is-open' : ''">
+            <button type="button" class="rr-disc__btn" :aria-expanded="open ? 'true' : 'false'" aria-controls="jg-prov" @click="open = !open">Provenance</button>
+            <div class="rr-disc__anim" id="jg-prov" role="region" aria-label="Provenance" :inert="!open">
+              <div class="rr-disc__clip"><div class="rr-disc__body">
+                <dl class="rr-dl" id="provenance">
+                  <template x-if="recordLine()">
+                    <div><dt>Judge of record</dt><dd x-text="recordLine()"></dd></div>
+                  </template>
+                  <template x-if="judgement.model">
+                    <div><dt>Model</dt><dd class="rr-mono" x-text="judgement.model"></dd></div>
+                  </template>
+                  <template x-if="judgement.promptHash">
+                    <div><dt>Prompt hash</dt><dd class="rr-mono" :title="judgement.promptHash" x-text="shortHash(judgement.promptHash)"></dd></div>
+                  </template>
+                  <template x-if="judgement.inputsDigest">
+                    <div><dt>Inputs digest</dt><dd class="rr-mono" :title="judgement.inputsDigest" x-text="shortHash(judgement.inputsDigest)"></dd></div>
+                  </template>
+                  <div><dt>Record</dt><dd class="jg__rec">
+                    <template x-if="recordHref()"><a class="rr-lnk" :href="recordHref()" target="_blank" rel="noopener">Judgement JSON</a></template>
+                    <a class="rr-lnk" href="/docs/investment-swarm/how-it-works#the-judge">How the judge works</a>
+                  </dd></div>
+                </dl>
+              </div></div>
+            </div>
+        </div>
 
-        <nav class="rr-recnav rr-recnav--flow" aria-label="Related">
-          <template x-if="judgeHref()"><a :href="judgeHref()" x-text="`${judgeName()}'s record`"></a></template>
-          <a :href="sessionHref()">The session</a>
-          <a href="/docs/investment-swarm/how-it-works#the-judge">How the judge works</a>
+        <nav class="rr-recnav" aria-label="Related">
+          <a class="jg__prev" :href="sessionHref()">← The session</a>
+          <span></span>
+          <template x-if="judgeHref()"><a class="jg__next" :href="judgeHref()" x-text="`${judgeName()} →`"></a></template>
+          <template x-if="!judgeHref()"><span></span></template>
         </nav>
       </article>
     </template>
@@ -149,11 +186,4 @@
       <p class="rm-disclaimer__body" x-text="text"></p>
     </section>
   </div>
-
-  <style>
-    /* Page-local: a question the judge found the takes apart on, open, as a
-       hairline block. Its members are the session page's table (.rr-views-t). */
-    .jd-q { padding-top: 1rem; border-top: 1px solid var(--color-border); }
-    .jd-q__t { margin: 0 0 0.5rem; font-size: 0.875rem; font-weight: 500; color: var(--color-text); }
-  </style>
 </section>

@@ -205,7 +205,7 @@ export function registerApplyForm(Alpine) {
         this.copied = { ...this.copied, [key]: true };
         setTimeout(() => { this.copied = { ...this.copied, [key]: false }; }, 1600);
       } catch {
-        this.error = "Could not copy — select the text manually.";
+        this.error = "Could not copy. Select the prompt and copy it by hand.";
       }
     },
   }));

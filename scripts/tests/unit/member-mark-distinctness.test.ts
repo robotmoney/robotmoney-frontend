@@ -237,8 +237,9 @@ describe("every memberMark() call site seeds it the same way", () => {
     // Canary: if the templates stop calling memberMark(), or the regex stops
     // matching them, the filter below would pass over an empty list. Four call
     // sites, not one per file: member.html gained a second (#687's not-found
-    // roster, the same markup the /swarm directory's Members panel uses).
-    expect(calls.length, "no memberMark() call sites found in the swarm templates").toBe(4);
+    // roster, the same markup the /swarm directory's Members panel uses), and
+    // /swarm has two since RM-225: one Members table for analysts, one for judges.
+    expect(calls.length, "no memberMark() call sites found in the swarm templates").toBe(5);
     expect(new Set(calls.map((c) => c.file)).size).toBe(3);
 
     const bare = calls.filter(({ seed }) => !/KeyFingerprint\s*\|\|\s*\S/i.test(seed));

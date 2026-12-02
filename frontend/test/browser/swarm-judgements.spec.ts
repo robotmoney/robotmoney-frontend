@@ -116,9 +116,11 @@ const noSafe = async (page: Page) => {
   expect(text, "the word 'safe' must never print").not.toMatch(/\bsafe\b/i);
 };
 
-const judgeBlock = (page: Page) => page.locator("#reasoning .rr-judge");
+// The judge on a session page (RM-225): the outcome's second column, with its
+// call, its reasons as recorded and the way to its judgement.
+const judgeCol = (page: Page) => page.locator("#outcome .rr-split").first().locator(":scope > div").last();
 
-test("a session one judge worked on: its block, its advice, its questions, named in the facts, and never absent", async ({ page }) => {
+test("a session one judge worked on: its call, its reasons once each, its questions, named in the facts, and never absent", async ({ page }) => {
   await stub(page, {
     [`/api/swarm/sessions/${S1}`]: { session: judgedSession(S1, THEMIS_BLOCK), takes: TAKES },
     [`/api/swarm/sessions/${S1}/judgements`]: { judgements: [THEMIS_J] },
@@ -126,47 +128,28 @@ test("a session one judge worked on: its block, its advice, its questions, named
   });
   await page.goto(`/swarm/sessions/${S1}`);
 
-  const block = judgeBlock(page);
-  await expect(block).toHaveCount(1);
-  await expect(block.locator(".rr-judge__h")).toHaveText("Judge Themis");
-  await expect(block.locator(".rr-judge__h .rm-role")).toHaveText("Judge");
-  await expect(block.locator(".rr-judge__h a")).toHaveAttribute("href", "/swarm/members/themis");
-  // The call and its first reason; the backend's own sentence for the count
-  // is not listed again, and the other concern is.
-  await expect(block.locator(".rr-advice-badge--hold")).toHaveText("Hold");
-  await expect(block.locator(".rr-advice__l")).toHaveText("AdviceHold3 takes, below the minimum of 4");
-  await expect(block.locator(".rr-advice li")).toHaveText(["The takes do not address the brief's liquidity question."]);
-  await expect(block.locator(".rr-prose")).toContainText("none argues for moving the target");
-  // Who it found apart, one expand away: one row per member, the stance their
-  // take filed, one way to the take. The question itself and what would
-  // resolve it are the judgement page's.
-  await block.getByRole("button", { name: "Where views differ" }).click();
-  await expect(block.getByRole("button", { name: /Whether the agent-token sleeve/ })).toHaveCount(0);
-  await expect(block).not.toContainText(DISAGREEMENT.topic);
-  const views = block.locator(".rr-views-t tbody tr");
-  await expect(views).toHaveCount(2);
-  await expect(views.nth(0).locator("th > span")).toHaveText("Athena");
-  await expect(views.nth(0).locator("th small")).toContainText("sized for optionality");
-  await expect(views.nth(0).locator(".sv__stance-badge")).toHaveText("constructive");
-  await expect(views.nth(0).locator("td.q").first()).toHaveText("62%");
-  await expect(views.nth(0).locator("a.rr-lnk")).toHaveAttribute("href", "#take-m-athena");
-  await expect(views.nth(1).locator("th small")).toHaveCount(0);
-  await expect(views.nth(1).locator(".sv__stance-badge")).toHaveText("neutral");
-  await expect(views.nth(1).locator("a.rr-lnk")).toHaveText("Read take");
-  await expect(block).not.toContainText("90-day median");
-  await expect(block.locator("a.rr-cta")).toHaveAttribute("href", "/swarm/judgements/41");
+  const col = judgeCol(page);
+  await expect(col.locator(".rr-k").first()).toHaveText("Judge · Themis");
+  // The call; the count when support was thin, in the page's words; the
+  // backend's own sentence for it is not listed again, and the other concern is.
+  await expect(col.locator(".rr-advice-badge--hold")).toHaveText("Hold");
+  await expect(col.locator(".rr-prose").first()).toHaveText("3 signed views, below the minimum of 4.");
+  await expect(col.locator(".sn__lead")).toHaveText("One more concern, as recorded:");
+  await expect(col.locator(".sn__concerns li")).toHaveText(["“The takes do not address the brief's liquidity question.”"]);
+  await expect(col.locator("a", { hasText: "Read the judgement" })).toHaveAttribute("href", "/swarm/judgements/41");
+  // Its question and what would settle it, in its own words, where the views
+  // are counted; the rationale is the judgement page's.
+  await expect(page.locator("#views .sn__q .rr-prose").first()).toHaveText(`“${DISAGREEMENT.topic}”`);
+  await expect(page.locator("body")).not.toContainText("none argues for moving the target");
 
-  // The facts row names the judge, a way to its block.
+  // The facts row names the judge, a way to its judgement.
   const judgedBy = page.locator(".rr-meta__i", { hasText: "Judged by" });
   await expect(judgedBy.locator("a")).toHaveText(["Themis"]);
-  await expect(judgedBy.locator("a")).toHaveAttribute("href", "#judge-41");
+  await expect(judgedBy.locator("a")).toHaveAttribute("href", "/swarm/judgements/41");
 
-  // The adopted opinion is not printed a second time beside the ring.
-  await expect(page.locator("#recommendation")).not.toContainText("none argues for moving the target");
   // A judge is not absent, and not a seat: 3 of the 5 who file took part.
-  const absent = page.locator("#takes .rr-vote__sum .rr-meta__i", { hasText: "Absent" }).locator("a");
-  await expect(absent).toHaveText(["Maximus", "DualMint"]);
-  await expect(page.locator("#recommendation .rr-counts em")).toContainText("3 of 5 took part");
+  await expect(page.locator("#takes .rr-note a.rr-lnk")).toHaveText(["Maximus", "DualMint"]);
+  await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Signed views/ }).locator("b")).toHaveText("3 of 5");
   await noSafe(page);
 });
 
@@ -178,9 +161,8 @@ test("several public judgements: the session shows the one its recommendation ca
     "/api/swarm/members": ROSTER,
   });
   await page.goto(`/swarm/sessions/${S1}`);
-  await expect(judgeBlock(page)).toHaveCount(1);
-  await expect(judgeBlock(page).locator(".rr-judge__h")).toHaveText("Judge Themis");
-  await expect(page.locator("#reasoning")).not.toContainText(HOUSE_PROSE);
+  await expect(judgeCol(page).locator(".rr-k").first()).toHaveText("Judge · Themis");
+  await expect(page.locator("body")).not.toContainText(HOUSE_PROSE);
   await expect(page.locator(".rr-meta__i", { hasText: "Judged by" }).locator("a")).toHaveText(["Themis"]);
   await noSafe(page);
 });
@@ -192,18 +174,19 @@ test("a recommendation that names no judge shows the newest judgement, and its c
     "/api/swarm/members": ROSTER,
   });
   await page.goto(`/swarm/sessions/${S1}`);
-  const block = judgeBlock(page);
-  await expect(block.locator(".rr-judge__h")).toHaveText("Judge RM Protocol Labs");
-  // The house judge has no member page; its call clears the recommendation,
-  // with no reason, and the data's word is not printed.
-  await expect(block.locator(".rr-judge__h a")).toHaveCount(0);
-  await expect(block.locator(".rr-advice-badge--update")).toHaveText("Update");
-  await expect(block.locator(".rr-advice__l")).toHaveText("AdviceUpdate");
-  await expect(block.locator(".rr-prose")).toContainText(HOUSE_PROSE);
+  const col = judgeCol(page);
+  await expect(col.locator(".rr-k").first()).toHaveText("Judge · RM Protocol Labs");
+  // The newest judgement's own call, with no reason to give; the data's word
+  // is not printed.
+  await expect(col.locator(".rr-advice-badge--update")).toHaveText("Update");
+  await expect(col.locator(".sn__concerns")).toHaveCount(0);
   await noSafe(page);
 });
 
-test("a session that published no weights has nothing to update: the judge's reasons, no call", async ({ page }) => {
+// The 30 Nov boards show the judge's call on every subject (RM-225), so a
+// session that published no weights shows it too, beside the fact that it
+// published no average. This reverses RM-97's "no call where nothing moves".
+test("a session that published no weights shows the judge's call and reasons, and no average", async ({ page }) => {
   const session = judgedSession(S1, THEMIS_BLOCK);
   delete (session.swarmRecommendation as Record<string, unknown>).weights;
   await stub(page, {
@@ -212,10 +195,10 @@ test("a session that published no weights has nothing to update: the judge's rea
     "/api/swarm/members": ROSTER,
   });
   await page.goto(`/swarm/sessions/${S1}`);
-  const block = judgeBlock(page);
-  await expect(block).toHaveCount(1);
-  await expect(page.locator("#reasoning .rr-advice-badge")).toHaveCount(0);
-  await expect(block.locator(".rr-advice__l")).toHaveText("Advice3 takes, below the minimum of 4");
+  const col = judgeCol(page);
+  await expect(col.locator(".rr-advice-badge--hold")).toHaveText("Hold");
+  await expect(col.locator(".rr-prose").first()).toHaveText("3 signed views, below the minimum of 4.");
+  await expect(page.locator("#outcome .rm-nodata .rr-empty__t")).toHaveText("This session published no swarm average.");
   await noSafe(page);
 });
 
@@ -226,13 +209,12 @@ test("the judgement routes answering 404: the judge the recommendation names sta
   });
   await page.goto(`/swarm/sessions/${S1}`);
 
-  const block = judgeBlock(page);
-  await expect(block).toHaveCount(1);
-  await expect(block.locator(".rr-judge__h")).toHaveText("Judge Themis");
-  await expect(block.locator(".rr-advice__l")).toHaveText("AdviceHold3 takes, below the minimum of 4");
-  await expect(block.getByRole("button", { name: "Where views differ" })).toBeVisible();
-  await expect(block.locator("a.rr-cta")).toHaveCount(0);
-  await expect(page.locator(".rr-meta__i", { hasText: "Disagreements" }).locator("b")).toHaveText("1");
+  const col = judgeCol(page);
+  await expect(col.locator(".rr-k").first()).toHaveText("Judge · Themis");
+  await expect(col.locator(".rr-prose").first()).toHaveText("3 signed views, below the minimum of 4.");
+  await expect(page.locator("#views .sn__q").first()).toBeVisible();
+  await expect(col.locator("a", { hasText: "Read the judgement" })).toHaveCount(0);
+  await expect(page.locator('a[href^="/swarm/judgements/"]')).toHaveCount(0);
   await noSafe(page);
 });
 
@@ -244,56 +226,87 @@ test("a session no judge worked on asks for no judgements and reads as it does t
   }, seen);
   await page.goto(`/swarm/sessions/${S2}`);
 
-  await expect(page.locator("#takes .rr-vote")).toBeVisible();
-  await expect(page.locator(".rr-judge")).toHaveCount(0);
-  // Nothing written and no market reading: no reasoning section, as today.
-  await expect(page.locator(".rr-sec__h")).toHaveText(["The recommendation", "Member takes", "Evidence & provenance"]);
+  await expect(page.locator("#takes .sn__views tbody tr")).toHaveCount(TAKES.length);
+  // No judge: the column says so, names none, and gives no call.
+  await expect(judgeCol(page).locator(".rr-k").first()).toHaveText("Judge");
+  await expect(judgeCol(page).locator(".rr-advice-badge")).toHaveCount(0);
+  await expect(judgeCol(page)).toContainText("No judge advised on this session.");
   await expect(page.locator(".rr-meta")).not.toContainText("Judged by");
   // The template rationale stays hidden.
   await expect(page.locator("body")).not.toContainText("Majority stance is constructive");
   expect(seen.filter((p) => p.includes("/judgements"))).toEqual([]);
 });
 
-test("a judgement's own page: who, which session, its advice, its questions, and what pins it", async ({ page }) => {
+// RM-225, the 30 Nov swarm handoff: the judgement says who advised what, why
+// (its concerns word for word, and where the views differ), the judge's own
+// words, the signed views it read, and what pins it, folded.
+test("a judgement's own page: who advised what, why, in its own words, the views it read, and what pins it", async ({ page }) => {
   await stub(page, {
     "/api/swarm/judgements/41": THEMIS_J,
     [`/api/swarm/sessions/${S1}`]: { session: judgedSession(S1, THEMIS_BLOCK), takes: TAKES },
+    [`/api/swarm/sessions/${S1}/judgements`]: { judgements: [THEMIS_J, HOUSE_J] },
     "/api/swarm/members": ROSTER,
   });
   await page.goto("/swarm/judgements/41");
 
-  await expect(page.locator("h1")).toHaveText("Themis");
-  await expect(page).toHaveTitle("Judgement by Themis, Sep 17, 2026: Robot Money Investment Swarm");
+  await expect(page.locator("h1")).toHaveText("Themis advised Hold");
+  await expect(page).toHaveTitle("Judgement by Themis, 17 Sep 2026: Robot Money Investment Swarm");
   const crumbs = page.locator(".rr-crumbs");
-  await expect(crumbs.locator("a")).toHaveText(["Swarm", "Robot Money Allocation", "Sep 17, 2026"]);
+  await expect(crumbs.locator("a")).toHaveText(["Swarm", "Robot Money Allocation", "17 Sep 2026"]);
   await expect(crumbs.locator("[aria-current]")).toHaveText("Judgement");
+  await expect(page.locator(".rr-head .sv__eyebrow")).toHaveText("Judgement · Robot Money Allocation");
+  await expect(page.locator(".rr-when a")).toHaveText("Session of 17 Sep 2026");
+  await expect(page.locator(".rr-when a")).toHaveAttribute("href", `/swarm/sessions/${S1}`);
+  await expect(page.locator(".rr-when")).toContainText("Recorded 17 Sep 2026, 10:00 UTC");
 
   const fact = (k: string) => page.locator(".rr-meta .rr-meta__i", { hasText: k });
-  await expect(fact("Session").locator("a")).toHaveAttribute("href", `/swarm/sessions/${S1}`);
-  await expect(fact("Subject").locator("a")).toHaveAttribute("href", "/swarm/subjects/robotmoney-allocation");
   await expect(fact("Judge").locator("a")).toHaveAttribute("href", "/swarm/members/themis");
-  await expect(fact("Model").locator("b")).toHaveText("deepseek-v4-flash");
-  await expect(fact("Recorded").locator("b")).toHaveText("Sep 17, 2026 10:00 UTC");
+  await expect(fact("Advice").locator(".rr-advice-badge--hold")).toHaveText("Hold");
+  await expect(fact("Concerns").locator("b")).toHaveText("2");
+  await expect(fact("Views read").locator("b")).toHaveText("3");
+  // The badge explains itself, in the sentence every subject uses.
+  await expect(fact("Advice").locator(".rm-tip__bub")).toHaveText("Hold keeps the targets; Update rebalances to the swarm’s weights.");
 
-  await expect(page.locator("#judgement .rr-advice-badge--hold")).toHaveText("Hold");
-  await expect(page.locator("#judgement .rr-advice__l")).toHaveText("AdviceHold3 takes, below the minimum of 4");
-  await expect(page.locator("#judgement .rr-prose")).toContainText(THEMIS_PROSE);
+  // Why: every concern word for word, then where the views differ. What would
+  // settle a question is not printed.
+  const why = page.locator("#why");
+  await expect(why.locator("h2")).toHaveText("Why Hold");
+  await expect(why.locator(".rr-advice__k")).toHaveText("Two concerns, as recorded");
+  await expect(why.locator(".jg__concerns li")).toHaveText([
+    "“Thinly supported: 3 takes submitted, below the minimum of 4 for this session.”",
+    "“The takes do not address the brief's liquidity question.”",
+  ]);
+  await expect(why.locator(".jg__topic")).toHaveText(["“Whether the agent-token sleeve earns its 5%”"]);
+  await expect(why).not.toContainText("90-day median");
 
-  // Each member's row: the stance its take filed, and one way to the take,
-  // its receipt when it has one.
-  const views = page.locator("#differ .rr-views-t tbody tr");
+  // A name that ends in s takes the apostrophe alone.
+  await expect(page.locator("#rationale h2")).toHaveText("In Themis' words");
+  await expect(page.locator("#rationale .rr-prose")).toContainText(THEMIS_PROSE);
+
+  // The views it read: each analyst, its stance and confidence, and its view.
+  const views = page.locator("#views tbody tr");
+  await expect(views).toHaveCount(3);
+  await expect(views.nth(0).locator("th a")).toHaveText("Athena");
   await expect(views.nth(0).locator(".sv__stance-badge")).toHaveText("constructive");
-  await expect(views.nth(0).locator("a.rr-lnk")).toHaveAttribute("href", "/swarm/takes/take-athena");
-  await expect(views.nth(1).locator("a.rr-lnk")).toHaveText("Read take");
-  // The question and its members; what would resolve it is not printed.
-  await expect(page.locator("#differ")).not.toContainText("90-day median");
+  await expect(views.nth(0).locator("td.q").first()).toHaveText("62%");
+  await expect(views.nth(0).locator("td.q a")).toHaveAttribute("href", "/swarm/takes/take-athena");
 
-  const prompt = page.locator("#provenance dd").first();
-  await expect(prompt).toHaveText("3f9a1c0e5b7d…7f9a0b2c");
-  await expect(prompt).toHaveAttribute("title", THEMIS_J.promptHash);
-  await expect(page.locator("#provenance a")).toHaveAttribute("href", "/api/swarm/judgements/41");
+  // What pins it, folded until asked for.
+  const prov = page.locator(".jg__prov");
+  await expect(prov).not.toHaveClass(/is-open/);
+  await prov.locator(".rr-disc__btn").click();
+  await expect(prov).toHaveClass(/is-open/);
+  const row = (k: string) => page.locator("#provenance > div", { hasText: k }).locator("dd");
+  // The judge of record, and every judgement it was drawn from, each named.
+  await expect(row("Judge of record")).toHaveText("Themis, drawn from 2 judgements filed: Themis and RM Protocol Labs");
+  await expect(row("Model")).toHaveText("deepseek-v4-flash");
+  await expect(row("Prompt hash")).toHaveText("3f9a1c0e5b7d…7f9a0b2c");
+  await expect(row("Prompt hash")).toHaveAttribute("title", THEMIS_J.promptHash);
   // One arrow: the new-tab style draws it, so the text carries none.
-  await expect(page.locator("#provenance a")).toHaveText("Judgement JSON");
+  await expect(row("Record").locator("a").first()).toHaveText("Judgement JSON");
+  await expect(row("Record").locator("a").first()).toHaveAttribute("href", "/api/swarm/judgements/41");
+
+  await expect(page.locator(".rr-recnav a")).toHaveText(["← The session", "Themis →"]);
   await noSafe(page);
   expect(await page.locator(".cv--detail article").innerText(), "no em dash in the record").not.toContain("—");
 });
@@ -341,26 +354,31 @@ test("a judge's page: the role, the sessions it judged instead of takes, and its
   await expect(page.locator(".rr-profile .rm-named .rm-role")).toHaveText("Judge");
   const fact = (k: string) => page.locator(".rr-meta .rr-meta__i", { hasText: k }).locator("b");
   await expect(fact("Sessions judged")).toHaveText("3");
-  await expect(fact("Holds advised")).toHaveText("1");
-  await expect(page.locator(".rr-meta")).not.toContainText("Takes filed");
+  // The call reads the same on every subject (RM-225), a portfolio review's too.
+  await expect(page.locator(".rr-meta .rr-meta__i", { hasText: "Advised Update" })).toHaveText("Advised Update 2 of the last 3");
+  await expect(page.locator(".rr-meta")).not.toContainText("Views filed");
 
-  // The analysts' record cards: subject and date, the call where a stance
-  // sits, the disagreements where a confidence sits, and for a hold its reason.
-  const cards = page.locator("#record .rr-take");
-  await expect(cards).toHaveCount(3);
-  await expect(cards.nth(0).locator(".rr-take__name")).toHaveText("Robot Money Allocation");
-  await expect(cards.nth(0).locator(".mp-take__date")).toHaveText("Sep 17, 2026");
-  await expect(cards.nth(0).locator(".rr-advice-badge--hold")).toHaveText("Hold");
-  await expect(cards.nth(0).locator(".rr-conf")).toHaveText("Disagreements 1");
-  await expect(cards.nth(0).locator(".rr-advice__why")).toHaveText("3 takes, below the minimum of 4");
-  await expect(cards.nth(0).locator("a.rr-take__act")).toHaveAttribute("href", "/swarm/judgements/41");
-  // Named as a take's receipt is, so it never reads as a second "Read full judgement" (RM-202).
-  await expect(cards.nth(0).locator("a.rr-take__act")).toHaveText("Verification receipt");
-  // A call that clears, and no disagreement: the badge alone.
-  await expect(cards.nth(1).locator(".rr-take__name")).toHaveText("Woon Treasury");
-  await expect(cards.nth(1).locator(".rr-advice-badge--update")).toHaveText("Update");
-  await expect(cards.nth(1).locator(".rr-conf, .rr-advice__why")).toHaveCount(0);
-  await expect(cards.nth(2).locator(".rr-advice-badge")).toHaveCount(0);
+  // Its judgements, one row each (RM-225): the session, the subject, the call,
+  // how many concerns it recorded, how many views it read, and the judgement.
+  const rows = page.locator("#record tbody tr");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0).locator("th")).toHaveText("17 Sep 2026");
+  await expect(rows.nth(0).locator("td").nth(0)).toHaveText("Robot Money Allocation");
+  await expect(rows.nth(0).locator(".rr-advice-badge--hold")).toHaveText("Hold");
+  // The count, and the unit it carries on a phone where the headings go.
+  await expect(rows.nth(0).locator("td").nth(2).locator("span").first()).toHaveText("2");
+  await expect(rows.nth(0).locator("td").nth(2).locator(".mb__unit")).toHaveText(" concerns");
+  await expect(rows.nth(0).locator("td").nth(3).locator("span").first()).toHaveText("3");
+  await expect(rows.nth(0).getByRole("link", { name: "Read the judgement" })).toHaveAttribute("href", "/swarm/judgements/41");
+  // A call that clears, with nothing recorded against the views.
+  await expect(rows.nth(1).locator("td").nth(0)).toHaveText("Woon Treasury");
+  await expect(rows.nth(1).locator(".rr-advice-badge--update")).toHaveText("Update");
+  await expect(rows.nth(1).locator("td").nth(2).locator("span").first()).toHaveText("0");
+  await expect(rows.nth(2).locator(".rr-advice-badge--update")).toHaveText("Update");
+  // Every badge explains itself, in the sentence every subject uses.
+  await expect(rows.nth(0).locator(".rm-tip__bub")).toHaveText("Hold keeps the targets; Update rebalances to the swarm’s weights.");
+  // How it judges: its lens, and what its advice means; no mandate, no "What it checks".
+  await expect(page.locator("#judging dt")).toHaveText(["Lens", "Its advice", "How Hold is set"]);
   // A judge files no takes, so none are asked for.
   expect(seen.filter((p) => p.endsWith("/takes"))).toEqual([]);
   await noSafe(page);
@@ -396,10 +414,9 @@ test("judgements that cannot be read: a judged session keeps its opinion, with n
     "/api/swarm/members": ROSTER,
   });
   await page.goto(`/swarm/sessions/${S1}`);
-  const block = judgeBlock(page);
-  await expect(block).toHaveCount(1);
-  await expect(block.locator(".rr-advice-badge--hold")).toHaveText("Hold");
-  await expect(block.locator("a.rr-cta")).toHaveCount(0);
+  const col = judgeCol(page);
+  await expect(col.locator(".rr-advice-badge--hold")).toHaveText("Hold");
+  await expect(col.locator("a", { hasText: "Read the judgement" })).toHaveCount(0);
   await expect(page.locator('a[href^="/swarm/judgements/"]')).toHaveCount(0);
   await noSafe(page);
 });
@@ -411,12 +428,16 @@ test("a member's page before the role existed reads as it always has", async ({ 
     "/api/swarm/members/athena/takes": { takes: [] },
   }, seen);
   await page.goto("/swarm/members/athena");
-  await expect(page.locator("#record .rr-empty__t")).toHaveText("No takes filed yet");
+  await expect(page.locator("#record .rr-empty__t")).toHaveText("No signed views filed yet");
   await expect(page.locator(".rr-profile .rm-named .rm-role")).toHaveText("Analyst");
   expect(seen.filter((p) => p.includes("/judgements"))).toEqual([]);
 });
 
-test("a take's receipt links its session, and says nothing of what a judge made of the session", async ({ page }) => {
+// RM-225: a signed view names its session in its facts, and closes on where it
+// sat against the swarm: the swarm's view, and the judge's advice on the
+// session with the way to the judgement. The judge's questions stay on the
+// judgement's page.
+test("a signed view names its session, the swarm's view and the judge's advice, with the way to the judgement", async ({ page }) => {
   await stub(page, {
     "/api/swarm/takes/take-athena": {
       sessionId: S1,
@@ -430,17 +451,34 @@ test("a take's receipt links its session, and says nothing of what a judge made 
   });
   await page.goto("/swarm/takes/take-athena");
 
-  // The filed line dates it, so the facts row names no session date; the
-  // subject and the links row lead to the session.
-  await expect(page.locator(".rr-meta .rr-meta__i", { hasText: "Session" })).toHaveCount(0);
-  await expect(page.locator(".rr-recnav a", { hasText: "The session" })).toHaveAttribute("href", `/swarm/sessions/${S1}`);
-  // The page is this take's alone: the judge's questions are the session's
-  // and the judgement's, and no judgement is asked for here.
+  await expect(page.locator(".rr-crumbs a")).toHaveText(["Swarm", "Robot Money Allocation", "17 Sep 2026"]);
+  await expect(page.locator(".rr-crumbs [aria-current]")).toHaveText("Athena");
+  await expect(page.locator(".rr-head .sv__lede")).toHaveText("Signed view on the model portfolio · session of 17 Sep 2026 · filed 09:12 UTC");
+  const session = page.locator(".rr-meta .rr-meta__i", { hasText: "Session" });
+  await expect(session.locator("a")).toHaveAttribute("href", `/swarm/sessions/${S1}`);
+  await expect(session.locator(".rm-sphase")).toHaveText("published");
+
+  // A view that proposes no weights has no weights section; it sits against
+  // the swarm by stance, beside the judge of record's advice.
+  await expect(page.locator("#mix")).toHaveCount(0);
+  const landed = page.locator("#landed");
+  await expect(landed.locator("h2")).toHaveText("Against the swarm");
+  await expect(landed.locator("dl > div", { hasText: "Swarm view" }).locator(".sv__stance-badge")).toHaveText("constructive");
+  await expect(landed.locator("dl > div").filter({ has: page.locator("dt", { hasText: /^Signed views$/ }) }).locator("dd")).toHaveText("3 of 5");
+  await expect(landed.locator(".rr-advice__k")).toHaveText("Judge · Themis");
+  await expect(landed.locator(".rr-advice-badge--hold")).toHaveText("Hold");
+  await expect(landed.locator("a", { hasText: "Read the judgement" })).toHaveAttribute("href", "/swarm/judgements/41");
+  // The session page's views section is #takes.
+  await expect(page.locator(".rr-recnav a", { hasText: "The other 2 views" })).toHaveAttribute("href", `/swarm/sessions/${S1}#takes`);
+  // The name and the mark are the way to the analyst's page.
+  await expect(page.locator("h1 a.tk__name")).toHaveAttribute("href", "/swarm/members/athena");
+  await expect(page.locator("a.tk__mark")).toHaveAttribute("href", "/swarm/members/athena");
+  // The judge's questions are the judgement's to show.
   await expect(page.locator("body")).not.toContainText("Whether the agent-token sleeve");
   await noSafe(page);
 });
 
-test("/swarm: a judge's role, members counted without it, and its words on the allocation named", async ({ page }) => {
+test("/swarm: a judge sits with the judges, members are counted by role, and its call on the model portfolio shows", async ({ page }) => {
   const row = { ...judgedSession(S1, THEMIS_BLOCK), publishedAt: "2026-09-17T10:10:00Z", takes: 3 };
   row.swarmRecommendation = { ...row.swarmRecommendation, quorum: { active: 6, submitted: 4, absent: 2, participation: 0.67 }, absent: ["m-themis", "m-max"], stances: { constructive: 3, neutral: 1 } };
   await stub(page, {
@@ -450,19 +488,19 @@ test("/swarm: a judge's role, members counted without it, and its words on the a
   });
   await page.goto("/swarm");
 
-  const themis = page.locator(".rr-members tbody tr", { hasText: "Themis" });
-  await expect(themis.locator("td .rm-role")).toHaveText("Judge");
-  // Every seat wears its role in the same pill: an analyst unless it judges.
-  await expect(page.locator(".rr-members tbody tr", { hasText: "Athena" }).locator("td .rm-role")).toHaveText("Analyst");
-  await expect(page.locator(".rr-members thead .rm-tip__bub")).toContainText("A judge files no take. It explains the takes and advises on release.");
-  await expect(page.locator(".rr-meta .rr-meta__i", { hasText: "Members" }).locator("b")).toHaveText("5");
+  const [analysts, judges] = [page.locator(".rr-members").nth(0), page.locator(".rr-members").nth(1)];
+  await expect(judges.locator("tbody tr")).toHaveText([/Themis/]);
+  await expect(analysts.locator("tbody tr", { hasText: "Themis" })).toHaveCount(0);
+  await expect(analysts.locator("tbody tr", { hasText: "Athena" })).toHaveCount(1);
+  const members = page.locator(".rr-meta .rr-meta__i", { hasText: "Members" });
+  await expect(members.locator("b")).toHaveText("6");
+  await expect(members.locator(".sw__sub")).toHaveText("5 analysts, 1 judge");
 
-  const alloc = page.locator("#allocation");
-  // Words a judge wrote, labelled "Judge: <name>", not with the role pill.
-  await expect(alloc.locator(".rr-k", { hasText: "Judge" })).toHaveText("Judge: Themis");
-  await expect(alloc.locator(".rr-k .rm-role")).toHaveCount(0);
-  await expect(alloc.locator(".rr-prose")).toContainText("none argues for moving the target");
-  await expect(alloc.locator(".rr-counts em")).toHaveText("4 of 5 took part · 60% mean confidence");
+  // The judge's call on the latest session, and the views filed of the
+  // analysts seated: the judge is not a seat a view could fill.
+  const model = page.locator("#model");
+  await expect(model.locator(".rr-advice-badge")).toHaveText("Hold");
+  await expect(model.locator(".rr-meta__i", { hasText: "Signed views" }).locator("b")).toHaveText("4 of 5");
   await noSafe(page);
 });
 
@@ -475,9 +513,9 @@ test("a judged session not yet published reads as aggregation under way, not as 
   await page.goto(`/swarm/sessions/${S2}`);
   await expect(page.locator(".rr-meta > .rm-sphase")).toHaveText("aggregating");
   await expect(page.locator(".rr-meta > .rm-sphase")).toHaveClass(/rm-sphase--aggregating/);
-  // While the window is being worked on, the takes count against the members
+  // While the window is being worked on, the views count against the members
   // who file them: five, not the six seats on the roster.
-  await expect(page.locator(".rr-meta .rr-meta__i", { hasText: "Takes" }).locator("b")).toHaveText("3 of 5");
+  await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Signed views/ }).locator("b")).toHaveText("3 of 5");
 });
 
 // Issue 1084. The judged session was created on 2026-09-17 and its brief went out on 2026-09-19: the judgement's page says
@@ -491,11 +529,11 @@ test("a judgement is dated by the day its session opened, and falls back to the 
     "/api/swarm/members": ROSTER,
   });
   await page.goto("/swarm/judgements/41");
-  await expect(page.locator("h1")).toHaveText("Themis");
-  await expect(page).toHaveTitle("Judgement by Themis, Sep 19, 2026: Robot Money Investment Swarm");
-  await expect(page.locator(".rr-crumbs a")).toHaveText(["Swarm", "Robot Money Allocation", "Sep 19, 2026"]);
-  await expect(page.locator(".rr-meta .rr-meta__i", { hasText: "Session" }).locator("a")).toHaveText("Sep 19, 2026");
-  await expect(page.locator("body")).not.toContainText("Sep 17, 2026");
+  await expect(page.locator("h1")).toHaveText("Themis advised Hold");
+  await expect(page).toHaveTitle("Judgement by Themis, 19 Sep 2026: Robot Money Investment Swarm");
+  await expect(page.locator(".rr-crumbs a")).toHaveText(["Swarm", "Robot Money Allocation", "19 Sep 2026"]);
+  await expect(page.locator(".rr-when a")).toHaveText("Session of 19 Sep 2026");
+  await expect(page.locator("body")).not.toContainText("17 Sep 2026");
 
   await page.unroute("**/api/**");
   await stub(page, {
@@ -504,5 +542,214 @@ test("a judgement is dated by the day its session opened, and falls back to the 
     "/api/swarm/members": ROSTER,
   });
   await page.goto("/swarm/judgements/41");
-  await expect(page).toHaveTitle("Judgement by Themis, Sep 17, 2026: Robot Money Investment Swarm");
+  await expect(page).toHaveTitle("Judgement by Themis, 17 Sep 2026: Robot Money Investment Swarm");
+});
+
+// ── The signed view and the judgement, RM-225 ───────────────────────────────
+// A model-portfolio view: its weights against the targets its brief carried,
+// as the same bar twice with the ring's explorer; its words split so every
+// byte shows once (Regime and Lens under the brief, the rest as its
+// reasoning); its weights against the swarm average; and its signature.
+const TK = "7a1c0e5b-1111-4d6e-9b8a-000000000041";
+const TK_PREV = "7a1c0e5b-1111-4d6e-9b8a-000000000040";
+const BRIEF = {
+  body: {
+    regime: { regime: "neutral", composite: "0.3361346561063231", macro_regime: "risk_off", onchain_regime: "neutral", factor_regime: "neutral" },
+    allocation: {
+      asof: "2026-11-04",
+      buckets: [
+        { id: "conservative_defi_yield", name: "Conservative DeFi Yield", target_weight: 0.5, items: [{ id: "aave", name: "Aave", target_weight: 0.5 }, { id: "morpho", name: "Morpho", target_weight: 0.5 }] },
+        { id: "protocol_tokens", name: "Protocol Tokens", target_weight: 0.07, items: [{ id: "btc", name: "BTC", target_weight: 0.5 }, { id: "eth", name: "ETH", target_weight: 0.5 }] },
+        { id: "real_world_assets", name: "Real World Assets", target_weight: 0.29, items: [{ id: "spy", name: "SPY", target_weight: 1 }] },
+        { id: "hard_assets", name: "Hard Assets", target_weight: 0.14, items: [{ id: "gold", name: "Gold", target_weight: 1 }] },
+      ],
+    },
+  },
+};
+const VIEW_WEIGHTS = [
+  { bucket: "conservative_defi_yield", weight: 0.54 }, { bucket: "protocol_tokens", weight: 0.06 },
+  { bucket: "real_world_assets", weight: 0.2 }, { bucket: "hard_assets", weight: 0.2 },
+];
+const viewSession = () => {
+  const s = judgedSession(S1, THEMIS_BLOCK);
+  s.date = "2026-11-30";
+  s.swarmRecommendation = {
+    ...s.swarmRecommendation,
+    weights: [
+      { bucket: "conservative_defi_yield", weight: 0.552 }, { bucket: "protocol_tokens", weight: 0.052 },
+      { bucket: "real_world_assets", weight: 0.224 }, { bucket: "hard_assets", weight: 0.172 },
+    ],
+    quorum: { active: 6, submitted: 5, absent: 1 },
+    release_safety: SAFE,
+  };
+  return s;
+};
+const viewReceipt = (over: Record<string, unknown> = {}) => ({
+  sessionId: S1,
+  take: {
+    id: TK, memberId: "m-athena", memberHandle: "athena", memberName: "Athena", stance: "cautious", confidence: 0.62,
+    verified: true, archival: false, revision: 1, receivedAt: "2026-11-30T12:52:30Z", weights: VIEW_WEIGHTS,
+    body: "**REGIME**\n- Macro at the 3rd percentile.\n\n**LENS**\n- Quant risk, first.\n\n**ALLOCATION**\n- Lift yield and gold; trim SPY.\n\n**SUBJECT**\n- Over-exposed to SPY at 29%.",
+    ...over,
+  },
+  memo: null,
+  signer: { id: "m-athena", handle: "athena", name: "Athena", publicKeyFingerprint: "sha256:519a16bb25edff2e28a026c099579fb25e852b54485e41a68d6a42d8cdc56631" },
+});
+const viewRoutes = (receipt = viewReceipt()) => ({
+  [`/api/swarm/takes/${TK}`]: receipt,
+  [`/api/swarm/sessions/${S1}`]: { session: viewSession(), takes: TAKES },
+  [`/api/swarm/sessions/${S1}/judgements`]: { judgements: [judgement({ releaseSafety: SAFE })] },
+  "/api/swarm/brief": BRIEF,
+  "/api/swarm/members": { members: ROSTER.members.map((m) => (m.handle === "athena" ? { ...m, operator: "robotmoney" } : m)) },
+  "/api/swarm/members/athena/takes": {
+    takes: [
+      { sessionDate: "2026-11-30", subjectId: "robotmoney-allocation", subjectName: "Robot Money Model Portfolio", take: { id: TK, stance: "cautious", confidence: 0.62, weights: VIEW_WEIGHTS } },
+      { sessionDate: "2026-11-29", subjectId: "robotmoney-allocation", subjectName: "Robot Money Model Portfolio", take: { id: TK_PREV, stance: "cautious", confidence: 0.64, weights: VIEW_WEIGHTS } },
+    ],
+  },
+});
+
+test("a signed view on the model portfolio: its weights against the targets in force, its words, the swarm average and its signature", async ({ page }) => {
+  await stub(page, viewRoutes());
+  await page.goto(`/swarm/takes/${TK}`);
+
+  const fact = (k: string) => page.locator(".rr-meta .rr-meta__i", { hasText: k });
+  await expect(fact("Stance").locator(".sv__stance-badge")).toHaveText("cautious");
+  await expect(fact("Stance").locator(".rm-tip__bub")).toHaveText("The analyst’s own read of the market: bearish, cautious, neutral, constructive or bullish.");
+  await expect(fact("Self-rated confidence").locator("b")).toHaveText("62%");
+  await expect(fact("Operator").locator("b")).toHaveText("RM Protocol Labs");
+
+  // The same bar twice, the targets the brief carried and the view's weights.
+  const mix = page.locator("#mix");
+  await expect(mix.locator(".rm-mix__row")).toHaveCount(2);
+  await expect(mix.locator(".rm-mix__row").nth(0).locator(".rm-mix__seg")).toHaveText(["50.0%", "7.0%", "29.0%", "14.0%"]);
+  await expect(mix.locator(".rm-mix__row").nth(1).locator(".rm-mix__k")).toHaveText("Athena, 30 Nov");
+  await expect(mix.locator(".rm-mix__row").nth(1).locator(".rm-mix__seg")).toHaveText(["54.0%", "6.0%", "20.0%", "20.0%"]);
+  await expect(mix.locator(".tk__weights tbody tr").nth(2).locator("td")).toHaveText(["29.0%", "20.0%", "−9.0%"]);
+  await expect(mix.locator(".tk__since")).toHaveText(/Since its last view on 29 Nov: same weights; self-rated confidence 64% then, 62% now\./);
+  await expect(mix.locator(".tk__since a")).toHaveAttribute("href", `/swarm/takes/${TK_PREV}`);
+  // The ring's explorer, on bars: a sleeve in focus recedes the others and
+  // opens what it holds in the targets.
+  // Hover recedes the rest and opens nothing; a pin opens the breakdown.
+  await mix.locator(".rm-mix__key", { hasText: "Crypto" }).hover();
+  await expect(mix.locator(".rm-mix__seg.is-muted")).toHaveCount(6);
+  await expect(mix.locator(".rr-x__drawer")).not.toHaveClass(/is-open/);
+  await mix.locator(".rm-mix__key", { hasText: "Gold" }).click();
+  await expect(mix.locator(".rm-mix__seg.is-muted")).toHaveCount(6);
+  await expect(mix.locator(".rr-x__drawer")).toHaveClass(/is-open/);
+  await expect(mix.locator(".rr-x__assets tbody tr")).toHaveText([/The gold price \(GLD\)\s*100\.0%\s*14\.0%/]);
+  await page.keyboard.press("Escape");
+  await expect(mix.locator(".rr-x__drawer")).not.toHaveClass(/is-open/);
+
+  // Every byte once: Allocation and Subject are its reasoning; Regime and Lens
+  // are its notes on the brief, folded under it.
+  const why = page.locator("#why");
+  // The analyst report (RM-225, 2 Dec): part one is what it read and found;
+  // its Allocation lines go with its weights in part three.
+  await expect(why.locator(".rr-sec__h")).toHaveText("Reads and researches");
+  await expect(why.locator(".tk__h")).toHaveText(["Subject"]);
+  await expect(page.locator("#mix .rr-sec__h")).toHaveText("Files its weights");
+  await expect(page.locator("#mix .tk__alloc .tk__h")).toHaveText("Allocation, as filed");
+  await expect(page.locator("#mix .tk__alloc")).toContainText("Lift yield and gold; trim SPY.");
+  await expect(why).not.toContainText("Lift yield and gold; trim SPY.");
+  await expect(why).not.toContainText("Macro at the 3rd percentile.");
+  const read = page.locator("#read");
+  await expect(read.locator(".rr-dl").first().locator("dd")).toHaveText(["Neutral", "0.336", "Risk-off", "Neutral", "Neutral"]);
+  await expect(read).toContainText("Set 4 Nov 2026. In the brief and in the analysts' own words these sleeves are Conservative DeFi Yield, Protocol Tokens, Real World Assets and Hard Assets.");
+  await expect(read.locator(".rr-disc__btn")).toHaveText("Its notes on the brief · the Regime and Lens sections of its signed view, as filed");
+  await read.locator(".rr-disc__btn").click();
+  await expect(read.locator(".tk__notes")).toContainText("Macro at the 3rd percentile.");
+
+  const landed = page.locator("#landed");
+  await expect(landed.locator("h2")).toHaveText("Against the swarm average");
+  await expect(landed.locator("tbody tr").nth(3).locator("td")).toHaveText(["20.0%", "17.2%", "+2.8%"]);
+  await expect(landed.locator(".rr-note")).toHaveText("Swarm average: the mean of the 5 signed views' weights in this session, Athena's included.");
+  await expect(landed.locator(".rr-advice-badge--update")).toHaveText("Update");
+
+  const sig = page.locator("#signature");
+  await expect(sig.locator(".tk__fp .rr-mono")).toHaveText("sha256:519a16bb…cdc56631");
+  await expect(sig.locator(".rr-copy")).toHaveAttribute("data-copy", "sha256:519a16bb25edff2e28a026c099579fb25e852b54485e41a68d6a42d8cdc56631");
+  await expect(sig.locator(".tk__rec a").first()).toHaveAttribute("href", `/api/swarm/takes/${TK}`);
+  await expect(page.locator(".rr-recnav > a").first()).toHaveText("← Athena, 29 Nov");
+  // The pager's link is as wide as its words, not its grid track.
+  expect((await page.locator(".tk__prev").boundingBox())!.width).toBeLessThan(260);
+  // The tab names whose view, on what, and when.
+  await expect(page).toHaveTitle("Signed view by Athena on Robot Money Allocation, 30 Nov 2026: Robot Money Investment Swarm");
+  await noSafe(page);
+  expect(await page.locator(".cv--detail article").innerText(), "no em dash in the record").not.toContain("—");
+});
+
+test("a signed view replaced by a later revision says so; a signature that does not check out says that", async ({ page }) => {
+  await stub(page, viewRoutes({ ...viewReceipt({ verified: false }), supersededBy: { id: "later-one", revision: 2 } }));
+  await page.goto(`/swarm/takes/${TK}`);
+  await expect(page.locator(".tk__superseded")).toHaveText("A later revision replaced this view. Read the current one");
+  await expect(page.locator(".tk__superseded a")).toHaveAttribute("href", "/swarm/takes/later-one");
+  await expect(page.locator("#signature .tk__bad")).toHaveText("The signature does not match this member's key. The view stays on the record.");
+  await expect(page.locator(".rr-meta .sv__vfy-label")).toHaveText("unverified");
+});
+
+test("a signed view that cannot be found keeps the page's frame and says so", async ({ page }) => {
+  await stub(page, {});
+  await page.goto(`/swarm/takes/${TK}`);
+  await expect(page.locator(".rr-missing h1")).toHaveText("Signed view not found");
+  await expect(page.locator(".rr-missing .sv__lede")).toHaveText("No signed view is recorded at this address.");
+});
+
+test("an Update the judge advised names no concern, and on the model portfolio says whether the targets moved", async ({ page }) => {
+  await stub(page, {
+    "/api/swarm/judgements/41": judgement({ releaseSafety: SAFE, disagreements: [] }),
+    [`/api/swarm/sessions/${S1}`]: { session: judgedSession(S1, THEMIS_BLOCK), takes: TAKES },
+    "/api/swarm/members": ROSTER,
+    "/api/dashboards/allocation": { asOf: "2026-09-01", strategy: [], buckets: [] },
+  });
+  await page.goto("/swarm/judgements/41");
+  await expect(page.locator("h1")).toHaveText("Themis advised Update");
+  await expect(page.locator("#why h2")).toHaveText("Why Update");
+  await expect(page.locator("#why .rr-advice__k")).toHaveText("No concern was recorded about any of the 3 views, so the advice is Update.");
+  // Then the lead sentence of the judge's own words.
+  await expect(page.locator("#why .jg__lead")).toHaveText(`“${THEMIS_PROSE}”`);
+  await expect(page.locator("#why .jg__topic")).toHaveCount(0);
+  await expect(page.locator(".rr-meta .rr-meta__i", { hasText: "Model portfolio" }).locator("b")).toHaveText("Unchanged");
+  await noSafe(page);
+});
+
+// Some analysts head a section with a plain line ("SUBJECT"), not a bold one:
+// the view splits the same way (lib/view-sections.js). A name that ends in s
+// takes the apostrophe alone.
+test("a signed view with plain section lines splits the same way, and its name ending in s reads right", async ({ page }) => {
+  const routes = viewRoutes(viewReceipt({
+    memberName: "Minds by Animoca Brands", memberHandle: "minds", memberId: "m-minds", weights: null,
+    body: "REGIME\nRisk-off on macro.\n\nSUBJECT\nThe treasury is thin on stables.\n\nALLOCATION\nHold; add stables on dips.",
+  }));
+  routes[`/api/swarm/takes/${TK}`].signer = { id: "m-minds", handle: "minds", name: "Minds by Animoca Brands", publicKeyFingerprint: "ab:cd" };
+  await stub(page, routes);
+  await page.goto(`/swarm/takes/${TK}`);
+  const why = page.locator("#why");
+  await expect(why.locator(".rr-k.rr-sub")).toHaveText("In Minds by Animoca Brands' words, as filed");
+  await expect(why.locator(".tk__h")).toHaveText(["Subject", "Allocation"]);
+  await expect(why).toContainText("Hold; add stables on dips.");
+  await expect(why).not.toContainText("Risk-off on macro.");
+  await expect(page.locator("#landed dt", { hasText: "stance" })).toHaveText("Minds by Animoca Brands' stance");
+  await expect(page.locator(".rr-recnav a", { hasText: "track record" })).toHaveText("Minds by Animoca Brands' track record");
+  await expect(page.locator("body")).not.toContainText("Brands's");
+});
+
+// The session's record names the draw its judge of record came out of: every
+// judge that filed, though the public list may hold only the one drawn (18 Nov
+// 2026, Woon: Themis and AllScale filed, AllScale was drawn).
+test("the judge of record names every judge it was drawn from", async ({ page }) => {
+  const session = judgedSession(S1, {
+    ...THEMIS_BLOCK, judged_by: "m-allscale", judged_by_member_id: "m-allscale",
+    draw: { draw_rule: "rejection-u32-v1", candidate_member_ids: ["themis", "m-allscale"], candidate_judgement_ids: [40, 41] },
+  });
+  await stub(page, {
+    "/api/swarm/judgements/41": judgement({ judgedBy: "m-allscale", judgedByMemberId: "m-allscale" }),
+    [`/api/swarm/sessions/${S1}`]: { session, takes: TAKES },
+    [`/api/swarm/sessions/${S1}/judgements`]: { judgements: [judgement({ judgedBy: "m-allscale", judgedByMemberId: "m-allscale" })] },
+    "/api/swarm/members": { members: [...ROSTER.members, { id: "m-allscale", handle: "allscale", status: "active", role: "judge", name: "AllScale", lens: "evidence" }] },
+  });
+  await page.goto("/swarm/judgements/41");
+  await page.locator(".jg__prov .rr-disc__btn").click();
+  await expect(page.locator("#provenance > div", { hasText: "Judge of record" }).locator("dd"))
+    .toHaveText("AllScale, drawn from 2 judgements filed: Themis and AllScale");
 });
