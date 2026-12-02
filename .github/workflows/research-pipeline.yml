@@ -54,6 +54,16 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
+# Cancel superseded runs (docs/plans/ci-reduction-engineering.md, part 1): a new
+# push to a pull request cancels that PR's older run of this workflow. A push,
+# the nightly and a dispatch key their group by run id, so they never share a
+# group and are never cancelled: GitHub cancels a waiting run when a newer one
+# joins its group, even without cancel-in-progress. scripts/tests/unit/
+# ci-concurrency.test.ts holds this block.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # ── change detection ───────────────────────────────────────────────────────
   changes:
