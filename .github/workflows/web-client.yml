@@ -114,7 +114,15 @@ jobs:
               # The vendored wallet kit's pinned inputs and rebuild (issue 1615).
               - 'scripts/vendor/**'
 
-  web-client:
+  # ── sharded (docs/plans/ci-reduction-engineering.md, part 7) ──────────────
+  # The part 6 pattern: web-client-setup runs the one-off steps once,
+  # web-client-shard runs the view specs in 4 shards with Playwright's --shard
+  # (each shard assembles the site first), and the fan-in keeps the check name
+  # `web-client`, which P.ci and W03 read (scripts/release/web-release-lib.ts
+  # GATE_RUNS). It runs under always(), fails unless the setup and every shard
+  # passed, and pins the view-spec count over the joined shard reports.
+  # scripts/tests/unit/ci-shard-fan-in.test.ts holds this shape.
+  web-client-setup:
     needs: [changes]
     # Path-gated ONLY on pull_request: a push to main always runs regardless.
     if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.web-client == 'true' }}
@@ -168,15 +176,6 @@ jobs:
       - name: Preview checks (fixtures — goldens answer /api/*)
         run: bun run --cwd frontend check -- --reporter=line
 
-      # ── (e) BLOCKING: the view specs, against the assembled site ────────
-      # Every spec that stubs /api/** itself runs here, with no api and no
-      # Docker, so a view/copy PR gets its page coverage without waiting on
-      # e2e-web.yml's live smoke boot (D45). The few specs that need a real api
-      # are named in scripts/web-client/static-specs.ts and run only in
-      # e2e-web.yml; every other spec runs only here.
-      - name: View specs (assembled site, no api)
-        run: bun run --cwd frontend check:static -- --reporter=line
-
       # ── ADVISORY: live prod/stage, never blocks this PR's merge ─────────
       - name: Preview route sweep against production (advisory)
         id: check_prod
@@ -203,6 +202,85 @@ jobs:
           else
             echo "⚠️ Preview route sweep against **stage** failed (advisory only — does not block merge). See the \"Preview route sweep against stage (advisory)\" step above." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  web-client-shard:
+    needs: [changes]
+    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.web-client == 'true' }}
+    name: web-client-shard-${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+      # Playwright's CLI/transform runs on Node.js; `bunx playwright test`
+      # shells out to it. `setup-bun` does NOT provide node.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install root tooling
+        run: bun install --frozen-lockfile
+      - name: Install Chromium
+        run: bunx playwright install chromium
+
+      # ── (b) BLOCKING: the html builds ───────────────────────────────────
+      - name: Static assembly + prerender
+        run: bun run --cwd frontend assemble
+
+      # ── (e) BLOCKING: the view specs, against the assembled site ────────
+      # Every spec that stubs /api/** itself runs here, with no api and no
+      # Docker, so a view/copy PR gets its page coverage without waiting on
+      # e2e-web.yml's live smoke boot (D45). The few specs that need a real api
+      # are named in scripts/web-client/static-specs.ts and run only in
+      # e2e-web.yml; every other spec runs only here.
+      - name: View specs (assembled site, no api)
+        run: |
+          mkdir -p "$RUNNER_TEMP/web-client-out"
+          PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/web-client-out/view-specs.json" bun run --cwd frontend check:static -- --shard=${{ matrix.shard }}/4 --reporter=line,json
+      - name: Upload this shard's report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-client-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/web-client-out
+          retention-days: 7
+          if-no-files-found: error
+
+  web-client:
+    needs: [changes, web-client-setup, web-client-shard]
+    # always(): a failed shard must turn this check red, never skip it. The
+    # gate keeps a filtered-out PR skipped, as before the split.
+    if: ${{ always() && (github.event_name != 'pull_request' || needs.changes.outputs.web-client == 'true') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: The one-off steps and every shard passed
+        run: |
+          setup='${{ needs.web-client-setup.result }}'
+          shards='${{ needs.web-client-shard.result }}'
+          if [ "$setup" != success ] || [ "$shards" != success ]; then
+            echo "::error::web-client-setup is $setup and web-client-shard is $shards: the web-client suite did not pass"
+            exit 1
+          fi
+      - name: Download every shard's report
+        uses: actions/download-artifact@v4
+        with:
+          pattern: web-client-shard-*
+          path: ${{ runner.temp }}/shards
+      # The view specs' count pin over the four shard reports: an empty or
+      # short selection is red, never green. 491 cases in the static specs
+      # (playwright test --list, 2026-12-02).
+      - name: View specs ran (count pinned)
+        shell: bash
+        run: |
+          n=$(ls "$RUNNER_TEMP"/shards/*/view-specs.json | wc -l)
+          [ "$n" -eq 4 ] || { echo "::error::expected 4 shard reports, found $n"; exit 1; }
+          jq -s -e 'map(.stats) | ((map(.expected + .flaky) | add) >= 491) and ((map(.skipped) | add) == 0) and ((map(.unexpected) | add) == 0)' "$RUNNER_TEMP"/shards/*/view-specs.json \
+            || { echo "::error::the view specs ran short, skipped or failed"; jq -s 'map(.stats)' "$RUNNER_TEMP"/shards/*/view-specs.json; exit 1; }
 
   # ── BLOCKING: a real wallet deposit on an anvil fork of Base (issue 1778) ──
   # frontend/test/deposit-fork/: a test wallet connects through the page's own

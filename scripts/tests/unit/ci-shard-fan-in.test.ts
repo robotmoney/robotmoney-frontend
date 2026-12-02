@@ -32,10 +32,13 @@ export interface ShardSpec {
 /** The sharded workflows and their jobs. */
 export const SHARDED: Record<string, ShardSpec> = {
   "integration.yml": { fanIn: "integration", shard: "integration-shard", setup: "integration-setup" },
+  "backend.yml": { fanIn: "backend", shard: "backend-shard", setup: "backend-setup" },
+  "analyst-sdk.yml": { fanIn: "analyst-sdk", shard: "analyst-sdk-shard", setup: "analyst-sdk-setup" },
+  "web-client.yml": { fanIn: "web-client", shard: "web-client-shard", setup: "web-client-setup" },
 };
 
 const needsOf = (j: Job) => (Array.isArray(j.needs) ? j.needs : j.needs ? [j.needs] : []);
-const isPin = (s: Step) => /assert-junit-suites\.ts|grep [^\n]*-bun-test\.log"|\.stats\.expected/.test(s.run ?? "");
+const isPin = (s: Step) => /assert-junit-suites\.ts|grep [^\n]*-bun-test\.log"|jq [^\n]*\.expected/.test(s.run ?? "");
 
 /** PURE. Every way a workflow breaks the fan-in shape; empty when it holds. */
 export function fanInProblems(label: string, text: string, spec: ShardSpec): string[] {
@@ -60,9 +63,8 @@ export function fanInProblems(label: string, text: string, spec: ShardSpec): str
   if (Number(n) !== shards.length) out.push(`${label}: ${spec.shard} runs --shard=…/${n ?? "?"} over ${shards.length} shards`);
   const shardName = shard.name ?? spec.shard;
   if (shardName === spec.fanIn || shardName.replace(/\$\{\{[^}]*\}\}/g, "") === spec.fanIn) out.push(`${label}: the shard job carries the fan-in's check name`);
-  for (const [id, job] of Object.entries(jobs)) {
-    if (id === spec.fanIn) continue;
-    for (const s of job.steps ?? []) if (isPin(s)) out.push(`${label}: ${id} holds a suite-count pin or console-line check (${s.name ?? s.run?.slice(0, 40)}); it belongs in the fan-in`);
+  for (const id of [spec.shard, spec.setup]) {
+    for (const s of jobs[id]?.steps ?? []) if (isPin(s)) out.push(`${label}: ${id} holds a suite-count pin or console-line check (${s.name ?? s.run?.slice(0, 40)}); it belongs in the fan-in`);
   }
   if (!(fan.steps ?? []).some(isPin)) out.push(`${label}: the fan-in holds no suite-count pin`);
   return out;
@@ -83,6 +85,25 @@ describe("every sharded workflow fans in under its old check name", () => {
     expect(runs).toContain("scripts/tests/integration/analyst-sdk-readme-commands.test.ts:22");
     for (const f of ["public-archive-proxy", "web-content-release", "website-server-maintenance", "website-server-routes", "website-server-bundle-image", "smoke-web-first-rollout", "smoke-web-held-stream"]) {
       expect(runs).toContain(`scripts/tests/integration/${f}.test.ts`);
+    }
+  });
+
+  test("web-client pins the view-spec count over every shard's report, and W03 still reads the web-client job", () => {
+    const fan = (Bun.YAML.parse(readFileSync(join(wfDir, "web-client.yml"), "utf8")) as Wf).jobs!["web-client"]!;
+    const pin = (fan.steps ?? []).find((s) => s.name === "View specs ran (count pinned)");
+    expect(pin?.run).toContain("(map(.expected + .flaky) | add) >= 491");
+    expect(pin?.run).toContain("(map(.skipped) | add) == 0");
+    const lib = readFileSync(join(wfDir, "..", "..", "scripts", "release", "web-release-lib.ts"), "utf8");
+    expect(lib).toContain(`{ workflow: "web-client.yml", job: "web-client", event: "push" }`);
+  });
+
+  test("backend and analyst-sdk keep every suite pin in the fan-in, reading the joined shard reports", () => {
+    for (const [file, id] of [["backend.yml", "backend"], ["analyst-sdk.yml", "analyst-sdk"]] as const) {
+      const text = readFileSync(join(wfDir, file), "utf8");
+      const fan = (Bun.YAML.parse(text) as Wf).jobs![id]!;
+      const pins = (fan.steps ?? []).filter((s) => /assert-junit-suites\.ts/.test(s.run ?? ""));
+      expect(pins.length, file).toBeGreaterThanOrEqual(9);
+      for (const s of pins) expect(s.run, `${file}: ${s.name}`).toContain(`"$RUNNER_TEMP/shards"`);
     }
   });
 

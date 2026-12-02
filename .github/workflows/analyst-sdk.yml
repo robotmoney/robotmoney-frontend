@@ -58,7 +58,15 @@ jobs:
               # The suite guard the job runs (issue 1421).
               - 'scripts/checks/assert-junit-suites.ts'
 
-  analyst-sdk:
+  # ── sharded (docs/plans/ci-reduction-engineering.md, part 7) ──────────────
+  # The part 6 pattern: analyst-sdk-setup runs the one-off steps once,
+  # analyst-sdk-shard runs the suite in 4 shards balanced by
+  # packages/analyst-sdk/tests/.timings.json, and the fan-in keeps the check
+  # name `analyst-sdk`, which the ruleset requires. It runs under always(),
+  # fails unless the setup and every shard passed, and holds every suite-count
+  # pin over the joined shard reports.
+  # scripts/tests/unit/ci-shard-fan-in.test.ts holds this shape.
+  analyst-sdk-setup:
     needs: [changes]
     if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.analyst-sdk == 'true' }}
     runs-on: ubuntu-latest
@@ -86,210 +94,6 @@ jobs:
           done
           bun run archive-fixture:regenerate --check
           bun run golden:regenerate --check
-      - name: SDK tests (every HTTP client is a thrower)
-        working-directory: packages/analyst-sdk
-        run: bun test --reporter=junit --reporter-outfile="$RUNNER_TEMP/analyst-sdk.junit.xml"
-      # Issue 1423: the series-identity proofs ran with at least their number of
-      # cases and none skipped; a renamed or emptied file is red, never green.
-      - name: Series identity proofs ran (issue 1423)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/input-rule.test.ts:11
-          tests/regime.test.ts:22
-      # Issue 1421: every named suite ran with at least its number of behaviour
-      # cases and none skipped; a renamed or emptied file is red, never green.
-      - name: SDK parity, provenance and no-HTTP suites ran (issue 1421)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/originals-provenance.test.ts:26
-          tests/report-parity.test.ts:15
-          tests/an-behaviours.test.ts:6
-          tests/byte-negative-control.test.ts:7
-          tests/exported-helpers.test.ts:15
-          tests/supplied-input-no-http.test.ts:7
-          tests/regime.test.ts:22
-          tests/prepare.test.ts:7
-          tests/input-rule.test.ts:11
-          tests/extract.test.ts:9
-          tests/research-comparison-samples.test.ts:6
-      # Decision D78: the exact-arithmetic suite ran (results against BigInt
-      # rationals on real data, the pearson scale cases, the constant-return Sharpe),
-      # and the up-to-rounding comparison rejected every mutated original.
-      - name: Exact numerics suite ran (D78)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/exact-numerics.test.ts:44
-          tests/numeric-diff-negative-control.test.ts:11
-      # Decision D79 (issue 1513): the supplementary series suite ran (format, the pure
-      # reader over injected files, the directory rules, the fetch seam, the command's refusals).
-      - name: Supplementary series suite ran (D79)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/supplementary.test.ts:17
-      # Issue 1513: the archive reader suite ran (openArchive over injected files against
-      # the bin/ adapter, the revised-table replay, the revisions key check, latestValues).
-      - name: Archive reader suite ran (issue 1513)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/archive-reader.test.ts:32
-      # Issue 1477: format 1's writer half ran (COPY CSV rows, part splitting,
-      # names, the day-cut rule and the legacy junction), and the inputs suite
-      # read the legacy snapshot-time fixture beside the day-cut copies.
-      - name: Format 1 writer suite ran (issue 1477)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/format1-writer.test.ts:12
-          tests/inputs.test.ts:25
-      # Issue 1513: the drift-aware simulation suite ran (never, daily, band and
-      # target-change fixtures, the calendar rules, the BigInt-rational weight
-      # update, parity with simulatePortfolio, the option checks).
-      - name: Drift-aware simulation suite ran (issue 1513)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/backtest-drift.test.ts:19
-      # Issue 1399: the as-of label suite ran, the 419-run hindsight case included.
-      - name: As-of label suite ran (issue 1399)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/asof-labels.test.ts:11
-      # Issue 1402: the sleeve signal suite ran (grammar, fixture date, missing data).
-      - name: Sleeve signal suite ran (issue 1402)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/signals.test.ts:16
-      # Issue 1401: the rule file suite ran (shipped files, field-named errors, README example).
-      - name: Rule file suite ran (issue 1401)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/rules.test.ts:19
-      # Issue 1403: the allocation engine suite ran (tilts, caps, volatility, the prototype's weekly weights).
-      - name: Allocation engine suite ran (issue 1403)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/engine.test.ts:18
-      # Issue 1513: the certified optimizers, their linear algebra, the
-      # Markowitz workflow and its tuning options, and the package-entry exports
-      # ran with at least their number of cases and none skipped.
-      - name: Optimizer, linear algebra and Markowitz suites ran (issue 1513)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/linalg.test.ts:10
-          tests/optimizers.test.ts:21
-          tests/markowitz.test.ts:31
-          tests/exports.test.ts:3
-      # Issue 1554: the backtest client surface suites ran (label refusal, the
-      # declared fill policies of both simulators, the reference fill policies
-      # and grid, Markowitz expands and fill, the exported helpers).
-      - name: Backtest client surface suites ran (issue 1554)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/backtest.test.ts:35
-          tests/backtest-drift.test.ts:28
-          tests/markowitz.test.ts:34
-          tests/exports.test.ts:5
-          tests/exported-helpers.test.ts:21
-      # Issue 1404: the backtest, CLI and producer-to-SDK suites ran with at
-      # least their number of cases and none skipped (JUnit, not console text).
-      - name: Backtest, CLI and input suites ran (issue 1404)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/backtest.test.ts:16
-          tests/cli.test.ts:10
-          tests/backtest-cli.test.ts:5
-          tests/inputs.test.ts:15
-          tests/input-rule.test.ts:11
-          tests/regime.test.ts:22
-          tests/prepare.test.ts:7
-      # Issue 1751: the downstream regime model suites ran (the rules presets and
-      # the in-sample end, the one-day panel fit, the report functions the backend
-      # shares, the derived series), and the suites the same issue extended ran
-      # their added cases; a renamed or emptied file is red, never green.
-      - name: Downstream regime model suites ran (issue 1751)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/regime-rules.test.ts:10
-          tests/panel-fit.test.ts:5
-          tests/report-functions.test.ts:12
-          tests/derived-series.test.ts:15
-          tests/backtest.test.ts:53
-          tests/backtest-drift.test.ts:30
-          tests/correlations-n-eff.test.ts:4
-          tests/knowledge-time.test.ts:40
-          tests/supplementary.test.ts:23
-          tests/archive-reader.test.ts:39
-          tests/ratio-close.test.ts:6
-          tests/exports.test.ts:7
-      # Issue 1753: methodology v5. The golden suite is the full 3,124-day
-      # reproduction of the downstream golden from the committed fixture, byte for
-      # byte, backtest block included, with its negative controls; it needs no
-      # csv-backups access. The v5 suite holds the rules, the registry, the kept
-      # record and the derived declarations. The suites the same issue extended
-      # ran their added cases. A suite that runs fewer cases, or skips one, is red.
-      - name: Methodology v5 suites ran (issue 1753)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/regime-v5-golden.test.ts:10
-          tests/regime-v5.test.ts:23
-          tests/regime-versions.test.ts:26
-          tests/collected-series.test.ts:15
-          tests/exports.test.ts:9
-          tests/regime-rules.test.ts:11
-      # Issue 1767: the portfolio backtests' per-version row, the report
-      # functions that assemble the stored element and shape the /optimizers
-      # snapshot, the v5 portfolio consumer and the package entry. A suite that
-      # runs fewer cases, or skips one, is red.
-      - name: Portfolio backtests suites ran (issue 1767)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/optimizers-report.test.ts:8
-          tests/regime-versions.test.ts:28
-          tests/exports.test.ts:21
-      # Issue 1765: the analytics engine reorganization. The replay suites run
-      # over the committed v4 and v5 model-runs fixture, each with a
-      # tampered-field negative control; the staged engine equals the old
-      # computation for every model; the research driver screens variants
-      # through it; the snapshot column table and the building blocks hold; and
-      # the suites the same issue extended ran their added cases. Each minimum
-      # is the count measured on the branch that added it. A suite that runs
-      # fewer cases, or skips one, is red.
-      - name: Analytics engine suites ran (issue 1765)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/replay.test.ts:20
-          tests/replay-cli.test.ts:5
-          tests/model-equivalence.test.ts:39
-          tests/research-driver.test.ts:12
-          tests/snapshot-columns.test.ts:6
-          tests/building-blocks.test.ts:23
-          tests/archive-reader.test.ts:46
-          tests/engine.test.ts:25
-          tests/regime-rules.test.ts:21
-          tests/exports.test.ts:16
-          tests/derived-series.test.ts:22
-          tests/research-comparison-samples.test.ts:6
-          tests/regime-v5.test.ts:25
-          tests/regime-v5-golden.test.ts:10
-          tests/collected-series.test.ts:16
-          tests/backtest-cli.test.ts:10
-      # Issue 1766: the multi-portfolio building blocks. Per-asset trading and
-      # its reduction to whole-book execution, the cash rate, latestStoredSeries,
-      # equity curve sampling and windows, the label strategies, the six
-      # weighting rules and the preset, the output checks against planted
-      # faults, and Lex's optimizers page reproduced from the committed fixture
-      # with a tampered-reference negative control. Each minimum is the count
-      # measured on the branch that added it. A suite that runs fewer cases, or
-      # skips one, is red.
-      - name: Multi-portfolio building blocks suites ran (issue 1766)
-        run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/analyst-sdk.junit.xml"
-          tests/equity-curves.test.ts:13
-          tests/weighting-rules.test.ts:12
-          tests/curve-checks.test.ts:15
-          tests/optimizers-page.test.ts:4
-          tests/backtest-drift.test.ts:41
-          tests/archive-reader.test.ts:49
-          tests/backtest.test.ts:54
-          tests/exports.test.ts:20
       # Export ONLY the package's tracked files (no node_modules from the install
       # above) into a fresh directory, install from the lockfile, and diff the CLI
       # output against the committed golden. Fails if the SDK reaches outside
@@ -316,3 +120,262 @@ jobs:
           bun run inputs --archive tests/fixtures/archive/api-recorded --run "$run" --out "$d/gen"
           bun run regime "$d/gen/inputs.csv" --replay --provenance > "$d/pinned.json"
           bun -e 'const e = JSON.parse(await Bun.file(process.argv[1]).text()); if (e.pinned !== true || e.manifest.run_key !== process.argv[2] || e.manifest.source !== "api") process.exit(1)' "$d/pinned.json" "$run"
+
+  analyst-sdk-shard:
+    needs: [changes]
+    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.analyst-sdk == 'true' }}
+    name: analyst-sdk-shard-${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+      - name: Install
+        working-directory: packages/analyst-sdk
+        run: bun install --frozen-lockfile
+      - name: SDK tests (every HTTP client is a thrower)
+        working-directory: packages/analyst-sdk
+        run: |
+          mkdir -p "$RUNNER_TEMP/analyst-sdk-out"
+          bun test --shard=${{ matrix.shard }}/4 --timings=tests/.timings.json --reporter=junit --reporter-outfile="$RUNNER_TEMP/analyst-sdk-out/analyst-sdk.junit.xml"
+      - name: Upload this shard's report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: analyst-sdk-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/analyst-sdk-out
+          retention-days: 7
+          if-no-files-found: error
+
+  analyst-sdk:
+    needs: [changes, analyst-sdk-setup, analyst-sdk-shard]
+    # always(): a failed shard must turn this check red, never skip it. The
+    # gate keeps a filtered-out PR skipped, as before the split.
+    if: ${{ always() && (github.event_name != 'pull_request' || needs.changes.outputs.analyst-sdk == 'true') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: The one-off steps and every shard passed
+        run: |
+          setup='${{ needs.analyst-sdk-setup.result }}'
+          shards='${{ needs.analyst-sdk-shard.result }}'
+          if [ "$setup" != success ] || [ "$shards" != success ]; then
+            echo "::error::analyst-sdk-setup is $setup and analyst-sdk-shard is $shards: the analyst-sdk suite did not pass"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+      - name: Download every shard's report
+        uses: actions/download-artifact@v4
+        with:
+          pattern: analyst-sdk-shard-*
+          path: ${{ runner.temp }}/shards
+      # Issue 1423: the series-identity proofs ran with at least their number of
+      # cases and none skipped; a renamed or emptied file is red, never green.
+      - name: Series identity proofs ran (issue 1423)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/input-rule.test.ts:11
+          tests/regime.test.ts:22
+      # Issue 1421: every named suite ran with at least its number of behaviour
+      # cases and none skipped; a renamed or emptied file is red, never green.
+      - name: SDK parity, provenance and no-HTTP suites ran (issue 1421)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/originals-provenance.test.ts:26
+          tests/report-parity.test.ts:15
+          tests/an-behaviours.test.ts:6
+          tests/byte-negative-control.test.ts:7
+          tests/exported-helpers.test.ts:15
+          tests/supplied-input-no-http.test.ts:7
+          tests/regime.test.ts:22
+          tests/prepare.test.ts:7
+          tests/input-rule.test.ts:11
+          tests/extract.test.ts:9
+          tests/research-comparison-samples.test.ts:6
+      # Decision D78: the exact-arithmetic suite ran (results against BigInt
+      # rationals on real data, the pearson scale cases, the constant-return Sharpe),
+      # and the up-to-rounding comparison rejected every mutated original.
+      - name: Exact numerics suite ran (D78)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/exact-numerics.test.ts:44
+          tests/numeric-diff-negative-control.test.ts:11
+      # Decision D79 (issue 1513): the supplementary series suite ran (format, the pure
+      # reader over injected files, the directory rules, the fetch seam, the command's refusals).
+      - name: Supplementary series suite ran (D79)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/supplementary.test.ts:17
+      # Issue 1513: the archive reader suite ran (openArchive over injected files against
+      # the bin/ adapter, the revised-table replay, the revisions key check, latestValues).
+      - name: Archive reader suite ran (issue 1513)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/archive-reader.test.ts:32
+      # Issue 1477: format 1's writer half ran (COPY CSV rows, part splitting,
+      # names, the day-cut rule and the legacy junction), and the inputs suite
+      # read the legacy snapshot-time fixture beside the day-cut copies.
+      - name: Format 1 writer suite ran (issue 1477)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/format1-writer.test.ts:12
+          tests/inputs.test.ts:25
+      # Issue 1513: the drift-aware simulation suite ran (never, daily, band and
+      # target-change fixtures, the calendar rules, the BigInt-rational weight
+      # update, parity with simulatePortfolio, the option checks).
+      - name: Drift-aware simulation suite ran (issue 1513)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/backtest-drift.test.ts:19
+      # Issue 1399: the as-of label suite ran, the 419-run hindsight case included.
+      - name: As-of label suite ran (issue 1399)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/asof-labels.test.ts:11
+      # Issue 1402: the sleeve signal suite ran (grammar, fixture date, missing data).
+      - name: Sleeve signal suite ran (issue 1402)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/signals.test.ts:16
+      # Issue 1401: the rule file suite ran (shipped files, field-named errors, README example).
+      - name: Rule file suite ran (issue 1401)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/rules.test.ts:19
+      # Issue 1403: the allocation engine suite ran (tilts, caps, volatility, the prototype's weekly weights).
+      - name: Allocation engine suite ran (issue 1403)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/engine.test.ts:18
+      # Issue 1513: the certified optimizers, their linear algebra, the
+      # Markowitz workflow and its tuning options, and the package-entry exports
+      # ran with at least their number of cases and none skipped.
+      - name: Optimizer, linear algebra and Markowitz suites ran (issue 1513)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/linalg.test.ts:10
+          tests/optimizers.test.ts:21
+          tests/markowitz.test.ts:31
+          tests/exports.test.ts:3
+      # Issue 1554: the backtest client surface suites ran (label refusal, the
+      # declared fill policies of both simulators, the reference fill policies
+      # and grid, Markowitz expands and fill, the exported helpers).
+      - name: Backtest client surface suites ran (issue 1554)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/backtest.test.ts:35
+          tests/backtest-drift.test.ts:28
+          tests/markowitz.test.ts:34
+          tests/exports.test.ts:5
+          tests/exported-helpers.test.ts:21
+      # Issue 1404: the backtest, CLI and producer-to-SDK suites ran with at
+      # least their number of cases and none skipped (JUnit, not console text).
+      - name: Backtest, CLI and input suites ran (issue 1404)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/backtest.test.ts:16
+          tests/cli.test.ts:10
+          tests/backtest-cli.test.ts:5
+          tests/inputs.test.ts:15
+          tests/input-rule.test.ts:11
+          tests/regime.test.ts:22
+          tests/prepare.test.ts:7
+      # Issue 1751: the downstream regime model suites ran (the rules presets and
+      # the in-sample end, the one-day panel fit, the report functions the backend
+      # shares, the derived series), and the suites the same issue extended ran
+      # their added cases; a renamed or emptied file is red, never green.
+      - name: Downstream regime model suites ran (issue 1751)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/regime-rules.test.ts:10
+          tests/panel-fit.test.ts:5
+          tests/report-functions.test.ts:12
+          tests/derived-series.test.ts:15
+          tests/backtest.test.ts:53
+          tests/backtest-drift.test.ts:30
+          tests/correlations-n-eff.test.ts:4
+          tests/knowledge-time.test.ts:40
+          tests/supplementary.test.ts:23
+          tests/archive-reader.test.ts:39
+          tests/ratio-close.test.ts:6
+          tests/exports.test.ts:7
+      # Issue 1753: methodology v5. The golden suite is the full 3,124-day
+      # reproduction of the downstream golden from the committed fixture, byte for
+      # byte, backtest block included, with its negative controls; it needs no
+      # csv-backups access. The v5 suite holds the rules, the registry, the kept
+      # record and the derived declarations. The suites the same issue extended
+      # ran their added cases. A suite that runs fewer cases, or skips one, is red.
+      - name: Methodology v5 suites ran (issue 1753)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/regime-v5-golden.test.ts:10
+          tests/regime-v5.test.ts:23
+          tests/regime-versions.test.ts:26
+          tests/collected-series.test.ts:15
+          tests/exports.test.ts:9
+          tests/regime-rules.test.ts:11
+      # Issue 1767: the portfolio backtests' per-version row, the report
+      # functions that assemble the stored element and shape the /optimizers
+      # snapshot, the v5 portfolio consumer and the package entry. A suite that
+      # runs fewer cases, or skips one, is red.
+      - name: Portfolio backtests suites ran (issue 1767)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/optimizers-report.test.ts:8
+          tests/regime-versions.test.ts:28
+          tests/exports.test.ts:21
+      # Issue 1765: the analytics engine reorganization. The replay suites run
+      # over the committed v4 and v5 model-runs fixture, each with a
+      # tampered-field negative control; the staged engine equals the old
+      # computation for every model; the research driver screens variants
+      # through it; the snapshot column table and the building blocks hold; and
+      # the suites the same issue extended ran their added cases. Each minimum
+      # is the count measured on the branch that added it. A suite that runs
+      # fewer cases, or skips one, is red.
+      - name: Analytics engine suites ran (issue 1765)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/replay.test.ts:20
+          tests/replay-cli.test.ts:5
+          tests/model-equivalence.test.ts:39
+          tests/research-driver.test.ts:12
+          tests/snapshot-columns.test.ts:6
+          tests/building-blocks.test.ts:23
+          tests/archive-reader.test.ts:46
+          tests/engine.test.ts:25
+          tests/regime-rules.test.ts:21
+          tests/exports.test.ts:16
+          tests/derived-series.test.ts:22
+          tests/research-comparison-samples.test.ts:6
+          tests/regime-v5.test.ts:25
+          tests/regime-v5-golden.test.ts:10
+          tests/collected-series.test.ts:16
+          tests/backtest-cli.test.ts:10
+      # Issue 1766: the multi-portfolio building blocks. Per-asset trading and
+      # its reduction to whole-book execution, the cash rate, latestStoredSeries,
+      # equity curve sampling and windows, the label strategies, the six
+      # weighting rules and the preset, the output checks against planted
+      # faults, and Lex's optimizers page reproduced from the committed fixture
+      # with a tampered-reference negative control. Each minimum is the count
+      # measured on the branch that added it. A suite that runs fewer cases, or
+      # skips one, is red.
+      - name: Multi-portfolio building blocks suites ran (issue 1766)
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/equity-curves.test.ts:13
+          tests/weighting-rules.test.ts:12
+          tests/curve-checks.test.ts:15
+          tests/optimizers-page.test.ts:4
+          tests/backtest-drift.test.ts:41
+          tests/archive-reader.test.ts:49
+          tests/backtest.test.ts:54
+          tests/exports.test.ts:20
