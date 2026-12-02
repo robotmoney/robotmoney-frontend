@@ -3,9 +3,10 @@
 This plan builds [the CI reduction plan](./ci-reduction.md). That plan says what changes and why.
 This one says how: the files, the tests, the proof that each change works, and how to undo it.
 
-Each section below is one PR. Each PR has one issue, and its body is only `Closes #N`.
+The work ships as one issue and one PR. Each section below is one part of that PR. Each part lands
+as its own commit, in the order below, so a part can be reverted alone.
 
-## Rules for every PR
+## Rules for every part
 
 - Every new guard is a pure function with a unit test and a red control. The red control plants a
   violation and expects it named.
@@ -13,10 +14,10 @@ Each section below is one PR. Each PR has one issue, and its body is only `Close
   taxonomy audit on it before review.
 - A workflow change keeps the nightly mirror equal to the merge set (D26). The test
   `nightly-mirrors-merge-set.test.ts` must stay green.
-- No CI cache of any kind (D65). The only exception is same-tree reuse, added in PR 8.
+- No CI cache of any kind (D65). The only exception is same-tree reuse, added in part 8.
 - The required check names stay: `unit`, `backend`, `analyst-sdk` (the `default` ruleset), and the
   names `P.ci` reads in `scripts/release/preflight.ts` (`REQUIRED_CI`).
-- Acceptance is read from real runs with the report script from PR 0, never from a single run.
+- Acceptance is read from real runs with the report script from part 0, never from a single run.
 
 ## Facts the plan depends on
 
@@ -24,38 +25,38 @@ These were read from the code on `main` (fffb26d8b).
 
 | Fact | Where | Why it matters |
 |---|---|---|
-| No workflow has a `concurrency` block | `.github/workflows/*.yml` | PR 1 adds the first ones |
+| No workflow has a `concurrency` block | `.github/workflows/*.yml` | part 1 adds the first ones |
 | `P.ci` matches a required name exactly, or as a prefix with `-` | `ciProblems`, `scripts/release/preflight.ts` | A shard named `integration-shard-1` counts as `integration` |
 | `P.ci` fails on any check run that is not completed, or is `cancelled` or `failure` | same function | A cancelled run on the rc commit blocks the release |
 | `P.ci` accepts `skipped` | `CI_OK`, same file | Reuse must conclude `success`, never `skipped` |
-| `unit.yml` pins suite counts for the two slow files | the "Analytics engine guards ran (issue 1765)" step | PR 4 moves these pins |
-| `e2e-web` runs every Playwright spec | `browser()` in `scripts/smoke-ci-checks.ts` | PR 2 narrows it |
-| `tag.ts rc` checks the stage journal and the tree, never CI | `scripts/release/tag.ts` | PR 10 adds the CI check |
-| `e2e-onboarding` fires on `labeled`, and ignores labels other than `real-eval` | `.github/workflows/e2e-onboarding.yml` | PR 1 must not let a label cancel a run |
-| Four unit tests name `e2e-lifecycle` | `ci-gate-path-filters`, `ci-workflows-structure`, `e2e-split-structure`, `evals-guard` | PR 3 updates them |
+| `unit.yml` pins suite counts for the two slow files | the "Analytics engine guards ran (issue 1765)" step | part 4 moves these pins |
+| `e2e-web` runs every Playwright spec | `browser()` in `scripts/smoke-ci-checks.ts` | part 2 narrows it |
+| `tag.ts rc` checks the stage journal and the tree, never CI | `scripts/release/tag.ts` | part 10 adds the CI check |
+| `e2e-onboarding` fires on `labeled`, and ignores labels other than `real-eval` | `.github/workflows/e2e-onboarding.yml` | part 1 must not let a label cancel a run |
+| Four unit tests name `e2e-lifecycle` | `ci-gate-path-filters`, `ci-workflows-structure`, `e2e-split-structure`, `evals-guard` | part 3 updates them |
 
 ## Dependencies
 
 ```text
-PR 0 measure
- ├─ PR 1 cancel superseded PR runs
- ├─ PR 2 e2e-web live specs only
- ├─ PR 3 remove e2e-lifecycle
- ├─ PR 4 unit under 5 minutes
- ├─ PR 5 narrow backend filters
- └─ PR 6 sharding base + integration
-     └─ PR 7 shard backend, analyst-sdk, web-client
-         ├─ PR 8 same-tree reuse
-         └─ PR 9 integration subject groups
-PR 1 ── PR 10 cancel qa runs, tag.ts reads CI
-PR 8 ── PR 11 SDK twins read CI (needs the owner's decision on SV.8)
+part 0 measure
+ ├─ part 1 cancel superseded PR runs
+ ├─ part 2 e2e-web live specs only
+ ├─ part 3 remove e2e-lifecycle
+ ├─ part 4 unit under 5 minutes
+ ├─ part 5 narrow backend filters
+ └─ part 6 sharding base + integration
+     └─ part 7 shard backend, analyst-sdk, web-client
+         ├─ part 8 same-tree reuse
+         └─ part 9 integration subject groups
+part 1 ── part 10 cancel qa runs, tag.ts reads CI
+part 8 ── part 11 SDK twins read CI (needs the owner's decision on SV.8)
 ```
 
-PRs 1 to 5 are independent. They can run in parallel.
+Parts 1 to 5 are independent. Their commits may land in any order.
 
-## PR 0: a report script for CI minutes
+## Part 0: a report script for CI minutes
 
-The baseline in the main plan came from 1000 runs read by hand. Each later PR needs the same
+The baseline in the main plan came from 1000 runs read by hand. Each later part needs the same
 numbers.
 
 **Changes**
@@ -84,7 +85,7 @@ numbers.
 
 - Delete the script. Nothing reads it.
 
-## PR 1: cancel superseded pull request runs
+## Part 1: cancel superseded pull request runs
 
 Main plan: step 1.1.
 
@@ -115,13 +116,13 @@ concurrency:
 **Acceptance**
 
 - On a test PR, push twice within a minute. The first run shows `cancelled` and the second runs.
-- Superseded PR minutes in the PR 0 report fall by at least 80% over one week.
+- Superseded PR minutes in the part 0 report fall by at least 80% over one week.
 
 **Rollback**
 
 - Remove the blocks. No gate reads PR runs.
 
-## PR 2: `e2e-web` runs only the live specs
+## Part 2: `e2e-web` runs only the live specs
 
 Main plan: step 1.2.
 
@@ -151,7 +152,7 @@ Main plan: step 1.2.
 
 - Restore the full `test:browser` call. The filter change can stay.
 
-## PR 3: remove the `e2e-lifecycle` workflow
+## Part 3: remove the `e2e-lifecycle` workflow
 
 Main plan: step 1.3.
 
@@ -173,13 +174,13 @@ Main plan: step 1.3.
 **Acceptance**
 
 - `P.ci` on a release commit still finds an `e2e-*` run (`e2e-swarm`, `e2e-web`).
-- No `e2e-lifecycle` run appears in a week of the PR 0 report.
+- No `e2e-lifecycle` run appears in a week of the part 0 report.
 
 **Rollback**
 
 - Restore the file from git. The tests revert with it.
 
-## PR 4: the unit tier finishes in under 5 minutes
+## Part 4: the unit tier finishes in under 5 minutes
 
 Main plan: step 1.5.
 
@@ -209,7 +210,7 @@ Main plan: step 1.5.
 
 - Move the files back and remove the budget step.
 
-## PR 5: backend test changes stop booting e2e stacks
+## Part 5: backend test changes stop booting e2e stacks
 
 Main plan: step 1.4.
 
@@ -232,7 +233,7 @@ Main plan: step 1.4.
 
 - Restore `backend/**` in the three filters.
 
-## PR 6: the sharding base, and `integration` in 5 shards
+## Part 6: the sharding base, and `integration` in 5 shards
 
 Main plan: step 2.
 
@@ -264,7 +265,7 @@ Main plan: step 2.
 **Concurrent job limit**
 
 - Five shards and the other workflows may hit the plan's concurrent job limit. Read the limit in
-  the organization settings before merging. A queued shard adds wall time, so the PR 0 report
+  the organization settings before merging. A queued shard adds wall time, so the part 0 report
   must show the real wall time, not the job time.
 
 **Acceptance**
@@ -277,13 +278,13 @@ Main plan: step 2.
 
 - Restore the single job. The multi-report change to `assert-junit-suites.ts` can stay.
 
-## PR 7: shard `backend`, `analyst-sdk` and the `web-client` view specs
+## Part 7: shard `backend`, `analyst-sdk` and the `web-client` view specs
 
 Main plan: step 2.
 
 **Changes**
 
-- Apply the PR 6 pattern: `backend` in 4 shards, `analyst-sdk` in 4, the `web-client` view specs in
+- Apply the part 6 pattern: `backend` in 4 shards, `analyst-sdk` in 4, the `web-client` view specs in
   4 with Playwright's `--shard`.
 - `backend.yml` has nine `assert-junit-suites.ts` steps. All of them move to the fan-in.
 - The fan-in names stay `backend`, `analyst-sdk` and `web-client`. The ruleset requires the first
@@ -304,7 +305,7 @@ Main plan: step 2.
 
 - Per workflow: restore the single job.
 
-## PR 8: same-tree reuse
+## Part 8: same-tree reuse
 
 Main plan: step 3. Owner rule, 2026-12-02: a green result counts again only for an identical tree.
 
@@ -327,7 +328,7 @@ Main plan: step 3. Owner rule, 2026-12-02: a green result counts again only for 
 - Set the proof artifacts' retention to the repository maximum. An expired proof means a full run,
   which is safe.
 
-**Texts to amend in the same PR**
+**Texts to amend in the same part**
 
 - The no-cache rule (D65) in `docs/decisions.md`, and `ci-no-cache.test.ts`: one exception, a green
   result for the identical tree.
@@ -353,13 +354,13 @@ Main plan: step 3. Owner rule, 2026-12-02: a green result counts again only for 
   source run.
 - A one-line docs change runs every job in full.
 - The QA squash onto `releases-*` reuses the QA tip's results. `P.ci` passes on the rc commit.
-- The repeated-tree minutes in the PR 0 report fall from about 27% to under 3%.
+- The repeated-tree minutes in the part 0 report fall from about 27% to under 3%.
 
 **Rollback**
 
 - Make `check` always return `hit=false`. Every job then runs in full. Delete the action later.
 
-## PR 9: split `integration` by subject
+## Part 9: split `integration` by subject
 
 Main plan: step 2, "Split the integration suite by subject".
 
@@ -384,13 +385,13 @@ Main plan: step 2, "Split the integration suite by subject".
 
 - One group holding every file.
 
-## PR 10: cancel superseded `qa/**` runs, and `tag.ts rc` reads CI
+## Part 10: cancel superseded `qa/**` runs, and `tag.ts rc` reads CI
 
 Main plan: step 5, items 1 and 5.
 
 **Changes**
 
-- The concurrency key from PR 1 gains a third case. A `qa/**` push uses the branch name as its key,
+- The concurrency key from part 1 gains a third case. A `qa/**` push uses the branch name as its key,
   with `cancel-in-progress`. `main` and `releases-*` keep the run id key.
 - `tag.ts rc` reads the check runs of the commit it tags, with the same `gh api` call as
   `checkRuns` in `preflight.ts`. Move that call and `ciProblems` to a shared
@@ -417,7 +418,7 @@ Main plan: step 5, items 1 and 5.
 
 - Remove the `qa/**` case. Remove the CI check from `tag.ts`.
 
-## PR 11: the SDK test twins read CI
+## Part 11: the SDK test twins read CI
 
 Main plan: step 5, item 4. The owner decides first how standing check SV.8 is met.
 
@@ -441,12 +442,13 @@ Main plan: step 5, item 4. The owner decides first how standing check SV.8 is me
 
 - Restore the old command in the template.
 
-## Issues to file
+## Delivery
 
-One issue per PR, in the order above. Each issue holds its PR's section of this plan as its spec.
-PR 11 waits for the owner's decision on SV.8.
+One issue and one PR hold every part. The PR body is only `Closes #N`. Part 11 waits for the
+owner's decision on SV.8. If that decision is not made when parts 0 to 10 are done, part 11 leaves
+the PR and becomes its own feature request.
 
 ## Not in this plan
 
-- The merge queue. It has its own [design](./merge-queue-rules.md), and starts after PR 8.
+- The merge queue. It has its own [design](./merge-queue-rules.md), and starts after this PR merges.
 - Step 4 of the main plan (smaller items). Each needs a decision text change first.

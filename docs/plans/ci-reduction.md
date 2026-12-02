@@ -343,7 +343,7 @@ join at the tag costs no waiting.
 | 9 | Cancel superseded `qa/**` runs; `tag.ts rc` checks CI (step 5, items 1 and 5) | low | no |
 | 10 | SDK test twins read CI (step 5, item 4) | low | yes, standing check SV.8 |
 
-Each row is one PR. The [engineering plan](./ci-reduction-engineering.md) gives the files, tests, acceptance and rollback for each.
+Each row is one part of a single PR, landed as its own commit. The [engineering plan](./ci-reduction-engineering.md) gives the files, tests, acceptance and rollback for each.
 
 ## Not proposed
 
