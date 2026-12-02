@@ -197,7 +197,10 @@ describe("scripts/tests/ cost-class split (§3 L1)", () => {
     const unitWf = readFileSync(join(repoRoot, ".github", "workflows", "unit.yml"), "utf8");
     const integrationWf = readFileSync(join(repoRoot, ".github", "workflows", "integration.yml"), "utf8");
     expect(unitWf).toContain("bun run test:unit");
-    expect(integrationWf).toContain("bun run test:integration");
+    // integration.yml's shards each run one subject group's files of
+    // scripts/tests/integration (docs/plans/ci-reduction-engineering.md, part 9).
+    expect(integrationWf).toContain('files=$(bun scripts/tests/integration/groups.ts files "$GROUP")');
+    expect(integrationWf).toContain("bun test $files");
   });
 
   test("`bun test` over an empty selection is RED — 0 tests collected can never be a green", () => {
