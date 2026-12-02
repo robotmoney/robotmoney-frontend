@@ -43,7 +43,7 @@
 // take it for one. The cutover starts within 60 minutes with
 // `--after-preflight <dir>` and carries the preflight steps' records instead of
 // running them again (./run.ts); production's cutover refuses without one.
-import { checkRunsGhArgs, ciProblems, REQUIRED_CI } from "./ci-status.ts";
+import { checkRuns as readCheckRuns, ciProblems, REQUIRED_CI } from "./ci-status.ts";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { originProblems, type ResolvedGo } from "./go.ts";
@@ -190,8 +190,7 @@ export function controlChangedPaths(deps: Pick<RunnerDeps, "collect">): ChangedP
 
 /** The commit's check runs as `name\tstatus\tconclusion` lines; undefined when gh fails. */
 async function checkRuns(deps: Pick<RunnerDeps, "collect">, commit: string): Promise<string[] | undefined> {
-  const r = await deps.collect(CONTROL_HOST, inRepo(`gh ${checkRunsGhArgs(commit).map(shellQuote).join(" ")}`));
-  return r.code === 0 ? lines(r.stdout) : undefined;
+  return readCheckRuns((args) => deps.collect(CONTROL_HOST, inRepo(`gh ${args.map(shellQuote).join(" ")}`)), commit);
 }
 
 /** `git rev-parse <commit>^{tree}` in the control checkout; undefined when git fails. */

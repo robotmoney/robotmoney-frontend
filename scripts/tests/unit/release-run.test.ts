@@ -1659,7 +1659,7 @@ describe("release tags (tag.ts rc after stage, C06-version-tag)", () => {
       expect(checkRunsGhArgs(SHA).join(" ")).toBe(`api repos/{owner}/{repo}/commits/${SHA}/check-runs?per_page=100 --paginate --jq .check_runs[] | "\\(.name)\\t\\(.status)\\t\\(.conclusion)"`);
       const tag = readFileSync(join(import.meta.dir, "../../release/tag.ts"), "utf8");
       const pre = readFileSync(join(import.meta.dir, "../../release/preflight.ts"), "utf8");
-      for (const src of [tag, pre]) expect(src).toContain("checkRunsGhArgs(");
+      for (const src of [tag, pre]) expect(src).toContain(`import { checkRuns as readCheckRuns, ciProblems`);
     });
   });
 });

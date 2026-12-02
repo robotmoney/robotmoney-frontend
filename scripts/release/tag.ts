@@ -23,7 +23,7 @@
 // refuses); otherwise it tags the commit and pushes it. C06-version-tag is a prod-only step
 // (`onlyFor: "prod"`): a stage run records it skipped and tags nothing.
 import { spawnSync } from "node:child_process";
-import { checkRunsGhArgs, ciProblems } from "./ci-status.ts";
+import { checkRuns as readCheckRuns, ciProblems } from "./ci-status.ts";
 import { originProblems } from "./go.ts";
 import { readJournal, runStatus, type RunJournal } from "./journal.ts";
 
@@ -80,9 +80,11 @@ export function rcCiProblems(commit: string, own: readonly string[] | undefined,
 const git = (args: string[]) => spawnSync("git", args, { encoding: "utf8" });
 
 /** A commit's check runs, by the same read as preflight P.ci; undefined when gh fails. */
-function checkRuns(commit: string): string[] | undefined {
-  const r = spawnSync("gh", checkRunsGhArgs(commit), { encoding: "utf8" });
-  return r.status === 0 ? lines(r.stdout) : undefined;
+function checkRuns(commit: string): Promise<string[] | undefined> {
+  return readCheckRuns((args) => {
+    const r = spawnSync("gh", args, { encoding: "utf8" });
+    return { code: r.status ?? 1, stdout: r.stdout ?? "" };
+  }, commit);
 }
 const lines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
 
@@ -100,7 +102,7 @@ function createAndPush(tag: string, commit: string): number {
   return 0;
 }
 
-function main(): number {
+async function main(): Promise<number> {
   const mode = process.argv[2];
   const release = flag("--release");
   const commit = flag("--commit");
@@ -122,10 +124,10 @@ function main(): number {
     const journal = readJournal(stageDir);
     const stage = rcStageProblems(journal, release, tree);
     if (stage.length > 0) { console.error(`[tag] refusing: ${stage.join("; ")}`); return 1; }
-    const own = checkRuns(commit);
+    const own = await checkRuns(commit);
     const sc = journal?.commit ?? "";
     const stageCi = own !== undefined && own.length === 0 && SHA_RE.test(sc) && sc !== commit
-      ? { commit: sc, sameTree: git(["rev-parse", `${sc}^{tree}`]).stdout.trim() === tree, runs: checkRuns(sc) }
+      ? { commit: sc, sameTree: git(["rev-parse", `${sc}^{tree}`]).stdout.trim() === tree, runs: await checkRuns(sc) }
       : undefined;
     const ci = rcCiProblems(commit, own, stageCi);
     if (ci.length > 0) { console.error(`[tag] refusing: CI is not green: ${ci.join("; ")}`); return 1; }
@@ -143,4 +145,4 @@ function main(): number {
   return createAndPush(release, commit);
 }
 
-if (import.meta.main) process.exitCode = main();
+if (import.meta.main) process.exitCode = await main();

@@ -23,6 +23,22 @@ export function ciProblems(lines: readonly string[]): string[] {
   return [...new Set(out)];
 }
 
+/** One `gh` call's result: exit code and stdout. */
+export interface GhResult {
+  readonly code: number;
+  readonly stdout: string;
+}
+
+/**
+ * The commit's check runs as `name\tstatus\tconclusion` lines; undefined when
+ * gh fails. `gh` runs the given arguments: preflight runs them on the control
+ * host in the repo checkout, tag.ts runs them locally.
+ */
+export async function checkRuns(gh: (args: string[]) => GhResult | Promise<GhResult>, commit: string): Promise<string[] | undefined> {
+  const r = await gh(checkRunsGhArgs(commit));
+  return r.code === 0 ? r.stdout.split("\n").map((l) => l.trim()).filter(Boolean) : undefined;
+}
+
 /** PURE. The `gh` arguments that list a commit's check runs as `name\tstatus\tconclusion` lines. */
 export function checkRunsGhArgs(commit: string): string[] {
   return ["api", `repos/{owner}/{repo}/commits/${commit}/check-runs?per_page=100`, "--paginate", "--jq", '.check_runs[] | "\\(.name)\\t\\(.status)\\t\\(.conclusion)"'];
