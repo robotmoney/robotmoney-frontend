@@ -197,57 +197,55 @@ a unit test.
 Splitting lowers the floor that sharding cannot pass. Split `smoke-instance-isolation.test.ts` and
 `asof-labels.test.ts` first. Then find out why `sdk-checks.test.ts` takes half of `unit`.
 
-## Step 3: do not rerun a job whose inputs already passed
+## Step 3: do not rerun a job on a file tree that already passed
 
-This step covers duplicate trees. It also covers needless job types on `main`, `releases-*` and
-`qa/**` pushes, which are never path-filtered today.
+Owner rule (2026-12-02): a green result counts again only for the same file tree, such as a no-op
+merge. Any other change reruns CI. This step covers the duplicate trees measured above (about 27%
+of minutes). It never skips a job because its own paths did not change.
 
 ### How it works
 
-1. Move each job's input path list into one committed file. The PR path filter and the reuse key
-   both read it.
-2. The job computes an input hash from `git ls-tree -r HEAD` over those paths. The workflow file
-   and the composite actions are part of the hash.
-3. It looks for a proof for that hash. A proof is a small artifact uploaded only after the job
-   passed.
-4. With a proof, the job prints the source run's link and ends green. Without one, it runs.
+1. The job reads its commit's tree hash: `git rev-parse HEAD^{tree}`. On a pull request this is
+   the tree of the merge commit GitHub tests. The tree includes the workflow file and the composite
+   actions, so a CI change is a new tree.
+2. It looks for a proof for that workflow, job and tree. A proof is a small artifact uploaded only
+   after the job passed.
+3. With a proof, the job prints the source run's link and ends green. Without one, it runs in full.
 
-A path filter compares with the previous push, which may have been red. The input hash asks whether
-these exact inputs ever passed. So it is safe on release and QA branches.
+`P.ci` already accepts the stage commit's CI when its tree equals the rc commit's (issue 1568).
+This step applies that same rule to every job.
 
 ### Safety rules
 
 - The job must conclude `success`, never `skipped`. `P.ci` accepts `skipped`, so a skip would pass
   a release with nothing proven.
-- Proofs count only from runs of this repository. Fork runs never count.
-- Proofs expire after 24 hours, because base images and live providers move.
-- The nightly never reuses. A manual dispatch never reuses, which keeps the web release gate real.
-- `unit` takes the whole tree as input, because its tests read docs and workflows.
+- Proofs count only from runs of this repository. A fork's PR runs inside this repository, so the
+  lookup checks the source run's head repository, never the artifact's name.
+- The nightly never reuses. Its job is to catch changes outside the repository (D26).
+- A manual dispatch never reuses, which keeps the web release gate (W03) real.
 - `contract` and `docs-lint` never reuse. They read history or the actor, and take seconds.
-- A shard reuses only when its whole job's inputs match.
+- A shard reuses only when every shard of its job has a proof for the tree.
 
-### Decision needed from the owner
+### Decision recorded, texts to amend
 
-The no-cache rule (D65) says CI caches nothing, because a hit can hide a changed dependency.
-Reusing a green result is a form of cache. Step 3 needs a written amendment to that rule. The
-24 hour limit and the fresh nightly are the proposed guard.
+The no-cache rule (D65) gains one exception: a green result for the identical tree. Nothing else is
+reused. Build and dependency caches stay forbidden. These texts change in the same PR:
 
-These texts also need an edit in the same PR:
-
+- the no-cache rule (D65) and its test, `ci-no-cache.test.ts`;
 - the web gate decision (D45 amendment): "A push, the nightly and a dispatch are never filtered";
 - the release rules, section 2: every workflow runs on a `qa/**` push, so the stage commit carries
-  its own green CI (SP.7). The workflow still runs, but a job may pass by proof.
+  its own green CI (SP.7). The workflow still runs, but a job may pass by a proof for its tree.
 
 ### What it saves on a release
 
 | Event | Today | With reuse |
 |---|---|---|
-| PR merged while `main` had not moved | full rerun on `main` | proofs hit |
+| PR squash-merged while `main` had not moved | full rerun on `main` | proofs hit |
+| Merge queue commit pushed to `main` | full rerun | proofs hit |
 | New QA branch from the release tip | full run | proofs hit |
-| QA patch touching only release scripts | full run | only jobs that list those paths |
 | QA squash onto the release branch (same tree by the release rules, D70) | full run | proofs hit |
-| SDK branch and tag push of a passed commit | full run | proofs hit |
-| Docs-only push | full run | only `unit`, `repo-guards`, `docs-lint` |
+| Release commit pushed to SDK branches and tags | full run | proofs hit |
+| Any commit that changes a file, docs included | full run | full run |
 
 ## Step 4: smaller items
 
@@ -276,7 +274,7 @@ rc tag is cut.
 | 6 | Production preflight | none | `P.ci`: rc commit, else stage commit of the same tree |
 | 7 | Cutover soak: `C25-sdk-tests` | none | the step itself |
 
-The stage run already starts without waiting for CI. The waste is in rows 1, 3, 4 and 7. The risk
+The stage run already starts without waiting for CI. The waste is in rows 1, 3, 4 and 7. Row 3 is a changed tree, so it still reruns. The risk
 is in row 5.
 
 ### Duplicates and fixes
@@ -287,11 +285,9 @@ is in row 5.
    only. `main` and `releases-*` are never cancelled.
 
 2. **Check-only commits.** Stage treats a commit that changes only `CHECK_ONLY_PATHS`
-   (`scripts/release/journal.ts`) as no product change, and resumes in place. CI reruns every
-   heavy job for it. On `qa/**`, when every changed path since the last green tip is in
-   `CHECK_ONLY_PATHS`, a job whose inputs include none of those paths reuses that tip's result.
-   Jobs that test those files, such as `unit`, still run. The owner already keeps this list
-   narrow: it excludes the runner and every product path. One list then governs both stage and CI.
+   (`scripts/release/journal.ts`) as no product change, and resumes in place. CI still reruns in
+   full, by the owner's rule: a changed tree reruns. Item 1 keeps the cost down, because a newer
+   push cancels the older run.
 
 3. **The squash push.** The release rules (D70) require the squash tree to equal the stage tree.
    Its CI reuses the QA tip's results by exact tree (step 3). `P.ci` already accepts the stage
@@ -320,8 +316,7 @@ join at the tag costs no waiting.
 
 | Event | Heavy jobs |
 |---|---|
-| QA push that changes product paths | run; a newer push cancels them |
-| QA push that changes only `CHECK_ONLY_PATHS` | reuse, except the jobs that test those paths |
+| Any QA push | run; a newer push on the branch cancels them |
 | Squash push to `releases-*` | reuse by exact tree |
 | rc tag | none; `tag.ts` reads the QA tip's CI by tree |
 | Backport PR to `main` | the merge queue rules, as for any PR |
@@ -343,11 +338,10 @@ join at the tag costs no waiting.
 | 4 | Shard `integration` | medium | no |
 | 5 | Shard `backend`, `analyst-sdk`, `web-client` | medium | no |
 | 6 | Narrow backend filters (1.4) | medium | no |
-| 7 | Input-hash reuse (step 3) | high | yes, the no-cache rule (D65) |
+| 7 | Same-tree reuse (step 3) | medium | decided: same tree only (owner, 2026-12-02); amend D65 |
 | 8 | Integration subject groups and file splits | medium | no |
 | 9 | Cancel superseded `qa/**` runs; `tag.ts rc` checks CI (step 5, items 1 and 5) | low | no |
-| 10 | Check-only reuse on `qa/**` (step 5, item 2) | medium | yes, with step 3 |
-| 11 | SDK test twins read CI (step 5, item 4) | low | yes, standing check SV.8 |
+| 10 | SDK test twins read CI (step 5, item 4) | low | yes, standing check SV.8 |
 
 Each row is one PR.
 

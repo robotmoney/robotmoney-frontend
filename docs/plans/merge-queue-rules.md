@@ -36,12 +36,14 @@ rules are small.
 One committed file, `ci/areas.yml`, maps each area to its paths. It also maps each area to the jobs
 it selects. Today every workflow carries its own path list in a `changes` job.
 
-The area map feeds four consumers:
+The area map feeds three consumers:
 
 - the PR path filters;
 - the merge queue path filters;
-- the reuse key of the CI reduction plan, step 3;
 - queue priority.
+
+It never decides reuse. A green result counts again only for the identical file tree (owner,
+2026-12-02; CI reduction plan, step 3).
 
 One reader, `scripts/ci/areas.ts`, answers "which jobs does this list of changed files select".
 Each workflow's `changes` job calls it.
