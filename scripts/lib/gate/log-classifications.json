@@ -257,6 +257,18 @@
     "reason": "The job-level line for the same DexScreener HTTP 429: the job kept the last-persisted rows and was rescheduled with a backoff. See external-dexscreener-rate-limit-extractor."
   },
   {
+    "id": "external-dexscreener-timeout-extractor",
+    "match": "\\[projects\\.sync_revenue\\] extractor failed — keeping last-persisted rows \\(degraded\\): The operation timed out\\.$",
+    "class": "external",
+    "reason": "A GET to api.dexscreener.com/latest/dex/tokens/<address> by projects.sync_revenue hit its 8 s per-request abort (live-source.ts timedFetch, LIVE_FETCH_TIMEOUT_MS unset). The handler calls DexScreener once per active virtuals agent, 545 in sequence, so DexScreener throttles the run: on production it answers 429 (external-dexscreener-rate-limit-extractor; in the dump's job history the job last succeeded on 2026-10-09, and all 52 daily jobs from 2026-10-10 to 2026-11-30 failed with dexscreener 429), and on stage-2 at the v0.12.0 QA baseline (run 20261201T181017Z, production's v0.11.0 stack) it stalled one request instead, on three attempts in a row, each about 60 s into the loop. The handler keeps the last-persisted revenue rows, marks the run degraded and retries with a backoff; nothing synthetic is written. Only this exact message is classified."
+  },
+  {
+    "id": "external-dexscreener-timeout-job-degraded",
+    "match": "job \\S+ \\(projects\\.sync_revenue\\) DEGRADED — kept last-persisted[^:]*: The operation timed out\\.$",
+    "class": "external",
+    "reason": "The job-level line for the same DexScreener timeout: the job kept the last-persisted rows and was rescheduled with a backoff. See external-dexscreener-timeout-extractor."
+  },
+  {
     "id": "external-wallet-balances-live-read-degraded",
     "match": "wallet-balances: [\\w<>-]+ live read failed, degrading to last-persisted sample",
     "class": "external",

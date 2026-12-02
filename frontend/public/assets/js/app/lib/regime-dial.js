@@ -10,9 +10,10 @@
 
 /** @typedef {"risk_off" | "neutral" | "risk_on"} DialKey */
 /**
- * @typedef {{ value: number | null | undefined, riskOff: number, riskOn: number, regime?: string | null, composite?: number | null }} DialModel
+ * @typedef {{ value: number | null | undefined, riskOff: number, riskOn: number, regime?: string | null, ranked?: boolean }} DialModel
  *   value is the label series and the cuts are levels of it (all 0 to 1); regime is risk_off | neutral | risk_on.
- *   composite, when given, is the headline the dial prints and value is its rank since inception.
+ *   ranked: value is the composite's rank since inception (v5); absent, value is the composite (an older API).
+ *   The dial prints value, the number its dot sits on (owner, 2026-12-01).
  */
 
 /**
@@ -26,15 +27,15 @@ export function labelSeriesOf(r) {
 }
 
 /**
- * The dial model of a reading: the dot and the cuts on its label series, and
- * the composite as the headline when a rank is the label series.
+ * The dial model of a reading: the dot, the cuts and the printed number all on
+ * its label series (the rank when it has one), and `ranked` when that is the rank.
  * @param {{ composite?: unknown, compositeRank?: unknown } | null | undefined} r
  * @param {{ riskOff: number, riskOn: number, regime?: string | null }} rest
  * @returns {DialModel}
  */
 export function dialModelOf(r, rest) {
   const ranked = r?.compositeRank != null;
-  return { value: labelSeriesOf(r), ...rest, ...(ranked ? { composite: r?.composite == null ? null : +(/** @type {any} */ (r).composite) } : {}) };
+  return { value: labelSeriesOf(r), ...rest, ...(ranked ? { ranked: true } : {}) };
 }
 
 /**
@@ -152,9 +153,9 @@ export function levelText(/** @type {number} */ x) {
   return (+x).toFixed(2);
 }
 
-/** The headline the dial prints: the composite when given, else the value. @param {DialModel | null | undefined} m */
+/** The number the dial prints: the value its dot sits on (the rank under v5). @param {DialModel | null | undefined} m */
 export function dialReading(m) {
-  const v = m && m.composite !== undefined ? m.composite : m?.value;
+  const v = m?.value;
   return v == null ? "—" : levelText(+v);
 }
 
@@ -168,7 +169,7 @@ export function regimeDialTip(m, key) {
   const lo = levelText(m.riskOff), hi = levelText(m.riskOn);
   const where = { risk_off: `below ${lo}`, neutral: `between ${lo} and ${hi}`, risk_on: `above ${hi}` }[key];
   const title = { risk_off: "Risk-off", neutral: "Neutral", risk_on: "Risk-on" }[key];
-  const ranked = m.composite !== undefined;
+  const ranked = m.ranked === true;
   const now = key === keyOf(m.regime) && m.value != null
     ? `Today, ${ranked ? `its rank is ${levelText(+m.value)}` : `at ${levelText(+m.value)}`}. A new label holds after five trading days, or at once on a move larger than 2σ.`
     : null;

@@ -87,27 +87,65 @@ export function buildVintageManifest(
   knowledgeTimeCutoff: string,
   marketTimeCutoff: string,
 ): { manifest: VintageManifest; manifestBytes: string } {
-  const sorted = sortedMembers(members);
-  const bySeries = new Map<string, FrozenSourceValue[]>();
-  for (const m of sorted) {
-    const list = bySeries.get(m.sourceKey);
-    if (list) list.push(m);
-    else bySeries.set(m.sourceKey, [m]);
-  }
+  return assembleVintageManifest(
+    vintageSeriesFingerprints(members, methodologyVersionId, buildIdentity),
+    members.length,
+    methodologyVersionId,
+    buildIdentity,
+    knowledgeTimeCutoff,
+    marketTimeCutoff,
+  );
+}
 
-  const seriesFingerprints: Record<string, string> = {};
-  for (const sourceKey of [...bySeries.keys()].sort()) {
+/**
+ * The per-series fingerprints of buildVintageManifest, sourceKey -> sha256 hex.
+ * Each depends only on its own series' members, so the fingerprints of member
+ * sets with no source key in common can be computed apart and merged (issue
+ * 1785: the freeze hashes the regime series while the head read runs).
+ */
+export function vintageSeriesFingerprints(
+  members: readonly FrozenSourceValue[],
+  methodologyVersionId: string,
+  buildIdentity: string,
+): Map<string, string> {
+  // Issue 1785: group first, then sort each series by the rest of
+  // memberSortKey (coordinate, padded versionId). Within one series every key
+  // shares the `${sourceKey}|` prefix, so this is the order sortedMembers
+  // gives, without building and comparing ~470k full keys in one sort.
+  const grouped = new Map<string, { member: FrozenSourceValue; key: string }[]>();
+  for (const m of members) {
+    const entry = { member: m, key: `${m.marketDate ?? m.marketInstant ?? ""}|${m.versionId.padStart(24, "0")}` };
+    const list = grouped.get(m.sourceKey);
+    if (list) list.push(entry);
+    else grouped.set(m.sourceKey, [entry]);
+  }
+  const fingerprints = new Map<string, string>();
+  for (const [sourceKey, list] of grouped) {
+    list.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     // Issue 1514 (v0.7.1): the keys below are written in sorted order (coordinate, value,
     // versionId; then buildIdentity, methodologyVersionId, points, sourceKey), so JSON.stringify
     // prints the bytes canonicalStringify would, without rebuilding 270k point objects.
-    const points = bySeries.get(sourceKey)!.map((p) => ({
+    const points = list.map(({ member: p }) => ({
       coordinate: p.marketDate ?? p.marketInstant,
       value: p.value,
       versionId: p.versionId,
     }));
-    const seriesPayload = JSON.stringify({ buildIdentity, methodologyVersionId, points, sourceKey });
-    seriesFingerprints[sourceKey] = sha256Hex(seriesPayload);
+    fingerprints.set(sourceKey, sha256Hex(JSON.stringify({ buildIdentity, methodologyVersionId, points, sourceKey })));
   }
+  return fingerprints;
+}
+
+/** The manifest from per-series fingerprints over `memberCount` members (buildVintageManifest's second half). */
+export function assembleVintageManifest(
+  fingerprints: ReadonlyMap<string, string>,
+  memberCount: number,
+  methodologyVersionId: string,
+  buildIdentity: string,
+  knowledgeTimeCutoff: string,
+  marketTimeCutoff: string,
+): { manifest: VintageManifest; manifestBytes: string } {
+  const seriesFingerprints: Record<string, string> = {};
+  for (const sourceKey of [...fingerprints.keys()].sort()) seriesFingerprints[sourceKey] = fingerprints.get(sourceKey)!;
 
   // Normalized to ISO-8601 before hashing (issue #977 AC7): the cutoff this
   // function is called with at freeze time is a JS Date's ISO string, but a
@@ -124,8 +162,8 @@ export function buildVintageManifest(
     buildIdentity,
     knowledgeTimeCutoff: normalizedKnowledgeTimeCutoff,
     marketTimeCutoff,
-    seriesCount: bySeries.size,
-    memberCount: sorted.length,
+    seriesCount: fingerprints.size,
+    memberCount,
     seriesFingerprints,
   };
   const manifestBytes = canonicalStringify(manifestCore);

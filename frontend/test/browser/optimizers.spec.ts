@@ -133,8 +133,8 @@ test.describe("/optimizers against the default answers (issue 1791)", () => {
   test("answers that name v5 are used: today's regime is the API's, and no read names a methodology", async ({ page }) => {
     const asked = await openWith(page, "v5");
     await expect(page.locator("#view .rr-sec__aside").first()).toHaveText("Regime as of Nov 29, 2026");
-    // The bowl prints the composite; the dot sits on the rank, in risk-on.
-    await expect(page.locator("#view .op-now .rm-dial__n")).toHaveText("0.58");
+    // The dot sits on the rank, in risk-on, and the bowl prints that same rank (owner, 2026-12-01), not the composite 0.58.
+    await expect(page.locator("#view .op-now .rm-dial__n")).toHaveText("0.81");
     await expect(page.locator("#view .op-now .rm-dial__svg path.is-on")).toHaveCount(1);
     const reads = asked.filter((u) => u.startsWith("/api/dashboards/"));
     expect(reads.some((u) => u.startsWith("/api/dashboards/optimizers"))).toBe(true);
@@ -146,8 +146,8 @@ test.describe("/optimizers against the default answers (issue 1791)", () => {
     await openWith(page, undefined);
     const day = new Date(`${FILE.regime_model.date}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
     await expect(page.locator("#view .rr-sec__aside").first()).toHaveText(`Regime as of ${day}`);
-    // The data file has no compositeRank: its composite is the label series and the bowl prints it, as before.
-    await expect(page.locator("#view .op-now .rm-dial__n")).toHaveText((+FILE.regime_model.composite!).toFixed(2));
+    // The data file carries compositeRank beside the composite (issue 1798): the dot and the bowl both read the rank.
+    await expect(page.locator("#view .op-now .rm-dial__n")).toHaveText((+FILE.regime_model.compositeRank!).toFixed(2));
   });
 });
 

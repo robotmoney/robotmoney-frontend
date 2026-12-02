@@ -25,6 +25,10 @@
 //   * every backup.json and archive body built with the indexes is
 //     byte-identical, with the same ETag, to the one built without them.
 // The step statements did not change; the indexes change their plans only.
+//
+// Issue 1785: on the same rows, with a junction at day 30, each wide table's
+// junction follow probe reads at most two rows where the step it replaced
+// reads over 100k, and a cold backups listing runs no probe for 50 ms or more.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { gunzipSync } from "node:zlib";
 import { registeredSites } from "../src/db/registry.ts";
@@ -246,6 +250,69 @@ describe("the archive day step at production size (issue 1690)", () => {
       expect(judge(w.table, w.index, result).length).toBeGreaterThan(0);
     });
   }
+
+  // Issue 1785 (stage run 20261130T223819Z): the backups listing asks once whether rows follow the junction. It used
+  // each table's full step to a boundary no row reaches, which counts and sums every row after the junction; on
+  // production's data that passed the 5 s statement timeout and every listing answered 503. The follow probe reads
+  // one row. Here the junction sits at day 30 of the 60, so 30 days of rows follow it.
+  const rowsRead = (table: string, result: ExplainResult): number =>
+    flatten(result.Plan)
+      .filter((n) => n["Relation Name"] === table)
+      .reduce((sum, n) => sum + ((n as PlanNode & { "Actual Rows"?: number })["Actual Rows"] ?? 0) * (n["Actual Loops"] ?? 1), 0);
+  const junctionParams = async (table: string): Promise<unknown[]> => {
+    const prevVin = await lastIdBefore("analytics_data_vintages", dayStart(30), "created_at");
+    if (table === "analytics_vintage_members") {
+      const [r] = await fixtureDb.unsafe(`SELECT coalesce(max(id), 0)::text AS id FROM analytics_vintage_members WHERE vintage_id <= $1`, [prevVin]);
+      return [String(r!.id), prevVin, "9223372036854775807"];
+    }
+    return [await lastIdBefore(table, dayStart(30), table === "source_value_versions" ? "knowledge_time" : "recorded_at"), "9999-12-31T00:00:00Z"];
+  };
+  const followsOf = (table: string): string => {
+    const declaration = registeredSites().find((d) => d.site === `src/analytics/store/public-archive-store:${table}.follows`);
+    if (!declaration?.probe) throw new Error(`no registered follows probe for ${table}`);
+    return declaration.probe.statement;
+  };
+
+  for (const w of WIDE) {
+    test(`${w.table}: the junction's follow probe reads at most a row or two, where the step it replaces counts 30 days of rows (issue 1785)`, async () => {
+      const params = await junctionParams(w.table);
+      for (const generic of [true, false]) {
+        const probe = await explain(followsOf(w.table), params, generic);
+        expect(flatten(probe.Plan).some((n) => n["Relation Name"] === w.table && n["Node Type"] === "Seq Scan"), `${w.table} generic=${generic}`).toBe(false);
+        expect(rowsRead(w.table, probe), `${w.table} generic=${generic}`).toBeLessThanOrEqual(2);
+      }
+      // Red control: the step the listing used, on the same watermark, reads every row after it.
+      const [a, x, y] = params;
+      const stepParams = w.table === "analytics_vintage_members" ? [a, x, y, a, a] : [a, x, a, a, a];
+      expect(rowsRead(w.table, await explain(stepOf(w.table), stepParams, false))).toBeGreaterThan(100_000);
+    });
+  }
+
+  test("a cold backups listing past the junction runs no statement for 50 ms or more (issue 1785)", async () => {
+    const [{ db }] = await fixtureDb<{ db: string }[]>`SELECT current_database() AS db`;
+    await adminExec("CREATE EXTENSION IF NOT EXISTS pg_stat_statements", db);
+    const watermarks: Record<string, string> = {};
+    for (const t of ["analytics_output_snapshots", "analytics_report_snapshots", "analytics_ledger_runs", "analytics_ledger_methodology_versions", "analytics_data_vintages"])
+      watermarks[t] = await lastIdBefore(t, dayStart(30), "created_at");
+    watermarks.source_value_versions = await lastIdBefore("source_value_versions", dayStart(30), "knowledge_time");
+    watermarks.analytics_overwrite_events = await lastIdBefore("analytics_overwrite_events", dayStart(30), "recorded_at");
+    watermarks.analytics_vintage_members = String((await junctionParams("analytics_vintage_members"))[0]);
+    _setArchiveJunctionForTests({ id: `${dayStart(30).slice(0, 10)}T120000Z`, watermarks });
+    try {
+      await adminExec("SELECT pg_stat_statements_reset()", db);
+      const ids = await listBackupIds();
+      expect(ids).toContain(`${dayStart(30).slice(0, 10)}T120000Z`);
+      const [slowest] = await adminExec(
+        `SELECT max(max_exec_time)::float8 AS ms, count(*)::int AS statements FROM pg_stat_statements
+          WHERE dbid = (SELECT oid FROM pg_database WHERE datname = '${db}') AND query LIKE '%EXISTS%'`,
+        db,
+      );
+      expect(Number(slowest!.statements)).toBeGreaterThan(0);
+      expect(Number(slowest!.ms)).toBeLessThan(50);
+    } finally {
+      _setArchiveJunctionForTests(null);
+    }
+  });
 
   test("one cold build over 60 days runs no statement for 1 s or more, and every record and body is byte-identical without the indexes", async () => {
     const [{ db }] = await fixtureDb<{ db: string }[]>`SELECT current_database() AS db`;

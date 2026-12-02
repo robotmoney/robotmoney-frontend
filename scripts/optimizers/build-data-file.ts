@@ -18,6 +18,7 @@ import { computePortfolioBacktests, type PortfolioBacktestsStageInput } from "..
 import { REGIME_PORTFOLIO_BACKTESTS } from "../../backend/src/analytics/analyze/regime-versions.ts";
 import { buildOutputArtifact } from "../../backend/src/analytics/output-snapshots.ts";
 import { shapeOptimizers, type OptimizersSnapshot } from "../../packages/analyst-sdk/src/report/optimizers.ts";
+import { servedComposite } from "../../packages/analyst-sdk/src/report/regime-snapshots.ts";
 import type { Point } from "../../backend/src/analytics/types.ts";
 
 const ROOT = join(import.meta.dir, "../..");
@@ -28,12 +29,13 @@ export const DATA_FILE = join(ROOT, "frontend/public/data/optimizers.json");
 const SOURCE = "fixture optimizers-page (csv-backups 2026-11-17T000000Z) and lex-equity-golden v5 labels";
 
 /**
- * The data file: the served snapshot without its `run`. Its regime_model has no
- * compositeRank (issue 1798): the committed file is not regenerated, and its
- * `composite` is the element's frozen figure, the series the label is cut on
- * (the v5 rank), which the page reads as the dial value.
+ * The data file: the served snapshot without its `run`. Its regime_model carries
+ * both figures as GET /api/dashboards/optimizers serves them (issue 1798):
+ * `compositeRank`, the element's frozen figure the label is cut on (the dial's
+ * dot), and `composite`, the 1/n panel mean on the as-of day (the bowl's number),
+ * servedComposite over the golden's panel indices on that day.
  */
-export type OptimizersDataFile = Omit<OptimizersSnapshot, "run" | "regime_model"> & { regime_model: Omit<OptimizersSnapshot["regime_model"], "compositeRank"> };
+export type OptimizersDataFile = Omit<OptimizersSnapshot, "run">;
 
 /** The stage's input from the fixture: the golden's v5 labels on a full daily axis and the five stored price series. */
 export function fixtureInput(): PortfolioBacktestsStageInput {
@@ -62,9 +64,18 @@ export function fixtureInput(): PortfolioBacktestsStageInput {
 export function buildDataFile(): OptimizersDataFile {
   const element = computePortfolioBacktests(fixtureInput(), REGIME_PORTFOLIO_BACKTESTS.v5!);
   const { checksum } = buildOutputArtifact("portfolio_backtests", [element]);
-  const { run: _run, ...snap } = shapeOptimizers(element, { checksum, run: { runId: "", artifactId: "", vintageId: null, methodology: element.methodology } });
-  const { compositeRank, ...model } = snap.regime_model;
-  return { ...snap, regime_model: { ...model, source: SOURCE, composite: compositeRank } };
+  const composite = goldenComposite(element.regime_model.date, element.regime_model.composite);
+  const { run: _run, ...snap } = shapeOptimizers(element, { checksum, run: { runId: "", artifactId: "", vintageId: null, methodology: element.methodology }, composite });
+  return { ...snap, regime_model: { ...snap.regime_model, source: SOURCE } };
+}
+
+/** The served composite (the 1/n panel mean, servedComposite) of the golden's v5 row on `date`, whose stored figure is `rank`. */
+export function goldenComposite(date: string, rank: number | null): number | null {
+  const golden = JSON.parse(readFileSync(LEX_GOLDEN, "utf8")) as { dates: string[]; panels: Record<string, { index: (number | null)[] }> };
+  const i = golden.dates.indexOf(date);
+  if (i < 0) throw new RangeError(`the golden has no row on ${date}`);
+  const at = (p: string) => golden.panels[p]?.index[i] ?? null;
+  return servedComposite({ version: "v5", composite: rank, macroIndex: at("macro"), onchainIndex: at("onchain"), factorIndex: at("factor") }).composite;
 }
 
 /** The first path where two JSON values differ (numbers compared as doubles), or null when they are equal. */

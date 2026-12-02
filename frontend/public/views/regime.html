@@ -104,8 +104,9 @@
                      @keydown.escape="point = null; pinned = null">
                   <div class="rm-dial__arc" x-ref="arc">
                     <div class="rm-dial__svg" x-html="svg()"></div>
-                    <!-- The reading in the bowl: the composite (the dot marks its
-                         rank), with the regime it reads as under it. -->
+                    <!-- The reading in the bowl: the number the dot marks (the
+                         composite's rank since 2018, or the composite from an
+                         older API), with the regime it reads as under it. -->
                     <p class="rm-dial__v">
                       <b class="rm-dial__n" x-text="reading()"></b>
                       <span class="rm-dial__name" x-text="regimeLabel(latest.regime)"></span>
@@ -126,9 +127,9 @@
               <template x-if="!dialModel()">
                 <p class="rr-stat__v rv__today-v"><i class="rv__regime-dot" :style="`background:${regimeColor(latest.regime)}`" aria-hidden="true"></i><span x-text="regimeLabel(latest.regime)"></span></p>
               </template>
-              <!-- With the dial, its bowl carries the composite, so this line says what
-                   the number is; without it, the line carries the number too. -->
-              <p class="rr-stat__sub" x-show="dialModel()">The composite: the mean of the macro, on-chain and equity factor indices</p>
+              <!-- With the dial, its bowl carries the number its dot marks, so this line
+                   says what that number is; without it, the line carries the composite. -->
+              <p class="rr-stat__sub" x-show="dialModel()" x-text="dialModel()?.ranked ? 'The composite\'s rank among every day since 2018, which the label is cut on' : 'The composite: the mean of the macro, on-chain and equity factor indices'">The composite: the mean of the macro, on-chain and equity factor indices</p>
               <p class="rr-stat__sub" x-show="!dialModel()">Composite <b x-text="latest.composite == null ? '—' : latest.composite.toFixed(2)"></b></p>
             </div>
             <!-- The session page's Market context component, fed index levels

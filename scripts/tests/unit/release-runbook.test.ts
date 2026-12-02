@@ -146,10 +146,11 @@ describe("a release runbook only adds", () => {
     const steps = text.slice(text.indexOf("\nsteps:") + 1);
     writeFileSync(releaseRunbookPath("v9.9.9", dir), `release: v9.9.9\nrecovery: fix forward\ntemplate: kitchen-sink\n${SCOPE}${steps}`);
     expect(loadReleaseRunbook("v9.9.9", dir).steps.map((s) => s.id)).toEqual(ids);
-    const q01 = steps.indexOf('  - id: "Q01-lockfile"');
+    // Q02-dump, not Q01-lockfile: from v0.12.0 Q13a-site-bundle waits for Q01 by name, so dropping Q01 refuses on its after list first.
     const q02 = steps.indexOf('  - id: "Q02-dump"');
-    writeFileSync(releaseRunbookPath("v9.9.9", dir), `release: v9.9.9\nrecovery: fix forward\n${SCOPE}${steps.slice(0, q01)}${steps.slice(q02)}`);
-    expect(() => loadReleaseRunbook("v9.9.9", dir)).toThrow("template step Q01-lockfile is missing");
+    const q03 = steps.indexOf('  - id: "Q03-stage-up"');
+    writeFileSync(releaseRunbookPath("v9.9.9", dir), `release: v9.9.9\nrecovery: fix forward\n${SCOPE}${steps.slice(0, q02)}${steps.slice(q03)}`);
+    expect(() => loadReleaseRunbook("v9.9.9", dir)).toThrow("template step Q02-dump is missing");
   });
 });
 
@@ -228,7 +229,11 @@ describe("the web template", () => {
     expect(at.every((i) => i >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
     for (const s of web.steps) {
-      const k = template.steps.find((t) => t.id === s.id)!;
+      const full = template.steps.find((t) => t.id === s.id)!;
+      // The web template stays in sequence (it declares no after): kitchen-sink's side-by-side checks from v0.12.0
+      // (issue 1785) are not part of the subset's comparison.
+      const { after: _kAfter, afterSince: _kAfterSince, ...withoutAfter } = full;
+      const k = full.afterSince === "v0.12.0" ? (withoutAfter as RunbookStep) : full;
       if (!SITE_ONLY.includes(s.id) && !SINCE_WINDOW.includes(s.id)) {
         expect(s).toEqual(k);
         continue;
@@ -473,16 +478,21 @@ describe("a step's after list", () => {
     expect("errors" in since && since.errors.join()).toContain("afterSince goes with after");
   });
 
-  test("the template's read-only SDK checks wait only for READY, from release v0.7.3 on", () => {
+  test("the template's read-only SDK checks wait only for READY from release v0.7.3 on, and for the site check too from v0.12.0", () => {
     for (const id of SDK) {
       const s = template.steps.find((x) => x.id === id)!;
-      expect(s.after, id).toEqual([id.startsWith("Q") ? "Q23-ready" : "C11-ready"]);
+      const q = id.startsWith("Q");
+      expect(s.after, id).toEqual(q ? ["Q23-ready", "Q24c-site-check"] : ["C11-ready", "C12c-site-check"]);
+      expect(s.afterChangedSince, id).toBe("v0.12.0");
+      expect(s.afterBefore, id).toEqual([q ? "Q23-ready" : "C11-ready"]);
       expect(s.afterSince, id).toBe("v0.7.3");
       expect(s.irreversible, id).toBe(false);
     }
-    // From v0.9.2 (issue 1684) the analytics load watch and the database checks wait only for READY too; every other
-    // template step waits for every earlier one, as before.
-    expect(template.steps.filter((s) => s.after !== undefined).map((s) => s.id)).toEqual([
+    // From v0.9.2 (issue 1684) the analytics load watch and the database checks wait only for READY too. From v0.12.0
+    // (issue 1785) the site bundle builds beside stage's preparation, the capture checkout beside the target's, and the
+    // read-only checks after the probe grade side by side (the next describe). Every other template step waits for
+    // every earlier one, as before.
+    expect(template.steps.filter((s) => s.after !== undefined && s.afterSince !== "v0.12.0").map((s) => s.id)).toEqual([
       "Q34a-analytics-load", "Q35-archive-routes", "Q36-sdk-quickstart", "Q37-sdk-tests", "Q37a-db-stats", "Q37b-jobs-plans",
       "C23-archive-routes", "C24-sdk-quickstart", "C25-sdk-tests", "C25a-db-stats",
     ]);
@@ -807,5 +817,108 @@ describe("the release's own site bundle: the web key and the webRelease steps (i
   test("webRelease is a boolean", () => {
     const raw = { ...step("Q24c-site-check"), webRelease: "yes" };
     expect(parseStep(raw, "t")).toEqual({ errors: ["t Q24c-site-check: webRelease is a boolean"] });
+  });
+
+  // The first runbook that declares `web: release` (tracking issue 1785): it carries every webRelease step, in the
+  // template's order, unchanged; its hash is the one its file would have under web: serving.
+  describe("v0.12.0 (issue 1785)", () => {
+    const text = readFileSync(releaseRunbookPath("v0.12.0"), "utf8");
+    const rb = loadReleaseRunbook("v0.12.0");
+    test("loads, sets web: release, names kitchen-sink and only adds to it", () => {
+      expect(rb.web).toBe("release");
+      expect(rb.template).toBe("kitchen-sink");
+      expect(checkAddOnly(template, rb)).toEqual([]);
+      expect(twinProblems(rb.steps, "v0.12.0")).toEqual([]);
+    });
+    test("carries the eight webRelease steps of the template, unchanged and in the template's order", () => {
+      const rbIds = rb.steps.map((s) => s.id);
+      for (const id of NEW) {
+        const s = rb.steps.find((x) => x.id === id);
+        expect(s, id).toBeDefined();
+        expect(s!.webRelease, id).toBe(true);
+        expect(s!.added, id).toBeUndefined();
+        expect(s!.cmds, id).toEqual(step(id).cmds);
+      }
+      expect(NEW.map((id) => rbIds.indexOf(id))).toEqual([...NEW.map((id) => rbIds.indexOf(id))].sort((a, b) => a - b));
+      // red: the runbook without one of them is refused.
+      expect(checkAddOnly(template, { ...rb, steps: rb.steps.filter((s) => s.id !== "C12c-site-check") }).join()).toContain("template step C12c-site-check is missing");
+    });
+    test("the step-list hash is a sha256 that the web key does not move, and an edit of a step does", () => {
+      const h = stepListHash(rb.steps);
+      expect(h).toMatch(/^[0-9a-f]{64}$/);
+      expect(stepListHash(parseReleaseRunbook(text.replace("\nweb: release\n", "\nweb: serving\n"), "v0.12.0").steps)).toBe(h);
+      expect(stepListHash(parseReleaseRunbook(text.replace("\nweb: release\n", "\n"), "v0.12.0").steps)).toBe(h);
+      expect(stepListHash(rb.steps.map((s) => (s.id === "Q24b-site-bundle-deploy" ? { ...s, cmds: [["true"]] } : s)))).not.toBe(h);
+    });
+  });
+});
+
+// Issue 1785 (owner, 2026-11-30: "update this on the qa branch ... as we are optimizing the runbook"): independent steps run
+// side by side from v0.12.0. Earlier runbooks keep them in sequence (afterSince), and their pinned hashes do not move.
+describe("the steps that run side by side from v0.12.0 (issue 1785)", () => {
+  const PARALLEL: Record<string, string[]> = {
+    "Q13a-site-bundle": ["Q01-lockfile"],
+    "Q09-capture-checkout": ["Q05-scope"], "Q10-capture-identity": ["Q09-capture-checkout"], "Q11-capture-install": ["Q10-capture-identity"],
+    "P05-capture-identity": ["P04-capture-checkout"], "P06-capture-install": ["P05-capture-identity"],
+    "Q26-verify-version": ["Q25-probe-grade"], "Q27-verify-product": ["Q25-probe-grade"], "Q28-log-verdict": ["Q25-probe-grade"],
+    "Q29-soak-record": ["Q25-probe-grade"], "Q30-compare-baseline": ["Q25-probe-grade"], "Q31-host-guards": ["Q25-probe-grade"],
+    "C14-verify-version": ["C13-probe-grade"], "C15-verify-product": ["C13-probe-grade"], "C16-log-verdict": ["C13-probe-grade"],
+    "C17-soak-record": ["C13-probe-grade"], "C18-compare-baseline": ["C13-probe-grade"], "C19-host-guards": ["C13-probe-grade"],
+  };
+  test("kitchen-sink declares exactly these after lists, each afterSince v0.12.0, none on an irreversible step", () => {
+    const got = Object.fromEntries(template.steps.filter((s) => s.afterSince === "v0.12.0").map((s) => [s.id, s.after]));
+    expect(got).toEqual(PARALLEL);
+    for (const id of Object.keys(PARALLEL)) expect(template.steps.find((s) => s.id === id)!.irreversible, id).toBe(false);
+    expect(twinProblems(template.steps, "kitchen-sink")).toEqual([]);
+  });
+  test("a QA step that waits only for stage's preparation has a twin with no after; any other after list must match its twin's", () => {
+    const tw = (fn: (s: RunbookStep) => RunbookStep) => twinProblems(template.steps.map(fn), "t").join();
+    expect(tw((s) => (s.id === "P04-capture-checkout" ? { ...s, after: ["P03-install"], afterSince: "v0.12.0" } : s))).toContain("Q09-capture-checkout and P04-capture-checkout differ");
+    expect(tw((s) => (s.id === "C16-log-verdict" ? { ...s, after: ["C12-site"] } : s))).toContain("Q28-log-verdict and C16-log-verdict differ");
+  });
+  test("v0.6.2, v0.7.0, v0.10.0 and v0.11.0 keep their steps in sequence and only add; v0.10.0's pinned hash is unchanged", () => {
+    for (const r of ["v0.6.2", "v0.7.0", "v0.10.0", "v0.11.0"]) {
+      const rb = loadReleaseRunbook(r);
+      expect(checkAddOnly(template, rb), r).toEqual([]);
+      for (const id of Object.keys(PARALLEL)) expect(rb.steps.find((s) => s.id === id)?.after, `${r} ${id}`).toBeUndefined();
+    }
+    expect(stepListHash(loadReleaseRunbook("v0.10.0").steps)).toBe("1192e172e6a4c409c41f46e503b566a7fba4cc46cc6b63de1228e18c2cfdc539");
+  });
+  test("v0.12.0 carries every after list; a v0.12.0 runbook without one is an edit", () => {
+    const rb = loadReleaseRunbook("v0.12.0");
+    for (const [id, after] of Object.entries(PARALLEL)) expect(rb.steps.find((s) => s.id === id)!.after, id).toEqual(after);
+    expect(checkAddOnly(template, { ...rb, steps: rb.steps.map((s) => (s.id === "Q27-verify-product" ? { ...s, after: undefined, afterSince: undefined } : s)) }).join()).toContain("Q27-verify-product");
+  });
+});
+
+// Stage run 20261130T223819Z (issue 1785): Q36-sdk-quickstart read the public origin inside Q24b's 1.3 s site swap and
+// got a 502. From v0.12.0 the read-only checks through the public origin (Q35 to Q37, C23 to C25) also wait for the site
+// check, which ends after any swap. afterChangedSince/afterBefore let an earlier runbook keep the after list it ran.
+describe("afterChangedSince: a template step's after list changed from one release on (issue 1785)", () => {
+  const SDK_CHECKS = ["Q35-archive-routes", "Q36-sdk-quickstart", "Q37-sdk-tests", "C23-archive-routes", "C24-sdk-quickstart", "C25-sdk-tests"];
+  test("v0.12.0 carries the new lists; v0.9.2, v0.10.0 and v0.11.0 keep the old ones and still only add", () => {
+    const rb = loadReleaseRunbook("v0.12.0");
+    for (const id of SDK_CHECKS) expect(rb.steps.find((s) => s.id === id)!.after, id).toEqual(id.startsWith("Q") ? ["Q23-ready", "Q24c-site-check"] : ["C11-ready", "C12c-site-check"]);
+    expect(checkAddOnly(template, rb)).toEqual([]);
+    expect(twinProblems(rb.steps, "v0.12.0")).toEqual([]);
+    for (const r of ["v0.10.0", "v0.11.0"]) {
+      const old = loadReleaseRunbook(r);
+      for (const id of SDK_CHECKS) expect(old.steps.find((s) => s.id === id)!.after, `${r} ${id}`).toEqual([id.startsWith("Q") ? "Q23-ready" : "C11-ready"]);
+      expect(checkAddOnly(template, old), r).toEqual([]);
+    }
+    expect(stepListHash(loadReleaseRunbook("v0.10.0").steps)).toBe("1192e172e6a4c409c41f46e503b566a7fba4cc46cc6b63de1228e18c2cfdc539");
+  });
+  test("red: v0.12.0 with the old list is an edit, an older runbook with any third list is an edit, and the two fields go together", () => {
+    const rb = loadReleaseRunbook("v0.12.0");
+    const oldList = { ...rb, steps: rb.steps.map((s) => (s.id === "Q36-sdk-quickstart" ? { ...s, after: ["Q23-ready"] } : s)) };
+    expect(checkAddOnly(template, oldList).join()).toContain("Q36-sdk-quickstart differs from the template's step");
+    const v011 = loadReleaseRunbook("v0.11.0");
+    const wrong = { ...v011, steps: v011.steps.map((s) => (s.id === "Q36-sdk-quickstart" ? { ...s, after: ["Q23-ready", "Q37-sdk-tests"] } : s)) };
+    expect(checkAddOnly(template, wrong).join()).toContain("Q36-sdk-quickstart differs from the template's step");
+    const q36 = template.steps.find((s) => s.id === "Q36-sdk-quickstart")!;
+    const raw = { ...q36 } as Record<string, unknown>;
+    delete raw.afterBefore;
+    expect(JSON.stringify(parseStep(raw, "t"))).toContain("afterChangedSince and afterBefore go together");
+    expect(JSON.stringify(parseStep({ ...q36, afterChangedSince: "next" }, "t"))).toContain("afterChangedSince is a release name");
   });
 });
