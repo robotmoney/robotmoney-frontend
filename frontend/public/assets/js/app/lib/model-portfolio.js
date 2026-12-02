@@ -14,6 +14,10 @@
 //             was briefed with).
 //   inception the date the first targets on record took effect (the first
 //             change in targetRecord).
+//   regime    GET /api/dashboards/regime-snapshots?range=1, used only when it
+//             names methodology v5 (as /optimizers does): latest.regime and
+//             latest.date, the regime the targets' risk-on share follows.
+//             Else the latest session's regimeSummary.regime.
 //
 // No record of applied target changes is served (#1786). The record here is
 // derived from what is: every session carries referenceAllocation, the targets
@@ -96,6 +100,22 @@ export function fmtPct1(v) {
 /** @param {number} v */
 const tenth = (v) => Math.round(v * 10) / 10;
 
+// Each value to a tenth, the tenths summing to the rounded total: the largest
+// remainders take the spare tenths. Rounding each alone printed a swarm
+// average of 51.0 + 5.7 + 24.7 + 18.7 = 100.1%.
+/** @param {Record<string, number>} values @returns {Record<string, number>} */
+export function tenthsKeepingTotal(values) {
+  const keys = Object.keys(values);
+  const want = Math.round(keys.reduce((t, k) => t + values[k] * 10, 0));
+  const floors = keys.map((k) => ({ k, f: Math.floor(values[k] * 10 + 1e-9), r: values[k] * 10 - Math.floor(values[k] * 10 + 1e-9) }));
+  let spare = want - floors.reduce((t, x) => t + x.f, 0);
+  floors.slice().sort((a, b) => b.r - a.r).forEach((x) => { if (spare > 0) { x.f += 1; spare -= 1; } });
+  /** @type {Record<string, number>} */
+  const out = {};
+  for (const x of floors) out[x.k] = x.f / 10;
+  return out;
+}
+
 // ── the targets in force ────────────────────────────────────────────────────
 
 /**
@@ -167,6 +187,17 @@ export function riskOnShare(rows) {
 export const REGIME_RISK_ON = { risk_off: 5, neutral: 50, risk_on: 95 };
 /** @type {Record<string, string>} */
 export const REGIME_LABEL = { risk_off: "Risk-off", neutral: "Neutral", risk_on: "Risk-on" };
+
+// Today's regime from the regime API, only when it names methodology v5: the
+// model the risk-on shares and /optimizers come from. An API that names no
+// methodology serves v4 by default, and a v4 label would contradict both.
+/** @param {any} snap @returns {{ state: string, date: string } | null} */
+export function regimeReading(snap) {
+  const l = snap?.latest;
+  return snap?.methodology === "v5" && l && REGIME_RISK_ON[l.regime] != null && l.date
+    ? { state: String(l.regime), date: String(l.date).slice(0, 10) }
+    : null;
+}
 /** @param {string | null} key */
 export const regimeHue = (key) => (key && REGIME[/** @type {keyof typeof REGIME} */ (key)]) || null;
 
@@ -189,8 +220,10 @@ export function modelSession(s) {
   /** @type {Record<string, number> | null} */
   let avg = null;
   if (fromSession) {
-    avg = {};
-    for (const [b, bps] of Object.entries(fromSession.bpsByBucket)) if (bps != null) avg[b] = tenth(bps / 100);
+    /** @type {Record<string, number>} */
+    const raw = {};
+    for (const [b, bps] of Object.entries(fromSession.bpsByBucket)) if (bps != null) raw[b] = bps / 100;
+    avg = tenthsKeepingTotal(raw);
   }
   const ra = s.referenceAllocation ?? s.reference_allocation ?? null;
   /** @type {Record<string, number>} */
@@ -381,6 +414,50 @@ export function targetRecord(sessions, dto) {
     }
   }
   return out;
+}
+
+// ── the history's geometry ──────────────────────────────────────────────────
+
+// Where a day sits across a range, 0 to 100, and the day at a point: the
+// chart, its change rules, the advice lane and the readout share one scale.
+/** @param {string} iso @param {string} from @param {string} to */
+export function leftOf(iso, from, to) {
+  const t0 = dayMs(from);
+  const span = Math.max(DAY, dayMs(to) - t0);
+  return Math.max(0, Math.min(100, ((dayMs(iso) - t0) / span) * 100));
+}
+/** @param {number} pct @param {string} from @param {string} to */
+export function dayAt(pct, from, to) {
+  const t0 = dayMs(from);
+  const span = Math.max(DAY, dayMs(to) - t0);
+  const p = Math.max(0, Math.min(100, pct));
+  return isoDay(t0 + Math.round(((p / 100) * span) / DAY) * DAY);
+}
+// The targets in force on a day: the last change on or before it.
+/** @template {{ date: string }} C @param {C[]} changes @param {string} iso @returns {C | null} */
+export function inForceOn(changes, iso) {
+  /** @type {C | null} */
+  let on = null;
+  for (const c of changes) if (c.date <= iso) on = c;
+  return on;
+}
+// Every sleeve a change held before or after it, in the published order, with
+// the weight it moved from (null when the targets were first set), the weight
+// it moved to, the move, and "new" or "removed" for a sleeve that opened or
+// closed with it.
+/** @param {any} c */
+export function changeRows(c) {
+  const from = c.from ?? null;
+  const moved = new Map(changeMoves(c).map((m) => [m.bucket, m]));
+  const keys = [...new Set([...Object.keys(c.weights), ...Object.keys(from ?? {})])]
+    .filter((k) => (c.weights[k] ?? 0) > 0 || (from?.[k] ?? 0) > 0)
+    .sort((a, b) => bucketRank(a) - bucketRank(b));
+  return keys.map((k) => ({ bucket: k, name: bucketLabel(k), hue: bucketHue(k) })).map((b) => {
+    const was = from ? from[b.bucket] ?? 0 : null;
+    const now = c.weights[b.bucket] ?? 0;
+    const m = moved.get(b.bucket);
+    return { ...b, was, now, diff: m ? m.diff : 0, note: m ? m.note : "" };
+  });
 }
 
 // Every sleeve the record holds, in the published order: a closed sleeve

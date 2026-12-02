@@ -112,8 +112,8 @@ const TARGETS: AllocationFramework = {
   asOf: "2026-11-04", source: "seed", managed: true, provenance: null,
 };
 // A sleeve's hue is keyed by the sleeve (bucketHue, RM-224): Risk-off assets
-// slate, Crypto cyan, US equities emerald, Gold pale gold.
-const TARGET_RGB = ["rgb(126, 136, 158)", "rgb(0, 229, 255)", "rgb(16, 185, 129)", "rgb(240, 220, 160)"];
+// teal, Crypto cyan, US equities emerald, Gold pale gold.
+const TARGET_RGB = ["rgb(95, 179, 161)", "rgb(0, 229, 255)", "rgb(16, 185, 129)", "rgb(240, 220, 160)"];
 
 function loadGolden<T>(route: string): T {
   const goldens = JSON.parse(readFileSync(join(repoRoot, "goldens/api-goldens.json"), "utf8")) as {

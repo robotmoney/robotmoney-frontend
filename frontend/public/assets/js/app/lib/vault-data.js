@@ -87,7 +87,7 @@ export const VAULTS = [
     legacyName: "Fixed Income",
     bucket: "conservative_defi_yield",
     key: "defi-yield",
-    color: SERIES.slate,
+    color: SERIES.teal,
     category: "Lending",
     // The ERC-4626 vault on Base; source of truth frontend/public/skill.md.
     baseAddress: "0x4f835c9f54bcf17daf9040f60cb72951ccbb49dd",

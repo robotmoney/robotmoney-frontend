@@ -145,13 +145,15 @@ test("holdings read today: the ring, the table and the chart share one holding i
   await expect(rows.locator("th")).toHaveText(["WOON", "PEAQ", "USDC"]);
   await expect(page.locator(".sbj__hold tfoot")).toContainText("$43,915");
   // An asset in a sleeve wears the sleeve's hue (USDC: Risk-off assets,
-  // slate); one in no live sleeve wears a hue no sleeve uses.
+  // teal); one in no live sleeve wears a hue no sleeve uses, and never grey,
+  // which is retired as a data colour.
   const swatch = (token: string) => page.locator(".sbj__hold tbody th").filter({ hasText: new RegExp(`^${token}$`) }).locator("i").evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(await swatch("USDC")).toBe("rgb(126, 136, 158)");
-  const sleeveHues = ["rgb(126, 136, 158)", "rgb(0, 229, 255)", "rgb(16, 185, 129)", "rgb(240, 220, 160)", "rgb(232, 166, 64)"];
+  expect(await swatch("USDC")).toBe("rgb(95, 179, 161)");
+  const sleeveHues = ["rgb(95, 179, 161)", "rgb(0, 229, 255)", "rgb(16, 185, 129)", "rgb(240, 220, 160)", "rgb(232, 166, 64)"];
   expect(sleeveHues).not.toContain(await swatch("WOON"));
   expect(sleeveHues).not.toContain(await swatch("PEAQ"));
   expect(await swatch("WOON")).not.toBe(await swatch("PEAQ"));
+  for (const t of ["WOON", "PEAQ"]) expect(await swatch(t)).not.toBe("rgb(126, 136, 158)");
 
   // Focus one holding from the legend: its arc stays, the rest recede, and
   // its table row lights.

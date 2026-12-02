@@ -72,10 +72,12 @@ const LEGACY_LABELS = {
 };
 
 // One hue per sleeve, keyed by the sleeve, so a sleeve keeps its colour on
-// every page and through any change in the published order (RM-224).
+// every page and through any change in the published order (RM-224). Risk-off
+// assets is teal, a calm green for the largest mass (David, 2 Dec 2026): grey
+// is retired as a data colour.
 /** @type {Record<string, string>} */
 const BUCKET_HUES = {
-  conservative_defi_yield: SERIES.slate,
+  conservative_defi_yield: SERIES.teal,
   agent_tokens: SERIES.sand,
   protocol_tokens: PALETTE.accent,
   real_world_assets: SERIES.emerald,

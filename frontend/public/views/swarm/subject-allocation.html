@@ -225,6 +225,7 @@
                     <span class="rr-sr" x-text="dotsText(stanceDots(latestRow, latestTakes))"></span>
                     <span x-text="viewCount(latestRow, latestTakes)"></span>
                   </p>
+                  <template x-if="riskOnLine(latestRow)"><p class="rr-note sma__riskon" x-text="riskOnLine(latestRow)"></p></template>
                   <template x-if="disagreement(latestRow, latestTakes)">
                     <div>
                       <p class="rr-k rr-sub sma__disagree-k">Where they disagree</p>

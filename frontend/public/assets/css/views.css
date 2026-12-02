@@ -2982,6 +2982,8 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .mpf .rr-table tfoot th, .mpf .rr-table tfoot td { font-weight: 500; color: var(--color-text); border-top: 1px solid var(--color-border-light); }
 .mpf__holds { color: var(--color-text-soft); font-size: 0.875rem; }
 .mpf .rr-table .mpf__holds-sm { display: none; }
+/* A sleeve's swatch and name hold one line beside what it holds. */
+.mpf .mpf__targets tbody th { white-space: nowrap; }
 .mpf__status { margin: 1rem 0 0; padding: 0.875rem 1rem; border: 1px solid var(--color-border); background: var(--color-surface);
   font-size: 0.875rem; line-height: 1.6; color: var(--color-text); }
 .mpf__status--row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; }
@@ -2994,52 +2996,103 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .mpf__skelhist { height: 26rem; }
 @media (max-width: 860px) { .mpf__skelmix { grid-template-columns: minmax(0, 1fr); } .mpf__skelring { width: 11.5rem; justify-self: center; } }
 
-/* Target history: change markers over the plot, labels under it. */
-.mpf .rr-area__frame { grid-template-rows: 16rem 1.75rem; }
-.mpf__marks { position: relative; height: 2.75rem; margin-left: 2.75rem; }
-.mpf__mark { position: absolute; top: 0.5rem; width: 1.75rem; height: 1.75rem; margin-left: -0.875rem; display: grid; place-items: center;
-  padding: 0; border: 1px solid var(--color-text); border-radius: 50%; background: var(--color-void); color: var(--color-text);
-  font-family: var(--font-mono); font-size: 0.875rem; line-height: 1; cursor: pointer; }
+/* Target history (RM-224): a date tab over the chart for each change, with a
+   rule through the bands; a readout under the pointer; the judge's advice as
+   a lane of points under the chart; the change picked opens right below it,
+   its pointer on the change. */
+.mpf__histsum { margin: 0 0 1.25rem; font-size: 1rem; color: var(--color-text-soft); }
+/* Rows: the judge's lane, the change tabs, the bands, the dates. */
+.mpf .rr-area__frame.mpf__frame { grid-template-rows: 1.5rem 2.25rem 18rem 1.75rem; }
+.mpf__frame .rr-area__y, .mpf__frame .rr-area__plot { grid-row: 3; }
+.mpf__frame .rr-area__x { grid-row: 4; }
+.mpf__advlegend { margin: 0 0 0.375rem 2.75rem; }
+.mpf__bands svg { animation: mpf-bands-in 420ms var(--ease-out-expo) both; }
+@keyframes mpf-bands-in { from { opacity: 0; clip-path: inset(0 6% 0 0); } to { opacity: 1; clip-path: inset(0 0 0 0); } }
+.mpf__rule { position: absolute; top: -0.5rem; bottom: 0; width: 1px; margin-left: -0.5px; background: rgba(242, 244, 249, 0.32);
+  pointer-events: none; transition: background-color 200ms var(--ease-out-expo); }
+.mpf__rule.is-on { background: var(--color-text); }
+.mpf__marks { position: relative; grid-row: 2; grid-column: 2; }
+.mpf__mark { position: absolute; bottom: 0.5rem; transform: translateX(-50%); padding: 0.3125rem 0.5rem; border: 1px solid var(--color-border-light);
+  border-radius: 0; background: var(--color-void); color: var(--color-text-soft); font-family: var(--font-mono); font-size: 0.6875rem;
+  letter-spacing: 0.08em; text-transform: uppercase; line-height: 1; white-space: nowrap; cursor: pointer;
+  transition: background-color 200ms var(--ease-out-expo), color 200ms var(--ease-out-expo), border-color 200ms var(--ease-out-expo); }
+.mpf__mark.is-start { transform: none; }
+.mpf__mark.is-end { transform: translateX(-100%); }
 .mpf__mark::before { content: ""; position: absolute; inset: -0.5rem; }
-.mpf__mark[aria-pressed="true"] { background: var(--color-text); color: var(--color-void); }
-.mpf__mark:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
-/* A mark at the plot's left edge sits on the y-axis gutter, not over it. */
-.mpf__lane { position: relative; margin-left: 2.75rem; height: 2.5rem; font-size: 0.875rem; color: var(--color-text-soft); }
-.mpf__flag { position: absolute; top: 0.5rem; transform: translateX(-100%); padding-right: 0.5rem; white-space: nowrap;
-  border-right: 1px dashed var(--color-text-muted); }
-.mpf__flag.is-right { transform: none; padding: 0 0 0 0.5rem; border-right: 0; border-left: 1px dashed var(--color-text-muted); }
-.mpf__dash { width: 0 !important; height: 0.75rem !important; background: none !important; border-left: 1px dashed var(--color-text); }
+.mpf__mark:hover { border-color: var(--color-text); color: var(--color-text); }
+.mpf__mark[aria-pressed="true"] { background: var(--color-text); border-color: var(--color-text); color: var(--color-void); }
+.mpf__mark:focus-visible { outline: 2px solid var(--color-text); outline-offset: 3px; }
+.mpf__tip { min-width: 15rem; }
+.mpf__tipadv { display: flex; align-items: center; gap: 0.5rem; margin: 0.5rem 0 0; padding-top: 0.5rem; border-top: 1px solid var(--color-border);
+  font-family: var(--font-mono); font-size: 0.6875rem; color: var(--color-text-soft); }
+/* The judge's advice: a round point per session (a reading, not an identity). */
+.mpf__lanek { grid-row: 1; grid-column: 1; align-self: center; justify-self: end; padding-right: 0.625rem; font-family: var(--font-mono);
+  font-size: 0.5625rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-text-muted); }
+.mpf__advlane { position: relative; grid-row: 1; grid-column: 2; border-bottom: 1px solid var(--color-border); cursor: crosshair; }
+.mpf__adv { position: absolute; top: 50%; box-sizing: border-box; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%;
+  background: var(--color-text-muted); transition: transform 160ms var(--ease-out-expo); }
+.mpf__adv.is-update { background: var(--color-beacon); }
+.mpf__adv.is-applied { background: transparent; border: 1px solid var(--color-beacon); }
+.mpf__adv.is-none { background: transparent; border: 1px solid var(--color-text-muted); }
+.mpf__adv.is-on { transform: scale(1.8); }
+.rr-area__legend .mpf__adv, .mpf__tipadv .mpf__adv { position: static; margin: 0; flex: none; }
+/* The change picked. */
+.mpf__card { position: relative; margin-top: 1.25rem; border: 1px solid var(--color-border-light); background: var(--color-surface);
+  animation: mpf-card-in 280ms var(--ease-out-expo) both; }
+@keyframes mpf-card-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.mpf__caret { position: absolute; top: -6px; left: min(calc(2.75rem + (100% - 2.75rem) * var(--sel) / 100), calc(100% - 1rem)); width: 11px; height: 11px;
+  margin-left: -5.5px; transform: rotate(45deg); background: var(--color-surface); border-top: 1px solid var(--color-border-light);
+  border-left: 1px solid var(--color-border-light); transition: left 320ms var(--ease-out-expo); }
+.mpf__cardhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem 1rem; padding: 1rem 1.25rem;
+  border-bottom: 1px solid var(--color-border); }
+.mpf__cardhead strong { display: block; font-weight: 500; font-size: 1.0625rem; }
+.mpf__cardsub { display: block; margin-top: 0.25rem; font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
+.mpf__cardnav { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.mpf__rows { padding: 0.5rem 1.25rem 0.75rem; }
+.mpf__row { display: grid; grid-template-columns: minmax(10rem, 1.2fr) 4.5rem minmax(8rem, 2fr) 4.5rem 5rem; align-items: center; gap: 1rem;
+  padding: 0.625rem 0; border-bottom: 1px solid var(--color-border); font-size: 0.875rem; }
+.mpf__row:last-child { border-bottom: 0; }
+.mpf__row--head { padding: 0.25rem 0 0.5rem; font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.06em; color: var(--color-text-muted); }
+.mpf__row .q { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.mpf__rowname { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+.mpf__rowname i { width: 0.5rem; height: 0.5rem; flex: none; }
+.mpf__rowname small { font-family: var(--font-mono); font-size: 0.6875rem; color: var(--color-text-muted); }
+.mpf__was { color: var(--color-text-muted); }
+.mpf__now { font-weight: 500; color: var(--color-text); }
+.mpf__bar { position: relative; height: 0.5rem; background: var(--color-border); }
+.mpf__bar i { position: absolute; left: 0; top: 0; bottom: 0; transition: width 420ms var(--ease-out-expo); }
+.mpf__bar-now { opacity: 0.85; }
+.mpf__bar-was { z-index: 1; box-sizing: border-box; border: 1px solid var(--color-text-soft); background: transparent; }
+.mpf__bar-was[style*="width:0%"], .mpf__bar-now[style*="width:0%"] { display: none; }
 .mpf__step { display: none; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 0.75rem;
   font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
 .mpf__step .rr-btn { min-height: 2.75rem; }
-.mpf__card { margin-top: 1.5rem; border: 1px solid var(--color-border-light); background: var(--color-surface); }
-.mpf__cardhead { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 1rem 1.25rem; border-bottom: 1px solid var(--color-border); }
-.mpf__cardhead strong { font-weight: 500; font-size: 1.0625rem; }
-.mpf__cardgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
-.mpf__cardgrid > div { padding: 1rem 1.25rem; border-right: 1px solid var(--color-border); }
-.mpf__cardgrid > div:last-child { border-right: 0; }
-.mpf__set { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem; margin-top: 0.625rem; max-width: 24rem; font-size: 0.875rem; }
-.mpf__set i { display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.5rem; vertical-align: 0.05em; }
-.mpf__set b { font-family: var(--font-mono); font-weight: 400; font-variant-numeric: tabular-nums; }
 .mpf__cardfoot { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; padding: 0.875rem 1.25rem; border-top: 1px solid var(--color-border); font-size: 0.875rem; color: var(--color-text-soft); }
-.mpf__mv { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr) auto; gap: 0.5rem; margin-top: 0.625rem; font-size: 0.875rem; }
-.mpf__mv > span:first-child { color: var(--color-text-muted); }
-.mpf__mv i { display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.5rem; vertical-align: 0.05em; }
-.mpf__mv small { display: block; font-family: var(--font-mono); font-size: 0.8125rem; color: var(--color-text-soft); }
+/* A row of Target changes picks its change on the chart. */
+.mpf__rowpick { padding: 0; border: 0; border-bottom: 1px solid var(--color-link-line); background: none; color: inherit; font: inherit; cursor: pointer;
+  transition: border-color 100ms var(--ease-out-expo); }
+.mpf__rowpick:hover, .mpf__rowpick[aria-pressed="true"] { border-bottom-color: var(--color-text); }
+.mpf__changes tr.is-on > * { background: var(--color-surface); }
+@media (prefers-reduced-motion: reduce) {
+  .mpf__bands svg, .mpf__card { animation: none; }
+  .mpf__bar i, .mpf__caret, .mpf__rule, .mpf__mark, .mpf__adv { transition: none; }
+}
 .mpf__changes td.is-empty { color: var(--color-text-muted); }
 /* Wide: it scrolls inside its box on a phone, each cell on one line. */
 .mpf__changes th, .mpf__changes td { white-space: nowrap; }
 .mpf__block { margin-top: 2.5rem; }
 @media (max-width: 860px) {
   .mpf .a2-hero { min-height: 24rem; }
-  .mpf__cardgrid > div { border-right: 0; border-bottom: 1px solid var(--color-border); }
-  .mpf__cardgrid > div:last-child { border-bottom: 0; }
-  .mpf__lane { height: auto; display: grid; gap: 0.5rem; padding-top: 0.5rem; }
-  .mpf__flag, .mpf__flag.is-right { position: static; transform: none; border: 0; padding: 0; white-space: normal; }
-  .mpf__mark { width: 1.5rem; height: 1.5rem; margin-left: -0.75rem; font-size: 0.75rem; }
-  .mpf__mark::before { inset: -0.625rem; }
+  .mpf .rr-area__frame.mpf__frame { grid-template-rows: 1.5rem 2.25rem 14rem 1.75rem; }
   .mpf__mark[aria-pressed="false"] { display: none; }
   .mpf__step { display: flex; }
+  .mpf__cardnav .mpf__navbtn { display: none; }
+  .mpf__row { grid-template-columns: minmax(0, 1fr) auto auto auto; grid-template-areas: "name was now chg" "bar bar bar bar"; row-gap: 0.5rem; column-gap: 0.75rem; }
+  .mpf__row > :nth-child(1) { grid-area: name; }
+  .mpf__row > :nth-child(2) { grid-area: was; }
+  .mpf__row > :nth-child(3) { grid-area: bar; }
+  .mpf__row > :nth-child(4) { grid-area: now; }
+  .mpf__row > :nth-child(5) { grid-area: chg; }
 }
 
 /* Performance. */
@@ -3069,26 +3122,46 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .mpf__inlinek { display: inline; margin-right: 0.75rem; }
 
 /* Ways to use it. Cards keep one typed arrow (AGENTS.md, one arrow per link). */
-.mpf__ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: 1.5rem; }
-.mpf__way { display: flex; flex-direction: column; gap: 0.75rem; padding: 1.5rem; border: 1px solid var(--color-border); color: var(--color-text); text-decoration: none; }
-.mpf__way:hover { border-color: var(--color-border-light); }
-.mpf__way:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 4px; }
-.mpf__way > b { font-weight: 500; font-size: 1.25rem; }
-.mpf__way > span:not(.rr-k) { color: var(--color-text-soft); font-size: 0.9375rem; line-height: 1.6; }
-.mpf__way em { font-style: normal; margin-top: auto; font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.12em; text-transform: uppercase; }
+.mpf__ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); gap: 1.5rem; }
+/* A way to use the portfolio is a raised plane with its own button: the
+   vault's is the site's primary (white, cyan seam), the API's the outlined
+   secondary in the same mono-caps family. */
+.mpf__way { display: flex; flex-direction: column; gap: 1rem; padding: 2rem; border: 1px solid var(--color-border-light); background: var(--color-surface); color: var(--color-text); }
+.mpf__way > b { font-weight: 500; font-size: 1.5rem; line-height: 1.3; }
+.mpf__way > span:not(.rr-k) { margin-bottom: 0.75rem; color: var(--color-text-soft); font-size: 1rem; line-height: 1.6; }
+.mpf__cta { align-self: flex-start; margin-top: auto; }
+.mpf__cta--line { display: inline-flex; align-items: center; padding: calc(1rem - 1px) 2rem; border: 1px solid var(--color-text-muted); color: var(--color-text);
+  font-family: var(--font-mono); font-size: 0.875rem; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; text-decoration: none;
+  transition: border-color 100ms var(--ease-out-expo); }
+.mpf__cta--line:hover { border-color: var(--color-text); }
+.mpf__cta:focus-visible { outline: 2px solid var(--color-text); outline-offset: 4px; }
+/* The hero lede's links read as the site's: monochrome, a neutral rule. */
+.mpf .a2-hero__lede a { color: var(--color-link); text-decoration: none; border-bottom: 1px solid var(--color-link-line); transition: border-color 100ms var(--ease-out-expo); }
+.mpf .a2-hero__lede a:hover { border-bottom-color: var(--color-text); }
 
 /* How the weights are set. */
 .mpf__howlede { margin: 0 0 1.75rem; }
 .mpf__steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); gap: 1.5rem; }
-.mpf__steps li { border-top: 1px solid var(--color-border-light); padding-top: 1rem; }
+.mpf__steps > li { border-top: 1px solid var(--color-border-light); padding-top: 1rem; }
+/* The risk-on share each regime sets, today's outlined in white (a selected
+   state is white on this site, never cyan). */
+.mpf__ladder { list-style: none; margin: 0.875rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--color-border); }
+.mpf__ladder li { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.5rem 0.625rem; font-size: 0.75rem; color: var(--color-text-muted); }
+.mpf__ladder li + li { border-left: 1px solid var(--color-border); }
+.mpf__ladder li.is-today { outline: 1px solid var(--color-text); outline-offset: -1px; color: var(--color-text-soft); }
+.mpf__ladder b { font-family: var(--font-mono); font-weight: 500; font-size: 0.875rem; color: var(--color-text); font-variant-numeric: tabular-nums; }
+.mpf__ladder small { font-family: var(--font-mono); font-size: 0.625rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-text-soft); }
 .mpf__steps h3 { margin: 0.5rem 0 0; font-size: 1.0625rem; font-weight: 500; }
 .mpf__steps p { margin: 0.5rem 0 0; font-size: 0.875rem; line-height: 1.65; color: var(--color-text-soft); }
 .mpf__steps .rr-lnk { display: inline-block; margin-top: 0.625rem; font-size: 0.875rem; }
 /* The closing disclosure takes the section rule above it as its own. */
 .mpf #info { padding-top: 0; }
 .mpf #info > .rr-disc { border-top: 0; }
-.mpf__info { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 0.75rem 2.5rem; padding: 0 0 1.25rem; }
-.mpf__info p { margin: 0; font-size: 0.875rem; line-height: 1.7; color: var(--color-text-soft); }
+.mpf__info { padding: 0 0 1.25rem; }
+/* One point a line: its lead in the text colour, the rest soft. */
+.mpf__info-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.625rem; }
+.mpf__info-list li { font-size: 0.875rem; line-height: 1.65; color: var(--color-text-soft); }
+.mpf__info-list b { font-weight: 500; color: var(--color-text); }
 
 /* Below 640px "What it holds" folds under the sleeve's name. */
 @media (max-width: 640px) {

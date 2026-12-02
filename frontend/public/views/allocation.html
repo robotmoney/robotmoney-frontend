@@ -15,10 +15,10 @@
 <section class="mpf" x-data="allocationView()">
 
   <header class="a2-hero">
-    <div class="a2-hero__viz" aria-hidden="true" x-html="heroSvg()"></div>
+    <div class="a2-hero__viz" x-data="meshHero()" aria-hidden="true"></div>
     <div class="a2-hero__inner">
       <h1 class="a2-hero__title">Model Portfolio</h1>
-      <p class="a2-hero__lede">Target weights for four sleeves, reviewed every day by a swarm of AI analysts. Every session is on the record.</p>
+      <p class="a2-hero__lede">Target weights for four sleeves. The <a href="/regime">regime</a> sets how much is in risk-on assets, an <a href="/optimizers">optimizer</a> splits it, and a swarm of AI analysts reviews the weights every day.</p>
     </div>
   </header>
 
@@ -77,9 +77,6 @@
                 </table></div>
               </div>
             </template>
-            <template x-if="regimeGap()">
-              <p class="mpf__status" x-text="regimeGapText()"></p>
-            </template>
 
             <div class="mpf__mix">
               <figure class="rr-ring">
@@ -90,9 +87,9 @@
                 <div class="rr-tablewrap rr-tablewrap--tips"><table class="rr-table mpf__targets">
                   <thead><tr>
                     <th scope="col">Sleeve</th>
-                    <th scope="col" class="rm-wide">What it holds</th>
-                    <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button type="button" class="rm-tip__btn rm-tip__btn--text">Target weight</button><span class="rm-tip__bub" role="tooltip" x-text="targetTip()"></span></span></th>
-                    <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button type="button" class="rm-tip__btn rm-tip__btn--text" x-text="avgHead()">Swarm average</button><span class="rm-tip__bub" role="tooltip" x-text="avgTip()"></span></span></th>
+                    <th scope="col" class="rm-wide">Assets</th>
+                    <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button type="button" class="rm-tip__btn rm-tip__btn--text">Current target</button><span class="rm-tip__bub" role="tooltip" x-text="targetTip()"></span></span></th>
+                    <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button type="button" class="rm-tip__btn rm-tip__btn--text">Latest target recommendation</button><span class="rm-tip__bub" role="tooltip" x-text="avgTip()"></span></span></th>
                     <th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button type="button" class="rm-tip__btn rm-tip__btn--text">Difference</button><span class="rm-tip__bub" role="tooltip" x-text="diffTip()"></span></span></th>
                   </tr></thead>
                   <tbody>
@@ -101,14 +98,14 @@
                         <th scope="row"><i data-mark="series" aria-hidden="true" :style="`background:${r.hue}`"></i><span x-text="r.name"></span><small class="mpf__holds-sm" x-text="r.holds"></small></th>
                         <td class="mpf__holds rm-wide" x-text="r.holds"></td>
                         <td class="q"><b x-text="fmtPct1(r.target)"></b></td>
-                        <td class="q" x-text="fmtPct1(r.avg)"></td>
-                        <td class="q"><span class="alp__mv" :class="changeClass(r.diff)" x-text="changeLabel(r.diff)"></span></td>
+                        <td class="q" x-text="sessionsLoaded ? fmtPct1(r.avg) : ''"></td>
+                        <td class="q"><span class="alp__mv" :class="changeClass(r.diff)" x-text="sessionsLoaded ? changeLabel(r.diff) : ''"></span></td>
                       </tr>
                     </template>
                   </tbody>
-                  <tfoot><tr><th scope="row">Total</th><td class="rm-wide"></td><td class="q" x-text="fmtPct1(total())"></td><td class="q" x-text="fmtPct1(avgTotal())"></td><td></td></tr></tfoot>
+                  <tfoot><tr><th scope="row">Total</th><td class="rm-wide"></td><td class="q" x-text="fmtPct1(total())"></td><td class="q" x-text="sessionsLoaded ? fmtPct1(avgTotal()) : ''"></td><td></td></tr></tfoot>
                 </table></div>
-                <p class="mpf__status"><span x-text="statusText()"></span> <a class="rr-lnk" :href="subjectHref">Every session and signed view</a></p>
+                <p class="mpf__status"><span x-text="statusText()"></span> <a class="rr-lnk" :href="subjectHref">All sessions</a></p>
               </div>
             </div>
           </div>
@@ -128,23 +125,43 @@
 
       <template x-if="model()">
         <div>
-          <figure class="rr-area mpf__hist">
-            <div class="mpf__marks" role="group" aria-label="Changes to the targets in force">
-              <template x-for="c in changes()" :key="c.date">
-                <button type="button" class="mpf__mark" :data-change="c.i" :tabindex="markTab(c.i)" :aria-pressed="selected === c.i ? 'true' : 'false'" :aria-label="`Targets ${record()[c.i].from ? 'changed' : 'set'} ${fmtDay(c.date)}`" :style="`left:${c.left}%`" @click="pick(c.i)" @keydown="keyStep($event)">+</button>
-              </template>
-            </div>
-            <div class="rr-area__frame">
+          <figure class="rr-area mpf__hist" :style="`--sel:${selLeft()}`">
+            <p class="mpf__histsum" x-text="historySummary()"></p>
+            <ul class="rr-area__legend mpf__advlegend" aria-label="The judge's advice, one point a session">
+              <template x-if="laneKinds().has('update')"><li class="mpf__lgadv"><i aria-hidden="true" class="mpf__adv is-update"></i><span class="rm-tip rm-tip--label"><button type="button" class="rm-tip__btn rm-tip__btn--text">Update advised, not applied</button><span class="rm-tip__bub" role="tooltip" x-text="updatesTip()"></span></span></li></template>
+              <template x-if="laneKinds().has('applied')"><li class="mpf__lgadv"><i aria-hidden="true" class="mpf__adv is-applied"></i><span>Update advised and applied</span></li></template>
+              <template x-if="laneKinds().has('hold')"><li class="mpf__lgadv"><i aria-hidden="true" class="mpf__adv is-hold"></i><span>Hold advised</span></li></template>
+              <template x-if="laneKinds().has('none')"><li class="mpf__lgadv"><i aria-hidden="true" class="mpf__adv is-none"></i><span>No judgement</span></li></template>
+            </ul>
+            <div class="rr-area__frame mpf__frame">
+              <span class="mpf__lanek" aria-hidden="true">Judge</span>
+              <div class="mpf__advlane" role="img" :aria-label="laneLabel()" @pointermove="hoverAt($event)" @pointerleave="hoverDay = null">
+                <template x-for="d in laneDots()" :key="d.date"><i class="mpf__adv" :class="[`is-${d.kind}`, hoverDay === d.date ? 'is-on' : ''].join(' ')" :style="`left:${d.left}%`"></i></template>
+              </div>
+              <!-- Each change is a tab on the chart with a rule through the bands. -->
+              <div class="mpf__marks" role="group" aria-label="Changes to the targets in force">
+                <template x-for="c in changes()" :key="c.date">
+                  <button type="button" class="mpf__mark" :class="c.left < 6 ? 'is-start' : c.left > 94 ? 'is-end' : ''" :data-change="c.i" :tabindex="markTab(c.i)" :aria-pressed="selected === c.i ? 'true' : 'false'" :aria-label="`Targets ${record()[c.i].from ? 'changed' : 'set'} ${fmtDay(c.date)}`" :style="`left:${c.left}%`" @click="pick(c.i)" @keydown="keyStep($event)" x-text="fmtDayShort(c.date)"></button>
+                </template>
+              </div>
               <div class="rr-area__y" aria-hidden="true"><span style="top:0%">100%</span><span style="top:25%">75%</span><span style="top:50%">50%</span><span style="top:75%">25%</span><span style="top:100%">0%</span></div>
-              <div class="rr-area__plot" tabindex="0" role="img" :aria-label="historyLabel()" @keydown="keyStep($event)">
-                <div class="rr-area__svg" x-html="historySvg()"></div>
+              <div class="rr-area__plot" tabindex="0" role="img" :aria-label="historyLabel()" @keydown="keyStep($event)" @pointermove="hoverAt($event)" @pointerleave="hoverDay = null">
+                <div class="rr-area__svg mpf__bands" x-html="historySvg()"></div>
+                <template x-for="c in changes()" :key="`r-${c.date}`"><span class="mpf__rule" :class="selected === c.i ? 'is-on' : ''" :style="`left:${c.left}%`" aria-hidden="true"></span></template>
+                <template x-if="readout()">
+                  <div aria-hidden="true">
+                    <span class="rr-area__cross" :style="`left:${readout().left}%`"></span>
+                    <div class="rr-area__tip mpf__tip" :class="readout().left > 62 ? 'is-left' : ''" :style="`left:${readout().left}%`">
+                      <p class="rr-area__tip-h"><b x-text="fmtDay(readout().date)"></b><span>Targets</span></p>
+                      <ul><template x-for="w in readout().rows" :key="w.bucket"><li><i :style="`background:${w.hue}`"></i><span x-text="w.name"></span><b x-text="w.pct"></b></li></template></ul>
+                      <template x-if="readout().advice"><p class="mpf__tipadv"><i class="mpf__adv" :class="`is-${readout().kind}`"></i><span x-text="readout().advice"></span></p></template>
+                    </div>
+                  </div>
+                </template>
               </div>
               <div class="rr-area__x" aria-hidden="true">
                 <template x-for="t in model().ticks" :key="t.key"><span :class="t.cls" :style="`left:${t.left}%`" x-text="t.label"></span></template>
               </div>
-            </div>
-            <div class="mpf__lane">
-              <template x-for="f in flags()" :key="f.key"><div class="mpf__flag" :class="f.side" :style="`left:${f.left}%;top:${f.top}`" x-text="f.text"></div></template>
             </div>
             <div class="mpf__step" x-show="changes().length">
               <button type="button" class="rr-btn" @click="step(-1)" :disabled="!canStep(-1)">Earlier change</button>
@@ -153,26 +170,29 @@
             </div>
             <ul class="rr-area__legend">
               <template x-for="b in model().buckets" :key="b.bucket"><li><i aria-hidden="true" :style="`background:${b.hue}`"></i><span x-text="legendName(b)"></span></li></template>
-              <template x-if="model().updates.length"><li><i aria-hidden="true" class="mpf__dash"></i><span class="rm-tip rm-tip--label"><button type="button" class="rm-tip__btn rm-tip__btn--text">Update advised, not applied</button><span class="rm-tip__bub" role="tooltip" x-text="updatesTip()"></span></span></li></template>
             </ul>
           </figure>
 
           <template x-if="change()">
-            <div class="mpf__card" role="region" :aria-label="`Targets ${change().from ? 'changed' : 'set'} ${fmtDay(change().date)}`">
-              <div class="mpf__cardhead"><strong x-text="`${fmtDay(change().date)} · Targets ${change().from ? 'changed' : 'set'}`"></strong><button type="button" class="rr-btn mpf__btn" @click="closeCard()">Close</button></div>
-              <div class="mpf__cardgrid">
-                <div>
-                  <p class="rr-k">Target weights</p>
-                  <template x-for="b in recordBuckets([change()]).filter((x) => (change().weights[x.bucket] ?? 0) > 0)" :key="b.bucket">
-                    <div class="mpf__set"><span><i data-mark="series" aria-hidden="true" :style="`background:${b.hue}`"></i><span x-text="b.name"></span></span><b x-text="fmtPct1(change().weights[b.bucket])"></b></div>
-                  </template>
+            <div class="mpf__card" role="region" :aria-label="`Targets ${change().from ? 'changed' : 'set'} ${fmtDay(change().date)}`" :style="`--sel:${selLeft()}`">
+              <span class="mpf__caret" aria-hidden="true"></span>
+              <div class="mpf__cardhead">
+                <div><strong x-text="`${fmtDay(change().date)} · Targets ${change().from ? 'changed' : 'set'}`"></strong><span class="mpf__cardsub" x-text="`${weightsSlash(change().weights)} in force`"></span></div>
+                <div class="mpf__cardnav">
+                  <button type="button" class="rr-btn mpf__btn mpf__navbtn" @click="step(-1)" :disabled="!canStep(-1)">Earlier change</button>
+                  <button type="button" class="rr-btn mpf__btn mpf__navbtn" @click="step(1)" :disabled="!canStep(1)">Later change</button>
+                  <button type="button" class="rr-btn mpf__btn" @click="closeCard()">Close</button>
                 </div>
-                <template x-if="moves().length">
-                  <div>
-                    <p class="rr-k">What moved</p>
-                    <template x-for="(m, k) in moves()" :key="m.bucket">
-                      <div class="mpf__mv"><span x-text="k === 0 || (m.diff < 0 && moves()[k - 1].diff > 0) ? (m.diff > 0 ? 'Increase' : 'Decrease') : ''"></span><span><i data-mark="series" aria-hidden="true" :style="`background:${m.hue}`"></i><span x-text="m.name"></span><small x-text="moveSub(m)"></small></span><span class="alp__mv" :class="changeClass(m.diff)" x-text="changeLabel(m.diff)"></span></div>
-                    </template>
+              </div>
+              <div class="mpf__rows" role="table" :aria-label="`Each sleeve before and after ${fmtDay(change().date)}`">
+                <div class="mpf__row mpf__row--head" role="row"><span role="columnheader">Sleeve</span><span role="columnheader" class="q">Before</span><span aria-hidden="true"></span><span role="columnheader" class="q">After</span><span role="columnheader" class="q">Change</span></div>
+                <template x-for="r in panelRows()" :key="r.bucket">
+                  <div class="mpf__row" role="row">
+                    <span class="mpf__rowname" role="rowheader"><i data-mark="series" aria-hidden="true" :style="`background:${r.hue}`"></i><span x-text="r.name"></span><small x-show="r.note" x-text="r.note"></small></span>
+                    <span class="q mpf__was" role="cell" x-text="r.was == null ? '–' : fmtPct1(r.was)"></span>
+                    <span class="mpf__bar" aria-hidden="true"><i class="mpf__bar-was" :style="`width:${r.was ?? 0}%`"></i><i class="mpf__bar-now" data-mark="series" :style="`width:${r.now}%;background:${r.hue}`"></i></span>
+                    <b class="q mpf__now" role="cell" x-text="fmtPct1(r.now)"></b>
+                    <span class="q" role="cell"><span class="alp__mv" :class="r.was == null ? '' : changeClass(r.diff)" x-text="r.was == null ? 'Set' : changeLabel(r.diff)"></span></span>
                   </div>
                 </template>
               </div>
@@ -193,8 +213,8 @@
           </tr></thead>
           <tbody>
             <template x-for="r in tableRows()" :key="r.c.date + r.i">
-              <tr>
-                <th scope="row" x-text="fmtDay(r.c.date)"></th>
+              <tr :class="selected === r.i ? 'is-on' : ''">
+                <th scope="row"><button type="button" class="mpf__rowpick" :aria-pressed="selected === r.i ? 'true' : 'false'" @click="selectChange(r.i)" x-text="fmtDay(r.c.date)"></button></th>
                 <template x-for="b in tableBuckets()" :key="b.bucket"><td class="q" :class="r.c.weights[b.bucket] == null ? 'is-empty' : ''" x-text="r.c.weights[b.bucket] == null ? '–' : fmtPct1(r.c.weights[b.bucket])"></td></template>
                 <td><template x-if="r.top"><span><span x-text="r.top.name"></span> <span class="alp__mv" :class="changeClass(r.top.diff)" x-text="changeLabel(r.top.diff)"></span></span></template><template x-if="!r.top"><span>First targets</span></template></td>
                 <td><template x-if="r.c.session"><a class="rr-lnk" :href="r.c.session.href" x-text="fmtDay(r.c.session.date)"></a></template><template x-if="!r.c.session"><span>–</span></template></td>
@@ -244,9 +264,8 @@
     <section class="rr-sec" id="use" aria-labelledby="use-h">
       <div class="rr-sec__head"><h2 class="rr-sec__h" id="use-h">Ways to use it</h2></div>
       <div class="mpf__ways">
-        <a class="mpf__way" href="/vault"><span class="rr-k">On Base</span><b>Robot Money Vault</b><span><span>A vault on Base that holds the model portfolio's two on-chain sleeves: risk-off assets, lent out for yield, and crypto.</span> <span x-text="batchLine()"></span></span><em>View the vault →</em></a>
-        <a class="mpf__way" href="/docs/investment-swarm/api-reference"><span class="rr-k">Public data</span><b>Follow the published model</b><span>The targets in force and every session, with its views, weights and judgement, through the API.</span><em>API docs →</em></a>
-        <a class="mpf__way" href="/optimizers"><span class="rr-k">Research</span><b>Optimizers</b><span>Six ways to split the risk-on share, each backtested since 2018.</span><em>Compare optimizers →</em></a>
+        <div class="mpf__way"><span class="rr-k">On Base</span><b>Hold it in the Robot Money Vault</b><span><span>A vault on Base that holds the model portfolio's two on-chain sleeves: risk-off assets, lent out for yield, and crypto.</span> <span x-text="batchLine()"></span></span><a class="btn-primary mpf__cta" href="/vault">View the vault →</a></div>
+        <div class="mpf__way"><span class="rr-k">Public data</span><b>Follow the published model</b><span>The targets in force and every session, with its views, weights and judgement, through the API.</span><a class="mpf__cta mpf__cta--line" href="/docs/investment-swarm/api-reference">Read the API docs →</a></div>
       </div>
     </section>
 
@@ -254,22 +273,28 @@
       <div class="rr-sec__head"><h2 class="rr-sec__h" id="how-h">How the weights are set</h2></div>
       <p class="rr-prose mpf__howlede" x-show="ready()" x-text="`The targets in force, ${weightsLine()} since ${fmtDay(asOf())}, put ${riskOn()}% in risk-on assets. The swarm reviews them every day.`"></p>
       <ol class="mpf__steps">
-        <li><span class="rr-k">Step 1</span><h3>Analysts read the brief</h3><p>Each session's brief carries the day's regime reading, the targets in force and what each sleeve holds.</p><a class="rr-lnk" href="/regime">Regime</a></li>
-        <li><span class="rr-k">Step 2</span><h3>The swarm recommends weights</h3><p>Each analyst files one signed view with its own weights. Their mean is the swarm average: a recommendation for the target weights.</p><a class="rr-lnk" :href="subjectHref">Sessions</a></li>
-        <li><span class="rr-k">Step 3</span><h3>The judge advises Update or Hold</h3><p>A judge reviews each session and advises whether to update the targets or hold them. It files no view of its own.</p></li>
-        <li><span class="rr-k">Step 4</span><h3>The admin multisig applies a change</h3><p>The targets in force change only when the admin multisig applies a change.</p></li>
+        <li><span class="rr-k">Step 1</span><h3>The regime sets the risk-on share</h3><p>Thirty indicators in three panels give one regime a day. It sets the share in risk-on assets: crypto, US equities and gold.</p>
+          <ul class="mpf__ladder" aria-label="Risk-on share by regime">
+            <template x-for="l in ladder()" :key="l.key"><li :class="l.today ? 'is-today' : ''"><span x-text="l.label"></span><b x-text="`${l.share}%`"></b><small x-show="l.today">Today</small></li></template>
+          </ul>
+          <a class="rr-lnk" href="/regime">Regime</a></li>
+        <li><span class="rr-k">Step 2</span><h3>An optimizer splits it</h3><p>A method splits the risk-on share across crypto, US equities and gold, reset on the first trading day of each month.</p><a class="rr-lnk" href="/optimizers">Optimizers</a></li>
+        <li><span class="rr-k">Step 3</span><h3>The swarm reviews, the judge advises</h3><p>Each analyst files one signed view with its own weights; their mean is the swarm average. A judge reviews each session and advises Update or Hold.</p><a class="rr-lnk" :href="subjectHref">Sessions</a></li>
+        <li><span class="rr-k">Step 4</span><h3>Two of three signers apply a change</h3><p>The targets in force change only when two of three signers approve a change.</p></li>
       </ol>
     </section>
 
-    <section class="rr-sec" id="info" aria-label="Important information" x-data="{ open: true }">
+    <section class="rr-sec" id="info" aria-label="Important information" x-data="{ open: location.hash === '#info' }">
       <div class="rr-disc" :class="open ? 'is-open' : ''">
         <button type="button" class="rr-disc__btn" aria-controls="info-a" :aria-expanded="open ? 'true' : 'false'" @click="open = !open"><span>Important information</span></button>
         <div class="rr-disc__anim" id="info-a" role="region" aria-label="Important information"><div class="rr-disc__clip"><div class="rr-disc__body mpf__info">
-          <p>The model portfolio is published by RM Protocol Labs, Inc. (Robot Money) for information. It is not an offer to sell or a request to buy any security, token or other financial product, and not investment, legal, tax or accounting advice to any person.</p>
-          <p>Performance shown is of the published targets, not of an account, and is before costs and taxes. Backtests are hypothetical: they apply today's rules to past prices with hindsight, at an assumed cost of 0.1% per trade. Past results, real or hypothetical, do not predict future results.</p>
-          <p>AI agents can make mistakes. Their views are inputs to the model portfolio, not advice to any person.</p>
-          <p>Crypto assets, stablecoins, lending apps and smart contracts can lose some or all of their value, through code errors, attacks, failed price feeds or a stablecoin losing its peg.</p>
-          <p>Data from third parties is believed to be reliable but is not guaranteed. Names belong to their owners; showing them does not mean they endorse Robot Money.</p>
+          <ul class="mpf__info-list">
+            <li><b>Information only.</b> Published by RM Protocol Labs, Inc. (Robot Money). Not an offer to sell or a request to buy any security, token or other financial product, and not investment, legal, tax or accounting advice to anyone.</li>
+            <li><b>Performance and backtests.</b> Performance is of the published targets, not of an account, before costs and taxes. Backtests are hypothetical: today's rules on past prices, with hindsight, at an assumed 0.1% per trade. Past results, real or hypothetical, do not predict future ones.</li>
+            <li><b>AI agents can be wrong.</b> Their views are inputs to the model portfolio, not advice to anyone.</li>
+            <li><b>You can lose money.</b> Crypto assets, stablecoins, lending apps and smart contracts can lose some or all of their value, through code errors, attacks, failed price feeds or a stablecoin losing its peg.</li>
+            <li><b>Third-party data.</b> Believed reliable, not guaranteed. Names belong to their owners; showing them does not mean they endorse Robot Money.</li>
+          </ul>
         </div></div></div>
       </div>
     </section>

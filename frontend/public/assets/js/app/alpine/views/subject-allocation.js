@@ -26,6 +26,7 @@ import { RANGES, rangeAdds, rangeStart } from "../../lib/timeframe.js";
 import { changeClass, changeLabel, fmtPctTrim } from "../../lib/weight-change.js";
 import { timeLeft } from "../../lib/relative-time.js";
 import { weightMap, bucketKeys, biggestMoves, sleeveMoves, largestMove, widestSpread, weightlessRuns } from "../../lib/swarm-average.js";
+import { REGIME_RISK_ON } from "../../lib/model-portfolio.js";
 
 const SUBJECT_ID = "robotmoney-allocation";
 // The list's own ceiling per page; a runaway cursor stops here.
@@ -409,6 +410,19 @@ export function registerSubjectAllocation(Alpine) {
     swarmLean(row, takes) {
       const l = this.lean({ ...row, takeRows: takes });
       return l ? cap(l.label) : "";
+    },
+    // The swarm average's share in risk-on assets (everything but the risk-off
+    // sleeve), against the share the regime it was briefed with sets.
+    /** @param {any} row */
+    riskOnLine(row) {
+      if (!row?.w) return "";
+      const off = row.w[BUCKET_ORDER[0]];
+      const total = Object.values(row.w).reduce((/** @type {number} */ t, /** @type {any} */ v) => t + (Number(v) || 0), 0);
+      if (off == null || !total) return "";
+      const lead = `The swarm average holds ${pct1(total - off)} in risk-on assets`;
+      const k = row.regimeSummary?.regime;
+      const sets = k ? REGIME_RISK_ON[/** @type {keyof typeof REGIME_RISK_ON} */ (k)] : undefined;
+      return sets == null ? `${lead}.` : `${lead}; the regime it was briefed with, ${this.regimeName(k)}, sets ${sets}%.`;
     },
     // Where the signed views spread widest, in one sentence.
     /** @param {any} row @param {any[]} takes */

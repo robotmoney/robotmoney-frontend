@@ -113,7 +113,7 @@ async function badTips(page: Page) {
 }
 
 const meta = (page: Page, label: string) => page.locator("[data-vault-meta] .rr-meta__i").filter({ hasText: label });
-const SLATE = "rgb(126, 136, 158)";
+const TEAL = "rgb(95, 179, 161)"; // Risk-off assets
 const CYAN = "rgb(0, 229, 255)";
 
 test("/vault from the fund: its figures, holdings by sleeve in each sleeve's hue, the model rescaled, the swarm", async ({ page }) => {
@@ -143,7 +143,7 @@ test("/vault from the fund: its figures, holdings by sleeve in each sleeve's hue
   await expect(page.locator(".vlt__hold tbody tr:not(.vlt__grp):not(.vlt__tot) td:nth-of-type(1)")).toHaveText(["Aave", "Compound", "Moonwell", "In the vault", "In the vault", "In the vault"]);
   // A holding wears its sleeve's hue, a declared series mark; cash is not a sleeve.
   const hues = await page.locator(".vlt__hold tbody tr th i").evaluateAll((els) => els.map((e) => [getComputedStyle(e).backgroundColor, e.getAttribute("data-mark"), e.getBoundingClientRect().width]));
-  expect(hues.slice(0, 4).map((h) => h[0])).toEqual([SLATE, SLATE, SLATE, SLATE]);
+  expect(hues.slice(0, 4).map((h) => h[0])).toEqual([TEAL, TEAL, TEAL, TEAL]);
   expect(hues.slice(4, 7).map((h) => h[0])).toEqual([CYAN, CYAN, CYAN]);
   expect(hues.every((h) => (h[2] as number) > 0)).toBe(true);
   await expect(page.locator(".vlt__hold .vlt__tot td").first()).toHaveText("$3.00");

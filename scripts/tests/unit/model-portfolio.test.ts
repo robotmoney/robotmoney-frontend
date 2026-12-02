@@ -12,11 +12,13 @@ import {
   perfLines,
   rangeChips,
   recordBuckets,
+  regimeReading,
   regimeSince,
   riskOnShare,
   stepChange,
   targetRecord,
   targetRows,
+  tenthsKeepingTotal,
   toggleLine,
   updatesNotApplied,
 } from "../../../frontend/public/assets/js/app/lib/model-portfolio.js";
@@ -65,7 +67,7 @@ describe("model portfolio targets (RM-224)", () => {
     const rows = targetRows(DTO);
     expect(rows.map((r) => r.name)).toEqual(["Risk-off assets", "Crypto", "US equities", "Gold"]);
     expect(rows.map((r) => r.target)).toEqual([50, 7, 29, 14]);
-    expect(rows.map((r) => r.hue)).toEqual(["#7e889e", "#00e5ff", "#10b981", "#f0dca0"]);
+    expect(rows.map((r) => r.hue)).toEqual(["#5fb3a1", "#00e5ff", "#10b981", "#f0dca0"]);
     expect(rows.map((r) => r.holds)).toEqual([
       "USDC lending and savings: Aave, Morpho, Compound, Sky",
       "BTC and ETH, half each",
@@ -74,6 +76,7 @@ describe("model portfolio targets (RM-224)", () => {
     ]);
     expect(riskOnShare(rows)).toBe(50);
   });
+
 
   test("a closed sleeve at 0% is left out", () => {
     const rows = targetRows({ strategy: [{ label: "Conservative DeFi Yield", targetPct: 100 }, { label: "Agent Tokens", targetPct: 0 }], buckets: [] });
@@ -173,7 +176,7 @@ describe("the target record, from the sessions' briefs", () => {
 
   test("a closed sleeve keeps its own name and hue, and its move reads as removed", () => {
     expect(recordBuckets(RECORD()).map((b) => [b.name, b.hue])).toEqual([
-      ["Risk-off assets", "#7e889e"], ["Small Cap Tokens", "#e8a640"], ["Crypto", "#00e5ff"], ["US equities", "#10b981"], ["Gold", "#f0dca0"],
+      ["Risk-off assets", "#5fb3a1"], ["Small Cap Tokens", "#e8a640"], ["Crypto", "#00e5ff"], ["US equities", "#10b981"], ["Gold", "#f0dca0"],
     ]);
     expect(changeMoves(RECORD()[1]).map((m) => [m.name, m.was, m.now, m.diff, m.note])).toEqual([
       ["US equities", 0, 29, 29, ""],
@@ -255,5 +258,31 @@ describe("performance line toggles", () => {
     expect(lines.find((l) => l.key === "sp500")!.on).toBe(true);
     const unlocked = lines.map((l) => ({ ...l, locked: false, on: l.key === "tbills" }));
     expect(toggleLine(unlocked, "tbills")).toBe(unlocked);
+  });
+});
+
+describe("the swarm average, to a tenth (RM-224)", () => {
+  test("the tenths sum to the rounded total: three views of 100 never print 100.1%", () => {
+    // The spare tenths go to the largest remainders. Equal thirds rounded
+    // alone (5.7, 24.7, 18.7 beside 51.0) printed a total of 100.1%.
+    const t = tenthsKeepingTotal({ a: 51, b: 5.68, c: 24.64, d: 18.68 });
+    expect(Object.values(t).reduce((x, y) => x + y, 0)).toBeCloseTo(100, 9);
+    expect(t).toEqual({ a: 51, b: 5.7, c: 24.6, d: 18.7 });
+    const thirds = tenthsKeepingTotal({ a: 51, b: 17 / 3, c: 74 / 3, d: 56 / 3 });
+    expect(Object.values(thirds).reduce((x, y) => x + y, 0)).toBeCloseTo(100, 9);
+  });
+
+  test("values already in tenths are left as they are", () => {
+    expect(tenthsKeepingTotal({ a: 50, b: 7, c: 29, d: 14 })).toEqual({ a: 50, b: 7, c: 29, d: 14 });
+  });
+});
+
+describe("today's regime (RM-224)", () => {
+  test("read only from an answer that names v5", () => {
+    expect(regimeReading({ methodology: "v5", latest: { regime: "risk_off", date: "2026-12-02T00:00:00Z" } })).toEqual({ state: "risk_off", date: "2026-12-02" });
+    // An API before v5 names no methodology: its label would contradict /optimizers.
+    expect(regimeReading({ latest: { regime: "neutral", date: "2026-12-02" } })).toBeNull();
+    expect(regimeReading({ methodology: "v5", latest: { regime: "unknown", date: "2026-12-02" } })).toBeNull();
+    expect(regimeReading(null)).toBeNull();
   });
 });

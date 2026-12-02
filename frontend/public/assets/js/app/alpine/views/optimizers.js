@@ -32,10 +32,10 @@ const apiRead = (route, query) => Promise.race([
 const STATE_LABEL = { risk_off: "Risk-off", neutral: "Neutral", risk_on: "Risk-on" };
 
 // One colour per asset group, the same on every ring, bar and picture: four
-// hues far apart, so no two groups can be confused. Risk-off is slate. The
+// hues far apart, so no two groups can be confused. Risk-off is teal. The
 // data file keys the Gold sleeve as `gold` (the bucket holds GLD).
 const ASSET = {
-  risk_off: { label: "Risk-off assets", colour: SERIES.slate },
+  risk_off: { label: "Risk-off assets", colour: SERIES.teal },
   crypto: { label: "Crypto", colour: PALETTE.accent },
   us_equities: { label: "US equities", colour: SERIES.emerald },
   gold: { label: "Gold", colour: SERIES.sand },

@@ -19,7 +19,7 @@ import { navigate } from "./navigation.ts";
 // Each sleeve's own hue (session-summary.js bucketHue, keyed by the sleeve
 // since RM-224), as the browser reports it. Written out, not imported.
 const SLEEVE_RGB = {
-  riskOff: "rgb(126, 136, 158)",     // Risk-off assets, slate
+  riskOff: "rgb(95, 179, 161)",     // Risk-off assets, teal
   crypto: "rgb(0, 229, 255)",        // Crypto, cyan
   usEquities: "rgb(16, 185, 129)",   // US equities, emerald
   commodities: "rgb(240, 220, 160)", // Gold

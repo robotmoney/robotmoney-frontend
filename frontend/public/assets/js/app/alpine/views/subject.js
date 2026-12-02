@@ -29,8 +29,9 @@ const OTHER_COLOR = "#4a5268";
 // sleeve's hue; any other asset takes a categorical hue that is none of these,
 // so a holding never reads as a sleeve it is not in.
 const SLEEVE_HUES = new Set(BUCKET_ORDER.map((k) => bucketHue(k)));
-// Teal first: the largest outside holding gets the calmest hue.
-const ASSET_HUES = [SERIES.teal, ...CATEGORICAL.filter((h) => !SLEEVE_HUES.has(h) && h !== SERIES.teal)];
+// Mint first, Beacon after; never grey, which is retired as a data colour
+// (teal, the old first pick, is the Risk-off assets sleeve's since 2 Dec 2026).
+const ASSET_HUES = [SERIES.mint, ...CATEGORICAL.filter((h) => !SLEEVE_HUES.has(h) && h !== SERIES.slate && h !== SERIES.mint)];
 // Gold tokens moved to the Gold sleeve (hard_assets) after the framework manifest was
 // written; the manifest still files it under Real World Assets.
 const SLEEVE_OVERRIDES = { GOLD: "hard_assets", PAXG: "hard_assets", XAUT: "hard_assets" };
