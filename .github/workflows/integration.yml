@@ -141,7 +141,17 @@ jobs:
               - 'shared-fixtures/**'
               - 'packages/analyst-sdk/**'
 
-  integration:
+  # ── sharded (docs/plans/ci-reduction-engineering.md, part 6) ──────────────
+  # The suite runs in five shards balanced by the committed timings file
+  # (scripts/tests/integration/.timings.json, from `bun test --timings`; a
+  # committed file, not a cache, D65). The one-off steps run once in
+  # integration-setup. The fan-in job keeps the name `integration`, which P.ci
+  # reads (scripts/release/preflight.ts REQUIRED_CI): it runs under always(),
+  # fails unless the setup and every shard passed, and holds every suite-count
+  # pin and console-line check over the joined shard reports and logs. A fan-in
+  # inside one workflow is not the removed cross-workflow ci-gate (PR 316,
+  # issue 348). scripts/tests/unit/ci-shard-fan-in.test.ts holds this shape.
+  integration-setup:
     needs: [changes]
     # Deferred until ready-for-review: run on push (non-PR) and on non-draft PRs;
     # skip while the PR is still a draft. Path-gated ONLY on pull_request: a
@@ -174,19 +184,116 @@ jobs:
       - name: Install deps
         working-directory: backend
         run: bun install --frozen-lockfile
+      # Issue 1625: the same table, unchanged, against the Caddy spike image
+      # (website-server/Dockerfile.caddy), run read-only as a non-root user.
+      - name: Website-server route and header table against Caddy (issue 1625)
+        shell: bash
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/routes-caddy.log"
+          ROUTES_SERVER=caddy bun test scripts/tests/integration/website-server-routes.test.ts 2>&1 | tee "$log"
+          for phase in api-up api-down; do
+            grep -qE "^route-table server=caddy phase=$phase: ([1-9][0-9]*)/\1 rows passed" "$log" \
+              || { echo "::error::the Caddy image did not pass every $phase row of the route and header table"; exit 1; }
+          done
+      # Issue 1624 red control: one Cache-Control value, one fallback and one
+      # 404 rule, each changed in a scratch copy of nginx.conf, must each turn
+      # the table red on the row that guards it.
+      - name: Website-server route and header table red control (issue 1624)
+        shell: bash
+        run: bash scripts/tests/support/website-routes-red-control.sh
+
+  integration-shard:
+    needs: [changes]
+    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.scripts == 'true') }}
+    name: integration-shard-${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+      # scripts/tests/integration/admin-live-guard.test.ts spawns `bun run test:browser --
+      # --list`, which shells out to Playwright's CLI/transform — that runs on
+      # Node.js (its bin is `#!/usr/bin/env node`), which `setup-bun` does not
+      # provide. On a self-hosted runner without a system node, Playwright's
+      # build fails for every spec ("2 errors building …") and the guard test
+      # sees that generic failure instead of admin-live.spec.ts's own loud-skip
+      # message. Provision node so the guard exercises the real spec load path.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install root tooling
+        run: bun install --frozen-lockfile
+      # Installed BEFORE test steps (issue #108): scripts/tests/
+      # integration/smoke-edgar-bootstrap.test.ts spawns backend/scripts/edgar-seed-bootstrap.ts
+      # as a host-side subprocess (cwd: backend/), which needs backend's own
+      # node_modules (@robotmoney/contract) resolvable — the same reason the
+      # rest of this job's backend steps need it, just moved earlier.
+      - name: Install deps
+        working-directory: backend
+        run: bun install --frozen-lockfile
       # Docker- and network-backed suites. This job is the only place they run
       # per-PR, which is exactly what the split buys: cheaper jobs can select
       # scripts/tests/unit without paying for these.
-      - name: Integration cost class (scripts/tests/integration)
+      - name: Integration cost class (scripts/tests/integration), one shard of five
         shell: bash
-        run: bun run test:integration -- --reporter=junit --reporter-outfile="$RUNNER_TEMP/integration.junit.xml" 2>&1 | tee "$RUNNER_TEMP/integration-bun-test.log"
+        run: |
+          mkdir -p "$RUNNER_TEMP/integration-out"
+          bun run test:integration -- --shard=${{ matrix.shard }}/5 --timings=scripts/tests/integration/.timings.json --reporter=junit --reporter-outfile="$RUNNER_TEMP/integration-out/integration.junit.xml" 2>&1 | tee "$RUNNER_TEMP/integration-out/integration-bun-test.log"
+      - name: Upload this shard's report and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/integration-out
+          retention-days: 7
+          if-no-files-found: error
+
+  integration:
+    needs: [changes, integration-setup, integration-shard]
+    # always(): a failed shard must turn this check red, never skip it. The
+    # gate keeps a draft or filtered-out PR skipped, as before the split.
+    if: ${{ always() && (github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.scripts == 'true')) }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: The one-off steps and every shard passed
+        run: |
+          setup='${{ needs.integration-setup.result }}'
+          shards='${{ needs.integration-shard.result }}'
+          if [ "$setup" != success ] || [ "$shards" != success ]; then
+            echo "::error::integration-setup is $setup and integration-shard is $shards: the integration suite did not pass"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+      - name: Download every shard's report and log
+        uses: actions/download-artifact@v4
+        with:
+          pattern: integration-shard-*
+          path: ${{ runner.temp }}/shards
+      # The console-line checks below read one log, the five shard logs joined.
+      - name: Join the shard logs
+        shell: bash
+        run: |
+          n=$(ls "$RUNNER_TEMP"/shards/*/integration-bun-test.log | wc -l)
+          [ "$n" -eq 5 ] || { echo "::error::expected 5 shard logs, found $n"; exit 1; }
+          cat "$RUNNER_TEMP"/shards/*/integration-bun-test.log > "$RUNNER_TEMP/integration-bun-test.log"
       # Issue 1765: the SDK README's commands and the SDK release checks ran
       # with their full case counts, nothing skipped. They spawn sparse clones,
       # installs and real processes, so they moved here from unit.yml
       # (docs/plans/ci-reduction-engineering.md, part 4) with their pins.
       - name: SDK README commands and release checks ran (issue 1765)
         run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/integration.junit.xml"
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
           scripts/tests/integration/analyst-sdk-readme-commands.test.ts:22
           scripts/tests/integration/sdk-checks.test.ts:32
       # Issue 1422: the nginx edge cache and client-identity proof runs against
@@ -233,18 +340,6 @@ jobs:
           for phase in api-up api-down; do
             grep -qE "^route-table server=nginx phase=$phase: ([1-9][0-9]*)/\1 rows passed" "$RUNNER_TEMP/integration-bun-test.log" \
               || { echo "::error::the nginx image did not pass every $phase row of the route and header table"; exit 1; }
-          done
-      # Issue 1625: the same table, unchanged, against the Caddy spike image
-      # (website-server/Dockerfile.caddy), run read-only as a non-root user.
-      - name: Website-server route and header table against Caddy (issue 1625)
-        shell: bash
-        run: |
-          set -o pipefail
-          log="$RUNNER_TEMP/routes-caddy.log"
-          ROUTES_SERVER=caddy bun test scripts/tests/integration/website-server-routes.test.ts 2>&1 | tee "$log"
-          for phase in api-up api-down; do
-            grep -qE "^route-table server=caddy phase=$phase: ([1-9][0-9]*)/\1 rows passed" "$log" \
-              || { echo "::error::the Caddy image did not pass every $phase row of the route and header table"; exit 1; }
           done
       # Issue 1627: the immutable website-server image (server image plus one
       # signed bundle, verified in a build stage) ran inside the integration
@@ -310,9 +405,3 @@ jobs:
             grep -qE "^smoke-web-held-stream $line" "$RUNNER_TEMP/integration-bun-test.log" \
               || { echo "::error::the held-stream proof did not reach: $line"; exit 1; }
           done
-      # Issue 1624 red control: one Cache-Control value, one fallback and one
-      # 404 rule, each changed in a scratch copy of nginx.conf, must each turn
-      # the table red on the row that guards it.
-      - name: Website-server route and header table red control (issue 1624)
-        shell: bash
-        run: bash scripts/tests/support/website-routes-red-control.sh

@@ -2,7 +2,12 @@
 // runs fewer tests than it has behaviour cases, or skips one, is a red job,
 // never a green one. Reads the JUnit report `bun test --reporter=junit` wrote.
 //
-//   bun scripts/checks/assert-junit-suites.ts <report.xml> <file>:<min> [<file>:<min> ...]
+//   bun scripts/checks/assert-junit-suites.ts <report.xml|dir> [<report.xml|dir> ...] <file>:<min> [<file>:<min> ...]
+//
+// Several reports, or a folder of them (every *.xml under it), are read as one
+// run: a sharded job's fan-in passes every shard's report
+// (docs/plans/ci-reduction-engineering.md, part 6). A file's counts add up
+// across reports, so a suite split across two shards counts once, whole.
 //
 // <file> is the path as bun reports it (relative to the directory bun test ran
 // in); <min> is the number of test cases the file must execute. For every named
@@ -10,7 +15,8 @@
 // and failures == 0, and the report as a whole must have run at least one test
 // with nothing skipped in the named files. Dependency-free (node:fs only), so
 // it runs in a job that installed nothing but bun.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 
 export interface SuiteCounts {
   tests: number;
@@ -34,11 +40,28 @@ export function fileSuites(xml: string): Map<string, SuiteCounts> {
   return out;
 }
 
-export function junitViolations(xml: string, expected: ReadonlyArray<{ file: string; min: number }>): string[] {
+/** PURE. Several reports read as one run: each file's counts summed across them. */
+export function mergedSuites(xmls: readonly string[]): Map<string, SuiteCounts> {
+  const out = new Map<string, SuiteCounts>();
+  for (const xml of xmls) {
+    for (const [file, c] of fileSuites(xml)) {
+      const prev = out.get(file) ?? { tests: 0, failures: 0, skipped: 0 };
+      out.set(file, { tests: prev.tests + c.tests, failures: prev.failures + c.failures, skipped: prev.skipped + c.skipped });
+    }
+  }
+  return out;
+}
+
+/** PURE. The tests a set of reports executed in all. */
+export function totalTests(xmls: readonly string[]): number {
+  return xmls.reduce((n, xml) => n + Number(/<testsuites\s[^>]*\btests="(\d+)"/.exec(xml)?.[1] ?? 0), 0);
+}
+
+export function junitViolations(report: string | readonly string[], expected: ReadonlyArray<{ file: string; min: number }>): string[] {
+  const xmls = typeof report === "string" ? [report] : report;
   const problems: string[] = [];
-  const total = /<testsuites\s[^>]*\btests="(\d+)"/.exec(xml);
-  if (!total || Number(total[1]) === 0) problems.push("the report records zero executed tests");
-  const suites = fileSuites(xml);
+  if (totalTests(xmls) === 0) problems.push(xmls.length > 1 ? `the ${xmls.length} reports record zero executed tests` : "the report records zero executed tests");
+  const suites = mergedSuites(xmls);
   for (const { file, min } of expected) {
     const s = suites.get(file);
     if (!s) {
@@ -63,20 +86,44 @@ function parseExpected(args: string[]): { file: string; min: number }[] {
   });
 }
 
+/** Every *.xml under a folder, sorted; a file path as itself. */
+function reportFiles(path: string): string[] {
+  if (!statSync(path).isDirectory()) return [path];
+  return readdirSync(path, { withFileTypes: true })
+    .flatMap((e) => (e.isDirectory() ? reportFiles(join(path, e.name)) : e.name.endsWith(".xml") ? [join(path, e.name)] : []))
+    .sort();
+}
+
+const isReportArg = (a: string) => {
+  if (a.endsWith(".xml")) return true;
+  try { return statSync(a).isDirectory(); } catch { return false; }
+};
+
 if (import.meta.main) {
-  const [report, ...rest] = process.argv.slice(2);
-  if (!report || rest.length === 0) {
-    console.error("usage: bun scripts/checks/assert-junit-suites.ts <report.xml> <file>:<min> [...]");
+  const args = process.argv.slice(2);
+  const split = args.findIndex((a) => !isReportArg(a));
+  const reports = split < 0 ? args : args.slice(0, split);
+  const rest = split < 0 ? [] : args.slice(split);
+  if (reports.length === 0 || rest.length === 0) {
+    console.error("usage: bun scripts/checks/assert-junit-suites.ts <report.xml|dir> [...] <file>:<min> [...]");
     process.exit(2);
   }
-  let xml: string;
-  try {
-    xml = readFileSync(report, "utf8");
-  } catch {
-    console.error(`::error::no JUnit report at ${report}: the test step did not produce one`);
-    process.exit(1);
+  const xmls: string[] = [];
+  for (const report of reports) {
+    let files: string[];
+    try {
+      files = reportFiles(report);
+    } catch {
+      console.error(`::error::no JUnit report at ${report}: the test step did not produce one`);
+      process.exit(1);
+    }
+    if (files.length === 0) {
+      console.error(`::error::no JUnit report under ${report}: the test step did not produce one`);
+      process.exit(1);
+    }
+    for (const f of files) xmls.push(readFileSync(f, "utf8"));
   }
-  const problems = junitViolations(xml, parseExpected(rest));
+  const problems = junitViolations(xmls, parseExpected(rest));
   for (const p of problems) console.error(`::error::${p}`);
   if (problems.length > 0) process.exit(1);
   console.log(`[assert-junit-suites] ${rest.length} named suite(s) ran with nonzero, unskipped case counts`);

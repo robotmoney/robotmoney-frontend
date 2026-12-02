@@ -4,10 +4,10 @@
 // last case runs bun test for real, so the guard is checked against the JUnit
 // format the pinned bun actually writes, not only a hand-written sample.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileSuites, junitViolations } from "../../checks/assert-junit-suites.ts";
+import { fileSuites, junitViolations, mergedSuites } from "../../checks/assert-junit-suites.ts";
 
 const suite = (file: string, tests: number, skipped = 0, failures = 0) =>
   `  <testsuite name="${file}" file="${file}" tests="${tests}" assertions="1" failures="${failures}" skipped="${skipped}" time="0">\n` +
@@ -61,5 +61,51 @@ describe("assert-junit-suites", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  // docs/plans/ci-reduction-engineering.md, part 6: a sharded job's fan-in
+  // reads every shard's report as one run.
+  describe("several reports", () => {
+    test("each report's suites count, and a suite split across two reports counts once, whole", () => {
+      const a = report(suite("tests/a.test.ts", 2), suite("tests/c.test.ts", 1));
+      const b = report(suite("tests/a.test.ts", 1), suite("tests/b.test.ts", 1));
+      expect(junitViolations([a, b], want)).toEqual([]);
+      const merged = mergedSuites([a, b]);
+      expect([...merged.keys()].sort()).toEqual(["tests/a.test.ts", "tests/b.test.ts", "tests/c.test.ts"]);
+      expect(merged.get("tests/a.test.ts")).toEqual({ tests: 3, failures: 0, skipped: 0 });
+    });
+
+    test("red control: a suite in no shard's report is absent, and a short split suite is short", () => {
+      const a = report(suite("tests/a.test.ts", 1));
+      const b = report(suite("tests/a.test.ts", 1));
+      const v = junitViolations([a, b], want);
+      expect(v).toContain("tests/a.test.ts: ran 2 test(s), expected at least 3");
+      expect(v).toContain("tests/b.test.ts: absent from the run (renamed, excluded, or failed to load)");
+    });
+
+    test("red control: a skip or a failure in any one shard is red", () => {
+      const a = report(suite("tests/a.test.ts", 3), suite("tests/b.test.ts", 1));
+      const b = report(suite("tests/b.test.ts", 1, 1));
+      expect(junitViolations([a, b], want)).toContain("tests/b.test.ts: skipped 1 test(s); a behaviour case may not be skipped");
+      expect(junitViolations([report(), report()], want)).toContain("the 2 reports record zero executed tests");
+    });
+
+    test("the CLI reads a folder of reports as one run", () => {
+      const dir = mkdtempSync(join(tmpdir(), "junit-multi-"));
+      try {
+        mkdirSync(join(dir, "shard-1"));
+        mkdirSync(join(dir, "shard-2"));
+        writeFileSync(join(dir, "shard-1", "r.xml"), report(suite("tests/a.test.ts", 2), suite("tests/b.test.ts", 1)));
+        writeFileSync(join(dir, "shard-2", "r.xml"), report(suite("tests/a.test.ts", 1)));
+        const script = join(import.meta.dir, "../../checks/assert-junit-suites.ts");
+        const ok = Bun.spawnSync([process.execPath, script, dir, "tests/a.test.ts:3", "tests/b.test.ts:1"], { stdout: "pipe", stderr: "pipe" });
+        expect(ok.exitCode, ok.stderr.toString()).toBe(0);
+        const short = Bun.spawnSync([process.execPath, script, join(dir, "shard-1", "r.xml"), "tests/a.test.ts:3"], { stdout: "pipe", stderr: "pipe" });
+        expect(short.exitCode).toBe(1);
+        expect(short.stderr.toString()).toContain("tests/a.test.ts: ran 2 test(s), expected at least 3");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 });
