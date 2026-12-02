@@ -259,6 +259,79 @@ These texts also need an edit in the same PR:
   This removes one boot and one swarm session. The web release gate names `e2e-web.yml`, and the
   release tree carries production's workflows, so do this only with a gate change.
 
+## Step 5: CI runs beside the release runbook
+
+Goal: a stage run never waits for CI, and CI never waits for a stage run. They meet once, when the
+rc tag is cut.
+
+### The sequence today
+
+| Order | Event | CI it causes | Gate that reads CI |
+|---|---|---|---|
+| 1 | Each patch pushed to `qa/A.B.x-<date>` | every workflow, unfiltered | none |
+| 2 | Stage run starts on a QA tip | none, and it does not wait for CI | none |
+| 3 | Check-only fix during the stage run (`CHECK_ONLY_PATHS`, issue 1684); stage resumes in place | every workflow again | none |
+| 4 | Squash onto `releases-A.B.x`; same tree as the stage tip (D70) | every workflow again | none |
+| 5 | `tag.ts rc` cuts `vA.B.C-rc.N` | none | none: it reads no CI |
+| 6 | Production preflight | none | `P.ci`: rc commit, else stage commit of the same tree |
+| 7 | Cutover soak: `C25-sdk-tests` | none | the step itself |
+
+The stage run already starts without waiting for CI. The waste is in rows 1, 3, 4 and 7. The risk
+is in row 5.
+
+### Duplicates and fixes
+
+1. **Superseded QA pushes.** No gate reads CI on a QA commit that a newer push replaced. `P.ci`
+   reads the rc commit, or the stage commit of the same tree. Cancel a running `qa/**` workflow
+   when a newer commit lands on the same QA branch. This reverses the caution in 1.1 for `qa/**`
+   only. `main` and `releases-*` are never cancelled.
+
+2. **Check-only commits.** Stage treats a commit that changes only `CHECK_ONLY_PATHS`
+   (`scripts/release/journal.ts`) as no product change, and resumes in place. CI reruns every
+   heavy job for it. On `qa/**`, when every changed path since the last green tip is in
+   `CHECK_ONLY_PATHS`, a job whose inputs include none of those paths reuses that tip's result.
+   Jobs that test those files, such as `unit`, still run. The owner already keeps this list
+   narrow: it excludes the runner and every product path. One list then governs both stage and CI.
+
+3. **The squash push.** The release rules (D70) require the squash tree to equal the stage tree.
+   Its CI reuses the QA tip's results by exact tree (step 3). `P.ci` already accepts the stage
+   commit's CI for the same tree, so nothing new is trusted.
+
+4. **SDK package tests run three times.** `Q37-sdk-tests` and its twin `C25-sdk-tests` run
+   `bun test` in `packages/analyst-sdk` from a sparse clone of the release commit, up to 30 min
+   each. The `analyst-sdk` CI job runs the same suite on the same tree. Change both twins to read
+   the `analyst-sdk` check run for the release tree instead (`changedSince`). This changes how the
+   standing check SV.8 is met, so the owner decides.
+
+5. **Join at the tag, not at preflight.** `tag.ts rc` reads no CI. A red CI found at preflight
+   stops that rc, so the release needs a new rc number (release rules, section 3, step 7). Make
+   `tag.ts rc` refuse unless CI is green on the stage tree. It reads check runs the same way `P.ci`
+   does. `P.ci` stays as the backstop.
+
+### Where the heaviest tests run in a release
+
+Tests that cannot finish in 5 minutes run on the QA tip, beside the stage run. They do not run on
+the rc tag. The tag comes after the stage run passes, so a tag-only run would put CI after hours of
+stage. A failure there would force a new QA branch, a new stage run and a new rc number.
+
+Beside the stage run, the heaviest job finishes in about 45 minutes today, or about 10 after
+step 2. A stage run lasts hours, because of the soak. So CI is green long before the tag, and the
+join at the tag costs no waiting.
+
+| Event | Heavy jobs |
+|---|---|
+| QA push that changes product paths | run; a newer push cancels them |
+| QA push that changes only `CHECK_ONLY_PATHS` | reuse, except the jobs that test those paths |
+| Squash push to `releases-*` | reuse by exact tree |
+| rc tag | none; `tag.ts` reads the QA tip's CI by tree |
+| Backport PR to `main` | the merge queue rules, as for any PR |
+
+### Not deduplicated on purpose
+
+- `Q27-verify-product` runs `verify:live` on stage, and `e2e-swarm` runs it in CI. Stage reads a
+  restored production dump. CI reads a blank seeded stack. They test different data.
+- `Q01-lockfile` checks a fresh resolve. CI installs frozen. They answer different questions.
+
 ## Order of work
 
 | Order | Change | Risk | Needs a decision |
@@ -272,6 +345,9 @@ These texts also need an edit in the same PR:
 | 6 | Narrow backend filters (1.4) | medium | no |
 | 7 | Input-hash reuse (step 3) | high | yes, the no-cache rule (D65) |
 | 8 | Integration subject groups and file splits | medium | no |
+| 9 | Cancel superseded `qa/**` runs; `tag.ts rc` checks CI (step 5, items 1 and 5) | low | no |
+| 10 | Check-only reuse on `qa/**` (step 5, item 2) | medium | yes, with step 3 |
+| 11 | SDK test twins read CI (step 5, item 4) | low | yes, standing check SV.8 |
 
 Each row is one PR.
 
@@ -283,6 +359,8 @@ Each row is one PR.
 - Merging all workflows behind one orchestrator. The same amendment rejected it.
 
 ## Found on the way
+
+- `tag.ts rc` cuts an rc without reading CI. A red CI is found only at production preflight.
 
 - The `default` ruleset requires only `unit`, `backend` and `analyst-sdk`. Several workflow
   headers say `integration` and others are directly required. They are not. Either add them or fix
