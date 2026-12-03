@@ -14,6 +14,10 @@
 //                    upstream stream. Then that exact body is replayed straight
 //                    to Zen with curl. Same body, same key, same host: the only
 //                    variable left is the OpenCode process.
+//   --ab             interleaved A/B, twice: the member prompt through
+//                    `opencode run` holding its own upstream connection (A),
+//                    then through the local proxy (B). Only who holds the
+//                    upstream connection differs.
 //
 // Each prints one line: HTTP status, the provider's request ids, curl's DNS /
 // connect / TLS / first-byte / total times, delta timings and sizes. A non-200
@@ -116,7 +120,7 @@ function readCatalogue(home: string, wireId: string): { providerApi: string | nu
   }
 }
 
-async function captureReplay(key: string, model: string): Promise<void> {
+async function captureReplay(key: string, model: string, opts: { proxy: boolean; replay: boolean; label: string } = { proxy: true, replay: true, label: "opencode-via-proxy" }): Promise<void> {
   const wireId = model.slice("opencode/".length);
   const scratchRoot = process.env.RUNNER_TEMP ?? join(homedir(), "tmp");
   mkdirSync(scratchRoot, { recursive: true });
@@ -143,6 +147,10 @@ async function captureReplay(key: string, model: string): Promise<void> {
       const body = await req.text();
       const rec: CapturedRequest = { path: url.pathname, body, receivedAtMs: performance.now(), status: null, headersJson: "{}", chunks: [] };
       captured.push(rec);
+      // What OpenCode itself sends, the credential excepted.
+      const sent: string[] = [];
+      req.headers.forEach((v, k) => sent.push(/authorization|api-key|cookie/i.test(k) ? `${k}=<redacted>` : `${k}=${v}`));
+      console.log(`[provider-probe] ${opts.label} request-headers ${url.pathname} ${sent.join(" ")}`);
       // The proxy listens at /zen/v1, as Zen does, so the path maps 1:1.
       const target = new URL(url.pathname + url.search, upstreamBase.origin);
       const headers = new Headers(req.headers);
@@ -177,46 +185,52 @@ async function captureReplay(key: string, model: string): Promise<void> {
     model,
     autoupdate: false,
     permission: { "*": "allow" },
-    provider: { opencode: { options: { baseURL: `http://127.0.0.1:${server.port}${upstreamBase.pathname.replace(/\/+$/, "")}` } } },
+    ...(opts.proxy
+      ? { provider: { opencode: { options: { baseURL: `http://127.0.0.1:${server.port}${upstreamBase.pathname.replace(/\/+$/, "")}` } } } }
+      : {}),
   }, null, 2));
   const savedHome = process.env.HOME;
   process.env.HOME = home;
   const started = Date.now();
-  console.log(`[provider-probe] opencode-via-proxy start=${new Date(started).toISOString()} timeoutMs=${process.env.OPENCODE_TIMEOUT_MS ?? "default"}`);
+  console.log(`[provider-probe] ${opts.label} start=${new Date(started).toISOString()} timeoutMs=${process.env.OPENCODE_TIMEOUT_MS ?? "default"}`);
   try {
     const take = await authorTake(PROBE_PERSONA, PROBE_REGIME, "woon", {
       structureAttempts: 1,
       onOpenCodeLine: (stream, line) => {
-        if (stream === "stderr" && /level=(ERROR|WARN)|message=stream\b/.test(line)) console.log(`[provider-probe] opencode-via-proxy ${line}`);
+        if (stream === "stderr" && /level=(ERROR|WARN)|message=stream\b/.test(line)) console.log(`[provider-probe] ${opts.label} ${line}`);
       },
       telemetry: (e) => {
         if (["provider_stream_requested", "first_ndjson_event", "first_assistant_text_part", "timeout_reached", "process_exit", "completion", "primary_provider_error", "provider_error_raw"].includes(e.milestone)) {
-          console.log(`[provider-probe] opencode-via-proxy milestone=${e.milestone} at=${e.timestamp}${e.detail ? ` detail=${JSON.stringify(e.detail)}` : ""}`);
+          console.log(`[provider-probe] ${opts.label} milestone=${e.milestone} at=${e.timestamp}${e.detail ? ` detail=${JSON.stringify(e.detail)}` : ""}`);
         }
       },
     });
-    console.log(`[provider-probe] opencode-via-proxy result=reply elapsed=${((Date.now() - started) / 1000).toFixed(1)}s bodyChars=${take.body.length}`);
+    console.log(`[provider-probe] ${opts.label} result=reply elapsed=${((Date.now() - started) / 1000).toFixed(1)}s bodyChars=${take.body.length}`);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.log(`[provider-probe] opencode-via-proxy result=failed elapsed=${((Date.now() - started) / 1000).toFixed(1)}s error=${redactProviderText(msg, [key]).slice(0, 600)}`);
+    console.log(`[provider-probe] ${opts.label} result=failed elapsed=${((Date.now() - started) / 1000).toFixed(1)}s error=${redactProviderText(msg, [key]).slice(0, 600)}`);
   } finally {
     if (savedHome === undefined) delete process.env.HOME; else process.env.HOME = savedHome;
   }
   server.stop(true);
   for (const rec of captured) {
     const shape = describeChatRequest(rec.body);
-    console.log(`[provider-probe] opencode-via-proxy saw ${rec.path} status=${rec.status ?? "-"} ${shape ? `model=${shape.model} bytes=${shape.bytes}` : `bytes=${rec.body.length}`}`);
+    console.log(`[provider-probe] ${opts.label} saw ${rec.path} status=${rec.status ?? "-"} ${shape ? `model=${shape.model} bytes=${shape.bytes}` : `bytes=${rec.body.length}`}`);
   }
   const primary = captured.filter((r) => describeChatRequest(r.body)?.model === wireId).at(-1);
   if (!primary) {
-    console.log("[provider-probe] opencode-via-proxy captured no primary chat request (the baseURL override did not take); no replay");
+    console.log(`[provider-probe] ${opts.label} captured no primary chat request${opts.proxy ? " (the baseURL override did not take)" : " (direct: OpenCode held the upstream connection itself)"}; no replay`);
     rmSync(work, { recursive: true, force: true });
     return;
   }
-  console.log(formatChatRequestShape("opencode-via-proxy", describeChatRequest(primary.body)!));
+  console.log(formatChatRequestShape(opts.label, describeChatRequest(primary.body)!));
   const upstream = summarizeProbe({ headersJson: primary.headersJson, metricsJson: JSON.stringify({ http_code: primary.status }), chunks: primary.chunks, curlExit: null });
-  console.log(redactProviderText(formatProbe(model, upstream).replace("[provider-probe]", "[provider-probe] opencode-via-proxy upstream"), [key]));
-  if (upstream.errorBody) console.log(`[provider-probe] opencode-via-proxy error body (full): ${redactProviderText(upstream.errorBody, [key])}`);
+  console.log(redactProviderText(formatProbe(model, upstream).replace("[provider-probe]", `[provider-probe] ${opts.label} upstream`), [key]));
+  if (upstream.errorBody) console.log(`[provider-probe] ${opts.label} error body (full): ${redactProviderText(upstream.errorBody, [key])}`);
+  if (!opts.replay) {
+    rmSync(work, { recursive: true, force: true });
+    return;
+  }
   // The SAME bytes, from the same host, with no OpenCode in the path: first to
   // the endpoint OpenCode used, then to the Zen endpoint this repo names.
   await streamProbe("exact-replay-catalogue-endpoint", key, model, primary.body, catalogueBase.replace(/\/+$/, ""));
@@ -239,6 +253,16 @@ async function main(): Promise<void> {
   }
   const mode = process.argv[2] ?? "";
   if (mode === "--capture-replay") return captureReplay(key, model);
+  if (mode === "--ab") {
+    // Interleaved, so time of day cannot explain a difference: the ONLY change
+    // between A and B is whether OpenCode's process holds the upstream
+    // connection itself (A) or hands it to a local Bun proxy (B).
+    for (const round of [1, 2]) {
+      await captureReplay(key, model, { proxy: false, replay: false, label: `ab-round${round}-A-opencode-direct` });
+      await captureReplay(key, model, { proxy: true, replay: false, label: `ab-round${round}-B-opencode-via-proxy` });
+    }
+    return;
+  }
   const minimal = JSON.stringify({
     model: model.slice("opencode/".length),
     messages: [{ role: "user", content: "Reply with the single word: ok" }],
