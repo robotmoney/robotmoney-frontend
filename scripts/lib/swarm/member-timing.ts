@@ -159,7 +159,10 @@ export function summarizeMemberTiming(
   }
   t.containerStart = observed ?? spawned;
 
-  const replyAt = t.firstToken ?? t.firstByte;
+  // The reply is the first assistant TEXT. OpenCode's step_start (firstByte)
+  // only says the provider stream opened; run 47004624164 showed it arriving
+  // 2 s in on members whose text never came.
+  const replyAt = t.firstToken;
   if (!replyAt) t.reply = "never";
   else if (!windowClosesAt) t.reply = "no-window";
   else t.reply = ms(replyAt) > ms(windowClosesAt) ? "after-window-close" : "in-window";

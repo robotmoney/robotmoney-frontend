@@ -73,6 +73,18 @@ describe("summarizeMemberTiming", () => {
     expect(t.submitted).toBe("2026-12-02T23:43:05.000Z");
   });
 
+  test("red control: an opened stream with no text is reply=never, not in-window", () => {
+    const opened = [
+      ...stalled.slice(0, 5),
+      tel("2026-12-02T23:42:44.100Z", "first_ndjson_event", "2026-12-02T23:42:44.000Z", "type=step_start"),
+      ...stalled.slice(5),
+    ];
+    const t = summarizeMemberTiming("athena", opened, { exitCode: 1, timedOut: false }, "2026-12-02T23:44:00.000Z");
+    expect(t.firstEventType).toBe("step_start");
+    expect(t.reply).toBe("never");
+    expect(t.closeReason).toBe("opencode-timeout");
+  });
+
   test("the provider's error line is kept whole and outranks the clock", () => {
     const body = "level=ERROR message=\"stream error\" error.error=\"UnknownError: Unexpected server error\" " + "x".repeat(2000);
     const t = summarizeMemberTiming("draco", [
