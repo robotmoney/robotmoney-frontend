@@ -76,6 +76,8 @@ export interface SwarmSessionArtifactWriter {
   readonly directory: string;
   readonly sink: OnboardingEventSink;
   captureInspect(containerName: string, env: Record<string, string>): void;
+  /** The member's WHOLE transcript, redacted and uncapped (issue 1814). */
+  writeTranscript(transcript: string): void;
   finish(result: unknown): void;
 }
 
@@ -110,6 +112,7 @@ export function createSwarmSessionArtifactWriter(input: {
     stderr: join(directory, "stderr.log"),
     inspect: join(directory, "container-inspect.json"),
     result: join(directory, "result.json"),
+    transcript: join(directory, "transcript.log"),
   };
   for (const path of Object.values(paths)) writeFileSync(path, "", { mode: 0o600 });
   const manifest: Record<string, unknown> = {
@@ -183,6 +186,9 @@ export function createSwarmSessionArtifactWriter(input: {
         ? projectContainerInspect(inspected.stdout.toString())
         : { unavailable: true, exitCode: inspected.exitCode, error: bounded(inspected.stderr.toString(), redactions).slice(-1000) };
       writeFileSync(paths.inspect, JSON.stringify(projection, null, 2) + "\n", { mode: 0o600 });
+    },
+    writeTranscript(transcript) {
+      writeFileSync(paths.transcript, redactTelemetryText(transcript, redactions), { mode: 0o600 });
     },
     finish(result) {
       // The manifest is rewritten, not appended to: it is the one file a reader

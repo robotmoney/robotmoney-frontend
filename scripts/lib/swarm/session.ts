@@ -1400,7 +1400,7 @@ export async function runSession(
     // the runtime value passed has always been the uuid string this now names
     // explicitly. The narrowing is stated here rather than fixed there because
     // agent.ts is outside this change.
-    { ...m, date, subjectId: subject.id, sessionId: sessionId as unknown as number },
+    { ...m, date, subjectId: subject.id, sessionId: sessionId as unknown as number, windowClosesAt: opened.windowClosesAt },
     onProgress && ((stage, info) => onProgress({ type: "member", memberId: m.memberId, stage, ...info })),
   ));
   // Partition: fulfilled takes flow downstream; each rejected member is logged and

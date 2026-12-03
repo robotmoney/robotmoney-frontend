@@ -47,6 +47,7 @@ import { operatorTokenFromEnv } from "../operator-token.ts";
 import { createSwarmSessionArtifactWriter } from "./telemetry.ts";
 import { opencodeTimeoutEnv } from "../opencode-env.ts";
 import { resolveOpenCodeTimeoutMs } from "../../agent/opencode-run.ts";
+import { formatMemberTiming, summarizeMemberTiming, type MemberTimingEvent } from "./member-timing.ts";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(scriptDir, "..", "..", "..");
@@ -175,6 +176,8 @@ export function railFromEnv(env: Record<string, string | undefined> = process.en
 export interface AgentOpts {
   memberId: string; name: string; lens: string; bias: number;
   date: string; subjectId: string; sessionId: number;
+  /** The session's stored window close, for the per-member timing line (issue 1814). */
+  windowClosesAt?: string | null;
 }
 
 export type AgentStage = "connect" | "fetch" | "thinking" | "reporting" | "done";
@@ -219,6 +222,7 @@ interface MemberRunOpts {
   homeVolume: string;
   timeoutMs: number;
   onStdoutLine?: (line: string) => void;
+  windowClosesAt?: string | null;
 }
 
 async function runMemberContainer(rail: SessionRail, o: MemberRunOpts) {
@@ -240,6 +244,7 @@ async function runMemberContainer(rail: SessionRail, o: MemberRunOpts) {
         ],
       })
     : null;
+  const timingEvents: MemberTimingEvent[] = [];
   try {
     const result = await runMemberAgent({
       repoRoot: rail.repoRoot,
@@ -261,6 +266,7 @@ async function runMemberContainer(rail: SessionRail, o: MemberRunOpts) {
       timeoutMs: o.timeoutMs,
       onStructuredEvent: (ev) => {
         artifact?.sink(ev);
+        if (o.mode === "participate") timingEvents.push(ev);
         if (o.onStdoutLine && ev.source === "agent" && ev.stream === "stdout") o.onStdoutLine(ev.message);
       },
       keepUntilInspected: artifact !== null,
@@ -268,11 +274,23 @@ async function runMemberContainer(rail: SessionRail, o: MemberRunOpts) {
         ? async ({ containerName }) => artifact.captureInspect(containerName, rail.composeSpawnEnv)
         : undefined,
     });
+    // ISSUE 1814: one timing line per member in the job log, the provider's
+    // own error text in full, and the whole transcript in the artifact.
+    const timing = o.mode === "participate"
+      ? summarizeMemberTiming(memberId, timingEvents, result, o.windowClosesAt ?? null)
+      : null;
+    if (timing) {
+      console.log(formatMemberTiming(timing));
+      for (const raw of timing.providerErrors) console.log(`[member-provider-error] ${memberId}: ${raw}`);
+      if (artifact) console.log(`[member-artifact] ${memberId}: ${artifact.directory}`);
+    }
+    artifact?.writeTranscript(result.transcript);
     artifact?.finish({
       exitCode: result.exitCode,
       timedOut: result.timedOut,
       durationMs: result.durationMs,
       containerLaunched: result.containerLaunched,
+      ...(timing ? { timing } : {}),
     });
     return result;
   } catch (error) {
@@ -413,6 +431,7 @@ export async function runAgent(rail: SessionRail, o: AgentOpts, onProgress?: Age
     },
     homeVolume,
     timeoutMs: participateTimeoutMs(),
+    windowClosesAt: o.windowClosesAt ?? null,
     onStdoutLine: onProgress
       ? (line) => {
           const ev = parseClientLine("RM_STAGE", line);
