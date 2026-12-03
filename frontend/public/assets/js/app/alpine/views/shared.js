@@ -10,7 +10,7 @@
 // the old monolithic views.js (review-maintainability finding 025). The regime
 // page, the blog's backtest charts and the swarm views import from here; any
 // other chart view should too, rather than re-declaring a series colour.
-import { PALETTE, SERIES, CATEGORICAL, REGIME, rgba } from "../../lib/chart-theme.js";
+import { PALETTE, SERIES, CATEGORICAL, REGIME, compositeBand, rgba } from "../../lib/chart-theme.js";
 
 // ── Shared regime-dashboard chart helpers ───────────────────────────────────
 // Background regime bands painted behind the line datasets, in the regime's
@@ -259,6 +259,5 @@ export const COMPOSITE_AREA = {
  * @param {number | null | undefined} v @param {number} [riskOff] @param {number} [riskOn]
  */
 export function compositeDotColor(v, riskOff = 0.33, riskOn = 0.67) {
-  if (v == null || !Number.isFinite(+v)) return REGIME.neutral;
-  return +v >= riskOn ? REGIME.risk_on : +v < riskOff ? REGIME.risk_off : REGIME.neutral;
+  return REGIME[compositeBand(v, riskOff, riskOn)];
 }

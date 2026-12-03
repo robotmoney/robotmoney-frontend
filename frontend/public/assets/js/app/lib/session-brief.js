@@ -10,6 +10,7 @@
 // A factory, because the reading is state.
 import { bucketHue, bucketLabel } from "./session-summary.js";
 import { citeTitle, isKnownPage } from "../seo.js";
+import { compositeBand } from "./chart-theme.js";
 
 // `helpers` belongs to the SURFACE, not to this module: regimeColor and
 // regimeLabel are spread into both factories that spread this one, and so are
@@ -97,13 +98,21 @@ export function sessionBrief() {
     // row with `v` null, which a surface draws as its label alone.
     // Factor is drawn apart as context on a reading whose composite left it
     // out (a session before 21 Nov 2026), and as an input otherwise.
+    // `regime` is the row's label; `dot` is the regime whose colour its dot
+    // takes. A v5 reading (one with compositeRank) cuts its label on the rank,
+    // so the composite's dot takes the band its own level sits in instead
+    // (issue 1785, owner 2026-12-01). An older reading's label is cut on the
+    // composite, so the two agree. A panel's dot is its own label.
     signalRows() {
       const b = this.backdrop;
       if (!b) return [];
       const at = (/** @type {number} */ v) => `${(Math.max(0, Math.min(1, v)) * 100).toFixed(1)}%`;
       const rows = [];
       if (b.composite !== null) {
-        rows.push({ key: "composite", label: "Composite", v: b.composite, regime: b.regime, kind: "lead", at: at(b.composite),
+        const dot = b.compositeRank !== null
+          ? compositeBand(b.composite, b.cuts?.riskOff, b.cuts?.riskOn)
+          : b.regime;
+        rows.push({ key: "composite", label: "Composite", v: b.composite, regime: b.regime, dot, kind: "lead", at: at(b.composite),
           href: "/regime#composite",
           about: `${this.backdropFactorIn ? "Macro, on-chain and equity factor averaged." : "Macro and on-chain averaged."} ${b.compositeRank !== null ? "Its rank since 2018, cut at the regime's thresholds, sets the regime." : "Its cuts set the regime."}` });
       }
@@ -120,7 +129,7 @@ export function sessionBrief() {
         const regime = b[`${key}Regime`];
         if (v === null && !regime) continue;
         const kind = key === "factor" && !this.backdropFactorIn ? "context" : "input";
-        rows.push({ key, label, v, regime, kind, at: v === null ? "" : at(v), href: `/regime#panel-${key}`, about: about[key] });
+        rows.push({ key, label, v, regime, dot: regime, kind, at: v === null ? "" : at(v), href: `/regime#panel-${key}`, about: about[key] });
       }
       return rows;
     },
