@@ -122,17 +122,16 @@ jobs:
           CI: "true"
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
-      # Issue 1814, diagnostic only: the REAL member prompt streamed straight to
-      # Zen (no OpenCode), then the same prompt through the runner's own
-      # `opencode run` under a 300 s bound. Together they say whether a member's
-      # reply is slow, never comes, or stalls only with OpenCode in the path.
-      # After the session so they cannot perturb it; never fails the job.
-      - name: Probe the member prompt, direct and through OpenCode (diagnostic)
+      # Issue 1814, diagnostic only: a controlled comparison. The member prompt
+      # runs through the runner's `opencode run` with its provider baseURL on a
+      # local logging proxy, which records OpenCode's EXACT request and times
+      # the upstream stream; then those exact bytes are replayed straight to
+      # Zen. Only the OpenCode process differs between the two. After the
+      # session so it cannot perturb it; never fails the job.
+      - name: Probe OpenCode's exact request, through OpenCode and replayed direct (diagnostic)
         if: always()
         continue-on-error: true
-        run: |
-          bun --no-env-file scripts/opencode-provider-probe.ts --member-prompt
-          bun --no-env-file scripts/opencode-provider-probe.ts --opencode-cli
+        run: bun --no-env-file scripts/opencode-provider-probe.ts --capture-replay
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}

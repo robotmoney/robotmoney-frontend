@@ -1,7 +1,7 @@
 // Issue 1814: the CI provider probe's pure summarizer. The probe itself is
 // scripts/opencode-provider-probe.ts; this pins how its curl output is read.
 import { describe, expect, test } from "bun:test";
-import { formatProbe, parseHeaderJson, summarizeProbe } from "../../lib/provider-probe.ts";
+import { describeChatRequest, formatProbe, parseHeaderJson, summarizeProbe } from "../../lib/provider-probe.ts";
 
 const HEADERS = JSON.stringify({
   "content-type": ["text/event-stream"],
@@ -79,5 +79,34 @@ describe("summarizeProbe", () => {
   test("parseHeaderJson joins repeated values and lower-cases names", () => {
     expect(parseHeaderJson(JSON.stringify({ "Retry-After": ["5"], "set-cookie": ["a", "b"] })))
       .toEqual({ "retry-after": "5", "set-cookie": "a, b" });
+  });
+
+  test("usage and tool-call deltas are read from the stream, and a non-streamed body is read too", () => {
+    const final = `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0 }] } }], usage: { prompt_tokens: 6401, completion_tokens: 2271, completion_tokens_details: { reasoning_tokens: 1935 }, prompt_tokens_details: { cached_tokens: 1792 } } })}\n\n`;
+    const s = summarizeProbe({ headersJson: "{}", metricsJson: JSON.stringify({ http_code: 200 }), chunks: [{ atS: 1, text: final }], curlExit: 0 });
+    expect(s.usage).toEqual({ promptTokens: 6401, completionTokens: 2271, reasoningTokens: 1935, cachedTokens: 1792 });
+    expect(s.toolCallDeltas).toBe(1);
+    const whole = JSON.stringify({ choices: [{ message: { content: "ok", reasoning_content: "hmm" } }], usage: { prompt_tokens: 9, completion_tokens: 3 } });
+    const n = summarizeProbe({ headersJson: "{}", metricsJson: JSON.stringify({ http_code: 200 }), chunks: [{ atS: 2, text: whole }], curlExit: 0 });
+    expect([n.contentChars, n.reasoningChars, n.usage?.promptTokens]).toEqual([2, 3, 9]);
+  });
+});
+
+describe("describeChatRequest", () => {
+  test("names the shape without the text", () => {
+    const body = JSON.stringify({
+      model: "deepseek-v4.1-flash", stream: true, stream_options: { include_usage: true }, max_tokens: 32000,
+      messages: [{ role: "system", content: "s".repeat(20) }, { role: "user", content: [{ type: "text", text: "u".repeat(7) }] }],
+      tools: [{}, {}, {}],
+    });
+    expect(describeChatRequest(body)).toEqual({
+      bytes: new TextEncoder().encode(body).byteLength, model: "deepseek-v4.1-flash", stream: true, messages: 2,
+      roles: "system,user", systemChars: 20, userChars: 7, tools: 3, maxTokens: 32000, otherKeys: ["stream_options"],
+    });
+  });
+
+  test("red control: a body that is not a chat request is refused, not described", () => {
+    expect(describeChatRequest("not json")).toBeNull();
+    expect(describeChatRequest(JSON.stringify({ model: "x" }))).toBeNull();
   });
 });

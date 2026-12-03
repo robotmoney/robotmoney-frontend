@@ -32,12 +32,32 @@ export interface ProbeSummary {
   lastDataS: number | null;
   reasoningChars: number;
   contentChars: number;
+  toolCallDeltas: number;
+  /** The provider's own token report (final SSE chunk or JSON body), or null. */
+  usage: ProbeUsage | null;
   dataEvents: number;
   done: boolean;
   curlExit: number | null;
   curlError: string | null;
   /** The body in full when the provider answered anything but 200. */
   errorBody: string | null;
+}
+
+export interface ProbeUsage {
+  promptTokens: number | null;
+  completionTokens: number | null;
+  reasoningTokens: number | null;
+  cachedTokens: number | null;
+}
+
+function usageOf(u: any): ProbeUsage | null {
+  if (!u || typeof u !== "object") return null;
+  return {
+    promptTokens: num(u.prompt_tokens),
+    completionTokens: num(u.completion_tokens),
+    reasoningTokens: num(u.completion_tokens_details?.reasoning_tokens),
+    cachedTokens: num(u.prompt_tokens_details?.cached_tokens),
+  };
 }
 
 /** curl's `%{header_json}`: lower-cased names, each an array of values. */
@@ -79,6 +99,8 @@ export function summarizeProbe(input: {
   let lastDataS: number | null = null;
   let reasoningChars = 0;
   let contentChars = 0;
+  let toolCallDeltas = 0;
+  let usage: ProbeUsage | null = null;
   let dataEvents = 0;
   let done = false;
   let pending = "";
@@ -98,7 +120,10 @@ export function summarizeProbe(input: {
       firstDataS ??= chunk.atS;
       lastDataS = chunk.atS;
       try {
-        const delta = JSON.parse(data)?.choices?.[0]?.delta ?? {};
+        const parsed = JSON.parse(data);
+        usage = usageOf(parsed?.usage) ?? usage;
+        const delta = parsed?.choices?.[0]?.delta ?? {};
+        if (Array.isArray(delta.tool_calls)) toolCallDeltas += delta.tool_calls.length;
         const reasoning = delta.reasoning_content ?? delta.reasoning;
         if (typeof reasoning === "string" && reasoning.length > 0) {
           firstReasoningS ??= chunk.atS;
@@ -111,6 +136,20 @@ export function summarizeProbe(input: {
       } catch {
         // A non-JSON data line still counts as data; it simply carries no delta.
       }
+    }
+  }
+  // A NON-streamed answer is one JSON body: read its usage and content too.
+  if (dataEvents === 0 && body.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(body);
+      usage = usageOf(parsed?.usage) ?? usage;
+      const msg = parsed?.choices?.[0]?.message ?? {};
+      const reasoning = msg.reasoning_content ?? msg.reasoning;
+      if (typeof reasoning === "string") reasoningChars += reasoning.length;
+      if (typeof msg.content === "string") contentChars += msg.content.length;
+      if (Array.isArray(msg.tool_calls)) toolCallDeltas += msg.tool_calls.length;
+    } catch {
+      // Not JSON after all; the byte count still stands.
     }
   }
   const status = num(metrics.http_code);
@@ -130,6 +169,8 @@ export function summarizeProbe(input: {
     lastDataS,
     reasoningChars,
     contentChars,
+    toolCallDeltas,
+    usage,
     dataEvents,
     done,
     curlExit: input.curlExit,
@@ -156,6 +197,8 @@ export function formatProbe(model: string, s: ProbeSummary): string {
     `lastData=${t(s.lastDataS)}`,
     `reasoningChars=${s.reasoningChars}`,
     `contentChars=${s.contentChars}`,
+    `toolCallDeltas=${s.toolCallDeltas}`,
+    `usage=${s.usage ? `prompt:${s.usage.promptTokens ?? "-"},completion:${s.usage.completionTokens ?? "-"},reasoning:${s.usage.reasoningTokens ?? "-"},cached:${s.usage.cachedTokens ?? "-"}` : "-"}`,
     `total=${t(s.totalS)}`,
     `bytes=${s.responseBytes}`,
     `dataEvents=${s.dataEvents}`,
@@ -163,4 +206,58 @@ export function formatProbe(model: string, s: ProbeSummary): string {
     `curlExit=${s.curlExit ?? "-"}`,
     ...(s.curlError ? [`curlError=${JSON.stringify(s.curlError)}`] : []),
   ].join(" ");
+}
+
+/** The shape of a chat-completions request body, without its text. */
+export interface ChatRequestShape {
+  bytes: number;
+  model: string | null;
+  stream: boolean | null;
+  messages: number;
+  roles: string;
+  systemChars: number;
+  userChars: number;
+  tools: number;
+  maxTokens: number | null;
+  otherKeys: string[];
+}
+
+const KNOWN_KEYS = new Set(["model", "messages", "stream", "tools", "max_tokens", "max_completion_tokens"]);
+
+export function describeChatRequest(body: string): ChatRequestShape | null {
+  let req: any;
+  try {
+    req = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (!req || typeof req !== "object" || !Array.isArray(req.messages)) return null;
+  const textOf = (c: unknown): number =>
+    typeof c === "string" ? c.length
+      : Array.isArray(c) ? c.reduce((n: number, part: any) => n + (typeof part?.text === "string" ? part.text.length : 0), 0)
+      : 0;
+  let systemChars = 0;
+  let userChars = 0;
+  for (const m of req.messages) {
+    if (m?.role === "system") systemChars += textOf(m.content);
+    else if (m?.role === "user") userChars += textOf(m.content);
+  }
+  return {
+    bytes: new TextEncoder().encode(body).byteLength,
+    model: typeof req.model === "string" ? req.model : null,
+    stream: typeof req.stream === "boolean" ? req.stream : null,
+    messages: req.messages.length,
+    roles: req.messages.map((m: any) => String(m?.role ?? "?")).join(","),
+    systemChars,
+    userChars,
+    tools: Array.isArray(req.tools) ? req.tools.length : 0,
+    maxTokens: num(req.max_tokens) ?? num(req.max_completion_tokens),
+    otherKeys: Object.keys(req).filter((k) => !KNOWN_KEYS.has(k)).sort(),
+  };
+}
+
+export function formatChatRequestShape(label: string, s: ChatRequestShape): string {
+  return `[provider-probe] ${label} request bytes=${s.bytes} model=${s.model ?? "-"} stream=${s.stream ?? "-"} ` +
+    `messages=${s.messages} roles=${s.roles} systemChars=${s.systemChars} userChars=${s.userChars} tools=${s.tools} ` +
+    `maxTokens=${s.maxTokens ?? "-"} otherKeys=${s.otherKeys.join(",") || "-"}`;
 }
