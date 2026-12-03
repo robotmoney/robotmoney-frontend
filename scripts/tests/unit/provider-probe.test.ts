@@ -33,6 +33,7 @@ describe("summarizeProbe", () => {
     expect(s.requestIds).toEqual({ "cf-ray": "a266c66fac0042d9-IAD", "cf-placement": "remote-ORD", "x-request-id": "req_123" });
     expect([s.dnsS, s.connectS, s.tlsS, s.firstByteS, s.totalS]).toEqual([0.004, 0.012, 0.041, 0.512, 3.25]);
     expect([s.firstDataS, s.firstReasoningS, s.firstContentS]).toEqual([0.6, 0.9, 2.1]);
+    expect([s.lastDataS, s.reasoningChars, s.contentChars]).toEqual([2.1, 8, 2]);
     expect(s.dataEvents).toBe(3);
     expect(s.done).toBe(true);
     expect(s.errorBody).toBeNull();
@@ -65,6 +66,7 @@ describe("summarizeProbe", () => {
     expect(s.firstDataS).toBeNull();
     expect(s.firstContentS).toBeNull();
     expect(s.done).toBe(false);
+    expect([s.lastDataS, s.reasoningChars, s.contentChars]).toEqual([null, 0, 0]);
     expect(s.curlError).toBe("Operation timed out");
     const line = formatProbe("opencode/deepseek-v4.1-flash", s);
     expect(line).toContain("status=- ");

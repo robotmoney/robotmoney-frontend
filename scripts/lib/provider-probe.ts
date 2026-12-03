@@ -29,6 +29,9 @@ export interface ProbeSummary {
   firstDataS: number | null;
   firstReasoningS: number | null;
   firstContentS: number | null;
+  lastDataS: number | null;
+  reasoningChars: number;
+  contentChars: number;
   dataEvents: number;
   done: boolean;
   curlExit: number | null;
@@ -73,6 +76,9 @@ export function summarizeProbe(input: {
   let firstDataS: number | null = null;
   let firstReasoningS: number | null = null;
   let firstContentS: number | null = null;
+  let lastDataS: number | null = null;
+  let reasoningChars = 0;
+  let contentChars = 0;
   let dataEvents = 0;
   let done = false;
   let pending = "";
@@ -90,11 +96,18 @@ export function summarizeProbe(input: {
       if (data === "[DONE]") { done = true; continue; }
       dataEvents += 1;
       firstDataS ??= chunk.atS;
+      lastDataS = chunk.atS;
       try {
         const delta = JSON.parse(data)?.choices?.[0]?.delta ?? {};
         const reasoning = delta.reasoning_content ?? delta.reasoning;
-        if (firstReasoningS === null && typeof reasoning === "string" && reasoning.length > 0) firstReasoningS = chunk.atS;
-        if (firstContentS === null && typeof delta.content === "string" && delta.content.length > 0) firstContentS = chunk.atS;
+        if (typeof reasoning === "string" && reasoning.length > 0) {
+          firstReasoningS ??= chunk.atS;
+          reasoningChars += reasoning.length;
+        }
+        if (typeof delta.content === "string" && delta.content.length > 0) {
+          firstContentS ??= chunk.atS;
+          contentChars += delta.content.length;
+        }
       } catch {
         // A non-JSON data line still counts as data; it simply carries no delta.
       }
@@ -114,6 +127,9 @@ export function summarizeProbe(input: {
     firstDataS,
     firstReasoningS,
     firstContentS,
+    lastDataS,
+    reasoningChars,
+    contentChars,
     dataEvents,
     done,
     curlExit: input.curlExit,
@@ -137,6 +153,9 @@ export function formatProbe(model: string, s: ProbeSummary): string {
     `firstData=${t(s.firstDataS)}`,
     `firstReasoning=${t(s.firstReasoningS)}`,
     `firstContent=${t(s.firstContentS)}`,
+    `lastData=${t(s.lastDataS)}`,
+    `reasoningChars=${s.reasoningChars}`,
+    `contentChars=${s.contentChars}`,
     `total=${t(s.totalS)}`,
     `bytes=${s.responseBytes}`,
     `dataEvents=${s.dataEvents}`,

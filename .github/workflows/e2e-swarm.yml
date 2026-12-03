@@ -122,6 +122,21 @@ jobs:
           CI: "true"
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
+      # Issue 1814, diagnostic only: the REAL member prompt streamed straight to
+      # Zen (no OpenCode), then the same prompt through the runner's own
+      # `opencode run` under a 300 s bound. Together they say whether a member's
+      # reply is slow, never comes, or stalls only with OpenCode in the path.
+      # After the session so they cannot perturb it; never fails the job.
+      - name: Probe the member prompt, direct and through OpenCode (diagnostic)
+        if: always()
+        continue-on-error: true
+        run: |
+          bun --no-env-file scripts/opencode-provider-probe.ts --member-prompt
+          bun --no-env-file scripts/opencode-provider-probe.ts --opencode-cli
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
+          OPENCODE_TIMEOUT_MS: "300000"
       - name: Starter agent (REST, with its two missing-credential guards)
         run: bun --no-env-file scripts/smoke-ci-checks.ts --check starter-agent
         env:
