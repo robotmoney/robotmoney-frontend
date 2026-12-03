@@ -245,6 +245,7 @@ async function runMemberContainer(rail: SessionRail, o: MemberRunOpts) {
       })
     : null;
   const timingEvents: MemberTimingEvent[] = [];
+  const runStartedMs = Date.now();
   try {
     const result = await runMemberAgent({
       repoRoot: rail.repoRoot,
@@ -271,7 +272,10 @@ async function runMemberContainer(rail: SessionRail, o: MemberRunOpts) {
       },
       keepUntilInspected: artifact !== null,
       inspect: artifact
-        ? async ({ containerName }) => artifact.captureInspect(containerName, rail.composeSpawnEnv)
+        ? async ({ containerName }) => {
+            artifact.captureInspect(containerName, rail.composeSpawnEnv);
+            artifact.captureOpenCodeState(containerName, rail.composeSpawnEnv, runStartedMs);
+          }
         : undefined,
     });
     // ISSUE 1814: one timing line per member in the job log, the provider's
