@@ -19,6 +19,7 @@ import {
   SOURCE_LABEL,
   REGIME_BG_LEGEND,
   COMPOSITE_AREA,
+  compositeDotColor,
   REGIME_BAND_BG,
 } from "./shared.js";
 
@@ -698,11 +699,12 @@ export function registerRegimeView(Alpine) {
       }
       return rows;
     },
-    // The composite is drawn in the colour of its side of the median, so its
-    // reading in the tip takes that colour; every other line keeps its own.
+    // The composite's mark in the tip takes the regime colour of the band its
+    // reading sits in (neutral grey between the cuts, owner 2026-12-01); its line
+    // and fill still split at the median. Every other line keeps its own colour.
     _sideColor(l, v) {
       if (l.token !== "composite" || v == null) return l.color;
-      return v >= COMPOSITE_AREA.base ? COMPOSITE_AREA.above.line : COMPOSITE_AREA.below.line;
+      return compositeDotColor(v, +this.bucketPct("risk_off") / 100, +this.bucketPct("risk_on") / 100);
     },
     splitKey() { return [COMPOSITE_AREA.above.line, COMPOSITE_AREA.below.line]; },
     legendToggle(row) { if (row.price) this.toggle(row.key); else this.toggleSeries(row.key); },
