@@ -16,8 +16,15 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-/** The directories that hold a committed bun.lock, relative to the repository root. */
-export const LOCKFILE_DIRS = Object.freeze([".", "backend", "packages/analyst-sdk"]);
+/**
+ * The directories that hold a committed bun.lock, relative to the repository root. packages/csvb joined in v0.12.0
+ * (issue 1785): backend's tests import csvb, so a refresh that moved backend's postgres and not csvb's split the
+ * postgres types and failed backend's typecheck. scripts/vendor/appkit is left out on purpose: its exact pins and
+ * frozen install rebuild a committed vendor bundle byte for byte (scripts/vendor/rebuild-appkit.ts --check).
+ */
+export const LOCKFILE_DIRS = Object.freeze([".", "backend", "packages/analyst-sdk", "packages/csvb"]);
+/** The committed bun.lock no refresh touches, and why: see LOCKFILE_DIRS. */
+export const PINNED_LOCKFILES = Object.freeze(["scripts/vendor/appkit/bun.lock"]);
 
 /** PURE. The lockfile paths, as `git status` names them. */
 export function lockfilePaths(): string[] {

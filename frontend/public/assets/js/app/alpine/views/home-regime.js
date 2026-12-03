@@ -2,13 +2,17 @@
 // then the regime it is read against): the dial with the regime beside it, and
 // the last year on the site's chart. The composite is the 1/n mean of the
 // panel indices; under v5 (issue 1791) the API's label is cut on its rank since
-// inception (compositeRank, issue 1798). The dial, the chart, the bands and the
-// axis read the label series (lib/regime-dial.js labelSeriesOf), so they share
-// one scale; an older API sends no rank and its composite is the label series. One read of the
+// inception (compositeRank, issue 1798). The dial's dot and its cuts read the
+// label series (the rank, lib/regime-dial.js dialModelOf), so they agree with the
+// label, and the bowl prints that same rank. The year chart and its last dot read the
+// composite itself, with the label as background bands and no cut lines: the
+// cuts are levels of the rank, not of the composite (owner, 2026-12-01). An older
+// API sends no rank, and its composite is the label series: the chart then
+// keeps its cuts, as before. One read of the
 // regime snapshots, made as the section nears the viewport: a visitor who never
 // scrolls this far never pays for it.
 import { api, ROUTES } from "../../lib/api.js";
-import { dialModelOf, labelSeriesOf, rankWords, regimeDialValid } from "../../lib/regime-dial.js";
+import { dialModelOf, rankWords, regimeDialValid } from "../../lib/regime-dial.js";
 import { bandRuns, dateTicks, denseDays, lineChartSvg, nearestSample, stepAt } from "../../lib/line-chart.js";
 import { REGIME } from "../../lib/chart-theme.js";
 import { COMPOSITE_AREA, REGIME_BAND_BG, REGIME_BG_LEGEND } from "./shared.js";
@@ -27,16 +31,18 @@ const keyOf = (r) => /** @type {any} */ (String(r || "").replace(/-/g, "_"));
 /**
  * The last year as the chart draws it: one unit per calendar day, a gap in the
  * readings keeping its width, or null with fewer than two readings to draw.
- * @param {any[]} rows sorted by date @param {number} riskOff @param {number} riskOn
+ * The line is the composite; the grid marks the cuts only when the composite is
+ * the label series (`cuts` given, an older API with no rank).
+ * @param {any[]} rows sorted by date @param {{ riskOff: number, riskOn: number } | null} cuts
  */
-function yearModel(rows, riskOff, riskOn) {
+function yearModel(rows, cuts) {
   if (!rows.length) return null;
   const end = Date.parse(`${rows[rows.length - 1].date}T00:00:00Z`);
   const first = new Date(end - (YEAR_DAYS - 1) * 86_400_000).toISOString().slice(0, 10);
   const inYear = rows.filter((r) => r.date >= first);
   const days = denseDays(inYear.map((r) => r.date));
   const byDate = new Map(inYear.map((r) => [r.date, r]));
-  const values = days.map((d) => labelSeriesOf(byDate.get(d)));
+  const values = days.map((d) => { const v = byDate.get(d)?.composite; return v == null || !Number.isFinite(+v) ? null : +v; });
   if (values.filter((v) => v != null).length < 2) return null;
   const n = days.length;
   const regimes = days.map((d) => keyOf(byDate.get(d)?.regime) || null);
@@ -46,7 +52,7 @@ function yearModel(rows, riskOff, riskOn) {
     ticks: dateTicks(days),
     bands: bandRuns(regimes).map((b) => ({ ...b, bg: REGIME_BAND_BG[/** @type {keyof typeof REGIME_BAND_BG} */ (b.state)] || "transparent" })),
     svg: lineChartSvg({
-      n, y: (v) => v, grid: [riskOff, riskOn],
+      n, y: (v) => v, grid: cuts ? [cuts.riskOff, cuts.riskOn] : [0.5],
       series: [{ token: "composite", color: REGIME.neutral, width: 1.5, area: COMPOSITE_AREA, points: values.map((v, i) => ({ i, v })) }],
     }),
   };
@@ -82,8 +88,7 @@ export function registerHomeRegime(Alpine) {
           const l = data.latest;
           this.latest = l ? { regime: l.regime, composite: l.composite ?? null, compositeRank: l.compositeRank, bucketThresholds: l.bucketThresholds } : null;
           rows = (data.history || []).slice().sort((a, b) => (a.date < b.date ? -1 : 1));
-          const { riskOff, riskOn } = this.cuts();
-          year = yearModel(rows, riskOff, riskOn);
+          year = yearModel(rows, this.ranked() ? null : this.cuts());
         } catch { this.regimeFailed = true; }
         this.regimeLoaded = true;
       },
@@ -124,14 +129,16 @@ export function registerHomeRegime(Alpine) {
       yearSvg() { return year?.svg || ""; },
       yearBands() { return year?.bands || []; },
       yearXTicks() { return year?.ticks || []; },
-      // The label series' own axis, 0 to 1, marked at the regime's cuts, as the
-      // regime page marks it.
+      // The composite's axis, 0 to 1. It is marked at the regime's cuts only
+      // when the composite is the label series (an older API, no rank); under v5
+      // the cuts are levels of the rank, which the dial shows.
       yearYTicks() {
+        if (this.ranked()) return [1, 0.5, 0].map((v) => ({ key: v, top: (1 - v) * 100, label: v.toFixed(2), cut: false }));
         const { riskOff: lo, riskOn: hi } = this.cuts();
         return [1, hi, 0.5, lo, 0].map((v) => ({ key: v, top: (1 - v) * 100, label: v.toFixed(2), cut: v === lo || v === hi }));
       },
       bgLegend() { return REGIME_BG_LEGEND; },
-      // The latest reading, the dial's own dot on the line.
+      // The latest composite, the chart's own dot on the line.
       yearLast() {
         if (!year) return null;
         let k = year.n - 1;
@@ -141,8 +148,8 @@ export function registerHomeRegime(Alpine) {
       },
       yearLabel() {
         if (!year) return "";
-        const now = labelSeriesOf(this.latest);
-        return `${this.ranked() ? "The composite's rank since 2018" : "The composite"}, on a scale of 0 to 1, ${short(year.days[0])} to ${short(year.days[year.n - 1])}. Latest: ${this.regimeLabel()}${now == null ? "" : `, ${(+now).toFixed(2)}`}. Use the arrow keys to step through the readings.`;
+        const now = this.latest?.composite;
+        return `The composite, on a scale of 0 to 1, ${short(year.days[0])} to ${short(year.days[year.n - 1])}. Latest: ${this.regimeLabel()}${now == null ? "" : `, ${(+now).toFixed(2)}`}. Use the arrow keys to step through the readings.`;
       },
       yearMove(/** @type {PointerEvent} */ ev) { if (year) this.yearAt = nearestSample(year.idx, year.n, ev); },
       yearKey(/** @type {KeyboardEvent} */ ev) { if (year) this.yearAt = stepAt(ev, this.yearAt, year.n); },
@@ -155,7 +162,7 @@ export function registerHomeRegime(Alpine) {
           date: short(year.days[k]),
           regime: regime ? LABEL[regime] : "",
           regimeColor: regime ? REGIME[regime] : REGIME.neutral,
-          label: this.ranked() ? "Rank" : "Composite",
+          label: "Composite",
           value: v == null ? "—" : v.toFixed(2),
           color: v == null ? REGIME.neutral : v >= COMPOSITE_AREA.base ? COMPOSITE_AREA.above.line : COMPOSITE_AREA.below.line,
         };

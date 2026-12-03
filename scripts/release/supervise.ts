@@ -2,13 +2,14 @@
 // `bun run release:supervise` — keeps one stage run alive and reported (issue
 // 1555; policy section 4.4.1).
 //
-//   bun run release:supervise --target stage --go <go file> [--run <run-ts>] [--journal-root <dir>]
+//   bun run release:supervise --target stage --go <go file> [--run <run-ts>] [--journal-root <dir>] [--keep-stage]
 //
 // It starts itself detached (setsid, stdin closed, output to
 // `<journal root>/stage/supervise-<run-ts>.log`), so it outlives the shell or
 // agent session that launched it. Without --run it picks the run stamp, and
 // every child it starts runs `release:run --target <t> --go <go> --run <run-ts>`:
-// one supervisor writes one run.
+// one supervisor writes one run. --keep-stage is carried to every child and to
+// the detached re-spawn, so a run that passes leaves the stage target up.
 //
 // On a child's exit 3 (a watch step's notBefore) it reads `pausedUntil` from
 // run.json, sleeps until then, and resumes the same run. Any other exit ends it.
@@ -39,12 +40,15 @@ export interface SuperviseArgs {
   go: string;
   run?: string;
   journalRoot?: string;
+  /** Carried to every child `release:run`: a stage run that passes leaves the stage target up. */
+  keepStage?: boolean;
 }
 
 export function parseSuperviseArgs(argv: readonly string[]): SuperviseArgs | { error: string } {
   const out: Partial<SuperviseArgs> = {};
-  const valued: Record<string, keyof SuperviseArgs> = { "--target": "target", "--go": "go", "--run": "run", "--journal-root": "journalRoot" };
+  const valued: Record<string, Exclude<keyof SuperviseArgs, "keepStage">> = { "--target": "target", "--go": "go", "--run": "run", "--journal-root": "journalRoot" };
   for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--keep-stage") { out.keepStage = true; continue; }
     const key = valued[argv[i]!];
     if (!key) return { error: `unknown argument "${argv[i]}"` };
     const v = argv[i + 1];
@@ -56,6 +60,15 @@ export function parseSuperviseArgs(argv: readonly string[]): SuperviseArgs | { e
   if (!out.go) return { error: "--go <go file> is required" };
   if (out.run !== undefined && !RUN_TS_RE.test(out.run)) return { error: `--run takes a run stamp like 20261008T142233Z, got "${out.run}"` };
   return out as SuperviseArgs;
+}
+
+/** PURE. The arguments every child `release:run` and the detached re-spawn get: one run stamp, and --keep-stage when asked. */
+export function forwardedArgs(args: SuperviseArgs, runTs: string): string[] {
+  return [
+    "--target", args.target, "--go", args.go, "--run", runTs,
+    ...(args.journalRoot === undefined ? [] : ["--journal-root", args.journalRoot]),
+    ...(args.keepStage === true ? ["--keep-stage"] : []),
+  ];
 }
 
 export interface ChildExit {
@@ -118,7 +131,7 @@ export async function supervise(args: SuperviseArgs, deps: SuperviseDeps): Promi
   const runTs = args.run ?? runStamp(deps.now());
   const targetDir = join(root, target.name);
   const runDir = join(targetDir, runTs);
-  const childArgs = ["--target", args.target, "--go", args.go, "--run", runTs, ...(args.journalRoot === undefined ? [] : ["--journal-root", args.journalRoot])];
+  const childArgs = forwardedArgs(args, runTs);
   const superviseCmd = ["bun", "run", "release:supervise", ...childArgs].join(" ");
 
   let died = false;
@@ -126,7 +139,7 @@ export async function supervise(args: SuperviseArgs, deps: SuperviseDeps): Promi
     if (died) return;
     died = true;
     const step = lastStep(readJournal(runDir));
-    const resume = step === undefined ? superviseCmd : resumeCommand({ target: args.target, go: args.go, runTs, stepId: step });
+    const resume = step === undefined ? superviseCmd : `${resumeCommand({ target: args.target, go: args.go, runTs, stepId: step })}${args.keepStage === true ? " --keep-stage" : ""}`;
     deps.error(`[${NAME}] run ${runTs} DIED${step ? ` at ${step}` : ""}: ${detail}. Resume with:\n  ${resume}`);
     try {
       await deps.notify({ release: target.release, target: target.name, runTs, kind: "died", ...(step ? { step } : {}), detail, resume, at: deps.now().toISOString() });
@@ -199,7 +212,7 @@ if (import.meta.main) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const log = join(dir, `supervise-${runTs}.log`);
     const fd = openSync(log, "a", 0o600);
-    const rest = ["--target", args.target, "--go", args.go, "--run", runTs, ...(args.journalRoot === undefined ? [] : ["--journal-root", args.journalRoot])];
+    const rest = forwardedArgs(args, runTs);
     const child = spawn("setsid", [process.execPath, "--no-env-file", fileURLToPath(import.meta.url), ...rest], {
       detached: true, stdio: ["ignore", fd, fd], env: { ...process.env, RM_SUPERVISE_DETACHED: "1" },
     });
