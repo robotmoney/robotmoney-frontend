@@ -5,7 +5,8 @@ import { sql, jsonValue, type DbHandle } from "../../db/client.ts";
 import { on, onStatement, registerQuery, registerStatement } from "../../db/registry.ts";
 import { notePhase } from "../../lib/request-waits.ts";
 import {
-  buildVintageManifest,
+  assembleVintageManifest,
+  vintageSeriesFingerprints,
   configDigest,
   type FrozenSourceValue,
   type MethodologyIdentity,
@@ -304,12 +305,13 @@ const insertVintageMembers = registerQuery({
   object: "analytics_vintage_members",
   privileges: ["INSERT"],
   site: "src/analytics/store/run-ledger-store:freezeVintage.insertMembers",
-  purpose: "Persist a vintage's membership as runs of consecutive version ids, batched, in the transaction that froze it (issue #1035).",
+  purpose: "Persist a vintage's membership as runs of consecutive version ids, one unnest statement, in the transaction that froze it (issues #1035, 1785).",
   callers: [ANALYTICS_ROUTE],
   probe: {
+    // The call site's statement itself; empty arrays insert no row, so no parent row is needed.
     statement: `INSERT INTO analytics_vintage_members (vintage_id, source_value_version_id, last_source_value_version_id, source_key)
-          SELECT $1::bigint, $2::bigint, $3::bigint, $4 WHERE false`,
-    params: [1, 1, null, "probe"],
+          SELECT $1::bigint, u.f, u.l, u.k FROM unnest($2::bigint[], $3::bigint[], $4::text[]) AS u(f, l, k)`,
+    params: [1, "{}", "{}", "{}"],
   },
 });
 
@@ -724,6 +726,96 @@ export class VintageMembersInvalidError extends Error {
   }
 }
 
+// Issue 1785: the committed read the api served last, kept for the freeze that
+// follows it. A regime run reads its inputs (GET committed-inputs), computes,
+// then sends the versionIds of that read back to POST vintages with the read's
+// own knowledgeTimeCutoff. Reading those rows again by id was the largest part
+// of the v5 freeze: 323k rows, about 1.4 s on stage's copy of production, and
+// the request ran 6.5 s (stage run 20261201T041801Z, Q34a). The read's rows
+// are rows of source_value_versions, which never change, so the freeze can
+// take them from here when, and only when, the cutoffs match exactly and every
+// listed id is in the read. Anything else reads the database as before.
+//
+// Every row of a committed read satisfies loadRegimeMembers' checks except the
+// key and the market cutoff, which the freeze still checks: knowledge_time <=
+// the read's clock (the cutoff itself), a non-null market_date, and one row per
+// (source_key, market_date). A read row carries no market_instant: a regime
+// member's coordinate is its market_date, and the manifest and the member runs
+// read only versionId, sourceKey, marketDate and value.
+const COMMITTED_READ_KEEP_MS = 30 * 60_000;
+interface CommittedReadIndex {
+  /** versionId -> position in `members`. */
+  at: Map<string, number>;
+  /** The read's rows as frozen members (no market_instant, see above). */
+  members: FrozenSourceValue[];
+}
+let committedRead: { read: CommittedInputs; index: CommittedReadIndex | null; timer: ReturnType<typeof setTimeout> } | null = null;
+
+/** Keep `read` (the newest committed read this process served) for the freeze that follows it. */
+export function rememberCommittedRead(read: CommittedInputs): void {
+  if (committedRead) clearTimeout(committedRead.timer);
+  const timer = setTimeout(() => {
+    if (committedRead?.read === read) committedRead = null;
+  }, COMMITTED_READ_KEEP_MS);
+  (timer as { unref?: () => void }).unref?.();
+  const kept: NonNullable<typeof committedRead> = { read, index: null, timer };
+  committedRead = kept;
+  // Index the read after its answer is on the wire, not inside the freeze
+  // (about 0.4 s for 323k rows on stage): the run computes for seconds to
+  // minutes between the read and the freeze. The freeze indexes it itself if it
+  // comes first.
+  const later = setTimeout(() => {
+    if (committedRead === kept && !kept.index) kept.index = indexCommittedRead(read);
+  }, 1_000);
+  (later as { unref?: () => void }).unref?.();
+}
+
+function indexCommittedRead(read: CommittedInputs): CommittedReadIndex {
+  const at = new Map<string, number>();
+  const members: FrozenSourceValue[] = new Array(read.values.length);
+  read.values.forEach((v, i) => {
+    at.set(v.versionId, i);
+    members[i] = { versionId: v.versionId, sourceKey: v.sourceKey, marketDate: v.marketDate, marketInstant: null, value: v.value };
+  });
+  return { at, members };
+}
+
+/** Forget the kept read (tests). */
+export function _forgetCommittedReadForTests(): void {
+  if (committedRead) clearTimeout(committedRead.timer);
+  committedRead = null;
+}
+
+/**
+ * The listed versions as frozen members, from the kept committed read; null
+ * when that read cannot answer for them (another cutoff, an id it did not
+ * return, a repeated id, or a row the checks refuse), so the caller reads the
+ * database.
+ */
+export function regimeMembersFromCommittedRead(
+  ids: readonly string[],
+  knowledgeTimeCutoff: string,
+  marketTimeCutoff: string,
+  storageKeys: readonly string[],
+): FrozenSourceValue[] | null {
+  const kept = committedRead;
+  if (!kept || kept.read.knowledgeTimeCutoff !== knowledgeTimeCutoff) return null;
+  if (!kept.index) kept.index = indexCommittedRead(kept.read);
+  const { at, members: all } = kept.index;
+  const regimeKeys = new Set(storageKeys);
+  const taken = new Uint8Array(all.length);
+  const members: FrozenSourceValue[] = new Array(ids.length);
+  for (let i = 0; i < ids.length; i++) {
+    const j = at.get(ids[i]!);
+    if (j === undefined || taken[j] === 1) return null;
+    const m = all[j]!;
+    if (!regimeKeys.has(m.sourceKey) || m.marketDate! > marketTimeCutoff) return null;
+    taken[j] = 1;
+    members[i] = m;
+  }
+  return members;
+}
+
 // Issue 1534: load the listed versions and refuse any that a committed read at
 // these cutoffs could not have returned.
 async function loadRegimeMembers(
@@ -742,8 +834,14 @@ async function loadRegimeMembers(
     SELECT id, source_key, market_date::text AS market_date, market_instant::text AS market_instant, value,
       knowledge_time <= ${knowledgeTimeCutoff}::text::timestamptz AS known
     FROM source_value_versions WHERE id = ANY(${[...ids]}::bigint[])`) as unknown as (SourceValueRow & { known: boolean })[];
-  const found = new Map(rows.map((r) => [String(r.id), r]));
   const regimeKeys = new Set(storageKeys);
+  // Issue 1785: one pass over the rows proves a valid list (the v5 regime sends
+  // about 323k ids, and the per-id walk below took about 0.7 s of the freeze).
+  // ANY() returns each id once, so as many rows as ids means every id exists
+  // and none repeats. Any failure falls through to the walk, which names the
+  // first bad id exactly as before.
+  if (rows.length === ids.length && everyRegimeMemberValid(rows, regimeKeys, marketTimeCutoff)) return rows.map(toFrozen);
+  const found = new Map(rows.map((r) => [String(r.id), r]));
   const coordinates = new Set<string>();
   for (const id of ids) {
     const r = found.get(id);
@@ -756,6 +854,27 @@ async function loadRegimeMembers(
     coordinates.add(coordinate);
   }
   return rows.map(toFrozen);
+}
+
+/**
+ * Whether every loaded row passes loadRegimeMembers' checks: a regime key, a
+ * market date on or before the cutoff, known at the cutoff, and no two rows on
+ * one (source_key, market_date). Exported for its test.
+ */
+export function everyRegimeMemberValid(
+  rows: readonly { source_key: string; market_date: string | null; known: boolean }[],
+  regimeKeys: ReadonlySet<string>,
+  marketTimeCutoff: string,
+): boolean {
+  const datesByKey = new Map<string, Set<string>>();
+  for (const r of rows) {
+    if (!r.known || r.market_date === null || r.market_date > marketTimeCutoff || !regimeKeys.has(r.source_key)) return false;
+    let dates = datesByKey.get(r.source_key);
+    if (!dates) datesByKey.set(r.source_key, (dates = new Set()));
+    if (dates.has(r.market_date)) return false;
+    dates.add(r.market_date);
+  }
+  return true;
 }
 
 // Freeze one data vintage: select the boundary-eligible source-value-version
@@ -801,29 +920,54 @@ export async function freezeVintage(input: FreezeVintageInput): Promise<FreezeVi
     const [methodology] = await on(sql, readMethodologyLabel)<{ version_label: string }>`SELECT version_label FROM analytics_ledger_methodology_versions WHERE id = ${input.methodologyVersionId}::bigint`;
     keys = keysOfVersion(methodology?.version_label);
   }
-  const byCutoff = await loadHistoricalSourceValues(
+  // Issue 1785: the head read and the regime members are independent reads of
+  // immutable ledger rows, so the head read starts first and runs while the
+  // regime members are found: from the committed read this process served
+  // when it can answer for them (regimeMembersFromCommittedRead), else from the
+  // database on a second connection. The regime series whose keys the head
+  // read excludes (keys.mapped) can hold no head row, so their fingerprints are
+  // hashed while the head read is still running too. No read holds the write
+  // transaction open. A list the checks refuse throws before anything is
+  // written, as before. heads_ms is the time until the head rows are in (the
+  // regime work overlaps it), manifest_ms the rest of the manifest.
+  const ids = input.regimeVersionIds;
+  const headRead = loadHistoricalSourceValues(input.knowledgeTimeCutoff, input.marketTimeCutoff, sql, ids ? keys.mapped : []);
+  headRead.catch(() => {}); // awaited below; a regime refusal must not leave it unhandled
+  let regime: FrozenSourceValue[] | null = null;
+  let regimeOwn = new Map<string, string>();
+  let regimeShared: FrozenSourceValue[] = [];
+  if (ids) {
+    regime =
+      regimeMembersFromCommittedRead(ids, input.knowledgeTimeCutoff, input.marketTimeCutoff, keys.read) ??
+      (await loadRegimeMembers(sql, ids, input.knowledgeTimeCutoff, input.marketTimeCutoff, keys.read));
+    const excluded = new Set(keys.mapped);
+    const own: FrozenSourceValue[] = [];
+    for (const m of regime) (excluded.has(m.sourceKey) ? own : regimeShared).push(m);
+    regimeOwn = vintageSeriesFingerprints(own, input.methodologyVersionId, input.buildIdentity);
+  }
+  const byCutoff = await headRead;
+  lap("heads");
+  // The rest of the manifest and the member runs are pure work on the rows
+  // just read, so they are built before the write transaction opens.
+  const rest = vintageSeriesFingerprints(regime ? [...regimeShared, ...byCutoff] : byCutoff, input.methodologyVersionId, input.buildIdentity);
+  const members = regime ? [...regime, ...byCutoff] : byCutoff;
+  // The split holds only while the head read excludes every key hashed early.
+  // Should a key appear on both sides, hash every series together instead.
+  const fingerprints = [...regimeOwn.keys()].some((key) => rest.has(key))
+    ? vintageSeriesFingerprints(members, input.methodologyVersionId, input.buildIdentity)
+    : new Map([...rest, ...regimeOwn]);
+  const { manifest } = assembleVintageManifest(
+    fingerprints,
+    members.length,
+    input.methodologyVersionId,
+    input.buildIdentity,
     input.knowledgeTimeCutoff,
     input.marketTimeCutoff,
-    sql,
-    input.regimeVersionIds ? keys.mapped : [],
   );
-  lap("heads");
+  lap("manifest");
+  const ranges = memberRanges(members);
   try {
     return await sql.begin(async (tx) => {
-      mark = performance.now();
-      let members = byCutoff;
-      if (input.regimeVersionIds) {
-        const regime = await loadRegimeMembers(tx, input.regimeVersionIds, input.knowledgeTimeCutoff, input.marketTimeCutoff, keys.read);
-        members = [...regime, ...byCutoff];
-      }
-      const { manifest } = buildVintageManifest(
-        members,
-        input.methodologyVersionId,
-        input.buildIdentity,
-        input.knowledgeTimeCutoff,
-        input.marketTimeCutoff,
-      );
-      lap("manifest");
       const [vintage] = await on(tx, insertVintage)<{ id: string | number }>`
         INSERT INTO analytics_data_vintages
           (run_id, tool_id, knowledge_time_cutoff, market_time_cutoff, methodology_version_id,
@@ -834,22 +978,17 @@ export async function freezeVintage(input: FreezeVintageInput): Promise<FreezeVi
         RETURNING id`;
       const vintageId = String(vintage!.id);
       // One row per RUN of consecutive version ids, not one per member (issue
-      // #1035): see memberRanges below. Still batched, never one round trip per
-      // row: `sql.begin` holds one of the api's 10 pooled connections for the
-      // whole transaction. postgres.js binds one parameter per cell, so keep
-      // each statement well below PostgreSQL's 65,535-parameter limit (4
-      // columns per row).
-      const MEMBER_INSERT_BATCH_SIZE = 10_000;
-      const memberRows = memberRanges(members).map((range) => ({
-        vintage_id: vintageId,
-        source_value_version_id: range.firstVersionId,
-        last_source_value_version_id: range.lastVersionId,
-        source_key: range.sourceKey,
-      }));
-      for (let start = 0; start < memberRows.length; start += MEMBER_INSERT_BATCH_SIZE) {
-        await on(tx, insertVintageMembers)`
-          INSERT INTO analytics_vintage_members ${tx(memberRows.slice(start, start + MEMBER_INSERT_BATCH_SIZE), "vintage_id", "source_value_version_id", "last_source_value_version_id", "source_key")}`;
-      }
+      // #1035): see memberRanges below. One statement over three arrays
+      // (issue 1785): the batched VALUES lists bound four parameters per row
+      // and took 1.2 to 1.7 s for a 21k-run freeze on stage; unnest binds three
+      // parameters in all and took 1.07 s. The ids go as array literals, so no
+      // per-element bind.
+      await on(tx, insertVintageMembers)`
+        INSERT INTO analytics_vintage_members (vintage_id, source_value_version_id, last_source_value_version_id, source_key)
+        SELECT ${vintageId}::bigint, u.f, u.l, u.k
+          FROM unnest(${`{${ranges.map((r) => r.firstVersionId).join(",")}}`}::bigint[],
+                      ${`{${ranges.map((r) => r.lastVersionId ?? "NULL").join(",")}}`}::bigint[],
+                      ${ranges.map((r) => r.sourceKey)}::text[]) AS u(f, l, k)`;
       lap("members");
       return { vintageId, manifest, memberCount: members.length, replayed: false };
     });
@@ -890,6 +1029,24 @@ export interface MemberRange {
 }
 
 export function memberRanges(members: readonly FrozenSourceValue[]): MemberRange[] {
+  // Issue 1785: ids are safe JS integers in practice (a bigserial far below
+  // 2^53), and a number sort is several times faster than a BigInt sort over
+  // the ~470k members of a freeze. Any id past 2^53 takes the BigInt path.
+  const numeric = members.map((m) => ({ id: Number(m.versionId), sourceKey: m.sourceKey }));
+  if (numeric.every((m) => Number.isSafeInteger(m.id))) {
+    numeric.sort((a, b) => a.id - b.id);
+    const runs: { first: number; last: number; sourceKey: string }[] = [];
+    for (const m of numeric) {
+      const open = runs[runs.length - 1];
+      if (open && open.sourceKey === m.sourceKey && m.id === open.last + 1) open.last = m.id;
+      else runs.push({ first: m.id, last: m.id, sourceKey: m.sourceKey });
+    }
+    return runs.map((r) => ({
+      firstVersionId: String(r.first),
+      lastVersionId: r.last === r.first ? null : String(r.last),
+      sourceKey: r.sourceKey,
+    }));
+  }
   const sorted = [...members]
     .map((m) => ({ id: BigInt(m.versionId), sourceKey: m.sourceKey }))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

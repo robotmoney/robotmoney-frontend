@@ -158,6 +158,8 @@ interface ArchiveTable {
    * previous backup's (only the members table reads them).
    */
   step(tx: Tx, after: string, boundary: string, vintages: string, prevVintages: string): Promise<ChainStep[]>;
+  /** Whether step(tx, after, boundary, vintages, prevVintages) names a watermark (wm not null), from one row read. */
+  follows(tx: Tx, after: string, boundary: string, vintages: string, prevVintages: string): Promise<{ follows: boolean }[]>;
   page(tx: Tx, after: string, through: string, limit: number): Promise<Row[]>;
 }
 
@@ -484,6 +486,102 @@ const repPage = registerQuery({
   probe: { statement: REP_PAGE, params: [0, 1, 2] },
 });
 
+// ── The junction's follow probe (issue 1785) ─────────────────────────────────
+// loadRowsFollowJunction asks one thing of each table: would its step from the
+// junction watermark to a boundary name a watermark (wm not null)? The step also
+// counts and sums every row after the junction, which grew past the 4 s budget
+// on production's data (stage run 20261130T223819Z: every archive/backups call
+// answered 503 after about 5.4 s). The probe answers the same question from one
+// row. For a time-cut table the step's wm is the largest id above `after` and
+// below the first such id stamped at or after the boundary, so it is not null
+// exactly when the first row above `after` is stamped before the boundary. For
+// the members the step's wm is a max() over its own predicate, so it is not null
+// exactly when a row meets that predicate. backend/tests/public-archive-follows.test.ts
+// checks both against the step on the same rows.
+const OUT_FOLLOWS = `SELECT EXISTS (SELECT 1 FROM (SELECT created_at AS t FROM analytics_output_snapshots WHERE id > $1::bigint ORDER BY id LIMIT 1) f WHERE f.t < $2::timestamptz) AS follows`;
+const outFollows = registerQuery({
+  role: "rm_app",
+  object: "analytics_output_snapshots",
+  privileges: ["SELECT"],
+  site: "src/analytics/store/public-archive-store:analytics_output_snapshots.follows",
+  purpose: "Whether this table's step from the archive junction's watermark names a watermark: one row read (issue 1785).",
+  callers: [ROUTE],
+  probe: { statement: OUT_FOLLOWS, params: [0, "2000-01-01T00:00:00Z"] },
+});
+const REP_FOLLOWS = `SELECT EXISTS (SELECT 1 FROM (SELECT created_at AS t FROM analytics_report_snapshots WHERE id > $1::bigint ORDER BY id LIMIT 1) f WHERE f.t < $2::timestamptz) AS follows`;
+const repFollows = registerQuery({
+  role: "rm_app",
+  object: "analytics_report_snapshots",
+  privileges: ["SELECT"],
+  site: "src/analytics/store/public-archive-store:analytics_report_snapshots.follows",
+  purpose: "Whether this table's step from the archive junction's watermark names a watermark: one row read (issue 1785).",
+  callers: [ROUTE],
+  probe: { statement: REP_FOLLOWS, params: [0, "2000-01-01T00:00:00Z"] },
+});
+const SVV_FOLLOWS = `SELECT EXISTS (SELECT 1 FROM (SELECT knowledge_time AS t FROM source_value_versions WHERE id > $1::bigint ORDER BY id LIMIT 1) f WHERE f.t < $2::timestamptz) AS follows`;
+const svvFollows = registerQuery({
+  role: "rm_app",
+  object: "source_value_versions",
+  privileges: ["SELECT"],
+  site: "src/analytics/store/public-archive-store:source_value_versions.follows",
+  purpose: "Whether this table's step from the archive junction's watermark names a watermark: one row read (issue 1785).",
+  callers: [ROUTE],
+  probe: { statement: SVV_FOLLOWS, params: [0, "2000-01-01T00:00:00Z"] },
+});
+const RUNS_FOLLOWS = `SELECT EXISTS (SELECT 1 FROM (SELECT created_at AS t FROM analytics_ledger_runs WHERE id > $1::bigint ORDER BY id LIMIT 1) f WHERE f.t < $2::timestamptz) AS follows`;
+const runsFollows = registerQuery({
+  role: "rm_app",
+  object: "analytics_ledger_runs",
+  privileges: ["SELECT"],
+  site: "src/analytics/store/public-archive-store:analytics_ledger_runs.follows",
+  purpose: "Whether this table's step from the archive junction's watermark names a watermark: one row read (issue 1785).",
+  callers: [ROUTE],
+  probe: { statement: RUNS_FOLLOWS, params: [0, "2000-01-01T00:00:00Z"] },
+});
+const METH_FOLLOWS = `SELECT EXISTS (SELECT 1 FROM (SELECT created_at AS t FROM analytics_ledger_methodology_versions WHERE id > $1::bigint ORDER BY id LIMIT 1) f WHERE f.t < $2::timestamptz) AS follows`;
+const methFollows = registerQuery({
+  role: "rm_app",
+  object: "analytics_ledger_methodology_versions",
+  privileges: ["SELECT"],
+  site: "src/analytics/store/public-archive-store:analytics_ledger_methodology_versions.follows",
+  purpose: "Whether this table's step from the archive junction's watermark names a watermark: one row read (issue 1785).",
+  callers: [ROUTE],
+  probe: { statement: METH_FOLLOWS, params: [0, "2000-01-01T00:00:00Z"] },
+});
+const VIN_FOLLOWS = `SELECT EXISTS (SELECT 1 FROM (SELECT created_at AS t FROM analytics_data_vintages WHERE id > $1::bigint ORDER BY id LIMIT 1) f WHERE f.t < $2::timestamptz) AS follows`;
+const vinFollows = registerQuery({
+  role: "rm_app",
+  object: "analytics_data_vintages",
+  privileges: ["SELECT"],
+  site: "src/analytics/store/public-archive-store:analytics_data_vintages.follows",
+  purpose: "Whether this table's step from the archive junction's watermark names a watermark: one row read (issue 1785).",
+  callers: [ROUTE],
+  probe: { statement: VIN_FOLLOWS, params: [0, "2000-01-01T00:00:00Z"] },
+});
+const OVW_FOLLOWS = `SELECT EXISTS (SELECT 1 FROM (SELECT recorded_at AS t FROM analytics_overwrite_events WHERE id > $1::bigint ORDER BY id LIMIT 1) f WHERE f.t < $2::timestamptz) AS follows`;
+const ovwFollows = registerQuery({
+  role: "rm_app",
+  object: "analytics_overwrite_events",
+  privileges: ["SELECT"],
+  site: "src/analytics/store/public-archive-store:analytics_overwrite_events.follows",
+  purpose: "Whether this table's step from the archive junction's watermark names a watermark: one row read (issue 1785).",
+  callers: [ROUTE],
+  probe: { statement: OVW_FOLLOWS, params: [0, "2000-01-01T00:00:00Z"] },
+});
+// The members probe walks (vintage_id, id), migration 0134's index, from the first vintage above the previous
+// vintages watermark: a bare EXISTS lets the planner pick a Seq Scan, which reads every member below the junction
+// before it finds one above it (backend/tests/public-archive-step-plans.test.ts).
+const MEM_FOLLOWS = `SELECT EXISTS (SELECT 1 FROM (SELECT m.id FROM analytics_vintage_members m WHERE m.vintage_id > $2::bigint AND m.vintage_id <= $3::bigint AND m.id > $1::bigint ORDER BY m.vintage_id, m.id LIMIT 1) f) AS follows`;
+const memFollows = registerQuery({
+  role: "rm_app",
+  object: "analytics_vintage_members",
+  privileges: ["SELECT"],
+  site: "src/analytics/store/public-archive-store:analytics_vintage_members.follows",
+  purpose: "Whether this table's step from the archive junction's watermark names a watermark: one row read (issue 1785).",
+  callers: [ROUTE],
+  probe: { statement: MEM_FOLLOWS, params: [0, 0, 0] },
+});
+
 // The table order of a csvb record (config.ts APPEND_ONLY), less the two not served.
 export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
   {
@@ -502,6 +600,7 @@ export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
     (SELECT count(*) FROM analytics_output_snapshots WHERE id > ${a}::bigint AND id <= w.wm)::text AS n,
     (SELECT coalesce(sum(id), 0) FROM analytics_output_snapshots WHERE id > ${a}::bigint AND id <= w.wm)::text AS s
   FROM w`,
+    follows: (tx, a, b) => on(tx, outFollows)<{ follows: boolean }>`SELECT EXISTS (SELECT 1 FROM (SELECT created_at AS t FROM analytics_output_snapshots WHERE id > ${a}::bigint ORDER BY id LIMIT 1) f WHERE f.t < ${b}::timestamptz) AS follows`,
     page: (tx, a, t, n) => on(tx, outPage)<Row>`SELECT id::text AS id, created_at::text AS t, id::text AS c_id, run_id::text AS run_id, artifact_kind, checksum,
     byte_length::text AS byte_length, created_at::text AS created_at, convert_from(payload_bytes, 'UTF8') AS payload_json,
     encode(sha256(payload_bytes), 'hex') AS payload_sha256
@@ -523,6 +622,7 @@ export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
     (SELECT count(*) FROM analytics_report_snapshots WHERE id > ${a}::bigint AND id <= w.wm)::text AS n,
     (SELECT coalesce(sum(id), 0) FROM analytics_report_snapshots WHERE id > ${a}::bigint AND id <= w.wm)::text AS s
   FROM w`,
+    follows: (tx, a, b) => on(tx, repFollows)<{ follows: boolean }>`SELECT EXISTS (SELECT 1 FROM (SELECT created_at AS t FROM analytics_report_snapshots WHERE id > ${a}::bigint ORDER BY id LIMIT 1) f WHERE f.t < ${b}::timestamptz) AS follows`,
     page: (tx, a, t, n) => on(tx, repPage)<Row>`SELECT id::text AS id, created_at::text AS t, id::text AS c_id, run_id::text AS run_id, asof::text AS asof, checksum,
     byte_length::text AS byte_length, created_at::text AS created_at, convert_from(report_bytes, 'UTF8') AS report_json,
     encode(sha256(report_bytes), 'hex') AS report_sha256
@@ -544,6 +644,7 @@ export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
     (SELECT count(*) FROM source_value_versions WHERE id > ${a}::bigint AND id <= w.wm)::text AS n,
     (SELECT coalesce(sum(id), 0) FROM source_value_versions WHERE id > ${a}::bigint AND id <= w.wm)::text AS s
   FROM w`,
+    follows: (tx, a, b) => on(tx, svvFollows)<{ follows: boolean }>`SELECT EXISTS (SELECT 1 FROM (SELECT knowledge_time AS t FROM source_value_versions WHERE id > ${a}::bigint ORDER BY id LIMIT 1) f WHERE f.t < ${b}::timestamptz) AS follows`,
     page: (tx, a, t, n) => on(tx, svvPage)<Row>`SELECT id::text AS id, knowledge_time::text AS t, id::text AS c_id, acquisition_id::text AS acquisition_id,
     source_key, market_date::text AS market_date, market_instant::text AS market_instant, value::text AS value,
     prior_version_id::text AS prior_version_id, revision_kind, knowledge_time::text AS knowledge_time, provenance
@@ -565,6 +666,7 @@ export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
     (SELECT count(*) FROM analytics_ledger_runs WHERE id > ${a}::bigint AND id <= w.wm)::text AS n,
     (SELECT coalesce(sum(id), 0) FROM analytics_ledger_runs WHERE id > ${a}::bigint AND id <= w.wm)::text AS s
   FROM w`,
+    follows: (tx, a, b) => on(tx, runsFollows)<{ follows: boolean }>`SELECT EXISTS (SELECT 1 FROM (SELECT created_at AS t FROM analytics_ledger_runs WHERE id > ${a}::bigint ORDER BY id LIMIT 1) f WHERE f.t < ${b}::timestamptz) AS follows`,
     page: (tx, a, t, n) => on(tx, runsPage)<Row>`SELECT id::text AS id, created_at::text AS t, id::text AS c_id, run_key, asof::text AS asof, tool_id, source_label,
     methodology_version_id::text AS methodology_version_id, build_identity, job_id::text AS job_id, created_at::text AS created_at
   FROM analytics_ledger_runs WHERE id > ${a}::bigint AND id <= ${t}::bigint ORDER BY analytics_ledger_runs.id LIMIT ${n}`,
@@ -585,6 +687,7 @@ export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
     (SELECT count(*) FROM analytics_ledger_methodology_versions WHERE id > ${a}::bigint AND id <= w.wm)::text AS n,
     (SELECT coalesce(sum(id), 0) FROM analytics_ledger_methodology_versions WHERE id > ${a}::bigint AND id <= w.wm)::text AS s
   FROM w`,
+    follows: (tx, a, b) => on(tx, methFollows)<{ follows: boolean }>`SELECT EXISTS (SELECT 1 FROM (SELECT created_at AS t FROM analytics_ledger_methodology_versions WHERE id > ${a}::bigint ORDER BY id LIMIT 1) f WHERE f.t < ${b}::timestamptz) AS follows`,
     page: (tx, a, t, n) => on(tx, methPage)<Row>`SELECT id::text AS id, created_at::text AS t, id::text AS c_id, tool_id, version_label, config::text AS config,
     config_digest, created_at::text AS created_at
   FROM analytics_ledger_methodology_versions WHERE id > ${a}::bigint AND id <= ${t}::bigint ORDER BY analytics_ledger_methodology_versions.id LIMIT ${n}`,
@@ -605,6 +708,7 @@ export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
     (SELECT count(*) FROM analytics_data_vintages WHERE id > ${a}::bigint AND id <= w.wm)::text AS n,
     (SELECT coalesce(sum(id), 0) FROM analytics_data_vintages WHERE id > ${a}::bigint AND id <= w.wm)::text AS s
   FROM w`,
+    follows: (tx, a, b) => on(tx, vinFollows)<{ follows: boolean }>`SELECT EXISTS (SELECT 1 FROM (SELECT created_at AS t FROM analytics_data_vintages WHERE id > ${a}::bigint ORDER BY id LIMIT 1) f WHERE f.t < ${b}::timestamptz) AS follows`,
     page: (tx, a, t, n) => on(tx, vinPage)<Row>`SELECT id::text AS id, created_at::text AS t, id::text AS c_id, run_id::text AS run_id, tool_id,
     knowledge_time_cutoff::text AS knowledge_time_cutoff, market_time_cutoff::text AS market_time_cutoff,
     methodology_version_id::text AS methodology_version_id, build_identity, manifest::text AS manifest, manifest_digest,
@@ -625,6 +729,7 @@ export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
     (SELECT count(*) FROM analytics_vintage_members WHERE id > ${a}::bigint AND id <= w.wm)::text AS n,
     (SELECT coalesce(sum(id), 0) FROM analytics_vintage_members WHERE id > ${a}::bigint AND id <= w.wm)::text AS s
   FROM w`,
+    follows: (tx, a, _b, vin, prevVin) => on(tx, memFollows)<{ follows: boolean }>`SELECT EXISTS (SELECT 1 FROM (SELECT m.id FROM analytics_vintage_members m WHERE m.vintage_id > ${prevVin}::bigint AND m.vintage_id <= ${vin}::bigint AND m.id > ${a}::bigint ORDER BY m.vintage_id, m.id LIMIT 1) f) AS follows`,
     page: (tx, a, t, n) => on(tx, memPage, memPageVintages)<Row>`SELECT m.id::text AS id, v.created_at::text AS t, m.id::text AS c_id, m.vintage_id::text AS vintage_id,
     m.source_value_version_id::text AS source_value_version_id, m.source_key,
     m.last_source_value_version_id::text AS last_source_value_version_id
@@ -647,6 +752,7 @@ export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
     (SELECT count(*) FROM analytics_overwrite_events WHERE id > ${a}::bigint AND id <= w.wm)::text AS n,
     (SELECT coalesce(sum(id), 0) FROM analytics_overwrite_events WHERE id > ${a}::bigint AND id <= w.wm)::text AS s
   FROM w`,
+    follows: (tx, a, b) => on(tx, ovwFollows)<{ follows: boolean }>`SELECT EXISTS (SELECT 1 FROM (SELECT recorded_at AS t FROM analytics_overwrite_events WHERE id > ${a}::bigint ORDER BY id LIMIT 1) f WHERE f.t < ${b}::timestamptz) AS follows`,
     page: (tx, a, t, n) => on(tx, ovwPage)<Row>`SELECT id::text AS id, recorded_at::text AS t, id::text AS c_id, table_name, operation, natural_key::text AS natural_key,
     previous_row::text AS previous_row, replacement_row::text AS replacement_row, recorded_at::text AS recorded_at
   FROM analytics_overwrite_events WHERE id > ${a}::bigint AND id <= ${t}::bigint ORDER BY analytics_overwrite_events.id LIMIT ${n}`,
@@ -720,10 +826,11 @@ async function loadRowsFollowJunction(): Promise<boolean> {
     for (const t of ARCHIVE_TABLES) {
       const wm = junction.watermarks[t.name];
       if (wm === undefined) throw new Error(`the archive junction ${junction.id} names no watermark for ${t.name}`);
-      // A boundary no row reaches: the step's watermark is the newest id above wm, or none.
+      // A boundary no row reaches: the step's watermark is the newest id above wm, or none. follows() answers
+      // whether it names one without counting the rows (issue 1785).
       // Members above the junction belong to vintages above the junction's vintages watermark.
-      const [r] = await t.step(tx, wm, "9999-12-31T00:00:00Z", "9223372036854775807", junction.watermarks.analytics_data_vintages ?? "0");
-      if (r?.wm) follow = true;
+      const [r] = await t.follows(tx, wm, "9999-12-31T00:00:00Z", "9223372036854775807", junction.watermarks.analytics_data_vintages ?? "0");
+      if (r?.follows === true) follow = true;
     }
   }, 4000);
   rowsFollowJunction = follow;

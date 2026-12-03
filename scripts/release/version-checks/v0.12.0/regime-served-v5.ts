@@ -9,8 +9,9 @@
 //     snapshot is stamped v5 and has a label, and every history row is stamped v5 and has a label (no served series
 //     mixes v4 and v5 rows, and the unlabelled walk-forward rows stay off it);
 //   - every served row (latest and history) carries compositeRank, a number in [0, 1], the rank since inception the
-//     label is cut on, and its composite is the 1/n mean of the panel indices it has (issue 1798: the composite is the
-//     panel mean, never its rank).
+//     label is cut on, and its composite is the 1/n mean of the panel indices it has, bit for bit as the SDK's
+//     servedComposite computes it (issue 1798, PR 1799: the composite is the panel mean, never its rank).
+import { servedComposite } from "../../../../packages/analyst-sdk/src/report/regime-snapshots.ts";
 import type { VersionCheck } from "../../version-check.ts";
 
 export const SERVED = "v5";
@@ -39,20 +40,23 @@ interface ServedRow {
 
 export const PANEL_INDICES = ["macroIndex", "onchainIndex", "factorIndex"] as const;
 
+const num = (v: unknown): number | null => (typeof v === "number" ? v : null);
+
 /**
- * PURE. Why one served v5 row's composite is not the 1/n mean of the panel indices it has, or why it has no
- * compositeRank in [0, 1] (issue 1798); empty when both hold. v5 averages the panels present that day ("rebase").
+ * PURE. Why one served v5 row's composite is not the 1/n mean of its panel indices, or why it has no compositeRank in
+ * [0, 1] (issue 1798); empty when both hold. The mean is the api's own: servedComposite (the SDK's
+ * report/regime-snapshots.ts, which every reader serves through) over the row's panel indices, with v5's published
+ * panels and missing-panel rule ("rebase"). It is compensated (D78), so the composite must equal it bit for bit.
  */
 export function servedCompositeProblems(row: ServedRow): string[] {
   const at = String(row.date);
   const out: string[] = [];
   const rank = row.compositeRank;
   if (typeof rank !== "number" || !Number.isFinite(rank) || rank < 0 || rank > 1) out.push(`${at}: compositeRank is ${JSON.stringify(rank ?? null)}, not a number in [0, 1]`);
-  const xs = PANEL_INDICES.map((k) => row[k]).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-  if (xs.length === 0) return [...out, `${at}: no panel index to average`];
+  const { composite: mean } = servedComposite({ version: SERVED, composite: num(rank), macroIndex: num(row.macroIndex), onchainIndex: num(row.onchainIndex), factorIndex: num(row.factorIndex) });
+  if (mean === null) return [...out, `${at}: no panel index to average`];
   if (typeof row.composite !== "number") return [...out, `${at}: no composite`];
-  const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
-  if (Math.abs(mean - row.composite) > 1e-12) out.push(`${at}: composite ${row.composite} is not the 1/n mean ${mean} of its panel indices`);
+  if (!Object.is(mean, row.composite)) out.push(`${at}: composite ${row.composite} is not the 1/n mean ${mean} of its panel indices`);
   return out;
 }
 
