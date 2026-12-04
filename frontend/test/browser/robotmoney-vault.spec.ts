@@ -116,7 +116,7 @@ const meta = (page: Page, label: string) => page.locator("[data-vault-meta] .rr-
 const TEAL = "rgb(95, 179, 161)"; // Risk-off assets
 const LIME = "rgb(181, 224, 90)"; // Crypto (cyan until Dec 4)
 
-test("/vault from the fund: its figures, holdings by sleeve in each sleeve's hue, the model rescaled, the swarm", async ({ page }) => {
+test("/vault from the fund: its figures, holdings by sleeve in each sleeve's hue, the model beside the vault", async ({ page }) => {
   const errors = failOnErrors(page);
   await stub(page);
   await open(page);
@@ -136,11 +136,17 @@ test("/vault from the fund: its figures, holdings by sleeve in each sleeve's hue
   // Nothing invested yet: all cash, and every weight known.
   await expect(page.locator("[data-vault-cash]")).toBeVisible();
   await expect(page.locator(".vlt__legend li").first()).toContainText("Cash (USDC)100.0%");
+  // The sleeves first, each closed, naming what is inside; cash is one row
+  // (David, 4 Dec). A sleeve opens to its holdings.
   const groups = page.locator(".vlt__hold .vlt__grp th");
-  await expect(groups).toHaveText(["Risk-off assets", "Crypto", "Not invested"]);
-  const rows = page.locator(".vlt__hold tbody tr:not(.vlt__grp):not(.vlt__tot) th");
-  await expect(rows).toHaveText(["USDC lending", "USDC lending", "USDC lending", "WETH", "cbBTC", "Cash (USDC)"]);
-  await expect(page.locator(".vlt__hold tbody tr:not(.vlt__grp):not(.vlt__tot) td:nth-of-type(1)")).toHaveText(["Aave", "Compound", "Moonwell", "In the vault", "In the vault", "In the vault"]);
+  await expect(groups).toHaveText(["Risk-off assets", "Crypto", "Cash (USDC)"]);
+  await expect(page.locator(".vlt__hold .vlt__grp .vlt__inside")).toHaveText(["Aave, Compound, Moonwell", "WETH, cbBTC"]);
+  const rows = page.locator(".vlt__hold tr.vlt__sub th");
+  await expect(rows.filter({ visible: true })).toHaveCount(0);
+  for (const g of await page.locator(".vlt__hold .vlt__pick[aria-expanded]").all()) await g.click();
+  await expect(page.locator('.vlt__hold .vlt__pick[aria-expanded="true"]')).toHaveCount(2);
+  await expect(rows).toHaveText(["USDC lending", "USDC lending", "USDC lending", "WETH", "cbBTC"]);
+  await expect(page.locator(".vlt__hold tr.vlt__sub td:nth-of-type(1)")).toHaveText(["Aave", "Compound", "Moonwell", "In the vault", "In the vault"]);
   // A holding wears its sleeve's hue, a declared series mark; cash is not a sleeve.
   const hues = await page.locator(".vlt__hold tbody tr th i").evaluateAll((els) => els.map((e) => [getComputedStyle(e).backgroundColor, e.getAttribute("data-mark"), e.getBoundingClientRect().width]));
   expect(hues.slice(0, 4).map((h) => h[0])).toEqual([TEAL, TEAL, TEAL, TEAL]);
@@ -148,21 +154,18 @@ test("/vault from the fund: its figures, holdings by sleeve in each sleeve's hue
   expect(hues.every((h) => (h[2] as number) > 0)).toBe(true);
   await expect(page.locator(".vlt__hold .vlt__tot td").first()).toHaveText("$3.00");
 
-  // Against the model: the model's targets, rescaled over the two sleeves held.
+  // Against the model: the model's targets beside the vault's own and what it
+  // holds; no rescaled column (David, 4 Dec).
   const model = page.locator(".vlt__model tbody tr");
   await expect(model.locator("th").first()).toHaveText("Risk-off assets");
-  await expect(model.nth(0).locator("td")).toHaveText(["50.0%", "87.7%", "60.0%", "0.0%"]);
-  await expect(model.nth(1).locator("td")).toHaveText(["7.0%", "12.3%", "40.0%", "0.0%"]);
-  await expect(model.nth(2).locator("td")).toHaveText(["29.0%", "Not held", "Not held", "Not held"]);
+  await expect(model.nth(0).locator("td")).toHaveText(["50.0%", "60.0%", "0.0%"]);
+  await expect(model.nth(1).locator("td")).toHaveText(["7.0%", "40.0%", "0.0%"]);
+  await expect(model.nth(2).locator("td")).toHaveText(["29.0%", "Not held", "Not held"]);
   await expect(page.locator(".vlt__lede")).toHaveText("The vault holds the model's two on-chain sleeves, risk-off assets and crypto, at its own 60 / 40 target.");
 
-  // The swarm block, from the vault subject's newest published session.
-  await expect(page.locator("#swarm .rr-meta__i").filter({ hasText: "Latest session" }).locator("a")).toHaveAttribute("href", `/swarm/sessions/${SESSION.id}`);
-  await expect(page.locator("#swarm .sv__stance-badge").first()).toHaveText("cautious");
-  await expect(page.locator("#swarm .rr-meta__i").filter({ hasText: "Judge advised" }).locator(".rr-advice-badge--hold")).toHaveText("Hold");
-  await expect(page.locator(".vlt__rb tbody td .vlt__fact")).toHaveText("The vault trades toward its target: risk-off assets 60%, crypto 40%.");
-  await expect(page.locator(".vlt__swarmline")).toHaveText("Five of the seven views are cautious and two neutral. Mean self-rated confidence 62%.");
-  await expect(page.locator('#swarm a[href="/swarm/subjects/robotmoney-vault"]')).toHaveCount(1);
+  // No rebalances yet: "No data yet", centred, and no line under it (David, 4 Dec).
+  await expect(page.locator(".vlt__rb tbody td")).toHaveText("No data yet");
+  await expect(page.locator(".vlt__rb tbody td")).toHaveCSS("text-align", "center");
 
   // The fact sheet reads the fund's caps and fee, and the manifest's addresses.
   await expect(page.locator("#facts dd").filter({ hasText: "0.1%" })).toHaveCount(1);
@@ -173,7 +176,9 @@ test("/vault from the fund: its figures, holdings by sleeve in each sleeve's hue
   expect(errors).toEqual([]);
 });
 
-const SECTIONS = ["performance", "holdings", "history", "rebalances", "model-portfolio", "swarm", "facts", "faq", "important"];
+// The fact sheet, the risks and the legal lines are rows under one Details
+// section (David, 4 Dec).
+const SECTIONS = ["performance", "holdings", "history", "rebalances", "model-portfolio", "details"];
 
 test("the flow feature off (production today): a calm empty page, every block framed, and the fund never asked for", async ({ page }) => {
   const errors = failOnErrors(page);
@@ -195,9 +200,8 @@ test("the flow feature off (production today): a calm empty page, every block fr
   await expect(page.locator(".vlt__ring .rm-nodata__h")).toHaveText("No data yet");
   await expect(page.locator("[data-vault-holdings-line]")).toHaveText("Risk-off assets are lent on Aave, Compound and Moonwell; crypto is held as WETH and cbBTC.");
   await expect(page.locator(".vlt__rb tbody td .rm-nodata__h")).toHaveText("No data yet");
-  await expect(page.locator(".vlt__rb tbody td .vlt__fact")).toHaveText("The vault trades toward its own target over risk-off assets and crypto.");
   // The model's own targets still read; nothing of the vault is invented.
-  await expect(page.locator(".vlt__model tbody tr").nth(0).locator("td")).toHaveText(["50.0%", "–", "–", "–"]);
+  await expect(page.locator(".vlt__model tbody tr").nth(0).locator("td")).toHaveText(["50.0%", "–", "–"]);
   expect(await page.locator("section.vlt .rr-sec").evaluateAll((els) => els.map((e) => e.id))).toEqual(SECTIONS);
   expect(fundReads).toBe(0);
   expect(errors).toEqual([]);
@@ -273,15 +277,50 @@ test.describe("on a phone", () => {
     // table fits, so its fact line reads whole, and so does the FAQ's table of
     // what protects the money.
     expect(widths.wraps.map((w) => [/vlt__(hold|model|rb|protect)/.exec(w.table)![1], w.scrolls])).toEqual([["hold", true], ["rb", false], ["model", true], ["protect", false]]);
-    // The judge's chip sits beside its label on the strip's one hairline row,
-    // as every other figure does, and inside the page.
-    const judged = page.locator("#swarm .rr-meta__i").filter({ hasText: "Judge advised" });
-    const [label, chip] = await Promise.all([judged.boundingBox(), judged.locator(".rr-advice-badge").boundingBox()]);
-    expect(Math.abs(chip!.y + chip!.height / 2 - (label!.y + label!.height / 2))).toBeLessThan(4);
-    expect(chip!.x + chip!.width).toBeLessThanOrEqual(390);
+    // No swarm block on the vault page (David, 4 Dec): its sessions are on the swarm's own page.
+    await expect(page.locator("#swarm")).toHaveCount(0);
     // The lede ends above the hero art, which drops below the text.
     const [lede, art] = await Promise.all([page.locator(".vlt .a2-hero__lede").boundingBox(), page.locator(".vlt .a2-hero__viz").boundingBox()]);
     expect(art!.y).toBeGreaterThanOrEqual(lede!.y + lede!.height);
     expect(await badTips(page)).toEqual([]);
   });
+});
+
+// The history (#1788) and rebalances (#1789), once served (PROVISIONAL
+// shapes, read only in lib/vault-history.js and loadRebalances()): the share
+// price and return chart, the figures from it, holdings over time by sleeve
+// under the regime, and each rebalance with why it opened.
+test("with a history and rebalances: the charts draw, the figures fill, and each rebalance says why", async ({ page }) => {
+  const errors = failOnErrors(page);
+  await stub(page);
+  const days = Array.from({ length: 60 }, (_, i) => {
+    const date = new Date(Date.UTC(2026, 8, 1) + i * 86_400_000).toISOString().slice(0, 10);
+    const crypto = i < 40 ? 0.4 : 0.12;
+    return { date, price: 1 + i / 1000, nav: 1000, weights: { "0": Math.round((1 - crypto) * 4000), "1": Math.round((1 - crypto) * 3400), "2": Math.round((1 - crypto) * 2600), "3": Math.round(crypto * 5000), "4": Math.round(crypto * 5000) - 20, idle: 20 } };
+  });
+  await page.route("**/api/public/flow/vault/history", (route) => route.fulfill(json({ schemaVersion: 1, days })));
+  await page.route("**/api/dashboards/regime-snapshots**", (route) => route.fulfill(json({ history: days.map((d, i) => ({ date: d.date, regime: i < 40 ? "neutral" : "risk_off" })) })));
+  await page.route("**/api/public/flow/vault/rebalances", (route) => route.fulfill(json({ schemaVersion: 1, rebalances: [
+    { id: 2, openedAt: "2026-10-11T14:00:00.000Z", tradesDone: 4, tradesTotal: 4, status: "settled", reason: "Regime moved to risk-off: crypto from 40% to 12%", txs: [`0x${"a".repeat(64)}`] },
+    { id: 3, openedAt: "2026-10-30T09:00:00.000Z", tradesDone: 1, tradesTotal: 3, status: "open", reason: "Drift", txs: [] },
+  ] })));
+  await open(page);
+  // Performance: a line, round axis values, the figures from the price.
+  await expect(page.locator('[data-vault-chart="performance"] polyline')).not.toHaveCount(0);
+  await expect(page.locator("#performance .rr-area__y span").first()).toHaveText(/^\d\.\d{2}$/);
+  await expect(page.locator("#performance .vlt__nums dd").first()).toHaveText(/^\+\d+\.\d%$/);
+  await page.locator("#performance .rm-chip", { hasText: "Return" }).click();
+  await expect(page.locator('[data-vault-chart="performance"] .rr-k')).toHaveText("Return, net of fees");
+  // Holdings over time: three sleeves stacked, and the regime lane over them.
+  await expect(page.locator('[data-vault-chart="history"] polygon[data-mark="series"]')).toHaveCount(3);
+  await expect(page.locator("#history .vlt__lane i")).toHaveCount(2);
+  await expect(page.locator("#history .vlt__lgreg")).toHaveText(["Risk-off", "Neutral"]);
+  // Rebalances, newest first, each with why it opened.
+  const rows = page.locator(".vlt__rb tbody tr");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().locator("th small")).toHaveText("Drift");
+  await expect(rows.first().locator(".vlt__rbst")).toHaveText("Open");
+  await expect(rows.nth(1).locator("th small")).toHaveText("Regime moved to risk-off: crypto from 40% to 12%");
+  await expect(rows.nth(1).locator("a.vlt__tx")).toHaveAttribute("href", `https://basescan.org/tx/0x${"a".repeat(64)}`);
+  expect(errors).toEqual([]);
 });

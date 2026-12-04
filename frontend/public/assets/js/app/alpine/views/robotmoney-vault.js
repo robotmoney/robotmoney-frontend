@@ -12,27 +12,31 @@
 //                                feature is off; every block keeps its frame.
 //   GET /api/public/flow/health  how fresh the index is (ok, stale).
 //   GET /api/dashboards/allocation  the model portfolio's targets in force.
-//   GET /api/swarm/sessions?subject=robotmoney-vault  the swarm block.
 //   lib/deposit/manifest.js      the fund and queue addresses, the venues by
 //                                adapter, the queue's flow parameters.
-// Not served yet, so drawn as empty states and never as sample figures: share
-// price history, holdings over time, rebalances and pause history, and each
-// holding's price, value and APY.
+//   GET /api/public/flow/vault/history  the daily history (#1788), read by
+//                                lib/vault-history.js: the share price chart,
+//                                the return figures, holdings over time. Not
+//                                served yet; while it fails those draw empty.
+// Not served yet, so drawn as empty states and never as sample figures:
+// rebalances and pause history, and each holding's price, value and APY.
 //
 // Holding colours: each holding takes its SLEEVE's hue (bucketHue), so a
 // colour means one thing on the page; holdings inside a sleeve read apart by
 // name. Cash is not a sleeve and takes the neutral text tone, undeclared.
 import { api, ROUTES } from "../../lib/api.js";
 import { loadAllocationDto } from "../../lib/allocation-framework.js";
-import { adviceCall, analystSeats } from "../../lib/judgements.js";
 import { bucketHue, bucketLabel, bucketRank } from "../../lib/session-summary.js";
-import { stanceColor, stanceStyle } from "../../lib/stance.js";
 import { MANIFEST, DEFAULT_FLOW, VENUES } from "../../lib/deposit/manifest.js";
 import { fmtUsdc, fmtPrice, fmtFee, shortAddr, SHARE_SYMBOL } from "../../lib/deposit/format.js";
 import { addrHref, copyAddr } from "../../lib/deposit/addr.js";
 import { stopOf } from "../../lib/deposit/describe.js";
+import { dateTicks, lineChartSvg, nearestSample, stepAt, yScale } from "../../lib/line-chart.js";
+import { shareChartSvg } from "../../lib/share-chart.js";
+import { bandRuns } from "../../lib/line-chart.js";
+import { REGIME } from "../../lib/chart-theme.js";
+import { HISTORY_PATH, niceTicks, rangeOf, rangesFor, readHistory, returnsOf, signedPct } from "../../lib/vault-history.js";
 
-const SUBJECT_ID = "robotmoney-vault";
 const USDC_DECIMALS = MANIFEST.usdcDecimals;
 const SHARE_DECIMALS = 24; // rmFUND's decimals() since 0.10.0 (lib/deposit/builder.js)
 const RISK_OFF = "conservative_defi_yield";
@@ -56,6 +60,8 @@ const TOKENS = {
 
 const MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const two = (/** @type {number} */ n) => String(n).padStart(2, "0");
+/** A date label near either end anchors inward, so it is never clipped. @param {{ left: number, cls: string }[]} ticks */
+const edgeTicks = (ticks) => ticks.map((t) => ({ ...t, cls: `${t.cls} ${t.left < 4 ? "is-first" : t.left > 96 ? "is-last" : ""}`.trim() }));
 /** "Nov 26, 2026". @param {unknown} v */
 export function fmtDay(v) {
   const d = new Date(/** @type {any} */ (v));
@@ -81,11 +87,11 @@ const isZero = (/** @type {unknown} */ s) => /^0+$/.test(String(s ?? ""));
 
 const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
 const word = (/** @type {number} */ n) => WORDS[n] ?? String(n);
-const cap = (/** @type {string} */ s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
  * @typedef {{ key: string, index: number, sleeve: string | null, name: string, venue: string, zero: boolean,
- *   qty: number | null, targetBps: number, active: boolean, value: number | null, weight: number | null }} Holding
+ *   qty: number | null, targetBps: number, active: boolean, value: number | null, weight: number | null,
+ *   served: number | null, price: number | null, apy: number | null, lending: boolean }} Holding
  * @typedef {{ key: string, label: string, hue: string, model: number | null, rank: number, held: boolean | null,
  *   rescaled: number | null, vault: number | null, actual: number | null }} ModelRow
  */
@@ -118,6 +124,16 @@ export function vaultModel(v) {
         // venue owes is a value the API does not serve.
         /** @type {number | null} */
         qty: zero ? 0 : !lending && tok ? units(h?.held, tok.decimals) : null,
+        // Each holding's value, price and yield (#1790, not served yet; the
+        // names are PROVISIONAL and read only here): valueUsdc in USDC units,
+        // priceUsdc per whole token, apyBps for a lending venue.
+        /** @type {number | null} */
+        served: zero ? 0 : units(h?.valueUsdc, USDC_DECIMALS),
+        /** @type {number | null} */
+        price: lending ? null : Number.isFinite(Number(h?.priceUsdc)) && h?.priceUsdc != null ? Number(h.priceUsdc) : null,
+        /** @type {number | null} */
+        apy: lending && Number.isFinite(Number(h?.apyBps)) && h?.apyBps != null ? Number(h.apyBps) / 100 : null,
+        lending,
         targetBps: Number(h?.targetBps) || 0,
         active: h?.active !== false,
       };
@@ -129,7 +145,13 @@ export function vaultModel(v) {
   const allCash = base.every((h) => h.zero);
   const cashPct = nav && nav > 0 && idle != null ? (allCash ? 100 : Math.min(100, (idle / nav) * 100)) : allCash && idle ? 100 : null;
   /** @type {Holding[]} */
-  const holdings = base.map((h) => ({ ...h, value: h.zero ? 0 : null, weight: h.zero && cashPct != null ? 0 : null }));
+  const holdings = base.map((h) => ({
+    ...h,
+    // A lending venue's value is what it owes; for a token it is the amount
+    // at its price when the API serves no value.
+    value: h.served != null ? h.served : h.qty != null && h.price != null ? h.qty * h.price : null,
+    weight: null,
+  })).map((h) => ({ ...h, weight: h.zero && cashPct != null ? 0 : h.value != null && nav && nav > 0 ? (h.value / nav) * 100 : null }));
   const sleeves = [...new Set(holdings.map((h) => h.sleeve))].map((key) => {
     const own = holdings.filter((h) => h.sleeve === key);
     return {
@@ -138,9 +160,11 @@ export function vaultModel(v) {
       hue: key ? bucketHue(key) : CASH_HUE,
       targetBps: own.reduce((t, h) => t + h.targetBps, 0),
       /** @type {number | null} */
-      value: own.every((h) => h.value != null) ? 0 : null,
+      value: own.every((h) => h.value != null) ? own.reduce((t, h) => t + /** @type {number} */ (h.value), 0) : null,
       /** @type {number | null} */
-      weight: own.every((h) => h.weight != null) ? 0 : null,
+      weight: own.every((h) => h.weight != null) ? own.reduce((t, h) => t + /** @type {number} */ (h.weight), 0) : null,
+      /** @type {number | null} the sleeve's lending yield, weighted by value */
+      apy: (() => { const l = own.filter((h) => h.lending && h.apy != null && h.value); const v = l.reduce((t, h) => t + /** @type {number} */ (h.value), 0); return v > 0 ? l.reduce((t, h) => t + /** @type {number} */ (h.apy) * /** @type {number} */ (h.value), 0) / v : null; })(),
       holdings: own,
     };
   });
@@ -197,44 +221,6 @@ export function modelRows(dto, m) {
 }
 
 /**
- * The swarm block from a session list: the newest session that published a
- * recommendation, its stance tally and the judge's call.
- * @param {any[]} sessions newest first
- */
-export function swarmSummary(sessions) {
-  const s = (sessions || []).find((x) => x?.swarmRecommendation && x.state !== "collecting");
-  if (!s) return null;
-  const rec = s.swarmRecommendation;
-  const stances = Object.entries(rec.stances || {})
-    .map(([k, n]) => [k, Number(n) || 0])
-    .filter(([, n]) => /** @type {number} */ (n) > 0)
-    .sort((a, b) => /** @type {number} */ (b[1]) - /** @type {number} */ (a[1]));
-  const filed = Number(rec.quorum?.submitted) || stances.reduce((t, [, n]) => t + /** @type {number} */ (n), 0);
-  const seats = analystSeats(rec);
-  const top = stances.length ? /** @type {number} */ (stances[0][1]) : 0;
-  const lead = stances.filter(([, n]) => n === top).map(([k]) => String(k));
-  let tally = "";
-  if (stances.length === 1) tally = `${filed === 1 ? "The one view is" : `All ${word(filed)} views are`} ${stances[0][0]}.`;
-  else if (stances.length > 1) {
-    const rest = stances.slice(1).map(([k, n]) => `${word(/** @type {number} */ (n))} ${k}`);
-    const tail = rest.length === 1 ? ` and ${rest[0]}` : `, ${rest.slice(0, -1).join(", ")} and ${rest[rest.length - 1]}`;
-    tally = `${cap(word(top))} of the ${word(filed)} views ${top === 1 ? "is" : "are"} ${stances[0][0]}${tail}.`;
-  }
-  const conf = Number(rec.meanConfidence);
-  const confLine = Number.isFinite(conf) ? ` Mean self-rated confidence ${Math.round(conf * 100)}%.` : "";
-  return {
-    id: s.id,
-    date: s.date,
-    href: s.id ? `/swarm/sessions/${encodeURIComponent(s.id)}` : `/swarm/subjects/${SUBJECT_ID}`,
-    lead,
-    filed,
-    seats,
-    call: adviceCall(rec.release_safety),
-    line: `${tally}${confLine}`.trim(),
-  };
-}
-
-/**
  * Whether a failed read is the flow feature switched off (404 with
  * `enabled: false`), which is a state of the site, not a failure.
  * @param {any} err an ApiError from lib/api.js
@@ -279,14 +265,19 @@ export function registerRobotmoneyVaultView(Alpine) {
     /** @type {any} */
     dto: null,
     dtoState: "loading",
-    /** @type {ReturnType<typeof swarmSummary>} */
-    swarm: null,
-    swarmState: "loading",
     chart: "price",
+    /** @type {import("../../lib/vault-history.js").Reading[]} the daily history, oldest first */
+    hist: [],
+    perfRange: "all",
+    holdRange: "all",
+    /** @type {number | null} */
+    perfAt: null,
+    /** @type {number | null} */
+    holdAt: null,
     copied: "",
     manifest: MANIFEST,
     flowParams: DEFAULT_FLOW,
-    fmtDay, fmtStamp, fmtUsd2, fmtPct1, fmtQty, fmtUsdc, fmtPrice, shortAddr, addrHref, stanceStyle, stanceColor,
+    fmtDay, fmtStamp, fmtUsd2, fmtPct1, fmtQty, fmtUsdc, fmtPrice, shortAddr, addrHref,
     shareSymbol: SHARE_SYMBOL,
     dash: DASH,
 
@@ -296,9 +287,6 @@ export function registerRobotmoneyVaultView(Alpine) {
         // The shipped June manifest (a local host's fallback) is never the targets in force.
         .then((d) => { this.dto = d && !d.archived ? d : null; this.dtoState = this.dto ? "ok" : "off"; })
         .catch(() => { this.dtoState = "off"; });
-      api.get(ROUTES.swarm.sessions, { subject: SUBJECT_ID, limit: "10" })
-        .then((r) => { this.swarm = swarmSummary(r?.sessions || []); this.swarmState = this.swarm ? "ok" : "none"; })
-        .catch(() => { this.swarmState = "off"; });
     },
 
     async loadFlow() {
@@ -320,6 +308,8 @@ export function registerRobotmoneyVaultView(Alpine) {
         this.m = vaultModel(r.vault);
         this.asOf = r.indexedThrough?.time ?? null;
         this.flow = "ok";
+        this.loadHistory();
+        this.loadRebalances();
         this.stale = health?.status === "stale";
       } catch (e) {
         this.flow = flowDormant(e) ? "dormant" : "off";
@@ -327,6 +317,157 @@ export function registerRobotmoneyVaultView(Alpine) {
     },
 
     ready() { return this.flow === "ok" && !!this.m; },
+
+    // ── the daily history (lib/vault-history.js) ──────────────────────────
+    async loadHistory() {
+      try { this.hist = readHistory(await api.get(HISTORY_PATH)); } catch { this.hist = []; }
+      if (this.hist.length < 2) return;
+      // The regime on each day of the history, for the lane over Holdings over time.
+      try {
+        const data = await api.get(ROUTES.dashboards.regimeSnapshots, { range: String(this.hist.length + 7) });
+        /** @type {Record<string, string>} */
+        const by = {};
+        for (const r of Array.isArray(data?.history) ? data.history : []) if (r?.date && r?.regime) by[String(r.date).slice(0, 10)] = String(r.regime).replace(/-/g, "_");
+        this.regimeByDay = by;
+      } catch { this.regimeByDay = {}; }
+    },
+    /** @type {Record<string, string>} the regime by day, for the lane */
+    regimeByDay: {},
+    /** @type {{ id: string, openedAt: string, tradesDone: number, tradesTotal: number, open: boolean, reason: string, txs: string[] }[]} */
+    rebalances: [],
+    rbShown: 5,
+    // The vault's rebalances (#1789, not served yet). PROVISIONAL shape, read
+    // only here: { rebalances: [{ id, openedAt, tradesDone, tradesTotal,
+    // status: "open" | "settled", reason, txs: ["0x…"] }] }, newest first.
+    async loadRebalances() {
+      try {
+        const r = await api.get(`${ROUTES.flow.vault}/rebalances`);
+        /** @type {any[]} */
+        const raw = Array.isArray(r?.rebalances) ? r.rebalances : [];
+        this.rebalances = raw
+          .filter((/** @type {any} */ x) => x && x.id != null && x.openedAt)
+          .map((/** @type {any} */ x) => ({
+            id: String(x.id),
+            openedAt: String(x.openedAt),
+            tradesDone: Number(x.tradesDone) || 0,
+            tradesTotal: Number(x.tradesTotal) || 0,
+            open: x.status === "open",
+            reason: typeof x.reason === "string" ? x.reason : "",
+            txs: (Array.isArray(x.txs) ? x.txs : []).filter((/** @type {unknown} */ h) => /^0x[0-9a-fA-F]{64}$/.test(String(h))),
+          }))
+          .sort((/** @type {any} */ a, /** @type {any} */ b) => (a.openedAt < b.openedAt ? 1 : -1));
+      } catch { this.rebalances = []; }
+    },
+    txHref(/** @type {string} */ h) { return `${MANIFEST.explorer}/tx/${h}`; },
+    hasPrice() { return this.hist.filter((d) => d.price != null).length >= 2; },
+    hasWeights() { return this.hist.filter((d) => d.weights).length >= 2; },
+    histRanges() { return rangesFor(this.hist); },
+    /** The Performance chart: the share price, or the return since the range's first day, by day. */
+    perfModel() {
+      const days = rangeOf(this.hist, this.perfRange);
+      const base = days.find((d) => d.price != null)?.price ?? null;
+      const ret = this.chart === "return";
+      const values = days.map((d) => (d.price == null || !base ? null : ret ? d.price / base - 1 : d.price));
+      const seen = /** @type {number[]} */ (values.filter((v) => v != null));
+      let min = Math.min(...seen), max = Math.max(...seen);
+      if (ret) { min = Math.min(min, 0); max = Math.max(max, 0); }
+      const pad = (max - min || Math.abs(max) || 1) * 0.12;
+      min -= pad; max += pad;
+      const y = yScale({ min, max });
+      const ticks = niceTicks(min, max);
+      const dp = ret ? Math.max(0, -Math.floor(Math.log10((ticks[1] - ticks[0] || 0.01) * 100) + 1e-9)) : Math.max(2, -Math.floor(Math.log10(ticks[1] - ticks[0] || 0.01) + 1e-9));
+      const axis = (/** @type {number} */ v) => (ret ? (Math.abs(v) < 1e-9 ? "0%" : `${v > 0 ? "+" : "−"}${(Math.abs(v) * 100).toFixed(dp)}%`) : v.toFixed(dp));
+      const fmt = (/** @type {number} */ v) => (ret ? signedPct(v) : v.toFixed(4));
+      const series = ret
+        ? [{ token: "return", color: "#edeff1", width: 1.5, area: { base: 0, above: { line: "#10b981", fill: "rgba(16,185,129,0.12)" }, below: { line: "#ff6644", fill: "rgba(255,102,68,0.12)" } }, points: values.map((v, i) => ({ i, v })) }]
+        : [{ token: "price", color: "#edeff1", width: 1.5, points: values.map((v, i) => ({ i, v })) }];
+      return {
+        days, values, n: days.length, fmt, y,
+        svg: lineChartSvg({ n: days.length, y, grid: ticks.map(y), series }),
+        yTicks: ticks.map((v) => ({ key: v, top: (1 - y(v)) * 100, label: axis(v) })),
+        xTicks: edgeTicks(dateTicks(days.map((d) => d.date))),
+      };
+    },
+    perfMove(/** @type {PointerEvent} */ ev) { const m = this.perfModel(); this.perfAt = nearestSample(m.days.map((_, i) => i), m.n, ev); },
+    perfKey(/** @type {KeyboardEvent} */ ev) { this.perfAt = stepAt(ev, this.perfAt, this.perfModel().n); },
+    perfPoint() {
+      if (this.perfAt == null) return null;
+      const m = this.perfModel();
+      const i = Math.min(this.perfAt, m.n - 1);
+      const v = m.values[i];
+      const ret = this.chart === "return";
+      return {
+        left: (i / Math.max(1, m.n - 1)) * 100,
+        // The hovered reading, as a point on the line in its own colour.
+        top: v == null ? null : (1 - Math.max(0, Math.min(1, m.y(v)))) * 100,
+        color: !ret ? "#edeff1" : v != null && v < 0 ? "#ff6644" : "#10b981",
+        date: fmtDay(m.days[i].date), label: ret ? "Return" : "Share price", value: v == null ? DASH : m.fmt(v),
+      };
+    },
+    perfLabel() {
+      const m = this.perfModel();
+      const last = m.values[m.n - 1];
+      return `${this.chart === "return" ? "Return" : "Share price in USDC"}, ${fmtDay(m.days[0].date)} to ${fmtDay(m.days[m.n - 1].date)}. Latest: ${last == null ? DASH : m.fmt(last)}. Use the arrow keys to step through the days.`;
+    },
+    /** The figures under the chart, from the whole record. */
+    perfFigs() { return returnsOf(this.hist); },
+    signedPct,
+    signedClass(/** @type {number | null} */ v) { return v == null || Math.abs(v) < 0.0005 ? "" : v > 0 ? "is-up" : "is-down"; },
+    /** Holdings over time: each sleeve's share of net assets, stacked to 100%, in the sleeves' order and hues, as the table reads closed. */
+    holdModel() {
+      const days = rangeOf(this.hist, this.holdRange);
+      const holds = this.m ? this.m.holdings : [];
+      /** @type {{ key: string, label: string, hue: string, members: string[] }[]} */
+      const keys = [];
+      for (const h of holds) {
+        const k = h.sleeve ?? "other";
+        let g = keys.find((x) => x.key === k);
+        if (!g) { g = { key: k, label: h.sleeve ? bucketLabel(h.sleeve) : "Other", hue: h.sleeve ? bucketHue(h.sleeve) : CASH_HUE, members: [] }; keys.push(g); }
+        g.members.push(String(h.index));
+      }
+      keys.push({ key: "idle", label: "Cash (USDC)", hue: "#c2c9d8", members: ["idle"] });
+      const share = (/** @type {Record<string, number> | null} */ w, /** @type {string[]} */ ms) => (w ? ms.reduce((t, k) => t + (w[k] ?? 0), 0) / 10_000 : 0);
+      // Stepped: a day holds its weights across its own width, so a missing
+      // day is an empty band, never a slope bridging it.
+      const n = days.length;
+      /** @type {number[]} */ const xs = [];
+      /** @type {number[]} */ const at = [];
+      days.forEach((_, i) => { xs.push((1000 * i) / n, (1000 * (i + 1)) / n); at.push(i, i); });
+      const series = keys.map((k) => ({ token: k.key, color: k.hue, mark: "series", gaps: true, shares: at.map((i) => share(days[i].weights, k.members)) }));
+      const lane = bandRuns(days.map((d) => this.regimeByDay[d.date] || null)).map((b) => ({ ...b, left: (b.from / n) * 100, width: ((b.to - b.from + 1) / n) * 100, color: REGIME[/** @type {keyof typeof REGIME} */ (b.state)] || "transparent" }));
+      return { days, keys, n, share, lane, svg: shareChartSvg({ xs, series, fillOpacity: 0.85, edges: false, seams: false }), xTicks: edgeTicks(dateTicks(days.map((d) => d.date))) };
+    },
+    regimeLegend() {
+      const on = new Set(this.holdModel().lane.map((b) => b.state));
+      return [["risk_off", "Risk-off"], ["neutral", "Neutral"], ["risk_on", "Risk-on"]].filter(([k]) => on.has(k)).map(([k, label]) => ({ key: k, label, color: REGIME[/** @type {keyof typeof REGIME} */ (k)] }));
+    },
+    holdMove(/** @type {PointerEvent} */ ev) {
+      const n = this.holdModel().n;
+      const r = /** @type {HTMLElement} */ (ev.currentTarget).getBoundingClientRect();
+      this.holdAt = Math.max(0, Math.min(n - 1, Math.floor(((ev.clientX - r.left) / Math.max(1, r.width)) * n)));
+    },
+    holdKey(/** @type {KeyboardEvent} */ ev) { this.holdAt = stepAt(ev, this.holdAt, this.holdModel().n); },
+    holdPoint() {
+      if (this.holdAt == null) return null;
+      const m = this.holdModel();
+      const i = Math.min(this.holdAt, m.n - 1);
+      const w = m.days[i].weights;
+      const reg = this.regimeByDay[m.days[i].date];
+      return {
+        left: ((i + 0.5) / m.n) * 100,
+        // The hovered day's own column, lit across the bands.
+        colLeft: (i / m.n) * 100,
+        colWidth: 100 / m.n,
+        date: fmtDay(m.days[i].date),
+        regime: reg ? ({ risk_off: "Risk-off", neutral: "Neutral", risk_on: "Risk-on" })[/** @type {"risk_off"} */ (reg)] ?? "" : "",
+        regimeColor: reg ? REGIME[/** @type {keyof typeof REGIME} */ (reg)] : "",
+        rows: w ? m.keys.map((k) => ({ ...k, v: m.share(w, k.members) })).filter((k) => k.v > 0).map((k) => ({ ...k, pct: fmtPct1(k.v * 100) })) : [],
+      };
+    },
+    holdLabel() {
+      const m = this.holdModel();
+      return `Each sleeve's share of net assets, stacked to 100%, ${fmtDay(m.days[0].date)} to ${fmtDay(m.days[m.n - 1].date)}, under the regime of each day. Use the arrow keys to step through the days.`;
+    },
     /** A meta figure, or the dash while the fund cannot be read. @param {string} which */
     meta(which) {
       const m = this.m;
@@ -398,11 +539,6 @@ export function registerRobotmoneyVaultView(Alpine) {
       if (this.flow === "off") return "The vault's holdings could not be read.";
       return "";
     },
-    rebalanceLine() {
-      const own = this.ready() && this.m ? this.m.sleeves.filter((g) => g.targetBps > 0) : [];
-      if (!own.length) return "The vault trades toward its own target over risk-off assets and crypto.";
-      return `The vault trades toward its target: ${own.map((g) => `${g.label.toLowerCase()} ${fmtPct1(g.targetBps / 100).replace(".0%", "%")}`).join(", ")}.`;
-    },
     venueList() { return this.venues().replace(/, ([^,]*)$/, " and $1"); },
 
     // Holdings.
@@ -435,6 +571,37 @@ export function registerRobotmoneyVaultView(Alpine) {
       return [{ key: "cash", label: "Cash (USDC)", hue: CASH_HUE, series: false, pct: fmtPct1(m.cashPct), zero: m.cashPct === 0, value: fmtUsd2(m.idle) }, ...rows];
     },
     hueStyle(/** @type {string} */ hue) { return `background:${hue}`; },
+    // A lending venue's amount is in USDC, one for one with its value.
+    amountOf(/** @type {any} */ h) { return h.qty != null ? h.qty : h.lending ? h.value : null; },
+    // An amount in its own terms: USDC to the cent, a token to four places.
+    fmtAmount(/** @type {any} */ h) {
+      const v = this.amountOf(h);
+      if (v == null) return DASH;
+      return v.toLocaleString("en-US", { minimumFractionDigits: h.lending ? 2 : 4, maximumFractionDigits: h.lending ? 2 : 4 });
+    },
+    priceOf(/** @type {any} */ h) { return h.lending ? (h.value != null ? 1 : null) : h.price; },
+    fmtUnitPrice(/** @type {number} */ v) { return v >= 1000 ? fmtUsd2(v) : v.toFixed(2); },
+    /** Weight minus target, in percentage points, signed. @param {number | null} w @param {number} bps */
+    driftText(w, bps) { return w == null ? DASH : signedPct((w - bps / 100) / 100); },
+    driftClass(/** @type {number | null} */ w) { return w == null ? "is-empty" : ""; },
+    // The ring's centre: net assets, compact, so it fits the ring; the strip above has it whole.
+    navShort() {
+      const v = this.m?.nav;
+      if (v == null || !Number.isFinite(v)) return DASH;
+      if (v >= 1e6) return `$${(v / 1e6).toFixed(2)}M`;
+      if (v >= 1e4) return `$${(v / 1e3).toFixed(1)}K`;
+      return fmtUsd2(v);
+    },
+    // The holdings table opens a sleeve to its holdings; every sleeve starts closed.
+    /** @type {Record<string, boolean>} */
+    openSleeves: {},
+    isOpen(/** @type {string} */ key) { return !!this.openSleeves[key]; },
+    toggleSleeve(/** @type {string} */ key) { this.openSleeves = { ...this.openSleeves, [key]: !this.openSleeves[key] }; },
+    // What a closed sleeve holds, in its Venue cell: the lending venues, or the tokens.
+    inside(/** @type {any} */ g) {
+      const names = g.holdings.map((/** @type {any} */ h) => (h.venue && h.venue !== "In the vault" ? h.venue : h.name));
+      return [...new Set(names)].join(", ");
+    },
     groupValue(/** @type {any} */ g) { return g.value == null ? DASH : fmtUsd2(g.value); },
     groupWeight(/** @type {any} */ g) { return g.weight == null ? DASH : fmtPct1(g.weight); },
 
@@ -442,7 +609,7 @@ export function registerRobotmoneyVaultView(Alpine) {
       const m = this.m;
       if (!m) return;
       const q = (/** @type {unknown} */ v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-      const lines = [["Sleeve", "Holding", "Venue", "Quantity", "Market value (USD)", "Weight (%)", "Vault target (%)"].map(q).join(",")];
+      const lines = [["Sleeve", "Holding", "Venue", "Amount", "Value (USD)", "Weight (%)", "Target (%)"].map(q).join(",")];
       for (const h of m.holdings) {
         lines.push([h.sleeve ? bucketLabel(h.sleeve) : "Other", h.name, h.venue, h.qty ?? "", h.value ?? "", h.weight ?? "", (h.targetBps / 100).toFixed(1)].map(q).join(","));
       }
@@ -485,13 +652,6 @@ export function registerRobotmoneyVaultView(Alpine) {
       const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
       const split = own.map((s) => (s.targetBps / 100).toLocaleString("en-US", { maximumFractionDigits: 1 })).join(" / ");
       return `The vault holds the model's ${word(own.length)} on-chain ${own.length === 1 ? "sleeve" : "sleeves"}, ${list}, at its own ${split} target.`;
-    },
-    rescaleTip() {
-      const rows = this.model().filter((r) => r.rescaled != null);
-      if (rows.length < 2) return "The model's target over the sleeves the vault holds, scaled up to 100%.";
-      const from = rows.map((r) => fmtPct1(r.model).replace(".0%", "%")).join(" and ");
-      const to = rows.map((r) => fmtPct1(r.rescaled)).join(" and ");
-      return `The model's on-chain sleeves scaled up to 100%: ${from} become ${to}.`;
     },
 
     // Fact sheet.

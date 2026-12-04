@@ -3198,6 +3198,49 @@ a.sv__vfy { text-decoration: none; }
 .vlt__box--row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; }
 .vlt__box--row .rr-btn { min-height: 2.75rem; }
 .vlt__box .vlt__k--warn { color: var(--color-warn); }
+/* The pilot, the hero's first line: a Beacon point (a point, under 12px),
+   the label in spaced mono caps, the caps in soft text, one quiet link;
+   a hairline under it, no box. */
+.vlt__pilot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.375rem 1.25rem; margin: 0 0 2rem; padding: 0 0 1rem; border-bottom: 1px solid var(--color-border); }
+.vlt__pilot-k { display: inline-flex; align-items: center; gap: 0.625rem; font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-text); }
+.vlt__pilot-k i { width: 6px; height: 6px; border-radius: 50%; background: var(--color-beacon); flex: none; }
+.vlt__pilot-t { flex: 1 1 20rem; font-size: 0.875rem; line-height: 1.55; color: var(--color-text-soft); }
+.vlt__pilot-lnk { font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-text-soft); text-decoration: none; border-bottom: 1px solid var(--color-link-line); white-space: nowrap; }
+.vlt__pilot-lnk:hover, .vlt__pilot-lnk:focus-visible { color: var(--color-text); border-bottom-color: var(--color-text); }
+/* The history charts: a caption and the range chips over the frame. */
+.vlt__charthead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; }
+.vlt__fig .rr-area__frame { grid-template-columns: 3.5rem minmax(0, 1fr); grid-template-rows: 18rem 1.75rem; }
+/* Holdings over time: a lane of the regime over the bands, as
+   /model-portfolio sets the judge's lane over its chart. Regime is a reading:
+   its legend swatches are round. */
+.vlt__fig .rr-area__frame.vlt__holdframe { grid-template-rows: 1.25rem 18rem 1.75rem; row-gap: 0.375rem; }
+.vlt__holdframe .rr-area__y, .vlt__holdframe .rr-area__plot { grid-row: 2; }
+.vlt__holdframe .rr-area__x { grid-row: 3; }
+.vlt__lanek { grid-row: 1; grid-column: 1; align-self: center; justify-self: end; padding-right: 0.625rem; font-family: var(--font-mono); font-size: 0.5625rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-text-muted); }
+.vlt__lane { position: relative; grid-row: 1; grid-column: 2; align-self: center; height: 4px; }
+.vlt__lane i { position: absolute; top: 0; bottom: 0; display: block; opacity: 0.85; }
+.vlt__lgreg i { border-radius: 50%; }
+.vlt__tipreg { display: inline-flex; align-items: center; gap: 0.375rem; }
+.vlt__tipreg i { width: 0.4375rem; height: 0.4375rem; border-radius: 50%; }
+/* The vault charts' readout: sized to its content, each line on one line;
+   on a phone it sits inside the plot on the side away from the pointer, as
+   /regime's does. */
+.vlt__fig .rr-area__tip.vlt__tip { width: max-content; min-width: 12rem; }
+.vlt__fig .vlt__tip .rr-area__tip-h, .vlt__fig .vlt__tip li { white-space: nowrap; }
+.vlt__fig .vlt__tip .rr-area__tip-h { gap: 1.5rem; }
+.vlt__fig .vlt__tip li { column-gap: 0.625rem; }
+.vlt__fig .vlt__tip li b { padding-left: 1rem; }
+/* Hover: a point on the line, and the day's column lit across the bands. */
+.vlt__dot { position: absolute; width: 0.5rem; height: 0.5rem; margin: -0.25rem 0 0 -0.25rem; border-radius: 50%; box-sizing: border-box; border: 1px solid var(--color-void); pointer-events: none; }
+.vlt__daycol { position: absolute; top: 0; bottom: 0; min-width: 2px; box-sizing: border-box; background: rgba(237, 239, 241, 0.22); border-inline: 1px solid rgba(237, 239, 241, 0.6); pointer-events: none; }
+@media (max-width: 640px) {
+  .vlt__fig .rr-area__tip.vlt__tip, .vlt__fig .rr-area__tip.vlt__tip.is-left { left: auto !important; right: 0; min-width: 0; transform: none; }
+  .vlt__fig .rr-area__tip.vlt__tip.is-past-mid { left: 0 !important; right: auto; }
+}
+@media (max-width: 640px) { .vlt__fig .rr-area__frame.vlt__holdframe { grid-template-rows: 1.25rem 13rem 1.75rem; } }
+.vlt__nums dd.is-up { color: var(--color-green); }
+.vlt__nums dd.is-down { color: var(--color-warn); }
+@media (max-width: 640px) { .vlt__fig .rr-area__frame { grid-template-rows: 13rem 1.75rem; } }
 .vlt__block { margin-top: 2.25rem; }
 /* A chart with no series yet: the ghost holds the chart's height. */
 .vlt__chart { min-height: 17.75rem; border-bottom: 1px solid var(--color-border-light); }
@@ -3218,29 +3261,77 @@ a.sv__vfy { text-decoration: none; }
 .vlt__hold i, .vlt__model i { display: inline-block; width: 0.4375rem; height: 0.4375rem; margin-right: 0.5rem; vertical-align: 0.1em; }
 .vlt__hold i.vlt__hollow, .vlt__model i.vlt__hollow { background: transparent; border: 1px solid var(--color-text-muted); box-sizing: border-box; }
 .vlt__hold i.vlt__cash { background: var(--color-text-soft); }
-.vlt__grp th, .vlt__grp td { padding-top: 1rem; font-weight: 500; color: var(--color-text); }
-.vlt__hold tbody th[scope="row"] { padding-left: 1.5rem; font-weight: 400; }
+.vlt__grp th, .vlt__grp td { font-weight: 500; color: var(--color-text); }
+/* A sleeve row opens to its holdings, as /model-portfolio's changes open:
+   the chevron, then the sleeve's swatch and name; closed, its Venue cell
+   names what is inside, in soft text. */
+.vlt__grp { cursor: pointer; }
+.vlt__grp:hover > * { background: var(--color-surface); }
+.vlt__grp--cash { cursor: default; }
+.vlt__grp--cash:hover > * { background: none; }
+.vlt__pick { gap: 0.625rem; font-weight: 500; }
+.vlt__pick i { width: 0.5rem; height: 0.5rem; flex: none; display: inline-block; }
+.vlt__pick--still { display: inline-flex; align-items: center; padding-left: 1.0625rem; }
+/* The Venue column is words: sans on every row. */
+.vlt__hold tbody td:nth-child(2) { font-family: var(--font-sans); }
+.vlt__grp .vlt__inside { font-family: var(--font-sans); font-weight: 400; color: var(--color-text-soft); }
+.vlt__grp.is-open .vlt__inside { color: transparent; }
+.vlt__sub > * { background: color-mix(in srgb, var(--color-surface) 55%, transparent); }
+/* A sleeve opens smoothly: its rows fade and settle in, and fade out. */
+.vlt-sub-enter { transition: opacity 220ms var(--ease-out-expo), transform 220ms var(--ease-out-expo); }
+.vlt-sub-leave { transition: opacity 140ms ease-in; }
+.vlt-sub-from { opacity: 0; transform: translateY(-4px); }
+.vlt__ring figcaption b { font-size: 1.375rem; }
+@media (prefers-reduced-motion: reduce) { .vlt-sub-enter, .vlt-sub-leave { transition: none; } }
+.vlt__hold tbody th[scope="row"] { padding-left: 2.25rem; font-weight: 400; }
+.vlt__hold .vlt__grp--cash th[scope="row"] { padding-left: 0.625rem; font-weight: 500; }
 .vlt__hold .vlt__tot th[scope="row"] { padding-left: 0.625rem; }
 .vlt .q.is-empty, .vlt td.is-empty { color: var(--color-text-muted); }
 .vlt td.vlt__none { text-align: left; white-space: normal; padding-top: 1rem; padding-bottom: 1rem; }
-.vlt td.vlt__none--fact { display: table-cell; }
-/* No rebalance rows yet: the table fits the column, so its one fact line
-   reads without scrolling on a phone. */
+/* No rebalance rows yet: "No data yet", centred, and nothing under it
+   (David, 4 Dec); the table fits the column, so it reads without scrolling
+   on a phone. */
+.vlt td.vlt__none--center { display: table-cell; text-align: center; padding-top: 2rem; padding-bottom: 2rem; }
 .vlt .vlt__rb--empty { min-width: 0; }
 /* Its five headers fill a 390px screen to the pixel; Linux fonts set "Transactions" 1px wider, so a little slack. */
 @media (max-width: 640px) { .vlt .vlt__rb--empty th { white-space: normal; padding-inline: 0.25rem; } }
-.vlt td.vlt__none--fact .rm-nodata__h { display: block; margin-bottom: 0.375rem; color: var(--color-text-muted); }
-.vlt td.vlt__none--fact .vlt__fact { display: block; font-family: var(--font-sans); font-size: 0.875rem; color: var(--color-text-soft); }
+.vlt td.vlt__none--center .rm-nodata__h { color: var(--color-text-muted); }
+/* A rebalance: its number and why it opened; a status that is a reading (a
+   round point: open is the attention point, settled the quiet one). */
+.vlt__rb th small { display: block; margin-top: 0.25rem; font-family: var(--font-sans); font-size: 0.8125rem; font-weight: 400; color: var(--color-text-soft); white-space: normal; }
+.vlt__rbid { font-family: var(--font-mono); }
+.vlt__rbst { display: inline-flex; align-items: center; gap: 0.5rem; }
+.vlt__rbst i { width: 0.4375rem; height: 0.4375rem; border-radius: 50%; background: var(--color-text-muted); }
+.vlt__rbst.is-open i { background: var(--color-beacon); }
+.vlt__tx { font-family: var(--font-mono); font-size: 0.8125rem; }
+.vlt__more { color: var(--color-text-muted); font-size: 0.8125rem; }
+.vlt__more-row { margin: 1rem 0 0; }
+/* Details: reference rows, lighter than a data section. Each row names
+   itself at the subhead size, with what it holds in a muted line beside. */
+.vlt__details .vlt__detail > .rr-disc__btn { flex-wrap: wrap; gap: 0.25rem 1.25rem; padding: 1.125rem 0; }
+.vlt__detail-h { font-size: 1.0625rem; font-weight: 500; color: var(--color-text); }
+.vlt__details .vlt__detail > .rr-disc__btn small { font-size: 0.8125rem; }
+.vlt__details .vlt__detail > .rr-disc__anim > .rr-disc__clip > .rr-disc__body { padding: 1.5rem 0 2rem; }
+.vlt__details .vlt__faq .rr-disc:first-child { border-top: 0; }
 .vlt__tot th, .vlt__tot td { font-weight: 500; color: var(--color-text); }
 .vlt__lede { margin: 0 0 1.5rem; }
-.vlt__facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); gap: 2.5rem 3rem; }
+/* The fact sheet (David, 4 Dec): balanced columns, so a short group never
+   leaves a tall gap beside a long one; one type for every value (sans,
+   tabular figures), mono only for an address; a long value reads under its
+   key, left-aligned; an empty group is a muted line, not a row. */
+.vlt__facts { columns: 3 18rem; column-gap: 3.5rem; }
+.vlt__facts > div { break-inside: avoid; margin: 0 0 2.25rem; }
 .vlt__facts .rr-subhead { margin-bottom: 0.25rem; }
+.vlt__facts .rr-dl dd { font-family: var(--font-sans); font-variant-numeric: tabular-nums; }
+.vlt__facts .rr-dl > div.is-long { grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
+.vlt__facts .rr-dl > div.is-long dd { text-align: left; color: var(--color-text-soft); line-height: 1.55; }
+.vlt__facts .vlt__addr a { font-family: var(--font-mono); font-size: 0.8125rem; }
+.vlt__facts .rr-copy { min-height: 1.375rem; padding: 0 0.375rem; }
+.vlt__none { margin: 0.625rem 0 0; font-size: 0.875rem; color: var(--color-text-muted); }
 .vlt__legal { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); gap: 0.75rem 3rem; }
 .vlt__legal p { margin: 0; font-size: 0.875rem; line-height: 1.65; color: var(--color-text-muted); }
 .vlt__faq .rr-disc:last-child > .rr-disc__btn { border-bottom: 0; }
 .vlt__faq p { margin: 0; font-size: 0.875rem; line-height: 1.65; color: var(--color-text-soft); }
-.vlt__swarmline { margin: 0.75rem 0 0; }
-.vlt__badges { display: inline-flex; flex-wrap: wrap; gap: 0.5rem; }
 .vlt .rm-chips { align-self: center; }
 .vlt #important { border-bottom: 0; }
 .vlt__updated { margin: 0.75rem 0 0; font-size: 0.875rem; color: var(--color-text-muted); }
@@ -3249,7 +3340,6 @@ a.sv__vfy { text-decoration: none; }
 .vlt .vlt__linkbtn { padding: 0; border: 0; border-bottom: 1px solid var(--color-link-line); border-radius: 0; background: none; font: inherit; color: var(--color-link); cursor: pointer; }
 .vlt .vlt__linkbtn:hover, .vlt .vlt__linkbtn:focus-visible { border-bottom-color: var(--color-link); }
 .vlt .rr-dl dt .rm-tip__btn--text { font: inherit; color: inherit; }
-.vlt .vlt__badgebtn { width: auto; height: auto; display: inline-flex; padding: 0; border: 0; border-radius: 0; background: none; cursor: help; text-decoration: none; }
 .vlt .rm-tip__bub { width: min(24rem, 80vw); max-width: min(24rem, calc(100vw - 2rem)); }
 /* On a phone the bubble is the shared pinned sheet, edge to edge, so a tip
    keeps to two lines. */
