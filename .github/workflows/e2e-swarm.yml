@@ -116,12 +116,44 @@ jobs:
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
+      # diag(1814): packet timing on member traffic, revert before merge.
+      # Headers only (-s 96, no payload). -Z root keeps the writer able to
+      # write into the workspace; -U flushes each packet. A side loop maps
+      # each member container's name to its IP, and the provider hosts are
+      # resolved once, so each TLS connection maps to a member.
+      - name: Start packet capture on port 443 (diagnostic)
+        continue-on-error: true
+        run: |
+          D=.agents/swarm-sessions/pcap
+          mkdir -p "$D"
+          command -v tcpdump >/dev/null || sudo apt-get install -y -qq tcpdump
+          { for h in opencode.ai models.dev; do getent ahostsv4 "$h" | awk -v h="$h" '{print h, $1}' | sort -u; done; } > "$D/hosts.txt"
+          cat "$D/hosts.txt"
+          sudo nohup tcpdump -i any -s 96 -n -tt -U -Z root -w "$D/members.pcap" 'tcp port 443' > "$D/tcpdump.log" 2>&1 &
+          nohup bash -c 'while true; do for c in $(docker ps --format "{{.Names}}" | grep -- "-member-agent-eval-"); do ip=$(docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}" "$c" 2>/dev/null); [ -n "$ip" ] && echo "$(date -u +%s.%N) $c $ip"; done; sleep 1; done' > "$D/member-ips.txt" 2>&1 &
+          echo $! > "$D/iploop.pid"
+          sleep 2
+          cat "$D/tcpdump.log"
       - name: Swarm session (two live sessions, the cross-role denials)
         run: bun --no-env-file scripts/smoke-ci-checks.ts --check swarm-session
         env:
           CI: "true"
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
+          # diag(1814): 300 s member limit, revert before merge
+          OPENCODE_TIMEOUT_MS: "300000"
+      - name: Stop packet capture (diagnostic)
+        if: always()
+        continue-on-error: true
+        run: |
+          D=.agents/swarm-sessions/pcap
+          sudo pkill -INT -x tcpdump || true
+          kill "$(cat "$D/iploop.pid")" || true
+          sleep 3
+          sudo chmod -R a+rX "$D" || true
+          cat "$D/tcpdump.log" || true
+          ls -la "$D" || true
+          sort -u -k2,3 "$D/member-ips.txt" | awk '{print $2, $3}' | sort -u || true
       # Issue 1814, diagnostic only: an interleaved A/B, run twice. The member
       # prompt goes through the runner's `opencode run` holding its own
       # upstream connection (A), then with its provider baseURL on a local
