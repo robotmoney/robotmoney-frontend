@@ -321,12 +321,13 @@
 .rr-table.rv__mtable td { font-family: var(--font-sans); font-variant-numeric: normal; font-size: 0.8125rem; line-height: 1.55; vertical-align: top; text-wrap: pretty; }
 .rv__mtable tbody th { vertical-align: top; white-space: nowrap; }
 .rv__method-note { margin: 1rem 0 0; font-size: 0.8125rem; line-height: 1.65; color: var(--color-text-muted); }
-.rv__mdl > div { grid-template-columns: 9rem minmax(0, 1fr); }
+.rr-dl.rv__mdl > div { grid-template-columns: 9rem minmax(0, 1fr); }
 .rv__mdl dd { color: var(--color-text-soft); line-height: 1.6; }
 .rv__mdl dd strong { color: var(--color-text); font-weight: 500; }
 .rv__more { margin: 0; padding: 0; list-style: none; }
 .rv__more li { padding: 0.75rem 0; border-bottom: 1px solid var(--color-border); font-size: 0.875rem; color: var(--color-text-soft); }
-@media (max-width: 640px) { .rv__mdl > div { grid-template-columns: minmax(0, 1fr); gap: 0.25rem; } }
+/* .rr-dl > div comes later in this sheet: the class pair outranks it, so a phone stacks the key over its text. */
+@media (max-width: 640px) { .rr-dl.rv__mdl > div { grid-template-columns: minmax(0, 1fr); gap: 0.25rem; } }
 
 /* table shell + cells (.rm-table-scroll / .rm-table / .rm-num / .rm-muted)
    promoted to components.css; regime-only cell styles stay below. */
