@@ -166,25 +166,30 @@ describe("the nav markup", () => {
   });
 });
 
-// RM-190: the deposit skill's docs are gone, their addresses move to
-// /early-access, and /skills lists the swarm skill alone. RM-146 brought the
-// deposit page back behind early access: no static page links to it, because
-// only a visitor with a code is sent there (lib/access-cta.js).
+// RM-190: the old deposit skill's docs are gone, their addresses move to
+// /early-access. RM-146 brought the deposit page back behind early access: no
+// static page links to it, because only a visitor with a code is sent there
+// (lib/access-cta.js). RM-147: /skills lists the rmFUND deposit skill next to
+// the swarm skill; it works from any wallet, so it links to its SKILL.md, not
+// to the gated page.
 describe("deposits wait for the vaults", () => {
   const skills = readFileSync(join(pub, "views/skills.html"), "utf8");
 
-  test("the deposit skill's docs are gone, and the deposit page is back", () => {
+  test("the old deposit skill's docs are gone, and the deposit page is back", () => {
     expect(existsSync(join(pub, "views/deposit.html"))).toBe(true);
     for (const v of ["docs/skill", "docs/skill/installation", "docs/skill/commands", "docs/skill/agent-basket"]) {
       expect(existsSync(join(pub, `views/${v}.html`)), v).toBe(false);
     }
   });
 
-  test("/skills lists the swarm skill with its way in, and no deposit skill", () => {
+  test("/skills lists the swarm skill and the deposit skill, each with its way in", () => {
     expect(skills).not.toContain('id="deposit-skill"');
     expect(skills).toContain('id="swarm-onboarding"');
     expect(skills).toContain('href="/swarm/apply"');
     expect(existsSync(join(pub, "skills/swarm-onboarding/SKILL.md"))).toBe(true);
+    expect(skills).toContain('id="robotmoney-deposit"');
+    expect(skills).toContain('href="/skills/robotmoney-deposit/SKILL.md"');
+    expect(existsSync(join(pub, "skills/robotmoney-deposit/SKILL.md"))).toBe(true);
   });
 
   test("nothing on the site still links to the deposit page or the deposit skill's docs", () => {

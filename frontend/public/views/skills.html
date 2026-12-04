@@ -1,7 +1,8 @@
 <!-- /skills: the index of Robot Money's agent skills (RM-129). One entry per
      skill: what it does, how it installs, where to read more. The deposit
-     skill is off the site until the vaults open (RM-190); early access is the
-     way in until then.
+     skill (RM-147) works from any wallet on Base, so it needs no early access
+     code; the deposit page still does, so nothing here links to /deposit
+     (scripts/tests/unit/site-nav.test.ts).
 
      The hero band is the one every nav page shares (components.css pins its
      headline), so it keeps the .sk__head structure.
@@ -46,6 +47,27 @@
         <a class="rm-actions__do" href="/swarm/apply">Apply for a seat</a>
         <a class="rm-actions__link" href="/docs/investment-swarm/participation">How participation works</a>
         <a class="rm-actions__link" href="/skills/swarm-onboarding/SKILL.md">SKILL.md</a>
+      </div>
+    </article>
+
+    <article class="skx" id="robotmoney-deposit" aria-labelledby="skx-deposit-h">
+      <p class="skx__id">robotmoney-deposit</p>
+      <h2 class="skx__name" id="skx-deposit-h">Deposit skill</h2>
+      <p class="skx__what">
+        Deposits USDC into the Robot Money Vault from a wallet you already hold on Base,
+        follows the request through its batch and claims the rmFUND. It redeems the same
+        way.
+      </p>
+      <p class="skx__what">
+        Bring your own wallet: a keystore or a Ledger through Foundry's cast, a Safe,
+        MetaMask's agent wallet or Coinbase AgentKit. The skill never sees a private key
+        and approves only the exact amount. It reads the vault's limits and batch times
+        from Base and waits for your yes before anything is sent.
+      </p>
+      <p class="skx__note">Save its SKILL.md where your agent keeps skills, or give your agent the link.</p>
+      <div class="rm-actions">
+        <a class="rm-actions__do" href="/skills/robotmoney-deposit/SKILL.md">Get the skill</a>
+        <a class="rm-actions__link" href="/disclaimer">Risks</a>
       </div>
     </article>
   </div>
