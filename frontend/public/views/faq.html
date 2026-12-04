@@ -534,193 +534,119 @@
 </section>
 
 <style>
+/* /faq on the site's system (David, 4 Dec): the hero aligns to the page
+   edge the other pages use, its title in the shared display face
+   (components.css), a muted mono kicker, no gradients; the answers are a
+   reading column on that edge, questions at the subhead size and answers at
+   the prose size, divided by hairlines. */
 .faq {
   background: var(--color-void);
   min-height: 100vh;
-  padding: 8rem 1.5rem 5rem;
+  padding: 0 0 6rem;
 }
 
 .faq__container {
-  max-width: 840px;
+  max-width: 80rem;
   margin: 0 auto;
+  padding: 0 1.5rem;
+  box-sizing: border-box;
 }
 
-/* Hero, full-bleed (breaks out of the 840px .faq__container band) */
+/* Hero, full-bleed art behind the page's own edge. */
 .faq__hero {
-  /* Left-aligned, like every other page header on the site (.stub__head and
-     the rv__/sv__ pages all set no text-align, i.e. left). This hero was the
-     only centered one left, which read as a page from a different site. The
-     art stays full-bleed; only the type moves. */
-  text-align: left;
-  padding-bottom: 3.5rem;
-  margin-bottom: 3.5rem;
-  border-bottom: 1px solid var(--color-border);
   position: relative;
   width: 100vw;
   margin-left: calc(50% - 50vw);
   margin-right: calc(50% - 50vw);
+  margin-bottom: 4rem;
+  /* The hero starts under the nav, as every hero does; its title lands on
+     the shared 10rem offset, the kicker hanging above it (one 11px line at
+     1.5 plus its 1.25rem gap). */
+  padding-top: calc(10rem - 2.28125rem);
+  padding-bottom: 4rem;
+  border-bottom: 1px solid var(--color-border);
   overflow: hidden;
   min-height: 360px;
   display: flex;
   flex-direction: column;
   justify-content: center;
 }
-/* Inner wrapper re-applies the page's content max-width so hero text stays
-   aligned with the 840px .faq__container band while the art is full-bleed. */
 .faq__hero-inner {
   position: relative;
   z-index: 1;
   width: 100%;
-  max-width: calc(840px + 3rem);
+  max-width: 80rem;
   margin-inline: auto;
   padding-inline: 1.5rem;
+  box-sizing: border-box;
 }
-
-.faq__hero-art {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-}
-
-.faq__hero::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 100px;
-  background: linear-gradient(to top, var(--color-void), transparent);
-  z-index: 0;
-  pointer-events: none;
-}
-
-.faq__hero::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(var(--color-border-light) 1px, transparent 1px),
-    linear-gradient(90deg, var(--color-border-light) 1px, transparent 1px);
-  background-size: 40px 40px;
-  opacity: 0.18;
-  mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, #000 0%, transparent 75%);
-  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, #000 0%, transparent 75%);
-  pointer-events: none;
-}
-
-.faq__eyebrow,
-.faq__title,
-.faq__lede {
-  position: relative;
-  z-index: 1;
-}
+.faq__hero-art { position: absolute; inset: 0; z-index: 0; opacity: 0.85; }
 
 .faq__eyebrow {
+  margin-bottom: 1.25rem;
   font-family: var(--font-mono);
-  font-size: 0.625rem;
+  font-size: 0.6875rem;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
-  letter-spacing: 0.3em;
-  color: var(--color-accent);
-  margin-bottom: 1rem;
-}
-
-.faq__title {
-  font-family: var(--font-display);
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: -0.01em;
-  font-size: 2.75rem;
-  line-height: 1.05;
-  color: var(--color-text);
-  margin: 0 0 1.25rem;
-}
-
-.faq__title-accent {
-  font-family: var(--font-display);
-  font-style: normal;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: -0.01em;
-  color: var(--color-text);
-}
-
-.faq__lede {
-  font-size: 1.05rem;
-  line-height: 1.65;
   color: var(--color-text-muted);
-  /* Was centered under a centered title. With the header left-aligned the auto
-     margins would strand it mid-column, so it sits left and takes a normal
-     reading measure rather than the narrow 540px a centered lede wanted. */
-  max-width: 62ch;
+}
+.faq__title { color: var(--color-text); margin-bottom: 1.25rem !important; }
+.faq__title-accent { color: inherit; }
+.faq__lede {
   margin: 0;
+  font-size: 1.0625rem;
+  line-height: 1.65;
+  color: var(--color-text-soft);
 }
 
-/* Q&A list: open prose, every answer always visible */
-.faq__list {
-  display: flex;
-  flex-direction: column;
-  gap: 2.5rem;
-}
-
+/* The questions: a reading column on the page edge. */
+.faq__list { display: grid; width: min(100%, 52rem); }
 .faq__qa {
+  padding: 2rem 0;
+  border-top: 1px solid var(--color-border);
   scroll-margin-top: 6rem;
 }
-
+.faq__qa:first-child { padding-top: 0; border-top: 0; }
 .faq__q {
+  margin: 0 0 0.75rem;
+  font-family: var(--font-sans);
   font-size: 1.25rem;
   font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
   color: var(--color-text);
-  margin: 0 0 0.75rem;
-  line-height: 1.3;
 }
-
 .faq__a {
-  padding: 0;
-  font-size: 1rem;
-  line-height: 1.7;
-  color: var(--color-text-muted);
   margin: 0;
+  font-size: 1.0625rem;
+  line-height: 1.7;
+  color: var(--color-text-soft);
 }
+.faq__a p { margin: 0 0 0.875rem; }
+.faq__a p:last-child { margin-bottom: 0; }
 
 .faq__link {
-  color: var(--color-link);
+  color: var(--color-text);
   text-decoration: underline;
   text-decoration-color: var(--color-link-line);
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
   transition: text-decoration-color 0.2s;
 }
+.faq__link:hover { text-decoration-color: var(--color-text); }
 
-.faq__link:hover {
-  text-decoration-color: var(--color-link);
-}
-
-/* Outro */
 .faq__outro {
-  margin-top: 4rem;
-  padding-top: 2.5rem;
+  width: min(100%, 52rem);
+  margin-top: 1rem;
+  padding-top: 2rem;
   border-top: 1px solid var(--color-border);
-  font-size: 0.9rem;
+  font-size: 0.875rem;
   line-height: 1.7;
   color: var(--color-text-muted);
 }
 
-/* Mobile-first → larger screens */
-@media (min-width: 768px) {
-  .faq {
-    padding: 10rem 2rem 6rem;
-  }
-
-  .faq__title {
-    font-size: 3.5rem;
-  }
-
-  .faq__lede {
-    font-size: 1.125rem;
-  }
-
-  .faq__q {
-    font-size: 1.5rem;
-  }
+@media (max-width: 767px) {
+  .faq__q { font-size: 1.125rem; }
+  .faq__a { font-size: 1rem; }
 }
 </style>
