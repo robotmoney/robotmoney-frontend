@@ -25,6 +25,19 @@ export function registerFaqView(Alpine) {
           for (const e of entries) if (e.isIntersecting) this.current = /** @type {HTMLElement} */ (e.target).id;
         }, { rootMargin: "-8% 0px -80% 0px" });
         for (const h of heads) seen.observe(h);
+        // The menu follows the reader: the question being read is kept in
+        // view inside the menu, which scrolls on its own and not the page.
+        this.$watch("current", (id) => {
+          const nav = /** @type {HTMLElement | null} */ (this.$el.querySelector(".faq__nav"));
+          const link = /** @type {HTMLElement | null} */ (nav?.querySelector(`a[href="#${CSS.escape(id)}"]`) ?? null);
+          if (!nav || !link || nav.scrollHeight <= nav.clientHeight) return;
+          const top = link.getBoundingClientRect().top - nav.getBoundingClientRect().top + nav.scrollTop;
+          const pad = nav.clientHeight * 0.25;
+          if (top < nav.scrollTop + pad || top + link.offsetHeight > nav.scrollTop + nav.clientHeight - pad) {
+            const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+            nav.scrollTo({ top: Math.max(0, top - nav.clientHeight / 2 + link.offsetHeight / 2), behavior: reduce ? "auto" : "smooth" });
+          }
+        });
       },
       destroy() { seen?.disconnect(); },
       /** @param {string} id */

@@ -659,9 +659,20 @@
   top: 6.5rem;
   max-height: calc(100vh - 8rem);
   overflow-y: auto;
-  padding-right: 0.5rem;
+  padding-right: 0.75rem;
+  overscroll-behavior: contain;
+  /* No track at rest: the menu follows the question being read
+     (alpine/views/faq.js), and a thin neutral bar shows only while the
+     pointer is over it. */
   scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  transition: scrollbar-color 160ms var(--ease-out-expo);
 }
+.faq__nav:hover { scrollbar-color: var(--color-border) transparent; }
+.faq__nav::-webkit-scrollbar { width: 4px; }
+.faq__nav::-webkit-scrollbar-track { background: transparent; }
+.faq__nav::-webkit-scrollbar-thumb { background: transparent; }
+.faq__nav:hover::-webkit-scrollbar-thumb { background: var(--color-border); }
 .faq__navbtn { display: none; }
 .faq__navgrp + .faq__navgrp { margin-top: 1.75rem; }
 .faq__navk {

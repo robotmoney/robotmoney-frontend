@@ -243,7 +243,7 @@ function ringSvg(parts) {
     .map((p) => {
       const gap = parts.filter((x) => x.pct > 0).length > 1 ? 0.6 : 0;
       const len = Math.max(0, p.pct - gap);
-      const c = `<circle cx="21" cy="21" r="15.9155" fill="none" stroke="${p.hue}" stroke-width="4" pathLength="100" stroke-dasharray="${len.toFixed(2)} ${(100 - len).toFixed(2)}" stroke-dashoffset="${(-at).toFixed(2)}"${p.series ? ' data-mark="series"' : ""}></circle>`;
+      const c = `<circle cx="21" cy="21" r="15.9155" fill="none" stroke="${p.hue}" stroke-width="4" pathLength="100" stroke-dasharray="${len.toFixed(2)} ${(100 - len).toFixed(2)}" stroke-dashoffset="${(-at).toFixed(2)}" data-sleeve="${p.key}"${p.series ? ' data-mark="series"' : ""}></circle>`;
       at += p.pct;
       return c;
     })
@@ -545,11 +545,53 @@ export function registerRobotmoneyVaultView(Alpine) {
     ringParts() {
       const m = this.m;
       if (!m) return [];
-      const parts = m.holdings.map((h) => ({ hue: h.sleeve ? bucketHue(h.sleeve) : CASH_HUE, pct: h.weight ?? 0, series: !!h.sleeve }));
-      parts.push({ hue: CASH_HUE, pct: m.cashPct ?? 0, series: false });
+      const parts = m.holdings.map((h) => ({ key: h.key, hue: h.sleeve ? bucketHue(h.sleeve) : CASH_HUE, pct: h.weight ?? 0, series: !!h.sleeve }));
+      parts.push({ key: "cash", hue: CASH_HUE, pct: m.cashPct ?? 0, series: false });
       return parts;
     },
     ringSvg() { return ringSvg(this.ringParts()); },
+    // The ring, the legend and the table as one explorer, as the model
+    // portfolio's ring (David, 4 Dec): what is under the pointer, on any of
+    // the three, keeps its colour while the rest recede, and the ring's centre
+    // names it. `hot` is a holding's key, "cash", or "s:" and a sleeve's key
+    // for a sleeve row of the table. The ring is drawn once; focus is a class
+    // on its arcs (syncArcs), so they fade rather than redraw.
+    /** @type {string | null} */
+    hot: null,
+    /** Whether a holding (or "cash") is in focus. @param {string} key */
+    inFocus(key) {
+      const hot = this.hot;
+      if (!hot || hot === key) return true;
+      if (!hot.startsWith("s:")) return false;
+      return this.m?.holdings.some((h) => h.key === key && (h.sleeve ?? "other") === hot.slice(2)) ?? false;
+    },
+    /** Whether a sleeve is in focus: itself, or one of its holdings. @param {any} g */
+    sleeveInFocus(g) {
+      const hot = this.hot;
+      if (!hot) return true;
+      return hot === `s:${g.key}` || g.holdings.some((/** @type {any} */ h) => h.key === hot);
+    },
+    /** @param {HTMLElement} host */
+    syncArcs(host) {
+      for (const arc of host.querySelectorAll("[data-sleeve]")) arc.classList.toggle("is-muted", !this.inFocus(arc.getAttribute("data-sleeve") || ""));
+    },
+    /** @param {PointerEvent} ev */
+    overRing(ev) {
+      const key = /** @type {Element} */ (ev.target)?.closest?.("[data-sleeve]")?.getAttribute("data-sleeve");
+      if (key) this.hot = key;
+    },
+    // The ring's centre: what is in focus, else net assets.
+    centre() {
+      const m = this.m;
+      const hot = this.hot;
+      if (!m || !hot) return null;
+      if (hot.startsWith("s:")) {
+        const g = m.sleeves.find((x) => x.key === hot.slice(2));
+        return g ? { pct: g.weight == null ? DASH : fmtPct1(g.weight), label: g.label } : null;
+      }
+      const l = this.legend().find((x) => x.key === hot);
+      return l ? { pct: l.pct, label: hot === "cash" ? "Cash" : l.label.split(",")[0] } : null;
+    },
     ringLabel() {
       const m = this.m;
       if (!m) return "Holdings: not available";

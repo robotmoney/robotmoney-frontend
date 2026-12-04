@@ -14,9 +14,10 @@ import { sessionSummary, bucketHue, BUCKET_ORDER, RETIRED_BUCKETS } from "../../
 import * as weightChange from "../../lib/weight-change.js";
 import { RANGES, inRange, rangeAdds } from "../../lib/timeframe.js";
 import { nearestReading, shareChartSvg, shareChartTicks, shareChartXs } from "../../lib/share-chart.js";
-import { STANCE_COLORS } from "../../lib/stance.js";
+import { STANCE_COLORS, stanceColor } from "../../lib/stance.js";
 import { adviceCall, analystAbsent, analystCount, analystSeats, isJudge, judgeHref, judgeName, loadRoster } from "../../lib/judgements.js";
 import { VAULT_SUBJECT_ID } from "../../lib/allocation-subject.js";
+import { watchFold } from "../../lib/fold.js";
 import { vaultModel, flowReadable } from "./robotmoney-vault.js";
 import { HISTORY_PATH, readHistory } from "../../lib/vault-history.js";
 import { isLiveState } from "../../lib/session-phase.js";
@@ -150,10 +151,14 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
     focusTok: /** @type {string | null} */ (null),
     chartAt: /** @type {number | null} */ (null),
     copied: "",
+    // The session row open in the history, and the one folding shut.
+    openId: /** @type {string | null} */ (null),
+    folding: /** @type {string | null} */ (null),
     // The framework's token lists, for each asset's sleeve.
     framework: /** @type {any} */ (null),
 
     async init() {
+      watchFold(this, "openId");
       this.loading = true;
       this.error = "";
       const id = decodeURIComponent(location.pathname.split("/").filter(Boolean).pop() || "");
@@ -310,6 +315,9 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
       const t = ms(this.lastReading()?.at || this.lastReading()?.date);
       return Number.isFinite(t) && Date.now() - t <= CURRENT_MS;
     },
+    // A reading to show: today's, or the last one, dated (David, 4 Dec: the
+    // portfolio as last read beats an empty frame).
+    holdingsShown() { const s = this.holdingsState(); return s === "current" || s === "stale"; },
     // Which of the Holdings states the section draws.
     holdingsState() {
       if (!this.walletRows().length && !this.snapshots.length) return "nowallets";
@@ -319,7 +327,7 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
     holdingsFact() {
       const w = this.walletWord().toLowerCase();
       const st = this.holdingsState();
-      if (st === "stale") return `The ${w}s were last read on ${this.lastReadLabel()}.`;
+      if (st === "stale") return `The ${w}s were last read on ${this.lastReadLabel()}; these are the holdings then.`;
       if (st === "none") return `The ${w}s have not been read yet.`;
       if (st === "nowallets") return this.operatorDisplay() ? `${this.operatorDisplay()} has listed no ${w} for ${this.subject?.name}.` : `No ${w} is listed for ${this.subject?.name}.`;
       return "";
@@ -564,14 +572,13 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
       if (t === "framework") return "Model portfolio";
       return this.subject?.linkedMemberId && !this.isHouse() ? "Agent treasury" : "Treasury";
     },
-    eyebrow() {
-      const kind = this.isVault() ? "Vault" : this.isFramework() ? "Model portfolio" : "Treasury";
-      return `${kind}${this.operatorDisplay() ? ` · operator ${this.operatorDisplay()}` : ""}`;
-    },
-    // The vault's own blurb is agent-facing session context written for the
-    // vault it replaced, with weights in it; the page states the subject.
+    // Every subject on this page is a portfolio the swarm reviews (David,
+    // 4 Dec); its operator is a fact in the strip under the title.
+    eyebrow() { return this.isFramework() ? "Model portfolio" : "Portfolio"; },
+    // The subject's own words. The vault's blurb is agent-facing session
+    // context with weights in it, and its product page says what it is.
     lede() {
-      if (this.isVault()) return "Robot Money’s vault on Base, reviewed by the swarm once a day. Each analyst files a signed view, and the judge advises Update or Hold.";
+      if (this.isVault()) return "";
       return String(this.subject?.thesisBlurb || "");
     },
     // An outside subject's homepage, its text the address it opens.
@@ -881,6 +888,63 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
       if (!v.biases) return v.lens;
       return `${v.lens}${/[.!?]$/.test(v.lens) ? "" : "."} ${v.biases}`;
     },
+    // ── the recommendation on a portfolio ─────────────────────────────────
+    // Analysts file a stance and prose on a portfolio, never weights, so the
+    // swarm's recommendation is words (David, 4 Dec). The judge's rationale
+    // opens with its read of the portfolio and goes on to audit the takes;
+    // the read is its first sentence, the rest is on the judgement's page.
+    recLead(/** @type {any} */ s) {
+      const raw = String(this.rec(s)?.rationale ?? "").trim().replace(/^recommend (release|hold)\s*:\s*/i, "");
+      if (!raw) return "";
+      const m = raw.match(/^([\s\S]+?[.!?])(?=\s+[A-Z(“"']|$)/);
+      const first = (m ? m[1] : raw).trim();
+      return first[0].toUpperCase() + first.slice(1);
+    },
+    // The questions the analysts split on, as the judge recorded them.
+    openQuestions(/** @type {any} */ s) { return this.disagreements(s); },
+    // A recommendation is advice: whoever runs the portfolio decides, and trades.
+    adviceOnly() {
+      if (this.isVault()) return "The vault's signers decide whether to act, and rebalance by hand.";
+      return `${this.operatorDisplay() || "Its operator"} decides whether to act, and makes any trade itself.`;
+    },
+    // The seats of the session collecting: one dot each, a filed view in its
+    // stance, bearish to bullish, then the seats still to file.
+    seatDots() {
+      const order = [...STANCE_ORDER].reverse();
+      const filed = this.liveTakes.slice().sort((x, y) => order.indexOf(String(x.stance || "").toLowerCase()) - order.indexOf(String(y.stance || "").toLowerCase()))
+        .map((tk, i) => ({ key: `f${i}`, filed: true, color: stanceColor(tk.stance) }));
+      // Views counted but not read yet are filed dots with no stance.
+      const n = Math.max(filed.length, Number(this.collecting?.takeCount) || 0);
+      for (let i = filed.length; i < n; i++) filed.push({ key: `f${i}`, filed: true, color: "var(--color-text-soft)" });
+      const seats = Math.max(this.seats(this.collecting) || 0, filed.length);
+      return [...filed, ...Array.from({ length: seats - filed.length }, (_, i) => ({ key: `o${i}`, filed: false, color: "" }))];
+    },
+    // Each analyst under the stance it filed, bearish to bullish.
+    stanceColumns() {
+      const rows = this.viewRows();
+      return [...STANCE_ORDER].reverse().map((k) => ({
+        key: k,
+        label: k[0].toUpperCase() + k.slice(1),
+        color: stanceColor(k),
+        members: rows.filter((v) => String(v.stance || "").toLowerCase() === k).map((v) => ({ key: v.key, name: v.name, href: v.href })),
+      }));
+    },
+    leadLean() { return this.swarmView(this.leadRow(), this.leadTakes()); },
+    // A session's mean confidence, as the judge recorded it.
+    confOf(/** @type {any} */ s) {
+      const m = Number(this.rec(s)?.meanConfidence);
+      return Number.isFinite(m) && m > 0 ? this.fmtPct(m) : "";
+    },
+    /** @param {any} s */
+    openRow(s) { this.openId = this.openId === s.id ? null : s.id; },
+    // "5 of 8": the analysts who filed the stance most filed, of those who filed.
+    leanCount(/** @type {any} */ s) {
+      const counts = this.stanceCounts(s);
+      const n = Object.values(counts).reduce((a, b) => a + b, 0);
+      const top = Math.max(0, ...Object.values(counts));
+      return n ? `${top} of ${n}` : "";
+    },
+
     // ── the lead: the session collecting, else the latest published ───────
     // As the model portfolio's swarm page (David, 4 Dec): one section, the
     // live strip over it while a session collects, the judge's call pending.
