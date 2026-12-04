@@ -7,7 +7,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { bunRequirement, hostToolProblems, lockfileVersionOf, MIN_BUN_FOR_LOCKFILE } from "../../release/host-tools.ts";
-import { lockfilePaths } from "../../release/lockfile.ts";
+import { lockfilePaths, PINNED_LOCKFILES } from "../../release/lockfile.ts";
+import { spawnSync } from "node:child_process";
 
 const repoRoot = join(import.meta.dir, "..", "..", "..");
 
@@ -83,5 +84,13 @@ describe("imports: host-identity runs before bun install", () => {
       const from = /from\s+"([^"]+)"/.exec(l)?.[1] ?? "";
       expect(from.startsWith("node:") || from.startsWith(".")).toBe(true);
     }
+  });
+});
+
+describe("lockfilePaths (issue 1785)", () => {
+  test("names every committed bun.lock but the pinned vendor one, so a refresh resolves csvb with backend", () => {
+    const committed = spawnSync("git", ["ls-files", "--", "*bun.lock", "bun.lock"], { cwd: repoRoot, encoding: "utf8" }).stdout.split("\n").filter(Boolean).sort();
+    expect([...lockfilePaths(), ...PINNED_LOCKFILES].sort()).toEqual(committed);
+    expect(lockfilePaths()).toContain("packages/csvb/bun.lock");
   });
 });
