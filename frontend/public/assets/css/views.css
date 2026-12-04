@@ -2871,8 +2871,6 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .sma__call .rr-advice__l { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin: 0; }
 .sma__call .rr-note { margin-top: 0.75rem; }
 .sma__quote { margin: 0.875rem 0 0; font-size: 0.9375rem; line-height: 1.6; color: var(--color-text); }
-.sma__lean { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
-.sma__lean > span:not(.rr-sr) { margin-left: 0.375rem; }
 .sma__latest .sma__views { margin-top: 2.5rem; }
 @media (max-width: 960px) {
   .sma__lead { grid-template-columns: 11.5rem minmax(0, 1fr); }
@@ -2917,19 +2915,12 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .sma__concerns-k { margin: 1rem 0 0.5rem; }
 .sma__disagree-k { margin-top: 1.5rem; }
 .sma__judgement { display: inline-block; margin-top: 1rem; }
-/* Stance dots: round, because a stance is a reading. */
-.sma__dots { display: flex; align-items: center; gap: 0.25rem; }
-.sma__dot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; margin-right: 0.1875rem; vertical-align: 0.05em; }
+/* Signed views: a count of the seats, its share muted beside it. */
+.sma__part small { display: inline; margin-left: 0.5rem; font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
 .sma__nowrap, .sma .rr-table tbody th { white-space: nowrap; }
 .sma__time { display: block; margin-top: 0.125rem; font-family: var(--font-mono); font-size: 0.75rem; font-weight: 400; color: var(--color-text-muted); }
-/* The history: the marks over the plot step between the biggest moves. */
-.sma__marks { position: relative; height: 2.75rem; margin-left: 2.75rem; }
-.sma__mark { position: absolute; top: 0.5rem; width: 1.75rem; height: 1.75rem; margin-left: -0.875rem; display: grid; place-items: center; padding: 0;
-  border: 1px solid var(--color-text); border-radius: 50%; background: var(--color-void); color: var(--color-text);
-  font-family: var(--font-mono); font-size: 0.875rem; line-height: 1; cursor: pointer; }
-.sma__mark::before { content: ""; position: absolute; inset: -0.5rem; }
-.sma__mark[aria-pressed="true"] { background: var(--color-text); color: var(--color-void); }
-.sma__mark:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
+/* The history is /model-portfolio's frame (.mpf__frame, .mpf__mark,
+   .mpf__rule); under it, the lane of target changes and gaps. */
 .sma__lane { position: relative; margin-left: 2.75rem; height: 4.5rem; font-size: 0.875rem; color: var(--color-text-soft); }
 .sma__bracket { position: absolute; top: 0.5rem; height: 0.5rem; border: 1px solid var(--color-text-muted); border-bottom: 0; box-sizing: border-box; }
 .sma__bracket span { position: absolute; top: 0.75rem; left: 50%; transform: translateX(-50%); white-space: nowrap; }
@@ -2937,31 +2928,14 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .sma__flag.is-flip { transform: none; padding: 0 0 0 0.5rem; border-right: 0; border-left: 1px dashed var(--color-text-muted); }
 .sma__lane.is-flag { height: 2.5rem; }
 .sma__lane.is-flag .sma__flag { top: 0.5rem; }
-.sma .rr-area__legend span { font-size: 0.875rem; }
-/* The session before and this one as the same bar twice (.rm-mix), then
-   each sleeve's change, as /model-portfolio opens a target change. */
-.sma__mix { margin: 0.625rem 0 0; }
-.sma__mix .rm-mix__row { grid-template-columns: 4rem minmax(0, 1fr); }
-.sma__mix .rm-mix__seg { cursor: default; }
-@container (max-width: 460px) { .sma__mix .rm-mix__bar .sma__seg--md { color: transparent; } }
-.sma__figs { display: flex; flex-wrap: wrap; gap: 0.375rem 1.25rem; margin: 0.875rem 0 0; font-size: 0.875rem; color: var(--color-text-soft); }
-.sma__figs > span { display: inline-flex; align-items: center; gap: 0.5rem; }
-.sma__figs i { width: 0.5rem; height: 0.5rem; flex: none; }
-.sma__figs b { font-family: var(--font-mono); font-weight: 500; font-variant-numeric: tabular-nums; }
 /* A regime is a reading: a round dot and its name. */
 .sma__regcell > span { display: inline-flex; align-items: center; gap: 0.5rem; }
 .sma__regcell i { width: 0.4375rem; height: 0.4375rem; border-radius: 50%; flex: none; }
 .sma__all { margin-top: 2.5rem; }
-/* A session opened under its row (as /model-portfolio's target changes). */
-.sma__row { cursor: pointer; }
-.sma__row:hover > * { background: var(--color-surface); }
-.sma .rr-table tr.is-on > * { background: var(--color-surface); }
-.sma__detailrow > td { padding: 0 !important; white-space: normal; border-top: 0; }
-.sma__detail { position: sticky; left: 0; max-width: calc(100vw - 3rem); padding: 1.25rem 1.25rem 1.375rem; background: var(--color-surface);
-  border-bottom: 1px solid var(--color-border); font-family: var(--font-sans); animation: mpf-chg-in 280ms var(--ease-out-expo) both; }
-.sma__detail .rr-note { margin: 0.75rem 0 0; }
+/* A session opened under its row is /model-portfolio's .mpf__chg; it adds
+   the session's regime, its views and its links. */
+.sma__chg .rr-note { margin: 0.75rem 0 0; }
 .sma__detailfoot { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; margin: 1rem 0 0; font-size: 0.875rem; }
-@media (prefers-reduced-motion: reduce) { .sma__detail { animation: none; } }
 .sma__pager { flex-wrap: wrap; gap: 0.75rem 1.5rem; font-size: 0.875rem; }
 .sma__pager > div { align-items: center; gap: 1.25rem; }
 .sma__pager .rr-btn { min-height: 2.75rem; }
@@ -2969,8 +2943,6 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
   .sma__lane, .sma__lane.is-flag { height: auto; display: grid; gap: 0.5rem; padding-top: 0.5rem; }
   .sma__bracket, .sma__flag, .sma__flag.is-flip { position: static; transform: none; width: auto !important; height: auto; border: 0; padding: 0; white-space: normal; }
   .sma__bracket span { position: static; transform: none; white-space: normal; }
-  .sma__mark { width: 1.5rem; height: 1.5rem; margin-left: -0.75rem; font-size: 0.75rem; }
-  .sma__mark::before { inset: -0.625rem; }
 }
 
 /* ===== RM-224: model portfolio (/model-portfolio) ===== */
@@ -3048,7 +3020,7 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
    a lane of points under the chart; the change picked opens right below it,
    its pointer on the change. */
 /* Rows: the judge's lane, the change tabs, the bands, the dates. */
-.mpf .rr-area__frame.mpf__frame { grid-template-rows: 1.5rem 2.25rem 18rem 1.75rem; }
+.rr-area__frame.mpf__frame { grid-template-rows: 1.5rem 2.25rem 18rem 1.75rem; }
 .mpf__frame .rr-area__y, .mpf__frame .rr-area__plot { grid-row: 3; }
 .mpf__frame .rr-area__x { grid-row: 4; }
 .mpf__advlegend { margin: 0 0 0.375rem 2.75rem; }
@@ -3081,13 +3053,20 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .mpf__adv.is-none { background: transparent; border: 1px solid var(--color-text-muted); }
 .mpf__adv.is-on { transform: scale(1.8); }
 .rr-area__legend .mpf__adv, .mpf__tipadv .mpf__adv { position: static; margin: 0; flex: none; }
-/* The change opened under its row: the targets before and after as the
-   same bar twice (.rm-mix, the swarm pages' comparison), then each sleeve's
-   change on one line. Both bars were targets in force, so both draw at full
-   strength (the 40% fill means "not applied" on the swarm pages). */
-.mpf__chg { position: sticky; left: 0; max-width: calc(100vw - 3rem); padding: 1.25rem 1.25rem 1.375rem; background: var(--color-surface);
-  border-bottom: 1px solid var(--color-border); font-family: var(--font-sans); animation: mpf-chg-in 280ms var(--ease-out-expo) both; }
-@keyframes mpf-chg-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+/* The change opened under its row: the same bar twice (.rm-mix, the swarm
+   pages' comparison), After solid and first, Before under it at the
+   comparison's 40% fill (David, 4 Dec: where it came from, less prominent),
+   then each sleeve's weight before and after and its change on one line. */
+/* It grows open (its one row from 0fr, its padding from 0) and folds shut
+   the same way (.is-folding, held on screen by lib/fold.js), so the rows
+   under it slide rather than jump. */
+.mpf__chg { position: sticky; left: 0; display: grid; grid-template-rows: 1fr; max-width: calc(100vw - 3rem); padding: 1.25rem 1.25rem 1.375rem;
+  background: var(--color-surface); border-bottom: 1px solid var(--color-border); font-family: var(--font-sans);
+  animation: mpf-chg-open 360ms var(--ease-out-expo) both; }
+.mpf__chgin { min-height: 0; overflow: hidden; }
+.mpf__chg.is-folding { animation: mpf-chg-fold 240ms cubic-bezier(0.4, 0, 0.2, 1) both; }
+@keyframes mpf-chg-open { from { grid-template-rows: 0fr; padding-block: 0; opacity: 0; } }
+@keyframes mpf-chg-fold { to { grid-template-rows: 0fr; padding-block: 0; opacity: 0; } }
 .mpf__chg .rm-mix { margin: 0; }
 .mpf__chg .rm-mix__row { grid-template-columns: 4.5rem minmax(0, 1fr); }
 .mpf__chg .rm-mix__seg { cursor: default; }
@@ -3098,6 +3077,8 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .mpf__chgfigs > span { display: inline-flex; align-items: center; gap: 0.5rem; }
 .mpf__chgfigs i { width: 0.5rem; height: 0.5rem; flex: none; }
 .mpf__chgfigs b { font-family: var(--font-mono); font-weight: 500; color: var(--color-text); font-variant-numeric: tabular-nums; }
+/* Each sleeve's weight before and after, then the change. */
+.mpf__chgval { font-family: var(--font-mono); font-size: 0.8125rem; color: var(--color-text-soft); font-variant-numeric: tabular-nums; }
 .mpf__chgfigs b.alp__mv.up { color: var(--color-green); }
 .mpf__chgfigs b.alp__mv.down { color: var(--color-warn); }
 .mpf__chgnote { margin: 0.75rem 0 0; font-size: 0.8125rem; color: var(--color-text-muted); }
@@ -3120,7 +3101,7 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .mpf__changes .mpf__detailrow > td { padding: 0; white-space: normal; border-top: 0; }
 .mpf__changes tr.is-on > * { background: var(--color-surface); }
 @media (prefers-reduced-motion: reduce) {
-  .mpf__bands svg, .mpf__chg { animation: none; }
+  .mpf__bands svg, .mpf__chg, .mpf__chg.is-folding { animation: none; }
   .mpf__chg .rm-mix__seg, .mpf__chev, .mpf__rule, .mpf__mark, .mpf__adv { transition: none; }
 }
 .mpf__changes td.is-empty { color: var(--color-text-muted); }
@@ -3129,7 +3110,8 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .mpf__block { margin-top: 2.5rem; }
 @media (max-width: 860px) {
   .mpf .a2-hero { min-height: 24rem; }
-  .mpf .rr-area__frame.mpf__frame { grid-template-rows: 1.5rem 2.25rem 14rem 1.75rem; }
+  .rr-area__frame.mpf__frame { grid-template-rows: 1.5rem 2.25rem 14rem 1.75rem; }
+  /* A phone's chart keeps only the open row's tab; the table opens the rest. */
   .mpf__mark[aria-pressed="false"] { display: none; }
 }
 

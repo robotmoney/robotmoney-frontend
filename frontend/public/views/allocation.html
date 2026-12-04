@@ -191,12 +191,12 @@
               <!-- The change, opened under its row: the targets before and
                    after as the same bar twice (.rm-mix, as the swarm pages
                    compare weights), then each sleeve's change. -->
-              <template x-if="selected === r.i">
+              <template x-if="selected === r.i || folding === r.i">
                 <tr class="mpf__detailrow"><td :colspan="tableBuckets().length + 2" :id="`chg-${r.i}`">
-                  <div class="mpf__chg" role="region" :aria-label="`Targets ${r.c.from ? 'changed' : 'set'} ${fmtDay(r.c.date)}`">
+                  <div class="mpf__chg" :class="selected === r.i ? '' : 'is-folding'" :aria-hidden="selected === r.i ? null : 'true'" role="region" :aria-label="`Targets ${r.c.from ? 'changed' : 'set'} ${fmtDay(r.c.date)}`"><div class="mpf__chgin">
                     <div class="rm-mix">
                       <template x-for="bar in detailBars(r.c)" :key="bar.k">
-                        <div class="rm-mix__row">
+                        <div class="rm-mix__row" :class="bar.cmp ? 'rm-mix__row--cmp' : ''">
                           <span class="rr-k rm-mix__k" x-text="bar.k"></span>
                           <div class="rm-mix__bar" role="img" :aria-label="`${bar.k}: ${barLabel(bar.rows, 'pct')}`">
                             <template x-for="s in bar.rows" :key="s.bucket"><span class="rm-mix__seg" data-mark="series" :class="segClass(s.pct) + (s.pct < 20 ? ' mpf__seg--md' : '')" :style="`--c:${s.hue};flex:${s.pct} 0 0`" x-text="segLabel(s.pct)"></span></template>
@@ -206,11 +206,11 @@
                     </div>
                     <p class="mpf__chgfigs">
                       <template x-for="s in changeRows(r.c)" :key="s.bucket">
-                        <span><i data-mark="series" aria-hidden="true" :style="`background:${s.hue}`"></i><span x-text="s.name"></span><b :class="r.c.from ? `alp__mv ${changeClass(s.diff)}` : ''" x-text="r.c.from ? changeLabel(s.diff) : fmtPct1(s.now)"></b></span>
+                        <span><i data-mark="series" aria-hidden="true" :style="`background:${s.hue}`"></i><span x-text="s.name"></span><template x-if="r.c.from"><span class="mpf__chgval" x-text="`${fmtPct1(s.was ?? 0)} → ${fmtPct1(s.now ?? 0)}`"></span></template><b :class="r.c.from ? `alp__mv ${changeClass(s.diff)}` : ''" x-text="r.c.from ? changeLabel(s.diff) : fmtPct1(s.now)"></b></span>
                       </template>
                     </p>
                     <template x-if="r.c.source === 'session'"><p class="mpf__chgnote">Dated by the first session briefed with these targets.</p></template>
-                  </div>
+                  </div></div>
                 </td></tr>
               </template>
             </tbody>

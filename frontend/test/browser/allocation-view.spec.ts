@@ -276,7 +276,7 @@ test("target history steps between the changes the briefs record, with the judge
   const marks = hist.locator(".mpf__mark");
   await expect(marks).toHaveText(["Jun 2", "Nov 4"]);
   await expect(hist.locator('.mpf__mark[aria-pressed="true"]')).toHaveCount(0);
-  const card = page.locator(".mpf__chg");
+  const card = page.locator(".mpf__chg:not(.is-folding)");
   await expect(card).toHaveCount(0);
   const row = (d: string) => hist.locator(".mpf__changes .mpf__rowpick", { hasText: d });
   await row("Nov 4, 2026").click();
@@ -284,16 +284,20 @@ test("target history steps between the changes the briefs record, with the judge
   await expect(hist.locator(".mpf__changes tbody.is-open .mpf__detailrow .mpf__chg")).toHaveCount(1);
   await expect(marks.nth(1)).toHaveAttribute("aria-pressed", "true");
   await expect(hist.locator(".mpf__rule.is-on")).toHaveCount(1);
-  await expect(card.locator(".rm-mix__k")).toHaveText(["Before", "After"]);
-  await expect(card.locator(".rm-mix__bar").nth(0)).toHaveAttribute("aria-label", "Before: Risk-off assets 95.0%, Small Cap Tokens 5.0%");
-  await expect(card.locator(".rm-mix__bar").nth(1)).toHaveAttribute("aria-label", "After: Risk-off assets 50.0%, Crypto 7.0%, US equities 29.0%, Gold 14.0%");
-  await expect(card.locator(".rm-mix__bar").nth(1).locator(".rm-mix__seg")).toHaveText(["50.0%", "7.0%", "29.0%", "14.0%"]);
+  // After solid and first; Before under it at the comparison's 40% (David, 4 Dec).
+  await expect(card.locator(".rm-mix__k")).toHaveText(["After", "Before"]);
+  await expect(card.locator(".rm-mix__bar").nth(0)).toHaveAttribute("aria-label", "After: Risk-off assets 50.0%, Crypto 7.0%, US equities 29.0%, Gold 14.0%");
+  await expect(card.locator(".rm-mix__bar").nth(1)).toHaveAttribute("aria-label", "Before: Risk-off assets 95.0%, Small Cap Tokens 5.0%");
+  await expect(card.locator(".rm-mix__row").nth(1)).toHaveClass(/rm-mix__row--cmp/);
+  await expect(card.locator(".rm-mix__bar").nth(0).locator(".rm-mix__seg")).toHaveText(["50.0%", "7.0%", "29.0%", "14.0%"]);
+  // Each sleeve's weight before and after, then its change.
   await expect(card.locator(".mpf__chgfigs > span")).toHaveText([
-    /Risk-off assets\s*−45\.0%/, /Small Cap Tokens\s*−5\.0%/, /Crypto\s*\+7\.0%/, /US equities\s*\+29\.0%/, /Gold\s*\+14\.0%/,
+    /Risk-off assets\s*95\.0% → 50\.0%\s*−45\.0%/, /Small Cap Tokens\s*5\.0% → 0\.0%\s*−5\.0%/, /Crypto\s*0\.0% → 7\.0%\s*\+7\.0%/,
+    /US equities\s*0\.0% → 29\.0%\s*\+29\.0%/, /Gold\s*0\.0% → 14\.0%\s*\+14\.0%/,
   ]);
   await expect(card.locator("button")).toHaveCount(0);
   // Each segment is the sleeve's own hue, a declared series mark.
-  const segs = await card.locator(".rm-mix__bar").nth(1).locator(".rm-mix__seg").evaluateAll((els) => els.map((e) => getComputedStyle(e).backgroundColor));
+  const segs = await card.locator(".rm-mix__bar").nth(0).locator(".rm-mix__seg").evaluateAll((els) => els.map((e) => getComputedStyle(e).backgroundColor));
   expect(segs).toEqual(SLEEVE_RGB);
   // A second click closes it.
   await row("Nov 4, 2026").click();
@@ -474,10 +478,10 @@ test("arrow keys on a marker move the selection and the focus together", async (
   await page.keyboard.press("ArrowLeft");
   await expect(marks.nth(0)).toBeFocused();
   await expect(marks.nth(0)).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(".mpf__chg")).toHaveAttribute("aria-label", "Targets set Jun 2, 2026");
+  await expect(page.locator(".mpf__chg:not(.is-folding)")).toHaveAttribute("aria-label", "Targets set Jun 2, 2026");
   await page.keyboard.press("ArrowRight");
   await expect(marks.nth(1)).toBeFocused();
-  await expect(page.locator(".mpf__chg")).toHaveAttribute("aria-label", "Targets changed Nov 4, 2026");
+  await expect(page.locator(".mpf__chg:not(.is-folding)")).toHaveAttribute("aria-label", "Targets changed Nov 4, 2026");
 });
 
 test("how the weights are set: the regime, an optimizer, then the swarm and the judge", async ({ page }) => {
@@ -580,9 +584,9 @@ test("on a phone what a sleeve holds folds under its name, a change opens from i
   // first session folds into it.
   await expect(page.locator(".mpf__step")).toHaveCount(0);
   await expect(page.locator("#history .mpf__changes thead th:visible")).toHaveText(["In force from", /^Regime/]);
-  await expect(page.locator(".mpf__chg")).toHaveCount(0);
+  await expect(page.locator(".mpf__chg:not(.is-folding)")).toHaveCount(0);
   await page.locator(".mpf__changes .mpf__rowpick").first().click();
-  const chg = page.locator(".mpf__chg");
+  const chg = page.locator(".mpf__chg:not(.is-folding)");
   await expect(chg).toHaveCount(1);
   const tableOverflow = await page.locator("#history .rr-tablewrap").evaluate((e) => e.scrollWidth - e.clientWidth);
   expect(tableOverflow).toBeLessThanOrEqual(1);

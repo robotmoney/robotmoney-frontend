@@ -26,8 +26,9 @@ import { RANGES, rangeAdds, rangeStart } from "../../lib/timeframe.js";
 import { changeClass, changeLabel, fmtPctTrim } from "../../lib/weight-change.js";
 import { timeLeft } from "../../lib/relative-time.js";
 import { weightMap, bucketKeys, biggestMoves, sleeveMoves, largestMove, widestSpread, weightlessRuns } from "../../lib/swarm-average.js";
-import { REGIME_RISK_ON } from "../../lib/model-portfolio.js";
+import { REGIME_RISK_ON, dateTicks } from "../../lib/model-portfolio.js";
 import { barLabel, segClass, segLabel } from "../../lib/mix-bars.js";
+import { watchFold } from "../../lib/fold.js";
 
 const SUBJECT_ID = "robotmoney-allocation";
 // The list's own ceiling per page; a runaway cursor stops here.
@@ -36,10 +37,10 @@ const MAX_PAGES = 30;
 // How many of the biggest moves the history marks, per timeframe.
 const MOVE_COUNT = 6;
 // Two marks sit at least this share of the shown span apart, and never
-// closer than MARK_PX on screen (a mark is 28px wide), so a phone's narrow
-// plot does not stack them.
+// closer than MARK_PX on screen (a date tab, "NOV 28", is about 60px wide),
+// so a phone's narrow plot does not stack them.
 const MARK_APART = 0.03;
-const MARK_PX = 36;
+const MARK_PX = 68;
 /** @type {ResizeObserver | null} */
 let marksRO = null;
 // A run of weightless sessions shorter than this is not bracketed.
@@ -58,9 +59,6 @@ const words = (n) => NUM_WORDS[n] ?? String(n);
 // A stance's place bullish to bearish; one this page does not know goes last.
 /** @param {string} s */
 const stanceRank = (s) => (STANCES.includes(s) ? STANCES.indexOf(s) : STANCES.length);
-// "a", "a and b", "a, b and c".
-/** @param {string[]} xs */
-const listJoin = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : xs.join(""));
 /** @param {string} s */
 const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 /** @param {unknown} v */
@@ -166,12 +164,15 @@ export function registerSubjectAllocation(Alpine) {
     // The session open under its row in All sessions (a chart mark or the row
     // opens it; nothing is open at first, as /model-portfolio's changes).
     openId: /** @type {string | null} */ (null),
+    // The session just closed, while it folds away (lib/fold.js).
+    folding: /** @type {string | null} */ (null),
     tableShown: TABLE_STEP,
     csvUrl: "",
     // The marks lane's width on screen, in px (0 until measured).
     marksW: 0,
 
     async init() {
+      watchFold(this, "openId");
       const routeAtEntry = location.pathname;
       await this.load();
       if (!this.error && location.pathname === routeAtEntry) document.title = "Model portfolio: Robot Money Investment Swarm";
@@ -611,7 +612,8 @@ export function registerSubjectAllocation(Alpine) {
       const left = this.targetsAsOf ? this.leftOf(this.targetsAsOf) : null;
       const overlay = left == null ? ""
         : `<line x1="${(left * 10).toFixed(1)}" x2="${(left * 10).toFixed(1)}" y1="0" y2="100" stroke="#f2f4f9" stroke-opacity="0.7" stroke-width="1" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>`;
-      return shareChartSvg({ xs: sx, series, overlay });
+      // As /model-portfolio's target history draws its bands.
+      return shareChartSvg({ xs: sx, series, overlay, fillOpacity: 0.8, edges: false });
     },
     chartLabel() {
       const s = this.shown();
@@ -620,24 +622,10 @@ export function registerSubjectAllocation(Alpine) {
       const mix = this.bands().map((b) => `${b.label} ${pct1(last.w[b.key] ?? 0)}`).join(", ");
       return `Each sleeve's weight in the swarm average, session by session, stacked to 100%, ${fmtDay(s[0].when)} to ${fmtDay(last.when)}. Latest session: ${mix}. Use the arrow keys to step through the sessions where it moved most.`;
     },
+    // /model-portfolio's date axis: weekly over two months or less, else monthly.
     xTicks() {
       const s = this.shown();
-      if (s.length < 2) return [];
-      const first = s[0].when;
-      const last = s[s.length - 1].when;
-      const ticks = [{ key: "first", left: 0, label: fmtShort(first), cls: "is-first" }];
-      const end = new Date(stamp(last));
-      let d = new Date(stamp(first));
-      d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1));
-      while (d < end) {
-        const left = this.leftOf(d.toISOString().slice(0, 10));
-        if (left != null && left > 7 && left < 93) {
-          ticks.push({ key: d.toISOString(), left, label: MONTHS[d.getUTCMonth()], cls: "is-mid" });
-        }
-        d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1));
-      }
-      ticks.push({ key: "last", left: 100, label: fmtShort(last), cls: "is-last" });
-      return ticks;
+      return s.length < 2 ? [] : dateTicks(dayOf(s[0].when), dayOf(s[s.length - 1].when));
     },
     /** @param {PointerEvent} ev */
     chartMove(ev) { this.chartAt = nearestReading(this.xs(), /** @type {any} */ (ev)); },
@@ -650,7 +638,24 @@ export function registerSubjectAllocation(Alpine) {
         left: this.xs()[i] / 10,
         date: fmtDay(p.when),
         items: this.bands().filter((b) => b.key in p.w).map((b) => ({ key: b.key, label: bucketLabel(b.key), hue: b.hue, pct: pct1(p.w[b.key]) })),
+        kind: this.adviceKind(p),
+        advice: `Judge: ${this.adviceText(this.adviceKind(p))}`,
       };
+    },
+    // ── the judge's lane: a point a session, as /model-portfolio's ──────
+    /** @param {any} p */
+    adviceKind(p) { const k = this.advice(p)?.key; return k === "update" || k === "hold" ? k : "none"; },
+    adviceText(/** @type {string} */ kind) { return kind === "update" ? "Update" : kind === "hold" ? "Hold" : "No judgement"; },
+    laneDots() {
+      const xs = this.xs();
+      return this.shown().map((p, i) => ({ key: p.id, left: xs[i] / 10, kind: this.adviceKind(p), on: this.chartAt === i }));
+    },
+    laneKeys() { const d = this.laneDots(); return ["update", "hold", "none"].filter((k) => d.some((x) => x.kind === k)); },
+    laneLabel() {
+      const d = this.laneDots();
+      const up = d.filter((x) => x.kind === "update").length;
+      const hold = d.filter((x) => x.kind === "hold").length;
+      return `The judge's advice on ${d.length} sessions: Update on ${up}, Hold on ${hold}.`;
     },
     // The one change in the targets on record, where it falls on the plot:
     // the sleeves it swapped, read off the sessions either side of it, and
@@ -704,6 +709,7 @@ export function registerSubjectAllocation(Alpine) {
         left: xs[i - from] / 10,
         on: this.openId != null && this.pts[i]?.id === this.openId,
         label: fmtDay(this.pts[i].when),
+        short: fmtShort(this.pts[i].when),
       }));
     },
     // A mark opens its session under its row in All sessions, paging the
@@ -756,54 +762,30 @@ export function registerSubjectAllocation(Alpine) {
     rowDetail(p) {
       const i = this.pts.indexOf(p);
       const prev = i > 0 ? this.pts[i - 1] : null;
-      const base = { regime: this.regimeLine(p), view: this.viewLine(p), href: this.sessionHref(p), label: `Session of ${fmtShort(p.when)}` };
-      if (!p.w) return { ...base, bars: [], rows: [], prevHref: null, prevLabel: "" };
+      const base = { href: this.sessionHref(p) };
+      if (!p.w) return { ...base, bars: [], rows: [] };
       const keys = bucketKeys(prev ? [prev.w, p.w] : [p.w]);
       /** @param {Record<string, number>} w */
       const bar = (w) => keys.filter((k) => (w[k] ?? 0) > 0).map((k) => ({ key: k, label: bucketLabel(k), hue: bucketHue(k), pct: tenth(w[k]) }));
-      if (!prev) return { ...base, bars: [{ k: fmtShort(p.when), rows: bar(p.w) }], rows: [], prevHref: null, prevLabel: "" };
+      if (!prev) return { ...base, bars: [{ k: "Average", rows: bar(p.w), cmp: false }], rows: [] };
       const moved = new Map(sleeveMoves(prev.w, p.w).map((m) => [m.key, m]));
       return {
         ...base,
-        bars: [{ k: fmtShort(prev.when), rows: bar(prev.w) }, { k: fmtShort(p.when), rows: bar(p.w) }],
-        rows: keys.map((k) => ({ key: k, label: bucketLabel(k), hue: bucketHue(k), d: tenth(moved.get(k)?.d ?? 0) })),
-        prevHref: this.sessionHref(prev),
-        prevLabel: `Session before, ${fmtShort(prev.when)}`,
+        // The session's result solid and first; the session before under it
+        // at the comparison's 40% fill, as /model-portfolio's After and Before.
+        bars: [{ k: "After", rows: bar(p.w), cmp: false }, { k: "Before", rows: bar(prev.w), cmp: true }],
+        rows: keys.map((k) => ({ key: k, label: bucketLabel(k), hue: bucketHue(k), was: pct1(prev.w[k] ?? 0), now: pct1(p.w[k] ?? 0), d: tenth(moved.get(k)?.d ?? 0) })),
       };
     },
-    // "Neutral. Macro risk-off; on-chain and equity factor neutral."
-    /** @param {any} p */
-    regimeLine(p) {
-      const rs = p?.regimeSummary;
-      if (!rs?.regime) return "No regime reading recorded.";
-      const panels = [["Macro", rs.macroRegime], ["on-chain", rs.onchainRegime], ["equity factor", rs.factorRegime]].filter(([, v]) => v);
-      /** @type {Array<{ names: string[], v: string }>} */
-      const groups = [];
-      for (const [name, v] of panels) {
-        const g = groups.find((x) => x.v === v);
-        if (g) g.names.push(String(name)); else groups.push({ names: [String(name)], v: String(v) });
-      }
-      // "Macro: risk-off; on-chain and equity factor: neutral."
-      const parts = groups.map((g) => `${listJoin(g.names)}: ${this.regimeLabel(g.v)}`);
-      const tail = parts.length ? ` ${cap(parts.join("; "))}.` : "";
-      return `${this.regimeName(rs.regime)}.${tail}`;
+    // The analysts who filed of the seats active in the session, and that
+    // share: "6 of 9", "67%". Dots by stance stop reading past a dozen.
+    /** @param {any} row @param {any[]} [takes] */
+    participation(row, takes) {
+      const n = this.viewCount(row, takes);
+      const seats = analystSeats(this.rec(row), this.roster);
+      if (seats == null || seats <= 0) return { text: String(n), share: "" };
+      return { text: `${n} of ${seats}`, share: `${Math.round((n / seats) * 100)}%` };
     },
-    // "6 of 9 analysts filed: all cautious. The judge advised Hold."
-    /** @param {any} p */
-    viewLine(p) {
-      const dots = this.stanceDots(p);
-      const n = this.viewCount(p);
-      const seats = analystSeats(this.rec(p), this.roster);
-      const who = seats != null ? `${n} of ${seats} analysts filed` : `${n} ${n === 1 ? "analyst" : "analysts"} filed`;
-      const counts = /** @type {Record<string, number>} */ ({});
-      for (const s of dots) counts[s] = (counts[s] || 0) + 1;
-      const kinds = Object.entries(counts);
-      const lean = kinds.length === 1 && dots.length === n ? `all ${kinds[0][0]}` : listJoin(kinds.map(([s, k]) => `${k} ${s}`));
-      const call = this.advice(p);
-      const judged = call ? ` The judge advised ${call.label}.` : " No judgement recorded.";
-      return `${who}${lean ? `: ${lean}` : ""}.${judged}`;
-    },
-
     // ── every session ───────────────────────────────────────────────────
     published() { return this.rows.filter((r) => r.state === "published"); },
     tableRows() { return this.published().slice(0, this.tableShown); },

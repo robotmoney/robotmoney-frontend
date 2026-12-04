@@ -504,6 +504,43 @@ export function updatesNotApplied(sessions, changes) {
 
 // ── target history ──────────────────────────────────────────────────────────
 
+// The date axis under a chart from `from` to `last` (ISO days): weekly ticks
+// over two months or less, else the first of each month (every second or
+// third month over a long record), clear of the ends. /model-portfolio's
+// target history and the model portfolio's swarm page share it.
+/**
+ * @param {string} from @param {string} last
+ * @returns {{ key: string, left: number, label: string, cls: string }[]}
+ */
+export function dateTicks(from, last) {
+  const t0 = dayMs(from);
+  const span = Math.max(DAY, dayMs(last) - t0);
+  const at = (/** @type {string} */ iso) => Math.max(0, Math.min(100, ((dayMs(iso) - t0) / span) * 100));
+  /** @type {{ key: string, left: number, label: string, cls: string }[]} */
+  const ticks = [{ key: from, left: 0, label: fmtDayShort(from), cls: "is-first" }];
+  const tEnd = dayMs(last);
+  const clear = (/** @type {number} */ t) => t - t0 > span * 0.06 && tEnd - t > span * 0.06;
+  if (span <= 60 * DAY) {
+    for (let t = t0 + 7 * DAY; t < tEnd; t += 7 * DAY) if (clear(t)) ticks.push({ key: isoDay(t), left: at(isoDay(t)), label: fmtDayShort(isoDay(t)), cls: "is-mid" });
+  } else {
+    const every = span > 730 * DAY ? 3 : span > 365 * DAY ? 2 : 1;
+    const d0 = new Date(t0);
+    let year = d0.getUTCFullYear();
+    for (let m = d0.getUTCMonth() + 1, y = year, k = 0; ; m++, k++) {
+      if (m > 11) { m = 0; y++; }
+      const t = Date.UTC(y, m, 1);
+      if (t >= tEnd) break;
+      if (k % every !== 0 || !clear(t)) continue;
+      // A tick in a new year names it: "2027" on January, "Mar 2027" otherwise.
+      const label = y === year ? MONTHS[m] : m === 0 ? String(y) : `${MONTHS[m]} ${y}`;
+      year = y;
+      ticks.push({ key: isoDay(t), left: at(isoDay(t)), label, cls: "is-mid" });
+    }
+  }
+  ticks.push({ key: last, left: 100, label: fmtDayShort(last), cls: "is-last" });
+  return ticks;
+}
+
 // The targets in force over the range picked: steps that hold flat between
 // changes. The bands (x in the 1000-unit box), where each change and each
 // Update not applied sit on the x axis (0 to 100), and the ticks.
@@ -535,30 +572,7 @@ export function historyModel({ changes, end, range = "all", updates = [] }) {
   });
   const shown = recordBuckets(steps.map((st) => ({ date: st.start, source: "asof", weights: st.weights, from: null, session: null })));
   const series = shown.map((b) => ({ token: b.bucket, color: b.hue, shares: ws.map((w) => (w[b.bucket] ?? 0) / 100), mark: "series" }));
-  // Weekly ticks over two months or less, else the first of each month
-  // (every second or third month over a long record), clear of the ends.
-  /** @type {{ key: string, left: number, label: string, cls: string }[]} */
-  const ticks = [{ key: from, left: 0, label: fmtDayShort(from), cls: "is-first" }];
-  const tEnd = dayMs(last);
-  const clear = (/** @type {number} */ t) => t - t0 > span * 0.06 && tEnd - t > span * 0.06;
-  if (span <= 60 * DAY) {
-    for (let t = t0 + 7 * DAY; t < tEnd; t += 7 * DAY) if (clear(t)) ticks.push({ key: isoDay(t), left: at(isoDay(t)), label: fmtDayShort(isoDay(t)), cls: "is-mid" });
-  } else {
-    const every = span > 730 * DAY ? 3 : span > 365 * DAY ? 2 : 1;
-    const d0 = new Date(t0);
-    let year = d0.getUTCFullYear();
-    for (let m = d0.getUTCMonth() + 1, y = year, k = 0; ; m++, k++) {
-      if (m > 11) { m = 0; y++; }
-      const t = Date.UTC(y, m, 1);
-      if (t >= tEnd) break;
-      if (k % every !== 0 || !clear(t)) continue;
-      // A tick in a new year names it: "2027" on January, "Mar 2027" otherwise.
-      const label = y === year ? MONTHS[m] : m === 0 ? String(y) : `${MONTHS[m]} ${y}`;
-      year = y;
-      ticks.push({ key: isoDay(t), left: at(isoDay(t)), label, cls: "is-mid" });
-    }
-  }
-  ticks.push({ key: last, left: 100, label: fmtDayShort(last), cls: "is-last" });
+  const ticks = dateTicks(from, last);
   return {
     from,
     to: last,

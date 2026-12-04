@@ -31,6 +31,7 @@ import { sessionSummary } from "../../lib/session-summary.js";
 import { shareChartSvg } from "../../lib/share-chart.js";
 import { changeClass, changeLabel, fmtPctTrimBare } from "../../lib/weight-change.js";
 import { barLabel, segClass, segLabel } from "../../lib/mix-bars.js";
+import { watchFold } from "../../lib/fold.js";
 import {
   REGIME_LABEL,
   REGIME_RISK_ON,
@@ -157,6 +158,8 @@ export function registerAllocationView(Alpine) {
     range: "1m",
     perfRange: "all",
     selected: /** @type {number | null} */ (null),
+    // The change just closed, while it folds away (lib/fold.js).
+    folding: /** @type {number | null} */ (null),
     // The day under the pointer over the target history, or null. A day,
     // not a pixel: moving within one day changes nothing on screen.
     hoverDay: /** @type {string | null} */ (null),
@@ -165,6 +168,7 @@ export function registerAllocationView(Alpine) {
     subjectHref: `/swarm/subjects/${ALLOCATION_SUBJECT_ID}`,
 
     init() {
+      watchFold(this, "selected");
       this.load();
     },
 
@@ -387,7 +391,9 @@ export function registerAllocationView(Alpine) {
       const rows = changeRows(c);
       /** @param {"was" | "now"} f */
       const bar = (f) => rows.filter((r) => (r[f] ?? 0) > 0).map((r) => ({ bucket: r.bucket, hue: r.hue, label: r.name, pct: /** @type {number} */ (r[f]) }));
-      return c.from ? [{ k: "Before", rows: bar("was") }, { k: "After", rows: bar("now") }] : [{ k: "Targets", rows: bar("now") }];
+      // After solid and first; Before under it at the comparison's 40% fill
+      // (.rm-mix__row--cmp, as the swarm pages draw what is not in force).
+      return c.from ? [{ k: "After", rows: bar("now"), cmp: false }, { k: "Before", rows: bar("was"), cmp: true }] : [{ k: "Targets", rows: bar("now"), cmp: false }];
     },
     // A row of the Target changes table opens its change under it; a second
     // click closes it. A click on the row's link goes where it points.
