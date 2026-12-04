@@ -10,6 +10,7 @@
 // unchanged — factories must still be registered at boot, before Alpine
 // processes the DOM, because views inject via innerHTML.
 import { registerHomeView } from "./views/home.js";
+import { registerFaqView } from "./views/faq.js";
 import { registerProjectsView } from "./views/projects.js";
 import { registerRegimeView } from "./views/regime.js";
 import { registerResearchView } from "./views/research.js";
@@ -55,6 +56,7 @@ import { registerSubjectAllocation } from "./views/subject-allocation.js";
 
 export function registerViews(Alpine) {
   registerHomeView(Alpine);
+  registerFaqView(Alpine);
   registerProjectsView(Alpine);
   registerRegimeView(Alpine);
   registerResearchView(Alpine);
