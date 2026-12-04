@@ -159,8 +159,8 @@
         <template x-if="opt">
           <div class="hm-opt__rows">
             <div class="hm-opt__head"><span></span><span></span><span class="rm-tip rm-tip--label rm-tip--end"><button type="button" class="rm-tip__btn rm-tip__btn--text">A year, backtest</button><span class="rm-tip__bub" role="tooltip" x-text="optReturnTip()"></span></span></div>
-            <template x-for="r in opt.rows" :key="r.key">
-              <div class="hm-opt__row">
+            <template x-for="(r, i) in opt.rows" :key="r.key">
+              <div class="hm-opt__row" :style="`--i:${i}`">
                 <span class="hm-opt__name" x-text="r.label"></span>
                 <span class="hm-opt__bar" role="img" :aria-label="barLabel(r)">
                   <template x-for="s in segs(r)" :key="s.key"><span class="hm-opt__seg" data-mark="series" :style="`--c:${s.hue};flex:${s.v} 0 0`" x-text="s.text"></span></template>

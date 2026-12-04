@@ -429,3 +429,13 @@
   /* One column: each chapter's words before its picture. */
   .hm-opt--flip > .hm-opt__read { order: -1; }
 }
+
+/* The optimizer's bars draw in one at a time, top to bottom, the first time
+   the chapter is seen (David, 4 Dec); each row's name and return arrive with
+   its bar. Only once JavaScript has added .hm-anim, and never under reduced
+   motion, so nothing is hidden otherwise. */
+@keyframes hm-opt-in { from { opacity: 0; } }
+.hm-anim .hm-opt:not(.is-seen) .hm-opt__row:not(.is-skel) { opacity: 0; }
+.hm-anim .hm-opt.is-seen .hm-opt__row:not(.is-skel) { animation: hm-opt-in 360ms var(--ease-out-expo) both; animation-delay: calc(var(--i, 0) * 140ms + 200ms); }
+.hm-anim .hm-opt.is-seen .hm-opt__row:not(.is-skel) .hm-opt__bar { transform-origin: left center; animation: hm-draw 760ms var(--ease-out-expo) both; animation-delay: calc(var(--i, 0) * 140ms + 200ms); }
+@media (prefers-reduced-motion: reduce) { .hm-opt__row, .hm-opt__bar { animation: none !important; opacity: 1 !important; } }

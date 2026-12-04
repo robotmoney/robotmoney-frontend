@@ -38,7 +38,7 @@
   font-family: var(--font-mono, monospace); font-size: 0.875rem; font-weight: 500; letter-spacing: 0.04em; text-transform: none;
   color: var(--color-text-soft); border: 1px solid var(--color-border); border-radius: 0.25rem;
 }
-.rv__hero-sub { color: var(--color-text-soft); margin: 1rem 0 0; max-width: 42rem; line-height: 1.6; }
+.rv__hero-sub { color: var(--color-text-soft); margin: 1rem 0 0; max-width: 42rem; font-size: 1.0625rem; line-height: 1.65; }
 
 /* body + dashboard layout. max-w-7xl (1280px) + px-6 lg:px-8 — the dashboard
    reference is captured at 1440 (lg active) so the content column is 1280−2×2rem
@@ -181,15 +181,15 @@
    already carry lives here. */
 .rv__body.rr .rv__dash { display: block; }
 /* As .sv__body does: a hidden tip laid out past the edge must not widen the page. */
-.rv__body.rr { overflow-x: clip; }
+/* The body's text lines up with the hero's title, as /model-portfolio's does
+   (the rr system's 2rem gutter put it 8px in from the title). */
+.rv__body.rr { overflow-x: clip; padding-inline: 1.5rem; }
 /* Tips here are three lines at most: wide enough to hold about 180
    characters in three, and the copy written to that. */
 .rv .rm-tip__bub { width: min(24rem, 80vw); max-width: min(24rem, calc(100vw - 2rem)); }
 /* Block titles in the section heading's condensed face, a step down, so the
    two levels read as one family; at full width they read as a second
    typeface. The regime page first: site-wide it is this on .rr-subhead__h. */
-.rv .rr-subhead__h { font-stretch: var(--font-display-stretch); font-size: 1.3125rem; letter-spacing: -0.01em; }
-.rv .rr-subhead__h--minor { font-size: 1rem; }
 /* Today: the reading as the figure, the panel indices on a track beside it. */
 .rv__today-v { display: flex; align-items: center; gap: 0.75rem; font-family: var(--font-display); font-weight: 700; text-transform: uppercase; }
 .rv__today-v .rv__regime-dot { width: 0.625rem; height: 0.625rem; }
@@ -289,7 +289,7 @@
 .rv__lg-key .rv__legend-swatch.is-outline { border: 1px solid var(--color-border-light); }
 
 /* Panels and tables on .rr-table. */
-.rv__panel-lede { margin: -0.25rem 0 1rem; font-size: 0.8125rem; line-height: 1.6; color: var(--color-text-soft); }
+.rv__panel-lede { margin: -0.25rem 0 1rem; font-size: 0.875rem; line-height: 1.65; color: var(--color-text-soft); }
 .rr-table .rv__num { text-align: right; }
 .rv__ptable .rv__ind-cell { display: table-cell; }
 .rv__ptable .rv__ind-cell .rv__ind-src { display: block; margin-top: 0.25rem; }
@@ -302,7 +302,7 @@
 /* "How to read this": open, under its table or chart, in the note type. */
 .rv__howto { margin-top: 1.75rem; }
 .rv__howto .rr-subhead__h { margin-bottom: 0.625rem; }
-.rv__howto p { margin: 0 0 0.625rem; font-size: 0.8125rem; line-height: 1.65; color: var(--color-text-muted); }
+.rv__howto p { margin: 0 0 0.625rem; font-size: 0.875rem; line-height: 1.65; color: var(--color-text-soft); }
 .rv__howto p:last-child { margin-bottom: 0; }
 .rv__howto strong { color: var(--color-text-soft); font-weight: 500; }
 .rv__fig-t { flex: 1 1 22rem; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1rem; }
@@ -2446,7 +2446,7 @@ a.sv__vfy { text-decoration: none; }
 .rr-sources td a, .rr-sources td span { font-size: 0.75rem; }
 .rr-stat__v { margin: 0; font-family: var(--font-mono); font-weight: 400; font-size: 2.25rem; line-height: 1.1;
   color: var(--color-text); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
-.rr-stat__sub { margin: 0.5rem 0 0; font-size: 0.75rem; color: var(--color-text-muted); }
+.rr-stat__sub { margin: 0.5rem 0 0; font-size: 0.8125rem; line-height: 1.6; color: var(--color-text-muted); }
 
 /* Today's positions under the total: token swatches match the chart's bands,
    and the share carries a thin bar so the column reads at a glance. */
