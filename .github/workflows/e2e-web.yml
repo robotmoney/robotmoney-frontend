@@ -1,13 +1,15 @@
-# e2e, domain 3 of 4: the WEB client against a LIVE stack. The core-surface
+# e2e, domain 2 of 3: the WEB client against a LIVE stack. The core-surface
 # checks (scripts/smoke-frontend-check.ts, the loud-failure guard that keeps a
 # broken smoke off main; self-tested by scripts/tests/integration/
-# smoke-frontend-check.test.ts) and the Playwright specs (`bun run test:browser`)
-# with BACKEND_URL pointed at the stack the boot left up.
+# smoke-frontend-check.test.ts) and the Playwright specs that need a live api
+# (`--check browser`) with BACKEND_URL pointed at the stack the boot left up.
 #
-# The specs that stub `/api/**` themselves also run, with no stack, in
-# web-client.yml (D45). The ones that need a real api, named in
-# scripts/web-client/static-specs.ts, run only here. See e2e-lifecycle.yml for
-# how the four e2e-*.yml domains divide the old e2e.yml, and for the CI taxonomy
+# The specs that stub `/api/**` themselves run, with no stack, only in
+# web-client.yml (D45). The ones that need a real api (liveSpecs() in
+# scripts/web-client/static-specs.ts: five live-api specs and the live route
+# sweep, which holds the CSP the real nginx sends) run only here
+# (docs/plans/ci-reduction-engineering.md, part 2). See e2e-swarm.yml for how
+# the three e2e-*.yml domains divide the old e2e.yml, and for the CI taxonomy
 # class and draft deferral that apply here too.
 name: e2e-web
 env:
@@ -20,6 +22,17 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+
+# Cancel superseded runs (docs/plans/ci-reduction-engineering.md, parts 1 and
+# 10): a new push to a pull request, or to one qa/** branch, cancels that PR's
+# or that branch's older run of this workflow. A push to main or releases-*,
+# the nightly and a dispatch key their group by run id, so they never share a
+# group and are never cancelled: GitHub cancels a waiting run when a newer one
+# joins its group, even without cancel-in-progress. scripts/tests/unit/
+# ci-concurrency.test.ts holds this block.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qa/') && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qa/')) }}
 
 jobs:
   # ── change detection ───────────────────────────────────────────────────────
@@ -89,7 +102,14 @@ jobs:
               # The web client's own surface.
               - 'frontend/**'
               - 'website-server/**'
-              - 'backend/**'
+              # The backend the stack runs, listed positively (a `some` filter
+              # cannot subtract): every folder but backend/tests, which no
+              # service runs (docs/plans/ci-reduction-engineering.md, part 5).
+              # The boot list above holds the rest. ci-gate-path-filters.test.ts
+              # fails when a new backend folder is in no list.
+              - 'backend/src/**'
+              - 'backend/bunfig.toml'
+              - 'backend/tsconfig.json'
               - 'packages/analyst-sdk/**'
               - 'playwright.config.ts'
               - 'scripts/static-assembly.sh'
@@ -99,17 +119,32 @@ jobs:
               - 'scripts/preview-server.ts'
               - 'scripts/web-client/**'
               - 'goldens/**'
+              # Same-tree reuse (part 8): the proof action and its decision.
+              - '.github/actions/tree-proof/**'
+              - 'scripts/ci/tree-proof.ts'
 
   e2e-web:
     needs: [changes]
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.e2e == 'true') }}
     runs-on: ubuntu-latest
+    # actions: read lists the tree proofs (.github/actions/tree-proof).
+    permissions:
+      actions: read
+      contents: read
     # The ceiling for the whole job. The specs took ~10 minutes live; the rest is
     # headroom for a slow provider.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # Same-tree reuse (D65, its one exception; .github/actions/tree-proof):
+      # a hit ends this job green with a link to the run that passed this tree.
+      - id: proof
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: check
+          job: e2e-web
       - name: Boot a LIVE smoke stack
+        if: steps.proof.outputs.hit != 'true'
         id: stack
         uses: ./.github/actions/e2e-setup
         with:
@@ -122,25 +157,42 @@ jobs:
       # driver first, as the old single e2e job did. The first live run failed
       # without it.
       - name: Swarm session (seeds the published sessions the specs read)
+        if: steps.proof.outputs.hit != 'true'
         run: bun --no-env-file scripts/smoke-ci-checks.ts --check swarm-session
         env:
           CI: "true"
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
       - name: Core-surface checks (smoke-frontend-check)
+        if: steps.proof.outputs.hit != 'true'
         run: bun --no-env-file scripts/smoke-ci-checks.ts --check frontend
         env:
           CI: "true"
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
       - name: Playwright specs on the live stack
+        if: steps.proof.outputs.hit != 'true'
         run: bun --no-env-file scripts/smoke-ci-checks.ts --check browser
         env:
           CI: "true"
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
+      # The live specs' suite-count pin: an empty or short selection is red,
+      # never green. 50 cases in the five live-api specs and one per sitemap
+      # route in live-routes.spec.ts (40), measured on the branch that added it.
+      - name: Live specs ran (count pinned)
+        if: steps.proof.outputs.hit != 'true' && (always() && steps.stack.outcome == 'success')
+        run: |
+          jq -e '(.stats.expected + .stats.flaky) >= 90 and .stats.skipped == 0 and .stats.unexpected == 0' playwright-report/e2e-web.json \
+            || { echo "::error::the live specs ran short, skipped or failed"; jq '.stats' playwright-report/e2e-web.json; exit 1; }
+      - name: Record this tree's proof
+        if: success() && steps.proof.outputs.hit != 'true'
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: record
+          job: e2e-web
       - name: Tear down this job's smoke stack
-        if: always()
+        if: steps.proof.outputs.hit != 'true' && (always())
         uses: ./.github/actions/e2e-teardown
         with:
           smoke-project: ${{ steps.stack.outputs.smoke-project }}

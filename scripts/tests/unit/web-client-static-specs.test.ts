@@ -10,7 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NOT_STATIC, allSpecs, staticSpecFiles, staticSpecs } from "../../web-client/static-specs.ts";
+import { FIXTURE_SPECS, NOT_STATIC, allSpecs, liveSpecFiles, liveSpecs, specPartitionProblems, staticSpecFiles, staticSpecs } from "../../web-client/static-specs.ts";
 
 describe("web-client static spec selection", () => {
   test("every NOT_STATIC entry names a spec that exists", () => {
@@ -45,5 +45,30 @@ describe("web-client static spec selection", () => {
     const files = staticSpecFiles();
     expect(files).toContain("frontend/test/browser/home.spec.ts");
     expect(files.every((f) => f.startsWith("frontend/test/browser/") && f.endsWith(".spec.ts"))).toBe(true);
+  });
+
+  // docs/plans/ci-reduction-engineering.md, part 2: web-client runs the static
+  // specs and the fixture specs; e2e-web runs the live specs and nothing else.
+  test("every spec runs in exactly one of web-client and e2e-web", () => {
+    const webClient = [...staticSpecs(), ...FIXTURE_SPECS];
+    expect(specPartitionProblems(allSpecs(), webClient, liveSpecs())).toEqual([]);
+  });
+
+  test("every fixture spec exists and is in NOT_STATIC, so the static step never runs it too", () => {
+    const all = new Set(allSpecs());
+    for (const s of FIXTURE_SPECS) {
+      expect(all.has(s), `${s} exists`).toBe(true);
+      expect(s in NOT_STATIC, `${s} is in NOT_STATIC`).toBe(true);
+    }
+  });
+
+  test("e2e-web's live list is the five live-api specs and the live route sweep", () => {
+    expect(liveSpecs()).toEqual(["admin-live", "analytics-views", "hero-width", "live-routes", "spa", "swarm-receipts"]);
+    expect(liveSpecFiles()).toContain("frontend/test/browser/spa.spec.ts");
+  });
+
+  test("red control: a planted spec in neither gate, and one in both, are named", () => {
+    expect(specPartitionProblems(["home", "orphan"], ["home"], [])).toEqual(["orphan: runs in neither web-client nor e2e-web"]);
+    expect(specPartitionProblems(["spa"], ["spa"], ["spa"])).toEqual(["spa: runs in both web-client and e2e-web"]);
   });
 });

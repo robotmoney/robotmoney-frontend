@@ -73,7 +73,10 @@ session, runbook corrections included, is committed straight to that branch and 
 fast-forward (owner, 2026-10-16). No pull request opens into a QA branch. A pushed QA branch is never rewritten:
 no force push, reset or rebase. A new base means a new branch, `qa/A.B.x-<YYYY-MM-DD>-2`, and the
 session report names which branch each piece of evidence ran on. Every CI workflow runs on a push
-to `qa/**`, so the commit stage runs carries its own green CI (SP.7).
+to `qa/**`, so the commit stage runs carries its own green CI (SP.7). A `qa/**` job may pass by a
+proof for its own tree: a job whose identical git tree already passed in a green run of this
+repository ends green with a link to that run (D65, its one exception). The squash onto
+`releases-*` has the QA tip's tree, so its jobs reuse the QA tip's results.
 
 ## 3. Release candidates and version tags
 
@@ -94,7 +97,10 @@ The cycle (D70):
    the QA branch was cut, and the squash tree must equal the stage-passed tree.
 5. **Cut `vA.B.C-rc.N` at the squash commit** with
    `bun scripts/release/tag.ts rc --release vA.B.C --commit <squash> --stage-journal <passed stage run>`.
-   It refuses a commit whose tree is not the stage run's tree, and pushes the tag.
+   It refuses a commit whose tree is not the stage run's tree. It reads the commit's CI with the
+   same check-run read as `P.ci`: a red run refuses, and a pending run refuses until it ends, each
+   named. A commit with no run yet is judged by the stage commit of the same tree. Then it pushes
+   the tag. `P.ci` stays the backstop.
 6. **Production runs only by that rc tag.** SP.8 refuses a tag whose tree differs from the
    stage-passed tree.
 7. **A failure before the cutover** (any preflight step, or C01-backup to C04-probe-start) means the

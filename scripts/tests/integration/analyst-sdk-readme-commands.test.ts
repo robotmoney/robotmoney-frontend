@@ -29,7 +29,7 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { exportPackage, sh } from "./support/analyst-sdk-export.ts";
+import { exportPackage, sh } from "../unit/support/analyst-sdk-export.ts";
 
 setDefaultTimeout(180_000);
 const root = join(import.meta.dir, "../../..");

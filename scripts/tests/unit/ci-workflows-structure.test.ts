@@ -55,7 +55,7 @@ const PATH_GATED_WORKFLOWS = [
   "integration.yml",
   "web-client.yml",
   "research-pipeline.yml",
-  "e2e-lifecycle.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml",
+  "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml",
 ];
 
 describe("split CI workflows retain taxonomy declarations and guard wiring", () => {
@@ -121,7 +121,9 @@ describe("split CI workflows retain taxonomy declarations and guard wiring", () 
       // contract.yml
       "bun run check-contract": "contract.yml",
       // integration.yml
-      "bun run test:integration": "integration.yml",
+      // integration.yml's shards run one subject group's files each
+      // (docs/plans/ci-reduction-engineering.md, part 9).
+      "bun scripts/tests/integration/groups.ts files": "integration.yml",
     };
 
     // backend.yml independently runs the literal command "bun run typecheck"
@@ -286,8 +288,7 @@ describe("split CI workflows retain taxonomy declarations and guard wiring", () 
 
     for (const file of walkTests(join(root, "scripts/tests"))) {
       const content = readFileSync(file, "utf8");
-      // Find e.g. "Runs in the required integration.yml root job via `bun run test:integration`"
-      // or "Runs in the required `unit.yml` job — `bun run test:unit`"
+      // Find e.g. "Runs in the required `unit.yml` job — `bun run test:unit`"
       for (const match of content.matchAll(/Runs in the required `?([a-z0-9.-]+\.yml)`?[^`]*`([^`]+)`/g)) {
         const workflowName = match[1] as string;
         let command = match[2] as string;
@@ -295,7 +296,7 @@ describe("split CI workflows retain taxonomy declarations and guard wiring", () 
         // Normalizations for files that haven't updated to cite the npm script
         if (command === "bun test scripts/tests") command = "bun run test";
         if (command === "bun test scripts/tests/unit") command = "bun run test:unit";
-        if (command === "bun test scripts/tests/integration") command = "bun run test:integration";
+        if (command === "bun test scripts/tests/integration" || command === "bun run test:integration") command = "bun scripts/tests/integration/groups.ts files";
 
         const wfContent = read(workflowName);
         expect(
@@ -318,8 +319,12 @@ describe("split CI workflows retain taxonomy declarations and guard wiring", () 
         const jobs = Object.entries(wf.jobs ?? {});
         expect(jobs.length, `${file} declares at least a changes + main job`).toBeGreaterThanOrEqual(2);
         // web-client.yml also runs the deposit fork job (issue 1778), gated the same way.
+        // A sharded workflow (docs/plans/ci-reduction-engineering.md, parts 6
+        // and 7) adds <name>-shard and <name>-setup beside its fan-in <name>;
+        // ci-shard-fan-in.test.ts holds that shape. They carry the same guard.
         const mainJobs = jobs.filter(([name]) => name !== "changes");
-        expect(mainJobs.length, `${file} declares exactly one non-"changes" job`).toBe(file === "web-client.yml" ? 2 : 1);
+        const checks = mainJobs.filter(([name]) => !mainJobs.some(([other]) => name === `${other}-shard` || name === `${other}-setup`));
+        expect(checks.length, `${file} declares exactly one non-"changes" job besides its shard and setup jobs`).toBe(file === "web-client.yml" ? 2 : 1);
         for (const [name, mainJob] of mainJobs) expect(mainJob.if, `${file}'s ${name} job has an if: guard`).toBeTruthy();
       });
     }

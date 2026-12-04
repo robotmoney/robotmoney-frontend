@@ -6,7 +6,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { CHECK_NAMES, onboardingSweepModels, selectChecks } from "../../lib/smoke-ci-check-select.ts";
+import { BROWSER_REPORT, CHECK_NAMES, browserCheckCommand, onboardingSweepModels, selectChecks } from "../../lib/smoke-ci-check-select.ts";
+import { NOT_STATIC, FIXTURE_SPECS, liveSpecFiles } from "../../web-client/static-specs.ts";
 import { DEFAULT_FAMILY, resolveAgentModel } from "../../lib/model-registry.ts";
 import { resolveModelConfig } from "../../lib/onboarding-eval.ts";
 
@@ -82,5 +83,29 @@ describe("onboardingSweepModels (issue #1731)", () => {
   test("ONBOARDING_SWEEP_MODELS wins over AGENT_MODEL and splits on ':'", () => {
     expect(onboardingSweepModels({ ONBOARDING_SWEEP_MODELS: " a : b ", AGENT_MODEL: "c" })).toEqual(["a", "b"]);
     expect(onboardingSweepModels({ AGENT_MODEL: "c" })).toEqual(["c"]);
+  });
+});
+
+// docs/plans/ci-reduction-engineering.md, part 2: e2e-web's browser check runs
+// the live specs and nothing else, and its report feeds the workflow's count pin.
+describe("the browser check passes exactly the live list", () => {
+  test("its spec arguments are the NOT_STATIC specs that are not fixture specs", () => {
+    const cmd = browserCheckCommand(liveSpecFiles());
+    const specs = cmd.filter((a) => a.endsWith(".spec.ts"));
+    const expected = Object.keys(NOT_STATIC).filter((s) => !FIXTURE_SPECS.includes(s)).map((s) => `frontend/test/browser/${s}.spec.ts`).sort();
+    expect([...specs].sort()).toEqual(expected);
+    expect(cmd.slice(0, 4)).toEqual(["bun", "run", "test:browser", "--"]);
+    expect(cmd).toContain("--reporter=line,json");
+  });
+
+  test("smoke-ci-checks.ts builds the browser check from the live list, with the JSON report e2e-web pins", () => {
+    const src = readFileSync(join(repoRoot, "scripts/smoke-ci-checks.ts"), "utf8");
+    expect(src).toContain("browserCheckCommand(liveSpecFiles())");
+    expect(src).toContain("PLAYWRIGHT_JSON_OUTPUT_FILE: join(repoRoot, BROWSER_REPORT)");
+    expect(readFileSync(join(repoRoot, ".github/workflows/e2e-web.yml"), "utf8")).toContain(BROWSER_REPORT);
+  });
+
+  test("red control: an empty live list is refused, never a run of every spec", () => {
+    expect(() => browserCheckCommand([])).toThrow(/no live spec selected/);
   });
 });
