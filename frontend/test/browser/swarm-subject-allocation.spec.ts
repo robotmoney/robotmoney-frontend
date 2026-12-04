@@ -261,6 +261,10 @@ test("every session pages twelve at a time, and a row opens its swarm average ag
 
   await all.getByRole("button", { name: "Show earlier" }).click();
   await expect(rows).toHaveCount(24);
+  // The one target change on record, under the row of the first session briefed with it.
+  await all.getByRole("button", { name: "Show earlier" }).click();
+  await rows.filter({ hasText: "Nov 4, 2026" }).locator(".mpf__rowpick").click();
+  await expect(all.locator(".sma__chg:not(.is-folding) .mpf__chgnote")).toHaveText("Gold replaces Small Cap Tokens; targets 50 / 7 / 29 / 14 in force from Nov 4.");
   const csv = all.locator('a[download="model-portfolio-sessions.csv"]');
   const href = String(await csv.getAttribute("href"));
   expect(href.startsWith("data:text/csv;charset=utf-8,")).toBe(true);
@@ -302,8 +306,9 @@ test("a chart mark opens its session in the table, by click and by arrow key", a
   await marks.first().click();
   await expect(page.locator(".sma__all .sma__chg")).toHaveCount(0);
 
-  // The one target change on record, and the closed sleeve's band.
-  await expect(history.locator(".sma__flag")).toHaveText("Nov 4: Gold replaces Small Cap Tokens; targets 50 / 7 / 29 / 14 in force");
+  // The closed sleeve's band; the target change is said under its row, not
+  // under the chart (David, 4 Dec).
+  await expect(history.locator(".sma__flag")).toHaveCount(0);
   await expect(history.locator(".sma__bracket")).toHaveText("Oct 25 to Oct 27: no new weights, held at Oct 24");
   await expect(history.locator(".rr-area__legend:not(.mpf__advlegend) li")).toContainText(["Risk-off assets", "Small Cap Tokens", "Crypto", "US equities", "Gold"]);
   await expect(history.locator(".rr-area__legend:not(.mpf__advlegend)")).not.toContainText("until");

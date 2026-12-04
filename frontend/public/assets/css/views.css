@@ -2801,14 +2801,10 @@ a.sv__vfy { text-decoration: none; }
 }
 .sbj__big { margin: 0.5rem 0 0; font-size: 1.25rem; }
 .sbj__more { display: inline-block; margin-top: 0.75rem; font-size: 0.875rem; }
-.sbj__aside { display: inline-flex; align-items: center; gap: 1rem; }
 .sbj__quotes li { font-size: 0.875rem; line-height: 1.6; margin-top: 0.5rem; }
 .sbj__muted, .sbj__muted .rm-tip__btn--text { color: var(--color-text-muted); }
 .sbj__badgebtn { width: auto; height: auto; display: inline-flex; padding: 0; border: 0; border-radius: 0; background: none; cursor: help; text-decoration: none; }
 /* Stance dots: round, because a stance is a reading. */
-.sbj__dots { white-space: nowrap; }
-p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
-.sbj__dots i { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; margin-right: 0.1875rem; vertical-align: middle; }
 /* The chart's head: its two ends and the change, then the range chips. */
 .sbj__headr { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.75rem; }
 .sbj__ends { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 1.75rem; margin: 0; font-size: 0.875rem; color: var(--color-text-muted); }
@@ -2828,7 +2824,9 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .sbj__row { cursor: pointer; }
 .sbj__row:hover .rr-lnk { text-decoration-color: var(--color-text); }
 .sbj__pager .rr-btn { min-height: 2.75rem; }
-.sbj__stays { margin: 0 0 1.5rem; }
+/* While a session collects: the judge's call pending, and who is still to file. */
+.sbj__call { margin: 0 0 0.5rem; }
+.sbj__call .rr-note { margin: 0.5rem 0 0; }
 /* A session in progress, summarised in the first screen. Shared by both
    subject pages (this one and the model portfolio's): the phase chip and the
    heading, then the views so far, the window and the way in, in one hairline
@@ -2916,18 +2914,15 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .sma__disagree-k { margin-top: 1.5rem; }
 .sma__judgement { display: inline-block; margin-top: 1rem; }
 /* Signed views: a count of the seats, its share muted beside it. */
-.sma__part small { display: inline; margin-left: 0.5rem; font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
+.rr-table td.sma__part { white-space: nowrap; }
+.rr-table td.sma__part small { display: inline; margin: 0 0 0 0.5rem; font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
 .sma__nowrap, .sma .rr-table tbody th { white-space: nowrap; }
 .sma__time { display: block; margin-top: 0.125rem; font-family: var(--font-mono); font-size: 0.75rem; font-weight: 400; color: var(--color-text-muted); }
 /* The history is /model-portfolio's frame (.mpf__frame, .mpf__mark,
    .mpf__rule); under it, the lane of target changes and gaps. */
-.sma__lane { position: relative; margin-left: 2.75rem; height: 4.5rem; font-size: 0.875rem; color: var(--color-text-soft); }
+.sma__lane { position: relative; margin-left: 2.75rem; height: 2.75rem; font-size: 0.875rem; color: var(--color-text-soft); }
 .sma__bracket { position: absolute; top: 0.5rem; height: 0.5rem; border: 1px solid var(--color-text-muted); border-bottom: 0; box-sizing: border-box; }
 .sma__bracket span { position: absolute; top: 0.75rem; left: 50%; transform: translateX(-50%); white-space: nowrap; }
-.sma__flag { position: absolute; top: 3rem; transform: translateX(-100%); padding-right: 0.5rem; white-space: nowrap; border-right: 1px dashed var(--color-text-muted); }
-.sma__flag.is-flip { transform: none; padding: 0 0 0 0.5rem; border-right: 0; border-left: 1px dashed var(--color-text-muted); }
-.sma__lane.is-flag { height: 2.5rem; }
-.sma__lane.is-flag .sma__flag { top: 0.5rem; }
 /* A regime is a reading: a round dot and its name. */
 .sma__regcell > span { display: inline-flex; align-items: center; gap: 0.5rem; }
 .sma__regcell i { width: 0.4375rem; height: 0.4375rem; border-radius: 50%; flex: none; }
@@ -2940,8 +2935,8 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .sma__pager > div { align-items: center; gap: 1.25rem; }
 .sma__pager .rr-btn { min-height: 2.75rem; }
 @media (max-width: 860px) {
-  .sma__lane, .sma__lane.is-flag { height: auto; display: grid; gap: 0.5rem; padding-top: 0.5rem; }
-  .sma__bracket, .sma__flag, .sma__flag.is-flip { position: static; transform: none; width: auto !important; height: auto; border: 0; padding: 0; white-space: normal; }
+  .sma__lane { height: auto; display: grid; gap: 0.5rem; padding-top: 0.5rem; }
+  .sma__bracket { position: static; transform: none; width: auto !important; height: auto; border: 0; padding: 0; white-space: normal; }
   .sma__bracket span { position: static; transform: none; white-space: normal; }
 }
 

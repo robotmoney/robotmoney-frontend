@@ -254,7 +254,7 @@ test("the latest session: the judge's call and concerns as recorded, each analys
   await stub(page, { subject: WOON, snapshots: [], sessions: [session(0), session(1), session(2)] });
   await open(page, "woon");
   const latest = page.locator("#latest");
-  await expect(latest.locator(".rr-sec__aside a")).toHaveAttribute("href", /\/swarm\/sessions\/00000000-0000-4000-8000-000000000000$/);
+  await expect(latest.locator("a.rr-sec__aside")).toHaveAttribute("href", /\/swarm\/sessions\/00000000-0000-4000-8000-000000000000$/);
   const judge = latest.locator(".sbj__three > div").nth(0);
   await expect(judge).toContainText("Judge · Themis");
   await expect(judge.locator(".rr-advice-badge--hold")).toHaveText("Hold");
@@ -265,7 +265,7 @@ test("the latest session: the judge's call and concerns as recorded, each analys
   await judge.locator(".sbj__badgebtn").hover();
   await expect(judge.locator(".rm-tip__bub")).toBeVisible();
   await expect(judge.locator(".rm-tip__bub")).toHaveText("The judge advises against acting on this read yet. Advice only: peaq decides what changes.");
-  await expect(page.locator(".sbj__history thead .rm-tip__bub")).toContainText("Advice only: peaq decides");
+  await expect(page.locator(".sbj__history thead .rm-tip__bub").last()).toContainText("Advice only: peaq decides");
   await expect(latest.locator(".sbj__three > div").nth(1)).toContainText("Cautious");
   await expect(latest.locator(".sbj__three > div").nth(2)).toContainText("“Whether Woon should cut risk now”");
   await expect(latest.locator(".rr-meta")).toContainText("3 of 4");
@@ -298,8 +298,12 @@ test("the latest session: the judge's call and concerns as recorded, each analys
   await expect(hist).toHaveCount(3);
   await expect(hist.nth(1).locator(".rr-advice-badge--update")).toHaveText("Update");
   await expect(hist.nth(2)).toContainText("No judgement");
-  // Round dots: a stance is a reading.
-  const dot = await hist.first().locator(".sbj__dots i").first().evaluate((el) => {
+  // Signed views as a count of the seats and its share, not a dot a view:
+  // dots stop reading past a dozen analysts (David, 4 Dec).
+  await expect(hist.first().locator("td.sma__part")).toHaveText(/^\s*\d+ of \d+\s*\d+%\s*$/);
+  await expect(hist.first().locator("td.sma__part i")).toHaveCount(0);
+  // The regime as a round dot and its name: a regime is a reading.
+  const dot = await hist.first().locator(".sma__regcell i").first().evaluate((el) => {
     const cs = getComputedStyle(el);
     return { w: el.getBoundingClientRect().width, r: cs.borderRadius };
   });
@@ -310,20 +314,31 @@ test("the latest session: the judge's call and concerns as recorded, each analys
   await expect(page).toHaveURL(/\/swarm\/sessions\/00000000-0000-4000-8000-000000000001$/);
 });
 
-test("a session in progress: one summary under the facts strip, and none inside the latest session", async ({ page }) => {
+// David, 4 Dec: as the model portfolio's swarm page, one section leads,
+// first after the facts strip: /swarm's live strip, the judge's call pending,
+// who is still to file and the signed views so far. No second block.
+test("a session in progress leads the page: the live strip, the judge pending, who is still to file", async ({ page }) => {
   const open1 = session(9, { id: "c0ffee00-0000-4000-8000-000000000000", state: "collecting", date: iso(0), openedAt: `${iso(0)}T06:52:00.000Z`, publishedAt: null,
     windowClosesAt: new Date(Date.now() + 20 * 3600_000).toISOString(), swarmRecommendation: null, takeCount: 2 });
   await stub(page, { subject: WOON, snapshots: [], sessions: [session(0)], collecting: open1 });
   await open(page, "woon");
-  const live = page.locator(".sbj .rr-live");
-  await expect(live).toHaveCount(1);
-  await expect(live.locator(".rm-sphase")).toHaveText("collecting");
-  await expect(live.locator(".rr-live__h")).toHaveText("Session in progress");
-  await expect(live.locator(".rr-live__facts span", { hasText: "Signed views so far" }).locator("b")).toHaveText("2 of 4");
-  await expect(live.locator(".rr-live__facts span", { hasText: "Closes" }).locator("b")).toHaveText(/UTC$/);
-  await expect(live.locator("a")).toHaveAttribute("href", "/swarm/sessions/c0ffee00-0000-4000-8000-000000000000");
+  await expect(page.locator(".sbj .rr-live")).toHaveCount(0);
+  const latest = page.locator("#latest");
+  const strip = latest.locator(".sma__live");
+  await expect(strip.locator(".rm-sphase")).toHaveText("collecting");
+  await expect(strip).toContainText("2 of 4 signed views filed");
+  await expect(strip).toContainText("Window closes in");
+  await expect(strip.locator("a")).toHaveAttribute("href", "/swarm/sessions/c0ffee00-0000-4000-8000-000000000000");
+  // No date beside the heading to argue with the strip's.
+  await expect(latest.locator(".rr-sec__aside")).toHaveCount(0);
+  await expect(latest.locator(".sbj__call .rr-advice__l")).toHaveText(/^Judge\s*Pending$/);
+  await expect(latest.locator(".sbj__call a")).toHaveText(["Athena", "Woon", "DualMint", "Minds by Animoca Brands"]);
+  await expect(latest.locator(".rr-subhead__h")).toHaveText("Signed views so far");
+  // The published session's call waits for the history; nothing narrates it.
+  await expect(latest.locator(".sbj__three")).toHaveCount(0);
+  await expect(latest).not.toContainText("stays the latest");
   // Directly under the facts strip, before the profile.
-  const order = await live.evaluate((el) => {
+  const order = await latest.evaluate((el) => {
     let p = el.previousElementSibling;
     while (p && p.tagName === "TEMPLATE") p = p.previousElementSibling;
     let n = el.nextElementSibling;
@@ -331,9 +346,6 @@ test("a session in progress: one summary under the facts strip, and none inside 
     return [p?.className, n?.id];
   });
   expect(order).toEqual(["rr-meta", "profile"]);
-  // Not drawn again inside the latest session, which stays the published one.
-  await expect(page.locator("#latest .rm-sphase")).toHaveText("published");
-  await expect(page.locator("#latest .rr-note").first()).toContainText("stays the latest until the one in progress is published");
 });
 
 // David, 30 Nov: a session in progress shows in the first screen, without
@@ -350,7 +362,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     });
     await open(page, "woon");
     await page.evaluate(() => window.scrollTo(0, 0));
-    const box = await page.locator(".sbj .rr-live").boundingBox();
+    const box = await page.locator(".sbj .sma__live").boundingBox();
     expect(box).not.toBeNull();
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
     expect(box!.y + box!.height).toBeLessThanOrEqual(height);
@@ -415,7 +427,7 @@ test("a session is shown on the day it opened, not the day its row was created",
   await stub(page, { subject: WOON, snapshots: [], sessions: [s] });
   await open(page, "woon");
   await expect(page.locator(".sbj__history tbody th a").first()).toHaveText("Oct 1, 2026");
-  await expect(page.locator("#latest .rr-sec__aside a")).toHaveText("Session of Oct 1, 2026");
+  await expect(page.locator("#latest a.rr-sec__aside")).toHaveText("Session of Oct 1, 2026");
   await expect(page.locator(".sbj .rr-meta").first()).toContainText("Oct 1, 2026");
   await expect(page.locator(".sbj")).not.toContainText("Sep 28, 2026");
 });

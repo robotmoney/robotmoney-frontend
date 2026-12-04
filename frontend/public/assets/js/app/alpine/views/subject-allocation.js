@@ -609,11 +609,8 @@ export function registerSubjectAllocation(Alpine) {
         gaps: true,
         shares: at.map((i) => (pts[i].w[b.key] ?? 0) / 100),
       }));
-      const left = this.targetsAsOf ? this.leftOf(this.targetsAsOf) : null;
-      const overlay = left == null ? ""
-        : `<line x1="${(left * 10).toFixed(1)}" x2="${(left * 10).toFixed(1)}" y1="0" y2="100" stroke="#f2f4f9" stroke-opacity="0.7" stroke-width="1" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>`;
       // As /model-portfolio's target history draws its bands.
-      return shareChartSvg({ xs: sx, series, overlay, fillOpacity: 0.8, edges: false });
+      return shareChartSvg({ xs: sx, series, fillOpacity: 0.8, edges: false });
     },
     chartLabel() {
       const s = this.shown();
@@ -660,19 +657,23 @@ export function registerSubjectAllocation(Alpine) {
     // The one change in the targets on record, where it falls on the plot:
     // the sleeves it swapped, read off the sessions either side of it, and
     // the targets it set.
-    flag() {
+    // The change in the targets on record, said once, under the row of the
+    // first session briefed with it (David, 4 Dec: not under the chart): the
+    // sleeves it swapped, read off the sessions either side of it, and the
+    // targets it set.
+    targetsChange() {
       if (!this.targetsAsOf || !this.targets) return null;
-      const left = this.leftOf(this.targetsAsOf);
-      if (left == null) return null;
       const before = [...this.pts].reverse().find((p) => dayOf(p.when) < this.targetsAsOf);
       const after = this.pts.find((p) => dayOf(p.when) >= this.targetsAsOf);
+      if (!after) return null;
       let swap = "";
-      if (before && after) {
+      if (before) {
         const gone = Object.keys(before.w).filter((k) => !(k in after.w));
         const added = Object.keys(after.w).filter((k) => !(k in before.w));
         if (gone.length === 1 && added.length === 1) swap = `${bucketLabel(added[0])} replaces ${bucketLabel(gone[0])}; `;
       }
-      return { left, flip: left < 50, text: `${fmtShort(this.targetsAsOf)}: ${swap}targets ${this.targetsLine()} in force` };
+      const text = `${swap}targets ${this.targetsLine()} in force from ${fmtShort(this.targetsAsOf)}.`;
+      return { id: after.id, text: text.charAt(0).toUpperCase() + text.slice(1) };
     },
     // Stretches with no new weights, where the average holds.
     brackets() {
@@ -689,7 +690,7 @@ export function registerSubjectAllocation(Alpine) {
         };
       }).filter(Boolean);
     },
-    hasLane() { return !!this.flag() || this.brackets().length > 0; },
+    hasLane() { return this.brackets().length > 0; },
 
     // ── the biggest moves ───────────────────────────────────────────────
     // The sessions where the swarm average moved most, within the timeframe:
@@ -762,7 +763,8 @@ export function registerSubjectAllocation(Alpine) {
     rowDetail(p) {
       const i = this.pts.indexOf(p);
       const prev = i > 0 ? this.pts[i - 1] : null;
-      const base = { href: this.sessionHref(p) };
+      const tc = this.targetsChange();
+      const base = { href: this.sessionHref(p), note: tc && tc.id === p.id ? tc.text : "" };
       if (!p.w) return { ...base, bars: [], rows: [] };
       const keys = bucketKeys(prev ? [prev.w, p.w] : [p.w]);
       /** @param {Record<string, number>} w */

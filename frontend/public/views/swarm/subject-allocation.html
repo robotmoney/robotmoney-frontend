@@ -212,12 +212,9 @@
                 </div>
               </div>
               <template x-if="hasLane()">
-                <div class="sma__lane" :class="brackets().length ? '' : 'is-flag'">
+                <div class="sma__lane">
                   <template x-for="b in brackets()" :key="b.key">
                     <div class="sma__bracket" :style="`left:${b.left}%;width:${b.width}%`"><span x-text="b.text"></span></div>
-                  </template>
-                  <template x-if="flag()">
-                    <div class="sma__flag" :class="flag().flip ? 'is-flip' : ''" :style="`left:${flag().left}%`" x-text="flag().text"></div>
                   </template>
                 </div>
               </template>
@@ -275,6 +272,7 @@
                           <template x-if="rowDetail(r).rows.length">
                             <p class="mpf__chgfigs"><template x-for="d in rowDetail(r).rows" :key="d.key"><span><i data-mark="series" aria-hidden="true" :style="`background:${d.hue}`"></i><span x-text="d.label"></span><span class="mpf__chgval" x-text="`${d.was} → ${d.now}`"></span><b :class="`alp__mv ${changeClass(d.d)}`" x-text="changeText(d.d)"></b></span></template></p>
                           </template>
+                          <template x-if="rowDetail(r).note"><p class="mpf__chgnote" x-text="rowDetail(r).note"></p></template>
                           <p class="sma__detailfoot"><a class="rr-lnk" :href="rowDetail(r).href">See full session</a></p>
                         </div></div>
                       </td></tr>

@@ -19,6 +19,7 @@ import { adviceCall, analystAbsent, analystCount, analystSeats, isJudge, judgeHr
 import { VAULT_SUBJECT_ID } from "../../lib/allocation-subject.js";
 import { isLiveState } from "../../lib/session-phase.js";
 import { operatorName } from "../../lib/operator.js";
+import { timeLeft } from "../../lib/relative-time.js";
 import {
   helpers, camelSubject, camelSession, camelTake, withoutFixtureReadings, loadArchiveSubject,
   loadArchiveSession, loadArchiveSnapshot, servesSubjectHistory, loadAllocationFramework,
@@ -139,6 +140,8 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
     nextSessionAt: /** @type {string | null} */ (null),
     // The latest published session's takes.
     latestTakes: /** @type {any[]} */ ([]),
+    // The signed views filed so far in the session collecting, if one is.
+    liveTakes: /** @type {any[]} */ ([]),
     // The history opens on the last month (David, 4 Dec); the chips widen it.
     range: "1m",
     focusTok: /** @type {string | null} */ (null),
@@ -171,7 +174,12 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
         this.framework = fw;
         this.snapshots = snaps;
         this.members = roster;
-        if (this.sessions[0]) this.latestTakes = await this.loadTakes(this.sessions[0]);
+        const [latestTakes, liveTakes] = await Promise.all([
+          this.sessions[0] ? this.loadTakes(this.sessions[0]) : [],
+          this.collecting ? this.loadTakes(this.collecting) : [],
+        ]);
+        this.latestTakes = latestTakes;
+        this.liveTakes = liveTakes;
       } catch (_) {
         this.error = this.subject ? `${this.subject.name} could not be loaded.` : "Subject not found.";
       } finally {
@@ -785,7 +793,7 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
     },
     // The signed views, loudest first, each with the lens its analyst declared.
     viewRows() {
-      return this.latestTakes.slice().sort((a, b) => Number(b.confidence || 0) - Number(a.confidence || 0)).map((t) => {
+      return this.leadTakes().slice().sort((a, b) => Number(b.confidence || 0) - Number(a.confidence || 0)).map((t) => {
         const m = this.memberById(t.memberId) || this.memberById(t.memberHandle);
         const biases = Array.isArray(m?.biases) ? m.biases.filter(Boolean) : [];
         const op = String(m?.operator || "").trim();
@@ -799,7 +807,7 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
           biases: biases.length ? `Stated biases: ${biases.join(", ")}.` : "",
           operator: operatorName(op) || "",
           read: this.takeHref(t),
-          readLabel: `Read ${t.memberName || m?.name || "the analyst"}'s signed view in the session of ${this.fmtDay(this.whenOf(this.latest()))}`,
+          readLabel: `Read ${t.memberName || m?.name || "the analyst"}'s signed view in the session of ${this.fmtDay(this.whenOf(this.leadRow()))}`,
         };
       });
     },
@@ -818,6 +826,27 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
       if (!cut) return v.biases;
       if (!v.biases) return v.lens;
       return `${v.lens}${/[.!?]$/.test(v.lens) ? "" : "."} ${v.biases}`;
+    },
+    // ── the lead: the session collecting, else the latest published ───────
+    // As the model portfolio's swarm page (David, 4 Dec): one section, the
+    // live strip over it while a session collects, the judge's call pending.
+    leadRow() { return this.collecting || this.latest(); },
+    leadTakes() { return this.collecting ? this.liveTakes : this.latestTakes; },
+    windowLeft(/** @type {any} */ s) { return timeLeft(s?.windowClosesAt); },
+    // Analysts yet to file in the session collecting.
+    stillToFile() {
+      const filed = new Set(this.liveTakes.flatMap((t) => [t.memberId, t.memberHandle]).filter(Boolean));
+      return this.members
+        .filter((m) => !isJudge(m) && (m.status ?? "active") === "active" && !filed.has(m.id) && !filed.has(m.handle))
+        .map((m) => ({ id: m.id, name: m.name || m.handle || m.id, href: this.memberHref(m.handle || m.id) }));
+    },
+    // Signed views as a count of the seats and its share: "8 of 9", "89%".
+    // Stance dots stop reading past a dozen analysts (David, 4 Dec).
+    participation(/** @type {any} */ s, /** @type {number} */ n) {
+      const seats = this.seats(s);
+      if (!seats) return { text: String(n), share: "" };
+      const of = Math.max(seats, n);
+      return { text: `${n} of ${of}`, share: `${Math.round((n / of) * 100)}%` };
     },
     absentRows() {
       return analystAbsent(this.rec(this.latest()), this.members).map((id) => ({ id, name: this.memberById(id)?.name || id, href: this.memberHref(id) }));
