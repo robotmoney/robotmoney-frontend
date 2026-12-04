@@ -431,7 +431,7 @@
                             <span class="sig__track">
                               <b class="sig__mid"></b>
                               <template x-for="c in signalCuts()" :key="c"><b class="sig__cut" :style="`left:${c}`"></b></template>
-                              <i class="sig__dot" :style="`left:${r.at};` + (r.kind === 'context' ? '' : `background:${regimeColor(r.regime)}`)"></i>
+                              <i class="sig__dot" :style="`left:${r.at};` + (r.kind === 'context' ? '' : `background:${regimeColor(r.dot)}`)"></i>
                               <!-- The level beside its dot, so it reads without a hover; it
                                    turns to the dot's left near the top end, and just
                                    under the midpoint, where it would sit on the mark. -->
@@ -445,7 +445,7 @@
                           </template>
                           <template x-if="r.v === null">
                             <span class="rr-meta__i" style="font-size:0.72rem" :title="r.about">
-                              <i :style="r.kind === 'context' ? 'background:var(--color-void);box-shadow:inset 0 0 0 1.5px var(--color-text-muted)' : `background:${regimeColor(r.regime)}`" aria-hidden="true"></i>
+                              <i :style="r.kind === 'context' ? 'background:var(--color-void);box-shadow:inset 0 0 0 1.5px var(--color-text-muted)' : `background:${regimeColor(r.dot)}`" aria-hidden="true"></i>
                               <b style="font-weight:400;color:var(--color-text-muted)" x-text="regimeLabel(r.regime)"></b>
                             </span>
                           </template>

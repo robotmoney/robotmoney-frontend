@@ -247,3 +247,32 @@ test("a stubbed v5 answer with null percentiles renders 30 indicator rows, no Na
   // No methodology tag without ?methodology= on the page's URL.
   await expect(page.locator('[data-testid="regime-methodology"]')).toHaveCount(0);
 });
+
+// Issue 1785 (owner, 2026-12-01): under v5 the label is cut on compositeRank, so the Market context's composite
+// dot takes the band the composite's own level sits in: grey from 0.33 up to 0.67. Here the rank reads risk-on
+// and the composite sits at 0.52, so the dot is neutral grey while the label stays risk-on. Panel dots keep
+// their own label's colour. An answer with no compositeRank keeps the label's colour on the dot.
+test("v5: the Market context's composite dot takes the band the composite sits in, not the rank's label", async ({ page }) => {
+  await stub(page);
+  const dto = v5Dto() as any;
+  dto.latest = { ...dto.latest, composite: 0.52, compositeRank: 0.91, regime: "risk_on", macroRegime: "risk_off", bucketThresholds: null };
+  await page.route("**/api/dashboards/regime-snapshots*", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(dto) }));
+  await page.goto("/");
+  await navigate(page, "/regime");
+  const lead = page.locator("#composite .sig__row.is-lead .sig__dot");
+  await expect(lead).toHaveCSS("background-color", "rgb(126, 136, 158)");
+  await expect(page.locator("#index-macro .sig__dot")).toHaveCSS("background-color", "rgb(255, 122, 41)");
+});
+
+test("an answer with no compositeRank colours the Market context's composite dot by its label", async ({ page }) => {
+  await stub(page);
+  const dto = regimeDto() as any;
+  dto.latest = { ...dto.latest, composite: 0.52, regime: "risk_off", bucketThresholds: null };
+  delete dto.latest.compositeRank;
+  await page.route("**/api/dashboards/regime-snapshots*", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(dto) }));
+  await page.goto("/");
+  await navigate(page, "/regime");
+  await expect(page.locator("#composite .sig__row.is-lead .sig__dot")).toHaveCSS("background-color", "rgb(255, 122, 41)");
+});

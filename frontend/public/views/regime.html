@@ -158,7 +158,7 @@
                     <span class="sig__track">
                       <b class="sig__mid"></b>
                       <template x-for="c in signalCuts()" :key="c"><b class="sig__cut" :style="`left:${c}`"></b></template>
-                      <i class="sig__dot" :style="`left:${r.at};` + (r.kind === 'context' ? '' : `background:${regimeColor(r.regime)}`)"></i>
+                      <i class="sig__dot" :style="`left:${r.at};` + (r.kind === 'context' ? '' : `background:${regimeColor(r.dot)}`)"></i>
                             <!-- The reading beside its dot, so it reads without a hover; it
                                  turns to the dot's left near the top end, and just
                                  under the midpoint, where it would sit on the mark. -->

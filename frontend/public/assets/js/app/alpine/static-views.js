@@ -147,6 +147,10 @@ export function camelSession(raw) {
       if (!rs) return null;
       return {
         composite: rs.composite,
+        // The composite's rank since inception, the series a v5 label is cut on
+        // (issue 1798). Market context colours the composite's dot by its own
+        // band when the rank is there, and by the label when it is not (1822).
+        compositeRank: rs.compositeRank ?? rs.composite_rank ?? null,
         compositePercentile: rs.compositePercentile ?? rs.composite_percentile,
         regime: rs.regime,
         macroRegime: rs.macroRegime ?? rs.macro_regime,

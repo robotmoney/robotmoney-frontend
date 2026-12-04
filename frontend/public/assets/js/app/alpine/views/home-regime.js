@@ -15,7 +15,7 @@ import { api, ROUTES } from "../../lib/api.js";
 import { dialModelOf, rankWords, regimeDialValid } from "../../lib/regime-dial.js";
 import { bandRuns, dateTicks, denseDays, lineChartSvg, nearestSample, stepAt } from "../../lib/line-chart.js";
 import { REGIME } from "../../lib/chart-theme.js";
-import { COMPOSITE_AREA, REGIME_BAND_BG, REGIME_BG_LEGEND } from "./shared.js";
+import { COMPOSITE_AREA, REGIME_BAND_BG, REGIME_BG_LEGEND, compositeDotColor } from "./shared.js";
 
 const YEAR_DAYS = 365;
 // A little past the year, so the run the regime is in can start before it.
@@ -144,7 +144,8 @@ export function registerHomeRegime(Alpine) {
         let k = year.n - 1;
         while (k > 0 && year.values[k] == null) k--;
         const v = year.values[k];
-        return v == null ? null : { left: (k / Math.max(1, year.n - 1)) * 100, top: (1 - v) * 100 };
+        const { riskOff, riskOn } = this.cuts();
+        return v == null ? null : { left: (k / Math.max(1, year.n - 1)) * 100, top: (1 - v) * 100, color: compositeDotColor(v, riskOff, riskOn) };
       },
       yearLabel() {
         if (!year) return "";
@@ -164,7 +165,8 @@ export function registerHomeRegime(Alpine) {
           regimeColor: regime ? REGIME[regime] : REGIME.neutral,
           label: "Composite",
           value: v == null ? "—" : v.toFixed(2),
-          color: v == null ? REGIME.neutral : v >= COMPOSITE_AREA.base ? COMPOSITE_AREA.above.line : COMPOSITE_AREA.below.line,
+          // The dot takes the band the composite sits in; the line and fill split at the median.
+          color: compositeDotColor(v, this.cuts().riskOff, this.cuts().riskOn),
         };
       },
     };
