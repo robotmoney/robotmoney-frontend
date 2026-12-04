@@ -108,7 +108,7 @@ function localOverride() {
     if (q.get("vault") === "sim") { sessionStorage.setItem(OVERRIDE_KEY, "sim"); return { fund: null, queue: null }; }
     const fund = q.get("fund");
     const queue = q.get("queue");
-    const isAddr = (a) => typeof a === "string" && /^0x[0-9a-fA-F]{40}$/.test(a);
+    const isAddr = (/** @type {unknown} */ a) => typeof a === "string" && /^0x[0-9a-fA-F]{40}$/.test(a);
     if (isAddr(fund) && isAddr(queue)) {
       sessionStorage.setItem(OVERRIDE_KEY, JSON.stringify({ fund, queue }));
       return { fund, queue };
@@ -157,7 +157,7 @@ export function isSimulated(m = MANIFEST) {
   return !m.fund || !m.queue;
 }
 
-/** A Basescan link for a transaction or an address. */
+/** A Basescan link for a transaction or an address. @param {string} hashOrAddress @param {typeof MANIFEST} [m] */
 export function explorerUrl(hashOrAddress, m = MANIFEST) {
   const kind = hashOrAddress.length === 66 ? "tx" : "address";
   return `${m.explorer}/${kind}/${hashOrAddress}`;

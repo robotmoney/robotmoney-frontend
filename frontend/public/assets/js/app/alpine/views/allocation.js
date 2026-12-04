@@ -27,6 +27,7 @@
 import { api, ROUTES } from "../../lib/api.js";
 import { ALLOCATION_SUBJECT_ID } from "../../lib/allocation-subject.js";
 import { PALETTE } from "../../lib/chart-theme.js";
+import { DEFAULT_FLOW } from "../../lib/deposit/manifest.js";
 import { sessionSummary } from "../../lib/session-summary.js";
 import { shareChartSvg } from "../../lib/share-chart.js";
 import { changeClass, changeLabel, fmtPctTrimBare } from "../../lib/weight-change.js";
@@ -468,6 +469,15 @@ export function registerAllocationView(Alpine) {
       return "background:var(--color-text-muted)";
     },
 
+    // ── ways to use it ────────────────────────────────────────────────────
+    // How often deposit and redemption requests fill, from the vault's own
+    // flow settings (lib/deposit/manifest.js).
+    batchLine() {
+      const s = Number(DEFAULT_FLOW.epochLength);
+      if (s === 3600) return "Deposits and redemptions fill in hourly batches.";
+      if (s % 3600 === 0) return `Deposits and redemptions fill in batches every ${s / 3600} hours.`;
+      return "";
+    },
     inceptionLabel() { return this.inception() ? fmtDay(this.inception()) : "–"; },
     staleText() {
       const at = this.stale?.at;

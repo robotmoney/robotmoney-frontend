@@ -2938,7 +2938,7 @@ a.sv__vfy { text-decoration: none; }
   border-bottom: 1px solid var(--color-border); background: var(--color-void); }
 .mpf .a2-hero__viz { position: absolute; inset: 0; z-index: 0; }
 /* The hero's own rule closes it; the strip under it draws no second line. */
-.mpf .a2-hero + .mpf__body .mpf__meta { border-top: 0; padding-top: 1.125rem; }
+.mpf .a2-hero + .mpf__body .mpf__meta, .vlt .a2-hero + .vlt__body .vlt__meta { border-top: 0; padding-top: 1.125rem; }
 .mpf .a2-hero__viz svg { display: block; width: 100%; height: 100%; }
 .mpf .a2-hero__inner { position: relative; z-index: 2; width: 100%; max-width: 80rem; margin-inline: auto; padding: 7rem 1.5rem 2.5rem; box-sizing: border-box; }
 .mpf .a2-hero__title { margin: 0 0 1.25rem; }
@@ -3172,6 +3172,97 @@ a.sv__vfy { text-decoration: none; }
   .mpf .mpf__changes { min-width: 0; }
   .mpf .mpf__changes th, .mpf .mpf__changes td { white-space: normal; }
   .mpf .mpf__chg { max-width: none; padding-inline: 1rem; }
+}
+
+/* ===== RM-224: Robot Money Vault (/vault) ===== */
+/* The one vault's page (views/robotmoney-vault.html), ported from the
+   VaultFinal board's page-local block. Built on the rr-* record system. */
+.vlt { background: var(--color-void); color: var(--color-text); padding: 0 0 5rem; font-family: var(--font-sans); }
+.vlt .a2-hero { position: relative; width: 100%; min-height: 29rem; display: flex; align-items: center; overflow: hidden; border-bottom: 1px solid var(--color-border); background: var(--color-void); }
+.vlt .a2-hero__viz { position: absolute; inset: 0; z-index: 0; }
+.vlt .a2-hero__viz svg { display: block; width: 100%; height: 100%; }
+/* The text keeps to the left half, so the lede ends before the ring art
+   begins: the column narrows, the text never takes a max-width (RM-217). */
+.vlt .a2-hero__inner { position: relative; z-index: 2; width: 100%; max-width: 80rem; margin-inline: auto; padding: 2.5rem 1.5rem; box-sizing: border-box;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 3rem; }
+.vlt .a2-hero__inner > * { grid-column: 1; }
+.vlt .a2-hero__title { font-family: var(--font-display); font-weight: 700; text-transform: uppercase; letter-spacing: -0.01em; line-height: 1.05; margin: 0 0 1.25rem; }
+.vlt .a2-hero__lede { margin: 0; max-width: none; font-size: 1.0625rem; line-height: 1.65; color: var(--color-text-muted); }
+.vlt__acts { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: center; margin-top: 2rem; }
+/* Full width, its 77rem column set by the padding: the clip edge is then the
+   window's, so a first-column tip nudged inside the page is never cut off. */
+.vlt__body { padding: 0 max(1.5rem, calc((100% - 77rem) / 2)); overflow-x: clip; }
+.vlt__box { margin: 0.5rem 0 0; padding: 0.875rem 1rem; border: 1px solid var(--color-border); background: var(--color-surface); font-size: 0.875rem; line-height: 1.6; color: var(--color-text-soft); }
+.vlt__box .rr-k { display: inline; margin-right: 0.75rem; }
+.vlt__box--warn { border-color: color-mix(in srgb, var(--color-warn) 45%, transparent); }
+.vlt__box--row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; }
+.vlt__box--row .rr-btn { min-height: 2.75rem; }
+.vlt__box .vlt__k--warn { color: var(--color-warn); }
+.vlt__block { margin-top: 2.25rem; }
+/* A chart with no series yet: the ghost holds the chart's height. */
+.vlt__chart { min-height: 17.75rem; border-bottom: 1px solid var(--color-border-light); }
+.vlt__ring { width: 11.5rem; height: 11.5rem; }
+.vlt__legend li:last-of-type { border-bottom: 0; }
+.vlt__legend-empty { margin: 0; color: var(--color-text-muted); }
+.vlt__nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: 2.25rem 3rem; margin-top: 2.25rem; }
+.vlt .rr-dl { margin: 0; }
+.vlt .rr-dl > div { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 1rem; padding: 0.625rem 0; border-bottom: 1px solid var(--color-border); font-size: 0.875rem; }
+.vlt .rr-dl > div:last-of-type { border-bottom: 0; }
+.vlt .rr-dl dt { color: var(--color-text-soft); }
+.vlt .rr-dl dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: tabular-nums; text-align: right; color: var(--color-text); }
+.vlt .rr-dl dd.is-empty { color: var(--color-text-muted); }
+.vlt .rr-dl dd.is-text { font-family: var(--font-sans); }
+.vlt__addr { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0.5rem 0.75rem; }
+.vlt__hold, .vlt__model, .vlt__rb { min-width: 44rem; }
+.vlt__hold th, .vlt__hold td, .vlt__model th, .vlt__model td, .vlt__rb th, .vlt__rb td { white-space: nowrap; }
+.vlt__hold i, .vlt__model i { display: inline-block; width: 0.4375rem; height: 0.4375rem; margin-right: 0.5rem; vertical-align: 0.1em; }
+.vlt__hold i.vlt__hollow, .vlt__model i.vlt__hollow { background: transparent; border: 1px solid var(--color-text-muted); box-sizing: border-box; }
+.vlt__hold i.vlt__cash { background: var(--color-text-soft); }
+.vlt__grp th, .vlt__grp td { padding-top: 1rem; font-weight: 500; color: var(--color-text); }
+.vlt__hold tbody th[scope="row"] { padding-left: 1.5rem; font-weight: 400; }
+.vlt__hold .vlt__tot th[scope="row"] { padding-left: 0.625rem; }
+.vlt .q.is-empty, .vlt td.is-empty { color: var(--color-text-muted); }
+.vlt td.vlt__none { text-align: left; white-space: normal; padding-top: 1rem; padding-bottom: 1rem; }
+.vlt td.vlt__none--fact { display: table-cell; }
+/* No rebalance rows yet: the table fits the column, so its one fact line
+   reads without scrolling on a phone. */
+.vlt .vlt__rb--empty { min-width: 0; }
+@media (max-width: 640px) { .vlt .vlt__rb--empty th { white-space: normal; padding-inline: 0.3125rem; } }
+.vlt td.vlt__none--fact .rm-nodata__h { display: block; margin-bottom: 0.375rem; color: var(--color-text-muted); }
+.vlt td.vlt__none--fact .vlt__fact { display: block; font-family: var(--font-sans); font-size: 0.875rem; color: var(--color-text-soft); }
+.vlt__tot th, .vlt__tot td { font-weight: 500; color: var(--color-text); }
+.vlt__lede { margin: 0 0 1.5rem; }
+.vlt__facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); gap: 2.5rem 3rem; }
+.vlt__facts .rr-subhead { margin-bottom: 0.25rem; }
+.vlt__legal { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); gap: 0.75rem 3rem; }
+.vlt__legal p { margin: 0; font-size: 0.875rem; line-height: 1.65; color: var(--color-text-muted); }
+.vlt__faq .rr-disc:last-child > .rr-disc__btn { border-bottom: 0; }
+.vlt__faq p { margin: 0; font-size: 0.875rem; line-height: 1.65; color: var(--color-text-soft); }
+.vlt__swarmline { margin: 0.75rem 0 0; }
+.vlt__badges { display: inline-flex; flex-wrap: wrap; gap: 0.5rem; }
+.vlt .rm-chips { align-self: center; }
+.vlt #important { border-bottom: 0; }
+.vlt__updated { margin: 0.75rem 0 0; font-size: 0.875rem; color: var(--color-text-muted); }
+.vlt__aside { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 1.25rem; margin: 0; font-size: 0.875rem; color: var(--color-text-muted); }
+/* Download (CSV) is a button that reads as the record pages' links. */
+.vlt .vlt__linkbtn { padding: 0; border: 0; border-bottom: 1px solid var(--color-link-line); border-radius: 0; background: none; font: inherit; color: var(--color-link); cursor: pointer; }
+.vlt .vlt__linkbtn:hover, .vlt .vlt__linkbtn:focus-visible { border-bottom-color: var(--color-link); }
+.vlt .rr-dl dt .rm-tip__btn--text { font: inherit; color: inherit; }
+.vlt .vlt__badgebtn { width: auto; height: auto; display: inline-flex; padding: 0; border: 0; border-radius: 0; background: none; cursor: help; text-decoration: none; }
+.vlt .rm-tip__bub { width: min(24rem, 80vw); max-width: min(24rem, calc(100vw - 2rem)); }
+/* On a phone the bubble is the shared pinned sheet, edge to edge, so a tip
+   keeps to two lines. */
+@media (max-width: 699px) { .vlt .rm-tip__bub { width: auto; max-width: none; } }
+/* Under 900px the ring would sit behind the text: the art drops to a band
+   below it instead. */
+@media (max-width: 899px) {
+  .vlt .a2-hero { flex-direction: column; align-items: stretch !important; min-height: 0; }
+  .vlt .a2-hero__inner { display: block; }
+  .vlt .a2-hero__viz { position: relative; inset: auto; order: 2; height: 11rem; margin-top: -1rem; }
+}
+@media (max-width: 640px) {
+  .vlt .a2-hero__title { font-size: 2.75rem; }
+  .vlt__acts .btn-primary { width: 100%; justify-content: center; }
 }
 
 /* ── Shared patterns (RM-225, the 30 Nov swarm handoff) ─────────────────────

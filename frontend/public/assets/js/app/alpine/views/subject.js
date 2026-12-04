@@ -46,6 +46,7 @@ const HISTORY_PAGE = 12;
 const STANCE_ORDER = ["bullish", "constructive", "neutral", "cautious", "bearish"];
 // Our own subjects link to their product page instead of a homepage (RM-221).
 const PRODUCT_PAGES = {
+  "robotmoney-vault": { href: "/vault", label: "Robot Money Vault", lead: "Holdings, performance and deposits" },
   "robotmoney-treasury": { href: "/treasury", label: "Treasury", lead: "Holdings, buybacks and fees" },
 };
 // Our own subjects, by id. Their homepage field points at an old page.

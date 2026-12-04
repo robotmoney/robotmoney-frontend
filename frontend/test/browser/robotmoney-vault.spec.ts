@@ -1,0 +1,287 @@
+// /vault, the Robot Money Vault (RM-224): the one vault on Base, rmFUND.
+// API-stubbed, entered through /index.html, so it runs on a plain static
+// server over frontend/public as well as on a live stack.
+//
+// The fund is stubbed exactly as backend/src/chain/flow-vault.ts shapes GET
+// /api/public/flow/vault; production answers 404 {"enabled":false} while the
+// flow feature is off, and the page must keep every block's frame then.
+// The pure readings are unit-tested in scripts/tests/unit/robotmoney-vault.test.ts.
+import { expect, test, type Page, type Route } from "@playwright/test";
+import { navigate } from "./navigation.ts";
+
+const json = (body: unknown, status = 200) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
+const ZERO = "0x0000000000000000000000000000000000000000";
+const USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
+const holding = (index: number, kind: string, adapter: string, token: string, targetBps: string, held = "0") =>
+  ({ index, kind, active: true, capBps: "5000", adapter, token, pool: ZERO, held, targetBps });
+
+function fund(over: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: 1,
+    indexedThrough: { block: 23950123, hash: `0x${"ab".repeat(32)}`, time: "2026-11-26T10:00:00.000Z" },
+    vault: {
+      navUsdc: "2999344", navObservedAt: "1795686600", totalShares: "2999344000000000000000000",
+      tvlCapUsdc: "1000000000", roomAtLastGoodNavUsdc: "997000656", perDepositCapUsdc: "100000000", exitFeeBps: "10",
+      pricePerMillionSharesUsdc: "0", priceBinding: false, idleUsdc: "2999344",
+      holdings: [
+        holding(0, "0", "0x1ccaa5fd0cd17df9f1e4c278bf372476dd86be55", USDC, "2500"),
+        holding(1, "0", "0x1420381b3bf85a669a9be73bc5ec14c76a73ca24", USDC, "2000"),
+        holding(2, "0", "0x74d61d7417a47bd4f15ea7338383c86527bda065", USDC, "1500"),
+        holding(3, "1", ZERO, "0x4200000000000000000000000000000000000006", "2000"),
+        holding(4, "1", ZERO, "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf", "2000"),
+      ],
+      keeperConfigured: true, queuePaused: false, queuePausedUntil: "0", depositsStopped: false, windDown: false,
+      epoch: "412", settleableAt: "1795689000", cancelCutoff: "1795687380",
+      ...over,
+    },
+  };
+}
+const ALLOCATION = { asOf: "2026-11-04", strategy: [
+  { label: "Conservative DeFi Yield", targetPct: 50 }, { label: "Protocol Tokens", targetPct: 7 },
+  { label: "Real World Assets", targetPct: 29 }, { label: "Hard Assets", targetPct: 14 },
+], buckets: [] };
+const SESSION = {
+  id: "4ea2e17a-bcd5-40ac-be8c-ae27918826f7", date: "2026-11-29", subjectId: "robotmoney-vault", state: "published",
+  swarmRecommendation: {
+    type: "position_actions", stances: { neutral: 2, cautious: 5 }, meanConfidence: 0.62,
+    quorum: { active: 9, submitted: 7, absent: 2 }, absent: [], release_safety: { release: "hold", concerns: [] },
+  },
+};
+
+// `vault`: a fund payload; "dormant", the flow feature off (health says
+// enabled:false, and the fund route answers 404 enabled:false); "down", a
+// failed read (the fund route answers 503).
+async function stub(page: Page, vault: unknown = fund(), health = "ok") {
+  await page.route("**/api/**", (route: Route) => route.fulfill({ status: 503, body: "down" }));
+  await page.route("**/api/public/flow/vault", (route) =>
+    route.fulfill(vault === "dormant" ? json({ schemaVersion: 1, enabled: false, error: "flow feature is not enabled" }, 404)
+      : vault === "down" ? json({ error: "flow vault unavailable" }, 503) : json(vault)));
+  await page.route("**/api/public/flow/health", (route) =>
+    route.fulfill(vault === "dormant"
+      ? json({ schemaVersion: 1, status: "idle", enabled: false, reason: "flow index is not configured" })
+      : json({ schemaVersion: 1, status: health, indexedThrough: { block: 1, hash: "0x1", time: "2026-11-26T10:00:00.000Z" }, ageSeconds: health === "stale" ? 900 : 60, maxAgeSeconds: 300 })));
+  await page.route("**/api/dashboards/allocation", (route) => route.fulfill(json(ALLOCATION)));
+  await page.route("**/api/swarm/sessions**", (route) => route.fulfill(json({ sessions: [SESSION], nextCursor: null })));
+}
+
+async function open(page: Page) {
+  await page.goto("/index.html");
+  await navigate(page, "/vault");
+  await expect(page.locator("section.vlt h1")).toHaveText("Robot Money Vault");
+}
+
+function failOnErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() !== "error") return;
+    const text = m.text();
+    // The harness's first render of /index.html, and stubbed 404s and 503s.
+    if (text.includes("views/index.html.html") || text.startsWith("Failed to load resource")) return;
+    errors.push(text);
+  });
+  page.on("pageerror", (e) => errors.push(e.stack || e.message));
+  return errors;
+}
+
+// Open every tooltip on the page and report any that is cut off by a
+// clipping ancestor, runs off the window, or takes more than two lines.
+async function badTips(page: Page) {
+  const tips = page.locator("section.vlt .rm-tip");
+  const bad: unknown[] = [];
+  for (let i = 0; i < (await tips.count()); i++) {
+    const t = tips.nth(i);
+    if (!(await t.isVisible())) continue;
+    await t.locator(".rm-tip__btn").hover();
+    await page.waitForTimeout(200);
+    const r = await t.evaluate((el) => {
+      const b = el.querySelector(".rm-tip__bub") as HTMLElement;
+      const rc = b.getBoundingClientRect();
+      const cs = getComputedStyle(b);
+      const lines = Math.round((b.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)) / parseFloat(cs.lineHeight));
+      let cut = rc.left < 0 || rc.right > innerWidth;
+      if (cs.position !== "fixed") for (let a = b.parentElement; a; a = a.parentElement) {
+        if (getComputedStyle(a).overflowX === "visible") continue;
+        const ar = a.getBoundingClientRect();
+        if (rc.left < ar.left - 0.5 || rc.right > ar.right + 0.5) cut = true;
+      }
+      return { tip: (b.textContent || "").slice(0, 40), lines, cut };
+    });
+    if (r.cut || r.lines > 2) bad.push(r);
+    await page.mouse.move(0, 0);
+  }
+  return bad;
+}
+
+const meta = (page: Page, label: string) => page.locator("[data-vault-meta] .rr-meta__i").filter({ hasText: label });
+const TEAL = "rgb(95, 179, 161)"; // Risk-off assets
+const LIME = "rgb(181, 224, 90)"; // Crypto (cyan until Dec 4)
+
+test("/vault from the fund: its figures, holdings by sleeve in each sleeve's hue, the model rescaled, the swarm", async ({ page }) => {
+  const errors = failOnErrors(page);
+  await stub(page);
+  await open(page);
+
+  await expect(meta(page, "Status").locator("b")).toHaveText("Pilot");
+  await expect(meta(page, "Share price").locator("b")).toHaveText("1.0000 USDC");
+  await expect(meta(page, "Net assets").locator("b")).toHaveText("$3.00");
+  await expect(page.locator(".vlt__updated").first()).toHaveText("Last updated Nov 26, 2026, 10:00 UTC");
+  await expect(page.locator("[data-vault-dormant]")).toBeHidden();
+  await expect(page.locator("[data-vault-pilot]")).toContainText("Deposits are capped at 100 USDC each and 1,000 USDC in all.");
+  await expect(page.locator("[data-vault-stale]")).toHaveCount(0);
+
+  // No share price history is served: the frame holds, with the one reading.
+  await expect(page.locator('[data-vault-chart="performance"] .rm-nodata__h')).toHaveText("Not enough data yet");
+  await expect(page.locator('[data-vault-chart="performance"] .rm-nodata__d')).toContainText("1.0000 USDC");
+
+  // Nothing invested yet: all cash, and every weight known.
+  await expect(page.locator("[data-vault-cash]")).toBeVisible();
+  await expect(page.locator(".vlt__legend li").first()).toContainText("Cash (USDC)100.0%");
+  const groups = page.locator(".vlt__hold .vlt__grp th");
+  await expect(groups).toHaveText(["Risk-off assets", "Crypto", "Not invested"]);
+  const rows = page.locator(".vlt__hold tbody tr:not(.vlt__grp):not(.vlt__tot) th");
+  await expect(rows).toHaveText(["USDC lending", "USDC lending", "USDC lending", "WETH", "cbBTC", "Cash (USDC)"]);
+  await expect(page.locator(".vlt__hold tbody tr:not(.vlt__grp):not(.vlt__tot) td:nth-of-type(1)")).toHaveText(["Aave", "Compound", "Moonwell", "In the vault", "In the vault", "In the vault"]);
+  // A holding wears its sleeve's hue, a declared series mark; cash is not a sleeve.
+  const hues = await page.locator(".vlt__hold tbody tr th i").evaluateAll((els) => els.map((e) => [getComputedStyle(e).backgroundColor, e.getAttribute("data-mark"), e.getBoundingClientRect().width]));
+  expect(hues.slice(0, 4).map((h) => h[0])).toEqual([TEAL, TEAL, TEAL, TEAL]);
+  expect(hues.slice(4, 7).map((h) => h[0])).toEqual([LIME, LIME, LIME]);
+  expect(hues.every((h) => (h[2] as number) > 0)).toBe(true);
+  await expect(page.locator(".vlt__hold .vlt__tot td").first()).toHaveText("$3.00");
+
+  // Against the model: the model's targets, rescaled over the two sleeves held.
+  const model = page.locator(".vlt__model tbody tr");
+  await expect(model.locator("th").first()).toHaveText("Risk-off assets");
+  await expect(model.nth(0).locator("td")).toHaveText(["50.0%", "87.7%", "60.0%", "0.0%"]);
+  await expect(model.nth(1).locator("td")).toHaveText(["7.0%", "12.3%", "40.0%", "0.0%"]);
+  await expect(model.nth(2).locator("td")).toHaveText(["29.0%", "Not held", "Not held", "Not held"]);
+  await expect(page.locator(".vlt__lede")).toHaveText("The vault holds the model's two on-chain sleeves, risk-off assets and crypto, at its own 60 / 40 target.");
+
+  // The swarm block, from the vault subject's newest published session.
+  await expect(page.locator("#swarm .rr-meta__i").filter({ hasText: "Latest session" }).locator("a")).toHaveAttribute("href", `/swarm/sessions/${SESSION.id}`);
+  await expect(page.locator("#swarm .sv__stance-badge").first()).toHaveText("cautious");
+  await expect(page.locator("#swarm .rr-meta__i").filter({ hasText: "Judge advised" }).locator(".rr-advice-badge--hold")).toHaveText("Hold");
+  await expect(page.locator(".vlt__rb tbody td .vlt__fact")).toHaveText("The vault trades toward its target: risk-off assets 60%, crypto 40%.");
+  await expect(page.locator(".vlt__swarmline")).toHaveText("Five of the seven views are cautious and two neutral. Mean self-rated confidence 62%.");
+  await expect(page.locator('#swarm a[href="/swarm/subjects/robotmoney-vault"]')).toHaveCount(1);
+
+  // The fact sheet reads the fund's caps and fee, and the manifest's addresses.
+  await expect(page.locator("#facts dd").filter({ hasText: "0.1%" })).toHaveCount(1);
+  await expect(page.locator('#contracts a[href^="https://basescan.org/address/0x"]')).toHaveCount(2);
+  // rmUSDC is deprecated (30 Nov 2026): nothing on the page links it.
+  await expect(page.locator('section.vlt a[href^="/vault/"]')).toHaveCount(0);
+  await expect(page.locator("section.vlt")).not.toContainText("rmUSDC");
+  expect(errors).toEqual([]);
+});
+
+const SECTIONS = ["performance", "holdings", "history", "rebalances", "model-portfolio", "swarm", "facts", "faq", "important"];
+
+test("the flow feature off (production today): a calm empty page, every block framed, and the fund never asked for", async ({ page }) => {
+  const errors = failOnErrors(page);
+  await stub(page, "dormant");
+  let fundReads = 0;
+  page.on("request", (r) => { if (r.url().includes("/api/public/flow/vault")) fundReads++; });
+  await open(page);
+
+  await expect(page.locator("[data-vault-dormant]")).toContainText("No figures yet.");
+  await expect(page.locator("[data-vault-dormant] a")).toHaveAttribute("href", /^https:\/\/basescan\.org\/address\/0x/);
+  // Not an outage: no warning, no Try again.
+  await expect(page.locator("[data-vault-stale]")).toHaveCount(0);
+  await expect(page.locator("section.vlt").getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await expect(page.locator("section.vlt")).not.toContainText("could not be read");
+  for (const label of ["Status", "Share price", "Net assets", "Remaining capacity"]) await expect(meta(page, label).locator("b")).toHaveText("–");
+  await expect(page.locator('[data-vault-chart="performance"] .rm-nodata__h')).toHaveText("No data yet");
+  await expect(page.locator('[data-vault-chart="performance"] .rm-nodata__d')).toHaveText("Shares are priced in USDC at each hourly batch.");
+  await expect(page.locator('[data-vault-chart="history"] .rm-nodata__h')).toHaveText("No data yet");
+  await expect(page.locator(".vlt__ring .rm-nodata__h")).toHaveText("No data yet");
+  await expect(page.locator("[data-vault-holdings-line]")).toHaveText("Risk-off assets are lent on Aave, Compound and Moonwell; crypto is held as WETH and cbBTC.");
+  await expect(page.locator(".vlt__rb tbody td .rm-nodata__h")).toHaveText("No data yet");
+  await expect(page.locator(".vlt__rb tbody td .vlt__fact")).toHaveText("The vault trades toward its own target over risk-off assets and crypto.");
+  // The model's own targets still read; nothing of the vault is invented.
+  await expect(page.locator(".vlt__model tbody tr").nth(0).locator("td")).toHaveText(["50.0%", "–", "–", "–"]);
+  expect(await page.locator("section.vlt .rr-sec").evaluateAll((els) => els.map((e) => e.id))).toEqual(SECTIONS);
+  expect(fundReads).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test("a failed read says so once per block, and Try again reads the fund again", async ({ page }) => {
+  const errors = failOnErrors(page);
+  await stub(page, "down");
+  let reads = 0;
+  page.on("request", (r) => { if (r.url().includes("/api/public/flow/vault")) reads++; });
+  await open(page);
+
+  await expect(page.locator("[data-vault-stale]")).toContainText("Not current");
+  await expect(page.locator("[data-vault-stale]")).toContainText("The vault's figures could not be read.");
+  await expect(page.locator("[data-vault-dormant]")).toBeHidden();
+  for (const label of ["Status", "Share price", "Net assets", "Remaining capacity"]) await expect(meta(page, label).locator("b")).toHaveText("–");
+  await expect(page.locator('[data-vault-chart="performance"] .rm-nodata__h')).toHaveText("No data available");
+  // Holdings states it once, beside the ring; the ring and table hold their frames.
+  await expect(page.locator("#holdings")).toContainText("could not be read");
+  expect((await page.locator("#holdings").innerText()).match(/could not be read/g)).toHaveLength(1);
+  await expect(page.locator(".vlt__ring .rm-nodata__h")).toHaveText("No data available");
+  await expect(page.locator(".vlt__hold tbody td.vlt__none")).toHaveText("–");
+  expect(await page.locator("section.vlt .rr-sec").evaluateAll((els) => els.map((e) => e.id))).toEqual(SECTIONS);
+
+  const before = reads;
+  await page.locator("[data-vault-stale] .rr-btn").click();
+  await expect.poll(() => reads).toBeGreaterThan(before);
+  expect(errors).toEqual([]);
+});
+
+test("a fund payload the page cannot read is a failed read, not figures", async ({ page }) => {
+  await stub(page, { schemaVersion: 1, indexedThrough: null, vault: { navUsdc: "n/a" } });
+  await open(page);
+  await expect(page.locator("[data-vault-stale]")).toContainText("could not be read");
+  await expect(meta(page, "Net assets").locator("b")).toHaveText("–");
+});
+
+test("stops and staleness name themselves: deposits stopped, the vault full, an index gone stale", async ({ page }) => {
+  await stub(page, fund({ depositsStopped: true }));
+  await open(page);
+  await expect(meta(page, "Status").locator(".rm-sphase")).toHaveText("Deposits stopped");
+  await expect(page.locator("[data-vault-stop]")).toContainText("Redemptions still work.");
+  await expect(page.locator("[data-vault-pilot]")).toHaveCount(0);
+
+  await page.unrouteAll();
+  await stub(page, fund({ roomAtLastGoodNavUsdc: "0" }), "stale");
+  await open(page);
+  await expect(meta(page, "Status").locator(".rm-sphase")).toHaveText("Vault full");
+  await expect(page.locator("[data-vault-stop]")).toContainText("at its 1,000 USDC cap");
+  await expect(page.locator("[data-vault-stale]")).toContainText("The figures are from Nov 26, 2026, 10:00 UTC.");
+});
+
+test("every tooltip opens whole, first column included, in two lines at most", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await stub(page);
+  await open(page);
+  expect(await badTips(page)).toEqual([]);
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("nothing overflows the page; the wide tables scroll inside their box", async ({ page }) => {
+    await stub(page);
+    await open(page);
+    await expect(page.locator(".vlt__hold tbody tr").first()).toBeVisible();
+    const widths = await page.evaluate(() => ({
+      page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      wraps: [...document.querySelectorAll(".vlt .rr-tablewrap")].map((w) => ({ table: w.querySelector("table")!.className, scrolls: w.scrollWidth > w.clientWidth })),
+    }));
+    expect(widths.page).toBe(0);
+    // The holdings and model tables scroll in their box; the empty rebalances
+    // table fits, so its fact line reads whole, and so does the FAQ's table of
+    // what protects the money.
+    expect(widths.wraps.map((w) => [/vlt__(hold|model|rb|protect)/.exec(w.table)![1], w.scrolls])).toEqual([["hold", true], ["rb", false], ["model", true], ["protect", false]]);
+    // The judge's chip sits beside its label on the strip's one hairline row,
+    // as every other figure does, and inside the page.
+    const judged = page.locator("#swarm .rr-meta__i").filter({ hasText: "Judge advised" });
+    const [label, chip] = await Promise.all([judged.boundingBox(), judged.locator(".rr-advice-badge").boundingBox()]);
+    expect(Math.abs(chip!.y + chip!.height / 2 - (label!.y + label!.height / 2))).toBeLessThan(4);
+    expect(chip!.x + chip!.width).toBeLessThanOrEqual(390);
+    // The lede ends above the hero art, which drops below the text.
+    const [lede, art] = await Promise.all([page.locator(".vlt .a2-hero__lede").boundingBox(), page.locator(".vlt .a2-hero__viz").boundingBox()]);
+    expect(art!.y).toBeGreaterThanOrEqual(lede!.y + lede!.height);
+    expect(await badTips(page)).toEqual([]);
+  });
+});
