@@ -73,6 +73,35 @@ RUN mkdir -p /home/agent/.local/bin \
     && git config --global user.name "member-agent" \
     && git init -q /home/agent
 ENV PATH="/home/agent/.local/bin:${PATH}"
+
+# Issue 1814: OpenCode's own plugin dependency, baked in. On every start
+# OpenCode 1.18.1 forks a "background dependency install" of
+# @opencode-ai/plugin into ~/.config/opencode (config/config.ts, lines 437 to
+# 454). It runs npm's Arborist in-process (core/src/npm.ts, lines 80 to 108),
+# on the same JavaScript thread that reads the model stream. On a fresh HOME
+# that install (about 120 MB of downloads) held each member's model stream for
+# 3 to 4 minutes, past the 120 s member limit. The install is skipped when
+# node_modules exists and package-lock.json lists every declared dependency
+# under packages[""] (npm.ts, lines 147 to 183). This step produces exactly
+# those files, with OpenCode's own options (savePrefix "", ignoreScripts, a
+# prod dependency) and the .gitignore OpenCode writes there (config.ts,
+# ensureGitignore), pinned to the OpenCode version above.
+#
+# It lives under HOME on purpose: that is the only config directory OpenCode
+# installs into here. The member HOME is a named volume that
+# ensureMemberVolume (scripts/agent/member-agent.ts) creates EMPTY, and Docker
+# copies the image's /home/agent into an empty named volume on its first
+# mount, so a new member gets these files. A volume that already ran
+# OpenCode once already holds a finished install.
+ARG NPM_VERSION=10.9.2
+RUN mkdir -p /home/agent/.config/opencode \
+    && cd /home/agent/.config/opencode \
+    && printf 'node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore' > .gitignore \
+    && bun x --bun "npm@${NPM_VERSION}" install --save-prefix= --ignore-scripts --save-prod \
+         --no-audit --no-fund --no-update-notifier --loglevel=error "@opencode-ai/plugin@${OPENCODE_VERSION}" \
+    && jq -e --arg v "${OPENCODE_VERSION}" '.packages[""].dependencies["@opencode-ai/plugin"] == $v' package-lock.json \
+    && test -d node_modules/@opencode-ai/plugin \
+    && rm -rf /home/agent/.npm /home/agent/.bun /home/agent/.cache
 WORKDIR /home/agent
 
 ENTRYPOINT ["opencode"]
