@@ -7,7 +7,7 @@
 // once and writes the day's reading into two places:
 //
 //   - the page's "Data for machine readers" <noscript> block: the reading, the
-//     26 indicators, as text and a table;
+//     30 indicators, as text and a table;
 //   - the route's schema.org Dataset: the date and each headline figure.
 //
 // It is as fresh as the last prerender, and it says its date. The prerender
@@ -70,9 +70,13 @@ export function regimeSnapshotHtml(latest: Latest | null | undefined): string {
   const { lo, hi } = cuts(latest);
   const panels = panelsOf(latest);
   const idx = panels.map((p) => `${PANEL_LABEL[p] || p} index ${fix2(latest[p + "Index"])}`).join(", ");
+  // The label is cut on the composite's rank since inception when the row
+  // carries one (v5, issue 1798); an older row's composite is the label series.
+  const ranked = typeof latest.compositeRank === "number";
+  const rankText = ranked ? `. The label is cut on its rank among every day since 2018, ${esc(fix2(latest.compositeRank))}` : "";
   const out: string[] = [];
   out.push(`<h3>The regime on ${esc(longDate(latest.date))}</h3>`);
-  out.push(`<p>${esc(REGIME_LABEL[latest.regime] || latest.regime || "No reading")}. Composite ${esc(fix2(latest.composite))}, on a scale of 0 (risk-off) to 1 (risk-on): below ${esc(fix2(lo))} reads risk-off, above ${esc(fix2(hi))} risk-on, neutral between. A new label holds after 5 consecutive trading days in its bucket, or at once on a single-day move larger than 2σ. ${esc(idx)}, each from 0 (risk-off) to 1 (risk-on). The composite is the equal-weight mean of the panel indices it includes: macro, on-chain and equity factor.</p>`);
+  out.push(`<p>${esc(REGIME_LABEL[latest.regime] || latest.regime || "No reading")}. Composite ${esc(fix2(latest.composite))}, on a scale of 0 (risk-off) to 1 (risk-on)${rankText}: below ${esc(fix2(lo))} reads risk-off, above ${esc(fix2(hi))} risk-on, neutral between. A new label holds after 5 consecutive trading days in its bucket, or at once on a single-day move larger than 2σ. ${esc(idx)}, each from 0 (risk-off) to 1 (risk-on). The composite is the equal-weight mean of the panel indices it includes: macro, on-chain and equity factor.</p>`);
 
   const inds: Latest[] = Array.isArray(latest.indicators) ? latest.indicators : [];
   if (inds.length) {
@@ -108,8 +112,9 @@ export function withLiveRegime(ldJson: string, latest: Latest | null | undefined
   const unit = { minValue: 0, maxValue: 1 };
   ds.dateModified = latest.date;
   ds.variableMeasured = [
-    pv("Regime", REGIME_LABEL[latest.regime] || latest.regime, { description: "The composite's reading: risk-on, neutral or risk-off.", valueReference: { "@type": "DefinedTermSet", name: "Regime states", hasDefinedTerm: ["Risk-on", "Neutral", "Risk-off"].map((t) => ({ "@type": "DefinedTerm", name: t })) } }),
-    pv("Composite", typeof latest.composite === "number" ? +latest.composite.toFixed(4) : null, { ...unit, description: "The mean of the macro and on-chain panel indices." }),
+    pv("Regime", REGIME_LABEL[latest.regime] || latest.regime, { description: "The label cut on the composite's rank: risk-on, neutral or risk-off.", valueReference: { "@type": "DefinedTermSet", name: "Regime states", hasDefinedTerm: ["Risk-on", "Neutral", "Risk-off"].map((t) => ({ "@type": "DefinedTerm", name: t })) } }),
+    pv("Composite", typeof latest.composite === "number" ? +latest.composite.toFixed(4) : null, { ...unit, description: "The equal-weight mean of the macro, on-chain and equity factor panel indices." }),
+    pv("Composite rank", typeof latest.compositeRank === "number" ? +latest.compositeRank.toFixed(4) : null, { ...unit, description: "Where the composite ranks among every kept daily composite since 2018; the label is cut on it, below 0.33 risk-off, above 0.67 risk-on." }),
     ...panelsOf(latest).map((p) => pv(`${PANEL_LABEL[p] || p} index`, typeof latest[p + "Index"] === "number" ? +latest[p + "Index"].toFixed(4) : null, unit)),
   ].filter(Boolean);
   // Every "<" escaped, as seo.js does, so the block can never close its script.

@@ -196,7 +196,7 @@ export const PUBLIC_ENDPOINTS: AgentEndpoint[] = [
     path: ROUTES.dashboards.regimeSnapshots,
     summary: "Daily cross-asset risk-on / risk-off classifier",
     description:
-      "The regime classifier: a composite score in 0..1 per day, its 3-year rolling percentile, the label (risk_off, neutral or risk_on, bucketed on the percentile at 0.33 and 0.67), the macro / onchain / equity-factor indicator panels behind it, and, on request, the backtests. If all you want is today's reading it is `latest.composite` and `latest.regime`. `range` trims the history; the correlation matrices ride on `latest` whatever the range, and the backtests come only with `include=backtest`. `source` says which read path produced the response: `regime_snapshots` (the current-view table) or `ledger` (the immutable run ledger). `methodology` picks the line of one methodology version: without it the response is the served main line; `v5` is a methodology computed and published beside it, with its own indicators, a composite ranked against its whole record, no trailing percentile (`compositePercentile` is null) and a hypothetical backtest. A response to a request that names a methodology carries it back in `methodology`. This is where regime outputs live; the raw inputs are under /api/public/analytics/.",
+      "The regime classifier (methodology v5): a composite score in 0..1 per day (`composite`, the equal-weight mean of the three panel indices), its rank since inception (`compositeRank`, the mid-rank of the composite within every kept composite to date, 0..1), the label (risk_off, neutral or risk_on, cut on `compositeRank` at 0.33 and 0.67), the macro / onchain / equity-factor indicator panels behind it (30 indicators), and, on request, the backtest. Panel weights are refit every day; `compositeRank` is null on the v3 and v4 lines, whose label is cut as before. `compositePercentile` and the panel percentiles are null: v5 has no trailing percentile. If all you want is today's reading it is `latest.regime`, `latest.composite` and `latest.compositeRank`. `range` trims the history; the correlation matrices ride on `latest` whatever the range, and the backtests come only with `include=backtest`. The backtest is hypothetical: each label trades at the close of the day that set it. `source` says which read path produced the response: `regime_snapshots` (the current-view table) or `ledger` (the immutable run ledger). `methodology` names the line the response holds; the request parameter picks an earlier version's line (`v3`, `v4`). This is where regime outputs live; the raw inputs are under /api/public/analytics/.",
     backs: ["/regime", "/regime/indicators", "/regime-detection"],
     params: [
       {
@@ -214,7 +214,7 @@ export const PUBLIC_ENDPOINTS: AgentEndpoint[] = [
       {
         name: "methodology",
         in: "query",
-        description: "A regime methodology version: `v3`, `v4` or `v5`. Omitted, the served main line. `v5` is the line published beside it. Any other value is a 400 that lists the allowed values.",
+        description: "A regime methodology version: `v3`, `v4` or `v5`. Omitted, the served line, `v5`. `v3` and `v4` are earlier lines, kept and readable. Any other value is a 400 that lists the allowed values.",
         example: "v5",
       },
     ],
@@ -764,6 +764,7 @@ export const EXCLUDED_ROUTES: Record<string, string> = {
   [ROUTES.comments.create]: "write; anonymous POST, rate limited, no reason to advertise to crawlers",
   [ROUTES.dashboards.submissions]: "write; anonymous intake moderated from /admin",
   [ROUTES.projects.adminUpdate]: "admin write",
+  [ROUTES.dashboards.optimizers]: "the /optimizers page's own feed (issue 1767), a labelled hypothetical recomputation; serving it to agents, MCP or SEO is out of that issue's scope",
   [ROUTES.dashboards.list2]: "work in progress; /list2 is noindex in seo.js and the endpoint answers an intermittent 500 in production, so it is not stable enough to publish",
   [ROUTES.swarm.waitlist]: "write; interest capture",
   [ROUTES.swarm.apply]: "write; onboarding flow, documented at /docs/investment-swarm/participation",

@@ -5,7 +5,7 @@
 // declarations and their publication lags, and that a day never reads a value
 // dated after it. The byte-for-byte reproduction is tests/regime-v5-golden.test.ts.
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ALL_PANELS,
@@ -31,11 +31,13 @@ import {
   fitPanelWeights,
   keptDayOf,
   keptRegimeRows,
+  panelMean,
   parseRawHistory,
   prepareRegimeInputs,
   requireComplete,
   runRegime,
   scoreDays,
+  servedComposite,
   smoothRegimes,
   toHistory,
   walkForward,
@@ -72,7 +74,7 @@ describe("REGIME_BACKTEST_RULES (issue 1753)", () => {
       expect(JSON.stringify(withRow)).toBe(JSON.stringify(plain));
     }
     // runRegime passes the row of the version it computes: its v4 backtest is the default one.
-    expect(JSON.stringify(v4.backtest)).toBe(JSON.stringify(requireComplete(runRegime(raw)).backtest));
+    expect(JSON.stringify(v4.backtest)).toBe(JSON.stringify(requireComplete(runRegime(raw, { version: "v4" })).backtest));
   });
 
   test("the v5 row holds exactly the golden's rule set", () => {
@@ -229,7 +231,7 @@ describe("the day (issue 1753)", () => {
     const later = computeKeptRegime(smallRaw(), { ...small, asof: addDays(START, cut), start: START, kept });
     const i = cut;
     expect(same(later.record.composite[i]!, first.record.composite[i]!)).toBe(true);
-    expect(same(later.record.compositeMean[i]!, first.record.compositeMean[i]!)).toBe(true);
+    expect(same(later.record.compositeRank![i]!, first.record.compositeRank![i]!)).toBe(true);
     expect(later.record.regime[i]).toBe(first.record.regime[i]!);
     for (const p of ALL_PANELS) expect(later.record.panelRegimes[p]![i]).toBe(first.record.panelRegimes[p]![i]!);
     // It publishes exactly one row, its own day; the first run publishes every day that has a composite mean.
@@ -258,7 +260,9 @@ describe("the kept record (issue 1753)", () => {
   const record = deriveKeptRecord(axis, days);
   const dayAt = new Map(days.map((d) => [d.date, d]));
 
-  test("the composite mean is the mean of the panels present; undefined on a gap or when none is present", () => {
+  test("the composite is the mean of the panels present; undefined on a gap or when none is present", () => {
+    // Issue 1798: compositeMean is a deprecated alias of the composite, the same array.
+    expect(record.compositeMean).toBe(record.composite);
     axis.forEach((date, i) => {
       const d = dayAt.get(date);
       const present = d ? PANELS.map((p) => d.panelIndices[p]!).filter(Number.isFinite) : [];
@@ -273,31 +277,32 @@ describe("the kept record (issue 1753)", () => {
     expect(record.compositeMean[22]!).toBeCloseTo((d22.panelIndices["macro"]! + d22.panelIndices["onchain"]!) / 2, 15);
   });
 
-  test("the composite is the mid-rank within every kept mean up to the day, defined from the 30th mean", () => {
+  test("compositeRank is the composite's mid-rank within every kept mean up to the day, defined from the 30th mean", () => {
+    const rank = record.compositeRank!;
     const seen: number[] = [];
     axis.forEach((_, i) => {
-      const m = record.compositeMean[i]!;
+      const m = record.composite[i]!;
       if (!Number.isFinite(m)) {
-        expect(record.composite[i]!).toBeNaN();
+        expect(rank[i]!).toBeNaN();
         return;
       }
       seen.push(m);
       if (seen.length < 30) {
-        expect(record.composite[i]!).toBeNaN();
+        expect(rank[i]!).toBeNaN();
         return;
       }
       const below = seen.filter((v) => v < m).length;
       const equal = seen.filter((v) => v === m).length;
-      expect(record.composite[i]!).toBe((below + 0.5 * equal) / seen.length);
+      expect(rank[i]!).toBe((below + 0.5 * equal) / seen.length);
     });
     // 30 means are present on day 31 (days 0..31 without the gap and the empty day).
-    expect(record.composite[30]!).toBeNaN();
-    expect(Number.isFinite(record.composite[31]!)).toBe(true);
-    expect(record.composite).toEqual(rollingPercentileRank(record.compositeMean, Infinity));
+    expect(rank[30]!).toBeNaN();
+    expect(Number.isFinite(rank[31]!)).toBe(true);
+    expect(rank).toEqual(rollingPercentileRank(record.composite, Infinity));
   });
 
-  test("labels equal smoothRegimes on the composite and on each panel index", () => {
-    expect(record.regime).toEqual(smoothRegimes(record.composite, bucketFn));
+  test("labels equal smoothRegimes on compositeRank and on each panel index", () => {
+    expect(record.regime).toEqual(smoothRegimes(record.compositeRank!, bucketFn));
     for (const p of ALL_PANELS) expect(record.panelRegimes[p]).toEqual(smoothRegimes(record.panelIndices[p]!, bucketFn));
     expect(record.regime.filter((l) => l !== null).length).toBeGreaterThan(40);
   });
@@ -308,6 +313,7 @@ describe("the kept record (issue 1753)", () => {
     const shorter = deriveKeptRecord(axis.slice(0, 60), days.filter((d) => d.date <= axis[59]!));
     for (let i = 0; i < 60; i++) {
       expect(same(shorter.composite[i]!, record.composite[i]!)).toBe(true);
+      expect(same(shorter.compositeRank![i]!, record.compositeRank![i]!)).toBe(true);
       expect(shorter.regime[i]).toBe(record.regime[i]!);
     }
   });
@@ -437,7 +443,7 @@ describe("runRegime with version v5 (issue 1753)", () => {
     // Its backtest is the v5 rule row's.
     expect(run.backtest!.eth!.composite!.sample_split_date).toBe("2024-01-31");
     // A v4 run of the same input is unchanged by v5: it reads INDICATORS and carries no registry.
-    const v4 = requireComplete(runRegime(raw));
+    const v4 = requireComplete(runRegime(raw, { version: "v4" }));
     expect(v4.registry).toBeUndefined();
     expect(buildReport(v4).indicators.length).toBe(26);
   });
@@ -450,7 +456,7 @@ describe("runRegime with version v5 (issue 1753)", () => {
     expect(engine.dateAxis).toEqual(run.dateAxis);
     for (let i = 0; i <= last; i++) {
       expect(same(engine.composite[i]!, run.result.composite[i]!)).toBe(true);
-      expect(same(engine.compositeMean![i]!, run.result.compositeMean![i]!)).toBe(true);
+      expect(same(engine.compositeRank![i]!, run.result.compositeRank![i]!)).toBe(true);
       expect(engine.regime[i]).toBe(run.result.regime[i]!);
       for (const panel of PANELS) {
         expect(same(engine.panelIndices[panel]![i]!, run.result.panelIndices[panel]![i]!)).toBe(true);
@@ -459,6 +465,44 @@ describe("runRegime with version v5 (issue 1753)", () => {
     }
     expect(engine.weightsByPanel).toEqual(run.result.weightsByPanel);
     expect(engine.weightFitDate).toBe(asof);
+  });
+
+  // Issue 1798: the composite is the 1/n panel mean and compositeRank its rank. The stored cell keeps the rank, and
+  // servedComposite, the one read-time mapping, serves both from a stored row.
+  test("servedComposite maps every labelled stored row to the kept record's composite and its stored rank, bit for bit", () => {
+    const kept = run.keptRun!;
+    const { record } = kept;
+    const at = new Map(record.dateAxis.map((d, i) => [d, i]));
+    const rows = keptRegimeRows(kept, { source: "fixture" });
+    const labelled = rows.filter((r) => r.regime != null);
+    expect(labelled.length).toBeGreaterThan(1000);
+    for (const r of labelled) {
+      const i = at.get(r.date)!;
+      // The stored cell is the rank (no stored byte changes); the label is cut on it.
+      expect(Object.is(r.composite, record.compositeRank![i]!)).toBe(true);
+      const served = servedComposite(r);
+      expect(Object.is(served.compositeRank, r.composite)).toBe(true);
+      expect(Object.is(served.composite, record.composite[i]!), r.date).toBe(true);
+      expect(Object.is(served.composite, record.compositeMean[i]!)).toBe(true);
+      expect(Object.is(served.composite, panelMean(PANELS.map((p) => record.panelIndices[p]![i]!), "rebase"))).toBe(true);
+    }
+    // The report names both figures under v5; the composite is the mean.
+    const report = buildReport(run);
+    expect(Object.is(report.regime.composite, record.composite[last]!)).toBe(true);
+    expect(Object.is((report.regime as { compositeRank?: number | null }).compositeRank, record.compositeRank![last]!)).toBe(true);
+  });
+
+  test("servedComposite maps the 2026-11-30 stage row to the composite 0.3202961894102495 and compositeRank 0.018465909090909092", () => {
+    const stage = { date: "2026-11-30", version: "v5", composite: 0.018465909090909092, macroIndex: 0.33213364572366744, onchainIndex: 0.29613291189648355, factorIndex: 0.3326220106105975 };
+    // The audit's 0.32029618941024945 is the plain float sum over 3. The platform's mean is compensated (D78): the
+    // exactly rounded mean, one ulp above it, the number the kept record averaged and ranked.
+    expect(servedComposite(stage)).toEqual({ composite: 0.3202961894102495, compositeRank: 0.018465909090909092 });
+    expect((stage.macroIndex + stage.onchainIndex + stage.factorIndex) / 3).toBe(0.32029618941024945);
+    expect(Math.abs(servedComposite(stage).composite! - 0.32029618941024945)).toBeLessThanOrEqual(Number.EPSILON);
+    // A panel missing that day is left out of the mean (v5's missing-panel rule "rebase").
+    expect(servedComposite({ ...stage, factorIndex: null }).composite).toBe(panelMean([stage.macroIndex, stage.onchainIndex], "rebase"));
+    // v3 and v4 store the mean: served as is, with no rank.
+    for (const version of ["v3", "v4", null, "v2"]) expect(servedComposite({ ...stage, version })).toEqual({ composite: stage.composite, compositeRank: null });
   });
 
   test("an input naming the VIX_TERM denominator keeps it; one that omits it reads the VIX stream", () => {
@@ -474,7 +518,7 @@ describe("runRegime with version v5 (issue 1753)", () => {
     expect(term(fromVix).rank).toBe(0.5);
     expect(term(own).rank).toBe(0.5);
     // Under v4 the same extra series change nothing.
-    expect(JSON.stringify(buildReport(requireComplete(runRegime({ ...raw, [V5_INPUT_IDS.vix3m]: vix3m }, { asof }))))).toBe(JSON.stringify(buildReport(requireComplete(runRegime(raw, { asof })))));
+    expect(JSON.stringify(buildReport(requireComplete(runRegime({ ...raw, [V5_INPUT_IDS.vix3m]: vix3m }, { asof, version: "v4" }))))).toBe(JSON.stringify(buildReport(requireComplete(runRegime(raw, { asof, version: "v4" })))));
   });
 });
 
@@ -505,35 +549,127 @@ describe("bun run regime --methodology v5 (issue 1753)", () => {
 });
 
 // ── No private copy of an SDK function on the v5 path ───────────────────────
+//
+// Since issue 1765 the kept record is a driver of the staged regime engine
+// (src/engine/history.ts) over the stages the daily recompute runs, so the unit
+// checked is every file of src/engine plus analyze/kept-regime.ts, as one. Each
+// step the kept path runs is one SDK function: defined once in src, in its own
+// module, and read by import by every other file of the unit that calls it.
+// The unit holds no ranking, correlation, sort or square root of its own; the
+// compensated sums (D78) live only in the combine stage, and the correlation
+// weights are read only by the fit stage.
 
-describe("the kept-record module is built from the SDK's own functions (issue 1753)", () => {
-  const source = readFileSync(join(import.meta.dir, "../src/analyze/kept-regime.ts"), "utf8");
-  const imported = (name: string, from: string) => new RegExp(`import \\{[^}]*\\b${name}\\b[^}]*\\} from "${from.replace(/[.]/g, "\\.")}"`).test(source);
+const SRC = join(import.meta.dir, "../src");
+// Every .ts file under src/<dir> (all of src for ""), as a path relative to src.
+const tsUnder = (dir: string): string[] =>
+  readdirSync(join(SRC, dir), { withFileTypes: true }).flatMap((e) => {
+    const rel = dir === "" ? e.name : `${dir}/${e.name}`;
+    return e.isDirectory() ? tsUnder(rel) : e.name.endsWith(".ts") ? [rel] : [];
+  });
+const ENGINE_FILES = tsUnder("engine");
+const UNIT_FILES = [...ENGINE_FILES, "analyze/kept-regime.ts"];
+// Each step and the one src module that defines it.
+const STEPS: readonly (readonly [name: string, home: string])[] = [
+  ["rollingPercentileRank", "transform/math.ts"],
+  ["inverseCorrelationWeights", "transform/math.ts"],
+  ["deriveSeries", "transform/derived.ts"],
+  ["prepareRegimeInputs", "prepare.ts"],
+  ["fitPanelWeights", "engine/fit.ts"],
+  ["weightedMeanOnDay", "engine/combine.ts"],
+  ["panelMean", "engine/combine.ts"],
+  ["smoothRegimes", "engine/combine.ts"],
+];
+const FORBIDDEN = ["pearson", "correlation(", "capWeights", "Math.sqrt", ".sort("];
+// The compensated sums of the panel index, the composite mean and the fast-track sigma.
+const COMPENSATED = ["ddDiv", "dotDD", "sumDD", "meanAndSampleSd"];
+const ONLY_IN: readonly (readonly [text: string, home: string])[] = [
+  ...COMPENSATED.map((t) => [t, "engine/combine.ts"] as const),
+  ["inverseCorrelationWeights", "engine/fit.ts"],
+];
 
-  test("fitPanelWeights, weightedMeanOnDay, deriveSeries, smoothRegimes and rollingPercentileRank are read by import and called", () => {
-    for (const [name, from] of [
-      ["fitPanelWeights", "./compute.ts"],
-      ["weightedMeanOnDay", "./compute.ts"],
-      ["smoothRegimes", "./compute.ts"],
-      ["panelMean", "./compute.ts"],
-      ["deriveSeries", "../transform/derived.ts"],
-      ["rollingPercentileRank", "../transform/math.ts"],
-      ["prepareRegimeInputs", "../prepare.ts"],
-    ] as const) {
-      expect(imported(name, from), `${name} from ${from}`).toBe(true);
-      expect(source.includes(`${name}(`), `${name} is called`).toBe(true);
-      // No local definition under the same name.
-      expect(new RegExp(`(function|const|let)\\s+${name}\\b`).test(source), `${name} defined locally`).toBe(false);
+const defines = (src: string, name: string) => new RegExp(`(function|const|let|class)\\s+${name}\\b`).test(src);
+const calls = (src: string, name: string) => new RegExp(`\\b${name}\\(`).test(src);
+// The src-relative module each named import of `src` (a file at `file`) comes from.
+function importsOf(file: string, src: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const m of src.matchAll(/import\s*\{([^}]*)\}\s*from\s*"(\.[^"]+)"/g)) {
+    const parts = [...file.split("/").slice(0, -1), ...m[2]!.split("/")];
+    const path: string[] = [];
+    for (const p of parts) if (p === "..") path.pop(); else if (p !== ".") path.push(p);
+    for (const n of m[1]!.split(",")) {
+      const name = n.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0]!;
+      if (name) out.set(name, path.join("/"));
     }
+  }
+  return out;
+}
+
+/** Every way the unit (src-relative path to source) repeats an SDK step; `all` is every src file. */
+function unitProblems(unit: Record<string, string>, all: Record<string, string>): string[] {
+  const out: string[] = [];
+  for (const [name, home] of STEPS) {
+    const at = Object.keys(all).filter((f) => defines(all[f]!, name));
+    if (at.length !== 1 || at[0] !== home) out.push(`${name} is defined in ${at.join(", ") || "no file"}, not once in ${home}`);
+    if (!Object.values(unit).some((src) => calls(src, name))) out.push(`${name} is called nowhere in the unit`);
+    for (const [file, src] of Object.entries(unit)) {
+      if (file === home || !calls(src, name)) continue;
+      if (importsOf(file, src).get(name) !== home) out.push(`${file} calls ${name} without importing it from ${home}`);
+    }
+  }
+  for (const [file, src] of Object.entries(unit)) {
+    for (const f of FORBIDDEN) if (src.includes(f)) out.push(`${file} contains ${f}`);
+    for (const [text, home] of ONLY_IN) if (file !== home && src.includes(text)) out.push(`${file} reads ${text}, which only ${home} may`);
+  }
+  return out;
+}
+
+const read = (f: string) => readFileSync(join(SRC, f), "utf8");
+const ALL_SRC = Object.fromEntries(tsUnder("").map((f) => [f, read(f)]));
+const UNIT = Object.fromEntries(UNIT_FILES.map((f) => [f, read(f)]));
+
+describe("the kept record is built from the engine's stages and the SDK's own functions (issues 1753, 1765)", () => {
+  test("the unit is every engine file plus kept-regime.ts, each read, and the definition scan reads all of src", () => {
+    expect(Object.keys(ALL_SRC).length).toBeGreaterThan(60);
+    expect(ALL_SRC["transform/math.ts"]).toBeDefined();
+    expect(ENGINE_FILES).toEqual(expect.arrayContaining(["engine/prepare.ts", "engine/score.ts", "engine/fit.ts", "engine/combine.ts", "engine/history.ts", "engine/cache.ts", "engine/run-model.ts"]));
+    for (const f of UNIT_FILES) expect(UNIT[f]!.length, f).toBeGreaterThan(200);
   });
 
-  test("it defines no weighting, ranking, correlation or smoothing of its own", () => {
-    for (const forbidden of ["inverseCorrelationWeights", "pearson", "correlation(", "capWeights", "ddDiv", "dotDD", "sumDD", "Math.sqrt", ".sort("]) {
-      expect(source.includes(forbidden), forbidden).toBe(false);
-    }
-    // run.ts routes v5 to it rather than repeating it.
-    const run = readFileSync(join(import.meta.dir, "../src/run.ts"), "utf8");
-    expect(run.includes('import { computeKeptRegime, withDerivedSeries, type KeptRegimeRun } from "./analyze/kept-regime.ts"')).toBe(true);
+  test("each step is defined once in its own module and read by import wherever the unit calls it", () => {
+    expect(unitProblems(UNIT, ALL_SRC)).toEqual([]);
+    // The kept driver and its record run the stages: kept-regime.ts reads the engine.
+    const kept = importsOf("analyze/kept-regime.ts", UNIT["analyze/kept-regime.ts"]!);
+    for (const name of ["keptHistory", "keptScores", "keptFits", "keptRecord", "keptDay"]) expect(kept.get(name), name).toBe("engine/history.ts");
+  });
+
+  test("it defines no weighting, ranking, correlation or smoothing of its own, and neither do run.ts and compute.ts", () => {
+    // run.ts routes every model through runModel rather than repeating a stage.
+    const run = read("run.ts");
+    expect(importsOf("run.ts", run).get("runModel")).toBe("engine/run-model.ts");
+    expect(calls(run, "runModel")).toBe(true);
+    for (const name of ["rollingPercentileRank", "fitPanelWeights", "weightedMeanOnDay", "computeRegime", "computeKeptRegime", "prepareRegimeInputs"]) expect(calls(run, name), `run.ts calls ${name}`).toBe(false);
     expect(run.includes("rollingPercentileRank")).toBe(false);
+    // computeRegime is the recompute driver behind its two argument forms.
+    const compute = read("analyze/compute.ts");
+    expect(importsOf("analyze/compute.ts", compute).get("recomputeHistory")).toBe("engine/history.ts");
+    for (const [name] of STEPS) expect(defines(compute, name) || calls(compute, name), `compute.ts repeats ${name}`).toBe(false);
+    for (const f of [...FORBIDDEN, ...COMPENSATED]) expect(compute.includes(f), f).toBe(false);
+  });
+
+  test("red control: a planted private copy, a call without its import, a sort and a compensated sum outside the combine stage are each flagged", () => {
+    const planted = {
+      ...UNIT,
+      "engine/planted-rank.ts": "export function rollingPercentileRank(xs: number[]) { return [...xs].sort(); }\n",
+      "engine/planted-call.ts": "export const w = (s: never) => fitPanelWeights(s, [], 0);\n",
+      "analyze/kept-regime.ts": `${UNIT["analyze/kept-regime.ts"]}\nconst m = (ws: number[]) => ddValue(sumDD(ws));\n`,
+    };
+    const all = { ...ALL_SRC, "engine/planted-rank.ts": planted["engine/planted-rank.ts"] };
+    expect(unitProblems(planted, all)).toEqual([
+      "rollingPercentileRank is defined in transform/math.ts, engine/planted-rank.ts, not once in transform/math.ts",
+      "engine/planted-rank.ts calls rollingPercentileRank without importing it from transform/math.ts",
+      "engine/planted-call.ts calls fitPanelWeights without importing it from engine/fit.ts",
+      "analyze/kept-regime.ts reads sumDD, which only engine/combine.ts may",
+      "engine/planted-rank.ts contains .sort(",
+    ]);
   });
 });

@@ -248,8 +248,8 @@ test(
     expect(generated.history).toEqual(fromDb);
     const rev = generated.history.VIX!.find((x) => x.date === revised.date)!.value;
     expect(rev).toBe(toHistory(parseRawHistory(readFileSync(join(SDK, "tests/fixtures/raw-indicator-history.csv"), "utf8"))).VIX!.find((x) => x.date === revised.date)!.value + 0.25);
-    const a = JSON.stringify(buildReport(requireComplete(runRegime(generated.history, { asof: RUN2.asof })), { full: true }));
-    const b = JSON.stringify(buildReport(requireComplete(runRegime(fromDb, { asof: RUN2.asof })), { full: true }));
+    const a = JSON.stringify(buildReport(requireComplete(runRegime(generated.history, { asof: RUN2.asof, version: "v4" })), { full: true }));
+    const b = JSON.stringify(buildReport(requireComplete(runRegime(fromDb, { asof: RUN2.asof, version: "v4" })), { full: true }));
     expect(a).toBe(b);
     expect(JSON.parse(a).backtest).not.toBeNull();
   },

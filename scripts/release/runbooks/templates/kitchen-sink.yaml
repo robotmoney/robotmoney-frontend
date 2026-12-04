@@ -132,6 +132,8 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "stage"
+    after: ["Q05-scope"]
+    afterSince: "v0.12.0"
     cloneFrom: "git@github.com:robotmoney/robotmoney-frontend.git"
   - id: "Q10-capture-identity"
     standing: ["SP.1"]
@@ -145,6 +147,8 @@ steps:
       - {"dir": "{captureHome}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "host-identity.json", "required": true}
     irreversible: false
     onlyFor: "stage"
+    after: ["Q09-capture-checkout"]
+    afterSince: "v0.12.0"
   - id: "Q11-capture-install"
     standing: ["SP.1"]
     host: "capture"
@@ -157,6 +161,8 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "stage"
+    after: ["Q10-capture-identity"]
+    afterSince: "v0.12.0"
   - id: "Q12-state-baseline"
     standing: ["SP.3", "SP.6"]
     host: "target"
@@ -182,19 +188,41 @@ steps:
     irreversible: false
     onlyFor: "stage"
     triage: true
+  - id: "Q13a-site-bundle"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "qa"
+    since: "v0.12.0"
+    webRelease: true
+    description: "The release's own signed site bundle (web: release; web-serving-architecture.md section 5.3), on the control machine, which alone holds the bundle key. Stage: refuse unless frontend/package.json's version at the commit is above every web-v* tag and origin has no web/releases-A.B.x at another tree, then pack and sign the bundle for the commit (a scratch worktree, a frozen install, scripts/static-assembly.sh, web-bundle.ts pack and sign with ~/.ssh/robotmoney-web-bundle), verify it against the commit's website-server/allowed-signers and record it in <journal root>/bundles/<release>/bundle.json; a bundle already built for the commit that still verifies is kept. Production: builds nothing and refuses unless stage-deploy.json names the bundle a passed stage run with the production commit's tree deployed, and its bytes still hash to that digest and verify. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "build", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q01-lockfile"]
+    afterSince: "v0.12.0"
+    maxMinutes: 30
   - id: "Q14-backup"
     standing: ["SP.2"]
     host: "capture"
     phase: "qa"
-    description: "Fresh capture from production's read replica into a new dated directory (never a reused dump)"
+    description: "Backup for the restore proof, with no second capture: hard-link the dump Q02-dump used (the newest production capture on the capture host, at most 24 hours old) into a new dated directory, manifest, globals and passphrase included (owner, 2026-11-20); the linked manifest is touched, because a hard link keeps the capture's older mtime and the receipt must be newer than the step. Production's C01-backup still captures fresh"
     cmds:
-      - ["bun", "run", "smoke:capture", "--out", "{captureHome}/rm-backup-{target}-{runTs}"]
+      - ["sh", "-c", "src=$(ls -1d {captureHome}/rm-backup-prod-2* | sort | tail -n 1) && test -f \"$src/manifest.json\" && cp -al -- \"$src\" {captureHome}/rm-backup-{target}-{runTs} && touch {captureHome}/rm-backup-{target}-{runTs}/manifest.json && echo \"[Q14-backup] linked $src\""]
     expectExit: 0
     receipts:
       - {"dir": "{captureHome}/rm-backup-{target}-{runTs}", "pattern": "manifest.json", "required": true}
     irreversible: false
     onlyFor: "stage"
-    maxMinutes: 30
+    maxMinutes: 5
+    changedSince: "v0.10.0"
+    before:
+      description: "Fresh capture from production's read replica into a new dated directory (never a reused dump)"
+      cmds:
+        - ["bun", "run", "smoke:capture", "--out", "{captureHome}/rm-backup-{target}-{runTs}"]
+      maxMinutes: 30
   - id: "Q15-backup-sums"
     standing: ["SP.2"]
     host: "capture"
@@ -385,6 +413,34 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "stage"
+  - id: "Q24b-site-bundle-deploy"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "qa"
+    since: "v0.12.0"
+    webRelease: true
+    description: "Site (web: release): from the control machine, re-read the sha256 of the bundle Q13a-site-bundle resolved just before the send, then bun run smoke:web --host {host} --instance {instance} --bundle <that file> --server-image robotmoney-website-server:{instance} --origin {publicOrigin}: smoke:web's image mode, unchanged (apiRange refusal against the api the rolling boot just started, pre-check copy, 3 s gap cap inside the probe window, self-revert on a failed check). Stage records stage-deploy.json for production. website-server is still never recreated by the rolling boot. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "deploy", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}", "--host", "{host}", "--instance", "{instance}", "--origin", "{publicOrigin}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    maxMinutes: 15
+  - id: "Q24c-site-check"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "qa"
+    since: "v0.12.0"
+    webRelease: true
+    description: "Live check of the deployed bundle (web: release; web-serving-architecture.md section 5.2 checks 1 to 5): /version.json through the origin names the bundle's version and commit; the running website-server's labels name web-vA.B.C, the bundle commit and its sha256, and its healthcheck reports healthy (waits up to 90 s while it starts); every manifest file's sha256 matches, read upstream of Cloudflare on the container's loopback port over ssh; the header table holds on / and every sitemap route; every sitemap route answers 200. On any failure it runs bun run smoke:web --host {host} --instance {instance} --rollback --origin {publicOrigin}, reads /version.json again, prints what serves and exits 1. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "check", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}", "--host", "{host}", "--instance", "{instance}", "--origin", "{publicOrigin}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    maxMinutes: 15
   - id: "Q24a-maintenance-off"
     standing: ["SC.4", "SC.5"]
     host: "target"
@@ -413,14 +469,21 @@ steps:
     standing: ["SV.1"]
     host: "target"
     phase: "qa"
-    description: "Identity: /api/version and /version.json carry the release commit, no +dirty or +unknown; when the go's ref is the rc tag, /api/version carries it as tag (RM_BUILD_TAG)"
+    description: "Identity: /api/version carries the release commit, no +dirty or +unknown; when the go's ref is the rc tag, /version carries it as tag (RM_BUILD_TAG). /version.json answers clean. --api-only reads the release runbook's web: key (RM_RELEASE): under web: serving (or no key) the site keeps the serving bundle, so /version.json names the release commit or the commit of the tag web-v<served version>; under web: release it names the release's own bundle, built at the QA commit, so it must name the release commit or a commit with the same tree (D81)"
     cmds:
-      - ["bun", "scripts/release/identity-check.ts", "--origin", "{publicOrigin}", "--commit", "{commit}", "--ref", "{ref}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+      - ["bun", "scripts/release/identity-check.ts", "--origin", "{publicOrigin}", "--commit", "{commit}", "--ref", "{ref}", "--api-only", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    changedSince: "v0.11.1"
+    before:
+      description: "Identity: /api/version and /version.json carry the release commit, no +dirty or +unknown; when the go's ref is the rc tag, /api/version carries it as tag (RM_BUILD_TAG)"
+      cmds:
+        - ["bun", "scripts/release/identity-check.ts", "--origin", "{publicOrigin}", "--commit", "{commit}", "--ref", "{ref}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
     expectExit: 0
     receipts:
       - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "identity-check.json", "required": true}
     irreversible: false
     onlyFor: "stage"
+    after: ["Q25-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "Q27-verify-product"
     standing: ["SV.3"]
     host: "target"
@@ -432,6 +495,8 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "stage"
+    after: ["Q25-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "Q28-log-verdict"
     standing: ["SV.4"]
     host: "target"
@@ -444,6 +509,8 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "prod-gate-post-release.*", "required": true}
     irreversible: false
     onlyFor: "stage"
+    after: ["Q25-probe-grade"]
+    afterSince: "v0.12.0"
     changedSince: "v0.9.2"
     before:
       description: "Log verdict after the release (sessions graded later: the first one publishes hours after the cutover)"
@@ -462,6 +529,8 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}", "pattern": "soak-baseline.json", "required": false}
     irreversible: false
     onlyFor: "stage"
+    after: ["Q25-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "Q30-compare-baseline"
     standing: ["SV.5"]
     host: "target"
@@ -474,6 +543,8 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}/release/{runTs}", "pattern": "compare-baseline.json", "required": true}
     irreversible: false
     onlyFor: "stage"
+    after: ["Q25-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "Q31-host-guards"
     standing: ["SV.6"]
     host: "target"
@@ -486,6 +557,8 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "host-guards.json", "required": true}
     irreversible: false
     onlyFor: "stage"
+    after: ["Q25-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "Q32-soak-gate"
     standing: ["SW.1"]
     host: "target"
@@ -576,8 +649,10 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "stage"
-    after: ["Q23-ready"]
+    after: ["Q23-ready", "Q24c-site-check"]
     afterSince: "v0.7.3"
+    afterChangedSince: "v0.12.0"
+    afterBefore: ["Q23-ready"]
     changedSince: "v0.9.2"
     before:
       description: "The public archive routes answer 200 with format 1 (the backups listing and the first backup's record), not 404"
@@ -596,8 +671,10 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "stage"
-    after: ["Q23-ready"]
+    after: ["Q23-ready", "Q24c-site-check"]
     afterSince: "v0.7.3"
+    afterChangedSince: "v0.12.0"
+    afterBefore: ["Q23-ready"]
     maxMinutes: 90
     changedSince: "v0.9.2"
     before:
@@ -617,8 +694,10 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "stage"
-    after: ["Q23-ready"]
+    after: ["Q23-ready", "Q24c-site-check"]
     afterSince: "v0.7.3"
+    afterChangedSince: "v0.12.0"
+    afterBefore: ["Q23-ready"]
     maxMinutes: 30
     changedSince: "v0.9.2"
     before:
@@ -726,6 +805,8 @@ steps:
       - {"dir": "{captureHome}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "host-identity.json", "required": true}
     irreversible: false
     onlyFor: "prod"
+    after: ["P04-capture-checkout"]
+    afterSince: "v0.12.0"
   - id: "P06-capture-install"
     standing: ["SP.1"]
     host: "capture"
@@ -738,6 +819,8 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "prod"
+    after: ["P05-capture-identity"]
+    afterSince: "v0.12.0"
   - id: "P07-state-baseline"
     standing: ["SP.3", "SP.6"]
     host: "target"
@@ -763,6 +846,20 @@ steps:
     irreversible: false
     onlyFor: "prod"
     triage: true
+  - id: "P08a-site-bundle"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "preflight"
+    since: "v0.12.0"
+    webRelease: true
+    description: "The release's own signed site bundle (web: release; web-serving-architecture.md section 5.3), on the control machine, which alone holds the bundle key. Stage: refuse unless frontend/package.json's version at the commit is above every web-v* tag and origin has no web/releases-A.B.x at another tree, then pack and sign the bundle for the commit (a scratch worktree, a frozen install, scripts/static-assembly.sh, web-bundle.ts pack and sign with ~/.ssh/robotmoney-web-bundle), verify it against the commit's website-server/allowed-signers and record it in <journal root>/bundles/<release>/bundle.json; a bundle already built for the commit that still verifies is kept. Production: builds nothing and refuses unless stage-deploy.json names the bundle a passed stage run with the production commit's tree deployed, and its bytes still hash to that digest and verify. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "build", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    maxMinutes: 30
   # ── The paid CoinGecko account's credit (issue 1664), from release v0.9.2 (since): production
   # alone holds the key, so this step has no QA twin (runbook.ts PROD_ONLY_NAMES).
   - id: "P09-coingecko-credit"
@@ -899,6 +996,20 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "prod"
+  - id: "C06a-web-tag"
+    standing: ["SW.3"]
+    host: "control"
+    phase: "cutover"
+    since: "v0.12.0"
+    webRelease: true
+    description: "The web tag at the cutover's start (web: release, production only, D70): create web/releases-A.B.x at the rc commit (done when it already sits there, refused when it sits anywhere else, never a force push), run checkWebTag, push the annotated tag web-vA.B.C at the rc commit (A.B.C is frontend/package.json's version) and wait for web-tag-guard.yml to pass for it. A later failed check or a rollback never withholds, moves or deletes it: the fix ships as web-vA.B.(C+1). Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "tag", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    maxMinutes: 30
   - id: "C07-env-rewrite"
     standing: ["SV.6"]
     host: "target"
@@ -993,6 +1104,47 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "prod"
+  - id: "C12b-site-bundle-deploy"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "cutover"
+    since: "v0.12.0"
+    webRelease: true
+    description: "Site (web: release): from the control machine, re-read the sha256 of the bundle P08a-site-bundle resolved just before the send, then bun run smoke:web --host {host} --instance {instance} --bundle <that file> --server-image robotmoney-website-server:{instance} --origin {publicOrigin}: smoke:web's image mode, unchanged (apiRange refusal against the api the rolling boot just started, pre-check copy, 3 s gap cap inside the probe window, self-revert on a failed check). Stage records stage-deploy.json for production. website-server is still never recreated by the rolling boot. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "deploy", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}", "--host", "{host}", "--instance", "{instance}", "--origin", "{publicOrigin}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    maxMinutes: 15
+  - id: "C12c-site-check"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "cutover"
+    since: "v0.12.0"
+    webRelease: true
+    description: "Live check of the deployed bundle (web: release; web-serving-architecture.md section 5.2 checks 1 to 5): /version.json through the origin names the bundle's version and commit; the running website-server's labels name web-vA.B.C, the bundle commit and its sha256, and its healthcheck reports healthy (waits up to 90 s while it starts); every manifest file's sha256 matches, read upstream of Cloudflare on the container's loopback port over ssh; the header table holds on / and every sitemap route; every sitemap route answers 200. On any failure it runs bun run smoke:web --host {host} --instance {instance} --rollback --origin {publicOrigin}, reads /version.json again, prints what serves and exits 1. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "check", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}", "--host", "{host}", "--instance", "{instance}", "--origin", "{publicOrigin}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    maxMinutes: 15
+  - id: "C12d-web-release"
+    standing: []
+    host: "control"
+    phase: "cutover"
+    since: "v0.12.0"
+    webRelease: true
+    description: "The GitHub release for web-vA.B.C (web: release, production only): the stage-passed bundle, its .sha256 and its .sha256.sig, with notes naming the bundle sha256, the platform release, the rc commit, the bundle (QA) commit and their shared tree; never marked latest, so the platform release keeps latest. Done when the release carries those three files. A rolled-back site never reaches it. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "publish", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
   - id: "C12a-maintenance-off"
     standing: ["SC.4", "SC.5"]
     host: "target"
@@ -1021,14 +1173,21 @@ steps:
     standing: ["SV.1"]
     host: "target"
     phase: "cutover"
-    description: "Identity: /api/version and /version.json carry the release commit, no +dirty or +unknown; when the go's ref is the rc tag, /api/version carries it as tag (RM_BUILD_TAG)"
+    description: "Identity: /api/version carries the release commit, no +dirty or +unknown; when the go's ref is the rc tag, /version carries it as tag (RM_BUILD_TAG). /version.json answers clean. --api-only reads the release runbook's web: key (RM_RELEASE): under web: serving (or no key) the site keeps the serving bundle, so /version.json names the release commit or the commit of the tag web-v<served version>; under web: release it names the release's own bundle, built at the QA commit, so it must name the release commit or a commit with the same tree (D81)"
     cmds:
-      - ["bun", "scripts/release/identity-check.ts", "--origin", "{publicOrigin}", "--commit", "{commit}", "--ref", "{ref}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+      - ["bun", "scripts/release/identity-check.ts", "--origin", "{publicOrigin}", "--commit", "{commit}", "--ref", "{ref}", "--api-only", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    changedSince: "v0.11.1"
+    before:
+      description: "Identity: /api/version and /version.json carry the release commit, no +dirty or +unknown; when the go's ref is the rc tag, /api/version carries it as tag (RM_BUILD_TAG)"
+      cmds:
+        - ["bun", "scripts/release/identity-check.ts", "--origin", "{publicOrigin}", "--commit", "{commit}", "--ref", "{ref}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
     expectExit: 0
     receipts:
       - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "identity-check.json", "required": true}
     irreversible: false
     onlyFor: "prod"
+    after: ["C13-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "C15-verify-product"
     standing: ["SV.3"]
     host: "target"
@@ -1040,6 +1199,8 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "prod"
+    after: ["C13-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "C16-log-verdict"
     standing: ["SV.4"]
     host: "target"
@@ -1052,6 +1213,8 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "prod-gate-post-release.*", "required": true}
     irreversible: false
     onlyFor: "prod"
+    after: ["C13-probe-grade"]
+    afterSince: "v0.12.0"
     changedSince: "v0.9.2"
     before:
       description: "Log verdict after the release (sessions graded later: the first one publishes hours after the cutover)"
@@ -1070,6 +1233,8 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}", "pattern": "soak-baseline.json", "required": false}
     irreversible: false
     onlyFor: "prod"
+    after: ["C13-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "C18-compare-baseline"
     standing: ["SV.5"]
     host: "target"
@@ -1082,6 +1247,8 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}/release/{runTs}", "pattern": "compare-baseline.json", "required": true}
     irreversible: false
     onlyFor: "prod"
+    after: ["C13-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "C19-host-guards"
     standing: ["SV.6"]
     host: "target"
@@ -1094,6 +1261,8 @@ steps:
       - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "host-guards.json", "required": true}
     irreversible: false
     onlyFor: "prod"
+    after: ["C13-probe-grade"]
+    afterSince: "v0.12.0"
   - id: "C20-soak-gate"
     standing: ["SW.1"]
     host: "target"
@@ -1153,8 +1322,10 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "prod"
-    after: ["C11-ready"]
+    after: ["C11-ready", "C12c-site-check"]
     afterSince: "v0.7.3"
+    afterChangedSince: "v0.12.0"
+    afterBefore: ["C11-ready"]
     changedSince: "v0.9.2"
     before:
       description: "The public archive routes answer 200 with format 1 (the backups listing and the first backup's record), not 404"
@@ -1173,8 +1344,10 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "prod"
-    after: ["C11-ready"]
+    after: ["C11-ready", "C12c-site-check"]
     afterSince: "v0.7.3"
+    afterChangedSince: "v0.12.0"
+    afterBefore: ["C11-ready"]
     maxMinutes: 90
     changedSince: "v0.9.2"
     before:
@@ -1194,8 +1367,10 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "prod"
-    after: ["C11-ready"]
+    after: ["C11-ready", "C12c-site-check"]
     afterSince: "v0.7.3"
+    afterChangedSince: "v0.12.0"
+    afterBefore: ["C11-ready"]
     maxMinutes: 30
     changedSince: "v0.9.2"
     before:

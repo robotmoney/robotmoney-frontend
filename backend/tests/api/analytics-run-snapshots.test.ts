@@ -6,6 +6,7 @@
 // retrieval, unchanged current-view reads, and telemetry/historical-artifact
 // separation.
 import { test, expect, beforeAll, describe } from "bun:test";
+import { CURRENT_REGIME_VERSION } from "../../src/analytics/analyze/regime-versions.ts";
 import { createHash } from "node:crypto";
 import { ROUTES } from "@robotmoney/contract";
 import { sql } from "../../src/db/client.ts";
@@ -328,7 +329,11 @@ test("telemetry rejects an artifact larger than its preview cap, while the compl
 // ── AC7 ──────────────────────────────────────────────────────────────────────
 test("existing dashboard regime and research-signal response fields retain their established values once the immutable snapshot dual-write is enabled", async () => {
   const asof = "2026-06-07";
-  const { runId } = await beginRun({ runKey: crypto.randomUUID(), asof, toolId: "ac7-regression" });
+  // A run of the served version (issue 1791: v5), whose rows the default answer serves.
+  const { runId } = await beginRun({
+    runKey: crypto.randomUUID(), asof, toolId: "ac7-regression",
+    methodology: { toolId: "ac7-regression", versionLabel: CURRENT_REGIME_VERSION, config: { k: "v" } },
+  });
   const res = await call(req("POST", A.runPackage, succeededPackage(runId, asof), TOKEN));
   expect(res!.status).toBe(200);
 

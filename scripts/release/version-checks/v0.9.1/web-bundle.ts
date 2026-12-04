@@ -25,51 +25,20 @@
 // A platform release keeps the bundle the host serves (§5.3), so the bundle's commit is the web release's,
 // not this platform release's: `found.bundleCommit` records it. Stage and production serve the same bundle
 // bytes when they serve the same web tag (R13): compare `found.sha256` across the two receipts.
+// The served-bytes reader (servedFiles, servedBundleProblems, webTagOf) lives in ../../web-served.ts, shared
+// with the platform release's own bundle check (platform-bundle.ts check, Q24c/C12c-site-check).
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
 import { verifyBundle } from "../../../lib/web-bundle.ts";
-import { BUNDLE_MANIFEST_FILENAME, identityFromVersionJson, parseBundleManifest, type BundleManifest } from "../../../lib/web-bundle-manifest.ts";
-import { manifestUrlPath } from "../../web-release-lib.ts";
+import { BUNDLE_MANIFEST_FILENAME, parseBundleManifest } from "../../../lib/web-bundle-manifest.ts";
 import { storeDir } from "../../platform-bundle.ts";
 import { bundleFileName } from "../../../lib/web-bundle-manifest.ts";
 import type { VersionCheck, VersionCheckContext, VersionCheckResult } from "../../version-check.ts";
+import { servedBundleProblems, servedFiles, webTagOf, type Served } from "../../web-served.ts";
 import { loopbackPort, websiteContainers } from "./_web.ts";
 
-export interface Served {
-  readonly path: string;
-  readonly url: string;
-  readonly status: number;
-  readonly sha256: string | null;
-}
-
-/** PURE. The web tag a served /version.json belongs to, or why there is none. */
-export function webTagOf(versionJson: string | null): { tag: string; version: string; commit: string } | { error: string } {
-  if (versionJson === null) return { error: "/version.json did not answer 200" };
-  const id = identityFromVersionJson(versionJson);
-  if (id === null) return { error: `/version.json names no version and commit: ${versionJson.slice(0, 120)}` };
-  return { tag: `web-v${id.version}`, ...id };
-}
-
-/**
- * PURE. Where the served files differ from the bundle's manifest; empty when every file is served as signed.
- * `except` names manifest paths whose bytes may differ (still answered 200): the edge check's `robots.txt`.
- */
-export function servedBundleProblems(manifest: BundleManifest, served: readonly Served[], except: ReadonlySet<string> = new Set()): string[] {
-  const out: string[] = [];
-  const byPath = new Map(served.map((s) => [s.path, s]));
-  for (const f of manifest.files) {
-    const s = byPath.get(f.path);
-    if (s === undefined) out.push(`${f.path}: not fetched`);
-    else if (s.status !== 200) out.push(`GET ${s.url} answered ${s.status}, not the bundle's ${f.path}`);
-    else if (s.sha256 !== f.sha256 && !except.has(f.path)) out.push(`GET ${s.url} serves sha256 ${(s.sha256 ?? "?").slice(0, 16)}, not the manifest's ${f.path} (${f.sha256.slice(0, 16)})`);
-  }
-  if (manifest.files.length === 0) out.push("the bundle's manifest lists no file");
-  return out;
-}
-
-const encodePath = (p: string): string => p.split("/").map((s) => encodeURIComponent(s)).join("/");
+export { servedBundleProblems, webTagOf, type Served } from "../../web-served.ts";
 
 /**
  * Fetch the bundle the origin `base` names in its /version.json, verify it, and compare every manifest file
@@ -109,13 +78,10 @@ export async function checkServedBundle(ctx: Pick<VersionCheckContext, "release"
     const manifest = parseBundleManifest(readFileSync(join(work, "out", BUNDLE_MANIFEST_FILENAME), "utf8"));
     if (manifest === null) return { found: { via, tag: web.tag }, problems: [...problems, "the verified bundle's manifest does not parse"] };
     const bust = `rm-v090-bundle=${verified.commit.slice(0, 8)}-${Date.now()}`;
-    const served: Served[] = [];
-    for (const f of manifest.files) {
-      const url = manifestUrlPath(f.path);
-      const res = await fetch(`${base}${encodePath(url)}?${bust}`, { signal: AbortSignal.timeout(30_000) });
-      const bytes = res.status === 200 ? new Uint8Array(await res.arrayBuffer()) : null;
-      served.push({ path: f.path, url, status: res.status, sha256: bytes === null ? null : createHash("sha256").update(bytes).digest("hex") });
-    }
+    const served: Served[] = await servedFiles(base, manifest, bust, async (url) => {
+      const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+      return { status: res.status, bytes: new Uint8Array(await res.arrayBuffer()) };
+    });
     problems.push(...servedBundleProblems(manifest, served, except));
     const matches = (s: Served, i: number) => s.status === 200 && s.sha256 === manifest.files[i]!.sha256;
     const excepted = served.filter((s) => except.has(s.path)).map((s) => ({ path: s.path, status: s.status, matched: s.sha256 === manifest.files.find((f) => f.path === s.path)?.sha256 }));

@@ -19,11 +19,6 @@
 //   it, Up and Down move through its links (Up from the first returns to the
 //   label), Home and End jump, Esc closes and hands focus back to the label.
 //
-// The Vaults card and the sheet show each vault's value, read the first time
-// either opens, not on every page load. Only a live read shows: a saved
-// snapshot or devnet data must be labelled wherever a figure appears, and a
-// menu row has no room for the label, so it shows none.
-//
 // The active section is not tracked here: router.js syncNav() marks it on
 // every route change (lib/site-nav.js navSectionFor).
 import { INTENT_MS, LEAVE_MS } from "../lib/sleeve-explorer.js";
@@ -36,14 +31,12 @@ export function registerSiteNav(Alpine) {
     pinned: false,  // opened by click or key: the pointer leaving does not close it
     sheet: false,   // the phone sheet
     wide: true,
-    vaultFigures: null, // { total, rmusdc, ... } once a live read lands
     // Over the home monument the bar's veil follows the scroll (veil, 0 to 1);
     // everywhere else it is the full glass.
     overHero: typeof location !== "undefined" && location.pathname === "/",
     veil: 0,
     _intent: 0,
     _grace: 0,
-    _figuresAsked: false,
     _pressInside: false,
 
     init() {
@@ -80,7 +73,6 @@ export function registerSiteNav(Alpine) {
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && this.open && !this.$root.contains(document.activeElement)) this.close();
       });
-      this.$watch("open", (key) => { if (key === "vaults") this.loadVaultFigures(); });
       this.$root.classList.add("nav--js");
     },
 
@@ -102,41 +94,6 @@ export function registerSiteNav(Alpine) {
       const meet = h ? h.getBoundingClientRect().top + window.scrollY - navH + 48 : 320;
       const t = Math.min(1, Math.max(0, window.scrollY / Math.max(160, meet)));
       this.veil = t * t * (3 - 2 * t);
-    },
-
-    async loadVaultFigures() {
-      if (this._figuresAsked) return;
-      this._figuresAsked = true;
-      try {
-        // Imported here, not at the top: every page loads the nav, and only a
-        // reader who opens Vaults needs the vault loader.
-        const [{ loadVaultOverview }, { fmtUsd }] = await Promise.all([
-          import("../lib/vault-source.js"),
-          import("../lib/vault-data.js"),
-        ]);
-        // No recommendation and no policy: the card shows values, not weights.
-        const load = await loadVaultOverview({ recommendation: false, policy: Promise.resolve(null) });
-        if (!load?.overview || load.error || load.label) return;
-        const figures = {};
-        for (const v of load.overview.vaults || []) {
-          if (v.availability === "not_on_network") figures[v.slug] = "Coming soon";
-          else if (v.availability === "live" && v.tvlUsd !== null) figures[v.slug] = fmtUsd(v.tvlUsd);
-        }
-        const total = load.overview.combined?.tvlUsd;
-        if (total !== null && total !== undefined) figures.total = fmtUsd(total);
-        this.vaultFigures = figures;
-      } catch {
-        /* The menu works without its figures. */
-      }
-    },
-
-    vaultFigure(key) {
-      return this.vaultFigures?.[key] || "";
-    },
-
-    // Not on the network yet: the slot shows a pill, not a figure.
-    vaultSoon(key) {
-      return this.vaultFigures?.[key] === "Coming soon";
     },
 
     isOpen(key) {
@@ -194,7 +151,6 @@ export function registerSiteNav(Alpine) {
 
     setSheet(on) {
       this.sheet = on;
-      if (on) this.loadVaultFigures();
       document.documentElement.classList.toggle("nav-sheet-open", on);
     },
 

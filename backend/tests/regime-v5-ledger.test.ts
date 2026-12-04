@@ -3,61 +3,52 @@
 // orchestrator and the real persistence: the first walks forward from the axis
 // start and freezes every day that has a composite mean, the later two read
 // the kept days and freeze exactly one row each, all under the artifact kind
-// `regime_beside_snapshots`. Nothing a main-line reader sees changes: the
-// regime_snapshots table, the main-line response of GET
-// /api/dashboards/regime-snapshots and the swarm brief's report lookup are
-// byte-identical to their state before the v5 runs.
+// `regime_beside_snapshots`. Nothing a reader of the v4 line sees changes: the
+// regime_snapshots table, the ?methodology=v4 response of GET
+// /api/dashboards/regime-snapshots and the main kind's published days are
+// byte-identical to their state before the v5 runs. (Since issue 1791 the v5
+// line is the served one: tests/regime-v5-served.test.ts.)
+//
+// A v5 run that fails inside a producer tick of two models fails alone: the
+// tick is the production one (runRegimeTick, issue 1765), which begins both
+// runs, extracts once and reads the committed inputs once, and its v4 run
+// still publishes.
 import { describe, expect, test } from "bun:test";
 import { ROUTES } from "@robotmoney/contract";
 import { sql } from "../src/db/client.ts";
 import { getRegimeSnapshots } from "../src/api/routes/dashboards.ts";
 import { directAnalyticsPersistence } from "../src/analytics/store/direct.ts";
 import { findVintageByRunAndTool, resolveVintageMembers } from "../src/analytics/store/run-ledger-store.ts";
-import { runAnalytics } from "../src/analytics/index.ts";
 import { noopTelemetrySink } from "../src/analytics/telemetry.ts";
 import { runProducerOnce } from "../src/producer/index.ts";
 import { ledgerKeptRegimeDays, ledgerPublishedRegimeDays, besideRegimeLine } from "../src/analytics/cutover/ledger-current.ts";
 import type { AnalyticsPersistence, CommittedInputs } from "../src/analytics/persistence.ts";
 import { handleAnalytics } from "../src/api/routes/analytics.ts";
 import { provisionAnalyticsToken } from "./support/automation-auth.ts";
-import * as epoch from "../src/swarm/domain.ts";
-import { buildBriefBody } from "../src/swarm/domain.ts";
 import { useCleanDatabasePerTest } from "./support/clean-db.ts";
 import { liveOn } from "./support/committed-inputs.ts";
-import { activeSubject } from "./support/epoch-fixtures.ts";
 import { ASOF, DAYS, FIVE_KEYS, addDays, artifact, artifactKinds, regimeTable, runRegime, sourceFor, v5Observations } from "./support/regime-v5.ts";
+import { servedComposite, type StoredCompositeCells } from "../src/analytics/report/regime-projection.ts";
 
 useCleanDatabasePerTest(import.meta.file);
 
 const mainLineBody = async (): Promise<string> =>
-  JSON.stringify(await getRegimeSnapshots(new URL(`http://backend.test${ROUTES.dashboards.regimeSnapshots}?range=4000&include=backtest`)));
-
-/** The swarm brief's regime block and the report snapshot it binds: the brief's lookup of the report a run froze. */
-async function briefReport(): Promise<string> {
-  await sql`UPDATE swarm_judge_config SET model = 'deepseek-v4.1-flash' WHERE id = 1`;
-  const subjectId = await activeSubject(`v5_brief_${crypto.randomUUID().slice(0, 8)}`, 1800);
-  const session = await epoch.openSession(subjectId);
-  const [s] = await sql<any[]>`SELECT * FROM swarm_sessions WHERE id = ${session.id}`;
-  const { body, reportSnapshotId } = await buildBriefBody(s, new Date().toISOString(), undefined, sql);
-  return JSON.stringify({ regime: body["regime"] ?? null, reportSnapshotId });
-}
+  JSON.stringify(await getRegimeSnapshots(new URL(`http://backend.test${ROUTES.dashboards.regimeSnapshots}?range=4000&include=backtest&methodology=v4`)));
 
 describe("three v5 runs through the ledger (issue 1753)", () => {
   test("the first run walks forward and freezes every day with a composite mean, the later two freeze one row; the main line is untouched", async () => {
     const obs = await v5Observations();
     await directAnalyticsPersistence.saveRawHistory({ MNA: obs.mna }, "fixture");
 
-    // The main line first: one v4 run, so there is a served line to leave alone.
+    // The v4 line first: one v4 run, so there is a main-kind line to leave alone.
     const source = sourceFor(obs);
     try {
-      const main = await runRegime(ASOF, source);
+      const main = await runRegime(ASOF, source, "v4");
       expect(await artifactKinds(main.runId)).toEqual(["regime_snapshots", "research_signals"]);
       const tableBefore = await regimeTable();
       const bodyBefore = await mainLineBody();
-      const briefBefore = await briefReport();
       expect(JSON.parse(bodyBefore).history.length).toBeGreaterThan(1000);
-      expect(JSON.parse(bodyBefore).methodology).toBeUndefined();
-      expect(JSON.parse(briefBefore).reportSnapshotId).not.toBeNull();
+      expect(JSON.parse(bodyBefore).methodology).toBe("v4");
       const mainDaysBefore = await ledgerPublishedRegimeDays();
 
       // Three v5 runs, one per consecutive as-of day.
@@ -120,7 +111,9 @@ describe("three v5 runs through the ledger (issue 1753)", () => {
           // Its report names the artifacts the kept days came from: one per earlier run, in order.
           expect(run.results.regime.kept.artifactIds).toEqual(await Promise.all(runs.slice(0, k).map(async (r) => (await artifact(r.runId, "regime_beside_snapshots"))!.id)));
         }
-        expect(run.results.regime).toMatchObject({ asof: day, rows: beside.rows.length, methodology: "v5", compositePercentile: null, regime: asofRow.regime, composite: asofRow.composite });
+        // Issue 1798: the report names the composite (the panel mean) and compositeRank, the stored cell.
+        expect(run.results.regime).toMatchObject({ asof: day, rows: beside.rows.length, methodology: "v5", compositePercentile: null, regime: asofRow.regime, compositeRank: asofRow.composite });
+        expect(run.results.regime.composite).toBe(servedComposite(asofRow as unknown as StoredCompositeCells).composite);
 
         // Its vintage holds the five collected storage keys, among the regime keys.
         const vintage = (await findVintageByRunAndTool(run.runId, "regime"))!;
@@ -164,10 +157,9 @@ describe("three v5 runs through the ledger (issue 1753)", () => {
       }
       expect((await get(ROUTES.analytics.keptRegimeDays, `?methodology=v5&before=${ASOF}`, false))!.status).toBe(401);
 
-      // Nothing a reader of the main line sees has moved.
+      // Nothing a reader of the v4 line sees has moved.
       expect(await regimeTable()).toBe(tableBefore);
       expect(await mainLineBody()).toBe(bodyBefore);
-      expect(await briefReport()).toBe(briefBefore);
       expect(await ledgerPublishedRegimeDays()).toEqual(mainDaysBefore);
       const tableVersions = await sql<{ version: string | null }[]>`SELECT DISTINCT version FROM regime_snapshots`;
       expect(tableVersions.map((r) => r.version)).toEqual(["v4"]);
@@ -178,29 +170,28 @@ describe("three v5 runs through the ledger (issue 1753)", () => {
 });
 
 describe("a failed v5 run (issue 1753)", () => {
-  test("a v5 run that throws leaves no regime_beside_snapshots artifact, and the main-line run of the same producer tick still publishes", async () => {
+  test("a v5 run that throws leaves no regime_beside_snapshots artifact, and the v4 run of the same two-model producer tick still publishes", async () => {
     const obs = await v5Observations();
     await directAnalyticsPersistence.saveRawHistory({ MNA: obs.mna }, "fixture");
     const source = sourceFor(obs);
-    // The v5 run's kept-days read fails; nothing else of the persistence changes.
+    // The v5 run's kept-days read fails; nothing else of the persistence
+    // changes. Each run the tick begins is recorded by its methodology.
+    const started: string[] = [];
     const failing: AnalyticsPersistence = {
       ...directAnalyticsPersistence,
+      async beginRun(input) {
+        started.push(input.methodology.versionLabel);
+        return directAnalyticsPersistence.beginRun(input);
+      },
       loadKeptRegimeDays: async () => {
         throw new Error("kept days unavailable");
       },
     };
-    const started: string[] = [];
     try {
-      const out = await runProducerOnce("regime", ASOF, {
-        source,
-        persistence: failing,
-        runner: (date, tool, src, store, run) => {
-          started.push(run?.regimeVersion ?? "main");
-          return runAnalytics(date, tool, src, store, noopTelemetrySink, undefined, run?.regimeVersion, { ...liveOn(date), ...(run?.runSource ? { runSource: run.runSource } : {}) });
-        },
-      });
+      // The production tick (runRegimeTick): one extract and one committed read for both models.
+      const out = await runProducerOnce("regime", ASOF, { source, persistence: failing, tick: { telemetry: noopTelemetrySink, ...liveOn(ASOF), versions: ["v4", "v5"] } });
       // The tick ran both, in order, and answers with the main-line run's result.
-      expect(started).toEqual(["main", "v5"]);
+      expect(started).toEqual(["v4", "v5"]);
       expect((out as any).regime.asof).toBe(ASOF);
       expect((out as any).regime.methodology).toBeUndefined();
     } finally {

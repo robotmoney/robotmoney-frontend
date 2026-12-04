@@ -320,7 +320,7 @@ describe("the SDK input carries the series under their source ids", () => {
     // The new series run past the fixture's last date (2026-08-15); they are
     // not read by the regime, so they move neither the date axis nor a number.
     expect(expected["yahoo:GLD"]!.at(-1)!.date > "2026-08-15").toBe(true);
-    expect(JSON.stringify(buildReport(runRegime(history)), null, 2) + "\n").toBe(await golden);
+    expect(JSON.stringify(buildReport(runRegime(history, { version: "v4" })), null, 2) + "\n").toBe(await golden);
   }, 120_000);
 });
 

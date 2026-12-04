@@ -281,7 +281,12 @@ export interface CorrelationsPayload {
 
 export interface RegimeSnapshot {
   date: string;
+  // The composite: the 1/n mean of the included panel indices (issue 1798).
   composite: number | null;
+  // The composite's mid-rank among every kept mean since inception, the
+  // series the regime label is cut on (0.33 / 0.67). v5 only; null under v3
+  // and v4, whose label is cut on the composite (v4) or its percentile (v3).
+  compositeRank: number | null;
   compositePercentile: number | null;
   regime: string | null;
   macroRegime: string | null;
@@ -330,20 +335,120 @@ export type RegimeHistoryPoint = Omit<RegimeSnapshot, "backtest" | "correlations
 export type RegimeReadSource = "regime_snapshots" | "ledger";
 //
 // `?methodology=<version>` (issue 1753) serves the line of one regime
-// methodology version: `v5` is computed and published beside the main line,
-// `v3` and `v4` are the main line's own versions. The response then names the
-// line in `methodology`, is always read from the ledger, and holds only rows
-// that have a label; a version that has published nothing answers `latest`
-// null and an empty `history`. Without the parameter the response is the main
-// line and carries no `methodology` field. A value that names no version is a
-// 400 `{ error, allowed }`.
+// methodology version: `v5`'s rows are frozen beside the main artifact kind,
+// `v3` and `v4` are frozen on it. The response is always read from the ledger
+// and holds only rows that have a label; a version that has published nothing
+// answers `latest` null and an empty `history`. Without the parameter the
+// response is the served line, the line of the current methodology (`v5`,
+// issue 1791), the same rows as naming it. Every response names its line in
+// `methodology`. An API before issue 1791 served `v4` without the parameter
+// and named no methodology, so a client reads an absent field as not `v5`. A
+// value that names no version is a 400 `{ error, allowed }`.
 export type RegimeMethodology = "v3" | "v4" | "v5";
 export interface RegimeSnapshotsResponse {
   latest: RegimeSnapshot | null;
   history: RegimeHistoryPoint[];
   staleness: Record<string, unknown>;
   source: RegimeReadSource;
-  methodology?: RegimeMethodology;
+  methodology: RegimeMethodology;
+}
+
+// GET /api/dashboards/optimizers (issue 1767): the /optimizers page's figures,
+// served from the newest `portfolio_backtests` artifact, the newest regime
+// run's whole-history recomputation (a separate, labelled view, D83 item 4),
+// never a dated published line. `latest` has the shape of Lex's
+// reference-optimizers.json plus `run`. Numbers are served at full precision.
+// `?methodology=<version>` serves only that version's artifacts; absent, the
+// newest artifact of any version, named in `methodology`. An unknown value is
+// a 400 `{ error, allowed }`. With no artifact, `latest` is null and the
+// staleness block is stale. `?include=backtests` adds `latest.backtests`.
+export interface OptimizersPoint {
+  date: string;
+  value: number;
+}
+// One evaluation window of an equity curve (the SDK's Window).
+export interface OptimizersWindow {
+  first_day: string;
+  last_day: string;
+  final_value: number;
+  cagr: number;
+  sharpe: number;
+  max_drawdown: number;
+  trades: number;
+  n_days: number;
+}
+// One equity curve with every window (the SDK's EquityCurve): since inception,
+// and each trailing window (`trailing_12m`, `trailing_36m`, `trailing_60m`),
+// null where the curve does not cover it in full.
+export interface OptimizersEquityCurve {
+  kind: "strategy" | "buy_and_hold_benchmark" | "cash";
+  first_day: string;
+  last_day: string;
+  final_value: number;
+  windows: { since_inception: OptimizersWindow } & { [k: `trailing_${number}m`]: OptimizersWindow | null };
+  equity_curve: OptimizersPoint[];
+}
+// Every curve group of a run's portfolio backtests: the label strategies on
+// each market and the weighting rules with their benchmarks.
+export interface PortfolioBacktests {
+  eth: Record<string, OptimizersEquityCurve>;
+  sp500: Record<string, OptimizersEquityCurve>;
+  mixed: Record<string, OptimizersEquityCurve>;
+  portfolio_weighting_rules: Record<string, OptimizersEquityCurve>;
+}
+// A curve's since-inception figures.
+export interface OptimizersStats {
+  final_value: number;
+  cagr: number;
+  sharpe: number;
+  max_drawdown: number;
+  start_date: string;
+  end_date: string;
+}
+export type OptimizersRuleKey = "naive" | "inverse_vol" | "equal_risk" | "risk_budget" | "min_variance" | "markowitz";
+export interface OptimizersEngine {
+  key: OptimizersRuleKey;
+  money: Record<string, number>;
+  risk: Record<string, number>;
+  stats: OptimizersStats;
+  curve: OptimizersPoint[];
+}
+// cash, sp500 and eth: the weighting group's stables_only, sp500_hodl and eth_hodl.
+export interface OptimizersBenchmark {
+  key: "cash" | "sp500" | "eth";
+  stats: OptimizersStats;
+  curve: OptimizersPoint[];
+}
+export interface OptimizersSnapshot {
+  asof: string;
+  rebalance_date: string;
+  // the first 12 hex digits of the artifact checksum
+  snapshot_id: string;
+  cost_bps: number;
+  label_share: Record<string, number>;
+  assets: string[];
+  volatility_1y: Record<string, number>;
+  covariance_1y: number[][];
+  covariance_full: number[][];
+  expected_return: Record<string, number>;
+  cash_rate: number;
+  // name: the methodology; source: "ledger run <id>"; the as-of day's label,
+  // composite (the 1/n panel mean) and compositeRank (its rank since inception,
+  // the series the label is cut on; null under v3 and v4), issue 1798
+  regime_model: { name: string; source: string; date: string; state: string | null; composite: number | null; compositeRank: number | null };
+  // the composite label on each date of the naive rule's sampled curve
+  regime: { date: string; state: string | null }[];
+  benchmarks: OptimizersBenchmark[];
+  // naive, inverse_vol, equal_risk, risk_budget, min_variance, markowitz, in that order
+  engines: OptimizersEngine[];
+  run: { runId: string; artifactId: string; vintageId: string | null; methodology: string };
+  backtests?: PortfolioBacktests;
+}
+export interface OptimizersResponse {
+  latest: OptimizersSnapshot | null;
+  staleness: Record<string, unknown>;
+  source: "ledger";
+  methodology: RegimeMethodology | null;
 }
 
 // One dated point in a research-signal series (value nullable for pre-history/gaps).

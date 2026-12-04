@@ -127,19 +127,19 @@ test("v4 over stored-only equity ratios lists exactly the six in droppedRatios a
   for (const id of EQUITY) expect(storedOnly[id]!.length).toBeGreaterThan(100);
   expect(Object.keys(storedOnly).some((k) => k.startsWith("yahoo:"))).toBe(false);
 
-  const run = requireComplete(runRegime(storedOnly, { factor: true }));
+  const run = requireComplete(runRegime(storedOnly, { factor: true, version: "v4" }));
   expect([...run.droppedRatios].sort()).toEqual(EQUITY);
   // 0.8.0 dropped the six in silence: the report is the one of an input without them.
   const without: RawIndicatorHistory = Object.fromEntries(Object.entries(storedOnly).filter(([k]) => !EQUITY.includes(k)));
-  const silent = requireComplete(runRegime(without, { factor: true }));
+  const silent = requireComplete(runRegime(without, { factor: true, version: "v4" }));
   expect(silent.droppedRatios).toEqual([]);
   expect(JSON.stringify(buildReport(run, { full: true }))).toBe(JSON.stringify(buildReport(silent, { full: true })));
   for (const id of EQUITY) expect(run.factor!.weightsByPanel.factor![id]).toBe(0);
   expect("droppedRatios" in buildReport(run)).toBe(false);
   // "drop" spelled out is the default, and the default never throws for this input.
-  expect(requireComplete(runRegime(storedOnly, { factor: true, storedOnlyRatio: "drop" }))).toEqual(run);
+  expect(requireComplete(runRegime(storedOnly, { factor: true, storedOnlyRatio: "drop", version: "v4" }))).toEqual(run);
 
-  const call = () => runRegime(storedOnly, { storedOnlyRatio: "error" });
+  const call = () => runRegime(storedOnly, { storedOnlyRatio: "error", version: "v4" });
   expect(call).toThrow(StoredRatioOnlyError);
   const first = INDICATORS.find((i) => EQUITY.includes(i.id))!.id;
   let err: unknown;
@@ -152,9 +152,9 @@ test("v4 over stored-only equity ratios lists exactly the six in droppedRatios a
   expect((err as Error).message).toContain(first);
 
   // The fixture carries the raw-close legs: nothing is dropped, under either setting.
-  const withLegs = requireComplete(runRegime(fixture, { factor: true }));
+  const withLegs = requireComplete(runRegime(fixture, { factor: true, version: "v4" }));
   expect(withLegs.droppedRatios).toEqual([]);
-  expect(requireComplete(runRegime(fixture, { factor: true, storedOnlyRatio: "error" }))).toEqual(withLegs);
+  expect(requireComplete(runRegime(fixture, { factor: true, storedOnlyRatio: "error", version: "v4" }))).toEqual(withLegs);
   for (const id of EQUITY) expect(withLegs.factor!.weightsByPanel.factor![id]).toBeGreaterThan(0);
   // v3 reads every ratio stored, so it drops none from the stored-only input.
   expect(requireComplete(runRegime(storedOnly, { version: "v3", storedOnlyRatio: "error" })).droppedRatios).toEqual([]);

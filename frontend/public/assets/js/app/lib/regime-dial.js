@@ -1,5 +1,7 @@
-// The regime dial: where the composite sits between risk-off and risk-on, on
-// its own 0 to 1 scale, as a half circle. Risk-off is the left segment, neutral the top,
+// The regime dial: where the series the label is cut on sits between risk-off
+// and risk-on, on its own 0 to 1 scale, as a half circle. Under v5 that is the
+// composite's rank since inception (compositeRank, issue 1798); an older API
+// sends no rank, and the composite is both the reading and the label series. Risk-off is the left segment, neutral the top,
 // risk-on the right, cut at the snapshot's own thresholds. One segment is lit
 // (the current regime, or the one a reader points at) and the others recede;
 // a round dot is the reading (a round mark is a reading site-wide). Styled by
@@ -8,9 +10,42 @@
 
 /** @typedef {"risk_off" | "neutral" | "risk_on"} DialKey */
 /**
- * @typedef {{ value: number | null | undefined, riskOff: number, riskOn: number, regime?: string | null }} DialModel
- *   value is the composite and the cuts are levels of it (all 0 to 1); regime is risk_off | neutral | risk_on.
+ * @typedef {{ value: number | null | undefined, riskOff: number, riskOn: number, regime?: string | null, ranked?: boolean }} DialModel
+ *   value is the label series and the cuts are levels of it (all 0 to 1); regime is risk_off | neutral | risk_on.
+ *   ranked: value is the composite's rank since inception (v5); absent, value is the composite (an older API).
+ *   The dial prints value, the number its dot sits on (owner, 2026-12-01).
  */
+
+/**
+ * The series a reading's label is cut on: its compositeRank, or its composite
+ * when the reading carries no rank (an older API, whose composite is both).
+ * @param {{ composite?: unknown, compositeRank?: unknown } | null | undefined} r @returns {number | null}
+ */
+export function labelSeriesOf(r) {
+  const v = r?.compositeRank != null ? r.compositeRank : r?.composite;
+  return v == null || !Number.isFinite(+v) ? null : +v;
+}
+
+/**
+ * The dial model of a reading: the dot, the cuts and the printed number all on
+ * its label series (the rank when it has one), and `ranked` when that is the rank.
+ * @param {{ composite?: unknown, compositeRank?: unknown } | null | undefined} r
+ * @param {{ riskOff: number, riskOn: number, regime?: string | null }} rest
+ * @returns {DialModel}
+ */
+export function dialModelOf(r, rest) {
+  const ranked = r?.compositeRank != null;
+  return { value: labelSeriesOf(r), ...rest, ...(ranked ? { ranked: true } : {}) };
+}
+
+/**
+ * A rank since inception in words: "lower than 98% of days since 2018".
+ * @param {number} rank 0 to 1
+ */
+export function rankWords(rank) {
+  const r = +rank;
+  return r < 0.5 ? `lower than ${Math.round((1 - r) * 100)}% of days since 2018` : `higher than ${Math.round(r * 100)}% of days since 2018`;
+}
 
 import { REGIME } from "./chart-theme.js";
 
@@ -113,14 +148,20 @@ export function ordinalPct(/** @type {number} */ x) {
   return n + suffix;
 }
 
-/** The composite as the dial prints it, "0.38". */
+/** A level as the dial prints it, "0.38". */
 export function levelText(/** @type {number} */ x) {
   return (+x).toFixed(2);
 }
 
+/** The number the dial prints: the value its dot sits on (the rank under v5). @param {DialModel | null | undefined} m */
+export function dialReading(m) {
+  const v = m?.value;
+  return v == null ? "—" : levelText(+v);
+}
+
 /**
- * What a state means, for its tip: where the composite has to sit to read it,
- * and for the current one, where it sits today and how the label moves.
+ * What a state means, for its tip: where the label series has to sit to read
+ * it, and for the current one, where it sits today and how the label moves.
  * @param {DialModel} m @param {DialKey} key
  * @returns {{ title: string, body: string, now: string | null }}
  */
@@ -128,8 +169,12 @@ export function regimeDialTip(m, key) {
   const lo = levelText(m.riskOff), hi = levelText(m.riskOn);
   const where = { risk_off: `below ${lo}`, neutral: `between ${lo} and ${hi}`, risk_on: `above ${hi}` }[key];
   const title = { risk_off: "Risk-off", neutral: "Neutral", risk_on: "Risk-on" }[key];
+  const ranked = m.ranked === true;
   const now = key === keyOf(m.regime) && m.value != null
-    ? `Today, at ${levelText(+m.value)}. A new label holds after five trading days, or at once on a move larger than 2σ.`
+    ? `Today, ${ranked ? `its rank is ${levelText(+m.value)}` : `at ${levelText(+m.value)}`}. A new label holds after five trading days, or at once on a move larger than 2σ.`
     : null;
-  return { title, body: `The composite is ${where}, on its scale of 0 to 1.`, now };
+  const body = ranked
+    ? `The composite's rank among every day since 2018 is ${where}, on a scale of 0 to 1.`
+    : `The composite is ${where}, on its scale of 0 to 1.`;
+  return { title, body, now };
 }

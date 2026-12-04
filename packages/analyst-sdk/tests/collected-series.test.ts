@@ -3,7 +3,7 @@
 // COLLECTED_SERIES, and an id in both throws.
 import { describe, expect, test } from "bun:test";
 import {
-  INDICATORS, PANELS, SERIES_MAPPING, V5_DERIVED_SERIES, V5_INPUT_IDS, V5_SERIES_MAPPING, V5_ONLY_STORAGE_KEYS, consumerStorageKeys, derivedInputIds,
+  INDICATORS, PANELS, SERIES_MAPPING, V5_DERIVED_SERIES, V5_INPUT_IDS, V5_SERIES_MAPPING, V5_STORED_UNDER, V5_ONLY_STORAGE_KEYS, consumerStorageKeys, derivedInputIds,
   inputHistoryFromStorage, parseRawHistory, requireComplete, resolveInputHistory, runRegime, seriesMappingFor, storedUnderFor, toHistory, buildReport, STORED_UNDER,
 } from "../src/index.ts";
 import { COLLECTED_SERIES, collectedSourceId, collectionRegistry } from "../src/extract/collected-series.ts";
@@ -153,6 +153,9 @@ describe("the five collected series of methodology v5 (issue 1753)", () => {
       ["indicator:SKEW", "raw_indicator_history:CBOE_SKEW", "yahoo:^SKEW", "CBOE_SKEW"],
       ["indicator:UPVOL_SHARE", "raw_indicator_history:SPX_VOLUME", "yahoo:^GSPC.volume", "SPX_VOLUME"],
       ["indicator:UPVOL_SHARE", "backtest:^GSPC", "yahoo:^GSPC", "SPX"],
+      // Issue 1767: the portfolio backtests' own prices.
+      ["portfolio", "research:BTC-USD", "yahoo:BTC-USD", "BTC"],
+      ["portfolio", "yahoo:GLD", "yahoo:GLD", "GLD"],
     ]);
     expect([...V5_ONLY_STORAGE_KEYS].sort()).toEqual(FIVE.map((id) => `raw_indicator_history:${id}`).sort());
     // Each added source id is the collected entry's.
@@ -170,12 +173,23 @@ describe("the five collected series of methodology v5 (issue 1753)", () => {
     expect(resolveInputHistory({ "yahoo:^SKEW": pts })).toEqual({ "yahoo:^SKEW": pts });
   });
 
+  // Issue 1765: the storage a version reads is a fact of its preset (model/preset-series.ts), read from a table.
+  test("the v5 preset resolves its input with V5_STORED_UNDER; a label that names no preset reads the main-line storage", () => {
+    expect(storedUnderFor("v5")).toBe(V5_STORED_UNDER);
+    expect(storedUnderFor("v3")).toBe(STORED_UNDER);
+    // The archive's synthetic fixtures label their runs regime-v3; an own-property lookup never reads the prototype.
+    for (const label of ["regime-v3", "v6", "V5", "", "toString", "__proto__", "constructor"]) {
+      expect(seriesMappingFor(label), label).toBe(SERIES_MAPPING);
+      expect(storedUnderFor(label), label).toBe(STORED_UNDER);
+    }
+  });
+
   test("a v4 run gives identical output with and without the five series in its input", async () => {
     const raw = toHistory(parseRawHistory(await Bun.file(join(import.meta.dir, "fixtures/raw-indicator-history.json")).text()));
     const dates = raw["T10Y2Y"]!.map((p) => p.date);
     const extra = Object.fromEntries(FIVE.map((id, k) => [id, dates.map((date, i) => ({ date, value: 100 + k + (i % 7) }))]));
-    const plain = buildReport(requireComplete(runRegime(raw)));
-    expect(JSON.stringify(buildReport(requireComplete(runRegime({ ...raw, ...extra }))))).toBe(JSON.stringify(plain));
+    const plain = buildReport(requireComplete(runRegime(raw, { version: "v4" })));
+    expect(JSON.stringify(buildReport(requireComplete(runRegime({ ...raw, ...extra }, { version: "v4" }))))).toBe(JSON.stringify(plain));
   });
 
   test("sourceCalendar: the monthly and quarterly FRED series are dated by period start (any weekday); the Yahoo ones are business days", () => {

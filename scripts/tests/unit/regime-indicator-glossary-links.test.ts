@@ -4,11 +4,16 @@
 // `/regime/indicators#<id>`, built from the indicator's own id at render time.
 // The glossary on the other end is hand-authored HTML — nothing generates it
 // from INDICATORS — so the two sides agree only for as long as someone keeps
-// them agreeing. They do agree today, all 26 to 26. The failure this guards is
-// the quiet one: add a 27th indicator to the analytics universe, ship it to the
+// them agreeing. They do agree today, all 30 to 30. The failure this guards is
+// the quiet one: add a 31st indicator to the analytics universe, ship it to the
 // dashboard, and its name is a link to a fragment that does not exist. The
 // router's scrollForRoute() falls back to the top of the page, so there is no
-// error anywhere — the reader just lands on a wall of 26 other indicators.
+// error anywhere — the reader just lands on a wall of 30 other indicators.
+//
+// Issue 1791: the dashboard renders the served methodology's registry,
+// REGIME_REGISTRY[CURRENT_REGIME_VERSION] (v5: the 26 of INDICATORS with VIX in
+// the equity factor panel, and four derived indicators), so the glossary
+// holds exactly those 30, each in its v5 panel.
 //
 // It also pins the two fields the dashboard now reads off the snapshot payload
 // (description, source_url). Both have been authored per-indicator all along;
@@ -18,7 +23,9 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { INDICATORS } from "../../../backend/src/analytics/analyze/indicators.ts";
+import { CURRENT_REGIME_VERSION, REGIME_REGISTRY } from "../../../backend/src/analytics/analyze/regime-versions.ts";
+
+const INDICATORS = REGIME_REGISTRY[CURRENT_REGIME_VERSION];
 
 const repoRoot = join(import.meta.dir, "../../..");
 const glossary = readFileSync(
@@ -34,6 +41,22 @@ const anchors = new Set(
 );
 
 describe("regime indicator glossary links", () => {
+  test("the glossary holds 30 indicator anchors, the served registry's", () => {
+    expect(CURRENT_REGIME_VERSION).toBe("v5");
+    expect(INDICATORS.length).toBe(30);
+    expect(anchors.size).toBe(30);
+  });
+
+  test("each panel section of the glossary holds exactly that panel's indicators", () => {
+    for (const panel of ["macro", "onchain", "factor"] as const) {
+      const start = glossary.indexOf(`id="panel-${panel}"`);
+      const next = ["macro", "onchain", "factor"].map((p) => glossary.indexOf(`id="panel-${p}"`)).filter((i) => i > start);
+      const end = next.length > 0 ? Math.min(...next) : glossary.indexOf('<aside class="ri__note">');
+      const ids = [...glossary.slice(start, end).matchAll(/class="ri__ind"\s+id="([^"]+)"/g)].map((m) => m[1]).sort();
+      expect({ panel, ids }).toEqual({ panel, ids: INDICATORS.filter((ind) => ind.panel === panel).map((ind) => ind.id).sort() });
+    }
+  });
+
   test("every indicator the dashboard renders has a glossary anchor to link to", () => {
     const missing = INDICATORS.filter((ind) => !anchors.has(ind.id)).map((ind) => ind.id);
     expect(missing).toEqual([]);

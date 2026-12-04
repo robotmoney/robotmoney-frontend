@@ -17,6 +17,19 @@
 // Members are named from the roster; the faint lines stand for no count.
 
 const TAU = Math.PI * 2;
+
+// A lens is a few words ("quant risk"); a member who filed a sentence there
+// reads as its first 40 characters, cut at a word, so one bio cannot run
+// across the scene (David, 4 Dec: Agent First Society's is 139).
+const LENS_MAX = 40;
+/** @param {string} s */
+export function shortLens(s) {
+  const t = String(s || "").replace(/\s+/g, " ").trim();
+  if (t.length <= LENS_MAX) return t;
+  const cut = t.slice(0, LENS_MAX + 1);
+  const at = cut.lastIndexOf(" ");
+  return `${(at > 12 ? cut.slice(0, at) : t.slice(0, LENS_MAX)).replace(/[\s,;:.(\-–]+$/, "")}…`;
+}
 const NAV_CLEAR = 104;
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 1 - Math.pow(1 - t, 3));
@@ -161,7 +174,7 @@ export function createOverlay(ctx) {
         const na = clamp(1 - (since - 1.4) / 0.8, 0, 1) * show;
         if (na > 0 && l.member) {
           // A name that would run off the right edge reads leftward from its point.
-          const lens = l.member.lens && !narrow ? l.member.lens : "";
+          const lens = l.member.lens && !narrow ? shortLens(l.member.lens) : "";
           const room = W - 16 - (l.x + 8);
           const flip = Math.max(measure(l.member.name.toUpperCase()), lens ? measure(lens, LENS_FONT) : 0) > room;
           const lx = flip ? l.x - 8 : l.x + 8, al = flip ? "right" : "left";

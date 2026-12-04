@@ -1,8 +1,8 @@
 // `bun run regime <input.csv|input.json> [--full] [--start D] [--asof D] [--factor] [--replay] [--provenance] [--methodology V] [--panels P,P]`
 // Prints the regime report as JSON on stdout. --methodology picks the regime
-// methodology version (default the current one): a published run replays under
+// methodology version (default CURRENT_REGIME_VERSION, the served version): a published run replays under
 // the version it was stamped with, e.g. --methodology v3 (issue 1652). --methodology v5 (issue 1753) computes
-// the methodology published beside the main line: every day from its own day's inputs, walked forward from
+// the served methodology: every day from its own day's inputs, walked forward from
 // this input (it reads the five raw series of its derived indicators when the input carries them). Reads one local file (and, with
 // --provenance, its manifest sidecar); no network. A relative path resolves
 // from the folder the command was run in, also under `bun run`.
@@ -17,6 +17,7 @@ import { manifestPathFor, provenanceEnvelope, validateManifest, type InputManife
 import { buildReport, runRegime } from "../src/run.ts";
 import type { RegimeVersion } from "../src/analyze/regime-versions.ts";
 import type { Panel } from "../src/analyze/indicators.ts";
+import { sha256 } from "../node/hash.ts";
 import { parseArgs, resolveFromCaller, UsageError } from "./args.ts";
 
 const USAGE =
@@ -51,8 +52,7 @@ try {
   if (args.flags.has("--provenance")) {
     const sidecar = Bun.file(manifestPathFor(file));
     if (await sidecar.exists()) {
-      const sha256 = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
-      manifest = validateManifest(await sidecar.text(), { name: basename(file), sha256, rows: input.rows });
+      manifest = validateManifest(await sidecar.text(), { name: basename(file), sha256: sha256(bytes), rows: input.rows });
     }
   }
   const run = runRegime(input.history, {

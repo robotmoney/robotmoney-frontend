@@ -89,16 +89,16 @@
          then components. No @import; each file linked individually. -->
     <link rel="stylesheet" href="/assets/css/tokens.css?v=17e6f08f" />
     <link rel="stylesheet" href="/assets/css/design-system.css?v=9ff801b1" />
-    <link rel="stylesheet" href="/assets/css/components.css?v=2903afda" />
+    <link rel="stylesheet" href="/assets/css/components.css?v=39e5427c" />
 
     <!-- Per-section CSS for the ported marketing fragments (loaded after the
          shared utilities they consume). -->
     <link rel="stylesheet" href="/assets/css/sections/footer.css?v=fc431c8e" />
-    <link rel="stylesheet" href="/assets/css/sections/home.css?v=e6fc9cdb" />
+    <link rel="stylesheet" href="/assets/css/sections/home.css?v=ac8e7ce4" />
     <link rel="stylesheet" href="/assets/css/sections/deposit.css?v=a8934f1d" />
 
     <!-- Data-driven view styles (regime + swarm). -->
-    <link rel="stylesheet" href="/assets/css/views.css?v=5a8deecc" />
+    <link rel="stylesheet" href="/assets/css/views.css?v=03f3170d" />
     <link rel="stylesheet" href="/assets/css/docs-shell.css?v=3b5cd222" />
 
     <!-- Analytics dashboard theme scope (issue #379): every rule inside
@@ -131,9 +131,8 @@
          (site-nav.test.ts holds it to that). The links stay in the served HTML so an agent that
          does not run JavaScript reads the whole site map. Behaviour:
          alpine/site-nav.js. Sections: lib/site-nav.js, whose keys match
-         data-nav-section below. The vault names and tokens follow
-         lib/vault-data.js VAULTS, and scripts/tests/unit/site-nav.test.ts
-         holds these lists equal.
+         data-nav-section below; scripts/tests/unit/site-nav.test.ts holds
+         them equal.
          ANALYTICS is deliberately absent: it pointed at
          https://analytics.robotmoney.net/projects, which does not serve, and a
          nav item that 404s is worse than no nav item. -->
@@ -159,14 +158,7 @@
                     <div class="nav__col">
                       <p class="nav__label">Vaults</p>
                       <ul class="nav__list">
-                        <li>
-                          <a class="nav__item nav__item--fig" href="/swarm/subjects/robotmoney-vault"><span class="nav__item-t">Robot Money Vault</span> <span class="nav__item-v"><span x-text="vaultFigure('total')" :class="vaultSoon('total') ? 'rm-soon' : ''"></span></span></a>
-                          <ul class="nav__tree">
-                            <li><a class="nav__item nav__item--fig" href="/vault/rmusdc"><span class="nav__item-t">Conservative DeFi Yield</span> <span class="nav__item-f">rmUSDC</span> <span class="nav__item-v"><span x-text="vaultFigure('rmusdc')" :class="vaultSoon('rmusdc') ? 'rm-soon' : ''"></span></span></a></li>
-                            <li><a class="nav__item nav__item--fig" href="/vault/rmproto"><span class="nav__item-t">Protocol Tokens</span> <span class="nav__item-f">rmPROTO</span> <span class="nav__item-v"><span x-text="vaultFigure('rmproto')" :class="vaultSoon('rmproto') ? 'rm-soon' : ''"></span></span></a></li>
-                            <li><a class="nav__item nav__item--fig" href="/vault/rmrwa"><span class="nav__item-t">Real World Assets</span> <span class="nav__item-f">rmRWA</span> <span class="nav__item-v"><span x-text="vaultFigure('rmrwa')" :class="vaultSoon('rmrwa') ? 'rm-soon' : ''"></span></span></a></li>
-                          </ul>
-                        </li>
+                        <li><a class="nav__item" href="/swarm/subjects/robotmoney-vault"><span class="nav__item-t">Robot Money Vault</span></a></li>
                       </ul>
                       <p class="nav__label">Portfolio</p>
                       <ul class="nav__list">

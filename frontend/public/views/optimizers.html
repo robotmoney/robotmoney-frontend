@@ -1,8 +1,9 @@
 <!-- /optimizers: how the risk-on money is split. The regime sets the risk-on
-     share; one of six optimizers sets the mix of crypto, US equities and commodities
-     inside it. Numbers: public/data/optimizers.json (research workbench,
-     src/reports/optimizers_page.ts). Today's regime: methodology v5 from the regime API (?methodology=v5),
-     the file's own last v5 day until the API serves it.
+     share; one of six optimizers sets the mix of crypto, US equities and gold
+     inside it. Numbers: GET /api/dashboards/optimizers?methodology=v5, or
+     public/data/optimizers.json (scripts/optimizers/build-data-file.ts) when the
+     route has no v5 snapshot. Today's regime: methodology v5 from the regime API (?methodology=v5),
+     the figures' own last v5 day until the API serves it.
      Behaviour: assets/js/app/alpine/views/optimizers.js. -->
 <style>
   .op-regime { display: grid; grid-template-columns: 15rem minmax(0, 1fr) 17rem; gap: 2.25rem; align-items: start; }
@@ -12,22 +13,29 @@
   .op-scale__head, .op-scale__row { display: grid; grid-template-columns: 6.5rem 4rem minmax(0, 1fr) 4rem; align-items: center; column-gap: 0.75rem; padding: 0 1rem; }
   .op-scale__head > div { grid-column: 2 / -1; display: flex; justify-content: space-between; }
   .op-scale__row { padding-top: 0.75rem; padding-bottom: 0.75rem; border: 1px solid var(--color-border); }
-  .op-scale__row.is-today { border-color: var(--color-accent); box-shadow: inset 0 0 0 2px var(--color-accent); }
+  /* Today's row is selected, and a selected state is white on this site, never cyan (David, 4 Dec). */
+  .op-scale__row.is-today { border-color: var(--color-text); background: var(--color-surface); }
   .op-scale__name { display: grid; gap: 0.25rem; }
   .op-scale__n { margin: 0; }
   .op-scale__n:last-child { text-align: right; }
   .op-scale__row .op-bar { height: 1.25rem; }
-  .op-groups { display: grid; gap: 1.5rem; align-content: start; }
-  .op-groups h3 { display: flex; align-items: center; gap: 0.5rem; }
+  /* The assets behind each share: a key beside the scale, at the page's note
+     size, each swatch on its item's first line (David, 4 Dec). */
+  .op-groups { display: grid; gap: 1.25rem; align-content: start; }
+  .op-groups h3 { display: flex; align-items: center; gap: 0.5rem; margin: 0; }
   .op-groups h3 > i, .op-groups li > i { width: 0.5rem; height: 0.5rem; flex: none; display: inline-block; }
-  .op-groups ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.375rem; }
-  .op-groups li { display: flex; align-items: center; gap: 0.5rem; }
+  .op-groups__t { margin: 0.5rem 0 0; font-size: 0.875rem; line-height: 1.6; color: var(--color-text-soft); }
+  .op-groups ul.op-groups__t { list-style: none; padding: 0; display: grid; gap: 0.25rem; }
+  .op-groups li { display: flex; align-items: baseline; gap: 0.5rem; }
+  .op-groups li > i { transform: translateY(-0.05em); }
   .op-bar { display: flex; height: 0.5rem; background: var(--color-border); }
   .op-bar > i { display: block; height: 100%; }
   .op-bar + .op-bar { margin-top: 0.375rem; }
   .op-bar > i + i { box-shadow: inset 2px 0 0 var(--color-void); }
   .op-card > .rv__panel-card-head { align-items: center; }
   .op-card__title { display: flex; align-items: center; gap: 0.75rem; }
+  /* The formula is its own tooltip trigger, in the mono the card printed it in. */
+  .op-formula .rm-tip__btn { font-family: var(--font-mono); font-weight: 500; color: var(--color-text); text-align: left; white-space: normal; font-variant-numeric: tabular-nums; }
   .op-icon { width: 2.75rem; height: 2.75rem; flex: none; display: block; }
   .op-fig .rr-area__frame { grid-template-columns: 2.75rem minmax(0, 1fr) 12.5rem; grid-template-rows: 22rem 1.75rem; }
   .op-ends { grid-row: 1; grid-column: 3; position: relative; list-style: none; margin: 0; padding: 0; }
@@ -54,6 +62,8 @@
   .op-split .op-bar > i { display: flex; align-items: center; justify-content: center; overflow: hidden; cursor: default; transition: opacity 200ms var(--ease-out-expo); }
   .op-split .op-bar > i.is-muted { opacity: 0.26; }
   .op-split .op-bar > i > span { color: var(--color-void); font-style: normal; }
+  .op-split .op-bar { container-type: inline-size; }
+  @container (max-width: 280px) { .op-split .op-bar > i.is-sm > span { display: none; } }
   /* The line under the bars appears on hover, so its box is held open at the
      height its longest sentence takes: one line, two on the narrowest phones.
      1.2em held 14px for a 20px line, and every hover moved the card 6px. */
@@ -121,7 +131,7 @@
     <div class="rv__hero-art" x-data="orbitsHero()" aria-hidden="true"></div>
     <div class="rv__hero-inner">
       <h1 class="rv__title">Portfolio Optimizers</h1>
-      <p class="rv__hero-sub">The regime sets how much of the portfolio is in risk-on assets. An optimizer sets the mix of crypto, US equities and commodities inside that share. Six optimizers are shown here, each with today's mix and a backtest since 2018.</p>
+      <p class="rv__hero-sub">The regime sets how much of the portfolio is in risk-on assets. An optimizer sets the mix of crypto, US equities and gold inside that share. Six optimizers are shown here, each with today's mix and a backtest since 2018.</p>
     </div>
   </div>
 
@@ -175,15 +185,15 @@
         </figure>
         <div class="op-groups">
           <div>
-            <h3 class="rr-subhead__h rr-sub"><i :style="`background:${asset('risk_off').colour}`" aria-hidden="true"></i>Risk-off assets</h3>
-            <div class="rr-prose"><p>Sky savings (sUSDS), Aave v3 USDC, Morpho USDC vaults, Compound v3 USDC and USDC.</p></div>
+            <h3 class="rr-subhead__h rr-subhead__h--minor"><i :style="`background:${asset('risk_off').colour}`" aria-hidden="true"></i>Risk-off assets</h3>
+            <p class="op-groups__t">Sky savings (sUSDS), Aave v3 USDC, Morpho USDC vaults, Compound v3 USDC and USDC.</p>
           </div>
           <div>
-            <h3 class="rr-subhead__h rr-sub"><i style="background:var(--color-text)" aria-hidden="true"></i>Risk-on assets</h3>
-            <ul class="rr-prose">
+            <h3 class="rr-subhead__h rr-subhead__h--minor"><i style="background:var(--color-text)" aria-hidden="true"></i>Risk-on assets</h3>
+            <ul class="op-groups__t">
               <li><i :style="`background:${asset('crypto').colour}`" aria-hidden="true"></i>Crypto: BTC and ETH in equal amounts</li>
               <li><i :style="`background:${asset('us_equities').colour}`" aria-hidden="true"></i>US equities: S&P 500 index</li>
-              <li><i :style="`background:${asset('gold').colour}`" aria-hidden="true"></i>Commodities: gold (GLD)</li>
+              <li><i :style="`background:${asset('gold').colour}`" aria-hidden="true"></i>Gold: the gold price (GLD)</li>
             </ul>
           </div>
         </div>
@@ -196,7 +206,7 @@
         <span class="rr-sec__aside" x-show="data || loading" x-text="data ? `Prices to ${dateLong(data.asof)}` : ''"></span>
       </div>
       <div class="rr-prose rr-sub">
-        <p>Each optimizer sets weights for crypto, US equities and commodities from past daily returns. Weights are reset on the first trading day of each month.</p>
+        <p>Each optimizer sets weights for crypto, US equities and gold from past daily returns. Weights are reset on the first trading day of each month.</p>
       </div>
       <div class="op-cards">
         <template x-for="k in ['naive', 'inverse_vol', 'equal_risk', 'risk_budget', 'min_variance', 'markowitz']" :key="k">
@@ -209,9 +219,9 @@
                 <div class="op-split" @pointerleave="setFocus(k, null)">
                   <template x-for="b in bars(k)" :key="b.key">
                     <div style="display:contents">
-                      <span class="rm-card-eyebrow"><span x-text="b.label"></span><span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="What this bar shows">i</button><span class="rm-tip__bub" role="tooltip" x-text="b.tip"></span></span></span>
+                      <span class="rm-card-eyebrow"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" x-text="b.label"></button><span class="rm-tip__bub" role="tooltip" x-text="b.tip"></span></span></span>
                       <div class="op-bar" role="img" :aria-label="`${b.label}: ${b.parts.map((p) => `${p.label} ${pct(p.pct)}`).join(', ')}`">
-                        <template x-for="p in b.parts" :key="p.key"><i data-mark="series" :class="{ 'is-muted': focusOf(k) && focusOf(k) !== p.key }" :style="`width:${p.pct}%;background:${p.colour}`" @pointerenter="setFocus(k, p.key)"><span class="rm-card-eyebrow" x-show="p.pct >= 9" x-text="pct(p.pct)"></span></i></template>
+                        <template x-for="p in b.parts" :key="p.key"><i data-mark="series" :class="{ 'is-muted': focusOf(k) && focusOf(k) !== p.key, 'is-sm': p.pct < 20 }" :style="`width:${p.pct}%;background:${p.colour}`" @pointerenter="setFocus(k, p.key)"><span class="rm-card-eyebrow" x-show="p.pct >= 12" x-text="pct(p.pct)"></span></i></template>
                       </div>
                     </div>
                   </template>
@@ -219,14 +229,14 @@
                 <p class="rr-stat__sub op-readout" x-text="readout(k)"></p>
               </div>
               <div class="rr-prose">
-                <p x-show="k === 'naive'">Puts the same amount of money in crypto, US equities and commodities. It uses no data, so it is the baseline for the other five.</p>
+                <p x-show="k === 'naive'">Puts the same amount of money in crypto, US equities and gold. It uses no data, so it is the baseline for the other five.</p>
                 <p x-show="k === 'inverse_vol'">Gives each asset money in proportion to one over its volatility over the past year, so steadier assets get more. It ignores how the assets move together.</p>
                 <p x-show="k === 'equal_risk'">Sets the weights so each asset causes the same share of the mix's risk. It uses the volatility and covariance of the past year. It is also called equal risk or risk parity.</p>
-                <p x-show="k === 'risk_budget'">Works like risk budget: parity, but crypto causes 90% of the mix's risk. US equities and commodities cause 5% each.</p>
+                <p x-show="k === 'risk_budget'">Works like risk budget: parity, but crypto causes 90% of the mix's risk. US equities and gold cause 5% each.</p>
                 <p x-show="k === 'min_variance'">Picks the weights with the lowest expected swings for the whole mix, using the past year of returns. Crypto swings the most, so this optimizer holds little or no crypto.</p>
-                <p x-show="k === 'markowitz'">Uses an expected return for each asset: crypto 23.4%, US equities 7.5% and commodities 5.5% a year. It picks the weights with the highest Sharpe ratio, which is return above the cash rate divided by volatility. Covariance uses all daily returns since 2018.</p>
+                <p x-show="k === 'markowitz'">Uses an expected return for each asset: crypto 23.4%, US equities 7.5% and gold 5.5% a year. It picks the weights with the highest Sharpe ratio, which is return above the cash rate divided by volatility. Covariance uses all daily returns since 2018.</p>
               </div>
-              <p class="rr-meta__i rr-meta__i--list"><b x-show="k === 'naive'">w = 1/3 for each asset</b><b x-show="k === 'inverse_vol'">wᵢ = (1/σᵢ) ÷ (1/σ₁ + 1/σ₂ + 1/σ₃)</b><b x-show="k === 'equal_risk'">wᵢ(Σw)ᵢ ÷ wᵀΣw = 1/3 for each asset</b><b x-show="k === 'risk_budget'">wᵢ(Σw)ᵢ ÷ wᵀΣw = 90% crypto, 5% US equities, 5% commodities</b><b x-show="k === 'min_variance'">minimize wᵀΣw, with each w ≥ 0 and the weights adding to 1</b><b x-show="k === 'markowitz'">maximize (wᵀμ − r) ÷ √(wᵀΣw), with each w ≥ 0</b><span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="How to read the formula">i</button><span class="rm-tip__bub" role="tooltip" x-text="formulaTip(k)"></span></span></p>
+              <p class="rr-meta__i rr-meta__i--list op-formula"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" x-text="formula(k)"></button><span class="rm-tip__bub" role="tooltip" x-text="formulaTip(k)"></span></span></p>
               <p class="op-firm rr-stat__sub"><span class="rm-card-eyebrow">Inspired by</span><a class="rr-lnk" :href="firm(k).url" target="_blank" rel="noopener" x-text="firm(k).name"></a>. <span x-text="firm(k).text"></span></p>
               <div class="op-rings">
                 <div>
@@ -343,16 +353,16 @@
       </template>
       <!-- Outside the template, so a reader that does not run the script still
            gets the caveat with the page. -->
-      <p class="rr-note" x-show="data || loading">Hypothetical backtest, not live results. $1 is invested on the first day and valued weekly. The regime label sets the risk-on share at 5%, 50% or 95%. Weights are reset on the first trading day of each month, and each trade costs 10 basis points (0.10%). Risk-off assets earn the 3-month T-bill rate. Markowitz starts in June 2019 because it needs a year of returns first. Cash, the S&P 500 index and ETH are held without trading.</p>
+      <p class="rr-note" x-show="data || loading">Hypothetical backtest, not live results. $1 is invested on the first day and valued on that day, each Friday and the last day. The regime label sets the risk-on share at 5%, 50% or 95%. Each asset trades on its own first trading day of the month, one trading session after its target is known, and each trade costs 10 basis points (0.10%). Cash and risk-off assets earn the bond-equivalent yield of the 3-month T-bill. Markowitz starts later because it needs a year of daily returns first. Cash, the S&P 500 index and ETH are held without trading.</p>
       <div class="rr-tablewrap rr-tablewrap--tips" x-show="data || loading">
         <table class="rr-table rv__bt-table">
           <thead>
             <tr>
               <th scope="col">Portfolio</th>
               <th scope="col" class="rv__num">Growth of $1</th>
-              <th scope="col" class="rv__num">CAGR<span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="About CAGR">i</button><span class="rm-tip__bub" role="tooltip">Compound annual growth rate: the steady yearly return that ends at the same place.</span></span></th>
-              <th scope="col" class="rv__num">Sharpe ratio<span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="About the Sharpe ratio">i</button><span class="rm-tip__bub" role="tooltip">The average daily return above the 3-month T-bill, divided by how much those returns swing, scaled to a year.</span></span></th>
-              <th scope="col" class="rv__num">Max drawdown<span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="About max drawdown">i</button><span class="rm-tip__bub" role="tooltip">The largest fall from a peak to the low after it.</span></span></th>
+              <th scope="col" class="rv__num"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">CAGR</button><span class="rm-tip__bub" role="tooltip">Compound annual growth rate: the steady yearly return that ends at the same place.</span></span></th>
+              <th scope="col" class="rv__num"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Sharpe ratio</button><span class="rm-tip__bub" role="tooltip">The average daily return above the 3-month T-bill, divided by how much those returns swing, scaled to a year.</span></span></th>
+              <th scope="col" class="rv__num"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button">Max drawdown</button><span class="rm-tip__bub" role="tooltip">The largest fall from a peak to the low after it.</span></span></th>
               <th scope="col" class="rv__num">Start</th>
             </tr>
           </thead>
@@ -362,7 +372,7 @@
                 <th scope="row"><span style="display:inline-flex;align-items:center;gap:0.5rem"><template x-if="!row.dash"><i :style="`background:${row.colour};width:0.5rem;height:0.5rem;display:inline-block`" aria-hidden="true"></i></template><template x-if="row.dash"><span class="rv__lg-dash" x-html="dashKey(row.colour, row.dash)"></span></template><span x-text="row.label"></span></span></th>
                 <td class="rv__num" x-text="money(row.s.final_value)"></td>
                 <td class="rv__num" x-text="fmtPct(row.s.cagr)"></td>
-                <td class="rv__num" x-text="row.key === 'cash' ? '—' : fmtNum(row.s.sharpe)"></td>
+                <td class="rv__num" x-text="row.key === 'cash' ? '–' : fmtNum(row.s.sharpe)"></td>
                 <td class="rv__num" x-text="fmtPct(row.s.max_drawdown)"></td>
                 <td class="rv__num" x-text="monthYear(row.s.start_date)"></td>
               </tr>

@@ -18,9 +18,10 @@
     <div class="rv__hero-art" x-data="orbitsHero()" aria-hidden="true"></div>
     <div class="rv__hero-inner">
       <!-- The methodology tag (issue 1753) shows only when the page's URL names
-           a methodology: ?methodology=v5 is the line published beside the main one. -->
+           a methodology: ?methodology=v4 reads an earlier line. Without it the
+           page shows the served line, v5 (issue 1791). -->
       <h1 class="rv__title">Regime Classifier<template x-if="methodology"><span class="rv__vtag" data-testid="regime-methodology" x-text="methodology"></span></template></h1>
-      <p class="rv__hero-sub">A daily cross-asset reading of risk-on or risk-off: the arithmetic mean of a macro, an on-chain and an equity factor panel. All three recompute every 24 hours from open data, with point-in-time inverse-correlation weights.</p>
+      <p class="rv__hero-sub">A daily cross-asset reading of risk-on or risk-off, from a macro, an on-chain and an equity factor panel of 30 open-data indicators. Each day is computed on the day with inverse-correlation weights refit that day, and kept.</p>
     </div>
   </div>
 
@@ -91,9 +92,10 @@
               <div class="rr-context__head">
                 <h3 class="rr-subhead__h">Top-line regime</h3>
               </div>
-              <!-- The dial: where today's composite sits between risk-off and
-                   risk-on, the regime named in its middle. Each state explains
-                   itself on hover, focus or tap: where the composite has to sit
+              <!-- The dial: where today's label series (the composite's rank
+                   since 2018, or the composite from an older API) sits between
+                   risk-off and risk-on, the regime named in its middle. Each
+                   state explains itself on hover, focus or tap: where it has to sit
                    to read it, and for today's, how the label moves. Without a
                    composite or thresholds it gives way to the plain readout. -->
               <template x-if="dialModel()">
@@ -102,8 +104,9 @@
                      @keydown.escape="point = null; pinned = null">
                   <div class="rm-dial__arc" x-ref="arc">
                     <div class="rm-dial__svg" x-html="svg()"></div>
-                    <!-- The reading in the bowl: the composite the dot marks,
-                         with the regime it reads as under it. -->
+                    <!-- The reading in the bowl: the number the dot marks (the
+                         composite's rank since 2018, or the composite from an
+                         older API), with the regime it reads as under it. -->
                     <p class="rm-dial__v">
                       <b class="rm-dial__n" x-text="reading()"></b>
                       <span class="rm-dial__name" x-text="regimeLabel(latest.regime)"></span>
@@ -124,9 +127,9 @@
               <template x-if="!dialModel()">
                 <p class="rr-stat__v rv__today-v"><i class="rv__regime-dot" :style="`background:${regimeColor(latest.regime)}`" aria-hidden="true"></i><span x-text="regimeLabel(latest.regime)"></span></p>
               </template>
-              <!-- With the dial, its bowl carries the composite, so this line says what
-                   the number is; without it, the line carries the number too. -->
-              <p class="rr-stat__sub" x-show="dialModel()">The composite: the mean of the macro, on-chain and equity factor indices</p>
+              <!-- With the dial, its bowl carries the number its dot marks, so this line
+                   says what that number is; without it, the line carries the composite. -->
+              <p class="rr-stat__sub" x-show="dialModel()" x-text="dialModel()?.ranked ? 'The composite\'s rank among every day since 2018, which the label is cut on' : 'The composite: the mean of the macro, on-chain and equity factor indices'">The composite: the mean of the macro, on-chain and equity factor indices</p>
               <p class="rr-stat__sub" x-show="!dialModel()">Composite <b x-text="latest.composite == null ? '—' : latest.composite.toFixed(2)"></b></p>
             </div>
             <!-- The session page's Market context component, fed index levels
@@ -155,7 +158,7 @@
                     <span class="sig__track">
                       <b class="sig__mid"></b>
                       <template x-for="c in signalCuts()" :key="c"><b class="sig__cut" :style="`left:${c}`"></b></template>
-                      <i class="sig__dot" :style="`left:${r.at};` + (r.kind === 'context' ? '' : `background:${regimeColor(r.regime)}`)"></i>
+                      <i class="sig__dot" :style="`left:${r.at};` + (r.kind === 'context' ? '' : `background:${regimeColor(r.dot)}`)"></i>
                             <!-- The reading beside its dot, so it reads without a hover; it
                                  turns to the dot's left near the top end, and just
                                  under the midpoint, where it would sit on the mark. -->
@@ -294,7 +297,7 @@
                     <!-- The Risk-on and Weight headers carry the .rm-tip explainer
                          for what a one-word header cannot hold. The sparkline
                          plots the SAME series as the Risk-on column. -->
-                    <tr><th scope="col">Indicator</th><th scope="col">2 years<span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="About 2 years">i</button><span class="rm-tip__bub" role="tooltip">The percentile each month for 2 years, flipped so up means more risk-on. Green if it rose, orange if it fell. Dashed line: the 50th.</span></span></th><th scope="col" class="rv__num">Last</th><th scope="col" class="rv__num">Percentile<span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="About Percentile">i</button><span class="rm-tip__bub" role="tooltip">Where today's reading ranks in its own last 3 years, flipped so higher leans risk-on. Indicators only lean; the composite sets the regime.</span></span></th><th scope="col" class="rv__num">Weight<span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="About Weight">i</button><span class="rm-tip__bub" role="tooltip">Its share of the panel index; each panel sums to 100%. Macro and on-chain are each half the composite. Indicators that echo others count less.</span></span></th></tr>
+                    <tr><th scope="col">Indicator</th><th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">2 years</button><span class="rm-tip__bub" role="tooltip">The percentile each month for 2 years, flipped so up means more risk-on. Green if it rose, orange if it fell. Dashed line: the 50th.</span></span></th><th scope="col" class="rv__num">Last</th><th scope="col" class="rv__num"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button">Percentile</button><span class="rm-tip__bub" role="tooltip">Where today's reading ranks in its own last 3 years, flipped so higher leans risk-on. Indicators only lean; the composite sets the regime.</span></span></th><th scope="col" class="rv__num"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button">Weight</button><span class="rm-tip__bub" role="tooltip">Its share of the panel index; each panel sums to 100%. The three panels count equally in the composite. Indicators that echo others count less.</span></span></th></tr>
                   </thead>
                   <tbody>
                     <template x-for="ind in indicatorsIn(p)" :key="ind.id">
@@ -354,10 +357,13 @@
                    splits CAGR into. In-sample is the stretch the indicators and
                    their parameters were chosen on; out-of-sample is everything
                    since, which the method never saw while it was being built. -->
+              <!-- Issue 1791 (D94 as amended): the served line's backtest keeps
+                   v5's own rules, so it is labelled hypothetical, as /optimizers is. -->
+              <p class="rr-note" data-testid="regime-backtest-hypothetical">Hypothetical backtest, not live results. Each label trades at the close of the day that set it, which no real strategy could do.</p>
               <div class="rr-meta rv__bt-facts">
                 <span class="rr-meta__i">Cost <b>10 bps per rebalance</b></span>
-                <span class="rr-meta__i">In-sample<span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="What in-sample means">i</button><span class="rm-tip__bub" role="tooltip">Before Feb 2024. A date split, not a true holdout: the indicators and settings were chosen later, with this whole period in view.</span></span> <b x-text="`${btWindow(bt.key).start} to ${btWindow(bt.key).inEnd}`"></b></span>
-                <span class="rr-meta__i">Out-of-sample<span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="What out-of-sample means">i</button><span class="rm-tip__bub" role="tooltip">From Feb 2024. The method was built after this too, so it is a softer test than a true holdout.</span></span> <b x-text="`${btWindow(bt.key).outStart} to ${btWindow(bt.key).end}`"></b></span>
+                <span class="rr-meta__i"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">In-sample</button><span class="rm-tip__bub" role="tooltip">Before Feb 2024. A date split, not a true holdout: the indicators and settings were chosen later, with this whole period in view.</span></span> <b x-text="`${btWindow(bt.key).start} to ${btWindow(bt.key).inEnd}`"></b></span>
+                <span class="rr-meta__i"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button">Out-of-sample</button><span class="rm-tip__bub" role="tooltip">From Feb 2024. The method was built after this too, so it is a softer test than a true holdout.</span></span> <b x-text="`${btWindow(bt.key).outStart} to ${btWindow(bt.key).end}`"></b></span>
               </div>
               <template x-if="btEmptyTitle(bt.key)">
                 <div class="rr-empty rr-empty--chart rm-nodata"><p class="rm-nodata__h" x-text="btEmptyTitle(bt.key)"></p><p class="rm-nodata__d" x-show="btEmptyDetail(bt.key)" x-text="btEmptyDetail(bt.key)"></p></div>
@@ -458,9 +464,9 @@
                 <table class="rr-table rv__bt-table">
                   <thead>
                     <tr>
-                      <th scope="col">Strategy<span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="About the strategies">i</button><span class="rm-tip__bub" role="tooltip">Every strategy holds the three mixes above. They differ in which reading picks the regime. The last two rows are baselines that never switch.</span></span></th>
+                      <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Strategy</button><span class="rm-tip__bub" role="tooltip">Every strategy holds the three mixes above. They differ in which reading picks the regime. The last two rows are baselines that never switch.</span></span></th>
                       <template x-for="c in btColumns()" :key="c.key">
-                        <th scope="col" class="rv__num"><span x-text="c.label"></span><span class="rm-tip" :class="{ 'rm-tip--end': c.end }"><button class="rm-tip__btn" type="button" :aria-label="`About ${c.label}`">i</button><span class="rm-tip__bub" role="tooltip" x-text="c.tip"></span></span></th>
+                        <th scope="col" class="rv__num"><span class="rm-tip rm-tip--label" :class="{ 'rm-tip--end': c.end }"><button class="rm-tip__btn rm-tip__btn--text" type="button" x-text="c.label"></button><span class="rm-tip__bub" role="tooltip" x-text="c.tip"></span></span></th>
                       </template>
                     </tr>
                   </thead>
@@ -497,16 +503,16 @@
     <section class="rr-sec" id="methodology-sec" aria-labelledby="methodology">
       <div class="rr-sec__head"><h2 class="rr-sec__h" id="methodology">Methodology</h2></div>
       <!-- The bucket thresholds come from the snapshot (bucketPct). -->
-      <p class="rv__method-lead" x-show="latest">Composite = (macro + on-chain + equity factor) / 3. Each panel is a weighted mean of sign-aligned 3-year rolling percentile ranks; weights within a panel are inversely proportional to each indicator's mean absolute correlation with the rest of the panel. A composite below <span x-text="(+bucketPct('risk_off') / 100).toFixed(2)"></span> reads risk-off and above <span x-text="(+bucketPct('risk_on') / 100).toFixed(2)"></span> reads risk-on.</p>
+      <p class="rv__method-lead" x-show="latest">Composite = (macro + on-chain + equity factor) / 3. The label is cut on its rank: the mid-rank of the composite within every kept daily composite since 2018. Each panel is a weighted mean of sign-aligned 3-year rolling percentile ranks; weights within a panel are refit every day, inversely proportional to each indicator's mean absolute correlation with the rest of the panel. A rank below <span x-text="(+bucketPct('risk_off') / 100).toFixed(2)"></span> reads risk-off and above <span x-text="(+bucketPct('risk_on') / 100).toFixed(2)"></span> reads risk-on.</p>
 
       <h3 class="rr-subhead__h" id="panels">Panels</h3>
       <div class="rr-tablewrap">
         <table class="rr-table rv__mtable">
           <thead><tr><th scope="col">Panel</th><th scope="col">Reads</th><th scope="col">Indicators</th><th scope="col">Sources</th><th scope="col">In the composite</th></tr></thead>
           <tbody>
-            <tr><th scope="row">Macro <small>8 indicators</small></th><td>Upstream causes: monetary policy, credit conditions and the labor market.</td><td>10y–2y curve, real 10y, 5y breakeven, HY OAS, DXY, initial jobless claims, VIX, copper/gold</td><td>FRED and Yahoo</td><td>Yes, a third</td></tr>
+            <tr><th scope="row">Macro <small>8 indicators</small></th><td>Upstream causes: monetary policy, credit conditions, the labor market and the federal deficit.</td><td>10y–2y curve, real 10y, 5y breakeven, HY OAS, DXY, initial jobless claims, copper/gold, federal deficit as a share of GDP (FISCAL)</td><td>FRED and Yahoo</td><td>Yes, a third</td></tr>
             <tr><th scope="row">On-chain <small>10 indicators</small></th><td>Crypto-native flows and network health.</td><td>DeFi TVL (level + 90d growth), stablecoin float (level + 90d growth), BTC/ETH active addresses, BTC MVRV, BTC/ETH ratio, ETH 50d/200d trend, new DEX pools per 24h</td><td>DefiLlama, blockchain.com, Coinmetrics, Yahoo, GeckoTerminal</td><td>Yes, a third</td></tr>
-            <tr><th scope="row">Equity factor <small>8 indicators</small></th><td>Price-setters who have already digested the upstream inputs and are committing capital. Sign-stable signals of equity risk appetite, style and valuation.</td><td>High-beta vs low-vol (SPHB/SPLV), momentum (MTUM/SPY), growth vs value (IWF/IWD), utilities leadership (XLU/SPY), staples vs discretionary (XLP/XLY), S&amp;P 500 50d/200d trend, IWM/SPY breadth, Shiller CAPE</td><td>Yahoo Finance and a mirror of the Shiller spreadsheet</td><td>Yes, a third</td></tr>
+            <tr><th scope="row">Equity factor <small>12 indicators</small></th><td>Price-setters who have already digested the upstream inputs and are committing capital. Sign-stable signals of equity risk appetite, style, valuation and option-market fear.</td><td>High-beta vs low-vol (SPHB/SPLV), momentum (MTUM/SPY), growth vs value (IWF/IWD), utilities leadership (XLU/SPY), staples vs discretionary (XLP/XLY), S&amp;P 500 50d/200d trend, IWM/SPY breadth, Shiller CAPE, VIX, VIX term structure (VIX_TERM), CBOE SKEW (SKEW), S&amp;P 500 up-volume share (UPVOL_SHARE)</td><td>Yahoo Finance and a mirror of the Shiller spreadsheet</td><td>Yes, a third</td></tr>
           </tbody>
         </table>
       </div>
@@ -515,15 +521,15 @@
       <h3 class="rr-subhead__h" id="how-it-works">How it works</h3>
       <dl class="rr-dl rv__mdl">
         <div><dt>Normalization</dt><dd>A rolling 3-year percentile rank per indicator, sign-aligned so +1 always means risk-on.</dd></div>
-        <div><dt>Weighting</dt><dd>Point-in-time inverse correlation within each panel. Each day's weights use only the trailing 3-year window, so there is no look-ahead. Redundant inputs are discounted automatically, without manual sub-grouping. No indicator carries more than 25%.</dd></div>
-        <div><dt>Composite</dt><dd>The arithmetic mean of the macro, on-chain and equity factor panel indices, a third each, bucketed at 0.33 / 0.67 on its own 0 to 1 scale.</dd></div>
-        <div><dt>Smoothing</dt><dd>The published label switches after <strong>5 consecutive trading days</strong> in the new bucket, or at once on a single-day move in the composite larger than <strong>2σ</strong>. The wait filters out flips at a boundary; the 2σ rule lets a sharp move through.</dd></div>
-        <div><dt>Storage</dt><dd>The history is kept daily in long format; the current snapshot is served from the analytics store.</dd></div>
+        <div><dt>Weighting</dt><dd>Point-in-time inverse correlation within each panel, refit every day. Each day's weights use only the trailing 3-year window, so there is no look-ahead. Redundant inputs are discounted automatically, without manual sub-grouping. No indicator carries less than 5% or more than 25%.</dd></div>
+        <div><dt>Composite</dt><dd>The equal-weight mean of the macro, on-chain and equity factor panel indices, a third each, then its mid-rank within every kept mean to date, cut at 0.33 / 0.67 on that 0 to 1 scale.</dd></div>
+        <div><dt>Smoothing</dt><dd>The published label switches after <strong>5 consecutive trading days</strong> in the new bucket, or at once on a single-day move in the composite's rank larger than <strong>2σ</strong>. The wait filters out flips at a boundary; the 2σ rule lets a sharp move through.</dd></div>
+        <div><dt>Storage</dt><dd>Each day is computed once, on the day, and kept: a later run never changes a published day. The history is served from the frozen analytics ledger.</dd></div>
       </dl>
 
       <h3 class="rr-subhead__h" id="read-more">Read more</h3>
       <ul class="rv__more">
-        <li><a class="rr-lnk" href="/regime/indicators">The 26 indicators</a>, in plain language: what each one is, how it is derived and how to read it.</li>
+        <li><a class="rr-lnk" href="/regime/indicators">The 30 indicators</a>, in plain language: what each one is, how it is derived and how to read it.</li>
         <li><a class="rr-lnk" href="/regime-detection">Regime Detection research brief</a>: the prior-art survey and design-space mapping.</li>
         <li><a class="rr-lnk" href="/regime_2panel">The original two-panel classifier</a>, macro and on-chain only, kept as a reference.</li>
       </ul>

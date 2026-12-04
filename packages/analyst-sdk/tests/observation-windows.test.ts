@@ -38,8 +38,8 @@ describe("calendar declaration", () => {
 
   test("a row with a missing or unknown calendar throws the named error from prepareRegimeInputs before any computation", () => {
     const bad = { ...mk("X", "daily"), calendar: undefined } as unknown as Indicator;
-    expect(() => prepareRegimeInputs({}, { start: START, asof: ASOF, indicators: [bad] })).toThrow(CalendarError);
-    expect(() => prepareRegimeInputs({}, { start: START, asof: ASOF, indicators: [bad] })).toThrow(/indicator X/);
+    expect(() => prepareRegimeInputs({}, { start: START, asof: ASOF, indicators: [bad], version: "v4" })).toThrow(CalendarError);
+    expect(() => prepareRegimeInputs({}, { start: START, asof: ASOF, indicators: [bad], version: "v4" })).toThrow(/indicator X/);
     const odd = { ...mk("Y", "daily"), calendar: "weekly" } as unknown as Indicator;
     expect(() => calendarOf(odd)).toThrow(/unknown calendar/);
   });
@@ -48,7 +48,7 @@ describe("calendar declaration", () => {
 describe("carried mask", () => {
   test("carried is true exactly where the fill age is above 0, with a weekend and a holiday gap", () => {
     const rows = weekdays(1).filter((p) => p.date !== "2022-01-19");
-    const p = prepareRegimeInputs({ E: rows }, { start: START, asof: ASOF, indicators: [mk("E", "exchange")] });
+    const p = prepareRegimeInputs({ E: rows }, { start: START, asof: ASOF, indicators: [mk("E", "exchange")], version: "v4" });
     expect(p.carried.E!.length).toBe(AXIS.length);
     p.ages.E!.forEach((a, i) => expect(p.carried.E![i]).toBe(a > 0));
     expect(p.carried.E![AXIS.indexOf("2022-01-08")]).toBe(true); // Saturday
@@ -81,7 +81,7 @@ describe("transform over observation days", () => {
 describe("rank over observation days", () => {
   test("a real day ranks among the real observations in the calendar window, and a carried day repeats it", () => {
     const rows = weekdays(3);
-    const filled = prepareRegimeInputs({ E: rows }, { start: START, asof: ASOF, indicators: [mk("E", "exchange")] });
+    const filled = prepareRegimeInputs({ E: rows }, { start: START, asof: ASOF, indicators: [mk("E", "exchange")], version: "v4" });
     const xs = filled.transformed.E!;
     const masked = rollingPercentileRank(xs, 365, filled.carried.E!);
     // Independent: rank each real observation over the real observations whose axis index is in its window.
@@ -115,7 +115,7 @@ describe("weights over observation days", () => {
   const series = ids.map((_, k) => weekdays(10 + k));
   const prepared = prepareRegimeInputs(
     Object.fromEntries(ids.map((id, k) => [id, series[k]!])),
-    { start: START, asof: ASOF, indicators: ids.map((id) => mk(id, "exchange")) },
+    { start: START, asof: ASOF, indicators: ids.map((id) => mk(id, "exchange")), version: "v4" },
   );
   const panel = Object.fromEntries(ids.map((id) => [id, rollingPercentileRank(prepared.transformed[id]!, 365)]));
 

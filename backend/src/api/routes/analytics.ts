@@ -26,7 +26,8 @@ import { bearer, hasAnalyticsProviderRole } from "../auth.ts";
 import { requestWaits } from "../../lib/request-waits.ts";
 import { ANALYTICS_CONCURRENCY, createLimiter } from "../../lib/analytics-concurrency.ts";
 import type { RawIndicatorHistory } from "../../analytics/types.ts";
-import type { RegimeSnapshotRow, JsonValue } from "../../analytics/report/regime-projection.ts";
+import type { RegimeSnapshotRow } from "../../analytics/report/regime-projection.ts";
+import { SNAPSHOT_COLUMNS, type SnapshotColumn, type SnapshotColumnKind } from "../../analytics/report/published-rows.ts";
 import type { ResearchPayload } from "../../analytics/analyze/research.ts";
 import { loadRawIndicatorHistory, saveRawIndicatorHistory } from "../../analytics/store/raw-history-store.ts";
 import { applyRawFloorSeed } from "../../analytics/store/floor-seed.ts";
@@ -40,19 +41,21 @@ import {
   freezeVintage,
   findVintageByRunAndTool,
   loadCommittedInputs,
-  regimeStorageKeysFor,
+  rememberCommittedRead,
+  regimeStorageKeysForAll,
   loadFrozenVintage,
   VintageConflictError,
   VintageMembersInvalidError,
 } from "../../analytics/store/run-ledger-store.ts";
 import type { MethodologyIdentity, RunLifecycleEvent } from "../../analytics/run-ledger.ts";
-import { BESIDE_REGIME_VERSIONS, REGIME_LINE, REGIME_VERSIONS, isRegimeVersion } from "../../analytics/analyze/regime-versions.ts";
+import { REGIME_LINE, REGIME_VERSIONS, isRegimeVersion } from "../../analytics/analyze/regime-versions.ts";
 import { ledgerKeptRegimeDays } from "../../analytics/cutover/ledger-current.ts";
 import {
   submitTerminalRunPackage,
   loadReportSnapshot,
   TerminalRunPackageConflictError,
   RunAsofMismatchError,
+  PortfolioBacktestsNotAllowedError,
 } from "../../analytics/store/output-snapshot-store.ts";
 import type {
   ExceptionArtifact,
@@ -155,56 +158,69 @@ function parseRawHistorySource(body: unknown): string | null | Invalid {
 }
 
 // ── regime snapshots payload: { snapshots: RegimeSnapshotRow[] } ─────────────
+// The validation groups come from the kinds of the snapshot column table
+// (SNAPSHOT_COLUMNS, issue 1765), checked in this order: the date, the numbers,
+// the labels and text, the jsonb cells that have an empty value (required),
+// then the nullable jsonb cells. Two columns carry a rule of their own: `source`
+// is a provenance label, and `panels` is the one nullable jsonb cell that is a
+// list. The first failing check names the row's error.
+const columnsOfKind = (...kinds: SnapshotColumnKind[]): SnapshotColumn[] => SNAPSHOT_COLUMNS.filter((c) => kinds.includes(c.kind));
+const DATE_COLUMNS = columnsOfKind("date");
+const NUMBER_COLUMNS = columnsOfKind("number");
+const STRING_COLUMNS = columnsOfKind("label", "text");
+const REQUIRED_JSON_COLUMNS = columnsOfKind("json").filter((c) => c.empty !== null);
+const NULLABLE_JSON_COLUMNS = columnsOfKind("json").filter((c) => c.empty === null);
+
 function parseSnapshotRow(v: unknown, i: number): RegimeSnapshotRow | Invalid {
   if (!isPlainObject(v)) return invalid(`snapshots[${i}] must be an object`);
-  if (!isIsoDate(v.date)) return invalid(`snapshots[${i}].date must be a valid YYYY-MM-DD date`);
-  for (const k of ["composite", "compositePercentile", "macroIndex", "onchainIndex", "factorIndex", "macroPercentile", "onchainPercentile", "factorPercentile"] as const) {
-    if (!isFiniteOrNull(v[k])) return invalid(`snapshots[${i}].${k} must be a finite number or null`);
+  for (const { key } of DATE_COLUMNS) {
+    if (!isIsoDate(v[key])) return invalid(`snapshots[${i}].${key} must be a valid YYYY-MM-DD date`);
   }
-  for (const k of ["regime", "macroRegime", "onchainRegime", "factorRegime", "version"] as const) {
-    if (!isShortStringOrNull(v[k])) return invalid(`snapshots[${i}].${k} must be a short string or null`);
+  for (const { key } of NUMBER_COLUMNS) {
+    if (!isFiniteOrNull(v[key])) return invalid(`snapshots[${i}].${key} must be a finite number or null`);
   }
-  // Row-level provenance (issue #397) — omitted/null accepted (older callers);
-  // any other value must be one of the recognized data-source labels.
-  if (!isProvenanceOrNull(v.source)) return invalid(`snapshots[${i}].source must be one of ${VALID_PROVENANCE.join(", ")}, or omitted/null`);
-  if (!isPlainObject(v.percentiles)) return invalid(`snapshots[${i}].percentiles must be an object`);
-  for (const [pk, pv] of Object.entries(v.percentiles)) {
-    if (pk.length > MAX_INDICATOR_ID || !isFiniteNumber(pv)) return invalid(`snapshots[${i}].percentiles[${pk.slice(0, 80)}] must be a finite number`);
+  for (const { key } of STRING_COLUMNS) {
+    // Row-level provenance (issue #397) — omitted/null accepted (older callers);
+    // any other value must be one of the recognized data-source labels.
+    if (key === "source") {
+      if (!isProvenanceOrNull(v[key])) return invalid(`snapshots[${i}].${key} must be one of ${VALID_PROVENANCE.join(", ")}, or omitted/null`);
+    } else if (!isShortStringOrNull(v[key])) return invalid(`snapshots[${i}].${key} must be a short string or null`);
   }
-  if (!Array.isArray(v.indicators)) return invalid(`snapshots[${i}].indicators must be an array`);
-  if (v.panelWeights != null && !isPlainObject(v.panelWeights)) return invalid(`snapshots[${i}].panelWeights must be an object or null`);
-  if (v.panels != null && (!Array.isArray(v.panels) || !v.panels.every((p) => typeof p === "string" && p.length <= MAX_LABEL))) {
-    return invalid(`snapshots[${i}].panels must be an array of short strings or null`);
+  for (const { key, empty } of REQUIRED_JSON_COLUMNS) {
+    const cell = v[key];
+    if (Array.isArray(empty)) {
+      if (!Array.isArray(cell)) return invalid(`snapshots[${i}].${key} must be an array`);
+      continue;
+    }
+    if (!isPlainObject(cell)) return invalid(`snapshots[${i}].${key} must be an object`);
+    // The one map cell (percentiles): indicator id to a finite number.
+    for (const [pk, pv] of Object.entries(cell)) {
+      if (pk.length > MAX_INDICATOR_ID || !isFiniteNumber(pv)) return invalid(`snapshots[${i}].${key}[${pk.slice(0, 80)}] must be a finite number`);
+    }
   }
-  for (const k of ["bucketThresholds", "backtest", "correlations", "extras"] as const) {
-    if (v[k] != null && !isPlainObject(v[k])) return invalid(`snapshots[${i}].${k} must be an object or null`);
+  for (const { key } of NULLABLE_JSON_COLUMNS) {
+    const cell = v[key];
+    if (cell == null) continue;
+    if (key === "panels") {
+      if (!Array.isArray(cell) || !cell.every((p) => typeof p === "string" && p.length <= MAX_LABEL)) {
+        return invalid(`snapshots[${i}].${key} must be an array of short strings or null`);
+      }
+    } else if (!isPlainObject(cell)) return invalid(`snapshots[${i}].${key} must be an object or null`);
   }
-  // Rebuild the row explicitly (never pass unknown client fields through).
-  return {
-    date: v.date,
-    composite: (v.composite ?? null) as number | null,
-    compositePercentile: (v.compositePercentile ?? null) as number | null,
-    regime: (v.regime ?? null) as string | null,
-    macroRegime: (v.macroRegime ?? null) as string | null,
-    onchainRegime: (v.onchainRegime ?? null) as string | null,
-    factorRegime: (v.factorRegime ?? null) as string | null,
-    macroIndex: (v.macroIndex ?? null) as number | null,
-    onchainIndex: (v.onchainIndex ?? null) as number | null,
-    factorIndex: (v.factorIndex ?? null) as number | null,
-    macroPercentile: (v.macroPercentile ?? null) as number | null,
-    onchainPercentile: (v.onchainPercentile ?? null) as number | null,
-    factorPercentile: (v.factorPercentile ?? null) as number | null,
-    panelWeights: (v.panelWeights ?? null) as RegimeSnapshotRow["panelWeights"],
-    version: (v.version ?? null) as string | null,
-    source: (v.source ?? null) as string | null,
-    percentiles: v.percentiles as Record<string, number>,
-    indicators: v.indicators as JsonValue[],
-    panels: (v.panels ?? null) as readonly string[] | null,
-    bucketThresholds: v.bucketThresholds ?? null,
-    backtest: v.backtest ?? null,
-    correlations: v.correlations ?? null,
-    extras: v.extras ?? null,
-  };
+  // Rebuild the row explicitly (never pass unknown client fields through): one
+  // key per column, in the table's order, an absent cell as null.
+  // Issue 1765 (D-f): a column no row builder writes (bucketThresholds and
+  // extras, builderEmits false) is carried only when the sender sent it (an
+  // explicit null stays null). canonicalStringify keeps a null key, so adding
+  // them here made the HTTP path freeze different artifact bytes than the
+  // direct path. Every reader treats a missing key as null
+  // (store/regime-store.ts, report/projections.ts).
+  const row: Record<string, unknown> = {};
+  for (const c of SNAPSHOT_COLUMNS) {
+    if (!c.builderEmits && !Object.hasOwn(v, c.key)) continue;
+    row[c.key] = v[c.key] ?? null;
+  }
+  return row as unknown as RegimeSnapshotRow;
 }
 
 // Exported (issue #361 Phase 4): POST /api/swarm/regime is a genuine
@@ -596,7 +612,12 @@ function parseTerminalRunPackage(body: unknown): TerminalRunPackageInput | Inval
     const reportBytes = new Uint8Array(Buffer.from(v.reportBase64, "base64"));
     if (reportBytes.length === 0) return invalid("package.reportBase64 decodes to zero bytes");
     if (reportBytes.length > MAX_REPORT_BYTES) return invalid(`package.reportBase64 decodes to more than ${MAX_REPORT_BYTES} bytes`);
-    return { runId: String(v.runId), asof: v.asof, status, regimeSnapshots, researchSignals, reportBytes };
+    // Issue 1767: optional, an array of one plain object. Whether the run's
+    // version may carry it is read from the run header (submitTerminalRunPackage).
+    if (v.portfolioBacktests !== undefined && (!Array.isArray(v.portfolioBacktests) || v.portfolioBacktests.length !== 1 || !isPlainObject(v.portfolioBacktests[0]))) {
+      return invalid("package.portfolioBacktests must be an array of one object");
+    }
+    return { runId: String(v.runId), asof: v.asof, status, regimeSnapshots, researchSignals, ...(v.portfolioBacktests === undefined ? {} : { portfolioBacktests: v.portfolioBacktests }), reportBytes };
   }
 
   if (!Array.isArray(v.warnings) || v.warnings.length > MAX_WARNINGS) return invalid(`package.warnings must be an array (≤${MAX_WARNINGS})`);
@@ -826,19 +847,25 @@ async function handleAnalyticsUnbounded(req: Request, url: URL): Promise<{ statu
     const knownBy = url.searchParams.get("knownBy");
     if (knownBy !== null && !isIsoDate(knownBy)) return { status: 400, body: { error: "knownBy must be a valid YYYY-MM-DD date" } };
     // Issue 1753: the keys of the methodology named; absent, the main-line keys, as before.
-    const methodology = url.searchParams.get("methodology");
-    if (methodology !== null && !isRegimeVersion(methodology)) {
+    // Issue 1765: a producer tick names every live model (one `methodology`
+    // parameter each) and reads the union of their keys at one database clock.
+    const methodologies = url.searchParams.getAll("methodology");
+    if (methodologies.some((m) => !isRegimeVersion(m))) {
       return { status: 400, body: { error: `methodology must be one of ${REGIME_VERSIONS.join(", ")}` } };
     }
-    return { status: 200, body: await loadCommittedInputs(regimeStorageKeysFor(methodology), asof, undefined, knownBy ?? undefined) };
+    const read = await loadCommittedInputs(regimeStorageKeysForAll(methodologies), asof, undefined, knownBy ?? undefined);
+    // Issue 1785: the run sends these versionIds back to POST vintages; the freeze takes their rows from here.
+    rememberCommittedRead(read);
+    return { status: 200, body: read };
   }
 
-  // Issue 1753: the kept days of a methodology published beside the main
-  // line, before a run's as-of day (cutover/ledger-current.ts).
+  // Issue 1753: the kept days of a methodology frozen beside the main kind
+  // (v5, the served line since issue 1791), before a run's as-of day
+  // (cutover/ledger-current.ts).
   if (m === "GET" && p === A.keptRegimeDays) {
     const methodology = url.searchParams.get("methodology");
     if (!isRegimeVersion(methodology) || REGIME_LINE[methodology] !== "beside") {
-      return { status: 400, body: { error: `methodology must be a version published beside the main line: ${BESIDE_REGIME_VERSIONS.join(", ")}` } };
+      return { status: 400, body: { error: `methodology must be a version frozen beside the main kind: ${REGIME_VERSIONS.filter((v) => REGIME_LINE[v] === "beside").join(", ")}` } };
     }
     const before = url.searchParams.get("before");
     if (!before || !isIsoDate(before)) return { status: 400, body: { error: "before must be a valid YYYY-MM-DD date" } };
@@ -856,7 +883,7 @@ async function handleAnalyticsUnbounded(req: Request, url: URL): Promise<{ statu
       if (err instanceof TerminalRunPackageConflictError) {
         return { status: 409, body: { error: err.message, existing: err.existing } };
       }
-      if (err instanceof RunAsofMismatchError) {
+      if (err instanceof RunAsofMismatchError || err instanceof PortfolioBacktestsNotAllowedError) {
         return { status: 400, body: { error: err.message } };
       }
       throw err;

@@ -204,23 +204,31 @@ const V5_INPUT_MAPPING: readonly SeriesMapping[] = Object.freeze([
   { consumer: indicatorConsumer("UPVOL_SHARE"), storageKey: LEDGER_EXTRA_KEYS.spx.ledgerKey, series: extraSourceId(LEDGER_EXTRA_KEYS.spx), kind: "source", inputId: V5_INPUT_IDS.close },
 ] satisfies SeriesMapping[]);
 
-/** The v5 mapping: the main-line mapping, then the raw inputs of the derived indicators. */
-export const V5_SERIES_MAPPING: readonly SeriesMapping[] = Object.freeze(validateSeriesMapping([...SERIES_MAPPING, ...V5_INPUT_MAPPING]));
+/**
+ * The input ids of the portfolio backtests' prices (issue 1767): the two a v5
+ * run reads only for them, BTC and GLD. ETH, the S&P 500 and the cash quotes
+ * are the backtest's (LEDGER_EXTRA_KEYS).
+ */
+export const PORTFOLIO_INPUT_IDS = Object.freeze({ btc: "BTC", gld: "GLD" } as const);
+
+// The portfolio consumer (issue 1767): the portfolio backtests a v5 run computes
+// read the research collector's BTC-USD closes and the model-portfolio
+// inventory's GLD closes, under their existing storage keys.
+const PORTFOLIO_INPUT_MAPPING: readonly SeriesMapping[] = Object.freeze([
+  { consumer: "portfolio", storageKey: "research:BTC-USD", series: "yahoo:BTC-USD", kind: "source", inputId: PORTFOLIO_INPUT_IDS.btc },
+  { consumer: "portfolio", storageKey: "yahoo:GLD", series: "yahoo:GLD", kind: "source", inputId: PORTFOLIO_INPUT_IDS.gld },
+] satisfies SeriesMapping[]);
+
+/** The v5 mapping: the main-line mapping, the raw inputs of the derived indicators, then the portfolio backtests' prices. */
+export const V5_SERIES_MAPPING: readonly SeriesMapping[] = Object.freeze(validateSeriesMapping([...SERIES_MAPPING, ...V5_INPUT_MAPPING, ...PORTFOLIO_INPUT_MAPPING]));
 
 /** An input id read from another input's stream when the input omits it: STORED_UNDER, and under v5 the VIX_TERM denominator from VIX. */
 export const V5_STORED_UNDER: Readonly<Record<string, string>> = Object.freeze({ ...STORED_UNDER, [V5_INPUT_IDS.vix]: "VIX" });
 
-// `version` is a methodology tag (analyze/regime-versions.ts REGIME_VERSIONS). It is typed
-// as a string so this module imports no calculation code: the public analytics routes read it.
-/** The storage mapping a methodology version reads (issue 1753): SERIES_MAPPING itself for v3, v4 and any other tag. */
-export function seriesMappingFor(version: string): readonly SeriesMapping[] {
-  return version === "v5" ? V5_SERIES_MAPPING : SERIES_MAPPING;
-}
-
-/** The stored-under aliases a methodology version resolves its input with: STORED_UNDER itself for v3 and v4. */
-export function storedUnderFor(version: string): Readonly<Record<string, string>> {
-  return version === "v5" ? V5_STORED_UNDER : STORED_UNDER;
-}
+// Which mapping and which aliases a methodology version reads is a fact of its
+// preset (issue 1765): seriesMappingFor and storedUnderFor in
+// model/preset-series.ts, re-exported by model/presets.ts. No function here
+// compares a version tag.
 
 /** The storage keys only a v5 run reads: the five collected series (the other two v5 inputs are main-line keys). */
 export const V5_ONLY_STORAGE_KEYS: readonly string[] = Object.freeze(
@@ -247,6 +255,19 @@ export const RATIO_LEG_KEYS: ReadonlySet<string> = new Set(RATIO_LEG_MAPPING.map
  * declared ratioInput "legs" and computes it from the legs.
  */
 export const STORED_RATIO_IDS: ReadonlySet<string> = new Set(INDICATORS.filter((i) => RATIO_IDS.has(i.id)).map((i) => i.id));
+
+/**
+ * Every storage key a regime run under `mapping` reads, sorted and distinct:
+ * the registry indicators, the ratio legs (both closes, issue 1644), the
+ * correlations and the backtest (D74 mapping). A ratio's stored key is read
+ * while the ratio is declared ratioInput "stored" (STORED_RATIO_IDS). The
+ * committed read and the vintage of a run read exactly these keys (issue
+ * 1765: moved here from the backend run ledger store, so the producer, which
+ * imports no store, filters each model's read with the same function).
+ */
+export function readKeysOf(mapping: readonly SeriesMapping[]): readonly string[] {
+  return Object.freeze([...new Set(mapping.filter((m) => m.kind === "source" || STORED_RATIO_IDS.has(m.inputId)).map((m) => m.storageKey))].sort());
+}
 
 // OLDER LEG NAMES (issue 1514). An input may still carry an adjusted leg under
 // the name it used before issue 1644: the source id `yahoo:<SYMBOL>`, or the
@@ -363,7 +384,7 @@ export function inputHistoryFromStorage(rows: readonly StoredObservation[], mapp
 export function resolveInputHistory(
   input: RawIndicatorHistory,
   mapping: readonly SeriesMapping[] = SERIES_MAPPING,
-  // The aliases of the mapping's version (issue 1753, storedUnderFor). Default STORED_UNDER.
+  // The aliases of the mapping's version (issue 1753, storedUnderFor in model/presets.ts). Default STORED_UNDER.
   storedUnder: Readonly<Record<string, string>> = STORED_UNDER,
 ): RawIndicatorHistory {
   const resolved = new Map<string, string>(); // inputId -> the input name it is read from

@@ -19,7 +19,7 @@ const text = await Bun.file(join(import.meta.dir, "fixtures/raw-indicator-histor
 const raw = toHistory(parseRawHistory(text));
 let asof = "2018-01-01";
 for (const id in raw) for (const r of raw[id]!) if (r.date > asof) asof = r.date;
-const prepared = prepareRegimeInputs(raw, { start: "2018-01-01", asof });
+const prepared = prepareRegimeInputs(raw, { start: "2018-01-01", asof, version: "v4" });
 const { dateAxis, transformed, ages } = prepared;
 const N = dateAxis.length;
 
@@ -84,7 +84,7 @@ describe("weights run invariance (issue 1739)", () => {
     const s = slice(N);
     const off = 10;
     const cut = (r: Record<string, number[]>) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.slice(off)]));
-    expect(() => computeRegime(cut(s.data), s.axis.slice(off), PANELS, cut(s.ages))).toThrow(WeightAnchorOutOfRangeError);
+    expect(() => computeRegime(cut(s.data), s.axis.slice(off), PANELS, cut(s.ages), undefined, "v4")).toThrow(WeightAnchorOutOfRangeError);
   });
 
   test("an axis starting on a refresh date fits at its own first day", () => {

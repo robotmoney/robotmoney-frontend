@@ -958,7 +958,7 @@ CREATE TABLE public.analytics_output_snapshots (
     byte_length bigint GENERATED ALWAYS AS (octet_length(payload_bytes)) STORED,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     natural_keys text[] GENERATED ALWAYS AS (public.rm_analytics_output_natural_keys(artifact_kind, payload_bytes)) STORED,
-    CONSTRAINT analytics_output_snapshots_artifact_kind_check CHECK ((artifact_kind = ANY (ARRAY['regime_snapshots'::text, 'regime_beside_snapshots'::text, 'research_signals'::text, 'warnings'::text, 'logs'::text, 'exceptions'::text]))),
+    CONSTRAINT analytics_output_snapshots_artifact_kind_check CHECK ((artifact_kind = ANY (ARRAY['regime_snapshots'::text, 'regime_beside_snapshots'::text, 'research_signals'::text, 'warnings'::text, 'logs'::text, 'exceptions'::text, 'portfolio_backtests'::text]))),
     CONSTRAINT analytics_output_snapshots_check CHECK ((encode(public.digest(payload_bytes, 'sha256'::text), 'hex'::text) = checksum)),
     CONSTRAINT analytics_output_snapshots_checksum_check CHECK ((checksum ~ '^[0-9a-f]{64}$'::text))
 );

@@ -108,7 +108,7 @@
 .nav__logo { display: flex; align-items: center; height: 4rem; padding-block: 0.5rem; flex: none; }
 .nav__logo img { height: 45px; width: auto; object-fit: contain; }
 
-.nav__groups, .nav__list, .nav__tree { list-style: none; margin: 0; padding: 0; }
+.nav__groups, .nav__list { list-style: none; margin: 0; padding: 0; }
 
 /* ── The bar's labels ── */
 .nav__top {
@@ -178,24 +178,6 @@
   white-space: nowrap;
   transition: color 0.16s;
 }
-.nav__item-f {
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  letter-spacing: 0.02em;
-  color: var(--color-text-muted);
-}
-/* A vault's value, from a live read only (alpine/site-nav.js): right-aligned
-   in a slot kept open before the figures land, so the card does not resize. */
-.nav__item-v {
-  margin-left: auto;
-  min-width: 5.5rem;
-  text-align: right;
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text-muted);
-}
-.nav__item:hover .nav__item-v, .nav__item:focus-visible .nav__item-v { color: var(--color-text-soft); }
 /* The arrow says where the row goes: across the site, or off it. Decorative,
    so it is not part of the link's name (the second declaration; engines
    without alt text keep the first). */
@@ -220,28 +202,10 @@
 .nav__item--soon::after { content: none; }
 .nav__item--soon:hover { background: none; }
 .nav__item--soon:hover .nav__item-t { color: var(--color-text-muted); }
-.nav__item--fig::after { margin-left: 0; padding-left: 0.75rem; }
 .nav__item:hover, .nav__item:focus-visible { background: rgba(255, 255, 255, 0.04); }
 .nav__item:hover .nav__item-t, .nav__item:focus-visible .nav__item-t,
 .nav__item[aria-current="page"] .nav__item-t { color: var(--color-text); }
 .nav__item:hover::after, .nav__item:focus-visible::after { opacity: 1; transform: none; }
-/* The four vaults hang from the Robot Money Vault on a hairline tree. Each
-   row draws its own stretch of the rule, so the last one stops at its tick,
-   and a row's highlight starts clear of the ticks. */
-.nav__tree { margin-left: 0.25rem; padding-left: 1rem; }
-.nav__tree > li { position: relative; }
-.nav__tree > li::before, .nav__tree > li::after {
-  content: "";
-  position: absolute;
-  left: -1rem;
-  border-color: var(--color-border-light);
-  border-style: solid;
-  border-width: 0;
-}
-.nav__tree > li::before { top: 0; bottom: 0; border-left-width: 1px; }
-.nav__tree > li:last-child::before { bottom: 50%; }
-.nav__tree > li::after { top: 50%; width: 0.625rem; border-top-width: 1px; }
-.nav__tree .nav__item { margin-left: -0.25rem; padding-left: 0.25rem; }
 .nav__top:focus-visible, .nav__item:focus-visible, .nav__toggle:focus-visible {
   outline: 1px solid var(--color-accent);
   outline-offset: 2px;
@@ -295,9 +259,6 @@
   .nav__card { padding-top: 0.5rem; }
   .nav__label { display: none; }
   .nav__col + .nav__col, .nav__col > .nav__list ~ .nav__list { margin-top: 0.5rem; }
-  /* A value stays on one line, so a row keeps its height when the figures
-     land after the sheet has opened. */
-  .nav__item-v { min-width: 0; white-space: nowrap; }
   .nav__item { min-height: 2.75rem; align-items: center; margin-inline: 0; padding-inline: 0; }
   .nav__item::after { display: none; }
   .nav__item--out::after { display: inline; margin-left: auto; }
@@ -311,11 +272,6 @@
   }
   .nav__cta { display: flex; justify-content: center; }
   html.nav-sheet-open { overflow: hidden; }
-}
-/* On the narrowest phones a vault row cannot hold its name, token and value:
-   the token goes, the name and value stay. */
-@media (max-width: 359.98px) {
-  .nav__tree .nav__item-f { display: none; }
 }
 
 /* ── Desktop: the bar and its cards ── */

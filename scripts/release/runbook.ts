@@ -34,6 +34,10 @@ export const RUNBOOKS_DIR = join(dirname(fileURLToPath(import.meta.url)), "runbo
 export const TEMPLATE_NAMES = ["kitchen-sink", "web"] as const;
 export type TemplateName = (typeof TEMPLATE_NAMES)[number];
 
+/** The values of a release runbook's `web:` key: ship the release's own signed bundle, or keep the serving one. */
+export const WEB_MODES = ["release", "serving"] as const;
+export type WebMode = (typeof WEB_MODES)[number];
+
 /** The template a release runbook uses when it names none. */
 export const DEFAULT_TEMPLATE: TemplateName = "kitchen-sink";
 
@@ -59,6 +63,14 @@ export interface ReleaseRunbook {
    * does not name here. Absent: every pending migration must be additive.
    */
   readonly breaking?: readonly string[];
+  /**
+   * How the release's site step goes (web-serving-architecture.md §5.3, D81 amendment 2026-11-30). `serving`, the
+   * default when absent: Q24-site and C12-site keep the bundle the host serves, and every `webRelease` step is
+   * skipped. `release`: the release builds, signs and deploys its own bundle (Q13a/P08a-site-bundle,
+   * Q24b/C12b-site-bundle-deploy, Q24c/C12c-site-check), tags `web-vA.B.C` (C06a-web-tag) and publishes it
+   * (C12d-web-release); Q24-site and C12-site are skipped. The step list and its hash are the same for both.
+   */
+  readonly web?: WebMode;
   /** The recovery decision (SC.1): what to do before, at and after the first irreversible step. Required; the runner journals its sha256. */
   readonly recovery: string;
   /** Every PR the release ships, each with the step that checks it or why none does (Q05-scope proves the list complete). */
@@ -103,8 +115,8 @@ export function scopeProblems(scope: unknown, steps: readonly Pick<RunbookStep, 
 
 const STEP_KEYS = new Set([
   "id", "standing", "description", "host", "phase", "cmds", "env", "bootEnv", "expectExit", "receipts", "irreversible",
-  "onlyFor", "notBefore", "triage", "maxMinutes", "cloneFrom", "gateAbsent", "added", "since", "stageOnly", "breakingOnly",
-  "after", "afterSince", "changedSince", "before",
+  "onlyFor", "notBefore", "triage", "maxMinutes", "cloneFrom", "gateAbsent", "added", "since", "stageOnly", "breakingOnly", "webRelease",
+  "after", "afterSince", "changedSince", "before", "afterChangedSince", "afterBefore",
 ]);
 const HOSTS: readonly StepHost[] = ["target", "capture", "control"];
 /** The three phases, in the order they run (owner, 2026-10-16): QA is every stage step, preflight and cutover are production's. */
@@ -119,8 +131,8 @@ export const stepNameOf = (id: string): string => id.replace(/^[A-Z]\d{2}[a-z]?-
 
 /** The QA steps with no production twin: stage's own preparation. */
 export const QA_ONLY_NAMES: readonly string[] = ["lockfile", "dump", "stage-up", "role-passwords", "scope"];
-/** The production steps with no QA twin: stage tags nothing, and stage holds no paid CoinGecko key (issue 1664). */
-export const PROD_ONLY_NAMES: readonly string[] = ["version-tag", "coingecko-credit"];
+/** The production steps with no QA twin: stage tags nothing and publishes no web release, and stage holds no paid CoinGecko key (issue 1664). */
+export const PROD_ONLY_NAMES: readonly string[] = ["version-tag", "coingecko-credit", "web-tag", "web-release"];
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
@@ -163,11 +175,16 @@ export function parseStep(raw: unknown, where: string): { step: RunbookStep } | 
     if (raw[k] !== undefined && (typeof raw[k] !== "string" || raw[k] === "")) errors.push(`${at}: ${k} is a non-empty string`);
   }
   if (raw.breakingOnly !== undefined && typeof raw.breakingOnly !== "boolean") errors.push(`${at}: breakingOnly is a boolean`);
+  if (raw.webRelease !== undefined && typeof raw.webRelease !== "boolean") errors.push(`${at}: webRelease is a boolean`);
   if (raw.since !== undefined && typeof raw.since === "string" && !/^v\d+\.\d+\.\d+$/.test(raw.since)) errors.push(`${at}: since is a release name (vA.B.C)`);
   if (raw.after !== undefined && !(isStringArray(raw.after) && raw.after.length > 0 && raw.after.every((a) => a !== ""))) errors.push(`${at}: after is a non-empty list of earlier step ids`);
   if (raw.after !== undefined && raw.irreversible === true) errors.push(`${at}: an irreversible step carries no after; it waits for every earlier step`);
   if (raw.afterSince !== undefined && !(typeof raw.afterSince === "string" && /^v\d+\.\d+\.\d+$/.test(raw.afterSince))) errors.push(`${at}: afterSince is a release name (vA.B.C)`);
   if (raw.afterSince !== undefined && raw.after === undefined) errors.push(`${at}: afterSince goes with after`);
+  if (raw.afterChangedSince !== undefined && !(typeof raw.afterChangedSince === "string" && /^v\d+\.\d+\.\d+$/.test(raw.afterChangedSince))) errors.push(`${at}: afterChangedSince is a release name (vA.B.C)`);
+  if ((raw.afterChangedSince === undefined) !== (raw.afterBefore === undefined)) errors.push(`${at}: afterChangedSince and afterBefore go together`);
+  if (raw.afterBefore !== undefined && !(isStringArray(raw.afterBefore) && raw.afterBefore.length > 0 && raw.afterBefore.every((a) => a !== ""))) errors.push(`${at}: afterBefore is a non-empty list of earlier step ids`);
+  if (raw.afterChangedSince !== undefined && raw.after === undefined) errors.push(`${at}: afterChangedSince goes with after`);
   if (raw.changedSince !== undefined && !(typeof raw.changedSince === "string" && /^v\d+\.\d+\.\d+$/.test(raw.changedSince))) errors.push(`${at}: changedSince is a release name (vA.B.C)`);
   if ((raw.changedSince === undefined) !== (raw.before === undefined)) errors.push(`${at}: changedSince and before go together`);
   const b = raw.before;
@@ -188,7 +205,7 @@ export function parseStep(raw: unknown, where: string): { step: RunbookStep } | 
     receipts: (raw.receipts as ReceiptSpec[]).map((r) => ({ dir: r.dir, pattern: r.pattern, required: r.required })),
     irreversible: raw.irreversible,
   };
-  for (const k of ["env", "bootEnv", "onlyFor", "triage", "maxMinutes", "cloneFrom", "gateAbsent", "added", "since", "stageOnly", "breakingOnly", "after", "afterSince", "changedSince", "before"] as const) {
+  for (const k of ["env", "bootEnv", "onlyFor", "triage", "maxMinutes", "cloneFrom", "gateAbsent", "added", "since", "stageOnly", "breakingOnly", "webRelease", "after", "afterSince", "changedSince", "before", "afterChangedSince", "afterBefore"] as const) {
     if (raw[k] !== undefined) step[k] = raw[k];
   }
   if (nb !== undefined) step.notBefore = { afterStep: (nb as NotBeforeTemplate).afterStep, hours: (nb as NotBeforeTemplate).hours };
@@ -204,6 +221,13 @@ export function parseStep(raw: unknown, where: string): { step: RunbookStep } | 
  * descriptions differ by construction and are not compared; every other field
  * is, with phase letters and numbers stripped from the step ids it names.
  */
+/**
+ * Step names whose QA step and production twin may run different commands (owner, 2026-11-20): stage's
+ * backup hard-links the dump Q02-dump used, so a stage run takes no second capture of production; the
+ * production backup still captures fresh. The order and the twin pairing still hold.
+ */
+export const TWIN_COMMANDS_MAY_DIFFER: readonly string[] = ["backup"];
+
 export function twinProblems(steps: readonly RunbookStep[], where: string): string[] {
   const out: string[] = [];
   const norm = (v: unknown): unknown => {
@@ -214,6 +238,17 @@ export function twinProblems(steps: readonly RunbookStep[], where: string): stri
   };
   const body = (s: RunbookStep) => {
     const { id: _id, phase: _phase, onlyFor: _onlyFor, added: _added, stageOnly: _stageOnly, description: _description, ...rest } = s as RunbookStep & { stageOnly?: boolean };
+    // A QA step may wait for stage's own preparation (Q01 to Q05), which production has no twin of (issue 1785):
+    // those names drop out of its after list before the compare, and a list left empty means its twin carries no
+    // after. The preflight runs its steps in order whatever they declare.
+    if (s.phase === "qa" && rest.after !== undefined) {
+      const kept = rest.after.filter((a) => !QA_ONLY_NAMES.includes(stepNameOf(a)));
+      if (kept.length === 0) {
+        const { after: _after, afterSince: _afterSince, ...noAfter } = rest;
+        return stable(norm(noAfter));
+      }
+      return stable(norm({ ...rest, after: kept }));
+    }
     return stable(norm(rest));
   };
   const qa = steps.filter((s) => s.phase === "qa");
@@ -227,7 +262,7 @@ export function twinProblems(steps: readonly RunbookStep[], where: string): stri
     if (PROD_ONLY_NAMES.includes(n)) continue;
     const twin = qaByName.get(n);
     if (twin === undefined) out.push(`${where}: ${s.id} has no QA twin named ${n}; production runs only what stage ran`);
-    else if (body(twin) !== body(s)) out.push(`${where}: ${twin.id} and ${s.id} differ; a QA step and its production twin run the same commands`);
+    else if (!TWIN_COMMANDS_MAY_DIFFER.includes(n) && body(twin) !== body(s)) out.push(`${where}: ${twin.id} and ${s.id} differ; a QA step and its production twin run the same commands`);
   }
   for (const s of qa) {
     const n = stepNameOf(s.id);
@@ -336,7 +371,8 @@ export function parseReleaseRunbook(text: string, release: string): ReleaseRunbo
   const where = `runbook ${release}`;
   const errors: string[] = [];
   if (!isObject(doc)) throw new Error(`${where}: not a mapping`);
-  for (const k of Object.keys(doc)) if (!["release", "template", "notes", "recovery", "scope", "breaking", "steps"].includes(k)) errors.push(`${where}: unknown key ${k}`);
+  for (const k of Object.keys(doc)) if (!["release", "template", "notes", "recovery", "scope", "breaking", "web", "steps"].includes(k)) errors.push(`${where}: unknown key ${k}`);
+  if (doc.web !== undefined && !WEB_MODES.includes(doc.web as WebMode)) errors.push(`${where} (releases/${release}.yaml): web is ${WEB_MODES.join(" or ")} (absent means serving), got ${JSON.stringify(doc.web)}`);
   if (typeof doc.recovery !== "string" || doc.recovery.trim() === "") errors.push(`${where}: recovery is the release's recovery decision, as text (SC.1)`);
   if (doc.notes !== undefined && typeof doc.notes !== "string") errors.push(`${where}: notes is text`);
   if (doc.release !== release) errors.push(`${where}: names release ${String(doc.release)}`);
@@ -350,7 +386,7 @@ export function parseReleaseRunbook(text: string, release: string): ReleaseRunbo
   errors.push(...scopeProblems(doc.scope, steps, where));
   if (errors.length > 0) throw new Error(errors.join("\n"));
   const scope = (doc.scope as Record<string, unknown>[]).map((e) => ({ pr: e.pr as number, what: e.what as string, ...(typeof e.check === "string" ? { check: e.check } : {}), ...(typeof e.none === "string" ? { none: e.none } : {}) }));
-  return { release, template: template as TemplateName, ...(typeof doc.notes === "string" ? { notes: doc.notes } : {}), ...(doc.breaking !== undefined ? { breaking: doc.breaking as string[] } : {}), recovery: doc.recovery as string, scope: deepFreeze(scope), steps: deepFreeze(steps) };
+  return { release, template: template as TemplateName, ...(typeof doc.notes === "string" ? { notes: doc.notes } : {}), ...(doc.breaking !== undefined ? { breaking: doc.breaking as string[] } : {}), ...(doc.web !== undefined ? { web: doc.web as WebMode } : {}), recovery: doc.recovery as string, scope: deepFreeze(scope), steps: deepFreeze(steps) };
 }
 
 /** PURE. The recovery decision a release runbook's YAML text holds, or undefined. Reads that one key only. */
@@ -391,11 +427,13 @@ export function checkAddOnly(fullTemplate: Template, runbook: ReleaseRunbook): s
       else if (t > next) for (const missed of template.steps.slice(next, t)) out.push(`${where}: template step ${missed.id} is missing (a release never deletes a step)`);
       if (t >= next) next = t + 1;
       if (step.added !== undefined) out.push(`${where}: ${step.id} is a template step, so it carries no added`);
-      const { added: _added, since: _since, afterSince: _afterSince, changedSince: _changedSince, before: _before, ...body } = step;
-      const { since: _tsince, afterSince: tAfterSince, changedSince: tChangedSince, before: tBefore, ...templateFull } = template.steps[t]!;
+      const { added: _added, since: _since, afterSince: _afterSince, changedSince: _changedSince, before: _before, afterChangedSince: _afterChangedSince, afterBefore: _afterBefore, ...body } = step;
+      const { since: _tsince, afterSince: tAfterSince, changedSince: tChangedSince, before: tBefore, afterChangedSince: tAfterChangedSince, afterBefore: tAfterBefore, ...templateFull } = template.steps[t]!;
       // A template step's after binds the releases from its afterSince on; an earlier release's runbook may keep the step as it ran, without it.
       const { after: _tafter, ...templateNoAfter } = templateFull;
       const accepted: object[] = [templateFull];
+      // A template step whose after list changed from afterChangedSince on (issue 1785): an earlier release may keep the list it ran, afterBefore.
+      if (tAfterChangedSince !== undefined && tAfterBefore !== undefined && releaseBefore(runbook.release, tAfterChangedSince)) accepted.push({ ...templateFull, after: tAfterBefore });
       if (tAfterSince !== undefined && releaseBefore(runbook.release, tAfterSince)) accepted.push(templateNoAfter);
       // Likewise a template step changed from changedSince on (issue 1501): an earlier release may keep the description and commands it ran.
       if (tChangedSince !== undefined && tBefore !== undefined && releaseBefore(runbook.release, tChangedSince)) accepted.push(...accepted.map((a) => ({ ...a, ...tBefore })));

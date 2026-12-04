@@ -213,6 +213,21 @@ test("no analytics/** module transitively reachable from src/worker/ ever import
   expect(violations).toEqual([]);
 });
 
+// Issue 1765 (phase 3): the producer's regime tick runs the analytics stages
+// itself (extract.ts, inputs.ts, compute.ts, publish.ts) and filters each
+// model's share of the one committed read with the SDK's readKeysOf, never the
+// API-owned run ledger store. The producer has no DATABASE_URL: nothing it
+// reaches, however many hops away, may import an analytics store module,
+// db/client.ts or postgres.
+test("the producer's regime tick reaches no analytics store, db/client or postgres module (issue 1765)", () => {
+  const reachable = [...transitiveClosure([join(SRC, "producer", "index.ts")])];
+  const rel = reachable.map((f) => relative(SRC, f).replaceAll("\\", "/"));
+  // Canary: the walk reached the tick's stage modules.
+  for (const stage of ["analytics/extract.ts", "analytics/inputs.ts", "analytics/compute.ts", "analytics/publish.ts"]) expect(rel, stage).toContain(stage);
+  expect(rel.filter((f) => f.startsWith("analytics/store/"))).toEqual([]);
+  expect(scan(reachable, [IMPORT_DB_CLIENT, IMPORT_POSTGRES, IMPORT_STORE])).toEqual([]);
+});
+
 test("only API persistence + migration/smoke tooling import the analytics store writers", () => {
   // analytics/cutover/ (issue #979) is allowlisted for the same reason it is
   // excluded from the zero-db-access sweep above: it legitimately reads
@@ -306,9 +321,14 @@ test(
       // cannot leave the current view ahead of the immutable ledger.
       expect(paths.has("POST /api/analytics/run-packages")).toBe(true);
 
-      // Analytical rows changed through the API service.
-      const [{ snaps }] = await sql`SELECT COUNT(*)::int AS snaps FROM regime_snapshots`;
-      expect(snaps).toBeGreaterThan(1000); // full hermetic 2018..today axis classified
+      // Analytical rows changed through the API service. The job runs the
+      // served version, v5 (issue 1791): its rows are frozen beside the main
+      // kind, the full hermetic walk from 2018, and none reaches the table.
+      const [{ snaps }] = await sql`
+        SELECT COALESCE(SUM(cardinality(natural_keys)), 0)::int AS snaps FROM analytics_output_snapshots WHERE artifact_kind = 'regime_beside_snapshots'`;
+      expect(snaps).toBeGreaterThan(1000);
+      const [{ n }] = await sql`SELECT COUNT(*)::int AS n FROM regime_snapshots`;
+      expect(n).toBe(0);
       const sigs = await sql`SELECT DISTINCT signal_key FROM research_signals WHERE date = ${asof}`;
       expect(sigs.map((s) => s.signal_key).sort()).toEqual(["channel-divergence", "late-cycle-signals"]);
     } finally {

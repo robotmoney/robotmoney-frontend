@@ -260,6 +260,9 @@ export function viewFor(pathname) {
   if (/^\/swarm\/members\/[^/]+\/?$/.test(pathname)) {
     return `${VIEW_DIR}/swarm/member.html`;
   }
+  if (/^\/swarm\/subjects\/robotmoney-allocation\/?$/.test(pathname)) {
+    return `${VIEW_DIR}/swarm/subject-allocation.html`;
+  }
   // Public subject profile. The admin tree has had a subject detail page since
   // #159; this is the reader-facing counterpart, and production robotmoney.network
   // has published one per subject all along. Checked here (not by the catch-all)

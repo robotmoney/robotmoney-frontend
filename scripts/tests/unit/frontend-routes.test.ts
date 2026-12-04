@@ -319,6 +319,13 @@ describe("frontend route resolution", () => {
     expect(viewFor("/swarm/subjects/robotmoney-vault/")).toBe("/views/swarm/subject.html");
   });
 
+  test("resolves the model portfolio's subject route to its own page", () => {
+    expect(viewFor("/swarm/subjects/robotmoney-allocation")).toBe("/views/swarm/subject-allocation.html");
+    expect(viewFor("/swarm/subjects/robotmoney-allocation/")).toBe("/views/swarm/subject-allocation.html");
+    expect(viewFor("/committee/subjects/robotmoney-allocation")).toBe("/views/swarm/subject-allocation.html");
+    expect(viewFor("/swarm/subjects/robotmoney-allocation-2")).toBe("/views/swarm/subject.html");
+  });
+
   // Public application-status page (docs/architecture.md §11 R2) — a
   // dedicated fragment for /swarm/apply/<id>, distinct from the plain
   // /swarm/apply application form the id-less path still resolves to via

@@ -33,13 +33,15 @@ async function activeMember() {
   return { id, token: r.token, privateKey };
 }
 
-// Freeze one terminal run's report snapshot the way applyCurrentProjections
-// does: the immutable regime artifact AND, unless `publishCurrentView` is
-// false, the current-view `regime_snapshots` row it wrote in the same
-// transaction. publishBrief derives its binding from the MAX-dated
-// regime_snapshots row, so `publishCurrentView: false` models a run whose
-// numbers never reached the current view — a report that exists and satisfies
-// the foreign key, but is not a binding candidate.
+// Freeze one terminal run's report snapshot the way a run of the served
+// version does (issue 1791: v5, its rows frozen as regime_beside_snapshots and
+// none written to the regime_snapshots table). Unless `publishCurrentView` is
+// false the artifact carries the run's labelled as-of row, which the served
+// line then publishes. publishBrief shows the served line's newest row and
+// binds the report of the run that froze it, so `publishCurrentView: false`
+// (an empty artifact) models a run whose numbers were never published — a
+// report that exists and satisfies the foreign key, but is not a binding
+// candidate.
 async function freezeReportSnapshot(
   asof: string,
   toolId: string,
@@ -47,7 +49,7 @@ async function freezeReportSnapshot(
 ): Promise<string> {
   const [methodology] = (await sql`
     INSERT INTO analytics_ledger_methodology_versions (tool_id, version_label, config, config_digest)
-    VALUES (${toolId}, 'v-test', '{"k":"v"}'::jsonb, ${"9".repeat(64)})
+    VALUES (${toolId}, 'v5', '{"k":"v"}'::jsonb, ${"9".repeat(64)})
     RETURNING id
   `) as unknown as { id: string }[];
   const [run] = (await sql`
@@ -55,17 +57,13 @@ async function freezeReportSnapshot(
     VALUES (${crypto.randomUUID()}, ${asof}::date, ${toolId}, 'fixture', ${methodology!.id}::bigint, 'take-signing-test')
     RETURNING id
   `) as unknown as { id: string }[];
-  const regimeBytes = new TextEncoder().encode(`[{"date":"${asof}","tool":"${toolId}"}]`);
+  const regimeBytes = new TextEncoder().encode(
+    publishCurrentView ? `[{"composite":12,"compositePercentile":null,"date":"${asof}","regime":"risk_on","tool":"${toolId}","version":"v5"}]` : "[]",
+  );
   await sql`
     INSERT INTO analytics_output_snapshots (run_id, artifact_kind, payload_bytes, checksum)
-    VALUES (${run!.id}::bigint, 'regime_snapshots', ${Buffer.from(regimeBytes)},
+    VALUES (${run!.id}::bigint, 'regime_beside_snapshots', ${Buffer.from(regimeBytes)},
             ${new Bun.CryptoHasher("sha256").update(regimeBytes).digest("hex")})`;
-  if (publishCurrentView) {
-    await sql`
-      INSERT INTO regime_snapshots (date, composite, composite_percentile, regime, percentiles, indicators)
-      VALUES (${asof}::date, 12, 0.5, 'risk_on', '{}'::jsonb, '[]'::jsonb)
-      ON CONFLICT (date) DO UPDATE SET composite = EXCLUDED.composite`;
-  }
   const bytes = new TextEncoder().encode(`report for ${toolId}`);
   const checksum = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
   const [report] = (await sql`

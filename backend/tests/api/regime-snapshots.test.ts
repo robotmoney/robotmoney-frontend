@@ -71,9 +71,17 @@ const freshIndicators = (rawDate: string): JsonValue[] => [
 // two fresh (same-date) indicators so tests that don't care about staleness
 // mechanics get an unsurprising "fresh" row; staleness-focused tests below
 // override it to exercise forward-fill / missing / invalid observation dates.
+// Stamped with the served version (issue 1791): with no run in the ledger, the
+// endpoint serves only regime_snapshots rows of that version.
 const snapRow = (date: string, indicators: readonly JsonValue[] = freshIndicators(date)) => ({
   date,
+  version: "v5",
+  // A v5 row's stored cell is the composite's rank; its served composite is the
+  // mean of its panel indices (issue 1798). Every index is 0.42, so both are.
   composite: 0.42,
+  macroIndex: 0.42,
+  onchainIndex: 0.42,
+  factorIndex: 0.42,
   compositePercentile: 61,
   regime: "neutral",
   macroRegime: "neutral",
@@ -280,10 +288,13 @@ test("GET regime-snapshots?view=summary returns only the composite/panel read, n
   const body = JSON.parse(JSON.stringify(await getRegimeSnapshotsSummary()));
   expect(body.history).toBeUndefined();
   expect(body.latest).toBeUndefined();
-  expect(Object.keys(body)).toEqual(["summary"]);
+  // The answer names the served line (issue 1791).
+  expect(Object.keys(body).sort()).toEqual(["methodology", "summary"]);
+  expect(body.methodology).toBe("v5");
   expect(Object.keys(body.summary).sort()).toEqual([
     "compositePercentile",
     "composite",
+    "compositeRank",
     "date",
     "factorIndex",
     "factorRegime",
@@ -296,18 +307,19 @@ test("GET regime-snapshots?view=summary returns only the composite/panel read, n
   ].sort());
   expect(body.summary.date).toBe(today());
   expect(body.summary.composite).toBe(0.42);
+  expect(body.summary.compositeRank).toBe(0.42);
   expect(body.summary.compositePercentile).toBe(61);
   expect(body.summary.regime).toBe("neutral");
   expect(body.summary.macroRegime).toBe("neutral");
   expect(body.summary.onchainRegime).toBeNull();
   expect(body.summary.factorRegime).toBeNull();
-  expect(body.summary.macroIndex).toBeNull();
+  expect(body.summary.macroIndex).toBe(0.42);
   expect(body.summary.staleness.stale).toBe(false);
 });
 
 test("GET regime-snapshots?view=summary over an empty table returns { summary: null }, never a 5xx-shaped hole", async () => {
   const body = JSON.parse(JSON.stringify(await getRegimeSnapshotsSummary()));
-  expect(body).toEqual({ summary: null });
+  expect(body).toEqual({ summary: null, methodology: "v5" });
 });
 
 test("GET regime-snapshots?view=summary reads the true latest row regardless of how many rows exist", async () => {
@@ -329,21 +341,22 @@ test("GET regime-snapshots without ?view=summary still returns the full { latest
 });
 
 // ── Issue 1652: methodology v4, one method end to end ───────────────────────
-// A new run stamps the current version (v4) on every row it writes, in the
-// compatibility table and in its frozen artifact, and the served history is one
-// method: once a v4 run has published, no day is served from a v3 publication.
-test("issue 1652: a new run stamps v4 on every regime_snapshots row it writes, and the served history is all v4", async () => {
+// A v4 run stamps v4 on every row it writes, in the compatibility table and in
+// its frozen artifact, and the v4 line is one method. Since issue 1791 the
+// served line is v5 (tests/regime-v5-served.test.ts), so the v4 line is read
+// by naming it.
+test("issue 1652: a v4 run stamps v4 on every regime_snapshots row it writes, and the v4 line is all v4", async () => {
   const { runAnalytics } = await import("../../src/analytics/index.ts");
   const { directAnalyticsPersistence } = await import("../../src/analytics/store/direct.ts");
   const { noopTelemetrySink } = await import("../../src/analytics/telemetry.ts");
   const { CURRENT_REGIME_VERSION } = await import("../../src/analytics/analyze/regime-versions.ts");
   const { ASOF, baseObservations, poisonedSource } = await import("../support/committed-inputs.ts");
-  expect(CURRENT_REGIME_VERSION).toBe("v4");
+  expect(CURRENT_REGIME_VERSION).toBe("v5");
   const base = await baseObservations();
   await directAnalyticsPersistence.saveRawHistory({ MNA: base.mna }, "fixture");
   const source = poisonedSource(base, 3);
   try {
-    await runAnalytics(ASOF, "regime", source, directAnalyticsPersistence, noopTelemetrySink);
+    await runAnalytics(ASOF, "regime", source, directAnalyticsPersistence, noopTelemetrySink, undefined, "v4");
   } finally {
     source.restore();
   }
@@ -360,13 +373,13 @@ test("issue 1652: a new run stamps v4 on every regime_snapshots row it writes, a
   expect(artifacts[0]!.version_label).toBe("v4");
   const rows = JSON.parse(new TextDecoder().decode(artifacts[0]!.payload_bytes)) as { version: string }[];
   expect(new Set(rows.map((r) => r.version))).toEqual(new Set(["v4"]));
-  // The served history (clamped to the frozen clock's today) carries one version.
-  const served = await fetchRegimeSnapshots(5000);
+  // The v4 line (clamped to the frozen clock's today) carries one version.
+  const served = await fetchRegimeSnapshots(5000, false, "v4");
   expect(served.history.length).toBeGreaterThan(1000);
   expect(new Set(served.history.map((h) => h.version))).toEqual(new Set(["v4"]));
 }, 600_000);
 
-test("issue 1652: every row of the served regime history carries one methodology version: a v4 run restates the v3 publications once", async () => {
+test("issue 1652: each main-kind line carries one methodology version: the v4 line never serves a v3 publication", async () => {
   const { day, noon, publishNow, recordWrittenAt, regimeRow, setReadMode } = await import("../support/regime-publications.ts");
   const row = (date: string, composite: number, version: string) => ({ ...regimeRow(date, composite), version });
   const [a, b, c] = [day(-3), day(-2), day(-1)];
@@ -375,14 +388,14 @@ test("issue 1652: every row of the served regime history carries one methodology
   await recordWrittenAt({ asof: b, writtenAt: noon(b), version: "v3", regime: [row(a, 0.32, "v3"), row(b, 0.33, "v3")] });
   for (const mode of ["compatibility", "ledger"] as const) {
     await setReadMode(mode);
-    const before = await fetchRegimeSnapshots(400);
+    const before = await fetchRegimeSnapshots(400, false, "v3");
     expect({ mode, served: before.history.map((h) => [h.date, h.composite, h.version]) }).toEqual({ mode, served: [[a, 0.31, "v3"], [b, 0.33, "v3"]] });
   }
   // The first v4 run recomputes every day under v4.
   await publishNow({ asof: c, version: "v4", regime: [row(a, 0.51, "v4"), row(b, 0.52, "v4"), row(c, 0.53, "v4")] });
   for (const mode of ["compatibility", "ledger"] as const) {
     await setReadMode(mode);
-    const after = await fetchRegimeSnapshots(400);
+    const after = await fetchRegimeSnapshots(400, false, "v4");
     expect({ mode, served: after.history.map((h) => [h.date, h.composite, h.version]) }).toEqual({
       mode,
       served: [[a, 0.51, "v4"], [b, 0.52, "v4"], [c, 0.53, "v4"]],
@@ -393,9 +406,10 @@ test("issue 1652: every row of the served regime history carries one methodology
 });
 
 // ── Issue 1753: ?methodology= serves one methodology's line ─────────────────
-// Methodology v5 is published beside the main line. Without the parameter the
-// response is the main line, byte for byte what it was before any v5 run
-// existed. With methodology=v5 it is the v5 line, in the same shape.
+// Methodology v5 is frozen beside the main kind. With methodology=v4 the
+// response is the main kind's v4 line, byte for byte what it was before any v5
+// run existed. With methodology=v5 it is the v5 line, in the same shape, and
+// since issue 1791 the response without the parameter is that same v5 line.
 const v5Row = (date: string, composite: number | null, regime: string | null) => ({
   date, composite, compositePercentile: null, regime,
   macroRegime: regime, onchainRegime: regime, factorRegime: regime,
@@ -406,7 +420,7 @@ const v5Row = (date: string, composite: number | null, regime: string | null) =>
   backtest: null, correlations: null, extras: null,
 });
 
-test("issue 1753: with no methodology parameter the body is the pre-change body; methodology=v5 serves the v5 line", async () => {
+test("issue 1753: methodology=v4 keeps its body through v5 runs; methodology=v5, and no parameter (issue 1791), serve the v5 line", async () => {
   const { day, publishNow, regimeRow } = await import("../support/regime-publications.ts");
   const { regimeSnapshotsResponse } = await import("../../src/api/routes/dashboards.ts");
   const mainRow = (date: string, composite: number) => ({ ...regimeRow(date, composite), version: "v4", indicators: freshIndicators(date) });
@@ -416,11 +430,11 @@ test("issue 1753: with no methodology parameter the body is the pre-change body;
 
   // The main line: one v4 run that publishes three days.
   await publishNow({ asof: c, version: "v4", regime: [mainRow(a, 0.51), mainRow(b, 0.52), mainRow(c, 0.53)] });
-  const queries = ["?range=400", "?range=400&include=backtest", "?range=2", "?view=summary", ""];
+  const queries = ["?range=400&methodology=v4", "?range=400&include=backtest&methodology=v4", "?range=2&methodology=v4", "?view=summary&methodology=v4", "?methodology=v4"];
   const before: Record<string, string> = {};
   for (const q of queries) before[q] = await body(q);
   const tableBefore = JSON.stringify(await sql`SELECT * FROM regime_snapshots ORDER BY date`);
-  expect(Object.keys(JSON.parse(before["?range=400"]!)).sort()).toEqual(["history", "latest", "source", "staleness"]);
+  expect(Object.keys(JSON.parse(before["?range=400&methodology=v4"]!)).sort()).toEqual(["history", "latest", "methodology", "source", "staleness"]);
 
   // The v5 line: a first run for day b (day a has a mean and no label yet), then a run for day c.
   const asofRow = { ...v5Row(b, 0.71, "risk_on"), indicators: freshIndicators(b), panels: ["macro", "onchain", "factor"], backtest: { eth: { composite: { cagr: 0.2 } } } };
@@ -428,7 +442,7 @@ test("issue 1753: with no methodology parameter the body is the pre-change body;
   const latestRow = { ...v5Row(c, 0.74, "risk_on"), indicators: freshIndicators(c), panels: ["macro", "onchain", "factor"], backtest: { eth: { composite: { cagr: 0.21 } } } };
   await publishNow({ asof: c, version: "v5", regime: [latestRow] as never });
 
-  // No parameter: the body is byte for byte what it was, on every query, and the table holds no v5 row.
+  // methodology=v4: the body is byte for byte what it was, on every query, and the table holds no v5 row.
   for (const q of queries) expect({ q, body: await body(q) }).toEqual({ q, body: before[q]! });
   expect(JSON.stringify(await sql`SELECT * FROM regime_snapshots ORDER BY date`)).toBe(tableBefore);
   const kinds = await sql<{ artifact_kind: string; n: number }[]>`SELECT artifact_kind, COUNT(*)::int AS n FROM analytics_output_snapshots GROUP BY artifact_kind ORDER BY artifact_kind`;
@@ -441,7 +455,8 @@ test("issue 1753: with no methodology parameter the body is the pre-change body;
   expect(Object.keys(v5).sort()).toEqual(["history", "latest", "methodology", "source", "staleness"]);
   expect(v5.methodology).toBe("v5");
   expect(v5.source).toBe("ledger");
-  expect(v5.history.map((h: any) => [h.date, h.composite, h.regime, h.version])).toEqual([[b, 0.71, "risk_on", "v5"], [c, 0.74, "risk_on", "v5"]]);
+  // Issue 1798: composite is the panel mean of 0.41, 0.52 and 0.63; compositeRank is the stored cell.
+  expect(v5.history.map((h: any) => [h.date, h.composite, h.compositeRank, h.regime, h.version])).toEqual([[b, 0.52, 0.71, "risk_on", "v5"], [c, 0.52, 0.74, "risk_on", "v5"]]);
   for (const h of v5.history) {
     expect(h.regime).not.toBeNull();
     expect(h.compositePercentile).toBeNull();
@@ -461,14 +476,17 @@ test("issue 1753: with no methodology parameter the body is the pre-change body;
   const summary = JSON.parse(await body("?view=summary&methodology=v5"));
   expect(Object.keys(summary).sort()).toEqual(["methodology", "summary"]);
   expect(summary.methodology).toBe("v5");
-  expect(summary.summary).toMatchObject({ date: c, composite: 0.74, compositePercentile: null, regime: "risk_on", macroIndex: 0.41, onchainIndex: 0.52, factorIndex: 0.63 });
+  expect(summary.summary).toMatchObject({ date: c, composite: 0.52, compositeRank: 0.74, compositePercentile: null, regime: "risk_on", macroIndex: 0.41, onchainIndex: 0.52, factorIndex: 0.63 });
   expect(v5.staleness.stale).toBe(false);
 
-  // methodology=v4 names the main line it serves; the rows are the main line's.
+  // No parameter (issue 1791): the served line, the v5 line, row for row, named v5.
+  for (const q of ["?range=400", "?range=400&include=backtest", "?range=1", "?view=summary"]) {
+    expect({ q, body: await body(q) }).toEqual({ q, body: await body(`${q}&methodology=v5`) });
+  }
+  // methodology=v4 names the main kind's line it serves; the rows are the v4 run's.
   const v4 = JSON.parse(await body("?range=400&methodology=v4"));
   expect(v4.methodology).toBe("v4");
-  const { methodology: _m, ...v4Rest } = v4;
-  expect(JSON.stringify(v4Rest)).toBe(before["?range=400"]!);
+  expect(v4.history.map((h: any) => [h.date, h.composite, h.version])).toEqual([[a, 0.51, "v4"], [b, 0.52, "v4"], [c, 0.53, "v4"]]);
   // v3 has published nothing here.
   const v3 = JSON.parse(await body("?range=400&methodology=v3"));
   expect([v3.latest, v3.history, v3.methodology, v3.source]).toEqual([null, [], "v3", "ledger"]);
@@ -507,8 +525,11 @@ test("issue 1753: methodology=v5 on a database with no v5 run answers latest nul
   const v5 = JSON.parse(JSON.stringify(r.body));
   expect([v5.latest, v5.history, v5.methodology, v5.source]).toEqual([null, [], "v5", "ledger"]);
   expect(JSON.parse(JSON.stringify((await regimeSnapshotsResponse(url("?view=summary&methodology=v5"))).body))).toEqual({ summary: null, methodology: "v5" });
-  // The main line is served as ever.
-  const main = JSON.parse(JSON.stringify((await regimeSnapshotsResponse(url("?range=400"))).body));
+  // The default answer is the served v5 line (issue 1791): empty too, and never a v4 row.
+  const served = JSON.parse(JSON.stringify((await regimeSnapshotsResponse(url("?range=400"))).body));
+  expect([served.latest, served.history, served.methodology]).toEqual([null, [], "v5"]);
+  // The v4 line is served by naming it.
+  const main = JSON.parse(JSON.stringify((await regimeSnapshotsResponse(url("?range=400&methodology=v4"))).body));
   expect(main.history.map((h: any) => h.date)).toEqual([day(0)]);
-  expect("methodology" in main).toBe(false);
+  expect(main.methodology).toBe("v4");
 });

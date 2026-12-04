@@ -136,6 +136,14 @@ export interface StepTemplate {
    */
   readonly breakingOnly?: boolean;
   /**
+   * The step ships the release's own signed site bundle (web-serving-architecture.md §5.3): it runs only
+   * for a release whose runbook declares `web: release` and is recorded skipped for any other (`web:
+   * serving`, or no `web:` key). The site step it replaces (WEB_RELEASE_SKIPS) is the converse: a release
+   * that declares `web: release` skips it. Like `breakingOnly`, the step list and its hash are the same
+   * for both values; only the runner's skip record differs.
+   */
+  readonly webRelease?: boolean;
+  /**
    * The step creates its checkout when it is missing: before it cds in, it
    * runs `git clone <cloneFrom> <checkout>` unless `<checkout>/.git` exists.
    * P01-checkout sets it: every release names a new release checkout on the host
@@ -182,6 +190,14 @@ export interface StepTemplate {
    * 1684). Like `since`, the hash never sees either.
    */
   readonly changedSince?: string;
+  /**
+   * The first release whose runbook must carry this template step's `after` as
+   * it now reads (`vA.B.C`, issue 1785). An earlier release's runbook keeps the
+   * list it ran, `afterBefore` (./runbook.ts checkAddOnly). Like `since`, the
+   * hash never sees either; the list a runbook carries is the one it hashes.
+   */
+  readonly afterChangedSince?: string;
+  readonly afterBefore?: readonly string[];
   readonly before?: {
     readonly description: string; readonly cmds: readonly (readonly string[])[]; readonly host?: StepHost;
     readonly notBefore?: NotBeforeTemplate; readonly maxMinutes?: number;
@@ -318,8 +334,15 @@ export interface RenderedStep {
 /** The rolling cutover steps (by name) a release that declares `breaking:` does not run: the migrate under the running release and the one-at-a-time boot. Their breaking replacements are the `breakingOnly` steps. */
 export const BREAKING_SKIPS: readonly string[] = ["migrate", "rolling-boot"];
 
-/** The steps that read the release (`RM_RELEASE`): the baseline step, on stage and on production, honours the release runbook's `breaking:` declaration. Others get no new variable. */
-export const RELEASE_AWARE_STEPS: readonly string[] = ["Q12-state-baseline", "P07-state-baseline"];
+/** The site step (by name) a release that declares `web: release` does not run: it keeps the serving bundle. Its replacements are the `webRelease` steps. */
+export const WEB_RELEASE_SKIPS: readonly string[] = ["site"];
+
+/**
+ * The steps that read the release (`RM_RELEASE`): the baseline step, on stage and on production, honours the release
+ * runbook's `breaking:` declaration, and the identity step its `web:` declaration (which commit /version.json must
+ * name). Others get no new variable.
+ */
+export const RELEASE_AWARE_STEPS: readonly string[] = ["Q12-state-baseline", "P07-state-baseline", "Q26-verify-version", "C14-verify-version"];
 
 /** Turn one template into the command a host runs. */
 export function renderStep(step: StepTemplate, target: ReleaseTarget, values: TemplateValues): RenderedStep {
@@ -378,6 +401,8 @@ export function stepListHash(steps: readonly StepTemplate[] = RELEASE_STEPS): st
     onlyFor: s.onlyFor ?? null, notBefore: s.notBefore ?? null, triage: s.triage ?? false, cloneFrom: s.cloneFrom ?? null, gateAbsent: s.gateAbsent ?? null,
     // Only a step that carries it: every earlier release's list hashes as it did.
     ...(s.breakingOnly === true ? { breakingOnly: true } : {}),
+    // The same for webRelease: a list with no such step hashes as it did before the key existed.
+    ...(s.webRelease === true ? { webRelease: true } : {}),
     // The same for after (issue 1557): a list that declares none hashes as it did before the key existed.
     ...(s.after !== undefined ? { after: s.after } : {}),
   }));

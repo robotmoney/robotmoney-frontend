@@ -227,7 +227,7 @@ test(
     // The history the run reads equals the committed fixture, and the report its bytes.
     const history = inputHistoryFromStorage(members);
     expect(history).toEqual(fixture);
-    expect(JSON.stringify(buildReport(requireComplete(runRegime(history))), null, 2) + "\n").toBe(goldenText);
+    expect(JSON.stringify(buildReport(requireComplete(runRegime(history, { version: "v4" }))), null, 2) + "\n").toBe(goldenText);
   },
   { timeout: 120_000 },
 );
@@ -262,7 +262,7 @@ test(
     for (const id of Object.keys(STORED_UNDER)) expect(members.some((m) => m.sourceKey === legacy(id))).toBe(true);
     const history = inputHistoryFromStorage(members);
     expect(history).toEqual(fixture);
-    expect(JSON.stringify(buildReport(requireComplete(runRegime(history))), null, 2) + "\n").toBe(goldenText);
+    expect(JSON.stringify(buildReport(requireComplete(runRegime(history, { version: "v4" }))), null, 2) + "\n").toBe(goldenText);
   },
   { timeout: 120_000 },
 );
@@ -285,7 +285,7 @@ test(
     await directAnalyticsPersistence.saveRawHistory({ MNA: base.mna }, "fixture");
     const first = poisonedSource(base, 3);
     try {
-      await runAnalytics(COMMITTED_ASOF, undefined, first, directAnalyticsPersistence, noopTelemetrySink, undefined, undefined, liveOn(COMMITTED_ASOF));
+      await runAnalytics(COMMITTED_ASOF, undefined, first, directAnalyticsPersistence, noopTelemetrySink, undefined, "v4", liveOn(COMMITTED_ASOF));
     } finally {
       first.restore();
     }
@@ -304,7 +304,7 @@ test(
     };
     let results: Record<string, unknown>;
     try {
-      results = await runAnalytics(COMMITTED_ASOF, undefined, source, persistence, telemetry, undefined, undefined, liveOn(COMMITTED_ASOF));
+      results = await runAnalytics(COMMITTED_ASOF, undefined, source, persistence, telemetry, undefined, "v4", liveOn(COMMITTED_ASOF));
     } finally {
       source.restore();
     }
@@ -333,8 +333,8 @@ test(
     const growth = Object.fromEntries(Object.entries(STORED_UNDER).map(([id, stored]) => [id, committed.registry[stored]!]));
     // Each ratio under its declared parameters (issue 1733: the equity ratios from their raw legs).
     const input = { ...committed.registry, ...growth };
-    const prepared = prepareRegimeInputs(ratiosFromLegs(input, resolveInputHistory(input)), { start: "2018-01-01", asof: COMMITTED_ASOF });
-    const r2 = computeRegime(prepared.transformed, prepared.dateAxis, PANELS, undefined, undefined, undefined, undefined, undefined, undefined, prepared.carried);
+    const prepared = prepareRegimeInputs(ratiosFromLegs(input, resolveInputHistory(input)), { start: "2018-01-01", asof: COMMITTED_ASOF, version: "v4" });
+    const r2 = computeRegime(prepared.transformed, prepared.dateAxis, PANELS, undefined, undefined, "v4", undefined, undefined, undefined, prepared.carried);
     expect(latest.composite).toBe(r2.composite[r2.composite.length - 1]!);
     // Issue 1708 (D89): the composite is the 1/n mean of macro, onchain and factor.
     expect(latest.panels).toEqual(["macro", "onchain", "factor"]);
@@ -417,7 +417,7 @@ test(
             submitted.push(input);
             return directAnalyticsPersistence.submitTerminalRunPackage(input);
           },
-        }, noopTelemetrySink, undefined, undefined, liveOn(COMMITTED_ASOF));
+        }, noopTelemetrySink, undefined, "v4", liveOn(COMMITTED_ASOF));
       } finally {
         source.restore();
       }
@@ -433,7 +433,7 @@ test(
     const nn = (v: number | undefined) => (typeof v === "number" && Number.isFinite(v) ? v : null);
     for (const run of runs) {
       const vintage = await loadFrozenVintage(run.vintageId);
-      const replay = requireComplete(runRegime(inputHistoryFromStorage(vintage!.members), { asof: COMMITTED_ASOF, factor: true }));
+      const replay = requireComplete(runRegime(inputHistoryFromStorage(vintage!.members), { asof: COMMITTED_ASOF, factor: true, version: "v4" }));
       const at = new Map(replay.dateAxis.map((d, i) => [d, i]));
       const f = replay.factor!;
       const replayed = run.rows.map((r) => {

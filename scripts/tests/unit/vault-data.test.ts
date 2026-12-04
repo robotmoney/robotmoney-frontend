@@ -14,7 +14,6 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { CATEGORICAL } from "../../../frontend/public/assets/js/app/lib/chart-theme.js";
 import { BUCKET_ORDER, RETIRED_BUCKETS, bookSleeveShares, bucketHue, sessionSummary } from "../../../frontend/public/assets/js/app/lib/session-summary.js";
 import {
   RETIRED_VAULTS,
@@ -137,10 +136,8 @@ describe("vault identity", () => {
   test("three vaults in the framework's order, each in its sleeve's hue; Hard Assets has none yet", () => {
     expect(VAULTS.map((v) => v.bucket)).toEqual(BUCKET_ORDER.filter((b) => !RETIRED_BUCKETS.includes(b) && b !== "hard_assets"));
     expect(VAULT_SLUGS).toEqual(["rmusdc", "rmproto", "rmrwa"]);
-    // A vault's hue is its sleeve's slot in the published order, so rmPROTO
-    // keeps CATEGORICAL[2] with rmAGENT gone.
+    // A vault's hue is its sleeve's own hue, keyed by the sleeve (RM-224).
     for (const v of [...VAULTS, ...RETIRED_VAULTS]) {
-      expect(v.color).toBe(CATEGORICAL[BUCKET_ORDER.indexOf(v.bucket)]);
       expect(bucketHue(v.bucket)).toBe(v.color);
     }
     expect(VAULTS_ENDPOINT).toBe("/api/dashboards/robotmoney-vaults");
@@ -260,8 +257,8 @@ describe("normalizeOverview: the drift maths", () => {
     expect(o.vaults.every((v) => v.recommendedBps === null && v.gaps.governance === null)).toBe(true);
     expect(o.trackingErrorBps).toBe(87.91);
     expect(bySlug(o, "rmrwa").gaps.flow).toBe(49.45);
-    expect(gapParts(bySlug(o, "rmrwa").gaps.flow).label).toBe("+0.49 pp");
-    expect(gapParts(0).label).toBe("0 pp");
+    expect(gapParts(bySlug(o, "rmrwa").gaps.flow).label).toBe("+0.5%");
+    expect(gapParts(0).label).toBe("0%");
   });
 
   test("a recommendation object with no weights on the rows is null, not 0", () => {
@@ -367,10 +364,10 @@ describe("formatters", () => {
 
   test("gaps: weight-change's label and class, in points, no arrow", () => {
     expect(gapParts(null)).toEqual({ cls: "", label: "—" });
-    expect(gapParts(0)).toEqual({ cls: "flat", label: "0 pp" });
-    expect(gapParts(0.3)).toEqual({ cls: "flat", label: "0 pp" });
-    expect(gapParts(500)).toEqual({ cls: "up", label: "+5 pp" });
-    expect(gapParts(-300)).toEqual({ cls: "down", label: "−3 pp" });
+    expect(gapParts(0)).toEqual({ cls: "flat", label: "0%" });
+    expect(gapParts(0.3)).toEqual({ cls: "flat", label: "0%" });
+    expect(gapParts(500)).toEqual({ cls: "up", label: "+5.0%" });
+    expect(gapParts(-300)).toEqual({ cls: "down", label: "−3.0%" });
   });
 
   test("dates carry a month name", () => {

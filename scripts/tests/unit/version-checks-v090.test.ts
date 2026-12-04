@@ -310,10 +310,39 @@ describe("identity-check: a signed bundle built at the QA commit names productio
   const api = JSON.stringify({ api: "x", commit: RC });
   test("/version.json naming the QA commit passes only when the checkout says its site tree equals the rc's", () => {
     const site = JSON.stringify({ version: "0.1.0", commit: "aaaaaaa" });
-    expect(identityProblems(api, null, site, RC, RC, false, (c) => c === "aaaaaaa")).toEqual([]);
-    expect(identityProblems(api, null, site, RC, RC, false, () => false).join()).toContain("does not name");
+    expect(identityProblems(api, null, site, RC, RC, "all", (c) => c === "aaaaaaa")).toEqual([]);
+    expect(identityProblems(api, null, site, RC, RC, "all", () => false).join()).toContain("does not name");
     expect(identityProblems(api, null, site, RC).join()).toContain("does not name");
     expect(identityProblems(api, null, JSON.stringify({ commit: "bbbbbbb" }), RC)).toEqual([]);
+  });
+});
+
+// Issue 1783: the release runbook's web: key decides which commit /version.json must name under --api-only.
+describe("identity-check under the web key: the served web tag's commit (web: serving) or the release's own bundle (web: release)", () => {
+  const RC = "b".repeat(40);
+  const TAGGED = "d".repeat(40);
+  const api = JSON.stringify({ api: "x", commit: RC });
+  const tags = (version: string) => (version === "0.4.0" ? TAGGED : null);
+  test("web: serving: /version.json naming the web-v<version> tag's commit passes, as does the release commit", () => {
+    expect(identityProblems(api, null, JSON.stringify({ version: "0.4.0", commit: "ddddddd" }), RC, RC, "api", () => false, tags)).toEqual([]);
+    expect(identityProblems(api, null, JSON.stringify({ version: "0.4.0", commit: TAGGED }), RC, RC, "api", () => false, tags)).toEqual([]);
+    expect(identityProblems(api, null, JSON.stringify({ version: "0.4.0", commit: "bbbbbbb" }), RC, RC, "api", () => false, tags)).toEqual([]);
+  });
+  test("web: serving: a commit that is neither the tag's nor the release's is a problem naming both", () => {
+    const p = identityProblems(api, null, JSON.stringify({ version: "0.4.0", commit: "eeeeeee" }), RC, RC, "api", () => false, tags);
+    expect(p).toHaveLength(1);
+    expect(p[0]).toContain(RC);
+    expect(p[0]).toContain(TAGGED);
+    expect(p[0]).toContain("web-v0.4.0");
+    // No tag for the served version: still a problem, naming the release commit and the missing tag.
+    const none = identityProblems(api, null, JSON.stringify({ version: "0.9.9", commit: "eeeeeee" }), RC, RC, "api", () => false, tags);
+    expect(none.join()).toContain(RC);
+    expect(none.join()).toContain("no web-v0.9.9 tag");
+  });
+  test("web: release: every identity is compared, the same-tree rule included (the bundle names the QA commit)", () => {
+    const site = JSON.stringify({ version: "0.5.0", commit: "aaaaaaa" });
+    expect(identityProblems(api, null, site, RC, RC, "all", (c) => c === "aaaaaaa")).toEqual([]);
+    expect(identityProblems(api, null, site, RC, RC, "all", () => false).join()).toContain("does not name");
   });
 });
 
