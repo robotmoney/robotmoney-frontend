@@ -150,6 +150,36 @@ function roster(seatsAvailable = 3) {
   return { members: [...ANALYSTS, JUDGE, INACTIVE], rosterCap: 20, seatsFilled: 3, seatsAvailable };
 }
 
+// The optimizers API as production served it on 4 Dec 2026, less the curves:
+// the six methods' splits of the risk-on share by money and by risk.
+function optimizersPayload() {
+  const e = (key: string, money: number[], risk: number[], cagr: number) => ({
+    key,
+    money: { crypto: money[0], us_equities: money[1], gold: money[2] },
+    risk: { crypto: risk[0], us_equities: risk[1], gold: risk[2] },
+    stats: { cagr, start_date: "2018-06-01", end_date: "2026-12-04" },
+    curve: [],
+  });
+  return {
+    latest: {
+      asof: "2026-12-04", rebalance_date: "2026-12-01", cost_bps: 10,
+      label_share: { risk_off: 0.05, neutral: 0.5, risk_on: 0.95 },
+      assets: ["crypto", "us_equities", "gold"],
+      regime_model: { name: "v5", state: "risk_off", date: "2026-12-04" },
+      engines: [
+        e("naive", [1 / 3, 1 / 3, 1 / 3], [0.611, 0.123, 0.266], 0.2166),
+        e("inverse_vol", [0.164, 0.555, 0.281], [0.332, 0.345, 0.323], 0.1329),
+        e("equal_risk", [0.165, 0.544, 0.29], [0.333, 0.333, 0.334], 0.1302),
+        e("risk_budget", [0.62, 0.235, 0.145], [0.9, 0.05, 0.05], 0.2558),
+        e("min_variance", [0, 0.902, 0.098], [0, 0.9, 0.1], 0.0841),
+        e("markowitz", [0.326, 0.503, 0.171], [0.78, 0.2, 0.02], 0.1262),
+      ],
+      benchmarks: [],
+    },
+    methodology: "v5",
+  };
+}
+
 async function stubHome(
   page: Page,
   {
@@ -157,11 +187,13 @@ async function stubHome(
     members,
     framework,
     regime,
+    optimizers,
   }: {
     sessions?: unknown[] | null;
     members?: unknown | null;
     framework?: AllocationFramework | null;
     regime?: unknown | null;
+    optimizers?: unknown | null;
   } = {},
 ) {
   await mockVendorScripts(page);
@@ -185,6 +217,10 @@ async function stubHome(
     (regime === null
       ? route.fulfill({ status: 503, body: "down" })
       : route.fulfill(json(regime ?? regimeSnapshots()))));
+  await page.route("**/api/dashboards/optimizers*", (route) =>
+    (optimizers === null
+      ? route.fulfill({ status: 503, body: "down" })
+      : route.fulfill(json(optimizers ?? optimizersPayload()))));
   await page.route("**/api/swarm/sessions**", (route) => {
     if (sessions === null) return route.fulfill({ status: 503, body: "down" });
     const rows = sessions ?? [weightsSession()];
@@ -467,6 +503,62 @@ test("the roster lists the analysts, then the judges under their own label", asy
 
 // The market regime under the portfolio: the dial with the regime beside it,
 // and the last year on a chart with both axes labelled, on the composite's own
+test("the optimizer reads under the regime: six splits of its share, by money or by risk", async ({ page }) => {
+  const errors = failOnBrowserErrors(page);
+  await stubHome(page);
+  let reads = 0;
+  page.on("request", (r) => { if (r.url().includes("/api/dashboards/optimizers")) reads += 1; });
+  await openHome(page);
+  // Read only as the section nears, as the regime is.
+  expect(reads).toBe(0);
+  const block = page.locator(".hm-opt");
+  await block.scrollIntoViewIfNeeded();
+  await expect(block.locator(".hm-opt__row:not(.is-skel)")).toHaveCount(6);
+  expect(reads).toBe(1);
+  await expect(block.locator(".hm-reg__now")).toHaveText("Six splits");
+  await expect(block.locator(".hm-reg__since")).toHaveText(
+    "The regime puts 5% in risk-on assets today. Each optimizer splits it across crypto, US equities and gold, reset on the first trading day of each month.");
+  await expect(block.getByRole("link", { name: "See the optimizers" })).toHaveAttribute("href", "/optimizers");
+  // /optimizers' own names, in its order, with each method's backtest return.
+  await expect(block.locator(".hm-opt__name")).toHaveText([
+    "Equal weight", "Inverse volatility", "Risk budget: parity", "Risk budget: crypto", "Minimum variance", "Markowitz",
+  ]);
+  await expect(block.locator(".hm-opt__row .hm-opt__ret")).toHaveText(["21.7%", "13.3%", "13.0%", "25.6%", "8.4%", "12.6%"]);
+  // By money first; each asset in its sleeve's hue, a declared series mark.
+  await expect(block.locator(".hm-opt__cap .hm-k")).toHaveText("How each splits the risk-on share, Dec 1");
+  await expect(block.locator('.rm-chip[aria-pressed="true"]')).toHaveText("By money");
+  const bar = block.locator(".hm-opt__bar").first();
+  await expect(bar).toHaveAttribute("aria-label", "Equal weight, money: Crypto 33.3%, US equities 33.3%, Gold 33.3%");
+  const hues = await bar.locator(".hm-opt__seg").evaluateAll((els) => els.map((el) => getComputedStyle(el).backgroundColor));
+  expect(hues).toEqual(["rgb(181, 224, 90)", "rgb(155, 123, 240)", "rgb(240, 220, 160)"]);
+  // A method that holds none of an asset draws no segment for it.
+  await expect(block.locator(".hm-opt__bar").nth(4).locator(".hm-opt__seg")).toHaveCount(2);
+  // By risk: each asset's share of the split's volatility.
+  await block.getByRole("button", { name: "By risk" }).click();
+  await expect(block.locator('.rm-chip[aria-pressed="true"]')).toHaveText("By risk");
+  await expect(block.locator(".hm-opt__cap .hm-k")).toHaveText("Where each split's risk comes from, Dec 1");
+  await expect(bar).toHaveAttribute("aria-label", "Equal weight, risk: Crypto 61.1%, US equities 12.3%, Gold 26.6%");
+  await expect(block.locator(".hm-opt__note")).toHaveText("Each asset's share of the split's volatility, over the last year.");
+  // The return column says what it is on hover.
+  await block.locator(".hm-opt__head .rm-tip__btn").hover();
+  await expect(block.locator(".hm-opt__head .rm-tip__bub")).toHaveText(
+    "Hypothetical: each method's rules on prices since Jun 2018, at 0.1% a trade. Past results do not predict future ones.");
+  expect(errors.filter((e) => !NETWORK_NOISE.test(e))).toEqual([]);
+});
+
+test("the optimizer, unread, keeps its frame and says so, with Try again", async ({ page }) => {
+  await stubHome(page, { optimizers: null });
+  await openHome(page);
+  const block = page.locator(".hm-opt");
+  await block.scrollIntoViewIfNeeded();
+  await expect(block.locator(".rm-nodata__h")).toHaveText("No data available");
+  await expect(block.locator(".hm-reg__now")).toHaveText("Six splits");
+  await page.unroute("**/api/dashboards/optimizers*");
+  await page.route("**/api/dashboards/optimizers*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(optimizersPayload()) }));
+  await block.getByRole("button", { name: "Try again" }).click();
+  await expect(block.locator(".hm-opt__row:not(.is-skel)")).toHaveCount(6);
+});
+
 // 0 to 1 scale.
 test("the market regime reads under the portfolio, and is fetched only as the section nears", async ({ page }) => {
   const errors = failOnBrowserErrors(page);

@@ -28,8 +28,9 @@ import { createMonument } from "../../home/scene.js";
 import { runHero } from "../../home/loop.js";
 import { runRotator } from "../../home/rotator.js";
 import { mountPlate } from "../../home/plate.js";
-import { STILL_AT } from "../../home/story.js";
+import { STILL_AT, shortLens } from "../../home/story.js";
 import { registerHomeRegime } from "./home-regime.js";
+import { registerHomeOptimizers } from "./home-optimizers.js";
 
 const PLATE_SRC = "/assets/img/home/plate.jpg";
 /** @param {string} name */
@@ -60,6 +61,7 @@ let enterStart = null;
 /** @param {import("alpinejs").Alpine} Alpine */
 export function registerHomeView(Alpine) {
   registerHomeRegime(Alpine);
+  registerHomeOptimizers(Alpine);
   Alpine.data("homeView", () => ({
     ...allocationFramework(),
 
@@ -155,6 +157,8 @@ export function registerHomeView(Alpine) {
       return `The model portfolio: ${this.model.rows.map((r) => `${r.label} ${pctText(r.pct)}`).join(", ")}`;
     },
     historyHref() { return `/swarm/subjects/${ALLOCATION_SUBJECT_ID}`; },
+    // The targets in force in one line, in the published order: "50 / 7 / 29 / 14".
+    targetsLine() { return this.model ? this.model.rows.map((r) => `${r.pct}`).join(" / ") : "–"; },
     // The sleeve explorer reads these by name (lib/sleeve-explorer.js). Hue
     // follows the published order, the same index the ring already paints.
     explorerRows() {
@@ -207,8 +211,9 @@ export function registerHomeView(Alpine) {
     /** @param {any} m */
     memberHref(m) { return `/swarm/members/${encodeURIComponent(m?.handle || m?.id || "")}`; },
     /** @param {any} m */
-    // Judges sit under their own label, so only an analyst's lens is noted.
-    memberNote(m) { return isJudge(m) ? "" : (m?.lens || ""); },
+    // Judges sit under their own label, so only an analyst's lens is noted,
+    // capped as the hero's is (a bio filed as a lens reads as its first words).
+    memberNote(m) { return isJudge(m) ? "" : shortLens(m?.lens || ""); },
     /** @param {string} name */
     initials(name) {
       return String(name || "")

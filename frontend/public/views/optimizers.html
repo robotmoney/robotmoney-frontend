@@ -13,7 +13,8 @@
   .op-scale__head, .op-scale__row { display: grid; grid-template-columns: 6.5rem 4rem minmax(0, 1fr) 4rem; align-items: center; column-gap: 0.75rem; padding: 0 1rem; }
   .op-scale__head > div { grid-column: 2 / -1; display: flex; justify-content: space-between; }
   .op-scale__row { padding-top: 0.75rem; padding-bottom: 0.75rem; border: 1px solid var(--color-border); }
-  .op-scale__row.is-today { border-color: var(--color-accent); box-shadow: inset 0 0 0 2px var(--color-accent); }
+  /* Today's row is selected, and a selected state is white on this site, never cyan (David, 4 Dec). */
+  .op-scale__row.is-today { border-color: var(--color-text); background: var(--color-surface); }
   .op-scale__name { display: grid; gap: 0.25rem; }
   .op-scale__n { margin: 0; }
   .op-scale__n:last-child { text-align: right; }

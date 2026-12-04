@@ -373,3 +373,59 @@
   .hm-reg .rm-dial--sm { width: min(100%, 21rem); }
   .hm-reg__cap, .hm-reg__chart .rr-empty--chart { margin-left: 0; }
 }
+
+/* ── The optimizer the regime's share is split by (alpine/views/home-optimizers.js).
+   Under the regime, on the same two columns: one row a method, the same 100%
+   bar each, by money or by risk, in the sleeves' hues. The rows' height is
+   held while the read lands, so the page does not jump. ─────────────────── */
+.hm-opt { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(2rem, 5vw, 5rem); align-items: start;
+  margin-top: clamp(3.5rem, 7vw, 5.5rem); padding-top: clamp(2rem, 4vw, 3rem); border-top: 1px solid var(--hm-line); }
+@media (max-width: 1240px) { .hm-opt { grid-template-columns: minmax(0, 1fr); } }
+.hm-opt__now { margin-top: 0.75rem; }
+.hm-opt__fig { margin: 0; }
+.hm-opt__cap { margin-left: 0; }
+.hm-opt__key { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; font-family: var(--font-mono); font-size: 0.6875rem; color: var(--color-text-soft); }
+.hm-opt__key > span { display: inline-flex; align-items: center; gap: 0.4rem; }
+.hm-opt__key i { display: inline-block; width: 0.5rem; height: 0.5rem; }
+.hm-opt__switch { margin: 0 0 1rem; }
+.hm-opt__rows { display: grid; gap: 0.5rem; }
+.hm-opt__head, .hm-opt__row { display: grid; grid-template-columns: 11rem minmax(0, 1fr) 5rem; align-items: center; gap: 1rem; }
+.hm-opt__head > :last-child { justify-self: end; white-space: nowrap; }
+.hm-opt__head .rm-tip__btn--text { font-family: var(--font-mono); font-size: 0.6875rem; color: var(--color-text-muted); }
+.hm-opt__name { font-size: 0.875rem; color: var(--color-text-soft); }
+.hm-opt__bar { display: flex; gap: 2px; height: 1.75rem; min-width: 0; container-type: inline-size; }
+.hm-opt__seg { display: flex; align-items: center; justify-content: center; min-width: 0; overflow: hidden; background: var(--c); color: var(--color-void);
+  font-family: var(--font-mono); font-size: 0.6875rem; transition: flex-grow 420ms var(--ease-out-expo), opacity 200ms var(--ease-out-expo); }
+/* A row under the pointer holds its colour; the rest recede. */
+.hm-opt__rows:hover .hm-opt__row:not(:hover) .hm-opt__seg { opacity: 0.35; }
+.hm-opt__ret { justify-self: end; font-family: var(--font-mono); font-weight: 500; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+.hm-opt__row.is-skel .hm-opt__name { height: 0.875rem; width: 8rem; background: var(--color-surface); }
+.hm-opt__row.is-skel .hm-opt__bar { background: var(--color-surface); }
+.hm-opt__note { margin: 0.25rem 0 0; font-size: 0.8125rem; color: var(--color-text-muted); }
+.hm-opt__empty { min-height: 13rem; }
+/* A narrow bar drops its figures rather than cut them; the bar's name carries them. */
+@container (max-width: 320px) { .hm-opt__seg { color: transparent; } }
+@media (max-width: 860px) {
+  .hm-opt__head, .hm-opt__row { grid-template-columns: minmax(0, 1fr) 4.5rem; row-gap: 0.375rem; }
+  .hm-opt__name { grid-column: 1 / -1; }
+  .hm-opt__head > span:first-child { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .hm-opt__seg { transition: none; } }
+
+/* ── The model portfolio in the order it is made (David, 4 Dec): the title,
+   then three chapters whose picture changes sides: the regime (.hm-reg, its
+   chart on the right), the optimizer (.hm-opt--flip, its bars on the left)
+   and the targets they come out as (.hm-mp, the ring on the right). ───────── */
+.hm-mp__head { align-items: end; }
+.hm-mp__head .hm-h2 { margin: 0; }
+.hm-mp__head .hm-lede { margin: 0; }
+.hm-opt--flip { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+.hm-mp { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(2rem, 5vw, 5rem); align-items: center;
+  margin-top: clamp(3.5rem, 7vw, 5.5rem); padding-top: clamp(2rem, 4vw, 3rem); border-top: 1px solid var(--hm-line); }
+.hm-mp__now { margin-top: 0.75rem; font-variant-numeric: tabular-nums; }
+.hm-mp__read .hm-aside { margin: 0.75rem 0 0; }
+@media (max-width: 1240px) {
+  .hm-opt--flip, .hm-mp { grid-template-columns: minmax(0, 1fr); }
+  /* One column: each chapter's words before its picture. */
+  .hm-opt--flip > .hm-opt__read { order: -1; }
+}

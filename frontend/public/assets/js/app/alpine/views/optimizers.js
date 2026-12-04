@@ -9,6 +9,7 @@
 // last price day). Today's regime comes from the live regime API, so the
 // highlighted split and the whole-portfolio rings follow it. The chart is lib/line-chart.js, the part /regime
 // draws; the rings and pictures are drawn here from the same data file.
+import { ENGINE_LABEL } from "../../lib/optimizer-engines.js";
 import { api, ROUTES } from "../../lib/api.js";
 import { REGIME, SERIES, PALETTE } from "../../lib/chart-theme.js";
 import { regimeDialValid } from "../../lib/regime-dial.js";
@@ -38,7 +39,7 @@ const ASSET = {
   risk_off: { label: "Risk-off assets", colour: SERIES.teal },
   crypto: { label: "Crypto", colour: SERIES.lime },
   us_equities: { label: "US equities", colour: SERIES.violet },
-  gold: { label: "Gold", colour: SERIES.sand },
+  gold: { label: "Gold", colour: SERIES.gold },
 };
 const RISK_ON = ["crypto", "us_equities", "gold"];
 const VOID = PALETTE.void;
@@ -46,13 +47,14 @@ const INK = "#f2f4f9";
 
 // One colour per optimizer on the backtest chart, each a solid line. Only
 // the comparisons (BENCH) are dashed.
+// The names are shared with the home page's teaser (lib/optimizer-engines.js).
 const ENGINE = {
-  naive: { label: "Equal weight", colour: SERIES.slate },
-  inverse_vol: { label: "Inverse volatility", colour: "#c2c9d8" },
-  equal_risk: { label: "Risk budget: parity", colour: SERIES.emerald },
-  risk_budget: { label: "Risk budget: crypto", colour: PALETTE.accent },
-  min_variance: { label: "Minimum variance", colour: SERIES.sand },
-  markowitz: { label: "Markowitz", colour: SERIES.beacon },
+  naive: { label: ENGINE_LABEL.naive, colour: SERIES.slate },
+  inverse_vol: { label: ENGINE_LABEL.inverse_vol, colour: "#c2c9d8" },
+  equal_risk: { label: ENGINE_LABEL.equal_risk, colour: SERIES.emerald },
+  risk_budget: { label: ENGINE_LABEL.risk_budget, colour: PALETTE.accent },
+  min_variance: { label: ENGINE_LABEL.min_variance, colour: SERIES.sand },
+  markowitz: { label: ENGINE_LABEL.markowitz, colour: SERIES.beacon },
 };
 
 // The comparisons a reader can tick on: each is held from the first day
