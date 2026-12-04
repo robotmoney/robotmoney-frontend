@@ -116,6 +116,16 @@ jobs:
           browser: "true"
           opencode-api-key: ${{ secrets.OPENCODE_API_KEY }}
           agent-model: ${{ vars.AGENT_MODEL || '' }}
+      # Issue 1814, diagnostic only: one minimal streamed call to the members'
+      # Zen model from the runner, timed by curl (DNS, connect, TLS, first
+      # byte, first content). Read it beside the [member-timing] lines. It
+      # always exits 0 and never prints the key.
+      - name: Probe the OpenCode provider from the runner (diagnostic)
+        continue-on-error: true
+        run: bun --no-env-file scripts/opencode-provider-probe.ts
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
       # The specs read the published swarm sessions the session driver files
       # (spa.spec.ts resolves the seeded "woon" session, swarm-receipts.spec.ts a
       # server-verified take). The blank boot has none, so this domain runs the
@@ -139,6 +149,18 @@ jobs:
           CI: "true"
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
+      # Issue 1814: every member's whole transcript, OpenCode's own
+      # --print-logs lines, timing and container state, whatever happened.
+      # Redacted at write time (scripts/lib/swarm/telemetry.ts).
+      - name: Upload swarm member transcripts and OpenCode logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: swarm-member-transcripts-e2e-web-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .agents/swarm-sessions/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
       - name: Tear down this job's smoke stack
         if: always()
         uses: ./.github/actions/e2e-teardown
