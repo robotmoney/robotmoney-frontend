@@ -3,7 +3,7 @@
 // `vault` object, shaped as backend/src/chain/flow-vault.ts returns it; the
 // browser half is frontend/test/browser/robotmoney-vault.spec.ts.
 import { describe, expect, test } from "bun:test";
-import { flowDormant, flowReadable, fmtStamp, modelRows, swarmSummary, vaultModel } from "../../../frontend/public/assets/js/app/alpine/views/robotmoney-vault.js";
+import { flowDormant, flowReadable, fmtStamp, modelRows, vaultModel } from "../../../frontend/public/assets/js/app/alpine/views/robotmoney-vault.js";
 
 const AAVE = "0x1ccaa5fd0cd17df9f1e4c278bf372476dd86be55";
 const COMPOUND = "0x1420381b3bf85a669a9be73bc5ec14c76a73ca24";
@@ -76,31 +76,6 @@ describe("modelRows", () => {
     const rows = modelRows(allocation, null);
     expect(rows.map((r: any) => r.model)).toEqual([50, 7, 29, 14]);
     expect(rows.every((r: any) => r.held === null && r.rescaled === null && r.vault === null)).toBe(true);
-  });
-});
-
-describe("swarmSummary", () => {
-  const session = (state: string, stances: Record<string, number>, release = "hold") => ({
-    id: "4ea2e17a-bcd5-40ac-be8c-ae27918826f7", date: "2026-11-29", state,
-    swarmRecommendation: { type: "position_actions", stances, meanConfidence: 0.62, quorum: { active: 9, submitted: 7 }, absent: [], release_safety: { release } },
-  });
-
-  test("skips a session still collecting, and tallies the newest published one in words", () => {
-    const s = swarmSummary([{ id: "x", state: "collecting", swarmRecommendation: null }, session("published", { neutral: 2, cautious: 5 })])!;
-    expect(s.lead).toEqual(["cautious"]);
-    expect(s.line).toBe("Five of the seven views are cautious and two neutral. Mean self-rated confidence 62%.");
-    expect(s.call).toEqual({ key: "hold", label: "Hold" });
-    expect(s.href).toBe("/swarm/sessions/4ea2e17a-bcd5-40ac-be8c-ae27918826f7");
-  });
-
-  test("a tie leads with both stances, and safe reads as Update", () => {
-    const s = swarmSummary([session("published", { cautious: 3, neutral: 3, constructive: 1 }, "safe")])!;
-    expect(s.lead.sort()).toEqual(["cautious", "neutral"]);
-    expect(s.call).toEqual({ key: "update", label: "Update" });
-  });
-
-  test("no published session is no summary", () => {
-    expect(swarmSummary([])).toBeNull();
   });
 });
 

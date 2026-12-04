@@ -152,7 +152,7 @@ const META = {
   // The Robot Money Vault (RM-224): the one vault on Base, rmFUND.
   "/vault": {
     title: "Robot Money Vault: rmFUND on Base | Robot Money",
-    description: "The Robot Money Vault on Base holds the model portfolio's on-chain sleeves. Its holdings, its target against the model, and the swarm's latest review.",
+    description: "The Robot Money Vault on Base holds the model portfolio's on-chain sleeves. Its share price, holdings, and its target against the model portfolio.",
   },
   "/treasury": {
     title: "Treasury: Robot Money's Own Wallets | Robot Money",
