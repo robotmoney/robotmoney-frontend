@@ -35,8 +35,13 @@ const PAGE_LIMIT = "100";
 const MAX_PAGES = 30;
 // How many of the biggest moves the history marks, per timeframe.
 const MOVE_COUNT = 6;
-// Two marks sit at least this share of the shown span apart.
+// Two marks sit at least this share of the shown span apart, and never
+// closer than MARK_PX on screen (a mark is 28px wide), so a phone's narrow
+// plot does not stack them.
 const MARK_APART = 0.03;
+const MARK_PX = 36;
+/** @type {ResizeObserver | null} */
+let marksRO = null;
 // A run of weightless sessions shorter than this is not bracketed.
 const RUN_MIN = 3;
 // Rows the sessions table shows at first, and adds per "Show earlier".
@@ -158,15 +163,26 @@ export function registerSubjectAllocation(Alpine) {
     // The history opens on the last month (David, 4 Dec); the chips widen it.
     range: "1m",
     chartAt: /** @type {number | null} */ (null),
-    moveSel: /** @type {number | null} */ (null),
-    moveClosed: false,
+    // The session open under its row in All sessions (a chart mark or the row
+    // opens it; nothing is open at first, as /model-portfolio's changes).
+    openId: /** @type {string | null} */ (null),
     tableShown: TABLE_STEP,
     csvUrl: "",
+    // The marks lane's width on screen, in px (0 until measured).
+    marksW: 0,
 
     async init() {
       const routeAtEntry = location.pathname;
       await this.load();
       if (!this.error && location.pathname === routeAtEntry) document.title = "Model portfolio: Robot Money Investment Swarm";
+    },
+    destroy() { marksRO?.disconnect(); marksRO = null; },
+    /** @param {HTMLElement} el */
+    watchMarks(el) {
+      marksRO?.disconnect();
+      if (!("ResizeObserver" in globalThis)) return;
+      marksRO = new ResizeObserver((entries) => { this.marksW = entries[0]?.contentRect.width || 0; });
+      marksRO.observe(el);
     },
     // Try again, after a read that failed.
     async retry() {
@@ -200,9 +216,6 @@ export function registerSubjectAllocation(Alpine) {
         this.liveTakes = liveTakes || [];
         this.liveTakesFailed = liveTakes === null;
         this.csvUrl = this.buildCsv();
-        const marks = this.markIdx();
-        this.moveSel = marks.length ? marks[marks.length - 1] : null;
-        this.moveClosed = false;
       } catch (_) {
         this.readError = true;
       } finally {
@@ -491,6 +504,41 @@ export function registerSubjectAllocation(Alpine) {
     /** @param {any} row */
     windowLeft(row) { return timeLeft(row?.windowClosesAt); },
 
+    // ── the latest session, the page's lead (David, 4 Dec) ───────────────
+    // The session still collecting when there is one, else the latest
+    // published: one section, never two "latest".
+    leadRow() { return this.liveRow || this.latestRow; },
+    leadTakes() { return this.liveRow ? this.liveTakes : this.latestTakes; },
+    // Its weights: the swarm average once published; while collecting, the
+    // mean of the views filed so far (a sleeve a view leaves out counts 0).
+    leadW() {
+      if (!this.liveRow) return this.latestRow?.w || null;
+      const views = this.liveTakes.map((t) => weightMap(t.weights)).filter(Boolean);
+      if (!views.length) return null;
+      const keys = bucketKeys(views);
+      return Object.fromEntries(keys.map((k) => [k, views.reduce((sum, w) => sum + (w[k] ?? 0), 0) / views.length]));
+    },
+    /** @param {string} key */
+    leadWeight(key) { const w = this.leadW(); return w && key in w ? pct1(w[key]) : NONE; },
+    leadLegend() {
+      const w = this.leadW();
+      if (!w) return [];
+      return bucketKeys([w]).map((k) => ({ key: k, label: bucketLabel(k), hue: bucketHue(k), pct: pct1(w[k]) }));
+    },
+    leadRingSvg() {
+      const w = this.leadW();
+      return w ? sessionSummary.ringSvg(bucketKeys([w]).map((k) => ({ key: k, label: bucketLabel(k), pct: w[k], colour: bucketHue(k) }))) : sessionSummary.ringSvg([]);
+    },
+    leadRingLabel() {
+      const w = this.leadW();
+      const what = this.liveRow ? "Average of the signed views so far" : "Swarm average";
+      return w ? `${what}: ${bucketKeys([w]).map((k) => `${bucketLabel(k)} ${pct1(w[k])}`).join(", ")}` : `${what}: none yet`;
+    },
+    leadRingValue() {
+      if (this.liveRow) { const n = this.liveTakes.length, seats = this.analystSeatsNow(); return seats ? `${n} of ${seats}` : String(n); }
+      return this.latestRow ? fmtShort(this.latestRow.when) : "";
+    },
+
     // ── the history chart ───────────────────────────────────────────────
     ranges() {
       if (this.pts.length < 2) return [];
@@ -501,8 +549,6 @@ export function registerSubjectAllocation(Alpine) {
     setRange(/** @type {string} */ key) {
       this.range = key;
       this.chartAt = null;
-      const marks = this.markIdx();
-      if (this.moveSel == null || !marks.includes(this.moveSel)) this.moveSel = marks.length ? marks[marks.length - 1] : null;
     },
     // The first index of the history the timeframe shows.
     fromIdx() {
@@ -647,7 +693,8 @@ export function registerSubjectAllocation(Alpine) {
     markIdx() {
       const s = this.shown();
       const span = s.length > 1 ? (stamp(s[s.length - 1].when) - stamp(s[0].when)) / 86_400_000 : 0;
-      return biggestMoves(this.pts, MOVE_COUNT, this.fromIdx(), Math.max(1, span * MARK_APART));
+      const apart = Math.max(MARK_APART, this.marksW > 0 ? MARK_PX / this.marksW : 0);
+      return biggestMoves(this.pts, MOVE_COUNT, this.fromIdx(), Math.max(1, span * apart));
     },
     marks() {
       const from = this.fromIdx();
@@ -655,24 +702,39 @@ export function registerSubjectAllocation(Alpine) {
       return this.markIdx().map((i) => ({
         i,
         left: xs[i - from] / 10,
-        on: !this.moveClosed && this.moveSel === i,
+        on: this.openId != null && this.pts[i]?.id === this.openId,
         label: fmtDay(this.pts[i].when),
       }));
     },
-    // A mark opens its session's card; the same mark again closes it.
-    pick(/** @type {number} */ i) {
-      if (this.moveSel === i && !this.moveClosed) { this.moveClosed = true; return; }
-      this.moveSel = i;
-      this.moveClosed = false;
+    // A mark opens its session under its row in All sessions, paging the
+    // table on to it and bringing it into view; the same mark closes it.
+    pick(/** @type {number} */ i) { const row = this.pts[i]; if (row) this.openRow(row, true); },
+    /** @param {any} row @param {boolean} [reveal] */
+    openRow(row, reveal = false) {
+      if (this.openId === row.id) { this.openId = null; return; }
+      this.openId = row.id;
+      const at = this.published().indexOf(row);
+      if (at >= this.tableShown) this.tableShown = Math.ceil((at + 1) / TABLE_STEP) * TABLE_STEP;
+      if (!reveal) return;
+      /** @type {any} */ (this).$nextTick(() => {
+        const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        document.getElementById(`sess-${row.id}`)?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "nearest" });
+      });
     },
-    closeMove() { this.moveClosed = true; },
+    /** @param {MouseEvent} ev @param {any} row */
+    rowClick(ev, row) {
+      if (/** @type {HTMLElement} */ (ev.target).closest("a, button")) return;
+      this.openRow(row);
+    },
+    closeMove() { this.openId = null; },
     /** @param {number} dir */
     stepMove(dir) {
       const marks = this.markIdx();
       if (!marks.length) return;
-      const at = this.moveSel == null ? -1 : marks.indexOf(this.moveSel);
+      const at = marks.findIndex((i) => this.pts[i]?.id === this.openId);
       const next = at < 0 ? (dir > 0 ? 0 : marks.length - 1) : Math.max(0, Math.min(marks.length - 1, at + dir));
-      this.pick(marks[next]);
+      const row = this.pts[marks[next]];
+      if (row && row.id !== this.openId) this.openRow(row, true);
     },
     /** @param {KeyboardEvent} ev */
     plotKey(ev) {
@@ -682,32 +744,31 @@ export function registerSubjectAllocation(Alpine) {
       } else if (ev.key === "Home" || ev.key === "End") {
         ev.preventDefault();
         const m = this.markIdx();
-        if (m.length) this.pick(ev.key === "Home" ? m[0] : m[m.length - 1]);
+        const row = m.length ? this.pts[ev.key === "Home" ? m[0] : m[m.length - 1]] : null;
+        if (row && row.id !== this.openId) this.openRow(row, true);
       } else if (ev.key === "Escape") {
         this.closeMove();
       }
     },
-    // The selected move, as its card reads it.
-    card() {
-      if (this.moveClosed || this.moveSel == null) return null;
-      const p = this.pts[this.moveSel];
-      const prev = this.pts[this.moveSel - 1];
-      if (!p || !prev) return null;
-      // Every sleeve either session weighs, in the published order.
-      const keys = bucketKeys([prev.w, p.w]);
-      const moved = new Map(sleeveMoves(prev.w, p.w).map((m) => [m.key, m]));
+    // A session as it opens under its row: the session before and this one
+    // as the same bar twice, each sleeve's change, its regime and its view.
+    /** @param {any} p */
+    rowDetail(p) {
+      const i = this.pts.indexOf(p);
+      const prev = i > 0 ? this.pts[i - 1] : null;
+      const base = { regime: this.regimeLine(p), view: this.viewLine(p), href: this.sessionHref(p), label: `Session of ${fmtShort(p.when)}` };
+      if (!p.w) return { ...base, bars: [], rows: [], prevHref: null, prevLabel: "" };
+      const keys = bucketKeys(prev ? [prev.w, p.w] : [p.w]);
       /** @param {Record<string, number>} w */
       const bar = (w) => keys.filter((k) => (w[k] ?? 0) > 0).map((k) => ({ key: k, label: bucketLabel(k), hue: bucketHue(k), pct: tenth(w[k]) }));
+      if (!prev) return { ...base, bars: [{ k: fmtShort(p.when), rows: bar(p.w) }], rows: [], prevHref: null, prevLabel: "" };
+      const moved = new Map(sleeveMoves(prev.w, p.w).map((m) => [m.key, m]));
       return {
-        title: `Session of ${fmtDay(p.when)}`,
-        regime: this.regimeLine(p),
-        view: this.viewLine(p),
+        ...base,
         bars: [{ k: fmtShort(prev.when), rows: bar(prev.w) }, { k: fmtShort(p.when), rows: bar(p.w) }],
         rows: keys.map((k) => ({ key: k, label: bucketLabel(k), hue: bucketHue(k), d: tenth(moved.get(k)?.d ?? 0) })),
-        href: this.sessionHref(p),
         prevHref: this.sessionHref(prev),
         prevLabel: `Session before, ${fmtShort(prev.when)}`,
-        label: `Session of ${fmtShort(p.when)}`,
       };
     },
     // "Neutral. Macro risk-off; on-chain and equity factor neutral."
