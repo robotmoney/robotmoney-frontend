@@ -48,6 +48,7 @@ scripts/tests/unit/vault-data.test.ts
 scripts/tests/unit/web-client-api-range.test.ts
 scripts/tests/unit/release-identity.test.ts
 scripts/tests/unit/early-access.test.ts
+scripts/tests/unit/deposit-skill.test.ts
 
 # Asserts on shipped client files
 scripts/tests/unit/admin-webauthn-local-assets.test.ts
