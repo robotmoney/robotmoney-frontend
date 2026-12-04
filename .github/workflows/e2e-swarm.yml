@@ -135,7 +135,6 @@ jobs:
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
-          OPENCODE_TIMEOUT_MS: "300000"
       - name: Starter agent (REST, with its two missing-credential guards)
         run: bun --no-env-file scripts/smoke-ci-checks.ts --check starter-agent
         env:
