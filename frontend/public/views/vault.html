@@ -20,12 +20,12 @@
       <div class="sv__skel-h"></div>
       <div class="sv__skel-card"></div><div class="sv__skel-card"></div>
     </div>
-    <template x-if="error && !id"><div class="rr-head"><p class="sv__error" x-text="error"></p><p class="rr-links"><a class="rr-lnk" href="/vault">Robot Money Vault</a></p></div></template>
+    <template x-if="error && !id"><div class="rr-head"><p class="sv__error" x-text="error"></p><p class="rr-links"><a class="rr-lnk" href="/model-portfolio#vaults">Model portfolio</a></p></div></template>
 
     <template x-if="!loading && id">
       <div>
         <nav class="rr-crumbs" aria-label="Breadcrumb">
-          <a href="/vault">Robot Money Vault</a><span aria-hidden="true">/</span>
+          <a href="/model-portfolio#vaults">Model portfolio</a><span aria-hidden="true">/</span>
           <span class="rr-sym" aria-current="page" x-text="id.symbol"></span>
         </nav>
 

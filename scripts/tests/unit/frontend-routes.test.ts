@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { existsSync } from "node:fs";
-import { DASH_LAYOUT_VIEW, LEGACY_VAULTS, NOT_FOUND_VIEW, VAULT_DETAIL_VIEW, VAULT_VIEW, routeMetaFor, viewFor } from "../../../frontend/public/assets/js/app/routes.js";
+import { DASH_LAYOUT_VIEW, NOT_FOUND_VIEW, VAULT_DETAIL_VIEW, routeMetaFor, viewFor } from "../../../frontend/public/assets/js/app/routes.js";
 // These are the PRODUCTION archive loaders: the same functions the browser
 // runs when it falls back to the shipped static archive (static-views.js is a
 // plain ES module, so Bun executes the real code path — not a test double). The old
@@ -54,31 +54,29 @@ describe("frontend route resolution", () => {
     // The model portfolio's old address renders it too; router.js moves the
     // address to /model-portfolio.
     expect(viewFor("/allocation")).toBe("/views/allocation.html");
-    // /vault is the Robot Money Vault's own page (RM-224). An EXPLICIT entry
-    // rather than an absence: the catch-all maps any unknown path to
-    // `/views/<path>.html`, which for /vault is the old rmUSDC page.
-    expect(VAULT_VIEW).toBe("/views/robotmoney-vault.html");
-    expect(existsSync(join(repoRoot, "frontend/public", VAULT_VIEW))).toBe(true);
-    expect(viewFor("/vault")).toBe(VAULT_VIEW);
-    expect(viewFor("/vault/")).toBe(VAULT_VIEW);
-    expect(routeMetaFor("/vault")).toBeNull();
+    // Bare /vault resolves to the allocation view (router.js moves the address
+    // to /model-portfolio#vaults). It stays an EXPLICIT entry rather than an
+    // absence: the catch-all maps any unknown path to `/views/<path>.html`,
+    // which for /vault is now the per-vault page.
+    expect(viewFor("/vault")).toBe("/views/allocation.html");
+    expect(viewFor("/vault/")).toBe("/views/allocation.html");
     expect(viewFor("/research/channel-divergence")).toBe("/views/research/channel-divergence.html");
   });
 
-  test("the old per-sleeve vault pages resolve to the one vault, and nothing else under /vault/", () => {
-    // rmUSDC is deprecated (30 Nov 2026), rmPROTO and rmRWA never opened and
-    // rmAGENT closed with its sleeve: each address renders the Robot Money
-    // Vault and router.js moves it to /vault. views/vault.html stays on disk
-    // until its cleanup, reached by no route.
-    for (const slug of ["rmagent", "rmusdc", "rmproto", "rmrwa"]) {
-      expect({ slug, view: viewFor(`/vault/${slug}`) }).toEqual({ slug, view: VAULT_VIEW });
-      expect({ slug, view: viewFor(`/vault/${slug}/`) }).toEqual({ slug, view: VAULT_VIEW });
-      expect(LEGACY_VAULTS.test(`/vault/${slug}`)).toBe(true);
+  test("/vault/:slug resolves the three vault pages, and nothing else under /vault/", () => {
+    for (const slug of ["rmusdc", "rmproto", "rmrwa"]) {
+      expect({ slug, view: viewFor(`/vault/${slug}`) }).toEqual({ slug, view: VAULT_DETAIL_VIEW });
+      expect({ slug, view: viewFor(`/vault/${slug}/`) }).toEqual({ slug, view: VAULT_DETAIL_VIEW });
       expect(routeMetaFor(`/vault/${slug}`)).toBeNull();
     }
     expect(VAULT_DETAIL_VIEW).toBe("/views/vault.html");
+    expect(existsSync(join(repoRoot, "frontend/public", VAULT_DETAIL_VIEW))).toBe(true);
     // An unknown slug, an address, or a path below a vault is not found, never
     // the catch-all's per-path fragment.
+    // rmAGENT closed with its sleeve: its address is the allocation view, as
+    // bare /vault is, and router.js moves it to /allocation#vaults.
+    expect(viewFor("/vault/rmagent")).toBe("/views/allocation.html");
+    expect(viewFor("/vault/rmagent/")).toBe("/views/allocation.html");
     expect(viewFor("/vault/nope")).toBe(NOT_FOUND_VIEW);
     expect(viewFor("/vault/0x4f835c9f54bcf17daf9040f60cb72951ccbb49dd")).toBe(NOT_FOUND_VIEW);
     expect(viewFor("/vault/rmusdc/x")).toBe(NOT_FOUND_VIEW);
@@ -321,8 +319,6 @@ describe("frontend route resolution", () => {
     expect(viewFor("/swarm/subjects/robotmoney-vault/")).toBe("/views/swarm/subject.html");
   });
 
-  // The model portfolio has its own swarm page (RM-224); every other subject
-  // keeps the generic one.
   test("resolves the model portfolio's subject route to its own page", () => {
     expect(viewFor("/swarm/subjects/robotmoney-allocation")).toBe("/views/swarm/subject-allocation.html");
     expect(viewFor("/swarm/subjects/robotmoney-allocation/")).toBe("/views/swarm/subject-allocation.html");

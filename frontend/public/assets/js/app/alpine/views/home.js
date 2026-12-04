@@ -22,7 +22,6 @@ import { sessionTakes } from "../../lib/session-takes.js";
 import { memberAvatarSrc } from "../../lib/member-logos.js";
 import { memberAvatarMarkup } from "../../lib/member-mark.js";
 import { fmtDate, vaultForBucket } from "../../lib/vault-data.js";
-import { FUND_SLEEVES, FUND_SYMBOL } from "./robotmoney-vault.js";
 import { loadLatestRecommendation } from "../../lib/vault-source.js";
 import { createMonument } from "../../home/scene.js";
 import { runHero } from "../../home/loop.js";
@@ -169,13 +168,12 @@ export function registerHomeView(Alpine) {
     explorerSvg() { return this.ringHtml(); },
     explorerCenter() { return { value: "", label: "" }; },
     /** @param {string | null | undefined} key */
-    // The one vault, rmFUND, holds two of the four sleeves (RM-218): those
-    // link to /vault; a sleeve it does not hold links nowhere.
     vaultHref(key) {
-      return FUND_SLEEVES.includes(BUCKET_ORDER[bucketRank(key)]) ? "/vault" : null;
+      const v = vaultForBucket(key);
+      return v ? `/vault/${v.slug}` : null;
     },
     /** @param {string | null | undefined} key */
-    vaultSymbol(key) { return this.vaultHref(key) ? FUND_SYMBOL : ""; },
+    vaultSymbol(key) { return vaultForBucket(key)?.symbol ?? ""; },
     // The framework's sleeves as ring rows, { key, label, pct, colour }, keyed
     // and coloured by the published order so a sleeve wears one hue
     // everywhere (bucketHue).

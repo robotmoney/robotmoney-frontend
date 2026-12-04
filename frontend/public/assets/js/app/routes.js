@@ -1,17 +1,12 @@
 const VIEW_DIR = "/views";
 export const HOME_VIEW = `${VIEW_DIR}/home.html`;
 export const ALLOCATION_VIEW = `${VIEW_DIR}/allocation.html`;
-// /vault is the Robot Money Vault (rmFUND), the one vault on Base since 20 Nov
-// 2026 (RM-224). router.js sends /model-portfolio#vaults (and #vault) and the
-// old per-sleeve pages (LEGACY_VAULTS) to it.
-export const VAULT_VIEW = `${VIEW_DIR}/robotmoney-vault.html`;
-// The old per-sleeve page. rmUSDC is deprecated (30 Nov 2026) and no route
-// reaches this view; it stays on disk until its own cleanup.
+// One page per vault, /vault/:slug (rmusdc, rmproto, rmrwa; a slug, never an
+// address, because staging addresses reset). Bare /vault is still
+// /model-portfolio, whose Vaults section lists all three: router.js moves the
+// address to /model-portfolio#vaults, and moves /vault/rmagent, whose sleeve
+// closed, there too.
 export const VAULT_DETAIL_VIEW = `${VIEW_DIR}/vault.html`;
-// The old per-sleeve vault pages: rmAGENT closed with its sleeve (RM-190),
-// rmUSDC is deprecated, and rmPROTO and rmRWA never opened. Each resolves to
-// the one vault, and router.js moves the address to /vault.
-export const LEGACY_VAULTS = /^\/vault\/(rmagent|rmusdc|rmproto|rmrwa)\/?$/;
 export const TREASURY_VIEW = `${VIEW_DIR}/treasury.html`;
 export const PROJECTS_VIEW = `${VIEW_DIR}/projects.html`;
 export const ADMIN_VIEW = `${VIEW_DIR}/admin.html`;
@@ -176,10 +171,15 @@ const ROUTES = {
   "/treasury": TREASURY_VIEW,
   "/performance": TREASURY_VIEW, // legacy redirect
   "/allocation2": TREASURY_VIEW, // legacy redirect
-  // The Robot Money Vault (RM-224). An explicit entry: the catch-all at the
-  // bottom of viewFor() would otherwise look for views/vault.html, which is the
-  // rmUSDC page.
-  "/vault": VAULT_VIEW,
+  // /vault renders the model portfolio (RM-115's URL table): an address people
+  // already hold is worth more resolving to the page that answers it than
+  // 404ing. router.js rewrites it to /model-portfolio#vaults before rendering,
+  // and seo.js's LEGACY_ALIASES names /model-portfolio canonical for the exact path
+  // only, so the two addresses do not compete as duplicates and /vault/:slug
+  // keeps its own. It stays an explicit entry: the catch-all at the bottom of
+  // viewFor() would otherwise look for views/vault.html, which is now the
+  // per-vault page.
+  "/vault": ALLOCATION_VIEW,
   // Deposit into the one vault (RM-146, under RM-205). The retired deposit
   // skill's docs still resolve to early access: RETIRED_SKILL_DOCS, in viewFor().
   "/deposit": DEPOSIT_VIEW,
@@ -223,11 +223,14 @@ export function viewFor(pathname) {
   if (pathname === "/docs/investment-committee" || pathname.startsWith("/docs/investment-committee/")) {
     return viewFor("/docs/investment-swarm" + pathname.slice("/docs/investment-committee".length));
   }
-  // The old per-sleeve vault pages resolve to the one vault (router.js moves
-  // the address), and any other /vault/... is not found rather than a
-  // catch-all fragment lookup. /vaults/:id (plural) is the gated analytics
-  // dossier below and does not match.
-  if (pathname === "/vault/" || LEGACY_VAULTS.test(pathname)) return VAULT_VIEW;
+  // The three vault pages. The slugs are spelled out, not read from
+  // lib/vault-data.js (a unit test holds the two lists equal), and any other
+  // /vault/... is not found rather than a catch-all fragment lookup. /vaults/:id
+  // (plural) is the gated analytics dossier below and does not match.
+  if (/^\/vault\/(rmusdc|rmproto|rmrwa)\/?$/.test(pathname)) return VAULT_DETAIL_VIEW;
+  // rmAGENT's page closed with its sleeve; router.js moves the address to
+  // /model-portfolio#vaults, as it does bare /vault.
+  if (pathname === "/vault/" || /^\/vault\/rmagent\/?$/.test(pathname)) return ALLOCATION_VIEW;
   if (RETIRED_SKILL_DOCS.test(pathname)) return EARLY_ACCESS_VIEW;
   if (DEPOSIT_REQUEST_RE.test(pathname)) return DEPOSIT_REQUEST_VIEW;
   if (pathname.startsWith("/vault/")) return NOT_FOUND_VIEW;
@@ -257,9 +260,6 @@ export function viewFor(pathname) {
   if (/^\/swarm\/members\/[^/]+\/?$/.test(pathname)) {
     return `${VIEW_DIR}/swarm/member.html`;
   }
-  // The model portfolio's own swarm page (RM-224): about the swarm, with
-  // the swarm average session by session. Every other subject reads the
-  // generic page below.
   if (/^\/swarm\/subjects\/robotmoney-allocation\/?$/.test(pathname)) {
     return `${VIEW_DIR}/swarm/subject-allocation.html`;
   }

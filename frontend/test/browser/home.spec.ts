@@ -391,8 +391,8 @@ test("the ring is the targets in force: four arcs in each sleeve's own hue, and 
 
   await keys.locator(".hm-keys__row").first().hover();
   const tok = page.locator(".hm-ring__tok");
-  await expect(tok).toHaveText("rmFUND");
-  await expect(tok).toHaveAttribute("href", "/vault");
+  await expect(tok).toHaveText("rmUSDC");
+  await expect(tok).toHaveAttribute("href", "/vault/rmusdc");
   await expect(page.locator(".hm-ring circle[data-sleeve].is-muted")).toHaveCount(3);
 
   // Once scrolled, the bar is a dark veil over a blur, dark enough that the

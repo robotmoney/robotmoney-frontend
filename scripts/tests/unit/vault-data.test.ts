@@ -143,11 +143,11 @@ describe("vault identity", () => {
     expect(VAULTS_ENDPOINT).toBe("/api/dashboards/robotmoney-vaults");
   });
 
-  test("routes.js sends every vault slug, and rmAGENT's, to the one vault (RM-224)", () => {
+  test("routes.js spells out exactly the three slugs as the /vault/:slug route", () => {
     const routesSrc = readFileSync(join(publicDir, "assets/js/app/routes.js"), "utf8");
-    const m = routesSrc.match(/LEGACY_VAULTS = \/\^\\\/vault\\\/\(([a-z|]+)\)\\\/\?\$\//);
+    const m = routesSrc.match(/\/\^\\\/vault\\\/\(([a-z|]+)\)\\\/\?\$\//);
     expect(m).not.toBeNull();
-    expect(m![1].split("|")).toEqual(["rmagent", ...VAULT_SLUGS]);
+    expect(m![1].split("|")).toEqual(VAULT_SLUGS);
   });
 
   test("the rmUSDC Base address is the one skill.md publishes; no other vault has one", () => {

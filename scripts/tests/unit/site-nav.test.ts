@@ -118,15 +118,11 @@ describe("the nav markup", () => {
     }
   });
 
-  // RM-224: rmFUND, the Robot Money Vault, is the one vault, and /vault is its
-  // page. rmUSDC is deprecated (30 Nov 2026) and the site stops surfacing it.
   test("the Vaults card names one vault, the Robot Money Vault, with no figure and no sub-vaults", () => {
     const vaults = groups.find((g) => g.key === "vaults")!.chunk;
-    expect(vaults).toContain('<a class="nav__item" href="/vault"><span class="nav__item-t">Robot Money Vault</span></a>');
+    expect(vaults).toContain('<a class="nav__item" href="/swarm/subjects/robotmoney-vault"><span class="nav__item-t">Robot Money Vault</span></a>');
     expect(vaults).not.toContain('href="/vault/');
     expect(vaults).not.toContain("x-text=");
-    expect(html).not.toMatch(/href="\/vault\/[a-z]/);
-    expect(html).not.toMatch(/rmUSDC|Robot Money USDC/);
   });
 
   test("the footer lists every page the nav reaches, and nothing that goes nowhere", () => {

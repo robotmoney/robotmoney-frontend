@@ -97,22 +97,29 @@ test("an aliased path inherits the renamed page's metadata rather than 404 metad
   }
 });
 
-test("/vault is the Robot Money Vault's own page; every old per-sleeve vault page names it canonical", () => {
-  // Bare /vault is the one vault's page (RM-224): its own canonical, indexed.
-  expect(canonicalUrlFor("/vault")).toBe("https://robotmoney.network/vault");
-  expect(canonicalUrlFor("/vault/")).toBe("https://robotmoney.network/vault");
-  expect(metaFor("/vault").title).toContain("Robot Money Vault");
-  expect(metaFor("/vault").robots ?? "index, follow").toBe("index, follow");
-  expect(metaFor("/vault")).not.toEqual(metaFor("/model-portfolio"));
-  // rmAGENT closed with its sleeve; rmUSDC is deprecated (30 Nov 2026);
-  // rmPROTO and rmRWA never opened. Each address renders the Robot Money
-  // Vault and inherits its metadata, so none competes with it.
-  for (const slug of ["rmagent", "rmusdc", "rmproto", "rmrwa"]) {
+test("/vault is an exact alias: the bare path is /model-portfolio, each vault page is its own", () => {
+  // Bare /vault renders the model portfolio and names /model-portfolio canonical.
+  expect(canonicalUrlFor("/vault")).toBe("https://robotmoney.network/model-portfolio");
+  expect(canonicalUrlFor("/vault/")).toBe("https://robotmoney.network/model-portfolio");
+  expect(metaFor("/vault")).toEqual(metaFor("/model-portfolio"));
+  // rmAGENT's address, closed with its sleeve, renders /model-portfolio too.
+  expect(canonicalUrlFor("/vault/rmagent")).toBe("https://robotmoney.network/model-portfolio");
+  expect(canonicalUrlFor("/vault/rmagent/")).toBe("https://robotmoney.network/model-portfolio");
+  expect(metaFor("/vault/rmagent")).toEqual(metaFor("/model-portfolio"));
+
+  // The three vault pages are NOT rewritten under /model-portfolio: each keeps its
+  // own address, stays out of the index until the launch review, and titles
+  // itself by its symbol.
+  const symbols: Record<string, string> = { rmusdc: "rmUSDC", rmproto: "rmPROTO", rmrwa: "rmRWA" };
+  for (const [slug, symbol] of Object.entries(symbols)) {
     const path = `/vault/${slug}`;
-    expect({ path, canonical: canonicalUrlFor(path) }).toEqual({ path, canonical: "https://robotmoney.network/vault" });
-    expect({ path, canonical: canonicalUrlFor(`${path}/`) }).toEqual({ path, canonical: "https://robotmoney.network/vault" });
-    expect({ path, view: viewFor(path) }).toEqual({ path, view: viewFor("/vault") });
-    expect({ path, meta: metaFor(path) }).toEqual({ path, meta: metaFor("/vault") });
+    expect({ path, canonical: canonicalUrlFor(path) }).toEqual({ path, canonical: `https://robotmoney.network${path}` });
+    expect({ path, canonical: canonicalUrlFor(`${path}/`) }).toEqual({ path, canonical: `https://robotmoney.network${path}` });
+    const m = metaFor(path);
+    expect({ path, robots: m.robots }).toEqual({ path, robots: "noindex, follow" });
+    expect(m.title).toContain(symbol);
+    expect(m.title).not.toContain("—");
+    expect(m.description).not.toContain("—");
   }
 
   // Anything else under /vault/ is not found, not a vault page.
