@@ -116,46 +116,12 @@ jobs:
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
-      # diag(1814): sample member processes during the hold, revert before merge.
-      - name: Start member process sampling (diagnostic)
-        continue-on-error: true
-        run: |
-          D=.agents/swarm-sessions/procs
-          mkdir -p "$D"
-          cat > "$D/sampler.sh" <<'SAMPLER'
-          #!/usr/bin/env bash
-          # diag(1814): every 2 s, per member container: processes, container stats,
-          # runner load, and the OpenCode process state and wait channel.
-          out="$1"
-          while true; do
-            now=$(date -u +%H:%M:%S.%N | cut -c1-12)
-            echo "### $now load: $(cut -d' ' -f1-3 /proc/loadavg) cpus=$(nproc)" >> "$out"
-            docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}' 2>/dev/null | sed "s/^/STATS $now /" >> "$out"
-            for c in $(docker ps --format '{{.Names}}' | grep -- '-member-agent-eval-'); do
-              m=$(echo "$c" | sed 's/.*-member-agent-eval-\([a-z]*\)-.*/\1/')
-              docker top "$c" -eo pid,ppid,etime,pcpu,rss,stat,args 2>/dev/null | cut -c1-200 | sed "s/^/TOP $now $m /" >> "$out"
-              docker exec "$c" sh -c 'for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = "opencode" ] || continue; pid=${p#/proc/}; st=$(grep -E "^(State|Threads)" $p/status | tr "\n\t" "  "); wc=$(cat $p/wchan 2>/dev/null); th=$(cat $p/task/*/stat 2>/dev/null | awk "{print \$3}" | sort | uniq -c | tr "\n" " "); echo "pid=$pid $st wchan=$wc threads:$th"; done' 2>/dev/null | sed "s/^/OC $now $m /" >> "$out"
-            done
-            sleep 2
-          done
-          SAMPLER
-          nohup bash "$D/sampler.sh" "$D/samples.txt" > "$D/sampler.log" 2>&1 &
-          echo $! > "$D/sampler.pid"
       - name: Swarm session (two live sessions, the cross-role denials)
         run: bun --no-env-file scripts/smoke-ci-checks.ts --check swarm-session
         env:
           CI: "true"
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
-          # diag(1814): 300 s member limit, revert before merge
-          OPENCODE_TIMEOUT_MS: "300000"
-      - name: Stop member process sampling (diagnostic)
-        if: always()
-        continue-on-error: true
-        run: |
-          D=.agents/swarm-sessions/procs
-          kill "$(cat "$D/sampler.pid")" || true
-          wc -l "$D/samples.txt" || true
       # Issue 1814, diagnostic only: an interleaved A/B, run twice. The member
       # prompt goes through the runner's `opencode run` holding its own
       # upstream connection (A), then with its provider baseURL on a local
