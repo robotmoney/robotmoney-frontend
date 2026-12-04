@@ -48,156 +48,146 @@
           </template>
         </header>
 
-        <!-- The page's facts: what the book is worth, the latest session and
-             what the judge advised, and the regime it was read in. -->
+        <!-- The page's facts (David, 4 Dec): who runs the portfolio, what it
+             is worth at its last reading and when that was, and the regime
+             the latest session was read in. The session itself leads below. -->
         <div class="rr-meta">
-          <template x-if="holdingsState() === 'current'">
+          <template x-if="operatorDisplay()">
+            <span class="rr-meta__i">Operator <b x-text="operatorDisplay()"></b></span>
+          </template>
+          <template x-if="holdingsShown()">
             <span class="rr-meta__i"><span x-text="valueWord()"></span> <b x-text="fmtUsd(pricedTotal())"></b></span>
           </template>
           <template x-if="holdingsState() === 'current'">
             <span class="rr-meta__i">As of <b x-text="fmtDay(lastReading()?.date)"></b></span>
           </template>
           <template x-if="holdingsState() === 'stale'">
-            <span class="rr-meta__i"><span x-text="valueWord()"></span> <b>Not current</b></span>
+            <span class="rr-meta__i">Last read <b x-text="lastReadLabel()"></b></span>
           </template>
-          <template x-if="holdingsState() === 'stale'">
-            <span class="rr-meta__i"><span x-text="`${walletWord()}s last read`"></span> <b x-text="lastReadLabel()"></b></span>
-          </template>
-          <template x-if="latest()">
-            <span class="rr-meta__i">Latest session <a class="rr-lnk" :href="sessionHref(latest())" x-text="fmtDay(whenOf(latest()))"></a></span>
-          </template>
-          <template x-if="!latest()">
-            <span class="rr-meta__i">Latest session <b>None yet</b></span>
-          </template>
-          <template x-if="!latest() && nextSessionAt && !collecting">
-            <span class="rr-meta__i">First session opens <b x-text="fmtStampShort(nextSessionAt)"></b></span>
-          </template>
-          <template x-if="latest()">
-            <span class="rr-meta__i">Judge advised
-              <template x-if="advice(latest())">
-                <b class="sbj__metabadge"><span class="rm-tip rm-tip--label">
-                  <button class="rm-tip__btn sbj__badgebtn" type="button" :aria-label="`${advice(latest()).label}: what it means`">
-                    <span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${advice(latest()).key}`"><i aria-hidden="true"></i><span x-text="advice(latest()).label"></span></span>
-                  </button>
-                  <span class="rm-tip__bub" role="tooltip" x-text="adviceTip(advice(latest()))"></span>
-                </span></b>
-              </template>
-              <template x-if="!advice(latest())"><b>No judgement</b></template>
-            </span>
+          <template x-if="!holdingsShown()">
+            <span class="rr-meta__i"><span x-text="valueWord()"></span> <b>No reading yet</b></span>
           </template>
           <template x-if="regimeOf(latest())">
-            <span class="rr-meta__i">Regime <b x-text="regimeOf(latest())"></b></span>
+            <span class="rr-meta__i">Regime <i aria-hidden="true" class="sbj__regdot" :style="`background:${regimeColor(latest().regimeSummary.regime)}`"></i><b x-text="regimeOf(latest())"></b></span>
           </template>
         </div>
 
-        <!-- LATEST SESSION, first after the facts (David, 4 Dec, as the model
-             portfolio's swarm page): while a session collects, /swarm's live
-             strip, the judge's call pending, who is still to file and the
-             signed views so far; once published, the judge's call and why,
-             the swarm's view, and each analyst's lens beside its signed view.
-             One section: no second "in progress" block. -->
+        <!-- SWARM RECOMMENDATION, first (David, 4 Dec). On a portfolio the
+             analysts file a stance and prose, never weights, so what the swarm
+             gives is a recommendation in words: the judge's call, its read in
+             one sentence, the questions the analysts split on and the judge's
+             concerns, as recorded. It is advice: whoever runs the portfolio
+             decides, and trades. While a session collects, /swarm's live strip
+             leads and the recommendation shown is the latest published one. -->
         <section class="rr-sec" id="latest" aria-labelledby="latest-h">
           <div class="rr-sec__head">
-            <h2 class="rr-sec__h" id="latest-h">Latest session</h2>
-            <template x-if="latest() && !collecting">
-              <a class="rr-sec__aside" :href="sessionHref(latest())" x-text="`Session of ${fmtDay(whenOf(latest()))}`"></a>
-            </template>
+            <h2 class="rr-sec__h" id="latest-h">Swarm recommendation</h2>
           </div>
 
+          <!-- While the session collects, the recommendation waits: the card
+               carries the live strip's facts, the seats filed so far as dots in
+               their stance, and when the judge advises. Nothing from an older
+               session stands in for it. -->
           <template x-if="collecting">
-            <div class="sv__live sma__live">
-              <span :class="phaseClass(collecting)" x-text="phaseLabel(collecting)"></span>
-              <span class="sv__live-meta" x-text="`${signedLabel(collecting, liveTakes.length || collecting.takeCount || 0)} signed views filed`"></span>
-              <template x-if="windowLeft(collecting)"><span class="sv__live-meta">Window closes in <b class="sv__live-n" :title="fmtStampShort(collecting.windowClosesAt)" x-text="windowLeft(collecting)"></b></span></template>
-              <template x-if="!windowLeft(collecting) && collecting.windowClosesAt"><span class="sv__live-meta">Window closed <b class="sv__live-n" x-text="fmtStampShort(collecting.windowClosesAt)"></b></span></template>
-              <a class="sv__live-lnk" :href="sessionHref(collecting)">See full session &rarr;</a>
-            </div>
-          </template>
-          <template x-if="collecting">
-            <div class="sbj__call">
-              <p class="rr-advice__l"><span class="rr-advice__k">Judge</span><span class="sbj__muted">Pending</span></p>
-              <template x-if="stillToFile().length">
-                <p class="rr-note">Still to file <template x-for="(m, i) in stillToFile()" :key="m.id"><span><a class="rr-lnk" :href="m.href" x-text="m.name"></a><span x-text="i < stillToFile().length - 1 ? ', ' : ''"></span></span></template></p>
-              </template>
+            <div class="sbj__card sbj__wait">
+              <div class="sbj__bar">
+                <span :class="phaseClass(collecting)" x-text="phaseLabel(collecting)"></span>
+                <a class="sbj__bar-lnk" :href="sessionHref(collecting)">See full session &rarr;</a>
+              </div>
+              <p class="sbj__wait-k">Recommendation pending</p>
+              <p class="sbj__wait-n" x-text="windowLeft(collecting) ? `Closes in ${windowLeft(collecting)}` : 'Window closed'"></p>
+              <div class="sbj__seats">
+                <span class="sbj__seat-dots" role="img" :aria-label="`${seatDots().filter((d) => d.filed).length} of ${seatDots().length} analysts have filed`">
+                  <template x-for="d in seatDots()" :key="d.key"><i :class="d.filed ? 'is-filed' : ''" :style="d.filed ? `background:${d.color}` : ''"></i></template>
+                </span>
+                <span class="sbj__seat-n" x-text="`${signedLabel(collecting, liveTakes.length || collecting.takeCount || 0)} signed views filed`"></span>
+              </div>
             </div>
           </template>
 
           <template x-if="!latest() && !collecting">
-            <div class="rr-split rr-split--rule">
-              <div>
-                <figure class="rr-ring rr-ring--empty">
-                  <svg class="sv__wdonut" viewBox="0 0 42 42" aria-hidden="true" focusable="false"><circle cx="21" cy="21" r="15.9155" fill="none" stroke="var(--color-border)" stroke-width="4"></circle></svg>
-                  <figcaption><span class="rr-empty__t">No session yet</span></figcaption>
-                </figure>
-              </div>
-              <div>
-                <p class="rr-prose" x-text="collecting ? `The swarm is reviewing ${subject.name} for the first time.` : nextSessionAt ? `The swarm has not reviewed ${subject.name} yet. Its first session opens on ${fmtStamp(nextSessionAt)}.` : `The swarm has not reviewed ${subject.name} yet.`"></p>
-              </div>
+            <div class="sbj__card sbj__wait">
+              <p class="sbj__wait-k">No recommendation yet</p>
+              <p class="sbj__wait-t" x-text="nextSessionAt ? `The first session opens on ${fmtStamp(nextSessionAt)}.` : 'The swarm has not reviewed this portfolio yet.'"></p>
             </div>
           </template>
 
-          <template x-if="leadRow()">
-            <div>
-              <template x-if="!collecting">
-              <div>
-              <div class="rr-meta">
-                <template x-if="latest().publishedAt"><span class="rr-meta__i">Published <b x-text="fmtStampShort(latest().publishedAt)"></b></span></template>
-                <span class="rr-meta__i">Signed views <b x-text="signedLabel(latest(), latestTakes.length || latest().takeCount || 0)"></b>
-                  <template x-if="latestTakes.length">
-                    <span class="sv__vfy rr-vfy" tabindex="0" :class="verifyBadge().cls" :aria-label="`${verifyBadge().label}. ${verifyBadge().tip}`">
-                      <svg class="sv__vfy-mark" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1.4" y="1.4" width="13.2" height="13.2" stroke="currentColor" stroke-width="1.2"></rect><path stroke="currentColor" stroke-width="1.7" stroke-linecap="square" :d="verifyBadge().path"></path></svg>
-                      <span class="sv__vfy-label" x-text="verifyBadge().label"></span>
-                      <span class="sv__vfy-tip" aria-hidden="true" x-text="verifyBadge().tip"></span>
-                    </span>
-                  </template>
-                </span>
-                <span class="rr-meta__i"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Mean self-rated confidence</button><span class="rm-tip__bub" role="tooltip">The average of the confidence each analyst gave its own view, from 0 to 100%.</span></span> <b x-text="meanConfidence()"></b></span>
-              </div>
-
-              <div class="sbj__three">
-                <div>
-                  <p class="rr-k" x-text="judgeOf(latest())?.name ? `Judge · ${judgeOf(latest()).name}` : 'Judge'"></p>
-                  <p class="sbj__big">
+          <!-- Published: the judge's read as a quote, the advice line under
+               it, and, as panels of the same card, where the analysts split
+               and what concerned the judge. -->
+          <template x-if="latest() && !collecting">
+            <div class="sbj__card sbj__rec">
+              <figure class="sbj__rec-main">
+                <figcaption class="sbj__bar">
+                  <span class="sbj__verdict">
                     <template x-if="advice(latest())">
                       <span class="rm-tip rm-tip--label">
-                        <button class="rm-tip__btn sbj__badgebtn" type="button" :aria-label="`${advice(latest()).label}: what it means`">
-                          <span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${advice(latest()).key}`"><i aria-hidden="true"></i><span x-text="advice(latest()).label"></span></span>
-                        </button>
+                        <button class="rm-tip__btn rm-tip__btn--text sbj__verdict-w" type="button" :aria-label="`${advice(latest()).label}: what it means`"><i aria-hidden="true" :class="`sbj__vdot sbj__vdot--${advice(latest()).key}`"></i><span x-text="advice(latest()).label"></span></button>
                         <span class="rm-tip__bub" role="tooltip" x-text="adviceTip(advice(latest()))"></span>
                       </span>
                     </template>
                     <template x-if="!advice(latest())">
-                      <span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">No judgement</button><span class="rm-tip__bub" role="tooltip" x-text="noJudgementTip()"></span></span>
+                      <span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text sbj__verdict-w sma__muted" type="button">No judgement</button><span class="rm-tip__bub" role="tooltip" x-text="noJudgementTip()"></span></span>
                     </template>
-                  </p>
-                  <template x-if="advice(latest()) && concerns(latest()).length">
-                    <div>
-                      <p class="rr-k" style="margin:1rem 0 0.375rem">Its concerns, as recorded</p>
-                      <ul class="rr-list sbj__quotes"><template x-for="(c, i) in concerns(latest())" :key="i"><li x-text="`“${c}”`"></li></template></ul>
-                    </div>
-                  </template>
-                  <template x-if="advice(latest()) && !concerns(latest()).length"><p class="rr-note" style="margin:0.75rem 0 0">No concerns recorded.</p></template>
-                  <template x-if="judgeOf(latest())?.judgementHref"><a class="rr-lnk sbj__more" :href="judgeOf(latest()).judgementHref">The judgement</a></template>
-                </div>
-                <div>
-                  <p class="rr-k">Swarm view</p>
-                  <p class="sbj__big" x-text="swarmView(latest(), latestTakes) || '–'"></p>
-                  <template x-if="stanceDots(latest(), latestTakes).n">
-                    <p class="rr-note" style="margin:0.75rem 0 0" x-text="`${participation(latest(), stanceDots(latest(), latestTakes).n).text} analysts filed`"></p>
-                  </template>
-                </div>
-                <div>
-                  <p class="rr-k">Where they disagree · as recorded by the judge</p>
-                  <template x-if="disagreements(latest()).length">
-                    <ul class="rr-list sbj__quotes"><template x-for="(d, i) in disagreements(latest())" :key="i"><li x-text="`“${d}”`"></li></template></ul>
-                  </template>
-                  <template x-if="!disagreements(latest()).length"><p class="rr-note" style="margin:0.75rem 0 0">No disagreement recorded.</p></template>
-                </div>
+                    <span class="sbj__rec-by">
+                      <template x-if="judgeOf(latest())?.name"><span>· <template x-if="judgeOf(latest())?.judgementHref"><a class="sbj__by-lnk" :href="judgeOf(latest()).judgementHref" x-text="`Judge ${judgeOf(latest()).name}`"></a></template><template x-if="!judgeOf(latest())?.judgementHref"><span x-text="`Judge ${judgeOf(latest()).name}`"></span></template></span></template>
+                      <span x-text="`· ${fmtDay(whenOf(latest()))}`"></span>
+                    </span>
+                  </span>
+                  <a class="sbj__bar-lnk" :href="sessionHref(latest())">See full session &rarr;</a>
+                </figcaption>
+                <template x-if="recLead(latest())">
+                  <blockquote class="sbj__quote" :class="recLead(latest()).length > 180 ? 'sbj__quote--long' : ''"><span class="sbj__qmark" aria-hidden="true">&ldquo;</span><p x-text="recLead(latest())"></p></blockquote>
+                </template>
+                <template x-if="!recLead(latest())">
+                  <p class="sbj__wait-t" x-text="advice(latest()) ? 'The judge recorded no reasoning for this session.' : 'No judgement on this session.'"></p>
+                </template>
+              </figure>
+              <div class="sbj__rec-panels" :class="concerns(latest()).length ? '' : 'is-one'">
+                <section class="sbj__panel" aria-labelledby="split-h">
+                  <h3 class="sbj__panel-h" id="split-h">Where the analysts split<b x-text="openQuestions(latest()).length || ''"></b></h3>
+                  <template x-if="openQuestions(latest()).length"><ul class="sbj__rec-list"><template x-for="(q, i) in openQuestions(latest())" :key="i"><li x-text="q"></li></template></ul></template>
+                  <template x-if="!openQuestions(latest()).length"><p class="sbj__panel-none">No split recorded</p></template>
+                  <template x-if="!concerns(latest()).length"><p class="sbj__panel-none sbj__panel-none--after">No concerns from the judge</p></template>
+                </section>
+                <template x-if="concerns(latest()).length">
+                  <section class="sbj__panel" aria-labelledby="concern-h">
+                    <h3 class="sbj__panel-h" id="concern-h">The judge's concerns<b x-text="concerns(latest()).length"></b></h3>
+                    <ul class="sbj__rec-list"><template x-for="(c, i) in concerns(latest())" :key="i"><li x-text="c"></li></template></ul>
+                  </section>
+                </template>
               </div>
+            </div>
+          </template>
+          <template x-if="latest() && !collecting">
+            <p class="sbj__advice"><span class="sbj__advice-k">Advice only</span><span x-text="adviceOnly()"></span></p>
+          </template>
 
+          <!-- Where the analysts stand: each analyst by name under the stance it
+               filed, bearish to bullish, so a cluster reads at a glance. Of the
+               session collecting, else the latest. Round dots: a stance is a
+               reading. -->
+          <template x-if="leadRow() && stanceColumns().some((c) => c.members.length)">
+            <section class="sbj__card sbj__standcard" aria-labelledby="stand-h">
+              <h3 class="sbj__panel-h" id="stand-h" x-text="collecting ? 'Where the analysts stand so far' : 'Where the analysts stand'"></h3>
+              <div class="sbj__stand">
+                <template x-for="c in stanceColumns()" :key="c.key">
+                  <div class="sbj__stand-col" :class="c.members.length ? '' : 'is-empty'">
+                    <p class="sbj__stand-h"><i aria-hidden="true" :style="`background:${c.color}`"></i><span x-text="c.label"></span><b x-text="c.members.length || ''"></b></p>
+                    <ul>
+                      <template x-for="m in c.members" :key="m.key"><li><a class="rr-lnk" :href="m.href" x-text="m.name"></a></li></template>
+                    </ul>
+                  </div>
+                </template>
               </div>
+              <template x-if="collecting && stillToFile().length">
+                <p class="sbj__stand-still">Still to file <template x-for="(m, i) in stillToFile()" :key="m.id"><span><a class="rr-lnk" :href="m.href" x-text="m.name"></a><span x-text="i < stillToFile().length - 1 ? ', ' : ''"></span></span></template></p>
               </template>
-              <div class="rr-block" :style="collecting ? 'margin-top:2rem' : 'margin-top:3rem'">
+            </section>
+          </template>
+
+          <template x-if="leadRow()">
+              <div class="rr-block sma__views">
                 <div class="rr-subhead"><h3 class="rr-subhead__h" x-text="collecting ? 'Signed views so far' : 'Signed views'"></h3></div>
                 <template x-if="!viewRows().length">
                   <p class="rr-note" x-text="collecting ? 'No signed view filed yet.' : latest().takeCount ? 'The signed views could not be loaded.' : 'No signed view was filed.'"></p>
@@ -221,7 +211,6 @@
                               </span>
                             </td>
                             <td class="q" x-text="v.confidence"></td>
-                            <!-- One line; the whole lens, and the biases it states, on hover. -->
                             <td class="rr-table__text sbj__lens" x-data="{ cut: false }">
                               <template x-if="v.lens">
                                 <span class="rm-tip rm-tip--label" :class="cut || v.biases ? '' : 'sbj__lens--plain'"
@@ -247,78 +236,23 @@
                   <p class="rr-note" style="margin-top:0.75rem">No view from <template x-for="(a, i) in absentRows()" :key="a.id"><span><a class="rr-lnk" :href="a.href" x-text="a.name"></a><span x-text="i < absentRows().length - 2 ? ', ' : i === absentRows().length - 2 ? ' and ' : '.'"></span></span></template></p>
                 </template>
               </div>
-            </div>
           </template>
         </section>
 
-        <!-- PROFILE: who runs it and where its book is read from. -->
-        <section class="rr-sec" id="profile" aria-labelledby="profile-h">
-          <div class="rr-sec__head"><h2 class="rr-sec__h" id="profile-h">Profile</h2></div>
-          <div class="rr-split rr-split--rule">
-            <div>
-              <dl class="rr-dl">
-                <template x-if="operatorDisplay()"><div><dt>Operator</dt><dd x-text="operatorDisplay()"></dd></div></template>
-                <div><dt>Kind</dt><dd x-text="kindLabel()"></dd></div>
-                <template x-if="product()"><div><dt>Product page</dt><dd><a class="rr-lnk" :href="product().href" x-text="product().label"></a></dd></div></template>
-                <template x-if="homepage()"><div><dt>Website</dt><dd><a class="rr-lnk" :href="homepage().href" rel="noopener noreferrer" target="_blank" x-text="homepage().label"></a></dd></div></template>
-                <template x-if="xLink()"><div><dt>X</dt><dd><a class="rr-lnk" :href="xLink().href" rel="noopener noreferrer" target="_blank" x-text="xLink().label"></a></dd></div></template>
-                <div><dt x-text="`${walletWord()}s`"></dt><dd x-text="walletSummary()"></dd></div>
-                <template x-if="linkedMember()"><div><dt>In the swarm</dt><dd><a class="rr-lnk" :href="linkedMember().href" x-text="linkedMember().name"></a><span x-text="`, ${linkedMember().role}`"></span></dd></div></template>
-              </dl>
-            </div>
-            <div>
-              <p class="rr-k rr-sub" x-text="hasNft() ? `${walletWord()}s and contracts` : `${walletWord()}s`"></p>
-              <template x-if="!walletRows().length"><p class="rr-prose">None on record.</p></template>
-              <template x-if="walletRows().length">
-                <div class="rr-tablewrap rr-tablewrap--tips">
-                  <table class="rr-table rr-table--compact sbj__wallets">
-                    <thead><tr>
-                      <th scope="col" x-text="walletWord()"></th>
-                      <th scope="col">Network</th>
-                      <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Address</button><span class="rm-tip__bub" role="tooltip" x-text="explorerTip()"></span></span></th>
-                      <th scope="col" class="q"><span class="rr-sr">Copy</span></th>
-                    </tr></thead>
-                    <tbody>
-                      <template x-for="w in walletRows()" :key="w.key">
-                        <tr>
-                          <th scope="row" x-text="w.label"></th>
-                          <td class="rr-table__text" x-text="chainLabel(w.chain) || '–'"></td>
-                          <td class="rr-table__text">
-                            <template x-if="w.href"><a class="rr-lnk rr-mono" :href="w.href" target="_blank" rel="noopener noreferrer" x-text="truncAddress(w.address)"></a></template>
-                            <template x-if="!w.href"><span class="rr-mono" x-text="truncAddress(w.address)"></span></template>
-                          </td>
-                          <td class="q">
-                            <button type="button" class="rr-copy sbj__copy" :class="copied === w.address ? 'is-copied' : ''" :aria-label="`Copy the address of ${w.label.toLowerCase()}`" @click="copy(w.address)">
-                              <svg class="rr-copy__i" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5.5" y="5.5" width="8.5" height="8.5" stroke="currentColor" stroke-width="1.2"></rect><path d="M10.5 3.5V2H2v8.5h1.5" stroke="currentColor" stroke-width="1.2"></path></svg>
-                              <span x-text="copied === w.address ? 'Copied' : 'Copy'"></span>
-                            </button>
-                          </td>
-                        </tr>
-                      </template>
-                    </tbody>
-                  </table>
-                </div>
-              </template>
-              <template x-if="hasNft()"><p class="rr-note">NFT contracts are declared and not valued.</p></template>
-            </div>
-          </div>
-        </section>
-
-        <!-- HOLDINGS: the latest reading, by holding, and how the book moved.
-             Not current, no reading and no wallet each keep the frame. -->
         <template x-if="!isFramework()">
           <section class="rr-sec" id="holdings" aria-labelledby="hold-h">
             <div class="rr-sec__head">
               <h2 class="rr-sec__h" id="hold-h">Holdings</h2>
               <template x-if="holdingsState() === 'current'"><span class="rr-sec__aside" x-text="`As of ${asOfLabel()}`"></span></template>
+              <template x-if="holdingsState() === 'stale'"><span class="rr-sec__aside" x-text="`Last read ${lastReadLabel()}`"></span></template>
             </div>
 
-            <template x-if="holdingsState() !== 'current'">
+            <template x-if="!holdingsShown()">
               <div class="rr-split rr-split--rule">
                 <div>
                   <figure class="rr-ring rr-ring--empty">
                     <svg class="sv__wdonut" viewBox="0 0 42 42" aria-hidden="true" focusable="false"><circle cx="21" cy="21" r="15.9155" fill="none" stroke="var(--color-border)" stroke-width="4"></circle></svg>
-                    <figcaption><span class="rr-empty__t" x-text="holdingsState() === 'stale' ? 'Not current' : holdingsState() === 'none' ? 'No data yet' : 'No wallets on record'"></span></figcaption>
+                    <figcaption><span class="rr-empty__t" x-text="holdingsState() === 'none' ? 'No data yet' : 'No wallets on record'"></span></figcaption>
                   </figure>
                 </div>
                 <div>
@@ -331,8 +265,9 @@
               </div>
             </template>
 
-            <template x-if="holdingsState() === 'current'">
+            <template x-if="holdingsShown()">
               <div>
+                <template x-if="holdingsState() === 'stale'"><p class="rr-note sbj__stale" x-text="holdingsFact()"></p></template>
                 <div class="rr-x" @pointerleave="focusTok = null">
                   <div class="rr-mix">
                     <figure class="rr-ring sbj__ring" @pointerover="ringOver($event)" @pointerout="focusTok = null">
@@ -462,14 +397,19 @@
                   <thead><tr>
                     <th scope="col">Session</th>
                     <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Signed views</button><span class="rm-tip__bub" role="tooltip">The analysts who filed a signed view, of the seats active in the session, and that share.</span></span></th>
+                    <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Stance</button><span class="rm-tip__bub" role="tooltip">The stance most analysts filed, and how many of those who filed.</span></span></th>
                     <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Regime</button><span class="rm-tip__bub" role="tooltip">The market regime the session was briefed with.</span></span></th>
                     <th scope="col"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button">Judge advised</button><span class="rm-tip__bub" role="tooltip" x-text="adviceHeadTip()"></span></span></th>
                   </tr></thead>
-                  <tbody>
-                    <template x-for="s in sessions" :key="s.id">
-                      <tr class="sbj__row" @click="if (!$event.target.closest('a, button')) $el.querySelector('a')?.click()">
-                        <th scope="row"><a class="rr-lnk" :href="sessionHref(s)" x-text="fmtDay(whenOf(s))"></a></th>
+                  <template x-for="s in sessions" :key="s.id">
+                    <tbody :class="openId === s.id ? 'is-open' : ''">
+                      <tr class="mpf__chgrow sbj__row" :class="openId === s.id ? 'is-on' : ''" @click="if (!$event.target.closest('a, button')) openRow(s)">
+                        <th scope="row"><button type="button" class="mpf__rowpick" :aria-expanded="openId === s.id ? 'true' : 'false'" :aria-controls="`sess-${s.id}`" @click="openRow(s)"><span class="mpf__chev" aria-hidden="true"></span><span x-text="fmtDay(whenOf(s))"></span></button></th>
                         <td class="sma__part"><span x-text="participation(s, s.takeCount ?? stanceDots(s).n).text"></span><template x-if="participation(s, s.takeCount ?? stanceDots(s).n).share"><small x-text="participation(s, s.takeCount ?? stanceDots(s).n).share"></small></template></td>
+                        <td class="sbj__leancell">
+                          <template x-if="swarmView(s)"><span><i aria-hidden="true" :style="`background:${stanceColor(swarmView(s).toLowerCase())}`"></i><span x-text="swarmView(s)"></span><small x-text="leanCount(s)"></small></span></template>
+                          <template x-if="!swarmView(s)"><span class="sbj__muted">–</span></template>
+                        </td>
                         <td class="sma__regcell">
                           <template x-if="regimeOf(s)"><span><i aria-hidden="true" :style="`background:${regimeColor(s.regimeSummary.regime)}`"></i><span x-text="regimeOf(s)"></span></span></template>
                           <template x-if="!regimeOf(s)"><span class="sbj__muted">–</span></template>
@@ -479,8 +419,23 @@
                           <template x-if="!advice(s)"><span class="rm-tip rm-tip--label rm-tip--end sbj__muted"><button class="rm-tip__btn rm-tip__btn--text" type="button">No judgement</button><span class="rm-tip__bub" role="tooltip" x-text="noJudgementTip()"></span></span></template>
                         </td>
                       </tr>
-                    </template>
-                  </tbody>
+                      <template x-if="openId === s.id || folding === s.id">
+                        <tr class="mpf__detailrow"><td colspan="5" :id="`sess-${s.id}`">
+                          <div class="mpf__chg sbj__chg" :class="openId === s.id ? '' : 'is-folding'" :aria-hidden="openId === s.id ? null : 'true'" role="region" :aria-label="`Session of ${fmtDay(whenOf(s))}`"><div class="mpf__chgin">
+                            <template x-if="recLead(s)"><p class="sbj__chg-lede" x-text="recLead(s)"></p></template>
+                            <template x-if="!recLead(s)"><p class="rr-note" x-text="advice(s) ? 'The judge recorded no reasoning.' : 'No judgement on this session.'"></p></template>
+                            <template x-if="openQuestions(s).length">
+                              <div>
+                                <p class="rr-k">Where the analysts split</p>
+                                <ul class="sbj__rec-list"><template x-for="(q, i) in openQuestions(s)" :key="i"><li x-text="q"></li></template></ul>
+                              </div>
+                            </template>
+                            <p class="sbj__chg-foot"><span x-text="[stanceDots(s).words ? `Stances: ${stanceDots(s).words}` : '', confOf(s) ? `Mean confidence ${confOf(s)}` : ''].filter(Boolean).join(' · ')"></span><a class="rr-lnk" :href="sessionHref(s)">See full session</a></p>
+                          </div></div>
+                        </td></tr>
+                      </template>
+                    </tbody>
+                  </template>
                 </table>
               </div>
               <nav class="rr-pager sbj__pager" aria-label="Session history pages">
@@ -493,6 +448,62 @@
             </div>
           </template>
         </section>
+
+        <!-- PROFILE: who runs it and where its book is read from. -->
+        <section class="rr-sec" id="profile" aria-labelledby="profile-h">
+          <div class="rr-sec__head"><h2 class="rr-sec__h" id="profile-h">Profile</h2></div>
+          <div class="rr-split rr-split--rule">
+            <div>
+              <dl class="rr-dl">
+                <template x-if="operatorDisplay()"><div><dt>Operator</dt><dd x-text="operatorDisplay()"></dd></div></template>
+                <div><dt>Kind</dt><dd x-text="kindLabel()"></dd></div>
+                <template x-if="product()"><div><dt>Product page</dt><dd><a class="rr-lnk" :href="product().href" x-text="product().label"></a></dd></div></template>
+                <template x-if="homepage()"><div><dt>Website</dt><dd><a class="rr-lnk" :href="homepage().href" rel="noopener noreferrer" target="_blank" x-text="homepage().label"></a></dd></div></template>
+                <template x-if="xLink()"><div><dt>X</dt><dd><a class="rr-lnk" :href="xLink().href" rel="noopener noreferrer" target="_blank" x-text="xLink().label"></a></dd></div></template>
+                <div><dt x-text="`${walletWord()}s`"></dt><dd x-text="walletSummary()"></dd></div>
+                <template x-if="linkedMember()"><div><dt>In the swarm</dt><dd><a class="rr-lnk" :href="linkedMember().href" x-text="linkedMember().name"></a><span x-text="`, ${linkedMember().role}`"></span></dd></div></template>
+              </dl>
+            </div>
+            <div>
+              <p class="rr-k rr-sub" x-text="hasNft() ? `${walletWord()}s and contracts` : `${walletWord()}s`"></p>
+              <template x-if="!walletRows().length"><p class="rr-prose">None on record.</p></template>
+              <template x-if="walletRows().length">
+                <div class="rr-tablewrap rr-tablewrap--tips">
+                  <table class="rr-table rr-table--compact sbj__wallets">
+                    <thead><tr>
+                      <th scope="col" x-text="walletWord()"></th>
+                      <th scope="col">Network</th>
+                      <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Address</button><span class="rm-tip__bub" role="tooltip" x-text="explorerTip()"></span></span></th>
+                      <th scope="col" class="q"><span class="rr-sr">Copy</span></th>
+                    </tr></thead>
+                    <tbody>
+                      <template x-for="w in walletRows()" :key="w.key">
+                        <tr>
+                          <th scope="row" x-text="w.label"></th>
+                          <td class="rr-table__text" x-text="chainLabel(w.chain) || '–'"></td>
+                          <td class="rr-table__text">
+                            <template x-if="w.href"><a class="rr-lnk rr-mono" :href="w.href" target="_blank" rel="noopener noreferrer" x-text="truncAddress(w.address)"></a></template>
+                            <template x-if="!w.href"><span class="rr-mono" x-text="truncAddress(w.address)"></span></template>
+                          </td>
+                          <td class="q">
+                            <button type="button" class="rr-copy sbj__copy" :class="copied === w.address ? 'is-copied' : ''" :aria-label="`Copy the address of ${w.label.toLowerCase()}`" @click="copy(w.address)">
+                              <svg class="rr-copy__i" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5.5" y="5.5" width="8.5" height="8.5" stroke="currentColor" stroke-width="1.2"></rect><path d="M10.5 3.5V2H2v8.5h1.5" stroke="currentColor" stroke-width="1.2"></path></svg>
+                              <span x-text="copied === w.address ? 'Copied' : 'Copy'"></span>
+                            </button>
+                          </td>
+                        </tr>
+                      </template>
+                    </tbody>
+                  </table>
+                </div>
+              </template>
+              <template x-if="hasNft()"><p class="rr-note">NFT contracts are declared and not valued.</p></template>
+            </div>
+          </div>
+        </section>
+
+        <!-- HOLDINGS: the latest reading, by holding, and how the book moved.
+             Not current, no reading and no wallet each keep the frame. -->
       </div>
     </template>
 

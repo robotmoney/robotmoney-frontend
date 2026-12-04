@@ -129,14 +129,17 @@
         <p class="vlt__aside" x-show="ready()"><span x-text="updated()"></span><button type="button" class="rr-lnk vlt__linkbtn" aria-label="Download the holdings (CSV)" @click="downloadCsv()">Download (CSV)</button></p>
       </div>
       <div class="rr-x"><div class="rr-mix">
-        <figure class="rr-ring vlt__ring">
-          <template x-if="ready()"><span class="sv__wdonut-host" role="img" :aria-label="ringLabel()" x-html="ringSvg()"></span></template>
+        <!-- The ring moves as the model portfolio's (.mpf__ring): its arcs
+             draw in once, and what is in focus, on the ring, in the legend or
+             in the table below, swells while the rest recede. -->
+        <figure class="rr-ring mpf__ring vlt__ring" :class="{ 'is-hot': !!hot }" @pointerover="overRing($event)" @pointerleave="hot = null">
+          <template x-if="ready()"><span class="sv__wdonut-host" role="img" :aria-label="ringLabel()" x-html="ringSvg()" x-effect="hot; $nextTick(() => syncArcs($el))"></span></template>
           <template x-if="!ready()"><span class="rm-nodata rm-nodata--fill rm-nodata--ring"><span class="rm-nodata__h" x-text="nodata()"></span></span></template>
-          <figcaption x-show="ready()"><b x-text="navShort()"></b><span>Net assets</span></figcaption>
+          <figcaption x-show="ready()"><b x-text="centre() ? centre().pct : navShort()"></b><span x-text="centre() ? centre().label : 'Net assets'"></span></figcaption>
         </figure>
-        <ul class="rr-legend vlt__legend" x-show="ready()">
+        <ul class="rr-legend vlt__legend" x-show="ready()" @pointerleave="hot = null">
           <template x-for="l in legend()" :key="l.key">
-            <li :class="l.zero ? 'is-zero' : ''"><i :data-mark="l.series ? 'series' : null" aria-hidden="true" :style="hueStyle(l.hue)"></i><span x-text="l.label"></span><b x-text="l.pct"></b><template x-if="l.value"><small x-text="l.value"></small></template></li>
+            <li :class="[l.zero ? 'is-zero' : '', inFocus(l.key) ? '' : 'is-muted'].join(' ')" @pointerenter="hot = l.key"><i :data-mark="l.series ? 'series' : null" aria-hidden="true" :style="hueStyle(l.hue)"></i><span x-text="l.label"></span><b x-text="l.pct"></b><template x-if="l.value"><small x-text="l.value"></small></template></li>
           </template>
         </ul>
         <p class="rr-note vlt__legend-empty" x-show="!ready()" x-text="holdingsLine()" data-vault-holdings-line></p>
@@ -144,7 +147,7 @@
       <template x-if="ready() && m.allCash">
         <p class="vlt__box" data-vault-cash><span class="rr-k">Not yet invested</span>Nothing is lent or bought yet, so the vault holds cash.</p>
       </template>
-      <div class="vlt__block"><div class="rr-tablewrap rr-tablewrap--tips"><table class="rr-table rr-table--compact vlt__hold">
+      <div class="vlt__block"><div class="rr-tablewrap rr-tablewrap--tips"><table class="rr-table rr-table--compact vlt__hold" @pointerleave="hot = null">
         <thead><tr>
           <th scope="col">Holding</th>
           <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Venue</button><span class="rm-tip__bub" role="tooltip">Where the holding sits: a lending app, or the vault itself.</span></span></th>
@@ -163,7 +166,7 @@
           <tbody>
             <!-- A sleeve is one row; it opens to its holdings (David, 4 Dec).
                  Closed, its Venue cell names what is inside. -->
-            <tr class="vlt__grp" :class="isOpen(g.key) ? 'is-open' : ''" @click="if (!$event.target.closest('a, button')) toggleSleeve(g.key)">
+            <tr class="vlt__grp" :class="[isOpen(g.key) ? 'is-open' : '', sleeveInFocus(g) ? '' : 'is-dim'].join(' ')" @pointerenter="hot = `s:${g.key}`" @click="if (!$event.target.closest('a, button')) toggleSleeve(g.key)">
               <th scope="rowgroup"><button type="button" class="mpf__rowpick vlt__pick" :aria-expanded="isOpen(g.key) ? 'true' : 'false'" @click="toggleSleeve(g.key)"><span class="mpf__chev" aria-hidden="true"></span><i data-mark="series" aria-hidden="true" :style="hueStyle(g.hue)"></i><span x-text="g.label"></span></button></th>
               <td class="vlt__inside" x-text="inside(g)"></td>
               <td class="q" x-text="g.apy == null ? '' : fmtPct1(g.apy)"></td><td></td><td></td>
@@ -171,7 +174,7 @@
               <td class="q" :class="driftClass(g.weight)" x-text="driftText(g.weight, g.targetBps)"></td>
             </tr>
             <template x-for="h in g.holdings" :key="h.key">
-              <tr class="vlt__sub" x-show="isOpen(g.key)" x-transition:enter="vlt-sub-enter" x-transition:enter-start="vlt-sub-from" x-transition:leave="vlt-sub-leave" x-transition:leave-end="vlt-sub-from"><th scope="row"><i data-mark="series" aria-hidden="true" :style="hueStyle(g.hue)"></i><span x-text="h.name"></span></th>
+              <tr class="vlt__sub" :class="inFocus(h.key) ? '' : 'is-dim'" @pointerenter="hot = h.key" x-show="isOpen(g.key)" x-transition:enter="vlt-sub-enter" x-transition:enter-start="vlt-sub-from" x-transition:leave="vlt-sub-leave" x-transition:leave-end="vlt-sub-from"><th scope="row"><i data-mark="series" aria-hidden="true" :style="hueStyle(g.hue)"></i><span x-text="h.name"></span></th>
                 <td x-text="h.venue"></td>
                 <td class="q" :class="h.lending && h.apy == null ? 'is-empty' : ''" x-text="h.lending ? fmtPct1(h.apy) : ''"></td>
                 <td class="q" :class="amountOf(h) == null ? 'is-empty' : ''" x-text="fmtAmount(h)"></td>
@@ -186,7 +189,7 @@
         <template x-if="ready()">
           <tbody>
             <!-- Cash has one line: a row of its own, nothing to open. -->
-            <tr class="vlt__grp vlt__grp--cash"><th scope="row"><span class="vlt__pick vlt__pick--still"><i aria-hidden="true" class="vlt__hollow"></i>Cash (USDC)</span></th><td>In the vault</td><td class="q is-empty">–</td><td class="q" x-text="m.idle == null ? dash : m.idle.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })"></td><td class="q">1.00</td><td class="q" x-text="fmtUsd2(m.idle)"></td><td class="q" x-text="fmtPct1(m.cashPct)"></td><td class="q is-empty">–</td><td class="q is-empty">–</td></tr>
+            <tr class="vlt__grp vlt__grp--cash" :class="inFocus('cash') ? '' : 'is-dim'" @pointerenter="hot = 'cash'"><th scope="row"><span class="vlt__pick vlt__pick--still"><i aria-hidden="true" class="vlt__hollow"></i>Cash (USDC)</span></th><td>In the vault</td><td class="q is-empty">–</td><td class="q" x-text="m.idle == null ? dash : m.idle.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })"></td><td class="q">1.00</td><td class="q" x-text="fmtUsd2(m.idle)"></td><td class="q" x-text="fmtPct1(m.cashPct)"></td><td class="q is-empty">–</td><td class="q is-empty">–</td></tr>
           </tbody>
         </template>
         <template x-if="ready()">
