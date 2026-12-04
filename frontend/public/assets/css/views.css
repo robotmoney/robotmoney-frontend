@@ -3227,7 +3227,8 @@ a.sv__vfy { text-decoration: none; }
 /* No rebalance rows yet: the table fits the column, so its one fact line
    reads without scrolling on a phone. */
 .vlt .vlt__rb--empty { min-width: 0; }
-@media (max-width: 640px) { .vlt .vlt__rb--empty th { white-space: normal; padding-inline: 0.3125rem; } }
+/* Its five headers fill a 390px screen to the pixel; Linux fonts set "Transactions" 1px wider, so a little slack. */
+@media (max-width: 640px) { .vlt .vlt__rb--empty th { white-space: normal; padding-inline: 0.25rem; } }
 .vlt td.vlt__none--fact .rm-nodata__h { display: block; margin-bottom: 0.375rem; color: var(--color-text-muted); }
 .vlt td.vlt__none--fact .vlt__fact { display: block; font-family: var(--font-sans); font-size: 0.875rem; color: var(--color-text-soft); }
 .vlt__tot th, .vlt__tot td { font-weight: 500; color: var(--color-text); }
