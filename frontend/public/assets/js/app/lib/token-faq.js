@@ -31,7 +31,7 @@ export const TOKEN_FAQ = [
   {
     id: "launch",
     q: "How was $ROBOTMONEY launched?",
-    a: "As a fair launch through Bankr on Doppler, on 12 March 2026. There was no team allocation, pre-sale or insider tranche: all 100 billion tokens went into the Uniswap v4 pool, and Doppler's contract locks that liquidity with no way to withdraw it.",
+    a: "As a fair launch through Bankr on Doppler, on March 12, 2026. There was no team allocation, pre-sale or insider tranche: all 100 billion tokens went into the Uniswap v4 pool, and Doppler's contract locks that liquidity with no way to withdraw it.",
   },
   {
     id: "supply",
