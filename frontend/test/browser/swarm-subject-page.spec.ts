@@ -149,7 +149,7 @@ test("holdings read today: the ring, the table and the chart share one holding i
   // which is retired as a data colour.
   const swatch = (token: string) => page.locator(".sbj__hold tbody th").filter({ hasText: new RegExp(`^${token}$`) }).locator("i").evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(await swatch("USDC")).toBe("rgb(95, 179, 161)");
-  const sleeveHues = ["rgb(95, 179, 161)", "rgb(0, 229, 255)", "rgb(16, 185, 129)", "rgb(240, 220, 160)", "rgb(232, 166, 64)"];
+  const sleeveHues = ["rgb(95, 179, 161)", "rgb(181, 224, 90)", "rgb(155, 123, 240)", "rgb(240, 220, 160)", "rgb(232, 166, 64)"];
   expect(sleeveHues).not.toContain(await swatch("WOON"));
   expect(sleeveHues).not.toContain(await swatch("PEAQ"));
   expect(await swatch("WOON")).not.toBe(await swatch("PEAQ"));
@@ -220,10 +220,10 @@ test("holdings not current: the frame stays, the figures go, and a fabricated re
   const meta = page.locator(".sbj .rr-meta").first();
   await expect(meta).toContainText("Not current");
   await expect(meta).toContainText("Wallets last read");
-  await expect(meta).toContainText("4 Aug 2026");
+  await expect(meta).toContainText("Aug 4, 2026");
   await expect(page.locator(".sbj__hold")).toHaveCount(0);
   await expect(page.locator("#holdings .rr-ring--empty")).toContainText("Not current");
-  await expect(page.locator("#holdings .rm-nodata")).toContainText("Last reading 4 Aug 2026");
+  await expect(page.locator("#holdings .rm-nodata")).toContainText("Last reading Aug 4, 2026");
   await expect(page.locator(".sbj")).not.toContainText("ROBOT ");
   await expect(page.locator(".sbj")).not.toContainText("44,167");
 });
@@ -291,7 +291,7 @@ test("the latest session: the judge's call and concerns as recorded, each analys
   await expect(views.nth(1)).toContainText("RM Protocol Labs");
   const read = views.nth(1).locator("a", { hasText: "Read" });
   await expect(read).toHaveAttribute("href", "/swarm/takes/t-athena");
-  await expect(read).toHaveAttribute("aria-label", /^Read Athena's signed view in the session of \d+ \w+ \d{4}$/);
+  await expect(read).toHaveAttribute("aria-label", /^Read Athena's signed view in the session of \w+ \d+, \d{4}$/);
   await expect(latest.locator(".rr-note", { hasText: "No view from" })).toContainText("No view from Minds by Animoca Brands.");
 
   // The history: one row per session, advice as a badge, and none where no judgement was filed.
@@ -415,10 +415,10 @@ test("a session is shown on the day it opened, not the day its row was created",
   const s = session(0, { date: "2026-09-28", openedAt: "2026-10-01T02:01:00.000Z", publishedAt: "2026-10-01T02:08:00.000Z" });
   await stub(page, { subject: WOON, snapshots: [], sessions: [s] });
   await open(page, "woon");
-  await expect(page.locator(".sbj__history tbody th a").first()).toHaveText("1 Oct 2026");
-  await expect(page.locator("#latest .rr-sec__aside a")).toHaveText("Session of 1 Oct 2026");
-  await expect(page.locator(".sbj .rr-meta").first()).toContainText("1 Oct 2026");
-  await expect(page.locator(".sbj")).not.toContainText("28 Sep 2026");
+  await expect(page.locator(".sbj__history tbody th a").first()).toHaveText("Oct 1, 2026");
+  await expect(page.locator("#latest .rr-sec__aside a")).toHaveText("Session of Oct 1, 2026");
+  await expect(page.locator(".sbj .rr-meta").first()).toContainText("Oct 1, 2026");
+  await expect(page.locator(".sbj")).not.toContainText("Sep 28, 2026");
 });
 
 test("a long thesis reads two lines on a phone until More", async ({ page }) => {

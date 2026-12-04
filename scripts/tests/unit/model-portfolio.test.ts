@@ -67,9 +67,9 @@ describe("model portfolio targets (RM-224)", () => {
     const rows = targetRows(DTO);
     expect(rows.map((r) => r.name)).toEqual(["Risk-off assets", "Crypto", "US equities", "Gold"]);
     expect(rows.map((r) => r.target)).toEqual([50, 7, 29, 14]);
-    expect(rows.map((r) => r.hue)).toEqual(["#5fb3a1", "#00e5ff", "#10b981", "#f0dca0"]);
+    expect(rows.map((r) => r.hue)).toEqual(["#5fb3a1", "#b5e05a", "#9b7bf0", "#f0dca0"]);
     expect(rows.map((r) => r.holds)).toEqual([
-      "USDC lending and savings: Aave, Morpho, Compound, Sky",
+      "USDC lent on Aave, Morpho, Compound, Sky",
       "BTC and ETH, half each",
       "S&P 500",
       "The gold price (GLD)",
@@ -176,7 +176,7 @@ describe("the target record, from the sessions' briefs", () => {
 
   test("a closed sleeve keeps its own name and hue, and its move reads as removed", () => {
     expect(recordBuckets(RECORD()).map((b) => [b.name, b.hue])).toEqual([
-      ["Risk-off assets", "#5fb3a1"], ["Small Cap Tokens", "#e8a640"], ["Crypto", "#00e5ff"], ["US equities", "#10b981"], ["Gold", "#f0dca0"],
+      ["Risk-off assets", "#5fb3a1"], ["Small Cap Tokens", "#e8a640"], ["Crypto", "#b5e05a"], ["US equities", "#9b7bf0"], ["Gold", "#f0dca0"],
     ]);
     expect(changeMoves(RECORD()[1]).map((m) => [m.name, m.was, m.now, m.diff, m.note])).toEqual([
       ["US equities", 0, 29, 29, ""],
@@ -201,8 +201,8 @@ describe("the target record, from the sessions' briefs", () => {
 
 describe("target history and timeframes", () => {
   test("a record shorter than a month offers one chip, named for its start", () => {
-    expect(rangeChips("2026-11-04", "2026-11-30")).toEqual([{ key: "all", label: "Since 4 Nov" }]);
-    expect(rangeChips("2026-11-04", "2027-03-01").map((c) => c.label)).toEqual(["1M", "3M", "YTD", "Since 4 Nov"]);
+    expect(rangeChips("2026-11-04", "2026-11-30")).toEqual([{ key: "all", label: "Since Nov 4" }]);
+    expect(rangeChips("2026-11-04", "2027-03-01").map((c) => c.label)).toEqual(["1M", "3M", "YTD", "Since Nov 4"]);
     expect(rangeChips("2026-06-02", "2026-11-30", "Since inception").map((c) => c.label)).toEqual(["1M", "3M", "Since inception"]);
   });
 
@@ -219,7 +219,7 @@ describe("target history and timeframes", () => {
     ]);
     expect(m.changes.map((c) => [c.i, c.date])).toEqual([[0, "2026-06-02"], [1, "2026-11-04"]]);
     expect(m.updates.map((u) => u.date)).toEqual(["2026-10-30", "2026-11-18"]);
-    expect(m.ticks.map((t) => t.label)).toEqual(["2 Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "30 Nov"]);
+    expect(m.ticks.map((t) => t.label)).toEqual(["Jun 2", "Jul", "Aug", "Sep", "Oct", "Nov", "Nov 30"]);
   });
 
   test("a range opens on the targets in force at its start", () => {
@@ -237,12 +237,12 @@ describe("target history and timeframes", () => {
   });
 
   test("days list as a reader says them", () => {
-    expect(listDays(["2026-11-18", "2026-11-21", "2026-11-22"])).toBe("18, 21 and 22 Nov");
-    expect(listDays(["2026-10-30", "2026-11-18"])).toBe("30 Oct and 18 Nov");
-    expect(listDays(["2026-11-18"])).toBe("18 Nov");
-    expect(listDays(["2026-10-30", "2026-11-18", "2026-11-21", "2026-11-22"])).toBe("30 Oct, and 18, 21 and 22 Nov");
-    expect(listDays(["2026-09-01", "2026-10-02", "2026-11-03"])).toBe("1 Sep, 2 Oct, and 3 Nov");
-    expect(fmtDay("2026-11-04")).toBe("4 Nov 2026");
+    expect(listDays(["2026-11-18", "2026-11-21", "2026-11-22"])).toBe("Nov 18, 21 and 22");
+    expect(listDays(["2026-10-30", "2026-11-18"])).toBe("Oct 30 and Nov 18");
+    expect(listDays(["2026-11-18"])).toBe("Nov 18");
+    expect(listDays(["2026-10-30", "2026-11-18", "2026-11-21", "2026-11-22"])).toBe("Oct 30, and Nov 18, 21 and 22");
+    expect(listDays(["2026-09-01", "2026-10-02", "2026-11-03"])).toBe("Sep 1, Oct 2, and Nov 3");
+    expect(fmtDay("2026-11-04")).toBe("Nov 4, 2026");
   });
 });
 

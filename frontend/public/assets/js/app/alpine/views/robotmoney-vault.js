@@ -56,12 +56,12 @@ const TOKENS = {
 
 const MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const two = (/** @type {number} */ n) => String(n).padStart(2, "0");
-/** "26 Nov 2026". @param {unknown} v */
+/** "Nov 26, 2026". @param {unknown} v */
 export function fmtDay(v) {
   const d = new Date(/** @type {any} */ (v));
-  return Number.isNaN(d.getTime()) ? DASH : `${d.getUTCDate()} ${MO[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  return Number.isNaN(d.getTime()) ? DASH : `${MO[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
 }
-/** "26 Nov 2026, 10:00 UTC". @param {unknown} v */
+/** "Nov 26, 2026, 10:00 UTC". @param {unknown} v */
 export function fmtStamp(v) {
   const d = new Date(/** @type {any} */ (v));
   return Number.isNaN(d.getTime()) ? DASH : `${fmtDay(d)}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())} UTC`;

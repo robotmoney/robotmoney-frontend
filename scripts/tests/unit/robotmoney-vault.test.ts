@@ -105,7 +105,7 @@ describe("swarmSummary", () => {
 });
 
 test("times read in UTC with the day first", () => {
-  expect(fmtStamp("2026-11-26T10:00:00Z")).toBe("26 Nov 2026, 10:00 UTC");
+  expect(fmtStamp("2026-11-26T10:00:00Z")).toBe("Nov 26, 2026, 10:00 UTC");
   expect(fmtStamp("not a date")).toBe("–");
 });
 

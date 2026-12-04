@@ -46,9 +46,9 @@ test.afterAll(async () => {
 
 const CATEGORICAL_RGB = [
   "rgb(16, 185, 129)",
-  "rgb(0, 229, 255)",
+  "rgb(181, 224, 90)",
   "rgb(232, 166, 64)",
-  "rgb(126, 136, 158)",
+  "rgb(155, 123, 240)",
   "rgb(255, 122, 41)",
   "rgb(95, 179, 161)",
   "rgb(156, 255, 210)",
@@ -113,7 +113,7 @@ const TARGETS: AllocationFramework = {
 };
 // A sleeve's hue is keyed by the sleeve (bucketHue, RM-224): Risk-off assets
 // teal, Crypto cyan, US equities emerald, Gold pale gold.
-const TARGET_RGB = ["rgb(95, 179, 161)", "rgb(0, 229, 255)", "rgb(16, 185, 129)", "rgb(240, 220, 160)"];
+const TARGET_RGB = ["rgb(95, 179, 161)", "rgb(181, 224, 90)", "rgb(155, 123, 240)", "rgb(240, 220, 160)"];
 
 function loadGolden<T>(route: string): T {
   const goldens = JSON.parse(readFileSync(join(repoRoot, "goldens/api-goldens.json"), "utf8")) as {
@@ -485,7 +485,7 @@ test("the market regime reads under the portfolio, and is fetched only as the se
   // An older API (no compositeRank): the label is cut on the composite and
   // holds after five readings below 0.33.
   await expect(block.locator(".hm-reg__since")).toHaveText(
-    /^Since [A-Z][a-z]{2} \d{1,2}, 2026\. The composite is the mean of the macro, on-chain and equity factor panels, on a scale of 0 to 1\.$/);
+    /^Since [A-Z][a-z]{2} \d{1,2}, 2026\. The composite of the macro, on-chain and equity factor panels runs from 0 to 1\.$/);
   await expect(block.getByRole("link", { name: "See the market regime" })).toHaveAttribute("href", "/regime");
 
   await expect(block.locator(".hm-reg__cap .hm-k")).toHaveText("Composite, last 12 months");
@@ -529,7 +529,7 @@ test("a v5 answer with compositeRank: the composite in the bowl, the rank in wor
   await expect(block.locator(".rm-dial__name")).toHaveText("Composite");
   await expect(block.locator(".hm-reg__now")).toHaveText("Risk-off");
   await expect(block.locator(".hm-reg__since")).toHaveText(
-    /^Since [A-Z][a-z]{2} \d{1,2}, 2026\. The composite is the mean of the macro, on-chain and equity factor panels, on a scale of 0 to 1\. Today it is lower than 69% of days since 2018, and the label is cut on that rank\.$/);
+    /^Since [A-Z][a-z]{2} \d{1,2}, 2026\. The composite of the macro, on-chain and equity factor panels is lower than 69% of days since 2018\.$/);
   await expect(block.locator(".hm-reg__cap .hm-k")).toHaveText("Composite rank since 2018, last 12 months");
   await expect(block.locator(".rr-area__y span")).toHaveText(["1.00", "0.67", "0.50", "0.33", "0.00"]);
   const plot = block.locator(".rr-area__plot");

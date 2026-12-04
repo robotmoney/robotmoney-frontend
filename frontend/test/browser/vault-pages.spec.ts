@@ -20,8 +20,8 @@ import { navigate } from "./navigation.ts";
 // since RM-224), as the browser reports it. Written out, not imported.
 const SLEEVE_RGB = {
   riskOff: "rgb(95, 179, 161)",     // Risk-off assets, teal
-  crypto: "rgb(0, 229, 255)",        // Crypto, cyan
-  usEquities: "rgb(16, 185, 129)",   // US equities, emerald
+  crypto: "rgb(181, 224, 90)",       // Crypto, lime (cyan until 4 Dec)
+  usEquities: "rgb(155, 123, 240)",  // US equities, violet (since 4 Dec)
   commodities: "rgb(240, 220, 160)", // Gold
 };
 // The hues a series mark on these pages may wear.

@@ -114,7 +114,7 @@ async function badTips(page: Page) {
 
 const meta = (page: Page, label: string) => page.locator("[data-vault-meta] .rr-meta__i").filter({ hasText: label });
 const TEAL = "rgb(95, 179, 161)"; // Risk-off assets
-const CYAN = "rgb(0, 229, 255)";
+const LIME = "rgb(181, 224, 90)"; // Crypto (cyan until Dec 4)
 
 test("/vault from the fund: its figures, holdings by sleeve in each sleeve's hue, the model rescaled, the swarm", async ({ page }) => {
   const errors = failOnErrors(page);
@@ -124,7 +124,7 @@ test("/vault from the fund: its figures, holdings by sleeve in each sleeve's hue
   await expect(meta(page, "Status").locator("b")).toHaveText("Pilot");
   await expect(meta(page, "Share price").locator("b")).toHaveText("1.0000 USDC");
   await expect(meta(page, "Net assets").locator("b")).toHaveText("$3.00");
-  await expect(page.locator(".vlt__updated").first()).toHaveText("Last updated 26 Nov 2026, 10:00 UTC");
+  await expect(page.locator(".vlt__updated").first()).toHaveText("Last updated Nov 26, 2026, 10:00 UTC");
   await expect(page.locator("[data-vault-dormant]")).toBeHidden();
   await expect(page.locator("[data-vault-pilot]")).toContainText("Deposits are capped at 100 USDC each and 1,000 USDC in all.");
   await expect(page.locator("[data-vault-stale]")).toHaveCount(0);
@@ -144,7 +144,7 @@ test("/vault from the fund: its figures, holdings by sleeve in each sleeve's hue
   // A holding wears its sleeve's hue, a declared series mark; cash is not a sleeve.
   const hues = await page.locator(".vlt__hold tbody tr th i").evaluateAll((els) => els.map((e) => [getComputedStyle(e).backgroundColor, e.getAttribute("data-mark"), e.getBoundingClientRect().width]));
   expect(hues.slice(0, 4).map((h) => h[0])).toEqual([TEAL, TEAL, TEAL, TEAL]);
-  expect(hues.slice(4, 7).map((h) => h[0])).toEqual([CYAN, CYAN, CYAN]);
+  expect(hues.slice(4, 7).map((h) => h[0])).toEqual([LIME, LIME, LIME]);
   expect(hues.every((h) => (h[2] as number) > 0)).toBe(true);
   await expect(page.locator(".vlt__hold .vlt__tot td").first()).toHaveText("$3.00");
 
@@ -247,7 +247,7 @@ test("stops and staleness name themselves: deposits stopped, the vault full, an 
   await open(page);
   await expect(meta(page, "Status").locator(".rm-sphase")).toHaveText("Vault full");
   await expect(page.locator("[data-vault-stop]")).toContainText("at its 1,000 USDC cap");
-  await expect(page.locator("[data-vault-stale]")).toContainText("The figures are from 26 Nov 2026, 10:00 UTC.");
+  await expect(page.locator("[data-vault-stale]")).toContainText("The figures are from Nov 26, 2026, 10:00 UTC.");
 });
 
 test("every tooltip opens whole, first column included, in two lines at most", async ({ page }) => {

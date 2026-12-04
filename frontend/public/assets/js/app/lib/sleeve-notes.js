@@ -16,8 +16,8 @@ export const BUCKET_NOTES = {
 
 // The kind of holding a sleeve's constituents are, where their names alone do
 // not say it: the venues of the risk-off sleeve are where its USDC is lent or
-// saved. /model-portfolio prints it before the names ("What it holds").
+// saved. /model-portfolio prints it before the names ("USDC lent on Aave, ...").
 /** @type {Record<string, string>} */
 export const SLEEVE_HOLDS_PREFIX = {
-  conservative_defi_yield: "USDC lending and savings",
+  conservative_defi_yield: "USDC lent on",
 };

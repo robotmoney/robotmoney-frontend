@@ -5,6 +5,7 @@
 //
 // robotmoney-allocation is not drawn here: it has its own view
 // (views/subject-allocation.js).
+import { sessionWhen } from "../../lib/session-when.js";
 import { api, ROUTES, path } from "../../lib/api.js";
 import { assetDot } from "./shared.js";
 import { CATEGORICAL, SERIES } from "../../lib/chart-theme.js";
@@ -139,7 +140,8 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
     nextSessionAt: /** @type {string | null} */ (null),
     // The latest published session's takes.
     latestTakes: /** @type {any[]} */ ([]),
-    range: "all",
+    // The history opens on the last month (David, 4 Dec); the chips widen it.
+    range: "1m",
     focusTok: /** @type {string | null} */ (null),
     chartAt: /** @type {number | null} */ (null),
     copied: "",
@@ -651,7 +653,8 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
     historyAside() {
       const n = this.historyMode === "index" ? this.historyAll.length : this.historyDone ? this.sessions.length : null;
       const list = this.historyMode === "index" ? this.historyAll : this.sessions;
-      const first = list[list.length - 1]?.date;
+      // The day the first session opened, not the day its row was created (issue 1081).
+      const first = sessionWhen(list[list.length - 1]);
       if (n == null || !n || !first) return "";
       return `${n} ${n === 1 ? "session" : "sessions"} since ${this.fmtDay(first)}`;
     },
@@ -825,14 +828,14 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
     fmtDay(/** @type {unknown} */ v) {
       const t = ms(v);
       if (!Number.isFinite(t)) return "–";
-      return new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+      return new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
     },
     fmtDayShort(/** @type {unknown} */ v) {
       const t = ms(v);
       if (!Number.isFinite(t)) return "";
-      return new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+      return new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
     },
-    // "26 Nov, 07:07 UTC"
+    // "Nov 26, 07:07 UTC"
     fmtStampShort(/** @type {unknown} */ v) {
       const t = ms(v);
       if (!Number.isFinite(t)) return "–";

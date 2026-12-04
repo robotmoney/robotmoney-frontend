@@ -41,23 +41,24 @@ const dayMs = (iso) => Date.parse(`${String(iso ?? "").slice(0, 10)}T00:00:00Z`)
 /** @param {number} t */
 const isoDay = (t) => new Date(t).toISOString().slice(0, 10);
 
-// "4 Nov 2026", the board's date form. "–" (the site's empty cell) for anything unreadable.
+// "Nov 4, 2026", the site's one date form, month first (David, 4 Dec). "–"
+// (the site's empty cell) for anything unreadable.
 /** @param {unknown} iso */
 export function fmtDay(iso) {
   const t = dayMs(iso);
   if (!Number.isFinite(t)) return "–";
   const d = new Date(t);
-  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
 }
-// "4 Nov", for a date whose year the page already states.
+// "Nov 4", for a date whose year the page already states.
 /** @param {unknown} iso */
 export function fmtDayShort(iso) {
   const t = dayMs(iso);
   if (!Number.isFinite(t)) return "–";
   const d = new Date(t);
-  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
 }
-// "30 Nov 2026, 13:07 UTC".
+// "Nov 30, 2026, 13:07 UTC".
 /** @param {unknown} iso */
 export function fmtDayTime(iso) {
   const t = Date.parse(String(iso ?? ""));
@@ -67,8 +68,8 @@ export function fmtDayTime(iso) {
   const mm = String(d.getUTCMinutes()).padStart(2, "0");
   return `${fmtDay(d.toISOString())}, ${hh}:${mm} UTC`;
 }
-// Days as a reader lists them, by month: "18, 21 and 22 Nov", "30 Oct and
-// 18 Nov", "24 and 30 Oct, and 18 Nov".
+// Days as a reader lists them, by month: "Nov 18, 21 and 22", "Oct 30 and
+// Nov 18", "Oct 24 and 30, and Nov 18".
 /** @param {string[]} dates ascending ISO days */
 export function listDays(dates) {
   /** @type {{ key: string, days: number[], label: string }[]} */
@@ -87,7 +88,7 @@ export function listDays(dates) {
   }
   /** @param {string[]} parts */
   const and = (parts) => (parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`);
-  const parts = groups.map((g) => `${and(g.days.map(String))} ${g.label}`);
+  const parts = groups.map((g) => `${g.label} ${and(g.days.map(String))}`);
   if (parts.length < 3 && groups.every((g) => g.days.length === 1)) return and(parts);
   return parts.length < 2 ? parts[0] ?? "" : `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
 }
@@ -165,7 +166,7 @@ export function holdsLine(bucket, items) {
   const names = items.map((it) => it.label).filter(Boolean);
   if (!names.length) return "";
   const prefix = SLEEVE_HOLDS_PREFIX[bucket];
-  if (prefix) return `${prefix}: ${names.join(", ")}`;
+  if (prefix) return `${prefix} ${names.join(", ")}`;
   if (names.length === 1) return names[0];
   const equal = items.every((it) => Math.abs(it.pct - items[0].pct) < 0.01);
   if (names.length === 2) return equal ? `${names[0]} and ${names[1]}, half each` : `${names[0]} ${items[0].pct}%, ${names[1]} ${items[1].pct}%`;

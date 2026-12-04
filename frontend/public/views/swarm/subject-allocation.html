@@ -31,7 +31,7 @@
           <div class="rr-lede-box" x-data="{ more: false, long: false }"
                x-init="$nextTick(() => { long = $refs.l.scrollHeight > $refs.l.clientHeight + 1 })"
                @resize.window.debounce.200ms="if (!more) long = $refs.l.scrollHeight > $refs.l.clientHeight + 1">
-            <p class="sv__lede sv__lede--compact rr-lede" :class="more ? '' : 'is-clamped'" x-ref="l"><span x-text="sleeveCount() ? `Robot Money's model portfolio of ${sleeveCount()} sleeves, reviewed by the swarm once a day.` : `Robot Money's model portfolio, reviewed by the swarm once a day.`"></span> Each analyst files a signed view with its own weights, and the judge advises Update or Hold. Advice is not a change: the targets move only when an Update is applied.</p>
+            <p class="sv__lede sv__lede--compact rr-lede" :class="more ? '' : 'is-clamped'" x-ref="l"><span x-text="sleeveCount() ? `Robot Money's model portfolio of ${sleeveCount()} sleeves, reviewed by the swarm once a day.` : `Robot Money's model portfolio, reviewed by the swarm once a day.`"></span> Each analyst files a signed view with its own weights, and the judge advises Update or Hold. On Update, the swarm average becomes the targets in force.</p>
             <template x-if="long || more">
               <button type="button" class="rr-more rr-lede__more" @click="more = !more" :aria-expanded="more ? 'true' : 'false'"><span x-text="more ? 'Less' : 'More'"></span></button>
             </template>
@@ -63,7 +63,7 @@
             <span class="rr-meta__i">Regime <i aria-hidden="true" :style="`background:${regimeColor(latestRow.regimeSummary.regime)}`"></i><b x-text="regimeName(latestRow.regimeSummary.regime)"></b></span>
           </template>
           <template x-if="targetsAsOf && targets">
-            <span class="rr-meta__i">Targets in force <a class="rr-lnk" href="/model-portfolio" x-text="`Since ${fmtDay(targetsAsOf)}`"></a></span>
+            <span class="rr-meta__i">Targets in force since <a class="rr-lnk" href="/model-portfolio" x-text="fmtDay(targetsAsOf)"></a></span>
           </template>
           <template x-if="firstSession()">
             <span class="rr-meta__i">First session <b x-text="fmtDay(firstSession())"></b></span>
@@ -334,23 +334,16 @@
                   </template>
                 </div>
               </template>
-              <template x-if="marks().length">
-                <div class="sma__step">
-                  <button type="button" class="rr-btn" :disabled="!hasEarlierMove()" @click="stepMove(-1)">Earlier move</button>
-                  <span x-text="moveSel != null && !moveClosed ? fmtDay(pts[moveSel].when) : ''"></span>
-                  <button type="button" class="rr-btn" :disabled="!hasLaterMove()" @click="stepMove(1)">Later move</button>
-                </div>
-              </template>
               <ul class="rr-area__legend">
                 <template x-for="b in bands()" :key="b.key"><li><i data-mark="series" aria-hidden="true" :style="`background:${b.hue}`"></i><span x-text="b.label"></span></li></template>
               </ul>
             </figure>
           </template>
-          <p class="rr-note">The targets in force move only when an Update is applied. <a class="rr-lnk" href="/model-portfolio">Target history</a></p>
+          <p class="rr-note"><a class="rr-lnk" href="/model-portfolio">Target history</a></p>
 
           <template x-if="card()">
             <div class="sma__card" role="region" :aria-label="card().title">
-              <div class="sma__cardhead"><strong x-text="card().title"></strong><button type="button" class="rr-btn" @click="closeMove()">Close</button></div>
+              <div class="sma__cardhead"><strong x-text="card().title"></strong></div>
               <div class="sma__cardgrid">
                 <div>
                   <p class="rr-k">Regime</p>
@@ -359,10 +352,25 @@
                   <p class="sma__cardtext" x-text="card().view"></p>
                 </div>
                 <div>
-                  <p class="rr-k" x-text="card().avg"></p>
-                  <template x-for="r in card().rows" :key="r.key">
-                    <div class="sma__mv"><span x-text="r.kind"></span><span><span x-text="r.label"></span><small x-text="r.span"></small></span><span class="alp__mv" :class="changeClass(r.d)" x-text="changeText(r.d)"></span></div>
-                  </template>
+                  <p class="rr-k">Swarm average</p>
+                  <!-- The session before and this one as the same bar twice
+                       (.rm-mix), then each sleeve's change: as the model
+                       portfolio opens a target change. -->
+                  <div class="rm-mix sma__mix">
+                    <template x-for="bar in card().bars" :key="bar.k">
+                      <div class="rm-mix__row">
+                        <span class="rr-k rm-mix__k" x-text="bar.k"></span>
+                        <div class="rm-mix__bar" role="img" :aria-label="`${bar.k}: ${barLabel(bar.rows, 'pct')}`">
+                          <template x-for="s in bar.rows" :key="s.key"><span class="rm-mix__seg" data-mark="series" :class="segClass(s.pct) + (s.pct < 20 ? ' sma__seg--md' : '')" :style="`--c:${s.hue};flex:${s.pct} 0 0`" x-text="segLabel(s.pct)"></span></template>
+                        </div>
+                      </div>
+                    </template>
+                  </div>
+                  <p class="sma__figs">
+                    <template x-for="r in card().rows" :key="r.key">
+                      <span><i data-mark="series" aria-hidden="true" :style="`background:${r.hue}`"></i><span x-text="r.label"></span><b class="alp__mv" :class="changeClass(r.d)" x-text="changeText(r.d)"></b></span>
+                    </template>
+                  </p>
                 </div>
               </div>
               <div class="sma__cardfoot"><a class="rr-lnk" :href="card().href" x-text="card().label"></a><a class="rr-lnk" :href="card().prevHref" x-text="card().prevLabel"></a></div>
@@ -377,18 +385,18 @@
                   <th scope="col">Session</th>
                   <th scope="col">Signed views<span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="About signed views">i</button><span class="rm-tip__bub" role="tooltip">The analysts who filed a view in the session, each signed with its own key, by stance.</span></span></th>
                   <template x-for="c in tableCols()" :key="c.key"><th scope="col" class="q"><i data-mark="series" aria-hidden="true" :style="`background:${c.hue}`"></i><span x-text="c.label"></span></th></template>
-                  <th scope="col">Largest change<span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="About largest change">i</button><span class="rm-tip__bub" role="tooltip">The sleeve whose swarm average moved most from the session before, in percentage points.</span></span></th>
+                  <th scope="col">Regime<span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="About regime">i</button><span class="rm-tip__bub" role="tooltip">The market regime the session was briefed with.</span></span></th>
                   <th scope="col">Judge advised<span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="About judge advised">i</button><span class="rm-tip__bub" role="tooltip">Update: adopt the session's swarm average as the targets. Hold: keep the targets in force.</span></span></th>
                 </tr></thead>
                 <tbody>
                   <template x-for="r in tableRows()" :key="r.id">
                     <tr>
-                      <th scope="row"><a class="rr-lnk" :href="sessionHref(r)" x-text="fmtDay(r.when)"></a><template x-if="rowTimeIfTwice(r)"><small class="sma__time" x-text="rowTimeIfTwice(r)"></small></template></th>
+                      <th scope="row"><a class="rr-lnk" :href="sessionHref(r)" x-text="fmtDay(r.when)"></a><template x-if="rowTimeIfTwice(r)"><small class="sma__time" x-text="rowTimeIfTwice(r)"></small></template><template x-if="rowState(r)"><small class="sma__time" x-text="rowState(r)"></small></template></th>
                       <td class="rr-table__text sma__nowrap"><template x-for="(s, i) in stanceDots(r)" :key="i"><i class="sma__dot" aria-hidden="true" :style="`background:${stanceColor(s)}`"></i></template><span class="rr-sr" x-text="dotsText(stanceDots(r))"></span> <span x-text="viewCount(r)"></span></td>
                       <template x-for="c in tableCols()" :key="c.key"><td class="q" x-text="avgWeight(r, c.key)"></td></template>
-                      <td class="sma__nowrap">
-                        <template x-if="largest(r)"><span><span x-text="largest(r).label"></span> <span class="alp__mv" :class="changeClass(largest(r).d)" x-text="changeText(largest(r).d)"></span></span></template>
-                        <template x-if="!largest(r)"><span class="sma__muted" x-text="rowState(r) || '–'"></span></template>
+                      <td class="sma__nowrap sma__regcell">
+                        <template x-if="r.regimeSummary?.regime"><span><i aria-hidden="true" :style="`background:${regimeColor(r.regimeSummary.regime)}`"></i><span x-text="regimeName(r.regimeSummary.regime)"></span></span></template>
+                        <template x-if="!r.regimeSummary?.regime"><span class="sma__muted">–</span></template>
                       </td>
                       <td>
                         <template x-if="advice(r)"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${advice(r).key}`"><i aria-hidden="true"></i><span x-text="advice(r).label"></span></span></template>

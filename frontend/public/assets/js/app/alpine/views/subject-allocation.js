@@ -27,6 +27,7 @@ import { changeClass, changeLabel, fmtPctTrim } from "../../lib/weight-change.js
 import { timeLeft } from "../../lib/relative-time.js";
 import { weightMap, bucketKeys, biggestMoves, sleeveMoves, largestMove, widestSpread, weightlessRuns } from "../../lib/swarm-average.js";
 import { REGIME_RISK_ON } from "../../lib/model-portfolio.js";
+import { barLabel, segClass, segLabel } from "../../lib/mix-bars.js";
 
 const SUBJECT_ID = "robotmoney-allocation";
 // The list's own ceiling per page; a runaway cursor stops here.
@@ -62,16 +63,16 @@ const dayOf = (v) => String(v || "").slice(0, 10);
 /** @param {unknown} iso */
 const stamp = (iso) => Date.parse(`${dayOf(iso)}T00:00:00Z`);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-// "26 Nov 2026", in UTC, with three-letter months ("Sep", which en-GB spells "Sept").
+// "Nov 26, 2026", in UTC, with three-letter months, month first (the site's one date form).
 /** @param {unknown} iso @param {boolean} year */
 const fmt = (iso, year) => {
   const s = String(iso || "");
   if (!s) return "";
   const d = new Date(s.includes("T") ? s : `${s}T00:00:00Z`);
   if (!Number.isFinite(d.getTime())) return s;
-  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${year ? ` ${d.getUTCFullYear()}` : ""}`;
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}${year ? `, ${d.getUTCFullYear()}` : ""}`;
 };
-/** "26 Nov 2026" @param {unknown} iso */
+/** "Nov 26, 2026" @param {unknown} iso */
 const fmtDay = (iso) => fmt(iso, true);
 /** "26 Nov" @param {unknown} iso */
 const fmtShort = (iso) => fmt(iso, false);
@@ -154,7 +155,8 @@ export function registerSubjectAllocation(Alpine) {
     liveRow: /** @type {any} */ (null),
     liveTakes: /** @type {any[]} */ ([]),
     liveTakesFailed: false,
-    range: "all",
+    // The history opens on the last month (David, 4 Dec); the chips widen it.
+    range: "1m",
     chartAt: /** @type {number | null} */ (null),
     moveSel: /** @type {number | null} */ (null),
     moveClosed: false,
@@ -289,7 +291,7 @@ export function registerSubjectAllocation(Alpine) {
     },
 
     // ── shared formatting ───────────────────────────────────────────────
-    fmtDay, fmtShort, fmtInstant, pct1, changeClass,
+    fmtDay, fmtShort, fmtInstant, pct1, changeClass, barLabel, segClass, segLabel,
     /** @param {number} d */
     changeText(d) { return changeLabel(tenth(d)); },
     pctTrim(/** @type {number} */ v) { return fmtPctTrim(v); },
@@ -533,7 +535,7 @@ export function registerSubjectAllocation(Alpine) {
         if (isRetiredBucket(key) && this.targets && !(key in this.targets)) {
           const lastSeen = [...this.pts].reverse().find((p) => (p.w[key] ?? 0) > 0)?.when;
           const until = this.targetsAsOf && this.targetsAsOf >= dayOf(lastSeen) ? this.targetsAsOf : lastSeen;
-          if (until) label = `${label} (until ${fmtShort(until)})`;
+          void until; // the bands show where it ends; the legend names it plainly (David, 4 Dec)
         }
         return { key, label, hue: bucketHue(key) };
       });
@@ -657,7 +659,9 @@ export function registerSubjectAllocation(Alpine) {
         label: fmtDay(this.pts[i].when),
       }));
     },
+    // A mark opens its session's card; the same mark again closes it.
     pick(/** @type {number} */ i) {
+      if (this.moveSel === i && !this.moveClosed) { this.moveClosed = true; return; }
       this.moveSel = i;
       this.moveClosed = false;
     },
@@ -670,8 +674,6 @@ export function registerSubjectAllocation(Alpine) {
       const next = at < 0 ? (dir > 0 ? 0 : marks.length - 1) : Math.max(0, Math.min(marks.length - 1, at + dir));
       this.pick(marks[next]);
     },
-    hasEarlierMove() { const m = this.markIdx(); return this.moveSel != null && m.indexOf(this.moveSel) > 0; },
-    hasLaterMove() { const m = this.markIdx(); return this.moveSel != null && m.indexOf(this.moveSel) < m.length - 1 && m.indexOf(this.moveSel) >= 0; },
     /** @param {KeyboardEvent} ev */
     plotKey(ev) {
       if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
@@ -691,23 +693,17 @@ export function registerSubjectAllocation(Alpine) {
       const p = this.pts[this.moveSel];
       const prev = this.pts[this.moveSel - 1];
       if (!p || !prev) return null;
-      const moves = sleeveMoves(prev.w, p.w);
-      const ups = moves.filter((m) => m.d > 0);
-      const downs = moves.filter((m) => m.d < 0).reverse();
-      const row = (/** @type {any} */ m, /** @type {number} */ i, /** @type {string} */ kind) => ({
-        key: m.key,
-        kind: i === 0 ? kind : "",
-        label: bucketLabel(m.key),
-        // A sleeve one session did not weigh reads "none" on that side.
-        span: `${m.was == null ? "none" : pct1(m.was)} to ${m.key in p.w ? pct1(m.now) : "none"}`,
-        d: tenth(m.d),
-      });
+      // Every sleeve either session weighs, in the published order.
+      const keys = bucketKeys([prev.w, p.w]);
+      const moved = new Map(sleeveMoves(prev.w, p.w).map((m) => [m.key, m]));
+      /** @param {Record<string, number>} w */
+      const bar = (w) => keys.filter((k) => (w[k] ?? 0) > 0).map((k) => ({ key: k, label: bucketLabel(k), hue: bucketHue(k), pct: tenth(w[k]) }));
       return {
         title: `Session of ${fmtDay(p.when)}`,
-        avg: `Swarm average · ${fmtShort(p.when)}`,
         regime: this.regimeLine(p),
         view: this.viewLine(p),
-        rows: [...ups.map((m, i) => row(m, i, "Increase")), ...downs.map((m, i) => row(m, i, "Decrease"))],
+        bars: [{ k: fmtShort(prev.when), rows: bar(prev.w) }, { k: fmtShort(p.when), rows: bar(p.w) }],
+        rows: keys.map((k) => ({ key: k, label: bucketLabel(k), hue: bucketHue(k), d: tenth(moved.get(k)?.d ?? 0) })),
         href: this.sessionHref(p),
         prevHref: this.sessionHref(prev),
         prevLabel: `Session before, ${fmtShort(prev.when)}`,

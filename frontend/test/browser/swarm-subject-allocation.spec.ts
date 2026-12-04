@@ -75,7 +75,7 @@ function published(date: string, i: number): Row {
 }
 const NEWEST = new Date("2026-11-29T00:00:00Z");
 const ROWS: Row[] = Array.from({ length: 40 }, (_, i) => published(day(new Date(NEWEST.getTime() - i * 86_400_000)), i));
-const FIRST = ROWS[ROWS.length - 1].date as string; // 21 Oct 2026
+const FIRST = ROWS[ROWS.length - 1].date as string; // Oct 21, 2026
 const LIVE_ID = "11111111-1111-4111-8111-111111111111";
 const LIVE: Row = {
   id: LIVE_ID, date: "2026-11-30", subjectId: SUBJECT, subjectName: "Robot Money Model Portfolio", state: "collecting",
@@ -137,12 +137,12 @@ test("the latest session: its facts, the judge's concerns as recorded, and every
   await open(page);
 
   const head = page.locator(".sma__facts");
-  await expect(head.locator(".rr-meta__i", { hasText: "Latest session" }).locator("a")).toHaveText("29 Nov 2026");
+  await expect(head.locator(".rr-meta__i", { hasText: "Latest session" }).locator("a")).toHaveText("Nov 29, 2026");
   await expect(head.locator(".rr-meta__i", { hasText: "Judge advised" }).locator(".rr-advice-badge")).toHaveText("Hold");
   await expect(head.locator(".rr-meta__i", { hasText: "Regime" }).locator("b")).toHaveText("Neutral");
-  await expect(head.locator(".rr-meta__i", { hasText: "Targets in force" }).locator("a")).toHaveText("Since 4 Nov 2026");
+  await expect(head.locator(".rr-meta__i", { hasText: "Targets in force since" }).locator("a")).toHaveText("Nov 4, 2026");
   // Read off the second page of the list.
-  await expect(head.locator(".rr-meta__i", { hasText: "First session" }).locator("b")).toHaveText("21 Oct 2026");
+  await expect(head.locator(".rr-meta__i", { hasText: "First session" }).locator("b")).toHaveText("Oct 21, 2026");
   expect(FIRST).toBe("2026-10-21");
 
   const latest = page.locator("#latest");
@@ -164,9 +164,9 @@ test("the latest session: its facts, the judge's concerns as recorded, and every
   await expect(table.locator("thead th")).toHaveText(["Analyst", "Stance", /^Confidence/, "Risk-off assets", "Crypto", "US equities", "Gold", "View"]);
   await expect(table.locator("tbody tr")).toHaveCount(3);
   await expect(table.locator("tbody tr").first().locator("td.q")).toHaveText(["60%", "46.0%", "8.0%", "20.0%", "26.0%", "View"]);
-  await expect(table.locator("tbody tr").first().locator("td.q a")).toHaveAttribute("aria-label", "View Athena's signed view, session of 29 Nov 2026");
+  await expect(table.locator("tbody tr").first().locator("td.q a")).toHaveAttribute("aria-label", "View Athena's signed view, session of Nov 29, 2026");
   await expect(table.locator("tfoot tr").first()).toContainText("Swarm average");
-  await expect(table.locator("tfoot tr").last().locator("th")).toHaveText("Targets in force, since 4 Nov");
+  await expect(table.locator("tfoot tr").last().locator("th")).toHaveText("Targets in force, since Nov 4");
   await expect(table.locator("tfoot tr").last().locator("td.q")).toHaveText(["50.0%", "7.0%", "29.0%", "14.0%"]);
   await expect(latest.locator(".sma__views > .rr-note")).toHaveText("No view from Zyfai or ShodAI.");
 
@@ -185,7 +185,7 @@ test("a session still collecting shows its views so far and who is still to file
   await expect(sum.locator(".rm-sphase")).toHaveText("collecting");
   await expect(sum.locator(".rr-live__h")).toHaveText("Session in progress");
   await expect(sum.locator(".rr-live__facts span", { hasText: "Signed views so far" }).locator("b")).toHaveText("2 of 5");
-  await expect(sum.locator(".rr-live__facts span", { hasText: "Closes" }).locator("b")).toHaveText(/^\d+ \w{3}, \d{2}:\d{2} UTC$/);
+  await expect(sum.locator(".rr-live__facts span", { hasText: "Closes" }).locator("b")).toHaveText(/^\w{3} \d+, \d{2}:\d{2} UTC$/);
   await expect(sum.locator("a")).toHaveAttribute("href", `/swarm/sessions/${LIVE_ID}`);
   await expect(live.locator(".rr-meta__i--list a")).toHaveText(["Woon", "Zyfai", "ShodAI"]);
   await expect(live.locator(".sma__views tbody tr")).toHaveCount(2);
@@ -209,7 +209,9 @@ test("the history steps between the biggest moves, by mark, by arrow key, and pa
   await open(page);
   const history = page.locator("#history");
   await expect(history.locator(".rm-chip")).toHaveText(["1M", "Since inception"]);
-  await expect(history.locator('.rm-chip[aria-pressed="true"]')).toHaveText("Since inception");
+  // It opens on the last month (David, 4 Dec).
+  await expect(history.locator('.rm-chip[aria-pressed="true"]')).toHaveText("1M");
+  await history.locator(".rm-chip", { hasText: "Since inception" }).click();
   const marks = history.locator(".sma__mark");
   const n = await marks.count();
   expect(n).toBeGreaterThan(1);
@@ -227,11 +229,22 @@ test("the history steps between the biggest moves, by mark, by arrow key, and pa
   await expect(history.locator(".sma__card")).toHaveCount(0);
   await marks.first().click();
   await expect(history.locator(".sma__card")).toHaveCount(1);
+  // No Close and no stepping buttons: the mark opens and closes its card (David, 4 Dec).
+  await expect(history.locator(".sma__card button, .sma__step")).toHaveCount(0);
+  await marks.first().click();
+  await expect(history.locator(".sma__card")).toHaveCount(0);
+  await marks.first().click();
+  // The session before and this one as the same bar twice, then each sleeve's change.
+  const card = history.locator(".sma__card");
+  await expect(card.locator(".rm-mix__row")).toHaveCount(2);
+  await expect(card.locator(".rm-mix__k").nth(1)).toHaveText(String(await marks.first().getAttribute("aria-label")).replace(/^Session of (\w+ \d+), \d{4}$/, "$1"));
+  await expect(card.locator(".sma__figs > span").first()).toHaveText(/^[A-Z][A-Za-z -]+[+−–]/);
 
   // The one target change on record, and the closed sleeve's band.
-  await expect(history.locator(".sma__flag")).toHaveText("4 Nov: Gold replaces Small Cap Tokens; targets 50 / 7 / 29 / 14 in force");
-  await expect(history.locator(".sma__bracket")).toHaveText("25 Oct to 27 Oct: no new weights, held at 24 Oct");
-  await expect(history.locator(".rr-area__legend li")).toContainText(["Risk-off assets", "Small Cap Tokens (until 4 Nov)", "Crypto", "US equities", "Gold"]);
+  await expect(history.locator(".sma__flag")).toHaveText("Nov 4: Gold replaces Small Cap Tokens; targets 50 / 7 / 29 / 14 in force");
+  await expect(history.locator(".sma__bracket")).toHaveText("Oct 25 to Oct 27: no new weights, held at Oct 24");
+  await expect(history.locator(".rr-area__legend li")).toContainText(["Risk-off assets", "Small Cap Tokens", "Crypto", "US equities", "Gold"]);
+  await expect(history.locator(".rr-area__legend")).not.toContainText("until");
   await expect(history.locator('.rr-area__svg polygon[data-mark="series"]')).toHaveCount(5);
 
   // 1M drops the bracket, which falls before it.
@@ -242,11 +255,14 @@ test("the history steps between the biggest moves, by mark, by arrow key, and pa
   const all = page.locator(".sma__all");
   await expect(all.locator("tbody tr")).toHaveCount(12);
   await expect(all.locator(".rr-pager [role=status]")).toHaveText("1–12 of 40");
-  await expect(all.locator("tbody tr").first().locator("th a")).toHaveText("29 Nov 2026");
+  await expect(all.locator("tbody tr").first().locator("th a")).toHaveText("Nov 29, 2026");
   await expect(all.locator("tbody tr").first().locator(".rr-advice-badge")).toHaveText("Hold");
   // One stance order on the page, bullish to bearish; one decimal on every change.
   await expect(all.locator("tbody tr").first().locator("td").first().locator(".rr-sr")).toHaveText("1 constructive, 2 cautious");
-  await expect(all.locator("tbody tr").first().locator(".alp__mv")).toHaveText(/^[+−]\d+\.\d%$/);
+  // The regime each session was briefed with, where Largest change was (David, 4 Dec).
+  await expect(all.locator("thead th")).toContainText([/^Regime/]);
+  await expect(all.locator("thead")).not.toContainText("Largest change");
+  await expect(all.locator("tbody tr").first().locator(".sma__regcell")).toHaveText(/^\s*(Risk-on|Neutral|Risk-off)\s*$/);
   // The regime, panel by panel.
   await expect(history.locator(".sma__cardtext").first()).toHaveText("Neutral. Macro: risk-off; on-chain and equity factor: neutral.");
   await all.getByRole("button", { name: "Show earlier" }).click();
@@ -257,16 +273,15 @@ test("the history steps between the biggest moves, by mark, by arrow key, and pa
   expect(decodeURIComponent(href.split(",").slice(1).join(",")).split("\n")).toHaveLength(41);
 });
 
-test("on a phone the move card steps with Earlier and Later, and nothing scrolls sideways", async ({ page }) => {
+test("on a phone every mark opens its card, and nothing scrolls sideways", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await open(page);
-  const step = page.locator(".sma__step");
-  await expect(step).toBeVisible();
-  await expect(page.locator(".sma__mark:visible")).toHaveCount(1);
-  const before = await step.locator("span").textContent();
-  await step.getByRole("button", { name: "Earlier move" }).click();
-  await expect(step.locator("span")).not.toHaveText(String(before));
-  await expect(step.getByRole("button", { name: "Later move" })).toBeEnabled();
+  await page.locator("#history .rm-chip", { hasText: "Since inception" }).click();
+  await expect(page.locator(".sma__step")).toHaveCount(0);
+  const marks = page.locator(".sma__mark:visible");
+  expect(await marks.count()).toBeGreaterThan(1);
+  await marks.first().click();
+  await expect(page.locator(".sma__cardhead strong")).toHaveText(String(await marks.first().getAttribute("aria-label")));
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBe(0);
 });

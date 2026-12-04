@@ -109,13 +109,14 @@ export function registerHomeRegime(Alpine) {
         while (i > 0 && keyOf(rows[i - 1].regime) === now) i--;
         return short(rows[i].date);
       },
-      // The composite is the mean of the three panels; the label is cut on its
-      // rank since 2018, said in words when the API sends it.
+      // Four or five lines under the label at most (David, 4 Dec): when the
+      // run began, and where the composite of the three panels stands, by its
+      // rank since 2018 when the API sends it. /regime carries the method.
       regimeSentence() {
         const since = this.regimeSince();
         const rank = this.latest?.compositeRank;
-        const ranked = rank != null ? ` Today it is ${rankWords(rank)}, and the label is cut on that rank.` : "";
-        return `${since ? `Since ${since}. ` : ""}The composite is the mean of the macro, on-chain and equity factor panels, on a scale of 0 to 1.${ranked}`;
+        const where = rank != null ? `is ${rankWords(rank)}` : "runs from 0 to 1";
+        return `${since ? `Since ${since}. ` : ""}The composite of the macro, on-chain and equity factor panels ${where}.`;
       },
       ranked() { return this.latest?.compositeRank != null; },
 

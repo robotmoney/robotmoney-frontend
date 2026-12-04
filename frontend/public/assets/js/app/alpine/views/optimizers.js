@@ -36,8 +36,8 @@ const STATE_LABEL = { risk_off: "Risk-off", neutral: "Neutral", risk_on: "Risk-o
 // data file keys the Gold sleeve as `gold` (the bucket holds GLD).
 const ASSET = {
   risk_off: { label: "Risk-off assets", colour: SERIES.teal },
-  crypto: { label: "Crypto", colour: PALETTE.accent },
-  us_equities: { label: "US equities", colour: SERIES.emerald },
+  crypto: { label: "Crypto", colour: SERIES.lime },
+  us_equities: { label: "US equities", colour: SERIES.violet },
   gold: { label: "Gold", colour: SERIES.sand },
 };
 const RISK_ON = ["crypto", "us_equities", "gold"];

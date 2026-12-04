@@ -28,14 +28,13 @@ import { api, ROUTES } from "../../lib/api.js";
 import { ALLOCATION_SUBJECT_ID } from "../../lib/allocation-subject.js";
 import { PALETTE } from "../../lib/chart-theme.js";
 import { DEFAULT_FLOW } from "../../lib/deposit/manifest.js";
-import { bucketRank, retiredAndEmpty, sessionSummary } from "../../lib/session-summary.js";
+import { sessionSummary } from "../../lib/session-summary.js";
 import { shareChartSvg } from "../../lib/share-chart.js";
 import { changeClass, changeLabel, fmtPctTrimBare } from "../../lib/weight-change.js";
+import { barLabel, segClass, segLabel } from "../../lib/mix-bars.js";
 import {
   REGIME_LABEL,
   REGIME_RISK_ON,
-  callsSince,
-  changeMoves,
   changeRows,
   dayAt,
   inForceOn,
@@ -48,7 +47,6 @@ import {
   historyModel,
   justChanged,
   latestWithAverage,
-  listDays,
   loadModelSessions,
   perfLines,
   rangeChips,
@@ -59,7 +57,6 @@ import {
   targetRecord,
   targetRows,
   toggleLine,
-  updatesNotApplied,
 } from "../../lib/model-portfolio.js";
 
 const SAVED_KEY = "rm.model-portfolio.v1";
@@ -93,6 +90,23 @@ async function readRegime() {
   const read = api.get(ROUTES.dashboards.regimeSnapshots, { range: 1 }).catch(() => null);
   const wait = new Promise((done) => setTimeout(() => done(null), REGIME_WAIT_MS));
   return regimeReading(await Promise.race([read, wait]));
+}
+
+// The served regime for each day from `from` to today (v5 only, as above),
+// as a sorted list of [date, regime]. One read, sized to the days asked for.
+/** @param {string} from */
+async function readRegimeDays(from) {
+  const days = Math.ceil((Date.now() - Date.parse(`${from}T00:00:00Z`)) / 864e5) + 2;
+  try {
+    const snap = await api.get(ROUTES.dashboards.regimeSnapshots, { range: Math.max(2, days) });
+    if (snap?.methodology !== "v5" || !Array.isArray(snap.history)) return null;
+    return snap.history
+      .filter((/** @type {any} */ h) => h?.date && REGIME_RISK_ON[h.regime] != null)
+      .map((/** @type {any} */ h) => /** @type {[string, string]} */ ([String(h.date).slice(0, 10), String(h.regime)]))
+      .sort((a, b) => a[0].localeCompare(b[0]));
+  } catch {
+    return null;
+  }
 }
 
 async function readTargets() {
@@ -129,6 +143,9 @@ export function registerAllocationView(Alpine) {
     // Today's regime from the regime API (v5), else null and the latest
     // session's is used.
     market: /** @type {{ state: string, date: string } | null} */ (null),
+    // The served regime by day back to the first target change, for the
+    // Target changes table; null until read.
+    regimeDays: /** @type {[string, string][] | null} */ (null),
     // The sessions answered once (this visit, or the copy saved in this
     // browser). The target record is derived from them, never from the
     // targets alone: a partial record would read as the whole history.
@@ -137,7 +154,8 @@ export function registerAllocationView(Alpine) {
     retrying: false,
     // Showing saved data because a read failed: { at } is when that data is from.
     stale: /** @type {{ at: string } | null} */ (null),
-    range: "all",
+    // The history opens on the last month (David, 4 Dec); the chips widen it.
+    range: "1m",
     perfRange: "all",
     selected: /** @type {number | null} */ (null),
     // The day under the pointer over the target history, or null. A day,
@@ -176,6 +194,8 @@ export function registerAllocationView(Alpine) {
       if (dto && !read.error) writeSaved({ dto, sessions: read.sessions, savedAt: new Date().toISOString() });
       this.loading = false;
       this.retrying = false;
+      const first = this.record()[0]?.date;
+      if (first && !this.regimeDays) readRegimeDays(first).then((d) => { if (d) this.regimeDays = d; });
     },
 
     // ── what is known ─────────────────────────────────────────────────────
@@ -186,8 +206,6 @@ export function registerAllocationView(Alpine) {
     latest() { return this.sessions[0] ?? null; },
     averaged() { return latestWithAverage(this.sessions); },
     compared() { return compareRows(this.rows(), this.averaged()); },
-    since() { return callsSince(this.sessions, this.asOf()); },
-    updates() { return this.since().filter((s) => s.call === "update").map((s) => s.date); },
     end() {
       const a = this.asOf();
       return a && this.today > a ? this.today : a || this.today;
@@ -201,7 +219,6 @@ export function registerAllocationView(Alpine) {
     changeLabel,
 
     // ── the facts strip ───────────────────────────────────────────────────
-    sinceLabel() { return this.asOf() ? `Since ${fmtDay(this.asOf())}` : "–"; },
     call() { return this.latest()?.call ?? null; },
     callLabel() { return this.call() === "update" ? "Update" : this.call() === "hold" ? "Hold" : ""; },
     callTip() {
@@ -213,7 +230,23 @@ export function registerAllocationView(Alpine) {
     regimeLabel() { return REGIME_LABEL[this.regime() ?? ""] ?? "–"; },
     regimeDot() { return regimeHue(this.regime()); },
 
+    // The regime served for a day: that day's, else the latest before it.
+    regimeOn(/** @type {string} */ date) {
+      const d = this.regimeDays;
+      if (!d || !date) return null;
+      let hit = null;
+      for (const [day, regime] of d) { if (day > date) break; hit = regime; }
+      return hit;
+    },
+    regimeName(/** @type {string | null} */ key) { return REGIME_LABEL[key ?? ""] ?? "–"; },
+    regimeHue,
+
     // ── targets in force ──────────────────────────────────────────────────
+    // The ring and the table as one explorer (lib/sleeve-explorer.js reads
+    // these by name), keyed by sleeve as the ring's arcs are.
+    explorerRows() { return this.rows().map((r) => ({ key: r.bucket, label: r.name, hue: r.hue, pct: r.target })); },
+    explorerSvg() { return this.ringSvg(); },
+    explorerCenter() { return { value: "", label: "" }; },
     ringSvg() { return sessionSummary.ringSvg(this.rows().map((r) => ({ key: r.bucket, label: r.name, pct: r.target, colour: r.hue }))); },
     ringLabel() { return `Target weights: ${this.rows().map((r) => `${r.name} ${fmtPctTrimBare(r.target)}%`).join(", ")}`; },
     total() { return this.rows().reduce((s, r) => s + r.target, 0); },
@@ -229,18 +262,18 @@ export function registerAllocationView(Alpine) {
       const s = this.averaged();
       if (!s) return "The swarm average of a session's signed views. No published session carries one yet.";
       const who = s.analysts ? `the ${s.analysts} analysts` : "the analysts";
-      return `The swarm average of ${fmtDay(s.date)}: the mean of the weights ${who} filed.`;
+      return `From the session of ${fmtDay(s.date)}: the mean of the weights ${who} filed.`;
     },
     diffTip() {
       const r = this.compared().find((x) => x.avg != null && x.diff) ?? this.compared().find((x) => x.avg != null);
-      const base = "Latest recommendation minus current target";
+      const base = "Swarm average minus current target";
       return r ? `${base}: ${fmtPct1(r.target)} to ${fmtPct1(r.avg)} is ${changeLabel(r.diff)}.` : `${base}.`;
     },
-    // The one line under the table: the calls since the last target change.
 
-    // The three regimes and the risk-on share each sets, today's marked.
-    ladder() {
-      return ["risk_off", "neutral", "risk_on"].map((k) => ({ key: k, label: REGIME_LABEL[k], share: REGIME_RISK_ON[k], today: k === this.regime() }));
+    // The risk-on share each regime sets, in one line.
+    sharesLine() {
+      const [off, mid, on] = ["risk_off", "neutral", "risk_on"].map((k) => REGIME_RISK_ON[k]);
+      return `Risk-off puts ${off}% in risk-on assets, Neutral ${mid}%, Risk-on ${on}%.`;
     },
     // The targets changed after the latest session was briefed.
     changed() { return justChanged(this.rows(), this.asOf(), this.latest()); },
@@ -259,12 +292,11 @@ export function registerAllocationView(Alpine) {
     chips() { return this.first() ? rangeChips(this.first(), this.end(), "Since inception") : []; },
     setRange(/** @type {string} */ k) { this.range = k; },
     rangeKey() { return this.chips().some((c) => c.key === this.range) ? this.range : "all"; },
-    notApplied() { return memo(cache, "notApplied", [this.sessions, this.record()], () => updatesNotApplied(this.sessions, this.record())); },
     model() {
       const record = this.record();
       if (!record.length) return null;
-      return memo(cache, "model", [record, this.end(), this.rangeKey(), this.notApplied()],
-        () => historyModel({ changes: record, end: this.end(), range: this.rangeKey(), updates: this.notApplied() }));
+      return memo(cache, "model", [record, this.end(), this.rangeKey()],
+        () => historyModel({ changes: record, end: this.end(), range: this.rangeKey() }));
     },
     // Solid bands, no coloured top edge: the change rules and the advice lane
     // carry the events, so the bands only carry the weights.
@@ -282,26 +314,28 @@ export function registerAllocationView(Alpine) {
     },
     /** @param {any} m */
     _laneDots(m) {
-      const open = new Set(this.notApplied());
       const seen = new Set();
       const days = this.sessions.filter((s) => s.date >= m.from && s.date <= m.to && !seen.has(s.date) && seen.add(s.date));
       return days.map((s) => ({
         date: s.date,
         left: leftOf(s.date, m.from, m.to),
-        kind: s.call === "update" ? (open.has(s.date) ? "update" : "applied") : s.call === "hold" ? "hold" : "none",
+        kind: s.call === "update" || s.call === "hold" ? s.call : "none",
       })).sort((a, b) => a.date.localeCompare(b.date));
     },
-    laneKinds() { const d = this.laneDots(); return memo(cache, "kinds", [d], () => new Set(d.map((x) => x.kind))); },
+    // The advice the lane shows, in a fixed order, for its legend.
+    laneKeys() {
+      const d = this.laneDots();
+      return memo(cache, "keys", [d], () => ["update", "hold", "none"].filter((k) => d.some((x) => x.kind === k)));
+    },
     adviceText(/** @type {string} */ kind) {
-      return kind === "update" ? "Update advised, not applied" : kind === "applied" ? "Update advised and applied"
-        : kind === "hold" ? "Hold advised" : "No judgement";
+      return kind === "update" ? "Update" : kind === "hold" ? "Hold" : "No judgement";
     },
     laneLabel() {
       const d = this.laneDots();
       if (!d.length) return "No published session in this range.";
       const up = d.filter((x) => x.kind === "update").length;
       const hold = d.filter((x) => x.kind === "hold").length;
-      return `The judge's advice on ${d.length} sessions: Update not applied on ${up}, Hold on ${hold}.`;
+      return `The judge's advice on ${d.length} sessions: Update on ${up}, Hold on ${hold}.`;
     },
 
     // ── the readout under the pointer ──────────────────────────────────────
@@ -325,7 +359,7 @@ export function registerAllocationView(Alpine) {
       const rows = recordBuckets([{ ...c, from: null }]).filter((b) => (c.weights[b.bucket] ?? 0) > 0)
         .map((b) => ({ ...b, pct: fmtPct1(c.weights[b.bucket]) }));
       const s = this.laneDots().find((d) => d.date === date);
-      return { date, left: leftOf(date, m.from, m.to), rows, advice: s ? this.adviceText(s.kind) : "", kind: s?.kind ?? "" };
+      return { date, left: leftOf(date, m.from, m.to), rows, advice: s ? `Judge: ${this.adviceText(s.kind)}` : "", kind: s?.kind ?? "" };
     },
     historyLabel() {
       const m = this.model();
@@ -333,7 +367,6 @@ export function registerAllocationView(Alpine) {
       const inRange = m.changes.map((c) => this.record()[c.i]);
       const parts = [`Target weights in force, stacked to 100%, ${fmtDay(m.from)} to ${fmtDay(m.to)}.`];
       for (const c of inRange) parts.push(`From ${fmtDay(c.date)}: ${this.weightsText(c.weights)}.`);
-      if (m.updates.length) parts.push(`The judge advised Update on ${m.updates.length} ${m.updates.length === 1 ? "day" : "days"} the targets did not change.`);
       if (m.changes.length) parts.push("Use the arrow keys to step through the changes.");
       return parts.join(" ");
     },
@@ -342,13 +375,21 @@ export function registerAllocationView(Alpine) {
     weightsText(/** @type {Record<string, number>} */ w) {
       return recordBuckets([{ date: "", source: "asof", weights: w, from: null, session: null }]).map((b) => `${b.name} ${fmtPctTrimBare(w[b.bucket])}%`).join(", ");
     },
-    weightsSlash(/** @type {Record<string, number>} */ w) {
-      return Object.keys(w).sort((a, b) => bucketRank(a) - bucketRank(b)).filter((k) => !retiredAndEmpty(k, w[k])).map((k) => fmtPctTrimBare(w[k])).join(" / ");
-    },
     // The changes drawn in the range picked, each with its index in the record.
     changes() { return this.model()?.changes ?? []; },
-    change() { return this.selected == null ? null : this.record()[this.selected] ?? null; },
-    panelRows() { const c = this.change(); return c ? changeRows(c) : []; },
+    // An opened change as two bars, the targets before and after it, every
+    // sleeve either holds in the published order; the first targets on record
+    // are one bar.
+    changeRows,
+    segLabel,
+    segClass,
+    barLabel,
+    detailBars(/** @type {any} */ c) {
+      const rows = changeRows(c);
+      /** @param {"was" | "now"} f */
+      const bar = (f) => rows.filter((r) => (r[f] ?? 0) > 0).map((r) => ({ bucket: r.bucket, hue: r.hue, label: r.name, pct: /** @type {number} */ (r[f]) }));
+      return c.from ? [{ k: "Before", rows: bar("was") }, { k: "After", rows: bar("now") }] : [{ k: "Targets", rows: bar("now") }];
+    },
     // A row of the Target changes table opens its change under it; a second
     // click closes it. A click on the row's link goes where it points.
     selectChange(/** @type {number} */ i) { this.selected = this.selected === i ? null : i; },
@@ -372,13 +413,6 @@ export function registerAllocationView(Alpine) {
       const at = shown.findIndex((c) => c.i === this.selected);
       const next = stepChange(at < 0 ? null : at, dir, shown.length);
       this.selected = next == null ? null : shown[next].i;
-    },
-    canStep(/** @type {number} */ dir) {
-      const shown = this.changes();
-      const at = shown.findIndex((c) => c.i === this.selected);
-      if (!shown.length) return false;
-      if (at < 0) return true;
-      return dir < 0 ? at > 0 : at < shown.length - 1;
     },
     // On a marker, focus moves with the selection; on the plot it stays put.
     keyStep(/** @type {KeyboardEvent} */ e) {
@@ -405,42 +439,9 @@ export function registerAllocationView(Alpine) {
       const on = shown.some((c) => c.i === this.selected) ? this.selected : shown[shown.length - 1]?.i;
       return i === on ? 0 : -1;
     },
-    closeCard() {
-      const i = this.selected;
-      this.selected = null;
-      this.$nextTick(() => /** @type {HTMLElement | null} */ (document.querySelector(`.mpf__rowpick[data-row="${i}"]`))?.focus());
-    },
-    moves() { const c = this.change(); return c ? changeMoves(c) : []; },
-    moveSub(/** @type {any} */ m) {
-      const span = `${fmtPctTrimBare(m.was)}% to ${fmtPctTrimBare(m.now)}%`;
-      return m.note ? `${m.note}, ${span}` : span;
-    },
-    // The Target changes table: newest first, each with its largest move.
+    // The Target changes table: newest first.
     tableBuckets() { return recordBuckets(this.record()); },
-    tableRows() {
-      return this.record().map((c, i) => {
-        const top = changeMoves(c).slice().sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff))[0] ?? null;
-        return { i, c, top };
-      }).reverse();
-    },
-    updatesTip() {
-      const days = this.model()?.updates.map((u) => u.date) ?? [];
-      if (!days.length) return "";
-      const listed = `On ${listDays(days)}; the targets did not change.`;
-      return listed.length <= 105 ? listed : `On ${days.length} days from ${fmtDay(days[0])} to ${fmtDay(days[days.length - 1])}; the targets did not change.`;
-    },
-    // A sleeve the targets no longer hold is named with the day it left.
-    legendName(/** @type {{ bucket: string, name: string }} */ b) {
-      if (this.rows().some((r) => r.bucket === b.bucket && r.target > 0)) return b.name;
-      const gone = this.record().find((c) => (c.from?.[b.bucket] ?? 0) > 0 && !(c.weights[b.bucket] > 0));
-      return gone ? `${b.name} (until ${fmtDayShort(gone.date)})` : b.name;
-    },
-    // The effective date, and where it comes from.
-    sourceNote(/** @type {any} */ c) {
-      if (!c) return "";
-      const on = `In force from ${fmtDay(c.date)}`;
-      return c.source === "session" ? `${on}, the first session briefed with them.` : `${on}, the date the targets carry.`;
-    },
+    tableRows() { return this.record().map((c, i) => ({ i, c })).reverse(); },
 
     // ── performance ───────────────────────────────────────────────────────
     perfChips() { return this.asOf() ? rangeChips(this.asOf(), this.end()) : [{ key: "all", label: "Since inception" }]; },

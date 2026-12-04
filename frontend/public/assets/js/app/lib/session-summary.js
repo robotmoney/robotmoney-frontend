@@ -79,8 +79,8 @@ const LEGACY_LABELS = {
 const BUCKET_HUES = {
   conservative_defi_yield: SERIES.teal,
   agent_tokens: SERIES.sand,
-  protocol_tokens: PALETTE.accent,
-  real_world_assets: SERIES.emerald,
+  protocol_tokens: SERIES.lime,
+  real_world_assets: SERIES.violet,
   hard_assets: SERIES.gold,
 };
 

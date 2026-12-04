@@ -2914,23 +2914,29 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .sma__flag.is-flip { transform: none; padding: 0 0 0 0.5rem; border-right: 0; border-left: 1px dashed var(--color-text-muted); }
 .sma__lane.is-flag { height: 2.5rem; }
 .sma__lane.is-flag .sma__flag { top: 0.5rem; }
-.sma__step { display: none; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 0.75rem;
-  font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
-.sma__step .rr-btn { min-height: 2.75rem; }
 .sma .rr-area__legend span { font-size: 0.875rem; }
 /* The move card. */
 .sma__card { margin-top: 1.5rem; border: 1px solid var(--color-border-light); background: var(--color-surface); }
 .sma__cardhead { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: 1rem 1.25rem; border-bottom: 1px solid var(--color-border); }
 .sma__cardhead strong { font-weight: 500; font-size: 1.0625rem; }
-.sma__cardhead .rr-btn { min-height: 2.75rem; }
 .sma__cardgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
 .sma__cardgrid > div { padding: 1rem 1.25rem; border-right: 1px solid var(--color-border); }
 .sma__cardgrid > div:last-child { border-right: 0; }
 .sma__cardtext { margin: 0.375rem 0 0; font-size: 0.875rem; line-height: 1.65; color: var(--color-text); }
 .sma__cardk { margin-top: 1rem; }
-.sma__mv { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr) auto; gap: 0.5rem; margin-top: 0.625rem; font-size: 0.875rem; }
-.sma__mv > span:first-child { color: var(--color-text-muted); }
-.sma__mv small { display: block; font-family: var(--font-mono); font-size: 0.8125rem; color: var(--color-text-soft); }
+/* The session before and this one as the same bar twice (.rm-mix), then
+   each sleeve's change, as /model-portfolio opens a target change. */
+.sma__mix { margin: 0.625rem 0 0; }
+.sma__mix .rm-mix__row { grid-template-columns: 4rem minmax(0, 1fr); }
+.sma__mix .rm-mix__seg { cursor: default; }
+@container (max-width: 460px) { .sma__mix .rm-mix__bar .sma__seg--md { color: transparent; } }
+.sma__figs { display: flex; flex-wrap: wrap; gap: 0.375rem 1.25rem; margin: 0.875rem 0 0; font-size: 0.875rem; color: var(--color-text-soft); }
+.sma__figs > span { display: inline-flex; align-items: center; gap: 0.5rem; }
+.sma__figs i { width: 0.5rem; height: 0.5rem; flex: none; }
+.sma__figs b { font-family: var(--font-mono); font-weight: 500; font-variant-numeric: tabular-nums; }
+/* A regime is a reading: a round dot and its name. */
+.sma__regcell > span { display: inline-flex; align-items: center; gap: 0.5rem; }
+.sma__regcell i { width: 0.4375rem; height: 0.4375rem; border-radius: 50%; flex: none; }
 .sma__cardfoot { display: flex; flex-wrap: wrap; gap: 1.25rem; padding: 0.875rem 1.25rem; border-top: 1px solid var(--color-border); font-size: 0.875rem; }
 .sma__all { margin-top: 2.5rem; }
 .sma__pager { flex-wrap: wrap; gap: 0.75rem 1.5rem; font-size: 0.875rem; }
@@ -2944,8 +2950,6 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
   .sma__bracket span { position: static; transform: none; white-space: normal; }
   .sma__mark { width: 1.5rem; height: 1.5rem; margin-left: -0.75rem; font-size: 0.75rem; }
   .sma__mark::before { inset: -0.625rem; }
-  .sma__mark[aria-pressed="false"] { display: none; }
-  .sma__step { display: flex; }
 }
 
 /* ===== RM-224: model portfolio (/model-portfolio) ===== */
@@ -2957,6 +2961,8 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .mpf .a2-hero { position: relative; width: 100%; min-height: 30rem; display: flex; align-items: center; overflow: hidden;
   border-bottom: 1px solid var(--color-border); background: var(--color-void); }
 .mpf .a2-hero__viz { position: absolute; inset: 0; z-index: 0; }
+/* The hero's own rule closes it; the strip under it draws no second line. */
+.mpf .a2-hero + .mpf__body .mpf__meta, .vlt .a2-hero + .vlt__body .vlt__meta { border-top: 0; padding-top: 1.125rem; }
 .mpf .a2-hero__viz svg { display: block; width: 100%; height: 100%; }
 .mpf .a2-hero__inner { position: relative; z-index: 2; width: 100%; max-width: 80rem; margin-inline: auto; padding: 7rem 1.5rem 2.5rem; box-sizing: border-box; }
 .mpf .a2-hero__title { margin: 0 0 1.25rem; }
@@ -2977,6 +2983,25 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .mpf__mix { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1.5rem 2.75rem; align-items: start; }
 .mpf__mix .rr-ring, .mpf__mix .sv__wdonut { width: 11.5rem; height: 11.5rem; }
 @media (max-width: 860px) { .mpf__mix { grid-template-columns: minmax(0, 1fr); justify-items: center; } .mpf__mix > div { justify-self: stretch; } }
+/* The ring moves as the home page's does (sections/home.css .hm-ring): its
+   arcs draw in once, and a sleeve in focus, on the ring or in the table,
+   swells a little while the rest recede (.rr-ring circle.is-muted). */
+.mpf__ring .sv__wdonut { transform-origin: center; transition: transform 220ms var(--ease-out-expo); }
+.mpf__ring.is-hot .sv__wdonut { transform: scale(1.06); }
+.mpf__ring circle[data-sleeve] { transition: opacity 140ms var(--ease-out-expo), stroke-width 220ms var(--ease-out-expo); }
+.mpf__ring.is-hot circle[data-sleeve]:not(.is-muted) { stroke-width: 5.75; }
+@keyframes mpf-arc { from { stroke-dasharray: 0 100; } }
+.mpf__ring circle[data-mark="series"] { animation: mpf-arc 900ms var(--ease-out-expo) both; }
+.mpf__ring circle[data-mark="series"]:nth-child(3) { animation-delay: 120ms; }
+.mpf__ring circle[data-mark="series"]:nth-child(4) { animation-delay: 240ms; }
+.mpf__ring circle[data-mark="series"]:nth-child(5) { animation-delay: 360ms; }
+.mpf__targets tbody tr { transition: opacity 140ms var(--ease-out-expo); }
+.mpf__targets tbody tr.is-dim { opacity: 0.4; }
+@media (prefers-reduced-motion: reduce) {
+  .mpf__ring circle[data-mark="series"] { animation: none; }
+  .mpf__ring .sv__wdonut, .mpf__ring circle[data-sleeve], .mpf__targets tbody tr { transition: none; }
+  .mpf__ring.is-hot .sv__wdonut { transform: none; }
+}
 .mpf .rr-table i { display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.5rem; vertical-align: 0.05em; }
 .mpf .rr-table .q { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mpf .rr-table tfoot th, .mpf .rr-table tfoot td { font-weight: 500; color: var(--color-text); border-top: 1px solid var(--color-border-light); }
@@ -3032,41 +3057,36 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 .mpf__adv { position: absolute; top: 50%; box-sizing: border-box; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%;
   background: var(--color-text-muted); transition: transform 160ms var(--ease-out-expo); }
 .mpf__adv.is-update { background: var(--color-beacon); }
-.mpf__adv.is-applied { background: transparent; border: 1px solid var(--color-beacon); }
 .mpf__adv.is-none { background: transparent; border: 1px solid var(--color-text-muted); }
 .mpf__adv.is-on { transform: scale(1.8); }
 .rr-area__legend .mpf__adv, .mpf__tipadv .mpf__adv { position: static; margin: 0; flex: none; }
-/* The change picked. */
-.mpf__card { position: relative; margin: 0.25rem 0 1rem; border: 1px solid var(--color-border-light); background: var(--color-surface);
-  animation: mpf-card-in 280ms var(--ease-out-expo) both; }
-@keyframes mpf-card-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
-.mpf__cardhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem 1rem; padding: 1rem 1.25rem;
-  border-bottom: 1px solid var(--color-border); }
-.mpf__cardhead strong { display: block; font-weight: 500; font-size: 1.0625rem; }
-.mpf__cardsub { display: block; margin-top: 0.25rem; font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
-.mpf__cardnav { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.mpf__rows { padding: 0.5rem 1.25rem 0.75rem; }
-.mpf__row { display: grid; grid-template-columns: minmax(10rem, 1.2fr) 4.5rem minmax(8rem, 2fr) 4.5rem 5rem; align-items: center; gap: 1rem;
-  padding: 0.625rem 0; border-bottom: 1px solid var(--color-border); font-size: 0.875rem; }
-.mpf__row:last-child { border-bottom: 0; }
-.mpf__row--head { padding: 0.25rem 0 0.5rem; font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.06em; color: var(--color-text-muted); }
-.mpf__row .q { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-.mpf__rowname { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
-.mpf__rowname i { width: 0.5rem; height: 0.5rem; flex: none; }
-.mpf__rowname small { font-family: var(--font-mono); font-size: 0.6875rem; color: var(--color-text-muted); }
-.mpf__was { color: var(--color-text-muted); }
-.mpf__now { font-weight: 500; color: var(--color-text); }
-.mpf__bar { position: relative; height: 0.5rem; background: var(--color-border); }
-.mpf__bar i { position: absolute; left: 0; top: 0; bottom: 0; transition: width 420ms var(--ease-out-expo); }
-.mpf__bar-now { opacity: 0.85; }
-.mpf__bar-was { z-index: 1; box-sizing: border-box; border: 1px solid var(--color-text-soft); background: transparent; }
-.mpf__step { display: none; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 0.75rem;
-  font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
-.mpf__step .rr-btn { min-height: 2.75rem; }
-.mpf__cardfoot { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; padding: 0.875rem 1.25rem; border-top: 1px solid var(--color-border); font-size: 0.875rem; color: var(--color-text-soft); }
+/* The change opened under its row: the targets before and after as the
+   same bar twice (.rm-mix, the swarm pages' comparison), then each sleeve's
+   change on one line. Both bars were targets in force, so both draw at full
+   strength (the 40% fill means "not applied" on the swarm pages). */
+.mpf__chg { position: sticky; left: 0; max-width: calc(100vw - 3rem); padding: 1.25rem 1.25rem 1.375rem; background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border); font-family: var(--font-sans); animation: mpf-chg-in 280ms var(--ease-out-expo) both; }
+@keyframes mpf-chg-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.mpf__chg .rm-mix { margin: 0; }
+.mpf__chg .rm-mix__row { grid-template-columns: 4.5rem minmax(0, 1fr); }
+.mpf__chg .rm-mix__seg { cursor: default; }
+/* A phone's bar is too narrow to print a sleeve under 20% whole; the bar's
+   accessible name carries every figure. */
+@container (max-width: 460px) { .mpf__chg .rm-mix__bar .mpf__seg--md { color: transparent; } }
+.mpf__chgfigs { display: flex; flex-wrap: wrap; gap: 0.375rem 1.5rem; margin: 1rem 0 0; font-size: 0.875rem; color: var(--color-text-soft); }
+.mpf__chgfigs > span { display: inline-flex; align-items: center; gap: 0.5rem; }
+.mpf__chgfigs i { width: 0.5rem; height: 0.5rem; flex: none; }
+.mpf__chgfigs b { font-family: var(--font-mono); font-weight: 500; color: var(--color-text); font-variant-numeric: tabular-nums; }
+.mpf__chgfigs b.alp__mv.up { color: var(--color-green); }
+.mpf__chgfigs b.alp__mv.down { color: var(--color-warn); }
+.mpf__chgnote { margin: 0.75rem 0 0; font-size: 0.8125rem; color: var(--color-text-muted); }
+/* The first session has its own column, folded into the detail on a phone. */
+.mpf__regcell > span { display: inline-flex; align-items: center; gap: 0.5rem; }
+.mpf__regcell i { width: 0.4375rem; height: 0.4375rem; border-radius: 50%; flex: none; }
+.mpf__muted { color: var(--color-text-muted); }
 /* Target changes leads; a row opens its change in place, and the chart's
-   tab for it lights. The detail holds the visible width of the box on a
-   phone while the wide table scrolls under it. */
+   tab for it lights. On a phone the table keeps the date and the largest
+   change; the sleeves' weights are the opened change's bars. */
 .mpf__chgrow { cursor: pointer; }
 .mpf__chgrow:hover > * { background: var(--color-surface); }
 .mpf__rowpick { display: inline-flex; align-items: center; gap: 0.625rem; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
@@ -3077,11 +3097,10 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
   transition: transform 200ms var(--ease-out-expo); }
 .mpf__rowpick[aria-expanded="true"] .mpf__chev { transform: rotate(45deg); }
 .mpf__changes .mpf__detailrow > td { padding: 0; white-space: normal; border-top: 0; }
-.mpf__detailrow .mpf__card { position: sticky; left: 0; max-width: calc(100vw - 3rem); font-family: var(--font-sans); }
 .mpf__changes tr.is-on > * { background: var(--color-surface); }
 @media (prefers-reduced-motion: reduce) {
-  .mpf__bands svg, .mpf__card { animation: none; }
-  .mpf__bar i, .mpf__chev, .mpf__rule, .mpf__mark, .mpf__adv { transition: none; }
+  .mpf__bands svg, .mpf__chg { animation: none; }
+  .mpf__chg .rm-mix__seg, .mpf__chev, .mpf__rule, .mpf__mark, .mpf__adv { transition: none; }
 }
 .mpf__changes td.is-empty { color: var(--color-text-muted); }
 /* Wide: it scrolls inside its box on a phone, each cell on one line. */
@@ -3091,14 +3110,6 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
   .mpf .a2-hero { min-height: 24rem; }
   .mpf .rr-area__frame.mpf__frame { grid-template-rows: 1.5rem 2.25rem 14rem 1.75rem; }
   .mpf__mark[aria-pressed="false"] { display: none; }
-  .mpf__step { display: flex; }
-  .mpf__cardnav .mpf__navbtn { display: none; }
-  .mpf__row { grid-template-columns: minmax(0, 1fr) auto auto auto; grid-template-areas: "name was now chg" "bar bar bar bar"; row-gap: 0.5rem; column-gap: 0.75rem; }
-  .mpf__row > :nth-child(1) { grid-area: name; }
-  .mpf__row > :nth-child(2) { grid-area: was; }
-  .mpf__row > :nth-child(3) { grid-area: bar; }
-  .mpf__row > :nth-child(4) { grid-area: now; }
-  .mpf__row > :nth-child(5) { grid-area: chg; }
 }
 
 /* Performance. */
@@ -3148,25 +3159,19 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
 /* How the weights are set. */
 .mpf__steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); gap: 1.5rem; }
 .mpf__steps > li { border-top: 1px solid var(--color-border-light); padding-top: 1rem; }
-/* The risk-on share each regime sets, today's outlined in white (a selected
-   state is white on this site, never cyan). */
-.mpf__ladder { list-style: none; margin: 0.875rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--color-border); }
-.mpf__ladder li { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.5rem 0.625rem; font-size: 0.75rem; color: var(--color-text-muted); }
-.mpf__ladder li + li { border-left: 1px solid var(--color-border); }
-.mpf__ladder li.is-today { outline: 1px solid var(--color-text); outline-offset: -1px; color: var(--color-text-soft); }
-.mpf__ladder b { font-family: var(--font-mono); font-weight: 500; font-size: 0.875rem; color: var(--color-text); font-variant-numeric: tabular-nums; }
-.mpf__ladder small { font-family: var(--font-mono); font-size: 0.625rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-text-soft); }
 .mpf__steps h3 { margin: 0.5rem 0 0; font-size: 1.0625rem; font-weight: 500; }
 .mpf__steps p { margin: 0.5rem 0 0; font-size: 0.875rem; line-height: 1.65; color: var(--color-text-soft); }
 .mpf__steps .rr-lnk { display: inline-block; margin-top: 0.625rem; font-size: 0.875rem; }
 /* The closing disclosure takes the section rule above it as its own. */
 .mpf #info { padding-top: 0; }
 .mpf #info > .rr-disc { border-top: 0; }
-.mpf__info { padding: 0 0 1.25rem; }
-/* One point a line: its lead in the text colour, the rest soft. */
-.mpf__info-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.625rem; }
-.mpf__info-list li { font-size: 0.875rem; line-height: 1.65; color: var(--color-text-soft); }
-.mpf__info-list b { font-weight: 500; color: var(--color-text); }
+.mpf__info { padding: 0.75rem 0 2rem; }
+/* One point a row: its term on the left, the text muted beside it. */
+.mpf__info-list { margin: 0; display: grid; gap: 0.875rem; }
+.mpf__info-list > div { display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: 0.125rem 2rem; }
+.mpf__info-list dt { font-size: 0.8125rem; font-weight: 500; line-height: 1.6; color: var(--color-text-soft); }
+.mpf__info-list dd { margin: 0; font-size: 0.8125rem; line-height: 1.6; color: var(--color-text-muted); }
+@media (max-width: 640px) { .mpf__info-list > div { grid-template-columns: minmax(0, 1fr); } }
 
 /* Below 640px "What it holds" folds under the sleeve's name. */
 @media (max-width: 640px) {
@@ -3178,6 +3183,9 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
   .mpf .rr-table .mpf__holds-sm { display: block; white-space: normal; color: var(--color-text-soft); font-size: 0.8125rem; margin-top: 0.25rem; }
   .mpf .mpf__targets tbody th { white-space: normal; }
   .mpf .mpf__targets th, .mpf .mpf__targets td { padding-inline: 0.3125rem; }
+  .mpf .mpf__changes { min-width: 0; }
+  .mpf .mpf__changes th, .mpf .mpf__changes td { white-space: normal; }
+  .mpf .mpf__chg { max-width: none; padding-inline: 1rem; }
 }
 
 /* ===== RM-224: Robot Money Vault (/vault) ===== */
@@ -3270,3 +3278,24 @@ p.sbj__dots { display: flex; align-items: center; gap: 0.25rem; }
   .vlt .a2-hero__title { font-size: 2.75rem; }
   .vlt__acts .btn-primary { width: 100%; justify-content: center; }
 }
+
+/* ── Shared patterns (RM-225, the 30 Nov swarm handoff) ─────────────────────
+   Weights against the targets in force (the swarm average, or one analyst's
+   view): the same bar twice. The comparison draws its fills at 40%, so it
+   reads as the same thing, not yet applied. One pattern on every page that
+   compares weights. Each segment sets --c to its sleeve's hue. */
+.rm-mix { display: flex; flex-direction: column; gap: 0.75rem; margin: 1rem 0 0; }
+.rm-mix__row { display: grid; grid-template-columns: 12rem 1fr; align-items: center; gap: 1rem; }
+.rm-mix__k { display: flex; flex-direction: column; gap: 0.25rem; }
+.rm-mix__na { font-family: var(--font-sans); font-size: 0.8125rem; letter-spacing: 0; text-transform: none; color: var(--color-text-soft); }
+.rm-mix__bar { display: flex; height: 2rem; gap: 2px; min-width: 0; container-type: inline-size; }
+/* A small segment's figure, on a bar too narrow to hold it whole. */
+@container (max-width: 700px) { .rm-mix .rm-mix__bar .rm-mix__seg--sm { color: transparent; } }
+.rm-mix__seg { box-sizing: border-box; min-width: 0; display: flex; align-items: center; justify-content: center; overflow: hidden;
+  font-family: var(--font-mono); font-size: 0.75rem; background: var(--c); color: var(--color-void); cursor: pointer; transition: opacity 240ms var(--ease-out-expo); }
+.rm-mix__row--cmp .rm-mix__seg { background: color-mix(in srgb, var(--c) 40%, transparent); color: var(--color-text); }
+.rm-mix__legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin: 1.25rem 0 0; }
+.rm-mix__legend span { display: inline-flex; align-items: center; gap: 0.5rem; }
+.rm-mix__legend i { display: inline-block; width: 0.625rem; height: 0.625rem; }
+.rm-mix + .rr-tablewrap, .rm-mix__legend + .rr-tablewrap { margin-top: 2rem; }
+@media (max-width: 640px) { .rm-mix__row { grid-template-columns: 1fr; gap: 0.375rem; } }
