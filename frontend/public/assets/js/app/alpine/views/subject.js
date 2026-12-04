@@ -17,6 +17,8 @@ import { nearestReading, shareChartSvg, shareChartTicks, shareChartXs } from "..
 import { STANCE_COLORS } from "../../lib/stance.js";
 import { adviceCall, analystAbsent, analystCount, analystSeats, isJudge, judgeHref, judgeName, loadRoster } from "../../lib/judgements.js";
 import { VAULT_SUBJECT_ID } from "../../lib/allocation-subject.js";
+import { vaultModel, flowReadable } from "./robotmoney-vault.js";
+import { HISTORY_PATH, readHistory } from "../../lib/vault-history.js";
 import { isLiveState } from "../../lib/session-phase.js";
 import { operatorName } from "../../lib/operator.js";
 import { timeLeft } from "../../lib/relative-time.js";
@@ -203,8 +205,59 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
       } catch (_) { /* the archive below */ }
       list = list ? withoutFixtureReadings(list) : await this.archiveSnapshots(id);
       list = list.slice().sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
-      const live = await this.loadLiveWalletBook();
+      const live = this.isVault() ? await this.loadVaultBook() : await this.loadLiveWalletBook();
       return live || list;
+    },
+    // The vault's book from its own feed, the one /vault reads (David, 4 Dec:
+    // one subject template, the vault's holdings as current as its product
+    // page). Positions by token: the lending venues and the idle cash are
+    // USDC. Null while the feed is off, and the contract readings stand.
+    async loadVaultBook() {
+      try {
+        const health = await api.get(ROUTES.flow.health).catch(() => null);
+        if (health?.enabled === false) return null;
+        const r = await api.get(ROUTES.flow.vault);
+        if (!flowReadable(r)) return null;
+        const m = vaultModel(r.vault);
+        if (m.nav == null) return null;
+        const tokenOf = (/** @type {any} */ h) => (h.lending ? "USDC" : h.name);
+        const wallets = this.subject.wallets;
+        /** @param {Record<string, number>} byToken */
+        const positions = (byToken) => Object.entries(byToken).filter(([, v]) => v > 0).map(([token, v]) => ({ token, chain: "base", value_usd: v }));
+        // Today with amounts and prices: USDC at one dollar, a token at the
+        // price the feed serves.
+        /** @type {Record<string, { value: number, amount: number | null, price: number | null }>} */
+        const now = {};
+        const add = (/** @type {string} */ t, /** @type {number} */ value, /** @type {number | null} */ amount, /** @type {number | null} */ price) => {
+          const o = now[t] || (now[t] = { value: 0, amount: 0, price });
+          o.value += value;
+          o.amount = o.amount != null && amount != null ? o.amount + amount : null;
+        };
+        for (const h of m.holdings) if (h.value != null) add(tokenOf(h), h.value, h.lending ? h.value : h.qty, h.lending ? 1 : h.price);
+        if (m.idle) add("USDC", m.idle, m.idle, 1);
+        const asOf = r.indexedThrough?.time || new Date().toISOString();
+        const today = {
+          date: String(asOf).slice(0, 10), at: asOf, totalValueUsd: m.nav, wallets,
+          positions: Object.entries(now).filter(([, o]) => o.value > 0)
+            .map(([token, o]) => ({ token, chain: "base", balance: o.amount, price_usd: o.price, value_usd: o.value })),
+        };
+        /** @type {Record<string, string>} */
+        const byIndex = Object.fromEntries(m.holdings.map((h) => [String(h.index), tokenOf(h)]));
+        const days = readHistory(await api.get(HISTORY_PATH).catch(() => null))
+          .filter((d) => d.nav != null && d.weights && d.date !== today.date)
+          .map((d) => {
+            /** @type {Record<string, number>} */
+            const by = {};
+            for (const [k, bps] of Object.entries(/** @type {Record<string, number>} */ (d.weights))) {
+              const t = k === "idle" ? "USDC" : byIndex[k];
+              if (t) by[t] = (by[t] || 0) + (/** @type {number} */ (d.nav) * bps) / 10_000;
+            }
+            return { date: d.date, totalValueUsd: d.nav, positions: positions(by), wallets };
+          });
+        return [...days, today];
+      } catch (_) {
+        return null;
+      }
     },
     async archiveSnapshots(/** @type {string} */ id) {
       try {
