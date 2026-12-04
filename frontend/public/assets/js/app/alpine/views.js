@@ -21,6 +21,7 @@ import { registerSwarmAnnouncement } from "./views/swarm-announcement.js";
 import { registerBuybackSummary } from "./views/buyback-summary.js";
 import { registerAllocationView } from "./views/allocation.js";
 import { registerVaultView } from "./views/vault.js";
+import { registerRobotmoneyVaultView } from "./views/robotmoney-vault.js";
 import { registerSwarmView } from "./views/swarm.js";
 import { registerSubjectPage } from "./views/subject.js";
 import { registerCommentsThread } from "./views/comments.js";
@@ -65,6 +66,7 @@ export function registerViews(Alpine) {
   registerBuybackSummary(Alpine);
   registerAllocationView(Alpine);
   registerVaultView(Alpine);
+  registerRobotmoneyVaultView(Alpine);
   registerSwarmView(Alpine);
   registerSubjectPage(Alpine);
   registerCommentsThread(Alpine);

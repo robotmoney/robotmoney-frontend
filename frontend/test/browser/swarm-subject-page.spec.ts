@@ -197,7 +197,8 @@ test("our own subjects link to their product page, never to a homepage", async (
   });
   await open(page, "robotmoney-vault");
   await expect(page.locator(".sbj .sv__eyebrow")).toHaveText(/Vault · operator RM Protocol Labs/i);
-  await expect(page.locator(".sbj .rr-head .rr-links a")).toHaveCount(0);
+  await expect(page.locator(".sbj .rr-head .rr-links a")).toHaveCount(1);
+  await expect(page.locator(".sbj .rr-head .rr-links a")).toHaveAttribute("href", "/vault");
   await expect(page.locator('.sbj a[href*="robotmoney.net"], .sbj a[href*="/allocation"]')).toHaveCount(0);
   await expect(page.locator(".sbj__wallets thead th").first()).toHaveText("Contract");
   // No rmFUND figure without its feed: the vault's holdings keep the empty frame.
