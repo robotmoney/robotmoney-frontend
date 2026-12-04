@@ -145,7 +145,7 @@ export const COMMITTED_RESEARCH_CRON = "0 23 * * *";
 
 const HOUR_MS = 3_600_000;
 
-const FAST_INTERVAL_MS = 120_000;
+const FAST_INTERVAL_MS = 330_000; // diag(1814): 330 s window for the 300 s member limit, revert before merge
 const REALISTIC_INTERVAL_MS = 6 * HOUR_MS;
 
 /** Today's values — `bun run smoke` and CI. Changing these changes CI. */

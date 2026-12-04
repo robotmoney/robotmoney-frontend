@@ -122,6 +122,8 @@ jobs:
           CI: "true"
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
+          # diag(1814): 300 s member limit, revert before merge
+          OPENCODE_TIMEOUT_MS: "300000"
       # Issue 1814, diagnostic only: an interleaved A/B, run twice. The member
       # prompt goes through the runner's `opencode run` holding its own
       # upstream connection (A), then with its provider baseURL on a local
