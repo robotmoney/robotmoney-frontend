@@ -2827,19 +2827,9 @@ a.sv__vfy { text-decoration: none; }
 /* While a session collects: the judge's call pending, and who is still to file. */
 .sbj__call { margin: 0 0 0.5rem; }
 .sbj__call .rr-note { margin: 0.5rem 0 0; }
-/* A session in progress, summarised in the first screen. Shared by both
-   subject pages (this one and the model portfolio's): the phase chip and the
-   heading, then the views so far, the window and the way in, in one hairline
-   frame. Its detail, where a page has any, follows below. */
-.rr-live { margin: 1.75rem 0 0; padding: 1rem 1.25rem 1.125rem; border: 1px solid var(--color-border); }
-.rr-live__head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.875rem; }
-.rr-live__h { margin: 0; font-family: var(--font-sans); font-size: 1.25rem; font-weight: 500; line-height: 1.3; letter-spacing: 0; text-transform: none; color: var(--color-text); }
-.rr-live__facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.375rem 1.75rem; margin: 0.625rem 0 0; font-size: 0.875rem; line-height: 1.6; color: var(--color-text-muted); }
-.rr-live__facts b { margin-left: 0.375rem; font-weight: 400; color: var(--color-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.rr-live__facts .rr-lnk { white-space: nowrap; }
 /* Both subject pages: the lede three lines until More (two on a phone), and
-   on a phone a tighter head and facts strip, so a session in progress shows
-   in the first screen without dropping anything. */
+   on a phone a tighter head and facts strip, so the live strip shows in the
+   first screen without dropping anything. */
 .rr-lede.is-clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .rr-lede__more { margin-top: 0.5rem; }
 @media (max-width: 640px) {
@@ -2847,11 +2837,8 @@ a.sv__vfy { text-decoration: none; }
   .sbj .rr-crumbs, .sma .rr-crumbs { margin-bottom: 1.25rem; }
   .sbj .rr-head, .sma .rr-head { padding-bottom: 1rem; }
   .sbj .rr-head .sv__eyebrow, .sma .rr-head .sv__eyebrow { margin-bottom: 0.5rem; }
-  .rr-live { margin-top: 1rem; padding: 0.75rem 1rem 0.875rem; }
   .rr-lede-box ~ .rr-links { margin-top: 0.75rem; }
-  .rr-live__facts { margin-top: 0.5rem; }
 }
-/* The model portfolio's in-progress section opens on the summary, close under the facts strip. */
 /* The latest session, the page's lead (David, 4 Dec): /swarm's one-line live
    strip while a session collects, then the ring and its sleeves beside the
    judge's call, then the signed views. */
