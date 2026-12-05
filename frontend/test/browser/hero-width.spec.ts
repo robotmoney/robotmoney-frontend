@@ -69,7 +69,8 @@ const routes: Array<{
   { path: "/blog", heroSelector: ".blog-idx__hero", titleSelector: ".blog-idx__title", contentMaxWidth: 1280 },
   // RM-197: the announcements' own index, on the same hero and column.
   { path: "/news", heroSelector: ".blog-idx__hero", titleSelector: ".blog-idx__title", contentMaxWidth: 1280 },
-  { path: "/faq", heroSelector: ".faq__hero", titleSelector: ".faq__title", contentMaxWidth: 840 },
+  // /faq takes the site's 80rem page edge since 4 Dec 2026 (RM-224), not its old 840px band.
+  { path: "/faq", heroSelector: ".faq__hero", titleSelector: ".faq__title", contentMaxWidth: 1280 },
 ];
 
 // Padding tolerance (3rem @16px = 48px) added to the content max-width when

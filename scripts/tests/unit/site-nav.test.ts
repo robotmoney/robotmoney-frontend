@@ -57,6 +57,7 @@ describe("navSectionFor", () => {
     ["/tokenomics", "company"],
     ["/skills", "docs"],
     ["/early-access", "vaults"],
+    ["/deposit", "vaults"],
     ["/docs/investment-swarm/api-reference", "docs"],
     ["/changelog", "docs"],
   ])("%s is in %s", (path, key) => {
@@ -118,11 +119,15 @@ describe("the nav markup", () => {
     }
   });
 
+  // RM-224: rmFUND, the Robot Money Vault, is the one vault, and /vault is its
+  // page. rmUSDC is deprecated (30 Nov 2026) and the site stops surfacing it.
   test("the Vaults card names one vault, the Robot Money Vault, with no figure and no sub-vaults", () => {
     const vaults = groups.find((g) => g.key === "vaults")!.chunk;
-    expect(vaults).toContain('<a class="nav__item" href="/swarm/subjects/robotmoney-vault"><span class="nav__item-t">Robot Money Vault</span></a>');
+    expect(vaults).toContain('<a class="nav__item" href="/vault"><span class="nav__item-t">Robot Money Vault</span></a>');
     expect(vaults).not.toContain('href="/vault/');
     expect(vaults).not.toContain("x-text=");
+    expect(html).not.toMatch(/href="\/vault\/[a-z]/);
+    expect(html).not.toMatch(/rmUSDC|Robot Money USDC/);
   });
 
   test("the footer lists every page the nav reaches, and nothing that goes nowhere", () => {
@@ -141,8 +146,10 @@ describe("the nav markup", () => {
     expect(new Set(hrefs).size).toBe(hrefs.length);
   });
 
-  test("the primary action is early access, on its own page", () => {
-    expect(nav).toMatch(/<a href="\/early-access" class="btn-primary[^"]*nav__cta">Request early access<\/a>/);
+  // Deposit, across the board (David, 4 Dec): the deposit page asks for an
+  // early access code, or takes a request for one.
+  test("the primary action is Deposit, on the deposit page", () => {
+    expect(nav).toMatch(/<a href="\/deposit" class="btn-primary[^"]*nav__cta">Deposit<\/a>/);
   });
 
   test("what is not built yet is named, marked, and not a link", () => {
@@ -168,8 +175,9 @@ describe("the nav markup", () => {
 
 // RM-190: the deposit skill's docs are gone, their addresses move to
 // /early-access, and /skills lists the swarm skill alone. RM-146 brought the
-// deposit page back behind early access: no static page links to it, because
-// only a visitor with a code is sent there (lib/access-cta.js).
+// deposit page back behind early access. Since 4 Dec 2026 (David, RM-224) the
+// site's calls to action read Deposit and lead there: the deposit page asks for
+// an early access code, or takes a request for one.
 describe("deposits wait for the vaults", () => {
   const skills = readFileSync(join(pub, "views/skills.html"), "utf8");
 
@@ -187,8 +195,13 @@ describe("deposits wait for the vaults", () => {
     expect(existsSync(join(pub, "skills/swarm-onboarding/SKILL.md"))).toBe(true);
   });
 
-  test("nothing on the site still links to the deposit page or the deposit skill's docs", () => {
+  test("the calls to action lead to the deposit page, and nothing links the deposit skill's docs", () => {
+    const home = readFileSync(join(pub, "views/home.html"), "utf8");
+    const vault = readFileSync(join(pub, "views/robotmoney-vault.html"), "utf8");
+    for (const page of [html, home, vault]) expect(page).not.toMatch(/href="\/early-access"[^>]*class="[^"]*(btn-primary|nav__cta)|class="[^"]*(btn-primary|nav__cta)[^"]*"[^>]*href="\/early-access"/);
+    expect(home.match(/class="btn-primary" href="\/deposit">Deposit/g)?.length).toBe(3);
+    expect(vault).toContain('<a href="/deposit" class="btn-primary">Deposit</a>');
     const pages = [html, ...["home", "tokenomics", "vault", "skills", "faq", "docs"].map((v) => readFileSync(join(pub, `views/${v}.html`), "utf8"))];
-    for (const page of pages) expect(page).not.toMatch(/href="\/(deposit|docs\/skill)\b|href="\/skills#/);
+    for (const page of pages) expect(page).not.toMatch(/href="\/docs\/skill\b|href="\/skills#/);
   });
 });

@@ -1810,6 +1810,9 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
   cursor: pointer; transition: border-color 100ms var(--ease-out-expo), color 100ms var(--ease-out-expo); }
 .rr-copy:hover, .rr-copy.is-copied { border-color: var(--color-text); color: var(--color-text); }
 .rr-copy__i { width: 0.75rem; height: 0.75rem; flex: none; }
+/* Copy turning to Copied must not move the row (David, 5 Dec): the label
+   keeps the longer word's width. */
+.rr-copy > span:last-child { min-width: calc(6ch + 0.6em); text-align: left; }
 .rr-meta__i i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
 /* The live mark stays square beside the round regime dot it would inherit. */
 .rr-meta__i .rm-pulse { width: 0.4rem; height: 0.4rem; border-radius: 0; }
@@ -2878,7 +2881,7 @@ a.sv__vfy { text-decoration: none; }
 /* A table that scrolls on a phone holds its screen-reader labels too. */
 .sbj .rr-tablewrap { position: relative; }
 .sbj__hold tbody th { white-space: nowrap; }
-.sbj__history tbody th a { white-space: nowrap; }
+.sbj__history .mpf__chgrow > th, .sbj__history .mpf__chgrow > td { white-space: nowrap; }
 
 /* ===== RM-224: model portfolio swarm page (/swarm/subjects/robotmoney-allocation) ===== */
 /* Board SubjectModelFinal; its page-local mpf__* rules, under .sma. */
@@ -2901,6 +2904,124 @@ a.sv__vfy { text-decoration: none; }
 .sma__concerns-k { margin: 1rem 0 0.5rem; }
 .sma__disagree-k { margin-top: 1.5rem; }
 .sma__judgement { display: inline-block; margin-top: 1rem; }
+/* A portfolio's swarm recommendation (subject.html): "the memo" (David,
+   5 Dec). One card in both states: the memo on the left is the session's
+   outcome, the roster on the right every seat. Collecting, the memo leads
+   with the time left and holds a ghost of the judge's read; published, the
+   judge's call (the verdict chip the history table uses), its read as a
+   quote, where the analysts split and the judge's concerns. Square corners,
+   hairlines, no shadow; the rail is a step darker than the memo. */
+.sbj__card { border: 1px solid var(--color-border); background: var(--color-surface); }
+.sbj__memo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(17rem, 23rem); border: 1px solid var(--color-border); background: var(--color-surface); }
+.sbj__memo-main { display: flex; flex-direction: column; gap: clamp(1.5rem, 2.6vw, 2rem); min-width: 0; padding: clamp(1.25rem, 3vw, 2.5rem) clamp(1.25rem, 3.2vw, 3rem) clamp(1.25rem, 2.4vw, 2rem); }
+.sbj__memo-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.75rem 1.5rem; }
+.sbj__memo-id > p { margin: 0; }
+.sbj__memo-k { font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-text-soft); }
+.sbj__memo-by { margin-top: 0.375rem !important; font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.04em; color: var(--color-text-muted); }
+.sbj__memo-chip { font-size: 0.75rem; padding: 0.3rem 0.7rem; }
+.sbj__memo-chip i { width: 0.5rem; height: 0.5rem; }
+.sbj__chip-none { border-color: var(--color-border-light); color: var(--color-text-muted); }
+.sbj__memo-body { display: flex; flex-direction: column; gap: clamp(1.5rem, 2.6vw, 2rem); }
+.sbj__memo-sec { display: flex; flex-direction: column; gap: 0.75rem; padding-top: 1.25rem; border-top: 1px solid var(--color-border); }
+.sbj__memo-sh { display: flex; align-items: baseline; gap: 0.5rem; margin: 0; font-family: var(--font-mono); font-size: 0.6875rem; font-weight: 400; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-text-soft); }
+.sbj__memo-sh b { font-weight: 500; color: var(--color-text-muted); }
+.sbj__by-lnk { color: inherit; text-decoration: underline; text-decoration-color: var(--color-link-line); text-underline-offset: 3px; }
+.sbj__by-lnk:hover { color: var(--color-text); }
+.sbj__bar-lnk { font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-text-soft); text-decoration: none; white-space: nowrap; }
+.sbj__bar-lnk:hover, .sbj__bar-lnk:focus-visible { color: var(--color-text); }
+/* Collecting: the time left, set as the memo's figure, its caption on the
+   figure's left edge under it. */
+.sbj__clock > p { margin: 0; }
+.sbj__clock-h { font-size: clamp(1.5rem, 2.4vw, 2rem); font-weight: 500; line-height: 1.2; letter-spacing: -0.015em; color: var(--color-text); }
+.sbj__clock-n { margin-top: 0.75rem !important; font-family: var(--font-display); font-stretch: 75%; font-weight: 700; font-size: clamp(3.5rem, 7vw, 5.5rem); line-height: 0.9; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--color-text); }
+.sbj__clock-t { margin-top: 0.625rem !important; font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.02em; color: var(--color-text-soft); }
+.sbj__clock-next { margin-top: 1.25rem !important; font-size: 1rem; line-height: 1.55; color: var(--color-text-soft); }
+.sbj__ghost > span { display: block; height: 0.875rem; background: var(--color-border); }
+.sbj__ghost > span:last-of-type { width: 62%; }
+.sbj__ghost .sbj__memo-sh b { font-weight: 400; }
+/* Published: the judge's read as a quote, sized by its length. */
+.sbj__quote { position: relative; margin: 0; padding-left: clamp(2.5rem, 4.5vw, 3.5rem); }
+.sbj__qmark { position: absolute; left: 0; top: -0.16em; font-family: var(--font-display); font-style: italic; font-weight: 700; font-size: clamp(4rem, 7vw, 5.25rem); line-height: 1; color: var(--color-text-muted); user-select: none; }
+.sbj__quote p { margin: 0; font-family: var(--font-display); font-style: italic; font-weight: 500; font-size: clamp(1.3125rem, 2vw, 1.75rem); line-height: 1.36; letter-spacing: -0.005em; color: var(--color-text); }
+.sbj__quote--long p { font-size: clamp(1.125rem, 1.6vw, 1.5rem); line-height: 1.42; }
+.sbj__panel-none { margin: 0; font-size: 0.875rem; color: var(--color-text-muted); }
+.sbj__rec-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.sbj__rec-list li { position: relative; padding-left: 1.125rem; font-size: 0.9375rem; line-height: 1.55; color: var(--color-text); }
+.sbj__rec-list li::before { content: ""; position: absolute; left: 0; top: 0.68em; width: 0.375rem; height: 1px; background: var(--color-text-muted); }
+/* Advice only: the memo's footnote (David, 5 Dec). */
+.sbj__advice { display: flex; align-items: center; gap: 0.5rem; margin: auto 0 0; padding-top: 0.25rem; font-size: 0.75rem; line-height: 1.5; color: var(--color-text-muted); }
+.sbj__advice .rm-tip { margin-left: 0; }
+/* The roster: every seat. A segment per seat in the stance filed (a meter,
+   so a bar, not a dot), then each seat as a round dot, its stance and when
+   it filed, its confidence and the signed view. */
+.sbj__roster { display: flex; flex-direction: column; gap: 1rem; min-width: 0; padding: clamp(1.25rem, 2.6vw, 2rem) clamp(1.25rem, 2.2vw, 1.75rem); border-left: 1px solid var(--color-border); background: var(--color-deep); }
+.sbj__roster-top { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.sbj__roster-n { margin: 0; font-family: var(--font-display); font-stretch: 75%; font-weight: 700; font-size: 2.5rem; line-height: 1; font-variant-numeric: tabular-nums; color: var(--color-text); }
+.sbj__live-of { color: var(--color-text-muted); }
+.sbj__meter { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; }
+.sbj__meter i { height: 6px; background: var(--color-border-light); }
+.sbj__roster-tally { display: flex; flex-wrap: wrap; gap: 0.25rem 1.125rem; margin: 0; }
+.sbj__seats-list { list-style: none; margin: 0; padding: 0; border-bottom: 1px solid var(--color-border); }
+.sbj__seats-list li { display: grid; grid-template-columns: 0.625rem minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; padding: 0.625rem 0; border-top: 1px solid var(--color-border); }
+.sbj__seats-list li.is-open { border-top-style: dashed; border-top-color: var(--color-border-light); }
+.sbj__seat-dot { width: 0.625rem; height: 0.625rem; border-radius: 50%; }
+.sbj__seats-list li.is-open .sbj__seat-dot { box-sizing: border-box; border: 1px dashed var(--color-text-muted); }
+.sbj__seat-who { display: flex; flex-direction: column; min-width: 0; }
+.sbj__seat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9375rem; color: var(--color-text); text-decoration: none; }
+.sbj__seat-name:hover, .sbj__seat-name:focus-visible { text-decoration: underline; text-decoration-color: var(--color-link-line); text-underline-offset: 3px; }
+.sbj__seats-list li.is-open .sbj__seat-name { color: var(--color-text-soft); }
+.sbj__seat-meta { font-family: var(--font-mono); font-size: 0.6875rem; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.sbj__seat-end { display: flex; flex-direction: column; align-items: flex-end; }
+.sbj__seat-conf { font-family: var(--font-mono); font-size: 0.8125rem; color: var(--color-text-soft); font-variant-numeric: tabular-nums; }
+.sbj__seats-list li.is-open .sbj__seat-conf { color: var(--color-text-muted); }
+.sbj__seat-read { font-family: var(--font-mono); font-size: 0.6875rem; color: var(--color-text-muted); text-decoration: underline; text-decoration-color: var(--color-link-line); text-underline-offset: 3px; }
+.sbj__seat-read:hover, .sbj__seat-read:focus-visible { color: var(--color-text); }
+.sbj__roster-lnk { margin-top: auto; padding-top: 0.25rem; }
+@media (max-width: 900px) {
+  .sbj__memo { grid-template-columns: minmax(0, 1fr); }
+  .sbj__roster { border-left: 0; border-top: 1px solid var(--color-border); }
+  .sbj__ghost ~ .sbj__ghost { display: none; }
+}
+/* Waiting: no session yet. */
+.sbj__wait { padding: clamp(1.25rem, 3vw, 2.25rem); }
+.sbj__wait-k { margin: 0; font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-text-soft); }
+.sbj__wait-t { margin: 0.5rem 0 0; font-size: 0.9375rem; line-height: 1.55; color: var(--color-text-soft); }
+.sbj__seat-dots { display: inline-flex; flex-wrap: wrap; gap: 0.375rem; }
+.sbj__seat-dots i { width: 0.625rem; height: 0.625rem; border-radius: 50%; border: 1px solid var(--color-text-muted); box-sizing: border-box; }
+.sbj__seat-dots i.is-filed { border: 0; }
+@media (max-width: 640px) {
+  .sbj__quote { padding-left: 0; }
+  .sbj__qmark { position: static; display: block; height: 0.5em; font-size: 3rem; }
+  .sbj__quote p, .sbj__quote--long p { font-size: 1.125rem; line-height: 1.45; }
+}
+#latest .sma__views { margin-top: 3rem; }
+.sbj__regdot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; margin-right: 0.375rem; vertical-align: 0.05em; }
+.sbj__leancell > span { display: inline-flex; align-items: baseline; gap: 0.5rem; }
+.sbj__leancell small { font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
+.sbj__stale { margin: 0 0 1.5rem; }
+/* A history row opens to its session (David, 5 Dec): the stances first,
+   one dot per view in its colour and each count as a figure, the session
+   link where the card keeps it; then the judge's read and, tight, where the
+   analysts split. Its columns are fixed, so opening a row moves none. */
+@media (min-width: 700px) {
+  .sbj__history { table-layout: fixed; }
+  .sbj__c-day { width: 19%; }
+  .sbj__c-part { width: 17%; }
+  .sbj__c-lean { width: 23%; }
+  .sbj__c-reg { width: 19%; }
+  .sbj__c-adv { width: 22%; }
+}
+.sbj__chg .mpf__chgin { display: grid; gap: 1rem; padding: 0.25rem 0 0.5rem; }
+.sbj__chg-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--color-border); }
+.sbj__tally { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem; }
+.sbj__tally-i { display: inline-flex; align-items: baseline; gap: 0.375rem; font-size: 0.8125rem; color: var(--color-text-soft); text-transform: capitalize; }
+.sbj__tally-i b { font-size: 1.125rem; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--color-text); }
+.sbj__tally-conf { text-transform: none; }
+@media (max-width: 640px) { .sbj__tally .sbj__seat-dots { flex-basis: 100%; } }
+.sbj__chg-lede { margin: 0; font-size: 1rem; line-height: 1.6; color: var(--color-text); }
+.sbj__chg .rr-k { margin: 0 0 0.375rem; }
+.sbj__splits { gap: 0.125rem; }
+.sbj__splits li { font-size: 0.875rem; line-height: 1.5; color: var(--color-text-soft); }
 /* Signed views: a count of the seats, its share muted beside it. */
 .rr-table td.sma__part { white-space: nowrap; }
 .rr-table td.sma__part small { display: inline; margin: 0 0 0 0.5rem; font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
@@ -2938,7 +3059,7 @@ a.sv__vfy { text-decoration: none; }
   border-bottom: 1px solid var(--color-border); background: var(--color-void); }
 .mpf .a2-hero__viz { position: absolute; inset: 0; z-index: 0; }
 /* The hero's own rule closes it; the strip under it draws no second line. */
-.mpf .a2-hero + .mpf__body .mpf__meta { border-top: 0; padding-top: 1.125rem; }
+.mpf .a2-hero + .mpf__body .mpf__meta, .vlt .a2-hero + .vlt__body .vlt__meta { border-top: 0; padding-top: 1.125rem; }
 .mpf .a2-hero__viz svg { display: block; width: 100%; height: 100%; }
 .mpf .a2-hero__inner { position: relative; z-index: 2; width: 100%; max-width: 80rem; margin-inline: auto; padding: 7rem 1.5rem 2.5rem; box-sizing: border-box; }
 .mpf .a2-hero__title { margin: 0 0 1.25rem; }
@@ -3172,6 +3293,207 @@ a.sv__vfy { text-decoration: none; }
   .mpf .mpf__changes { min-width: 0; }
   .mpf .mpf__changes th, .mpf .mpf__changes td { white-space: normal; }
   .mpf .mpf__chg { max-width: none; padding-inline: 1rem; }
+}
+
+/* ===== RM-224: Robot Money Vault (/vault) ===== */
+/* The one vault's page (views/robotmoney-vault.html), ported from the
+   VaultFinal board's page-local block. Built on the rr-* record system. */
+.vlt { background: var(--color-void); color: var(--color-text); padding: 0 0 5rem; font-family: var(--font-sans); }
+.vlt .a2-hero { position: relative; width: 100%; min-height: 29rem; display: flex; align-items: center; overflow: hidden; border-bottom: 1px solid var(--color-border); background: var(--color-void); }
+.vlt .a2-hero__viz { position: absolute; inset: 0; z-index: 0; }
+.vlt .a2-hero__viz svg { display: block; width: 100%; height: 100%; }
+/* The text keeps to the left half, so the lede ends before the ring art
+   begins: the column narrows, the text never takes a max-width (RM-217). */
+.vlt .a2-hero__inner { position: relative; z-index: 2; width: 100%; max-width: 80rem; margin-inline: auto; padding: 2.5rem 1.5rem; box-sizing: border-box;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 3rem; }
+.vlt .a2-hero__inner > * { grid-column: 1; }
+.vlt .a2-hero__title { font-family: var(--font-display); font-weight: 700; text-transform: uppercase; letter-spacing: -0.01em; line-height: 1.05; margin: 0 0 1.25rem; }
+.vlt .a2-hero__lede { margin: 0; max-width: none; font-size: 1.0625rem; line-height: 1.65; color: var(--color-text-muted); }
+.vlt__acts { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: center; margin-top: 2rem; }
+/* Full width, its 77rem column set by the padding: the clip edge is then the
+   window's, so a first-column tip nudged inside the page is never cut off. */
+.vlt__body { padding: 0 max(1.5rem, calc((100% - 77rem) / 2)); overflow-x: clip; }
+.vlt__box { margin: 0.5rem 0 0; padding: 0.875rem 1rem; border: 1px solid var(--color-border); background: var(--color-surface); font-size: 0.875rem; line-height: 1.6; color: var(--color-text-soft); }
+.vlt__box .rr-k { display: inline; margin-right: 0.75rem; }
+.vlt__box--warn { border-color: color-mix(in srgb, var(--color-warn) 45%, transparent); }
+.vlt__box--row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; }
+.vlt__box--row .rr-btn { min-height: 2.75rem; }
+.vlt__box .vlt__k--warn { color: var(--color-warn); }
+/* The pilot, the hero's first line: a Beacon point (a point, under 12px),
+   the label in spaced mono caps, the caps in soft text, one quiet link;
+   a hairline under it, no box. */
+/* The pilot (David, 4 Dec): a band the width of the page, over the title and
+   over the art, ringed in Beacon so it cannot be missed. A ring, never a fill. */
+.vlt .a2-hero__inner > .vlt__pilot { grid-column: 1 / -1; }
+.vlt__pilot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem; margin: 0 0 2.5rem; padding: 1rem 1.25rem; border: 1px solid var(--color-beacon); background: var(--color-void); }
+.vlt__pilot-k { display: inline-flex; align-items: center; gap: 0.625rem; font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-text); }
+.vlt__pilot-k i { width: 6px; height: 6px; border-radius: 50%; background: var(--color-beacon); flex: none; }
+.vlt__pilot-t { flex: 1 1 20rem; font-size: 0.875rem; line-height: 1.55; color: var(--color-text-soft); }
+.vlt__pilot-lnk { font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-text-soft); text-decoration: none; border-bottom: 1px solid var(--color-link-line); white-space: nowrap; }
+.vlt__pilot-lnk:hover, .vlt__pilot-lnk:focus-visible { color: var(--color-text); border-bottom-color: var(--color-text); }
+/* The history charts: a caption and the range chips over the frame. */
+.vlt__charthead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; }
+.vlt__fig .rr-area__frame { grid-template-columns: 3.5rem minmax(0, 1fr); grid-template-rows: 18rem 1.75rem; }
+/* Holdings over time: a lane of the regime over the bands, as
+   /model-portfolio sets the judge's lane over its chart. Regime is a reading:
+   its legend swatches are round. */
+.vlt__fig .rr-area__frame.vlt__holdframe { grid-template-rows: 1.25rem 18rem 1.75rem; row-gap: 0.375rem; }
+.vlt__holdframe .rr-area__y, .vlt__holdframe .rr-area__plot { grid-row: 2; }
+.vlt__holdframe .rr-area__x { grid-row: 3; }
+.vlt__lanek { grid-row: 1; grid-column: 1; align-self: center; justify-self: end; padding-right: 0.625rem; font-family: var(--font-mono); font-size: 0.5625rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-text-muted); }
+.vlt__lane { position: relative; grid-row: 1; grid-column: 2; align-self: center; height: 4px; }
+.vlt__lane i { position: absolute; top: 0; bottom: 0; display: block; opacity: 0.85; }
+.vlt__lgreg i { border-radius: 50%; }
+.vlt__tipreg { display: inline-flex; align-items: center; gap: 0.375rem; }
+.vlt__tipreg i { width: 0.4375rem; height: 0.4375rem; border-radius: 50%; }
+/* The vault charts' readout: sized to its content, each line on one line;
+   on a phone it sits inside the plot on the side away from the pointer, as
+   /regime's does. */
+.vlt__fig .rr-area__tip.vlt__tip { width: max-content; min-width: 12rem; }
+.vlt__fig .vlt__tip .rr-area__tip-h, .vlt__fig .vlt__tip li { white-space: nowrap; }
+.vlt__fig .vlt__tip .rr-area__tip-h { gap: 1.5rem; }
+.vlt__fig .vlt__tip li { column-gap: 0.625rem; }
+.vlt__fig .vlt__tip li b { padding-left: 1rem; }
+/* Hover: a point on the line, and the day's column lit across the bands. */
+.vlt__dot { position: absolute; width: 0.5rem; height: 0.5rem; margin: -0.25rem 0 0 -0.25rem; border-radius: 50%; box-sizing: border-box; border: 1px solid var(--color-void); pointer-events: none; }
+.vlt__daycol { position: absolute; top: 0; bottom: 0; min-width: 2px; box-sizing: border-box; background: rgba(237, 239, 241, 0.22); border-inline: 1px solid rgba(237, 239, 241, 0.6); pointer-events: none; }
+@media (max-width: 640px) {
+  .vlt__fig .rr-area__tip.vlt__tip, .vlt__fig .rr-area__tip.vlt__tip.is-left { left: auto !important; right: 0; min-width: 0; transform: none; }
+  .vlt__fig .rr-area__tip.vlt__tip.is-past-mid { left: 0 !important; right: auto; }
+}
+@media (max-width: 640px) { .vlt__fig .rr-area__frame.vlt__holdframe { grid-template-rows: 1.25rem 13rem 1.75rem; } }
+.vlt__nums dd.is-up { color: var(--color-green); }
+.vlt__nums dd.is-down { color: var(--color-warn); }
+@media (max-width: 640px) { .vlt__fig .rr-area__frame { grid-template-rows: 13rem 1.75rem; } }
+.vlt__block { margin-top: 2.25rem; }
+/* A chart with no series yet: the ghost holds the chart's height. */
+.vlt__chart { min-height: 17.75rem; border-bottom: 1px solid var(--color-border-light); }
+.vlt__ring { width: 11.5rem; height: 11.5rem; }
+/* The ring draws in once, cash included, arc after arc; focus is the model
+   portfolio's (.mpf__ring). The legend and the table recede around it. */
+.vlt__ring circle[data-sleeve] { cursor: default; animation: mpf-arc 900ms var(--ease-out-expo) both; }
+.vlt__ring circle[data-sleeve]:nth-child(3) { animation-delay: 100ms; }
+.vlt__ring circle[data-sleeve]:nth-child(4) { animation-delay: 200ms; }
+.vlt__ring circle[data-sleeve]:nth-child(5) { animation-delay: 300ms; }
+.vlt__ring circle[data-sleeve]:nth-child(6) { animation-delay: 400ms; }
+.vlt__ring circle[data-sleeve]:nth-child(7) { animation-delay: 500ms; }
+.vlt__legend li { transition: opacity 140ms var(--ease-out-expo); }
+.vlt__legend li.is-muted { opacity: 0.4; }
+.vlt__hold tbody tr { transition: opacity 140ms var(--ease-out-expo); }
+.vlt__hold tbody tr.is-dim { opacity: 0.4; }
+@media (prefers-reduced-motion: reduce) {
+  .vlt__ring circle[data-sleeve] { animation: none; }
+  .vlt__legend li, .vlt__hold tbody tr { transition: none; }
+}
+.vlt__legend li:last-of-type { border-bottom: 0; }
+.vlt__legend-empty { margin: 0; color: var(--color-text-muted); }
+.vlt__nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: 2.25rem 3rem; margin-top: 2.25rem; }
+.vlt .rr-dl { margin: 0; }
+.vlt .rr-dl > div { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 1rem; padding: 0.625rem 0; border-bottom: 1px solid var(--color-border); font-size: 0.875rem; }
+.vlt .rr-dl > div:last-of-type { border-bottom: 0; }
+.vlt .rr-dl dt { color: var(--color-text-soft); }
+.vlt .rr-dl dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: tabular-nums; text-align: right; color: var(--color-text); }
+.vlt .rr-dl dd.is-empty { color: var(--color-text-muted); }
+.vlt .rr-dl dd.is-text { font-family: var(--font-sans); }
+.vlt__addr { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0.5rem 0.75rem; }
+.vlt__hold, .vlt__model, .vlt__rb { min-width: 44rem; }
+.vlt__hold th, .vlt__hold td, .vlt__model th, .vlt__model td, .vlt__rb th, .vlt__rb td { white-space: nowrap; }
+.vlt__hold i, .vlt__model i { display: inline-block; width: 0.4375rem; height: 0.4375rem; margin-right: 0.5rem; vertical-align: 0.1em; }
+.vlt__hold i.vlt__hollow, .vlt__model i.vlt__hollow { background: transparent; border: 1px solid var(--color-text-muted); box-sizing: border-box; }
+.vlt__hold i.vlt__cash { background: var(--color-text-soft); }
+.vlt__grp th, .vlt__grp td { font-weight: 500; color: var(--color-text); }
+/* A sleeve row opens to its holdings, as /model-portfolio's changes open:
+   the chevron, then the sleeve's swatch and name; closed, its Venue cell
+   names what is inside, in soft text. */
+.vlt__grp { cursor: pointer; }
+.vlt__grp:hover > * { background: var(--color-surface); }
+.vlt__grp--cash { cursor: default; }
+.vlt__grp--cash:hover > * { background: none; }
+.vlt__pick { gap: 0.625rem; font-weight: 500; }
+.vlt__pick i { width: 0.5rem; height: 0.5rem; flex: none; display: inline-block; }
+.vlt__pick--still { display: inline-flex; align-items: center; padding-left: 1.0625rem; }
+/* The Venue column is words: sans on every row. */
+.vlt__hold tbody td:nth-child(2) { font-family: var(--font-sans); }
+.vlt__grp .vlt__inside { font-family: var(--font-sans); font-weight: 400; color: var(--color-text-soft); }
+.vlt__grp.is-open .vlt__inside { color: transparent; }
+.vlt__sub > * { background: color-mix(in srgb, var(--color-surface) 55%, transparent); }
+/* A sleeve opens smoothly: its rows fade and settle in, and fade out. */
+.vlt-sub-enter { transition: opacity 220ms var(--ease-out-expo), transform 220ms var(--ease-out-expo); }
+.vlt-sub-leave { transition: opacity 140ms ease-in; }
+.vlt-sub-from { opacity: 0; transform: translateY(-4px); }
+.vlt__ring figcaption b { font-size: 1.375rem; }
+@media (prefers-reduced-motion: reduce) { .vlt-sub-enter, .vlt-sub-leave { transition: none; } }
+.vlt__hold tbody th[scope="row"] { padding-left: 2.25rem; font-weight: 400; }
+.vlt__hold .vlt__grp--cash th[scope="row"] { padding-left: 0.625rem; font-weight: 500; }
+.vlt__hold .vlt__tot th[scope="row"] { padding-left: 0.625rem; }
+.vlt .q.is-empty, .vlt td.is-empty { color: var(--color-text-muted); }
+.vlt td.vlt__none { text-align: left; white-space: normal; padding-top: 1rem; padding-bottom: 1rem; }
+/* No rebalance rows yet: "No data yet", centred, and nothing under it
+   (David, 4 Dec); the table fits the column, so it reads without scrolling
+   on a phone. */
+.vlt td.vlt__none--center { display: table-cell; text-align: center; padding-top: 2rem; padding-bottom: 2rem; }
+.vlt .vlt__rb--empty { min-width: 0; }
+/* Its five headers fill a 390px screen to the pixel; Linux fonts set "Transactions" 1px wider, so a little slack. */
+@media (max-width: 640px) { .vlt .vlt__rb--empty th { white-space: normal; padding-inline: 0.25rem; } }
+.vlt td.vlt__none--center .rm-nodata__h { color: var(--color-text-muted); }
+/* A rebalance: its number and why it opened; a status that is a reading (a
+   round point: open is the attention point, settled the quiet one). */
+.vlt__rb th small { display: block; margin-top: 0.25rem; font-family: var(--font-sans); font-size: 0.8125rem; font-weight: 400; color: var(--color-text-soft); white-space: normal; }
+.vlt__rbid { font-family: var(--font-mono); }
+.vlt__rbst { display: inline-flex; align-items: center; gap: 0.5rem; }
+.vlt__rbst i { width: 0.4375rem; height: 0.4375rem; border-radius: 50%; background: var(--color-text-muted); }
+.vlt__rbst.is-open i { background: var(--color-beacon); }
+.vlt__tx { font-family: var(--font-mono); font-size: 0.8125rem; }
+.vlt__more { color: var(--color-text-muted); font-size: 0.8125rem; }
+.vlt__more-row { margin: 1rem 0 0; }
+/* Details: reference rows, lighter than a data section. Each row names
+   itself at the subhead size, with what it holds in a muted line beside. */
+.vlt__details .vlt__detail > .rr-disc__btn { flex-wrap: wrap; gap: 0.25rem 1.25rem; padding: 1.125rem 0; }
+.vlt__detail-h { font-size: 1.0625rem; font-weight: 500; color: var(--color-text); }
+.vlt__details .vlt__detail > .rr-disc__btn small { font-size: 0.8125rem; }
+.vlt__details .vlt__detail > .rr-disc__anim > .rr-disc__clip > .rr-disc__body { padding: 1.5rem 0 2rem; }
+.vlt__details .vlt__faq .rr-disc:first-child { border-top: 0; }
+.vlt__tot th, .vlt__tot td { font-weight: 500; color: var(--color-text); }
+.vlt__lede { margin: 0 0 1.5rem; }
+/* The fact sheet (David, 4 Dec): balanced columns, so a short group never
+   leaves a tall gap beside a long one; one type for every value (sans,
+   tabular figures), mono only for an address; a long value reads under its
+   key, left-aligned; an empty group is a muted line, not a row. */
+.vlt__facts { columns: 3 18rem; column-gap: 3.5rem; }
+.vlt__facts > div { break-inside: avoid; margin: 0 0 2.25rem; }
+.vlt__facts .rr-subhead { margin-bottom: 0.25rem; }
+.vlt__facts .rr-dl dd { font-family: var(--font-sans); font-variant-numeric: tabular-nums; }
+.vlt__facts .rr-dl > div.is-long { grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
+.vlt__facts .rr-dl > div.is-long dd { text-align: left; color: var(--color-text-soft); line-height: 1.55; }
+.vlt__facts .vlt__addr a { font-family: var(--font-mono); font-size: 0.8125rem; }
+.vlt__facts .rr-copy { min-height: 1.375rem; padding: 0 0.375rem; }
+.vlt__none { margin: 0.625rem 0 0; font-size: 0.875rem; color: var(--color-text-muted); }
+.vlt__legal { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); gap: 0.75rem 3rem; }
+.vlt__legal p { margin: 0; font-size: 0.875rem; line-height: 1.65; color: var(--color-text-muted); }
+.vlt__faq .rr-disc:last-child > .rr-disc__btn { border-bottom: 0; }
+.vlt__faq p { margin: 0; font-size: 0.875rem; line-height: 1.65; color: var(--color-text-soft); }
+.vlt .rm-chips { align-self: center; }
+.vlt #important { border-bottom: 0; }
+.vlt__updated { margin: 0.75rem 0 0; font-size: 0.875rem; color: var(--color-text-muted); }
+.vlt__aside { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 1.25rem; margin: 0; font-size: 0.875rem; color: var(--color-text-muted); }
+/* Download (CSV) is a button that reads as the record pages' links. */
+.vlt .vlt__linkbtn { padding: 0; border: 0; border-bottom: 1px solid var(--color-link-line); border-radius: 0; background: none; font: inherit; color: var(--color-link); cursor: pointer; }
+.vlt .vlt__linkbtn:hover, .vlt .vlt__linkbtn:focus-visible { border-bottom-color: var(--color-link); }
+.vlt .rr-dl dt .rm-tip__btn--text { font: inherit; color: inherit; }
+.vlt .rm-tip__bub { width: min(24rem, 80vw); max-width: min(24rem, calc(100vw - 2rem)); }
+/* On a phone the bubble is the shared pinned sheet, edge to edge, so a tip
+   keeps to two lines. */
+@media (max-width: 699px) { .vlt .rm-tip__bub { width: auto; max-width: none; } }
+/* Under 900px the ring would sit behind the text: the art drops to a band
+   below it instead. */
+@media (max-width: 899px) {
+  .vlt .a2-hero { flex-direction: column; align-items: stretch !important; min-height: 0; }
+  .vlt .a2-hero__inner { display: block; }
+  .vlt .a2-hero__viz { position: relative; inset: auto; order: 2; height: 11rem; margin-top: -1rem; }
+}
+@media (max-width: 640px) {
+  .vlt .a2-hero__title { font-size: 2.75rem; }
+  .vlt__acts .btn-primary { width: 100%; justify-content: center; }
 }
 
 /* ── Shared patterns (RM-225, the 30 Nov swarm handoff) ─────────────────────

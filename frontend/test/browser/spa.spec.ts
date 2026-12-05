@@ -382,12 +382,15 @@ for (const { path, title } of NOINDEX_STUB_ROUTES) {
   });
 }
 
-test("/vault renders the model portfolio and declares it canonical", async ({ page }) => {
+test("/vault is the Robot Money Vault's own page and declares itself canonical", async ({ page }) => {
+  // Since RM-224 /vault is the one vault's page, not the model portfolio's
+  // Vaults section: its own view, its own canonical, indexed.
   await page.goto("/vault");
-  await expect(page).toHaveURL(/\/model-portfolio(#vaults)?$/);
-  await expect(page.locator("section.mpf")).toHaveCount(1);
+  await expect(page).toHaveURL(/\/vault$/);
+  await expect(page.locator("section.vlt")).toHaveCount(1);
+  await expect(page.locator("#view h1")).toHaveText("Robot Money Vault");
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
-    "href", "https://robotmoney.network/model-portfolio");
+    "href", "https://robotmoney.network/vault");
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /^index, follow/);
 });
 
@@ -398,6 +401,12 @@ test("/allocation moves to /model-portfolio with its query and fragment", async 
   await expect(page).toHaveURL(/\/model-portfolio\?vaults=devnet#targets$/);
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
     "href", "https://robotmoney.network/model-portfolio");
+  // Its old Vaults section (#vaults, and #vault, which archived sessions and
+  // the deposit skill cite) is the Robot Money Vault's page now (RM-224).
+  await page.goto("/allocation?vaults=devnet#vault");
+  await expect(page).toHaveURL(/\/vault\?vaults=devnet$/);
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+    "href", "https://robotmoney.network/vault");
 });
 
 test("the noindex override does not leak onto the next route", async ({ page }) => {
