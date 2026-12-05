@@ -8,9 +8,9 @@
 import { sessionWhen } from "../../lib/session-when.js";
 import { api, ROUTES, path } from "../../lib/api.js";
 import { assetDot } from "./shared.js";
-import { CATEGORICAL, SERIES } from "../../lib/chart-theme.js";
+import { SERIES } from "../../lib/chart-theme.js";
 import { sessionTakes } from "../../lib/session-takes.js";
-import { sessionSummary, bucketHue, BUCKET_ORDER, RETIRED_BUCKETS } from "../../lib/session-summary.js";
+import { sessionSummary, bucketHue, RETIRED_BUCKETS } from "../../lib/session-summary.js";
 import * as weightChange from "../../lib/weight-change.js";
 import { RANGES, inRange, rangeAdds } from "../../lib/timeframe.js";
 import { nearestReading, shareChartSvg, shareChartTicks, shareChartXs } from "../../lib/share-chart.js";
@@ -30,13 +30,12 @@ import {
 
 const OTHER_TOKEN = "other";
 const OTHER_COLOR = "#4a5268";
-// The sleeve hues, retired ones included. An asset in a sleeve wears that
-// sleeve's hue; any other asset takes a categorical hue that is none of these,
-// so a holding never reads as a sleeve it is not in.
-const SLEEVE_HUES = new Set(BUCKET_ORDER.map((k) => bucketHue(k)));
-// Mint first, Beacon after; never grey, which is retired as a data colour
-// (teal, the old first pick, is the Risk-off assets sleeve's since 2 Dec 2026).
-const ASSET_HUES = [SERIES.mint, ...CATEGORICAL.filter((h) => !SLEEVE_HUES.has(h) && h !== SERIES.slate && h !== SERIES.mint)];
+// The hues a holding takes when its sleeve's is spoken for or it has none,
+// contrast first (David, 5 Dec: Woon's chart was four greens, and two pairs
+// of holdings shared one). Greens after, so the largest holdings separate;
+// Beacon last, as warm is a point and should not fill a band; never grey,
+// which is retired as a data colour.
+const ASSET_HUES = [SERIES.violet, SERIES.sand, SERIES.gold, SERIES.emerald, SERIES.mint, SERIES.lime, SERIES.teal, SERIES.beacon];
 // Gold tokens moved to the Gold sleeve (hard_assets) after the framework manifest was
 // written; the manifest still files it under Real World Assets.
 const SLEEVE_OVERRIDES = { GOLD: "hard_assets", PAXG: "hard_assets", XAUT: "hard_assets" };
@@ -154,6 +153,8 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
     // The session row open in the history, and the one folding shut.
     openId: /** @type {string | null} */ (null),
     folding: /** @type {string | null} */ (null),
+    // Set for one switch between open rows: the row left shuts without folding.
+    skipFold: false,
     // The framework's token lists, for each asset's sleeve.
     framework: /** @type {any} */ (null),
 
@@ -359,19 +360,31 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
       }
       return null;
     },
-    // One hue per holding across the ring, the table and the chart. An asset
-    // in a sleeve wears the sleeve's hue; the rest take, in order of size, the
-    // categorical hues no sleeve uses.
+    // One hue per holding across the ring, the table and the chart, and no
+    // two holdings share one. The largest asset in a sleeve wears the
+    // sleeve's hue; the rest take, in order of size, the first hue nobody
+    // wears and no sleeve here claims.
     palette() {
-      const latest = holdingsOf(this.lastReading()).filter((r) => r.priced).sort((a, b) => (b.value || 0) - (a.value || 0)).map((r) => r.token);
-      const charted = this.chartTokensRaw();
-      const tokens = [...new Set([...latest, ...charted, ...holdingsOf(this.lastReading()).map((r) => r.token)])];
+      // Ranked by each holding's largest value in any reading, the latest
+      // included, so a band that fills the chart gets an early hue even when
+      // it is small today, and a hue never changes with the chart's range.
+      /** @type {Map<string, number>} */
+      const peak = new Map();
+      for (const snap of [...this.snapshots, this.lastReading()]) {
+        for (const r of holdingsOf(snap)) peak.set(r.token, Math.max(peak.get(r.token) ?? 0, r.priced ? Number(r.value) || 0 : 0));
+      }
+      const tokens = [...peak.keys()].sort((a, b) => /** @type {number} */ (peak.get(b)) - /** @type {number} */ (peak.get(a)));
       /** @type {Record<string, string>} */
       const out = {};
-      let k = 0;
+      const used = new Set();
+      const claimed = new Set(tokens.map((t) => this.sleeveOf(t)).filter(Boolean).map((b) => bucketHue(/** @type {string} */ (b))));
       for (const t of tokens) {
         const sleeve = this.sleeveOf(t);
-        out[t] = sleeve ? bucketHue(sleeve) : ASSET_HUES[k++ % ASSET_HUES.length];
+        const own = sleeve ? bucketHue(sleeve) : "";
+        const hue = own && !used.has(own) ? own
+          : ASSET_HUES.find((h) => !used.has(h) && !claimed.has(h)) || ASSET_HUES.find((h) => !used.has(h)) || ASSET_HUES[used.size % ASSET_HUES.length];
+        used.add(hue);
+        out[t] = hue;
       }
       return out;
     },
@@ -774,10 +787,6 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
       if (this.isWeights()) return "Hold keeps the targets; Update moves them to the swarm’s weights. Both are advice: signers apply changes.";
       return `Update: the read is sound to act on. Hold: not yet. Advice only: ${this.whoDecides()} what changes.`;
     },
-    stanceTip(/** @type {string} */ st) {
-      const k = String(st || "neutral");
-      return `${k[0].toUpperCase()}${k.slice(1)}: the analyst's own call on ${this.subject?.name || "this subject"}, one of five from bearish to bullish.`;
-    },
     noJudgementTip() { return "The judge filed no judgement for this session, so it carries no advice."; },
     // The judge's concerns, exactly as recorded.
     concerns(/** @type {any} */ s) {
@@ -816,12 +825,17 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
       const n = keys.reduce((t, k) => t + counts[k], 0);
       return { dots, words, n };
     },
-    // The stance most analysts filed: the swarm's view.
-    swarmView(/** @type {any} */ s, /** @type {any[]} */ takes = []) {
+    // The stance most analysts filed: a count, not an average. Two stances
+    // tied read as Split, never as whichever the record lists first.
+    topStances(/** @type {any} */ s, /** @type {any[]} */ takes = []) {
       const counts = this.stanceCounts(s, takes);
-      let best = "";
-      for (const k of Object.keys(counts)) if (!best || counts[k] > counts[best]) best = k;
-      return best ? best[0].toUpperCase() + best.slice(1) : "";
+      const top = Math.max(0, ...Object.values(counts));
+      return top ? Object.keys(counts).filter((k) => counts[k] === top).sort((a, b) => stanceRank(a) - stanceRank(b)) : [];
+    },
+    swarmView(/** @type {any} */ s, /** @type {any[]} */ takes = []) {
+      const top = this.topStances(s, takes);
+      if (!top.length) return "";
+      return top.length > 1 ? "Split" : top[0][0].toUpperCase() + top[0].slice(1);
     },
     regimeOf(/** @type {any} */ s) {
       const r = s?.regimeSummary?.regime;
@@ -835,58 +849,7 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
     },
     signedLabel(/** @type {any} */ s, /** @type {number} */ n) {
       const seats = this.seats(s);
-      return seats ? `${n} of ${Math.max(seats, n)}` : String(n);
-    },
-    verifiedCount() { return this.latestTakes.filter((t) => t.verified === true).length; },
-    // The badge over the signed views: how many check out, or that they were
-    // archived before members signed, which is neither a pass nor a failure.
-    verifyBadge() {
-      const n = this.latestTakes.length;
-      if (n && this.latestTakes.every((t) => t.archival)) return { cls: "sv__vfy--arch", label: "archived", tip: this.verifyTip(false, true), path: this.verifyPath(false, true) };
-      const ok = this.verifiedCount();
-      return { cls: ok < n ? "sv__vfy--bad" : "", label: `${ok} of ${n} verified`, tip: this.verifyTip(true, false), path: this.verifyPath(true, false) };
-    },
-    meanConfidence() {
-      const m = Number(this.rec(this.latest())?.meanConfidence);
-      if (Number.isFinite(m) && m > 0) return this.fmtPct(m);
-      const c = this.latestTakes.map((t) => Number(t.confidence)).filter((v) => Number.isFinite(v) && v > 0);
-      return c.length ? this.fmtPct(c.reduce((a, b) => a + b, 0) / c.length) : "–";
-    },
-    // The signed views, loudest first, each with the lens its analyst declared.
-    viewRows() {
-      return this.leadTakes().slice().sort((a, b) => Number(b.confidence || 0) - Number(a.confidence || 0)).map((t) => {
-        const m = this.memberById(t.memberId) || this.memberById(t.memberHandle);
-        const biases = Array.isArray(m?.biases) ? m.biases.filter(Boolean) : [];
-        const op = String(m?.operator || "").trim();
-        return {
-          key: t.id,
-          name: t.memberName || m?.name || t.memberHandle || t.memberId,
-          href: this.memberHref(t.memberHandle || t.memberId),
-          stance: t.stance,
-          confidence: this.fmtPct(t.confidence),
-          lens: String(m?.lens || "").trim(),
-          biases: biases.length ? `Stated biases: ${biases.join(", ")}.` : "",
-          operator: operatorName(op) || "",
-          read: this.takeHref(t),
-          readLabel: `Read ${t.memberName || m?.name || "the analyst"}'s signed view in the session of ${this.fmtDay(this.whenOf(this.leadRow()))}`,
-        };
-      });
-    },
-    // Whether a lens is cut short by its one line: its text, measured whole,
-    // against the box it sits in. (scrollWidth would count the button's
-    // invisible hit area.)
-    isCut(/** @type {HTMLElement} */ tip) {
-      const b = tip?.querySelector?.("button");
-      if (!b || !b.clientWidth) return false;
-      const r = document.createRange();
-      r.selectNodeContents(b);
-      return r.getBoundingClientRect().width > b.clientWidth + 1;
-    },
-    // A lens's tip: the whole lens when the cell cuts it, then its biases.
-    lensTip(/** @type {any} */ v, /** @type {boolean} */ cut) {
-      if (!cut) return v.biases;
-      if (!v.biases) return v.lens;
-      return `${v.lens}${/[.!?]$/.test(v.lens) ? "" : "."} ${v.biases}`;
+      return seats ? `${n}/${Math.max(seats, n)}` : String(n);
     },
     // ── the recommendation on a portfolio ─────────────────────────────────
     // Analysts file a stance and prose on a portfolio, never weights, so the
@@ -904,7 +867,7 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
     openQuestions(/** @type {any} */ s) { return this.disagreements(s); },
     // A recommendation is advice: whoever runs the portfolio decides, and trades.
     adviceOnly() {
-      if (this.isVault()) return "The vault's signers decide whether to act, and rebalance by hand.";
+      if (this.isVault()) return "The vault's signers decide whether to act, and rebalance accordingly.";
       return `${this.operatorDisplay() || "Its operator"} decides whether to act, and makes any trade itself.`;
     },
     // The seats of the session collecting: one dot each, a filed view in its
@@ -919,30 +882,118 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
       const seats = Math.max(this.seats(this.collecting) || 0, filed.length);
       return [...filed, ...Array.from({ length: seats - filed.length }, (_, i) => ({ key: `o${i}`, filed: false, color: "" }))];
     },
-    // Each analyst under the stance it filed, bearish to bullish.
-    stanceColumns() {
-      const rows = this.viewRows();
-      return [...STANCE_ORDER].reverse().map((k) => ({
-        key: k,
-        label: k[0].toUpperCase() + k.slice(1),
-        color: stanceColor(k),
-        members: rows.filter((v) => String(v.stance || "").toLowerCase() === k).map((v) => ({ key: v.key, name: v.name, href: v.href })),
-      }));
+    // A session's stances, bearish to bullish, each with its count and hue.
+    stanceTally(/** @type {any} */ s, /** @type {any[]} */ takes = []) {
+      const counts = this.stanceCounts(s, takes);
+      return [...STANCE_ORDER].reverse().filter((k) => counts[k] > 0).map((k) => ({ key: k, n: counts[k], color: stanceColor(k) }));
     },
-    leadLean() { return this.swarmView(this.leadRow(), this.leadTakes()); },
+    // One dot per filed view, in its stance, in the tally's order.
+    tallyDots(/** @type {any} */ s) {
+      return this.stanceTally(s).flatMap((t) => Array.from({ length: t.n }, (_, i) => ({ key: `${t.key}${i}`, color: t.color })));
+    },
+    // How much of the session's window has run, 0 to 100.
+    windowPct(/** @type {any} */ s) {
+      const from = ms(s?.openedAt ?? s?.generatedAt), to = ms(s?.windowClosesAt);
+      if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return 0;
+      return Math.round(Math.min(1, Math.max(0, (Date.now() - from) / (to - from))) * 100);
+    },
     // A session's mean confidence, as the judge recorded it.
     confOf(/** @type {any} */ s) {
       const m = Number(this.rec(s)?.meanConfidence);
       return Number.isFinite(m) && m > 0 ? this.fmtPct(m) : "";
     },
-    /** @param {any} s */
-    openRow(s) { this.openId = this.openId === s.id ? null : s.id; },
-    // "5 of 8": the analysts who filed the stance most filed, of those who filed.
+    // When the judge's call went out: the session's publication.
+    judgedAt(/** @type {any} */ s) { return s?.publishedAt || this.rec(s)?.judge?.draw?.drawn_at || ""; },
+
+    // ── the roster: every seat of the session leading ────────────────────
+    // Signed views against the seats: "7/9".
+    rosterCount() {
+      const s = this.leadRow();
+      const n = this.collecting ? this.seatDots().filter((d) => d.filed).length : Number(s?.takeCount ?? this.stanceDots(s, this.latestTakes).n) || 0;
+      const seats = this.seats(s);
+      return { n, of: seats ? Math.max(seats, n) : 0 };
+    },
+    // One segment per seat: a filed view in its stance, bearish to bullish,
+    // then the seats with none.
+    meterSegs() {
+      if (this.collecting) return this.seatDots().map((d) => ({ key: d.key, color: d.filed ? d.color : "" }));
+      const { n, of } = this.rosterCount();
+      const segs = this.stanceTally(this.latest(), this.latestTakes)
+        .flatMap((t) => Array.from({ length: t.n }, (_, i) => ({ key: `${t.key}${i}`, color: t.color })));
+      for (let i = segs.length; i < n; i++) segs.push({ key: `f${i}`, color: "var(--color-text-soft)" });
+      for (let i = segs.length; i < of; i++) segs.push({ key: `o${i}`, color: "" });
+      return segs;
+    },
+    // The stances filed so far, with the mean confidence.
+    rosterTally() {
+      const s = this.leadRow();
+      const takes = this.leadTakes();
+      const items = this.stanceTally(s, takes);
+      let conf = this.collecting ? "" : this.confOf(s);
+      if (!conf) {
+        const c = takes.map((t) => Number(t.confidence)).filter((v) => Number.isFinite(v) && v > 0);
+        conf = c.length ? this.fmtPct(c.reduce((a, b) => a + b, 0) / c.length) : "";
+      }
+      return { items, conf };
+    },
+    // Every seat: the views in the order they were filed, then the seats
+    // still to file (or, once published, that filed none).
+    rosterRows() {
+      const s = this.leadRow();
+      if (!s) return [];
+      const day = (/** @type {unknown} */ v) => { const t = ms(v); return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : ""; };
+      const opened = day(s.openedAt ?? s.generatedAt ?? s.date);
+      const at = (/** @type {unknown} */ v) => {
+        const t = ms(v);
+        if (!Number.isFinite(t)) return "";
+        const d = new Date(t);
+        const hm = `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+        return day(v) === opened ? hm : `${this.fmtDayShort(v)}, ${hm}`;
+      };
+      const filed = this.leadTakes().slice()
+        .sort((a, b) => (ms(a.receivedAt) || 0) - (ms(b.receivedAt) || 0))
+        .map((t) => {
+          const m = this.memberById(t.memberId) || this.memberById(t.memberHandle);
+          const name = t.memberName || m?.name || t.memberHandle || t.memberId;
+          const st = String(t.stance || "");
+          return {
+            key: t.id, filed: true, name,
+            href: this.memberHref(t.memberHandle || t.memberId),
+            color: stanceColor(t.stance),
+            meta: [st ? st[0].toUpperCase() + st.slice(1) : "", at(t.receivedAt)].filter(Boolean).join(" · "),
+            conf: this.fmtPct(t.confidence),
+            read: this.takeHref(t),
+            readLabel: `Read ${name}'s signed view in the session of ${this.fmtDay(this.whenOf(s))}`,
+          };
+        });
+      const pending = this.collecting && this.windowLeft(this.collecting);
+      const open = (this.collecting ? this.stillToFile() : this.absentRows())
+        .map((m) => ({ key: `o-${m.id}`, filed: false, name: m.name, href: m.href, color: "", meta: pending ? "Not filed yet" : "No view", conf: "", read: "", readLabel: "" }));
+      return [...filed, ...open];
+    },
+    /** @param {any} s @param {Event} [ev] */
+    openRow(s, ev) {
+      const was = this.openId;
+      if (was == null || was === s.id) { this.openId = was === s.id ? null : s.id; return; }
+      // Another row is open: it shuts at once rather than folding, and the
+      // page scrolls by what it took away, so the row clicked stays put.
+      const body = /** @type {HTMLElement | null} */ (ev?.currentTarget instanceof Element ? ev.currentTarget.closest("tbody") : null);
+      const before = body?.getBoundingClientRect().top;
+      this.skipFold = true;
+      this.openId = s.id;
+      // Before the next paint, after Alpine has swapped the rows ($nextTick
+      // waits on a timer, which let one frame show the jump).
+      requestAnimationFrame(() => {
+        const after = body?.getBoundingClientRect().top;
+        if (before != null && after != null && Math.abs(after - before) > 1) scrollBy({ top: after - before, behavior: "instant" });
+      });
+    },
+    // "5/8": the analysts who filed the stance most filed, of those who filed.
     leanCount(/** @type {any} */ s) {
       const counts = this.stanceCounts(s);
       const n = Object.values(counts).reduce((a, b) => a + b, 0);
       const top = Math.max(0, ...Object.values(counts));
-      return n ? `${top} of ${n}` : "";
+      return n ? `${top}/${n}` : "";
     },
 
     // ── the lead: the session collecting, else the latest published ───────
@@ -958,13 +1009,13 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
         .filter((m) => !isJudge(m) && (m.status ?? "active") === "active" && !filed.has(m.id) && !filed.has(m.handle))
         .map((m) => ({ id: m.id, name: m.name || m.handle || m.id, href: this.memberHref(m.handle || m.id) }));
     },
-    // Signed views as a count of the seats and its share: "8 of 9", "89%".
+    // Signed views as a count of the seats and its share: "8/9", "89%".
     // Stance dots stop reading past a dozen analysts (David, 4 Dec).
     participation(/** @type {any} */ s, /** @type {number} */ n) {
       const seats = this.seats(s);
       if (!seats) return { text: String(n), share: "" };
       const of = Math.max(seats, n);
-      return { text: `${n} of ${of}`, share: `${Math.round((n / of) * 100)}%` };
+      return { text: `${n}/${of}`, share: `${Math.round((n / of) * 100)}%` };
     },
     absentRows() {
       return analystAbsent(this.rec(this.latest()), this.members).map((id) => ({ id, name: this.memberById(id)?.name || id, href: this.memberHref(id) }));
