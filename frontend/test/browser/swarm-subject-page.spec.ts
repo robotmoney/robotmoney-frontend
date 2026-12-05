@@ -52,9 +52,9 @@ function session(n: number, over: Record<string, unknown> = {}): Session {
   };
 }
 const TAKES = [
-  { id: "t-athena", memberId: "m-athena", memberHandle: "athena", memberName: "Athena", stance: "cautious", confidence: 0.64, verified: true, archival: false, body: "" },
-  { id: "t-woon", memberId: "m-woon", memberHandle: "woon", memberName: "Woon", stance: "cautious", confidence: 0.42, verified: true, archival: false, body: "" },
-  { id: "t-dual", memberId: "m-dual", memberHandle: "dualmint", memberName: "DualMint", stance: "neutral", confidence: 0.7, verified: true, archival: false, body: "" },
+  { id: "t-athena", memberId: "m-athena", memberHandle: "athena", memberName: "Athena", stance: "cautious", confidence: 0.64, verified: true, archival: false, body: "", receivedAt: "2026-01-01T06:53:00.000Z" },
+  { id: "t-woon", memberId: "m-woon", memberHandle: "woon", memberName: "Woon", stance: "cautious", confidence: 0.42, verified: true, archival: false, body: "", receivedAt: "2026-01-01T09:25:00.000Z" },
+  { id: "t-dual", memberId: "m-dual", memberHandle: "dualmint", memberName: "DualMint", stance: "neutral", confidence: 0.7, verified: true, archival: false, body: "", receivedAt: "2026-01-01T06:52:00.000Z" },
 ];
 
 interface Stub {
@@ -149,13 +149,14 @@ test("holdings read today: the ring, the table and the chart share one holding i
   await expect(rows.locator("th")).toHaveText(["WOON", "PEAQ", "USDC"]);
   await expect(page.locator(".sbj__hold tfoot")).toContainText("$43,915");
   // An asset in a sleeve wears the sleeve's hue (USDC: Risk-off assets,
-  // teal); one in no live sleeve wears a hue no sleeve uses, and never grey,
-  // which is retired as a data colour.
+  // teal). The rest never wear the hue of a sleeve held here, and no two
+  // holdings share one (David, 5 Dec: Woon's chart was four greens); never
+  // grey, which is retired as a data colour.
   const swatch = (token: string) => page.locator(".sbj__hold tbody th").filter({ hasText: new RegExp(`^${token}$`) }).locator("i").evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(await swatch("USDC")).toBe("rgb(95, 179, 161)");
-  const sleeveHues = ["rgb(95, 179, 161)", "rgb(181, 224, 90)", "rgb(155, 123, 240)", "rgb(240, 220, 160)", "rgb(232, 166, 64)"];
-  expect(sleeveHues).not.toContain(await swatch("WOON"));
-  expect(sleeveHues).not.toContain(await swatch("PEAQ"));
+  const hues = [await swatch("WOON"), await swatch("PEAQ"), await swatch("USDC")];
+  expect(new Set(hues).size).toBe(3);
+  expect(hues).not.toContain("rgb(126, 136, 158)");
   expect(await swatch("WOON")).not.toBe(await swatch("PEAQ"));
   for (const t of ["WOON", "PEAQ"]) expect(await swatch(t)).not.toBe("rgb(126, 136, 158)");
 
@@ -203,7 +204,7 @@ test("our own subjects link to their product page, never to a homepage", async (
   await expect(page.locator(".sbj .sv__eyebrow")).toHaveText("Portfolio");
   await expect(page.locator(".sbj .rr-meta").first()).toContainText("Operator RM Protocol Labs");
   // The vault's advice line names who acts on it.
-  await expect(page.locator("#latest .sbj__advice")).toHaveText(/Advice only\s*The vault's signers decide whether to act, and rebalance by hand\./);
+  await expect(page.locator("#latest .sbj__advice-t")).toHaveText("Advice only. The vault's signers decide whether to act, and rebalance accordingly.");
   await expect(page.locator(".sbj .rr-head .rr-links a")).toHaveCount(1);
   await expect(page.locator(".sbj .rr-head .rr-links a")).toHaveAttribute("href", "/vault");
   await expect(page.locator('.sbj a[href*="robotmoney.net"], .sbj a[href*="/allocation"]')).toHaveCount(0);
@@ -259,102 +260,113 @@ test("a holding with no price keeps its amount and leaves the ring and the total
   await expect(page.locator("#holdings .rr-note")).toContainText("No price for WOON");
 });
 
-// David, 4 Dec: on a portfolio the swarm gives a recommendation in words. The
-// card leads with the call, the judge's read as a quote, where the analysts
-// split and the judge's concerns; the advice line sits under it.
-test("the recommendation: the call, the judge's read as a quote, the split and the concerns, then each analyst", async ({ page }) => {
+// David, 5 Dec: "the memo". On a portfolio the swarm gives a recommendation
+// in words: the judge's call as the verdict chip, its read as a quote, where
+// the analysts split and its concerns; beside it the roster of every seat,
+// which replaces the signed-views table.
+test("the recommendation: the call, the judge's read as a quote, the split and the concerns, beside every seat", async ({ page }) => {
   await stub(page, { subject: WOON, snapshots: [], sessions: [session(0), session(1), session(2)] });
   await open(page, "woon");
   const latest = page.locator("#latest");
   await expect(latest.locator(".rr-sec__h")).toHaveText("Swarm recommendation");
-  const card = latest.locator(".sbj__rec");
-  await expect(card.locator(".sbj__verdict-w")).toHaveText("Hold");
-  await expect(card.locator(".sbj__rec-by")).toContainText("Judge Themis");
-  await expect(card.locator(".sbj__rec-by a")).toHaveAttribute("href", "/swarm/judgements/300");
-  await expect(card.locator(".sbj__bar-lnk")).toHaveAttribute("href", /\/swarm\/sessions\/00000000-0000-4000-8000-000000000000$/);
+  const memo = latest.locator(".sbj__memo-main");
+  await expect(memo.locator(".rr-advice-badge--hold")).toHaveText("Hold");
+  await expect(memo.locator(".sbj__memo-by")).toContainText("Judge Themis");
+  await expect(memo.locator(".sbj__memo-by a")).toHaveAttribute("href", "/swarm/judgements/300");
   // The read is the rationale's first sentence, nothing after it.
-  await expect(card.locator(".sbj__quote p")).toHaveText("The take set supports a cautious read of Woon Treasury: hold the book and slow the flywheel.");
-  await expect(card).not.toContainText("cohere in prose");
-  await expect(card.locator("#split-h")).toContainText("Where the analysts split");
-  await expect(card.locator(".sbj__rec-list").first().locator("li")).toHaveText(["Whether Woon should cut risk now"]);
-  await expect(card.locator(".sbj__rec-list").last().locator("li")).toHaveText(["The brief omits the hourly rows.", "Woon's read is thin."]);
-  await expect(latest.locator(".sbj__advice")).toHaveText(/Advice only\s*peaq decides whether to act, and makes any trade itself\./);
+  await expect(memo.locator(".sbj__quote p")).toHaveText("The take set supports a cautious read of Woon Treasury: hold the book and slow the flywheel.");
+  await expect(memo).not.toContainText("cohere in prose");
+  await expect(memo.locator("#split-h")).toContainText("Where the analysts split");
+  await expect(memo.locator(".sbj__rec-list").first().locator("li")).toHaveText(["Whether Woon should cut risk now"]);
+  await expect(memo.locator(".sbj__rec-list").last().locator("li")).toHaveText(["The brief omits the hourly rows.", "Woon's read is thin."]);
+  await expect(memo.locator(".sbj__advice-t")).toHaveText("Advice only. peaq decides whether to act, and makes any trade itself.");
   // The verdict explains itself, in what the call means for a book the swarm does not run.
-  await card.locator(".sbj__verdict-w").hover();
-  await expect(card.locator(".sbj__verdict .rm-tip__bub")).toBeVisible();
-  await expect(card.locator(".sbj__verdict .rm-tip__bub")).toHaveText("The judge advises against acting on this read yet. Advice only: peaq decides what changes.");
+  await memo.locator(".sbj__memo-head .rm-tip__btn").hover();
+  await expect(memo.locator(".sbj__memo-head .rm-tip__bub")).toBeVisible();
+  await expect(memo.locator(".sbj__memo-head .rm-tip__bub")).toHaveText("The judge advises against acting on this read yet. Advice only: peaq decides what changes.");
   await expect(page.locator(".sbj__history thead .rm-tip__bub").last()).toContainText("Advice only: peaq decides");
-  // No donut for stances: the analysts under the stance each filed.
-  await expect(latest.locator(".sbj__stancering, .sv__wdonut")).toHaveCount(0);
-  await expect(latest.locator(".sbj__stand-col").first().locator(".sbj__stand-h")).toContainText("Bearish");
-  await expect(latest.locator(".sbj__stand-col", { hasText: "Cautious" }).locator("li")).toHaveText(["Athena", "Woon"]);
-  await expect(latest.locator(".sbj__stand-col", { hasText: "Neutral" }).locator("li")).toHaveText(["DualMint"]);
+  // No donut, no stance board and no signed-views table: the roster carries them.
+  await expect(latest.locator(".sbj__stancering, .sv__wdonut, .sbj__standcard, .sbj__views")).toHaveCount(0);
+  // The footer links the disclaimer; the page repeats none (David, 5 Dec).
+  await expect(page.locator(".rm-disclaimer")).toHaveCount(0);
 
-  const views = latest.locator(".sbj__views tbody tr");
-  await expect(views.locator("th")).toHaveText(["DualMint", "Athena", "Woon"]);
-  await expect(views.nth(0)).toContainText("Not stated");
-  await expect(views.nth(1).locator(".sbj__lens")).toContainText("quant risk");
-  await expect(views.nth(1).locator(".sbj__lens .rm-tip__bub")).toHaveText(/^Stated biases: pro-diversification, pro-drawdown-survival\.$/);
-  await views.nth(1).locator(".sbj__lens-t").hover();
-  await expect(views.nth(1).locator(".sbj__lens .rm-tip__bub")).toBeVisible();
-  const woonLens = views.nth(2).locator(".sbj__lens-t");
-  expect((await woonLens.boundingBox())!.height).toBeLessThan(30);
-  await woonLens.hover();
-  await expect(views.nth(2).locator(".sbj__lens .rm-tip__bub")).toBeVisible();
-  await expect(views.nth(2).locator(".sbj__lens .rm-tip__bub")).toHaveText(/^Woon, peaq's social media intern.*first person\. Stated biases: openly-conflicted\.$/);
-  await expect(views.nth(1).locator("td").nth(0).locator(".rm-tip__bub")).toHaveText("Cautious: the analyst's own call on Woon Treasury, one of five from bearish to bullish.");
-  await expect(views.nth(1)).toContainText("RM Protocol Labs");
-  const read = views.nth(1).locator("a", { hasText: "Read" });
+  // The roster: every seat, the views in filing order, then the seat with none.
+  const roster = latest.locator(".sbj__roster");
+  await expect(roster.locator(".sbj__roster-n")).toHaveText("3/4");
+  await expect(roster.locator(".sbj__meter i")).toHaveCount(4);
+  await expect(roster.locator(".sbj__roster-tally .sbj__tally-i").first()).toHaveText(/^\s*2\s*cautious\s*$/);
+  await expect(roster.locator(".sbj__tally-conf")).toHaveText(/^\s*62%\s*mean confidence\s*$/);
+  const seats = roster.locator(".sbj__seats-list li");
+  await expect(seats.locator(".sbj__seat-name")).toHaveText(["DualMint", "Athena", "Woon", "Minds by Animoca Brands"]);
+  await expect(seats.nth(0).locator(".sbj__seat-meta")).toHaveText(/^Neutral · .*06:52$/);
+  await expect(seats.nth(1).locator(".sbj__seat-conf")).toHaveText("64%");
+  await expect(seats.nth(3)).toHaveClass(/is-open/);
+  await expect(seats.nth(3).locator(".sbj__seat-meta")).toHaveText("No view");
+  await expect(seats.nth(3).locator(".sbj__seat-read")).toHaveCount(0);
+  const read = seats.nth(1).locator(".sbj__seat-read");
   await expect(read).toHaveAttribute("href", "/swarm/takes/t-athena");
   await expect(read).toHaveAttribute("aria-label", /^Read Athena's signed view in the session of \w+ \d+, \d{4}$/);
-  await expect(latest.locator(".rr-note", { hasText: "No view from" })).toContainText("No view from Minds by Animoca Brands.");
+  // The stance is a round dot in its hue: a reading, never a square.
+  const dot = await seats.nth(1).locator(".sbj__seat-dot").evaluate((el) => ({ w: el.getBoundingClientRect().width, r: getComputedStyle(el).borderRadius }));
+  expect(dot.w).toBeGreaterThan(4);
+  expect(dot.r).toBe("50%");
+  await expect(roster.locator(".sbj__roster-lnk")).toHaveAttribute("href", /\/swarm\/sessions\/00000000-0000-4000-8000-000000000000$/);
 
   // The history: one row per session, advice as a badge, and none where no judgement was filed.
   const hist = page.locator(".sbj__history tbody tr.mpf__chgrow");
   await expect(hist).toHaveCount(3);
   await expect(hist.nth(1).locator(".rr-advice-badge--update")).toHaveText("Update");
   await expect(hist.nth(2)).toContainText("No judgement");
-  await expect(hist.first().locator("td.sma__part")).toHaveText(/^\s*\d+ of \d+\s*\d+%\s*$/);
-  await expect(hist.first().locator(".sbj__leancell")).toContainText("Cautious");
-  const dot = await hist.first().locator(".sma__regcell i").first().evaluate((el) => {
+  await expect(hist.first().locator("td.sma__part")).toHaveText(/^\s*\d+\/\d+\s*\d+%\s*$/);
+  await expect(hist.first().locator(".sbj__leancell")).toHaveText(/^\s*Cautious\s*2\/3\s*$/);
+  const regDot = await hist.first().locator(".sma__regcell i").first().evaluate((el) => {
     const cs = getComputedStyle(el);
     return { w: el.getBoundingClientRect().width, r: cs.borderRadius };
   });
-  expect(dot.w).toBeGreaterThan(4);
-  expect(dot.r).toBe("50%");
+  expect(regDot.w).toBeGreaterThan(4);
+  expect(regDot.r).toBe("50%");
   // A row opens in place to its session's recommendation, and links the session.
   await hist.nth(1).locator("td").first().click();
   const detail = page.locator(".sbj__history .sbj__chg:not(.is-folding)");
   await expect(detail.locator(".sbj__chg-lede")).toHaveText("The take set supports a cautious read of Woon Treasury: hold the book and slow the flywheel.");
   await expect(detail).toContainText("Whether Woon should cut risk now");
-  await expect(detail).toContainText("Mean confidence 62%");
+  // The stances in colour, one dot per view, each count a figure.
+  await expect(detail.locator(".sbj__tally .sbj__seat-dots i")).toHaveCount(3);
+  await expect(detail.locator(".sbj__tally-i").first()).toHaveText(/^\s*2\s*cautious\s*$/);
+  await expect(detail.locator(".sbj__tally-conf")).toHaveText(/^\s*62%\s*mean confidence\s*$/);
   await expect(detail.locator("a", { hasText: "See full session" })).toHaveAttribute("href", /\/swarm\/sessions\/00000000-0000-4000-8000-000000000001$/);
   await expect(hist.nth(1).locator(".mpf__rowpick")).toHaveAttribute("aria-expanded", "true");
 });
 
-// David, 4 Dec: as the model portfolio's swarm page, one section leads,
-// first after the facts strip: /swarm's live strip, the judge's call pending,
-// who is still to file and the signed views so far. No second block.
+// David, 5 Dec: the same card while the session collects. The memo leads
+// with the time left and holds the finished memo's sections as ghosts; the
+// roster shows the views so far, then the seats still to file.
 test("a session in progress: the recommendation waits, the seats so far, who is still to file", async ({ page }) => {
   const open1 = session(9, { id: "c0ffee00-0000-4000-8000-000000000000", state: "collecting", date: iso(0), openedAt: `${iso(0)}T06:52:00.000Z`, publishedAt: null,
     windowClosesAt: new Date(Date.now() + 20 * 3600_000).toISOString(), swarmRecommendation: null, takeCount: 2 });
   await stub(page, { subject: WOON, snapshots: [], sessions: [session(0)], collecting: open1 });
   await open(page, "woon");
   const latest = page.locator("#latest");
-  const wait = latest.locator(".sbj__wait");
-  await expect(wait.locator(".rm-sphase")).toHaveText("collecting");
-  await expect(wait.locator(".sbj__wait-k")).toHaveText("Recommendation pending");
-  await expect(wait.locator(".sbj__wait-n")).toHaveText(/^Closes in \d+h/);
-  await expect(wait.locator(".sbj__seat-n")).toHaveText("2 of 4 signed views filed");
-  await expect(wait.locator(".sbj__seat-dots i")).toHaveCount(4);
-  await expect(wait.locator(".sbj__seat-dots i.is-filed")).toHaveCount(2);
-  await expect(wait.locator(".sbj__bar-lnk")).toHaveAttribute("href", "/swarm/sessions/c0ffee00-0000-4000-8000-000000000000");
+  const memo = latest.locator(".sbj__memo.is-live");
+  await expect(memo.locator(".rm-sphase")).toHaveText("collecting");
+  await expect(memo.locator(".sbj__clock-h")).toHaveText("The analysts are filing.");
+  await expect(memo.locator(".sbj__clock-n")).toHaveText(/^\d+h \d+m$/);
+  await expect(memo.locator(".sbj__clock-t")).toContainText("Left until the window closes, ");
+  await expect(memo.locator(".sbj__ghost .sbj__memo-sh")).toHaveText([/The judge's read\s*Pending/, /Where the analysts split\s*Pending/, /The judge's concerns\s*Pending/]);
+  await expect(memo.locator(".sbj__advice-t")).toHaveText("Advice only. peaq decides whether to act, and makes any trade itself.");
   // Nothing from the session before stands in for the recommendation.
-  await expect(latest.locator(".sbj__rec, .sbj__quote, .sbj__advice")).toHaveCount(0);
+  await expect(latest.locator(".sbj__quote, .rr-advice-badge")).toHaveCount(0);
   await expect(latest.locator(".rr-sec__aside")).toHaveCount(0);
-  await expect(latest.locator(".sbj__stand-col", { hasText: "Cautious" }).locator("li")).toHaveText(["Athena", "Woon"]);
-  await expect(latest.locator(".sbj__stand-still a")).toHaveText(["DualMint", "Minds by Animoca Brands"]);
-  await expect(latest.locator(".sma__views .rr-subhead__h")).toHaveText("Signed views so far");
+  await expect(latest.locator(".sbj__standcard, .sbj__views")).toHaveCount(0);
+  // The roster: 2/4, a segment per seat, the views so far, then who is still to file.
+  const roster = memo.locator(".sbj__roster");
+  await expect(roster.locator(".sbj__roster-n")).toHaveText("2/4");
+  await expect(roster.locator(".sbj__meter i")).toHaveCount(4);
+  const seats = roster.locator(".sbj__seats-list li");
+  await expect(seats.locator(".sbj__seat-name")).toHaveText(["Athena", "Woon", "DualMint", "Minds by Animoca Brands"]);
+  await expect(seats.locator(".sbj__seat-meta").nth(2)).toHaveText("Not filed yet");
+  await expect(roster.locator("li.is-open")).toHaveCount(2);
+  await expect(roster.locator(".sbj__roster-lnk")).toHaveAttribute("href", "/swarm/sessions/c0ffee00-0000-4000-8000-000000000000");
   // First after the facts strip, then the holdings (David, 4 Dec).
   const order = await latest.evaluate((el) => {
     let p = el.previousElementSibling;
@@ -382,12 +394,25 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     });
     await open(page, "woon");
     await page.evaluate(() => window.scrollTo(0, 0));
-    const box = await page.locator(".sbj .sbj__wait-n").boundingBox();
+    const box = await page.locator(".sbj .sbj__clock-n").first().boundingBox();
     expect(box).not.toBeNull();
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
     expect(box!.y + box!.height).toBeLessThanOrEqual(height);
   });
 }
+
+// David, 5 Dec: the history's stance is the one most analysts filed, a
+// count, not an average; a tie reads as Split, never as the first listed.
+test("a tied session reads as Split, the swarm stance a word and a count", async ({ page }) => {
+  const tied = session(0);
+  tied.swarmRecommendation = { ...(tied.swarmRecommendation as Record<string, unknown>), stances: { neutral: 2, cautious: 2 } };
+  await stub(page, { subject: WOON, snapshots: [], sessions: [tied] });
+  await open(page, "woon");
+  const cell = page.locator(".sbj__history tr.mpf__chgrow").first().locator(".sbj__leancell");
+  await expect(cell).toHaveText(/^\s*Split\s*2\/4\s*$/);
+  // No dot: the judge's and the regime's columns carry the colour (David, 5 Dec).
+  await expect(cell.locator("i")).toHaveCount(0);
+});
 
 test("a new subject: no session yet, no wallets on record", async ({ page }) => {
   const opens = `${iso(-1)}T12:52:00.000Z`;
@@ -433,7 +458,7 @@ test("on a phone the page never scrolls sideways; wide tables scroll in their bo
     sessions: [session(0), session(1)],
   });
   await open(page, "woon");
-  await expect(page.locator(".sbj__views tbody tr")).toHaveCount(3);
+  await expect(page.locator(".sbj__seats-list li")).toHaveCount(4);
   const overflow = await page.evaluate(() => document.scrollingElement!.scrollWidth - document.scrollingElement!.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
 });
@@ -445,7 +470,7 @@ test("a session is shown on the day it opened, not the day its row was created",
   await stub(page, { subject: WOON, snapshots: [], sessions: [s] });
   await open(page, "woon");
   await expect(page.locator(".sbj__history tbody th .mpf__rowpick").first()).toHaveText("Oct 1, 2026");
-  await expect(page.locator("#latest .sbj__rec-by")).toContainText("Oct 1, 2026");
+  await expect(page.locator("#latest .sbj__memo-k")).toHaveText("Session of Oct 1, 2026");
   await expect(page.locator(".sbj")).not.toContainText("Sep 28, 2026");
 });
 

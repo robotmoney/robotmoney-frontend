@@ -1810,6 +1810,9 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
   cursor: pointer; transition: border-color 100ms var(--ease-out-expo), color 100ms var(--ease-out-expo); }
 .rr-copy:hover, .rr-copy.is-copied { border-color: var(--color-text); color: var(--color-text); }
 .rr-copy__i { width: 0.75rem; height: 0.75rem; flex: none; }
+/* Copy turning to Copied must not move the row (David, 5 Dec): the label
+   keeps the longer word's width. */
+.rr-copy > span:last-child { min-width: calc(6ch + 0.6em); text-align: left; }
 .rr-meta__i i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
 /* The live mark stays square beside the round regime dot it would inherit. */
 .rr-meta__i .rm-pulse { width: 0.4rem; height: 0.4rem; border-radius: 0; }
@@ -2878,7 +2881,7 @@ a.sv__vfy { text-decoration: none; }
 /* A table that scrolls on a phone holds its screen-reader labels too. */
 .sbj .rr-tablewrap { position: relative; }
 .sbj__hold tbody th { white-space: nowrap; }
-.sbj__history tbody th a { white-space: nowrap; }
+.sbj__history .mpf__chgrow > th, .sbj__history .mpf__chgrow > td { white-space: nowrap; }
 
 /* ===== RM-224: model portfolio swarm page (/swarm/subjects/robotmoney-allocation) ===== */
 /* Board SubjectModelFinal; its page-local mpf__* rules, under .sma. */
@@ -2901,92 +2904,124 @@ a.sv__vfy { text-decoration: none; }
 .sma__concerns-k { margin: 1rem 0 0.5rem; }
 .sma__disagree-k { margin-top: 1.5rem; }
 .sma__judgement { display: inline-block; margin-top: 1rem; }
-/* A portfolio's swarm recommendation (subject.html, David, 4 Dec): one card.
-   The verdict leads as a word, then the judge's read as a quote in the
-   display face's italic, sized by its length, the advice line a footnote
-   under it, and the panels of the same card: where the analysts split and
-   what concerned the judge. Square corners, hairlines, no shadow. Reviewed
-   by a design pass before it shipped (verdict first, no empty half-panels,
-   one place for the session link in both states). */
+/* A portfolio's swarm recommendation (subject.html): "the memo" (David,
+   5 Dec). One card in both states: the memo on the left is the session's
+   outcome, the roster on the right every seat. Collecting, the memo leads
+   with the time left and holds a ghost of the judge's read; published, the
+   judge's call (the verdict chip the history table uses), its read as a
+   quote, where the analysts split and the judge's concerns. Square corners,
+   hairlines, no shadow; the rail is a step darker than the memo. */
 .sbj__card { border: 1px solid var(--color-border); background: var(--color-surface); }
-.sbj__rec-main { margin: 0; padding: clamp(1.25rem, 3vw, 2.25rem); }
-.sbj__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; margin: 0 0 clamp(1.25rem, 2.5vw, 1.75rem); }
-.sbj__bar-lnk { font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-text-soft); text-decoration: none; white-space: nowrap; }
-.sbj__bar-lnk:hover, .sbj__bar-lnk:focus-visible { color: var(--color-text); }
-.sbj__verdict { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.625rem; }
-.sbj__verdict-w { display: inline-flex !important; align-items: center; gap: 0.5rem; text-decoration: none !important; font-family: var(--font-display) !important; font-stretch: 75%; font-weight: 700; font-size: 1.125rem !important; letter-spacing: 0.02em !important; text-transform: uppercase !important; color: var(--color-text) !important; cursor: help; }
-.sbj__vdot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--color-text-muted); }
-.sbj__vdot--update { background: var(--color-beacon); }
-.sbj__rec-by { font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-text-muted); }
+.sbj__memo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(17rem, 23rem); border: 1px solid var(--color-border); background: var(--color-surface); }
+.sbj__memo-main { display: flex; flex-direction: column; gap: clamp(1.5rem, 2.6vw, 2rem); min-width: 0; padding: clamp(1.25rem, 3vw, 2.5rem) clamp(1.25rem, 3.2vw, 3rem) clamp(1.25rem, 2.4vw, 2rem); }
+.sbj__memo-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.75rem 1.5rem; }
+.sbj__memo-id > p { margin: 0; }
+.sbj__memo-k { font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-text-soft); }
+.sbj__memo-by { margin-top: 0.375rem !important; font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.04em; color: var(--color-text-muted); }
+.sbj__memo-chip { font-size: 0.75rem; padding: 0.3rem 0.7rem; }
+.sbj__memo-chip i { width: 0.5rem; height: 0.5rem; }
+.sbj__chip-none { border-color: var(--color-border-light); color: var(--color-text-muted); }
+.sbj__memo-body { display: flex; flex-direction: column; gap: clamp(1.5rem, 2.6vw, 2rem); }
+.sbj__memo-sec { display: flex; flex-direction: column; gap: 0.75rem; padding-top: 1.25rem; border-top: 1px solid var(--color-border); }
+.sbj__memo-sh { display: flex; align-items: baseline; gap: 0.5rem; margin: 0; font-family: var(--font-mono); font-size: 0.6875rem; font-weight: 400; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-text-soft); }
+.sbj__memo-sh b { font-weight: 500; color: var(--color-text-muted); }
 .sbj__by-lnk { color: inherit; text-decoration: underline; text-decoration-color: var(--color-link-line); text-underline-offset: 3px; }
 .sbj__by-lnk:hover { color: var(--color-text); }
-.sbj__quote { position: relative; margin: 0; padding-left: clamp(2.5rem, 4.5vw, 3.75rem); }
-.sbj__qmark { position: absolute; left: 0; top: -0.16em; font-family: var(--font-display); font-style: italic; font-weight: 700; font-size: clamp(4rem, 7vw, 5.5rem); line-height: 1; color: var(--color-text-muted); user-select: none; }
+.sbj__bar-lnk { font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-text-soft); text-decoration: none; white-space: nowrap; }
+.sbj__bar-lnk:hover, .sbj__bar-lnk:focus-visible { color: var(--color-text); }
+/* Collecting: the time left, set as the memo's figure, its caption on the
+   figure's left edge under it. */
+.sbj__clock > p { margin: 0; }
+.sbj__clock-h { font-size: clamp(1.5rem, 2.4vw, 2rem); font-weight: 500; line-height: 1.2; letter-spacing: -0.015em; color: var(--color-text); }
+.sbj__clock-n { margin-top: 0.75rem !important; font-family: var(--font-display); font-stretch: 75%; font-weight: 700; font-size: clamp(3.5rem, 7vw, 5.5rem); line-height: 0.9; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--color-text); }
+.sbj__clock-t { margin-top: 0.625rem !important; font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.02em; color: var(--color-text-soft); }
+.sbj__clock-next { margin-top: 1.25rem !important; font-size: 1rem; line-height: 1.55; color: var(--color-text-soft); }
+.sbj__ghost > span { display: block; height: 0.875rem; background: var(--color-border); }
+.sbj__ghost > span:last-of-type { width: 62%; }
+.sbj__ghost .sbj__memo-sh b { font-weight: 400; }
+/* Published: the judge's read as a quote, sized by its length. */
+.sbj__quote { position: relative; margin: 0; padding-left: clamp(2.5rem, 4.5vw, 3.5rem); }
+.sbj__qmark { position: absolute; left: 0; top: -0.16em; font-family: var(--font-display); font-style: italic; font-weight: 700; font-size: clamp(4rem, 7vw, 5.25rem); line-height: 1; color: var(--color-text-muted); user-select: none; }
 .sbj__quote p { margin: 0; font-family: var(--font-display); font-style: italic; font-weight: 500; font-size: clamp(1.3125rem, 2vw, 1.75rem); line-height: 1.36; letter-spacing: -0.005em; color: var(--color-text); }
-.sbj__quote--long p { font-size: clamp(1.125rem, 1.5vw, 1.375rem); line-height: 1.45; }
-.sbj__advice { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.875rem; margin: 0.875rem 0 0; font-size: 0.8125rem; line-height: 1.5; color: var(--color-text-muted); }
-
-.sbj__advice-k { font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-text-soft); }
-.sbj__rec-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--color-border); }
-.sbj__rec-panels.is-one { grid-template-columns: minmax(0, 1fr); }
-.sbj__panel { padding: 1.375rem clamp(1.25rem, 3vw, 2.25rem) 1.5rem; }
-.sbj__panel + .sbj__panel { border-left: 1px solid var(--color-border); }
-.sbj__panel-h { display: flex; align-items: baseline; gap: 0.5rem; margin: 0 0 1rem; font-family: var(--font-mono); font-size: 0.6875rem; font-weight: 400; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-text-soft); }
-.sbj__panel-h b { font-weight: 500; color: var(--color-text-muted); }
+.sbj__quote--long p { font-size: clamp(1.125rem, 1.6vw, 1.5rem); line-height: 1.42; }
 .sbj__panel-none { margin: 0; font-size: 0.875rem; color: var(--color-text-muted); }
-.sbj__panel-none--after { margin-top: 1.125rem; }
-.sbj__rec-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+.sbj__rec-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
 .sbj__rec-list li { position: relative; padding-left: 1.125rem; font-size: 0.9375rem; line-height: 1.55; color: var(--color-text); }
 .sbj__rec-list li::before { content: ""; position: absolute; left: 0; top: 0.68em; width: 0.375rem; height: 1px; background: var(--color-text-muted); }
-/* Waiting: the same card while the session collects; the countdown leads. */
+/* Advice only: the memo's footnote (David, 5 Dec). */
+.sbj__advice { display: flex; align-items: center; gap: 0.5rem; margin: auto 0 0; padding-top: 0.25rem; font-size: 0.75rem; line-height: 1.5; color: var(--color-text-muted); }
+.sbj__advice .rm-tip { margin-left: 0; }
+/* The roster: every seat. A segment per seat in the stance filed (a meter,
+   so a bar, not a dot), then each seat as a round dot, its stance and when
+   it filed, its confidence and the signed view. */
+.sbj__roster { display: flex; flex-direction: column; gap: 1rem; min-width: 0; padding: clamp(1.25rem, 2.6vw, 2rem) clamp(1.25rem, 2.2vw, 1.75rem); border-left: 1px solid var(--color-border); background: var(--color-deep); }
+.sbj__roster-top { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.sbj__roster-n { margin: 0; font-family: var(--font-display); font-stretch: 75%; font-weight: 700; font-size: 2.5rem; line-height: 1; font-variant-numeric: tabular-nums; color: var(--color-text); }
+.sbj__live-of { color: var(--color-text-muted); }
+.sbj__meter { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; }
+.sbj__meter i { height: 6px; background: var(--color-border-light); }
+.sbj__roster-tally { display: flex; flex-wrap: wrap; gap: 0.25rem 1.125rem; margin: 0; }
+.sbj__seats-list { list-style: none; margin: 0; padding: 0; border-bottom: 1px solid var(--color-border); }
+.sbj__seats-list li { display: grid; grid-template-columns: 0.625rem minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; padding: 0.625rem 0; border-top: 1px solid var(--color-border); }
+.sbj__seats-list li.is-open { border-top-style: dashed; border-top-color: var(--color-border-light); }
+.sbj__seat-dot { width: 0.625rem; height: 0.625rem; border-radius: 50%; }
+.sbj__seats-list li.is-open .sbj__seat-dot { box-sizing: border-box; border: 1px dashed var(--color-text-muted); }
+.sbj__seat-who { display: flex; flex-direction: column; min-width: 0; }
+.sbj__seat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9375rem; color: var(--color-text); text-decoration: none; }
+.sbj__seat-name:hover, .sbj__seat-name:focus-visible { text-decoration: underline; text-decoration-color: var(--color-link-line); text-underline-offset: 3px; }
+.sbj__seats-list li.is-open .sbj__seat-name { color: var(--color-text-soft); }
+.sbj__seat-meta { font-family: var(--font-mono); font-size: 0.6875rem; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.sbj__seat-end { display: flex; flex-direction: column; align-items: flex-end; }
+.sbj__seat-conf { font-family: var(--font-mono); font-size: 0.8125rem; color: var(--color-text-soft); font-variant-numeric: tabular-nums; }
+.sbj__seats-list li.is-open .sbj__seat-conf { color: var(--color-text-muted); }
+.sbj__seat-read { font-family: var(--font-mono); font-size: 0.6875rem; color: var(--color-text-muted); text-decoration: underline; text-decoration-color: var(--color-link-line); text-underline-offset: 3px; }
+.sbj__seat-read:hover, .sbj__seat-read:focus-visible { color: var(--color-text); }
+.sbj__roster-lnk { margin-top: auto; padding-top: 0.25rem; }
+@media (max-width: 900px) {
+  .sbj__memo { grid-template-columns: minmax(0, 1fr); }
+  .sbj__roster { border-left: 0; border-top: 1px solid var(--color-border); }
+  .sbj__ghost ~ .sbj__ghost { display: none; }
+}
+/* Waiting: no session yet. */
 .sbj__wait { padding: clamp(1.25rem, 3vw, 2.25rem); }
 .sbj__wait-k { margin: 0; font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-text-soft); }
-.sbj__wait-n { margin: 0.5rem 0 0; font-family: var(--font-mono); font-size: clamp(1.5rem, 2.6vw, 2rem); font-weight: 400; line-height: 1.2; font-variant-numeric: tabular-nums; color: var(--color-text); }
 .sbj__wait-t { margin: 0.5rem 0 0; font-size: 0.9375rem; line-height: 1.55; color: var(--color-text-soft); }
-.sbj__seats { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--color-border); }
 .sbj__seat-dots { display: inline-flex; flex-wrap: wrap; gap: 0.375rem; }
 .sbj__seat-dots i { width: 0.625rem; height: 0.625rem; border-radius: 50%; border: 1px solid var(--color-text-muted); box-sizing: border-box; }
 .sbj__seat-dots i.is-filed { border: 0; }
-.sbj__seat-n { font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
 @media (max-width: 640px) {
   .sbj__quote { padding-left: 0; }
   .sbj__qmark { position: static; display: block; height: 0.5em; font-size: 3rem; }
   .sbj__quote p, .sbj__quote--long p { font-size: 1.125rem; line-height: 1.45; }
 }
 #latest .sma__views { margin-top: 3rem; }
-/* Where the analysts stand: its own card, five stance columns, bearish to
-   bullish, each analyst named under its own. A phone stacks them as rows. */
-.sbj__standcard { margin-top: 1.5rem; padding: 1.5rem clamp(1.25rem, 3.5vw, 2.75rem) 1.75rem; }
-.sbj__stand { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.sbj__stand-col { padding: 0 1rem 0.25rem 0; }
-.sbj__stand-col + .sbj__stand-col { padding-left: 1rem; border-left: 1px solid var(--color-border); }
-.sbj__stand-h { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.875rem; font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-text-soft); }
-.sbj__stand-h i { width: 0.5rem; height: 0.5rem; border-radius: 50%; flex: none; }
-.sbj__stand-h b { margin-left: 0.25rem; font-weight: 500; color: var(--color-text-muted); }
-.sbj__stand-col.is-empty .sbj__stand-h { color: var(--color-text-muted); }
-.sbj__stand-col.is-empty .sbj__stand-h i { opacity: 0.35; }
-.sbj__stand ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
-.sbj__stand li { font-size: 0.875rem; line-height: 1.4; }
-.sbj__stand-still { margin: 1.25rem 0 0; padding-top: 1rem; border-top: 1px solid var(--color-border); font-size: 0.875rem; color: var(--color-text-muted); }
-@media (max-width: 760px) {
-  .sbj__rec-panels { grid-template-columns: minmax(0, 1fr); }
-  .sbj__panel + .sbj__panel { border-left: 0; border-top: 1px solid var(--color-border); }
-  .sbj__stand { grid-template-columns: minmax(0, 1fr); }
-  .sbj__stand-col, .sbj__stand-col + .sbj__stand-col { padding: 0.75rem 0; border-left: 0; border-top: 1px solid var(--color-border); }
-  .sbj__stand-col:first-child { border-top: 0; padding-top: 0; }
-  .sbj__stand-col.is-empty { display: none; }
-  .sbj__stand ul { display: flex; flex-wrap: wrap; gap: 0.375rem 1rem; }
-}
 .sbj__regdot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; margin-right: 0.375rem; vertical-align: 0.05em; }
 .sbj__leancell > span { display: inline-flex; align-items: baseline; gap: 0.5rem; }
-.sbj__leancell i { width: 0.5rem; height: 0.5rem; border-radius: 50%; align-self: center; }
 .sbj__leancell small { font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
 .sbj__stale { margin: 0 0 1.5rem; }
-/* A history row opens to its session's recommendation. */
-.sbj__chg .mpf__chgin { display: grid; gap: 1rem; padding: 1.25rem 0 1.5rem; }
+/* A history row opens to its session (David, 5 Dec): the stances first,
+   one dot per view in its colour and each count as a figure, the session
+   link where the card keeps it; then the judge's read and, tight, where the
+   analysts split. Its columns are fixed, so opening a row moves none. */
+@media (min-width: 700px) {
+  .sbj__history { table-layout: fixed; }
+  .sbj__c-day { width: 19%; }
+  .sbj__c-part { width: 17%; }
+  .sbj__c-lean { width: 23%; }
+  .sbj__c-reg { width: 19%; }
+  .sbj__c-adv { width: 22%; }
+}
+.sbj__chg .mpf__chgin { display: grid; gap: 1rem; padding: 0.25rem 0 0.5rem; }
+.sbj__chg-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--color-border); }
+.sbj__tally { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem; }
+.sbj__tally-i { display: inline-flex; align-items: baseline; gap: 0.375rem; font-size: 0.8125rem; color: var(--color-text-soft); text-transform: capitalize; }
+.sbj__tally-i b { font-size: 1.125rem; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--color-text); }
+.sbj__tally-conf { text-transform: none; }
+@media (max-width: 640px) { .sbj__tally .sbj__seat-dots { flex-basis: 100%; } }
 .sbj__chg-lede { margin: 0; font-size: 1rem; line-height: 1.6; color: var(--color-text); }
-.sbj__chg .rr-k { margin: 0 0 0.5rem; }
-.sbj__chg-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem 1.5rem; margin: 0; font-size: 0.8125rem; color: var(--color-text-muted); }
+.sbj__chg .rr-k { margin: 0 0 0.375rem; }
+.sbj__splits { gap: 0.125rem; }
+.sbj__splits li { font-size: 0.875rem; line-height: 1.5; color: var(--color-text-soft); }
 /* Signed views: a count of the seats, its share muted beside it. */
 .rr-table td.sma__part { white-space: nowrap; }
 .rr-table td.sma__part small { display: inline; margin: 0 0 0 0.5rem; font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
