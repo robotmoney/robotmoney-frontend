@@ -486,16 +486,22 @@ committed defaults in `backend/src/producer/index.ts` and `docker-compose.yml`
 are `30 22 * * *` for `regime` and `0 23 * * *` for `research`. A stage boot
 sets an hourly pair anchored to its own minute (D87). These timers live in
 `analytics-producer`, not `job_schedules` or worker lanes. Each regime tick
-begins every model's ledger run: the main line first, then each methodology
-published beside it (`v5`, issue 1753, D96). The tick then extracts once,
-reads the committed inputs once for the union of the models' storage keys, and
-freezes each model's vintage at that one shared cutoff (`regime-engine.md`
-§8.0, issue 1765). A failed beside run never fails or changes the main-line
-run (`regime-engine.md` §13). A run whose version has a
+is one run: the served methodology, `v5` (issue 1791, D96 as amended), stamped
+`v5`, its rows frozen as `regime_beside_snapshots` and none written to
+`regime_snapshots`. The tick begins the served run, then each other version
+`BESIDE_REGIME_VERSIONS` lists (none today); `v4` no longer runs on the
+schedule and stays computable and readable by `?methodology=v4`. The tick
+extracts once, reads the committed inputs once for the union of its models'
+storage keys, and freezes each model's vintage at that one shared cutoff
+(`regime-engine.md` §8.0, issue 1765). The served run logs `[analytics]
+regime asof D`, the line the soak check and the analytics load check read. A
+failed later run of a tick never fails or changes its first (`regime-engine.md`
+§13). A run whose version has a
 `REGIME_PORTFOLIO_BACKTESTS` row (`v5`) also computes the /optimizers page's
 portfolio backtests inside that run, on the regime tick's own schedule, and
 freezes them as its `portfolio_backtests` artifact (`regime-engine.md` §13.8,
 D99); no timer, worker lane or `job_schedules` row is added for them. The API exposes regime at `/api/dashboards/regime-snapshots?range=`
+(the served `v5` line, named `methodology: "v5"`; `?methodology=v4` reads the earlier line)
 (`?view=summary` returns only today's composite/panel read — date, composite,
 compositePercentile, regime, the three panel indices and labels, and
 staleness — instead of the full `{ latest, history, staleness }` body, issue

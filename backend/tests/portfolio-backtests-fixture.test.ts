@@ -106,7 +106,8 @@ beforeAll(() => {
   input = fixtureInput();
   element = computePortfolioBacktests(input, ROW);
   const checksum = sha256Hex(canonicalArtifactBytes([element]));
-  snap = shapeOptimizers(element, { checksum, run: { runId: "1", artifactId: "1", vintageId: "1", methodology: "v5" } });
+  // Issue 1798: the route passes the v5 line's panel mean for the as-of day; here any number stands in for it.
+  snap = shapeOptimizers(element, { checksum, run: { runId: "1", artifactId: "1", vintageId: "1", methodology: "v5" }, composite: 0.5 });
 });
 
 describe("the stage on issue 1766's optimizers-page fixture, under the v5 row (issue 1767)", () => {

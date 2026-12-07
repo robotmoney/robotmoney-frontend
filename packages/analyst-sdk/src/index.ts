@@ -14,7 +14,7 @@ export {
   type DerivedCustom, type DeriveOptions,
 } from "./transform/derived.ts";
 export {
-  computeRegime, regimeLabels, fitPanelWeights, weightedMeanOnDay, panelMean, smoothRegimes, bucketFn, WeightAnchorOutOfRangeError,
+  computeRegime, regimeLabels, fitPanelWeights, weightedMeanOnDay, panelMean, labelSeries, smoothRegimes, bucketFn, WeightAnchorOutOfRangeError,
   type RegimeComputeResult, type ComputeRegimeOptions,
 } from "./analyze/compute.ts";
 // The staged regime engine (issue 1765, phase 2): runModel, the caller-owned
@@ -44,8 +44,9 @@ export { selectPublications, publishesOver, type PublicationCandidate } from "./
 export { canonicalStringify, canonicalArtifactBytes, type RegimeSnapshotRow } from "./report/canonical.ts";
 export {
   rowToSnapshot, forHistory, shapeRegimeSnapshots, computeRegimeSnapshotStaleness, computeRegimeStaleness, panelObservationDates,
-  overallObservationDate, REGIME_STALE_THRESHOLD_DAYS,
-  type RegimeSnapshot, type RegimeHistoryPoint, type RegimeStaleness, type RegimeIndicator,
+  overallObservationDate, REGIME_STALE_THRESHOLD_DAYS, servedComposite, servedSnapshot, storesCompositeRank,
+  type RegimeSnapshot, type RegimeHistoryPoint, type RegimeStaleness, type RegimeIndicator, type StoredRegimeSnapshot, type ServedComposite,
+  type StoredCompositeCells,
 } from "./report/regime-snapshots.ts";
 export { buildRichIndicators, monthlySparkline } from "./report/indicator-rows.ts";
 // One snapshot column table (issue 1765): every row mapper reads it.

@@ -83,8 +83,8 @@ async function runPath(persistence: AnalyticsPersistence): Promise<PathRun> {
     SELECT checksum, payload_bytes FROM analytics_output_snapshots
      WHERE run_id = ${runId}::bigint AND artifact_kind = ${REGIME_ARTIFACT_KIND.main}`;
   expect(frozen.length).toBe(1);
-  // The as-of row the dashboards route serves (ledgerRowToSnapshot of the published row, backtest included).
-  const body = await getRegimeSnapshots(new URL(`http://backend.test${ROUTES.dashboards.regimeSnapshots}?range=1&include=backtest`));
+  // The as-of row the dashboards route serves for the v4 line (ledgerRowToSnapshot of the published row, backtest included).
+  const body = await getRegimeSnapshots(new URL(`http://backend.test${ROUTES.dashboards.regimeSnapshots}?range=1&include=backtest&methodology=v4`));
   expect(body.source).toBe("ledger");
   expect(body.latest?.date).toBe(ASOF);
   return { rows, checksum: frozen[0]!.checksum, payloadSha256: sha256Hex(frozen[0]!.payload_bytes), servedLatest: JSON.parse(JSON.stringify(body.latest)) };

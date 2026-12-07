@@ -87,7 +87,7 @@ describe("the backend's portfolio backtests are the SDK's (issue 1767)", () => {
       const options = { trading: P.trading, sampling: P.sampling, windows: P.windows };
       const markets = labelStrategyCurves(record.dateAxis, { regime: record.regime, panelRegimes: record.panelRegimes }, { eth: price("ETH"), sp500: price("SPX") }, price("TBILL3M"), options);
       const weighting = computePortfolioWeighting(record.dateAxis, record.regime, { btc: price("BTC"), eth: price("ETH"), sp500: price("SPX"), gld: price("GLD") }, price("TBILL3M"), { ...options, ...P.weightingRules });
-      const element = portfolioBacktestsArtifact({ asof: day, methodology: "v5", dateAxis: record.dateAxis, labels: carryForward(record.regime), composite: record.composite, markets, weighting });
+      const element = portfolioBacktestsArtifact({ asof: day, methodology: "v5", dateAxis: record.dateAxis, labels: carryForward(record.regime), composite: record.compositeRank!, markets, weighting }); // the label series (issue 1798)
       const bytes = canonicalArtifactBytes([element]);
       expect(new TextDecoder().decode(bytes) === frozen.text).toBe(true);
       expect(sha256Hex(bytes)).toBe(frozen.checksum);

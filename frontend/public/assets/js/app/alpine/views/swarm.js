@@ -24,7 +24,6 @@ import { sessionSummary } from "../../lib/session-summary.js";
 import { sessionTakes } from "../../lib/session-takes.js";
 import { allocationFramework } from "../../lib/allocation-framework.js";
 import { memberAvatarSrc } from "../../lib/member-logos.js";
-import { CATEGORICAL } from "../../lib/chart-theme.js";
 import { helpers, loadArchiveMember, loadArchiveSession, loadArchiveSubject, KNOWN_ARCHIVE_MEMBERS,
   referenceWeights, targetsInForce, withinBucketsFor, explorerAssets, normKeyOf, camelTake } from "../static-views.js";
 import * as weightChange from "../../lib/weight-change.js";
@@ -394,9 +393,8 @@ export function registerSwarmView(Alpine) {
     },
 
     // ── the published allocation ─────────────────────────────────────────
-    // The four sleeves and the weight each is held to. Hues are chart-theme's
-    // CATEGORICAL, in order, so a sleeve is the same colour here as in the
-    // pies on /allocation.
+    // The four sleeves and the weight each is held to. Each sleeve wears its
+    // own hue (bucketHue), the same colour here as on every other page.
     //
     // This block used to argue that figures beat a bar, because at 95/5/0/0 a
     // bar draws one long block beside two segments too thin to see. That is

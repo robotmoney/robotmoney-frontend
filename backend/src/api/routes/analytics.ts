@@ -41,13 +41,14 @@ import {
   freezeVintage,
   findVintageByRunAndTool,
   loadCommittedInputs,
+  rememberCommittedRead,
   regimeStorageKeysForAll,
   loadFrozenVintage,
   VintageConflictError,
   VintageMembersInvalidError,
 } from "../../analytics/store/run-ledger-store.ts";
 import type { MethodologyIdentity, RunLifecycleEvent } from "../../analytics/run-ledger.ts";
-import { BESIDE_REGIME_VERSIONS, REGIME_LINE, REGIME_VERSIONS, isRegimeVersion } from "../../analytics/analyze/regime-versions.ts";
+import { REGIME_LINE, REGIME_VERSIONS, isRegimeVersion } from "../../analytics/analyze/regime-versions.ts";
 import { ledgerKeptRegimeDays } from "../../analytics/cutover/ledger-current.ts";
 import {
   submitTerminalRunPackage,
@@ -852,15 +853,19 @@ async function handleAnalyticsUnbounded(req: Request, url: URL): Promise<{ statu
     if (methodologies.some((m) => !isRegimeVersion(m))) {
       return { status: 400, body: { error: `methodology must be one of ${REGIME_VERSIONS.join(", ")}` } };
     }
-    return { status: 200, body: await loadCommittedInputs(regimeStorageKeysForAll(methodologies), asof, undefined, knownBy ?? undefined) };
+    const read = await loadCommittedInputs(regimeStorageKeysForAll(methodologies), asof, undefined, knownBy ?? undefined);
+    // Issue 1785: the run sends these versionIds back to POST vintages; the freeze takes their rows from here.
+    rememberCommittedRead(read);
+    return { status: 200, body: read };
   }
 
-  // Issue 1753: the kept days of a methodology published beside the main
-  // line, before a run's as-of day (cutover/ledger-current.ts).
+  // Issue 1753: the kept days of a methodology frozen beside the main kind
+  // (v5, the served line since issue 1791), before a run's as-of day
+  // (cutover/ledger-current.ts).
   if (m === "GET" && p === A.keptRegimeDays) {
     const methodology = url.searchParams.get("methodology");
     if (!isRegimeVersion(methodology) || REGIME_LINE[methodology] !== "beside") {
-      return { status: 400, body: { error: `methodology must be a version published beside the main line: ${BESIDE_REGIME_VERSIONS.join(", ")}` } };
+      return { status: 400, body: { error: `methodology must be a version frozen beside the main kind: ${REGIME_VERSIONS.filter((v) => REGIME_LINE[v] === "beside").join(", ")}` } };
     }
     const before = url.searchParams.get("before");
     if (!before || !isIsoDate(before)) return { status: 400, body: { error: "before must be a valid YYYY-MM-DD date" } };

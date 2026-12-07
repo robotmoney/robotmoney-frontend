@@ -54,8 +54,9 @@ export const ROUTES = {
 
   dashboards: {
     // &methodology=<version> (issue 1753) serves that methodology's line: the
-    // main line for v3 or v4, the line published beside it for v5. Absent, the
-    // main line, byte for byte as before. An unknown value is a 400.
+    // main artifact kind's for v3 or v4, the line frozen beside it for v5.
+    // Absent, the served line, the line of the current methodology (v5, issue
+    // 1791). Every answer names its line in `methodology`. An unknown value is a 400.
     regimeSnapshots: "/api/dashboards/regime-snapshots", // GET ?range=
     // Issue 1767: the newest portfolio_backtests artifact as the /optimizers
     // page reads it (OptimizersResponse). ?methodology=<version> serves only

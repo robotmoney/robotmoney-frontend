@@ -10,8 +10,8 @@
 // no longer matches the sha256 in manifest.json.
 //
 // Writes, per input variant (production, missing-label, zero-volatility):
-//   sdk-report-<v>.json.gz             the default CLI envelope (bun run regime <csv>)
-//   sdk-report-full-factor-<v>.json.gz the --full --factor CLI envelope
+//   sdk-report-<v>.json.gz             the v4 CLI envelope (bun run regime <csv> --methodology v4)
+//   sdk-report-full-factor-<v>.json.gz the --full --factor --methodology v4 CLI envelope
 //   shared-analysis-<v>.json.gz        JSON.stringify({correlations, backtest}) of runRegime
 //   daily-portfolio-<v>.json.gz        the unstripped daily portfolio values
 // and an-behaviours.json.gz (the AN-5/6/9/10/14 pins). The backend envelopes are
@@ -78,12 +78,12 @@ for (const v of VARIANTS) {
       : `variantCsv("${v}") in tests/support/originals.ts over the production fixture`,
   };
 
-  const run = runRegime(history);
+  const run = runRegime(history, { version: "v4" });
   put(originalFile.sdkReport(v), JSON.stringify(buildReport(run), null, 2) + "\n", {
-    kind: "report", variant: v, producedBy, describes: "default CLI envelope: JSON.stringify(buildReport(runRegime(h)), null, 2) + newline",
+    kind: "report", variant: v, producedBy, describes: "--methodology v4 CLI envelope: JSON.stringify(buildReport(runRegime(h, {version:\"v4\"})), null, 2) + newline",
   });
-  put(originalFile.sdkReportFull(v), JSON.stringify(buildReport(runRegime(history, { factor: true }), { full: true }), null, 2) + "\n", {
-    kind: "report", variant: v, producedBy, describes: "--full --factor CLI envelope: buildReport(runRegime(h, {factor:true}), {full:true})",
+  put(originalFile.sdkReportFull(v), JSON.stringify(buildReport(runRegime(history, { factor: true, version: "v4" }), { full: true }), null, 2) + "\n", {
+    kind: "report", variant: v, producedBy, describes: "--full --factor --methodology v4 CLI envelope: buildReport(runRegime(h, {factor:true, version:\"v4\"}), {full:true})",
   });
   put(originalFile.sharedAnalysis(v), sharedAnalysisBytes({ correlations: run.correlations ?? null, backtest: run.backtest ?? null }), {
     kind: "report", variant: v, producedBy, describes: "shared calculation artifact: JSON.stringify({correlations, backtest}) (backtest stripped of _daily)",

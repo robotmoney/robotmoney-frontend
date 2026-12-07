@@ -68,16 +68,20 @@ async function seedVintage(): Promise<void> {
 beforeAll(async () => {
   // Every named table gets rows. A published run writes the output artifacts
   // and the regime_snapshots and research_signals rows; a second run changes
-  // one regime row, which records an overwrite event.
+  // one regime row, which records an overwrite event. The runs are v4 runs
+  // (issue 1791): a v5 run writes no regime_snapshots row.
   const days = ["2041-03-01", "2041-03-02", "2041-03-03"];
+  const v4 = (d: string, composite: number) => ({ ...richRegimeRow(d, composite), version: "v4" });
   await publishNow({
     asof: days.at(-1)!,
-    regime: days.map((d, i) => richRegimeRow(d, 0.4 + i / 10)),
+    version: "v4",
+    regime: days.map((d, i) => v4(d, 0.4 + i / 10)),
     research: [researchSignal("storage-baseline", days.at(-1)!, "S0 fixture")],
   });
   await publishNow({
     asof: days.at(-1)!,
-    regime: days.map((d, i) => richRegimeRow(d, i === 2 ? 0.9 : 0.4 + i / 10)),
+    version: "v4",
+    regime: days.map((d, i) => v4(d, i === 2 ? 0.9 : 0.4 + i / 10)),
     research: [researchSignal("storage-baseline", days.at(-1)!, "S0 fixture, revised")],
   });
   await saveRawIndicatorHistory({ STORAGE_BASELINE: [{ date: "2041-03-01", value: 1 }, { date: "2041-03-02", value: 2 }] }, undefined, "live");

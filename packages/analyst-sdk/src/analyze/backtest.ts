@@ -45,14 +45,16 @@ import type { Point } from "../types.ts";
 import { FillPolicyError, PANELS, fillMaxAgeDays, fillPolicyOf, type FillPolicy } from "./indicators.ts";
 // The presets, not regime-versions.ts: regime-versions.ts reads the portfolio
 // backtests' preset (issue 1767), whose module imports this one.
-import { CURRENT_REGIME_VERSION, PRESETS, type RegimeVersion } from "../model/presets.ts";
+import { PRESETS, type RegimeVersion } from "../model/presets.ts";
 import { annualizedGrowth, Compounder, ddDiv, ddMulD, ddValue, dotDD, meanAndSampleSd, periodicRate, sharpeDD, sumDD, twoSum } from "../transform/exact.ts";
 
 export const BACKTEST_COST_PER_REBALANCE = 0.001;
-// The in-sample end: the adoption date of the current methodology version
-// (issue 1734). Statistics up to and including it are in-sample, after it
-// out-of-sample.
-export const BACKTEST_IN_SAMPLE_END = PRESETS[CURRENT_REGIME_VERSION].rules.adoptionDate;
+// The in-sample end of D94's rules (issue 1734): the adoption date of v4.
+// Statistics up to and including it are in-sample, after it out-of-sample.
+// Pinned to v4 when v5 became the served version (issue 1791), so no v3 or v4
+// figure, golden or archive fixture moves: v5 states its own split in
+// REGIME_BACKTEST_RULES.v5.
+export const BACKTEST_IN_SAMPLE_END = PRESETS.v4.rules.adoptionDate;
 
 /** Thrown by periodStats for a value series sparser than daily (issue 1734, finding B7). */
 export class SparseSeriesError extends RangeError {
@@ -1335,7 +1337,7 @@ const EXTRA_KEYS = ["spx", "eth", "tbill3m"] as const;
 
 /**
  * Options of the reference backtest. `splitDate` is the in-sample end (default
- * BACKTEST_IN_SAMPLE_END, the current version's adoption date). The rest go to
+ * BACKTEST_IN_SAMPLE_END, v4's adoption date). The rest go to
  * every line of the grid (issue 1751): `lagSessions`, `calendars` and
  * `cashBasis` as simulatePortfolio takes them (calendars keyed eth and sp500,
  * default REFERENCE_CALENDARS), `sharpeBasis` as periodStats takes it.
@@ -1358,7 +1360,7 @@ const REFERENCE_OPTION_KEYS: readonly string[] = ["splitDate", "lagSessions", "c
  * v3 and v4 declare computeBacktest's own defaults (decision D94): a label
  * trades one session after it is known, the reference market calendars, cash
  * at the discount-quoted bill's bond-equivalent yield, the Sharpe ratio on the
- * return above cash, and the split on the current version's adoption date. A
+ * return above cash, and the split on v4's adoption date. A
  * run with the row passed equals a run with no options.
  *
  * v5 declares the rule set its frozen golden was published with (decision D96,

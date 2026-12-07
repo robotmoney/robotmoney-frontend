@@ -16,7 +16,8 @@
 // projection (fetchRegimeSnapshots) in BOTH read modes. Runs written on a past
 // day are recorded with that created_at (support/regime-publications.ts); runs
 // written now go through the production writer.
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { CURRENT_REGIME_VERSION } from "../src/analytics/analyze/regime-versions.ts";
 import { sql } from "../src/db/client.ts";
 import { fixtureDb } from "./support/fixture-db.ts";
 import { useCleanDatabasePerTest } from "./support/clean-db.ts";
@@ -49,9 +50,27 @@ import {
   researchSignal,
   servedComposites,
   setReadMode,
+  useFixtureVersion,
 } from "./support/regime-publications.ts";
 
 useCleanDatabasePerTest(import.meta.file);
+
+// Issue 1791: the rule is tested on the v4 line, a main-kind line whose runs
+// also upsert the regime_snapshots table, read through ?methodology=v4. The
+// served line (v5) is selected by the same code (tests/regime-v5-served.test.ts).
+const LINE = "v4" as const;
+beforeAll(() => useFixtureVersion(LINE));
+afterAll(() => useFixtureVersion(CURRENT_REGIME_VERSION));
+
+/** Run `fn` with the fixture runs and rows stamped with the served version (v5), read through the default answer. */
+async function onServedLine(fn: () => Promise<void>): Promise<void> {
+  useFixtureVersion(CURRENT_REGIME_VERSION);
+  try {
+    await fn();
+  } finally {
+    useFixtureVersion(LINE);
+  }
+}
 
 /** Both read modes serve exactly `expected` (date → composite). */
 async function expectServed(expected: Record<string, number>): Promise<void> {
@@ -98,7 +117,7 @@ describe("Part A: the served history is the published one", () => {
     await publishNow({ asof: y, regime: [regimeRow(y, 0.9, "risk_off")] });
     await expectServed({ [y]: 0.25, [today]: 0.75 });
     expect(await tableComposite(y)).toBe(0.9); // the table took it; readers are not served it
-    const { latest } = await fetchRegimeSnapshots(10);
+    const { latest } = await fetchRegimeSnapshots(10, false, LINE);
     expect(latest?.date).toBe(today);
   });
 
@@ -184,7 +203,7 @@ describe("Part A: through the production pipeline", () => {
             published[asof] = input.regimeSnapshots ?? [];
             return directAnalyticsPersistence.submitTerminalRunPackage(input);
           },
-        }, noopTelemetrySink, undefined, undefined, liveOn(asof));
+        }, noopTelemetrySink, undefined, LINE, liveOn(asof));
       } finally {
         source.restore();
       }
@@ -205,7 +224,8 @@ describe("Part A: through the production pipeline", () => {
 });
 
 describe("Part A: no writer can change a past day's served figure", () => {
-  test("the store writer, a direct runtime UPDATE of regime_snapshots and the provider's swarm door all leave a published past day as served", async () => {
+  // The provider door refuses the days the served line publishes (issue 1791), so this runs on it.
+  test("the store writer, a direct runtime UPDATE of regime_snapshots and the provider's swarm door all leave a published past day as served", () => onServedLine(async () => {
     const [y, gap, today] = [day(-2), day(-1), day(0)];
     await recordWrittenAt({ asof: y, writtenAt: noon(y), compat: true, regime: [regimeRow(y, 0.2)] });
     await publishNow({ asof: today, regime: [regimeRow(y, 0.2), regimeRow(today, 0.3)] });
@@ -228,7 +248,7 @@ describe("Part A: no writer can change a past day's served figure", () => {
     expect(await tableComposite(y)).toBe(0.88);
 
     await expectServed({ [y]: 0.2, [today]: 0.3 });
-  });
+  }));
 });
 
 // Part C: every report surface served to readers, held to the same rule. Each
@@ -291,13 +311,14 @@ describe("Part C: every report surface serves the frozen publication for a past 
 });
 
 describe("compatibility mode on a database no run has written", () => {
-  test("serves regime_snapshots and research_signals as before", async () => {
+  // The default answer's fallback serves only the table's rows of the served version (issue 1791).
+  test("serves regime_snapshots and research_signals as before", () => onServedLine(async () => {
     const y = day(-1);
-    await saveRegimeSnapshots([regimeRow(y, 0.42)]);
+    await saveRegimeSnapshots([regimeRow(y, 0.42), { ...regimeRow(day(-2), 0.11), version: "v4" }]);
     await persistResearchSignal("breadth", y, { asof: y, title: "seeded" } as never);
     await setReadMode("compatibility");
     const r = await fetchRegimeSnapshots(10);
     expect({ source: r.source, history: r.history.map((h) => [h.date, h.composite]) }).toEqual({ source: "regime_snapshots", history: [[y, 0.42]] });
     expect(((await fetchLatestResearchSignal("breadth"))?.payload as { title?: string }).title).toBe("seeded");
-  });
+  }));
 });

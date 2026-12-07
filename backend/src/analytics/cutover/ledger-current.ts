@@ -33,6 +33,17 @@
 //     methodology published beside it (v5) has its own line: the
 //     `regime_beside_snapshots` artifacts of runs stamped with that version.
 //     The rule is the same on both; a line never reads the other's artifacts.
+//   - Regime only, the served line (issue 1791): readers are served the line of
+//     CURRENT_REGIME_VERSION (SERVED_REGIME_LINE). REGIME_LINE names where a
+//     version's rows are frozen, never which version is served: v5 is frozen
+//     beside the main kind and is the served line. Its first artifact's
+//     walk-forward rows serve the days before it, so the served history is
+//     restated once, from the v5 line production already published, with no
+//     migration and no rewrite (D84).
+//   - The rows are returned as stored: a v5 row's `composite` cell holds the
+//     composite's rank since inception. Every reader serves it through the
+//     SDK's servedComposite (issue 1798): the composite is the 1/n panel mean
+//     and the stored cell is compositeRank.
 //
 // The compatibility tables are NOT held to this rule: their writers still
 // upsert the newest run's rows (last write wins), and the parity sweep
@@ -44,6 +55,7 @@ import { selectPublications, type PublicationCandidate } from "../../../../packa
 import type { ResearchPayload } from "../analyze/research.ts";
 import { on, registerQuery } from "../../db/registry.ts";
 import { REGIME_ARTIFACT_KIND, type KeptRegimeDays } from "../output-snapshots.ts";
+import { CURRENT_REGIME_VERSION, REGIME_LINE, type RegimeVersion } from "../analyze/regime-versions.ts";
 
 // Which regime line a read selects from (issue 1753). The main line: every
 // `regime_snapshots` artifact, one method end to end (the newest carrying
@@ -59,12 +71,20 @@ export const MAIN_REGIME_LINE: RegimeLineSelector = Object.freeze({ kind: REGIME
 /** The line of a methodology version published beside the main line. */
 export const besideRegimeLine = (version: string): RegimeLineSelector => ({ kind: REGIME_ARTIFACT_KIND.beside, version });
 
+/** The line of one methodology version: its own beside line, or the main kind's artifacts stamped with it. */
+export const regimeLineOf = (version: RegimeVersion): RegimeLineSelector =>
+  REGIME_LINE[version] === "beside" ? besideRegimeLine(version) : { ...MAIN_REGIME_LINE, version };
+
+/** The served line (issue 1791): the line of CURRENT_REGIME_VERSION, whichever artifact kind it is frozen under. */
+export const SERVED_REGIME_LINE: RegimeLineSelector = Object.freeze(regimeLineOf(CURRENT_REGIME_VERSION));
+
 const lineKey = (line: RegimeLineSelector): string => `${line.kind}|${line.version ?? ""}`;
 
 // Registered queries (smoke-production-spec.md §7.1), all reads of the
 // immutable ledgers. Reached from the analytics parity sweep, the admin
-// analytics reads, the dashboards' ledger-mode projections and a brief's
-// ledger-mode body on the public swarm route.
+// analytics reads and overview, the dashboards' ledger-mode projections, a
+// brief's ledger-mode body on the public swarm route, and the served regime
+// row a brief and a session summary carry (issue 1791).
 const SAMPLE_SESSION = "00000000-0000-0000-0000-000000000000";
 
 const rawHistoryHeads = registerQuery({
@@ -104,7 +124,7 @@ const rawSeriesHeads = registerQuery({
 // METADATA first (run, as-of day, the UTC day it was written, the checksum
 // and, migration 0123, the natural keys), so a request parses only the
 // payloads that publish something it has not already cached.
-const READ_CALLERS = ["src/api/routes/admin", "src/api/routes/analytics", "src/api/routes/dashboards", "src/api/routes/swarm"];
+const READ_CALLERS = ["src/api/routes/admin", "src/api/routes/analytics", "src/api/routes/dashboards", "src/api/routes/swarm", "src/api/routes/swarm-admin"];
 
 const REGIME_INDEX_PROBE = {
   statement: `SELECT aos.id::text AS id, aos.run_id::text AS run_id, aos.checksum, r.asof::text AS asof,
@@ -552,6 +572,35 @@ export async function ledgerKeptRegimeDays(version: string, before: string, db: 
     days: rows.map((r) => ({ date: r.date, macroIndex: r.macroIndex ?? null, onchainIndex: r.onchainIndex ?? null, factorIndex: r.factorIndex ?? null })),
     artifactIds,
   };
+}
+
+/**
+ * The newest `count` published rows of a line dated on or before `endDate`
+ * that carry a label, oldest first (issue 1791): what the swarm brief, the
+ * session regime summary and the admin overview read of the served line. Rows
+ * are full when `full`, else lean. Only the artifacts that publish the rows
+ * asked for are parsed; the unlabelled walk-forward rows (D96 item 6) are
+ * skipped, so a reader is never served a row without a label. null when the
+ * line holds no publication.
+ */
+export async function ledgerLabelledRegimeRows(
+  endDate: string,
+  count: number,
+  opts: { full?: boolean; line?: RegimeLineSelector } = {},
+  db: DbHandle = sql,
+): Promise<RegimeSnapshotRow[] | null> {
+  const line = opts.line ?? SERVED_REGIME_LINE;
+  const pubs = await regimePublications(db, line);
+  if (!pubs) return null;
+  const days = publishedDays(pubs).filter((d) => d <= endDate);
+  let window = count;
+  for (;;) {
+    const from = Math.max(0, days.length - window);
+    const rows = await regimeRows(db, pubs, days.slice(from).map((date) => ({ date, full: opts.full === true })), null, line);
+    const labelled = rows.filter((r) => r.regime != null);
+    if (labelled.length >= count || from === 0) return labelled.slice(-count);
+    window *= 2;
+  }
 }
 
 const inFlight = new WeakMap<object, Map<string, { today: string; work: Promise<RegimeSnapshotRow[] | null> }>>();

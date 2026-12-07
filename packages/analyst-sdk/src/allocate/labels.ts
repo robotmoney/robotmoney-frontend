@@ -41,8 +41,10 @@ export interface AsofLabel {
   /** Panel labels combined: any risk_off wins (conservative), or the majority (aggressive). */
   conservative: RegimeState | null;
   aggressive: RegimeState | null;
-  /** The composite the label is cut on (since v4, issue 1652), 0..1 with high meaning risk-on. */
+  /** The composite, the 1/n panel mean, 0..1 with high meaning risk-on (issue 1798). */
   composite: number | null;
+  /** Under v5 the composite's rank since inception, the series the label is cut on; null under v3 and v4 (issue 1798). */
+  compositeRank: number | null;
   /** The composite's 3y rolling percentile. Information only: no label or signal reads it. */
   compositePercentile: number | null;
   /** Per panel (macro, onchain): its label, index and percentile. */
@@ -142,6 +144,7 @@ export function labelAt(run: RunResult, date: string, asof: string): AsofLabel {
     conservative: state(combineConservativeN(panelLabels)),
     aggressive: state(combineAggressiveN(panelLabels)),
     composite: finite(r.composite[i]),
+    compositeRank: r.compositeRank ? finite(r.compositeRank[i]) : null,
     compositePercentile: finite(r.compositePercentile[i]),
     panels,
     indicators,
@@ -154,13 +157,13 @@ export function labelAt(run: RunResult, date: string, asof: string): AsofLabel {
  * indicator of its AsofLabel is null.
  */
 export function asofLabel(raw: RawIndicatorHistory, d: DecisionDate, opts: { start?: string; panels?: readonly Panel[] } = {}): AsofLabel {
-  const run = runRegime(raw, { asof: d.asof, ...(opts.start ? { start: opts.start } : {}), ...(opts.panels ? { panels: opts.panels } : {}) });
+  const run = runRegime(raw, { asof: d.asof, version: CURRENT_REGIME_VERSION, ...(opts.start ? { start: opts.start } : {}), ...(opts.panels ? { panels: opts.panels } : {}) });
   if (run.kind === "complete") return labelAt(run, d.date, d.asof);
   const indicators: Record<string, number | null> = {};
   for (const ind of INDICATORS) indicators[ind.id] = null;
   const panels: Record<string, PanelLabel> = {};
   for (const p of opts.panels ?? PANELS) panels[p] = { label: null, index: null, percentile: null };
-  return { date: d.date, asof: d.asof, label: null, conservative: null, aggressive: null, composite: null, compositePercentile: null, panels, indicators };
+  return { date: d.date, asof: d.asof, label: null, conservative: null, aggressive: null, composite: null, compositeRank: null, compositePercentile: null, panels, indicators };
 }
 
 export interface AsofLabelsOptions {
@@ -202,7 +205,7 @@ export interface HindsightReport {
  * current view). That run's end-of-history weights are the hindsight.
  */
 export function hindsight(raw: RawIndicatorHistory, labels: readonly AsofLabel[], end: string, opts: { start?: string } = {}): HindsightReport {
-  const run = requireComplete(runRegime(raw, { asof: end, ...(opts.start ? { start: opts.start } : {}) }));
+  const run = requireComplete(runRegime(raw, { asof: end, version: CURRENT_REGIME_VERSION, ...(opts.start ? { start: opts.start } : {}) }));
   const view = new Map(run.dateAxis.map((d, i) => [d, state(run.result.regime[i])] as const));
   const out: HindsightReport = { compared: 0, differ: 0, dates: [] };
   for (const l of labels) {

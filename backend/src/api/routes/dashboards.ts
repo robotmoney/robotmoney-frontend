@@ -2,8 +2,8 @@
 // the analytics report stage (analytics/report/projections.ts); these handlers
 // only parse/clamp request params and forward. API paths, DTOs, and response
 // shapes are unchanged.
-import { fetchRegimeSnapshots, fetchLatestResearchSignal, toRegimeSummary, fetchNewestPortfolioBacktests } from "../../analytics/report/projections.ts";
-import { computeRegimeStaleness } from "../../analytics/report/regime-projection.ts";
+import { fetchRegimeSnapshots, fetchLatestResearchSignal, toRegimeSummary, fetchNewestPortfolioBacktests, fetchServedCompositeOn } from "../../analytics/report/projections.ts";
+import { computeRegimeStaleness, storesCompositeRank } from "../../analytics/report/regime-projection.ts";
 import { shapeOptimizers } from "../../analytics/report/optimizers.ts";
 import type { OptimizersResponse } from "@robotmoney/contract";
 import { REGIME_VERSIONS, isRegimeVersion, type RegimeVersion } from "../../analytics/analyze/regime-versions.ts";
@@ -70,8 +70,9 @@ export async function getWalletBalances() {
 }
 
 // ?methodology=<version> (issue 1753): the line of one methodology version.
-// Absent, the main line, as before. Any value outside REGIME_VERSIONS is a
-// 400 that names the allowed values (regimeSnapshotsResponse below).
+// Absent, the served line, the line of CURRENT_REGIME_VERSION (issue 1791).
+// Any value outside REGIME_VERSIONS is a 400 that names the allowed values
+// (regimeSnapshotsResponse below).
 function regimeMethodology(url: URL): RegimeVersion | undefined {
   const v = url.searchParams.get("methodology");
   return isRegimeVersion(v) ? v : undefined;
@@ -113,10 +114,15 @@ export async function optimizersResponse(url: URL): Promise<{ status: number; bo
     const body: OptimizersResponse = { latest: null, staleness: { ...computeRegimeStaleness(null, today) }, source: "ledger", methodology: v };
     return { status: 200, body };
   }
+  // Issue 1798: a v5 artifact holds the composite's rank; the served composite
+  // is the 1/n panel mean of that line's row on the artifact's as-of day.
+  const m = found.element.methodology;
+  const composite = isRegimeVersion(m) && storesCompositeRank(m) ? await fetchServedCompositeOn(m, found.element.regime_model.date) : undefined;
   const latest = shapeOptimizers(found.element, {
     checksum: found.checksum,
     run: { runId: found.runId, artifactId: found.artifactId, vintageId: found.vintageId, methodology: found.methodology },
     includeBacktests,
+    ...(composite !== undefined ? { composite } : {}),
   });
   const body: OptimizersResponse = {
     latest,
@@ -148,27 +154,23 @@ export async function getRegimeSnapshots(url: URL) {
   const range = Number.isFinite(n) ? Math.min(3650, Math.max(1, n)) : 180;
   const includeBacktest = (url.searchParams.get("include") ?? "")
     .split(",").map((s) => s.trim()).includes("backtest");
-  const methodology = regimeMethodology(url);
-  return methodology === undefined ? fetchRegimeSnapshots(range, includeBacktest) : fetchRegimeSnapshots(range, includeBacktest, methodology);
+  return fetchRegimeSnapshots(range, includeBacktest, regimeMethodology(url));
 }
 
 // GET /api/dashboards/regime-snapshots?view=summary → today's classifier read
-// alone (~500 bytes against ~500 KB): composite, the three panel indices,
+// alone (~500 bytes against ~500 KB): composite (the 1/n panel mean), its rank
+// compositeRank (v5, the series the label is cut on), the three panel indices,
 // their labels, and staleness. A separate function (rather than a branch
 // inside getRegimeSnapshots) so that function's return type stays the single
 // { latest, history, staleness } shape every existing caller already expects
 // (issue #866c). Ignores `range`: `latest` is always history's last row
 // regardless of range, so this queries range=1 rather than paying for history
 // it would only discard.
+// The answer names its line's methodology (issue 1753), the served one when
+// the request names none (issue 1791).
 export async function getRegimeSnapshotsSummary(url?: URL) {
-  const methodology = url ? regimeMethodology(url) : undefined;
-  if (methodology === undefined) {
-    const full = await fetchRegimeSnapshots(1);
-    return { summary: toRegimeSummary(full.latest, full.staleness) };
-  }
-  // Issue 1753: the summary of the methodology's own line, which the response names.
-  const full = await fetchRegimeSnapshots(1, false, methodology);
-  return { summary: toRegimeSummary(full.latest, full.staleness), methodology };
+  const full = await fetchRegimeSnapshots(1, false, url ? regimeMethodology(url) : undefined);
+  return { summary: toRegimeSummary(full.latest, full.staleness), methodology: full.methodology };
 }
 
 // GET /api/dashboards/buybacks → token buyback history (ROBOTMONEY Transfer logs

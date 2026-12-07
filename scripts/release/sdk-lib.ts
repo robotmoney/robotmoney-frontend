@@ -193,15 +193,19 @@ export interface ArchivedRun {
 }
 
 /**
- * The main-line regime runs that published, newest first (by run id), in a filled archive copy, keyed by run key
- * (issue 1765, D-c): publicationCandidates(archive, "regime", { line: "main" }) of the release commit's SDK over the
- * copy opened with that SDK's reader. A run of a beside version (v5) is never listed: the post-seal replay checks the
- * served line. A folder with no csv/ is no copy and lists none; a corrupt copy throws the reader's error.
+ * The served line's regime runs that published, newest first (by run id), in a filled archive copy, keyed by run key
+ * (issue 1765, D-c; issue 1791): publicationCandidates of the release commit's SDK over the copy opened with that
+ * SDK's reader, for the line of its CURRENT_REGIME_VERSION. That line is the main kind's runs when the served version
+ * is frozen there (v4 before issue 1791), else the runs stamped with the served version on its own line (v5). The
+ * post-seal replay checks the served line, so a run of any other version is never listed. A folder with no csv/ is
+ * no copy and lists none; a corrupt copy throws the reader's error.
  */
-export function archivedRuns(sdk: Pick<ReplaySdk, "openBackupsDir" | "publicationCandidates">, copyDir: string): Map<string, ArchivedRun> {
+export function archivedRuns(sdk: Pick<ReplaySdk, "openBackupsDir" | "publicationCandidates" | "CURRENT_REGIME_VERSION" | "REGIME_LINE">, copyDir: string): Map<string, ArchivedRun> {
   const runs = new Map<string, ArchivedRun>();
   if (!existsSync(join(copyDir, "csv"))) return runs;
-  for (const c of sdk.publicationCandidates(sdk.openBackupsDir(copyDir), "regime", { line: "main" })) {
+  const line = sdk.REGIME_LINE[sdk.CURRENT_REGIME_VERSION] ?? "main";
+  const served = line === "beside" ? { line, methodology: sdk.CURRENT_REGIME_VERSION } : { line };
+  for (const c of sdk.publicationCandidates(sdk.openBackupsDir(copyDir), "regime", served)) {
     runs.set(c.runKey, { created: c.createdAt ?? "", buildIdentity: c.buildIdentity ?? "", asof: c.asof, methodology: c.methodology });
   }
   return runs;
@@ -354,8 +358,9 @@ export async function quickstartCheck(deps: SdkDeps, commit: string): Promise<Ch
  * The post-seal check, run on its own after the UTC day a fixed-release run ran in is sealed (never a
  * cutover step): the README quickstart's `fill` of the whole archive, `bun run inputs --run <run>`, `bun run
  * regime --replay`, then scripts/release/replay-row.ts, which replays the run with the SDK's replayRun. The run is
- * chosen with the SDK's publicationCandidates over the filled copy (issue 1765, D-c): the newest main-line run that
- * published, intersected with the /reports list; a beside run (v5) is never chosen. It must have been made at or
+ * chosen with the SDK's publicationCandidates over the filled copy (issue 1765, D-c): the newest run of the served
+ * line (issue 1791: the line of the SDK's CURRENT_REGIME_VERSION, v5) that published, intersected with the /reports
+ * list; a run of any other line is never chosen. It must have been made at or
  * after the fix, and its whole as-of row must equal the as-of row of its published artifact (the comparison of PR
  * 1448), else the check fails naming the missing sealed day. An SDK commit without src/replay (before issue 1765)
  * is refused by name: this check replays through that module.
@@ -381,7 +386,7 @@ export async function postSealCheck(deps: SdkDeps, commit: string): Promise<Chec
   }
   const run = newestArchivedReport(listed.reports, archived);
   Object.assign(found, { newestPublishedRun: newest.run_key, newestPublishedAsof: newest.asof });
-  if (run === undefined) return { found, problems: [`none of the ${listed.reports.length} published run(s) is a main-line run in the filled archive copy (${archived.size} published main-line run(s) in it): no sealed backup holds a published run yet`] };
+  if (run === undefined) return { found, problems: [`none of the ${listed.reports.length} published run(s) is a run of the served line (${replay.CURRENT_REGIME_VERSION}) in the filled archive copy (${archived.size} published served-line run(s) in it): no sealed backup holds a published run yet`] };
   const { run_key, asof } = run;
   const { created, buildIdentity, methodology } = archived.get(run_key)!;
   const fixed = isFixedProducer(buildIdentity);
@@ -393,8 +398,11 @@ export async function postSealCheck(deps: SdkDeps, commit: string): Promise<Chec
   const out = join(sdk.sdkDir, "api-fill");
   const inputs = await deps.run(["bun", "run", "inputs", "--archive", "api-copy", "--run", run_key, "--out", out], { cwd: sdk.sdkDir });
   if (inputs.code !== 0) return { found, problems: [`bun run inputs --run ${run_key} exited ${inputs.code}: ${tail(inputs.stderr)}`] };
-  const regime = await deps.run(["bun", "run", "regime", join(out, "inputs.csv"), "--replay", "--asof", asof], { cwd: sdk.sdkDir });
-  if (regime.code !== 0) return { found, problems: [`bun run regime --replay --asof ${asof} exited ${regime.code}: ${tail(regime.stderr)}`] };
+  // The run's own methodology (issue 1791). The CLI's default is CURRENT_REGIME_VERSION (v5), the served version. A
+  // label that SDK does not compute is not passed, and the CLI computes that default.
+  const methodologyArgs = methodology && Object.hasOwn(replay.REGIME_LINE, methodology) ? ["--methodology", methodology] : [];
+  const regime = await deps.run(["bun", "run", "regime", join(out, "inputs.csv"), "--replay", "--asof", asof, ...methodologyArgs], { cwd: sdk.sdkDir });
+  if (regime.code !== 0) return { found, problems: [`bun run regime --replay --asof ${asof} ${methodologyArgs.join(" ")}`.trimEnd() + ` exited ${regime.code}: ${tail(regime.stderr)}`] };
   const tier = "full";
   const cmp = await deps.run(
     ["bun", join(import.meta.dir, "replay-row.ts"), "--sdk", sdk.sdkDir, "--archive", join(sdk.sdkDir, "api-copy"), "--run", run_key, "--inputs", join(out, "inputs.csv"), "--tier", tier],

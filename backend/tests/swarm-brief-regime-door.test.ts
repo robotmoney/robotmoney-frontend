@@ -11,6 +11,7 @@ import { sql } from "../src/db/client.ts";
 import { fixtureDb } from "./support/fixture-db.ts";
 import { useCleanDatabasePerTest } from "./support/clean-db.ts";
 import { handleSwarm } from "../src/api/routes/swarm.ts";
+import { SERVED_REGIME_LINE } from "../src/analytics/cutover/ledger-current.ts";
 import * as swarmDomain from "../src/swarm/domain.ts";
 import { importRegimeEq, loadEqSnapshot } from "../src/db/import-regime-eq.ts";
 import { ALLOCATION_FRAMEWORK_SEED } from "../src/chain/allocation-framework.ts";
@@ -35,19 +36,23 @@ describe("issue 999: the provider door and the importer cannot put unpublished n
     );
   };
 
-  /** Publish a brief now and return what it shows and the regime artifact row of the run its report belongs to. */
-  async function briefNow(): Promise<{ shown: { date: string; composite: number }; reportId: string | null; frozen: { date: string; composite: number } | null }> {
+  /**
+   * Publish a brief now and return what it shows (null when it shows no regime) and the row, in the served
+   * line's artifact of the run its report belongs to (issue 1791: regime_beside_snapshots, v5's kind).
+   */
+  async function briefNow(): Promise<{ shown: { date: string; composite: number } | null; reportId: string | null; frozen: { date: string; composite: number } | null }> {
     const subjectId = `issue-999-${crypto.randomUUID().slice(0, 8)}`;
     await swarmDomain.ensureSubject(subjectId, "Issue 999 Subject");
     const session = await swarmDomain.openSession(subjectId);
     await swarmDomain.publishBrief(session.id, 60);
-    const [brief] = await sql<{ body: { regime: { date: string; composite: unknown } }; report_snapshot_id: string | null }[]>`
+    const [brief] = await sql<{ body: { regime: { date: string; composite: unknown } | null }; report_snapshot_id: string | null }[]>`
       SELECT body, report_snapshot_id FROM swarm_briefs WHERE session_id = ${session.id}`;
-    const shown = { date: String(brief!.body.regime.date).slice(0, 10), composite: Number(brief!.body.regime.composite) };
-    if (brief!.report_snapshot_id === null) return { shown, reportId: null, frozen: null };
+    const regime = brief!.body.regime;
+    const shown = regime === null ? null : { date: String(regime.date).slice(0, 10), composite: Number(regime.composite) };
+    if (brief!.report_snapshot_id === null || shown === null) return { shown, reportId: brief!.report_snapshot_id === null ? null : String(brief!.report_snapshot_id), frozen: null };
     const [artifact] = await fixtureDb<{ payload: string }[]>`
       SELECT convert_from(aos.payload_bytes, 'UTF8') AS payload FROM analytics_report_snapshots rs
-        JOIN analytics_output_snapshots aos ON aos.run_id = rs.run_id AND aos.artifact_kind = 'regime_snapshots'
+        JOIN analytics_output_snapshots aos ON aos.run_id = rs.run_id AND aos.artifact_kind = ${SERVED_REGIME_LINE.kind}
        WHERE rs.id = ${brief!.report_snapshot_id}::bigint`;
     const row = (JSON.parse(artifact!.payload) as RegimeSnapshotRow[]).find((r) => r.date === shown.date) ?? null;
     return { shown, reportId: String(brief!.report_snapshot_id), frozen: row && { date: row.date, composite: Number(row.composite) } };
@@ -62,7 +67,8 @@ describe("issue 999: the provider door and the importer cannot put unpublished n
     expect(res!.status).toBe(409);
     expect(res!.body).toMatchObject({ dates: [today] });
     expect((await postRegime([regimeRow(y, 0.98)]))!.status).toBe(409);
-    expect(Number((await sql`SELECT composite FROM regime_snapshots WHERE date = ${today}`)[0]!.composite)).toBe(0.3);
+    // The door wrote nothing: a v5 run writes no regime_snapshots row (issue 1791), and the refused rows are not there either.
+    expect((await sql`SELECT date FROM regime_snapshots WHERE date IN (${today}, ${y})`).length).toBe(0);
 
     const brief = await briefNow();
     expect(brief.shown).toEqual({ date: today, composite: 0.3 });
@@ -96,9 +102,10 @@ describe("issue 999: the provider door and the importer cannot put unpublished n
     await importRegimeEq();
     const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM regime_snapshots`;
     expect(n).toBe(new Set(rows.map((r) => r.date)).size);
-    // A brief over imported rows binds no report: none holds those numbers.
+    // A brief over imported rows shows none of them and binds no report: the
+    // fixture is not the served version's line (issue 1791), and no frozen run holds its numbers.
     const imported = await briefNow();
-    expect(imported.shown.date).toBe(rows.map((r) => r.date).sort().at(-1)!);
+    expect(imported.shown).toBeNull();
     expect(imported.reportId).toBeNull();
   });
 

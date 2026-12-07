@@ -101,13 +101,13 @@ export const RESEARCH_TOOL_GROUP = "research";
 // see it.
 //
 // METHODOLOGY (issue 1652): `regimeVersion` is the regime methodology the run
-// computes and stamps (methodology label, every row's `version`). The main-line
-// run never passes it, so it is CURRENT_REGIME_VERSION (v4). A replay of a run
-// stamped with an earlier version passes that version (v3) and computes it
-// exactly as published. The version names its model (the SDK's MODELS): the
-// model's history picks the engine (compute.ts).
+// computes and stamps (methodology label, every row's `version`). The served
+// run never passes it, so it is CURRENT_REGIME_VERSION (v5 since issue 1791).
+// A replay of a run stamped with an earlier version passes that version (v3,
+// v4) and computes it exactly as published. The version names its model (the
+// SDK's MODELS): the model's history picks the engine (compute.ts).
 //
-// BESIDE THE MAIN LINE (issue 1753, decision D96): a run of a methodology
+// BESIDE THE MAIN KIND (issue 1753, decision D96): a run of a methodology
 // REGIME_LINE declares `beside` (v5) is a normal run: it begins a ledger run
 // stamped with that version, reads its committed inputs (the main-line regime
 // keys plus the five collected keys its derived indicators read), freezes its
@@ -152,7 +152,9 @@ export async function runAnalytics(
   // source shares one fetch memo across the collectors this run calls.
   const runSource = source.forRun?.({ regime, research: wantsResearch }) ?? source;
   const model = modelOf(regimeVersion);
-  if (model.history === "kept" && !persistence.loadKeptRegimeDays) {
+  // Only a run that computes the regime reads kept days: a research run is
+  // stamped with the served version (v5 since issue 1791) and computes none.
+  if (regime && model.history === "kept" && !persistence.loadKeptRegimeDays) {
     throw new Error(`regime methodology ${regimeVersion} keeps its history: the persistence must read its kept days (loadKeptRegimeDays)`);
   }
 

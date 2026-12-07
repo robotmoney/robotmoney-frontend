@@ -1,6 +1,6 @@
 // The site nav (RM-124): the section a page sits in, the desktop panels by
 // pointer and by key, the phone sheet, and the links an agent reads without
-// JavaScript. The markup, the sections and the vault list are pinned in
+// JavaScript. The markup and the sections are pinned in
 // scripts/tests/unit/site-nav.test.ts; this is what a reader does with them.
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
@@ -27,10 +27,9 @@ test.describe("desktop", () => {
     await navigate(page, "/vault/rmproto");
     await expect(page.locator(".nav__top--active")).toHaveCount(1);
     await expect(top(page, "vaults")).toHaveClass(/nav__top--active/);
-    await expect(page.locator('.nav a[aria-current="page"]')).toHaveCount(1);
-    await expect(page.locator('.nav a[href="/vault/rmproto"]')).toHaveAttribute("aria-current", "page");
-    // rmAGENT closed with its sleeve: the card no longer lists it.
-    await expect(page.locator('.nav a[href="/vault/rmagent"]')).toHaveCount(0);
+    // The card names one vault and no sub-vaults, so no link here is current.
+    await expect(panel(page, "vaults").locator('a[href^="/vault/"]')).toHaveCount(0);
+    await expect(page.locator('.nav a[aria-current="page"]')).toHaveCount(0);
     const underline = top(page, "vaults").locator(".nav__underline");
     await expect(underline).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
     // Monochrome, like every link on the site: never the accent.
@@ -40,6 +39,8 @@ test.describe("desktop", () => {
     await navigate(page, "/swarm/subjects/robotmoney-vault");
     await expect(top(page, "vaults")).toHaveClass(/nav__top--active/);
     await expect(top(page, "swarm")).not.toHaveClass(/nav__top--active/);
+    await expect(page.locator('.nav a[aria-current="page"]')).toHaveCount(1);
+    await expect(page.locator('.nav a[href="/swarm/subjects/robotmoney-vault"]')).toHaveAttribute("aria-current", "page");
 
     await navigate(page, "/regime/indicators");
     await expect(top(page, "research")).toHaveClass(/nav__top--active/);
@@ -149,42 +150,6 @@ test.describe("desktop", () => {
     await expect(panel(page, "vaults")).toBeVisible();
   });
 
-  test("the Vaults card shows each vault's value from a live read, and nothing from test data", async ({ page }) => {
-    // The Base vault's feed: the contract declares no vaults route yet, so
-    // the loader reads this one (lib/vault-source.js), and "stub" is test data.
-    const economics = { asOf: "2026-09-24T10:00:00Z", tvlUsd: 18390.4, sharePrice: 1.0177, idleUsdc: 0, adapters: [], source: "rpc" };
-    let reads = 0;
-    await page.route("**/api/dashboards/vault-economics*", (route) => {
-      reads += 1;
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(economics) });
-    });
-    await page.goto("/");
-    await expect(page.locator("#view h1").first()).toBeAttached();
-    // Read when the card opens, not on every page load.
-    expect(reads).toBe(0);
-    await top(page, "vaults").click();
-    const fig = (href: string) => panel(page, "vaults").locator(`a[href="${href}"] .nav__item-v`);
-    await expect(fig("/vault/rmusdc")).toHaveText("$18,390");
-    await expect(fig("/vault/rmproto")).toHaveText("Coming soon");
-    // Not on the network yet reads as a state, in a pill, not as a figure.
-    await expect(fig("/vault/rmproto").locator(".rm-soon")).toHaveText("Coming soon");
-    await expect(fig("/vault/rmusdc").locator(".rm-soon")).toHaveCount(0);
-    await expect(fig("/swarm/subjects/robotmoney-vault")).toHaveText("$18,390");
-    expect(reads).toBe(1);
-
-    // Test data carries a label wherever a figure shows; a menu row has no
-    // room for one, so the card shows none.
-    const test = await page.context().newPage();
-    await test.route("**/api/dashboards/vault-economics*", (route) =>
-      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ...economics, source: "stub" }) }));
-    await test.goto("/");
-    await expect(test.locator("#view h1").first()).toBeAttached();
-    await test.locator('.nav__group[data-nav-section="vaults"] > .nav__top').click();
-    await expect(test.locator("#nav-p-vaults")).toBeVisible();
-    await test.waitForTimeout(500);
-    await expect(test.locator("#nav-p-vaults .nav__item-v")).toHaveText(["", "", "", ""]);
-  });
-
   test("a link off the site shows its arrow before any pointer reaches it; one on the site shows it on hover", async ({ page }) => {
     await page.goto("/");
     await top(page, "company").click();
@@ -268,9 +233,9 @@ test.describe("desktop", () => {
     await expect(page).toHaveURL(/\/swarm#history$/);
 
     await top(page, "vaults").click();
-    await panel(page, "vaults").locator('a[href="/vault/rmusdc"]').click();
+    await panel(page, "vaults").locator('a[href="/swarm/subjects/robotmoney-vault"]').click();
     await expect(panel(page, "vaults")).toBeHidden();
-    await expect(page).toHaveURL(/\/vault\/rmusdc$/);
+    await expect(page).toHaveURL(/\/swarm\/subjects\/robotmoney-vault$/);
   });
 });
 

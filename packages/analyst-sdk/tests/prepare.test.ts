@@ -20,7 +20,7 @@ describe("prepareRegimeInputs", () => {
     const rows = [{ date: "2024-01-03", value: 5 }, { date: "2024-01-06", value: 7 }];
     const p = prepareRegimeInputs(
       { Z: rows, F: rows },
-      { start: START, asof: ASOF, indicators: [mk("Z", "level", ZERO), mk("F", "level")] },
+      { start: START, asof: ASOF, indicators: [mk("Z", "level", ZERO), mk("F", "level")], version: "v4" },
     );
     expect(p.dateAxis.length).toBe(10);
     expect(p.transformed.Z).toEqual([NaN, NaN, 5, 0, 0, 7, 0, 0, 0, 0]);
@@ -33,7 +33,7 @@ describe("prepareRegimeInputs", () => {
   test("lastRaw is each series' last row known on or before asof, never one dated after it, and null when empty or absent", () => {
     const p = prepareRegimeInputs(
       { A: [{ date: "2024-01-02", value: 1 }, { date: "2024-01-20", value: 9 }], E: [] },
-      { start: START, asof: ASOF, indicators: [mk("A", "level"), mk("E", "level"), mk("M", "level")] },
+      { start: START, asof: ASOF, indicators: [mk("A", "level"), mk("E", "level"), mk("M", "level")], version: "v4" },
     );
     expect(p.lastRaw.A).toEqual({ date: "2024-01-02", value: 1 });
     for (const r of Object.values(p.lastRaw)) if (r) expect(r.date <= ASOF).toBe(true);
@@ -42,7 +42,7 @@ describe("prepareRegimeInputs", () => {
     // A row published after asof (here a next-business-day series) is not lastRaw either.
     const late = prepareRegimeInputs(
       { B: [{ date: "2024-01-05", value: 2 }, { date: "2024-01-10", value: 3 }] },
-      { start: START, asof: ASOF, indicators: [{ ...mk("B", "level"), publication: { kind: "business-days", days: 1 } }] },
+      { start: START, asof: ASOF, indicators: [{ ...mk("B", "level"), publication: { kind: "business-days", days: 1 } }], version: "v4" },
     );
     expect(late.lastRaw.B).toEqual({ date: "2024-01-05", value: 2 });
     // The row after asof never reaches the axis.
@@ -52,7 +52,7 @@ describe("prepareRegimeInputs", () => {
 
   test("an empty or absent series is all NaN for every transform and zero_fill, with ages still NaN-filled for forward-fill", () => {
     const inds = TRANSFORMS.flatMap((t) => [mk(`E_${t}`, t), mk(`Z_${t}`, t, ZERO)]);
-    const p = prepareRegimeInputs({ E_level: [] }, { start: START, asof: ASOF, indicators: inds });
+    const p = prepareRegimeInputs({ E_level: [] }, { start: START, asof: ASOF, indicators: inds, version: "v4" });
     for (const ind of inds) {
       expect(p.transformed[ind.id]!.length).toBe(10);
       expect(p.transformed[ind.id]!.every(Number.isNaN)).toBe(true);

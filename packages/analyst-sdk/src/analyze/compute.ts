@@ -23,7 +23,7 @@
 // (engine/history.ts) over one panel set. This module keeps the names every
 // caller imports: computeRegime and the step functions, re-exported.
 //
-// Methodology version (regime-versions.ts): v4 (current, issue 1652) cuts each
+// Methodology version (regime-versions.ts): since v4 (issue 1652) it cuts each
 // label on the composite or panel index itself. v3 cut it on the rolling
 // percentile of that series (a second ranking); it is kept so a run stamped v3
 // replays exactly.
@@ -50,7 +50,7 @@ export type { RegimeComputeResult } from "../engine/history.ts";
 export { lookbackDays } from "../engine/score.ts";
 export { WeightAnchorOutOfRangeError, fitPanelWeights } from "../engine/fit.ts";
 export {
-  CONFIRMATION_DAYS, FAST_TRACK_SIGMA, SIGMA_LOOKBACK_DAYS, bucketFn, panelMean, regimeLabels, smoothRegimes, weightedMeanOnDay,
+  CONFIRMATION_DAYS, FAST_TRACK_SIGMA, SIGMA_LOOKBACK_DAYS, bucketFn, labelSeries, panelMean, regimeLabels, smoothRegimes, weightedMeanOnDay,
 } from "../engine/combine.ts";
 
 /** computeRegime's options (issue 1765): every argument after the date axis, by name. */

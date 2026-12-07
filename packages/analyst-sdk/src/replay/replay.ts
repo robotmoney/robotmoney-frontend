@@ -25,7 +25,6 @@ import { BACKFILL_START, EXTRA_IDS, runModel } from "../engine/run-model.ts";
 import type { KeptDay, KeptRegimeRun } from "../engine/history.ts";
 import type { Panel } from "../analyze/indicators.ts";
 import {
-  CURRENT_REGIME_VERSION,
   REGIME_LINE,
   REGIME_PUBLISHED_PANELS,
   REGIME_VERSIONS,
@@ -37,6 +36,7 @@ import {
 } from "../analyze/regime-versions.ts";
 import { computeBacktest, stripDailyFromSnapshot } from "../analyze/backtest.ts";
 import { computeCorrelations } from "../analyze/correlations.ts";
+import { labelSeries } from "../engine/combine.ts";
 import { cutAtAsof } from "../prepare.ts";
 import { resolveInputHistory } from "../series-ids.ts";
 import { modelOf, type RegimeModel } from "../model/models.ts";
@@ -129,6 +129,15 @@ export function historyOfInputs(rows: readonly GeneratedRow[]): RawIndicatorHist
 /** A version's kept day from a published row: its date and panel indices. */
 const keptDayOf = (r: Record<string, any>): KeptDay => ({ date: r.date, panelIndices: { macro: r.macroIndex ?? NaN, onchain: r.onchainIndex ?? NaN, factor: r.factorIndex ?? NaN } });
 
+/**
+ * The version a run whose copy records no methodology label replays under
+ * (issue 1791): v4, the last version every unlabelled run could have been,
+ * pinned when v5 became CURRENT_REGIME_VERSION, so no archive fixture's replay
+ * moves. Also the release replay tool's fallback for a label this SDK does
+ * not compute (scripts/release/replay-row.ts).
+ */
+export const UNLABELLED_REPLAY_VERSION: RegimeVersion = "v4";
+
 // The version a run replays under, with the note or problem that explains it.
 function versionOf(label: string | null, opts: ReplayOptions): { version: RegimeVersion | null; note?: string; problem?: string } {
   if (opts.version !== undefined) {
@@ -137,7 +146,7 @@ function versionOf(label: string | null, opts: ReplayOptions): { version: Regime
   }
   if (label !== null && isRegimeVersion(label)) return { version: label };
   if (label === null || label === "") {
-    return { version: CURRENT_REGIME_VERSION, note: `the copy records no methodology label for the run; replayed under the current version ${CURRENT_REGIME_VERSION}` };
+    return { version: UNLABELLED_REPLAY_VERSION, note: `the copy records no methodology label for the run; replayed under ${UNLABELLED_REPLAY_VERSION}` };
   }
   if (opts.fallbackVersion !== undefined) {
     if (!isRegimeVersion(opts.fallbackVersion)) throw new RangeError(`fallbackVersion must be one of ${REGIME_VERSIONS.join(", ")}, got ${JSON.stringify(opts.fallbackVersion)}`);
@@ -234,7 +243,7 @@ function keptRunRows(run: KeptRegimeRun, model: RegimeModel, input: RawIndicator
   let backtest: unknown = null;
   let correlations: unknown = null;
   try {
-    correlations = computeCorrelations(dateAxis, { composite: record.composite, panelIndices: record.panelIndices, panels: [...o.included] }, extras);
+    correlations = computeCorrelations(dateAxis, { composite: labelSeries(record), panelIndices: record.panelIndices, panels: [...o.included] }, extras);
     backtest = stripDailyFromSnapshot(computeBacktest(dateAxis, { regime: record.regime, panelRegimes: record.panelRegimes, panels: [...o.included] }, extras, model.backtest));
   } catch (e) {
     notes.push(`backtest/correlations failed: ${(e as Error).message}`);

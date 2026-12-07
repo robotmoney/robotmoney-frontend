@@ -22,7 +22,7 @@ import { cutAtAsof } from "./prepare.ts";
 import { computeCorrelations, type CorrelationsPayload } from "./analyze/correlations.ts";
 import { computeBacktest, stripDailyFromSnapshot, type BacktestPayload } from "./analyze/backtest.ts";
 import { computeChannelDivergence, computeLateCycle } from "./analyze/research-signals.ts";
-import { REGIME_LINE, type RegimeVersion } from "./analyze/regime-versions.ts";
+import { CURRENT_REGIME_VERSION, type RegimeVersion } from "./analyze/regime-versions.ts";
 import type { Panel } from "./analyze/indicators.ts";
 import { runModel } from "../../../packages/analyst-sdk/src/engine/run-model.ts";
 import type { KeptDay } from "../../../packages/analyst-sdk/src/engine/history.ts";
@@ -124,12 +124,16 @@ export async function computeModel(run: LedgerRun, x: ComputeModelInput): Promis
     analyzeStatus = "warn";
   }
   const last = dateAxis.length - 1;
+  // The composite is the 1/n panel mean; under v5 the label is cut on its rank, compositeRank (issue 1798).
+  const rank = composite.compositeRank;
   const figure = {
     composite: nn(composite.composite[last]),
+    ...(rank ? { compositeRank: nn(rank[last]) } : {}),
     compositePercentile: nn(composite.compositePercentile[last]),
     regime: composite.regime[last] ?? null,
   };
-  log.stage("analyze", analyzeStatus, `computed regime ${version} composite=${figure.composite} regime=${figure.regime ?? "insufficient_history"}`, t0);
+  const rankText = rank ? ` compositeRank=${figure.compositeRank}` : "";
+  log.stage("analyze", analyzeStatus, `computed regime ${version} composite=${figure.composite}${rankText} regime=${figure.regime ?? "insufficient_history"}`, t0);
   log.artifact("analyze", "regime-composite", figure);
 
   t0 = new Date();
@@ -156,9 +160,10 @@ export async function computeModel(run: LedgerRun, x: ComputeModelInput): Promis
   // portfolio backtests from this run's kept record and committed prices. A
   // failure is a warn stage of this run only; the rows above never change.
   runPortfolioBacktests(run, { version, record: result.keptRun?.record, extras, portfolioPrices: inputs.portfolioPrices, logger });
-  // `regime asof D` is the line the standing soak check reads for the main line
-  // (scripts/lib/gate/standing.ts R8.x); a line beside it names its version.
-  const head = REGIME_LINE[version] === "main" ? `[analytics] regime asof ${day}` : `[analytics] regime ${version} asof ${day}`;
+  // `regime asof D` is the line the standing soak check (scripts/lib/gate/standing.ts
+  // R8.x) and scripts/release/analytics-load-check.ts read for the served run
+  // (issue 1791: the run of CURRENT_REGIME_VERSION); any other run names its version.
+  const head = version === CURRENT_REGIME_VERSION ? `[analytics] regime asof ${day}` : `[analytics] regime ${version} asof ${day}`;
   const tail = keptRead ? `${rows.length} rows, ${kept.length} kept days` : `${rows.length} rows`;
   logger.log?.(`${head}: composite=${figure.composite} regime=${figure.regime ?? "insufficient_history"} (${tail})`);
 }

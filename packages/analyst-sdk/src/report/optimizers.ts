@@ -7,6 +7,7 @@
 // shapes are assignable both ways.
 import type { Point } from "../types.ts";
 import type { CurveGroup, EquityCurve } from "../analyze/equity-curves.ts";
+import { storesCompositeRank } from "./regime-snapshots.ts";
 import { WEIGHTING_RULE_KEYS, type RuleShares, type WeightingFigures, type WeightingRuleKey } from "../allocate/weighting-rules.ts";
 
 /** The four curve groups: the label strategies on each market, and the weighting rules with their benchmarks. */
@@ -33,7 +34,11 @@ export interface PortfolioBacktestsElement {
   optimizers: WeightingFigures;
   /** the composite label on each date of the naive rule's sampled curve */
   regime: DatedState[];
-  /** the as-of day's composite label and value */
+  /**
+   * the as-of day's composite label and the series it is cut on: under v5 the
+   * stored `composite` is compositeRank (issue 1798; shapeOptimizers serves it
+   * as compositeRank beside the panel mean)
+   */
   regime_model: { date: string; state: string | null; composite: number | null };
 }
 
@@ -44,7 +49,7 @@ export interface PortfolioBacktestsInput {
   dateAxis: readonly string[];
   /** the composite labels the curves traded on (carried forward), one per axis day */
   labels: readonly (string | null)[];
-  /** the composite value on each axis day */
+  /** the series the labels are cut on, on each axis day (labelSeries: compositeRank under v5, issue 1798) */
   composite: readonly number[];
   /** labelStrategyCurves: eth, sp500 and mixed */
   markets: Readonly<Record<string, CurveGroup>>;
@@ -134,7 +139,8 @@ export interface OptimizersSnapshot {
   covariance_full: number[][];
   expected_return: Readonly<Record<string, number>>;
   cash_rate: number;
-  regime_model: { name: string; source: string; date: string; state: string | null; composite: number | null };
+  /** composite: the 1/n panel mean on `date`; compositeRank: its rank since inception (v5), null under v3 and v4 (issue 1798) */
+  regime_model: { name: string; source: string; date: string; state: string | null; composite: number | null; compositeRank: number | null };
   regime: DatedState[];
   benchmarks: OptimizerBenchmark[];
   engines: OptimizerEngine[];
@@ -161,6 +167,12 @@ export interface ShapeOptimizersOptions {
   run: OptimizersRun;
   /** add every group and every curve with all its windows */
   includeBacktests?: boolean;
+  /**
+   * The served composite of the stored regime row of the element's methodology
+   * on regime_model.date (servedComposite, issue 1798). Read only when that
+   * methodology stores the rank (v5); absent there, the composite is served null.
+   */
+  composite?: number | null;
 }
 
 /**
@@ -189,6 +201,10 @@ export function shapeOptimizers(element: PortfolioBacktestsElement, options: Sha
     return { key, stats: statsOf(c), curve: c.equity_curve };
   });
   const m = element.regime_model;
+  // Under v5 the stored figure is compositeRank (issue 1798); the composite is the caller's panel mean.
+  const ranked = storesCompositeRank(element.methodology);
+  const composite = ranked ? (options.composite ?? null) : m.composite;
+  const compositeRank = ranked ? m.composite : null;
   return {
     asof: f.asof,
     rebalance_date: f.rebalance_date,
@@ -201,7 +217,7 @@ export function shapeOptimizers(element: PortfolioBacktestsElement, options: Sha
     covariance_full: f.covariance_full,
     expected_return: f.expected_return,
     cash_rate: f.cash_rate,
-    regime_model: { name: element.methodology, source: `ledger run ${options.run.runId}`, date: m.date, state: m.state, composite: m.composite },
+    regime_model: { name: element.methodology, source: `ledger run ${options.run.runId}`, date: m.date, state: m.state, composite, compositeRank },
     regime: element.regime,
     benchmarks,
     engines,

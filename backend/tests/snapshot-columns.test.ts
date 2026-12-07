@@ -404,7 +404,13 @@ describe("the row mappers write the bytes they wrote before the column table", (
 
   test("the eq-snapshot DTO the Playwright stub serves is byte for byte what it was", async () => {
     const snap = (await loadJsonGz("regime-eq-snapshot.json.gz")) as EqSnapshot;
-    const bytes = JSON.stringify(mapEqSnapshotToDto(snap));
+    const dto = mapEqSnapshotToDto(snap);
+    // Issue 1798: every served row gains compositeRank beside composite. These rows are not v5, so it is null, and
+    // without it the bytes are what they were.
+    const rows = [dto.latest!, ...dto.history] as unknown as Record<string, unknown>[];
+    expect(rows.every((r) => r.compositeRank === null)).toBe(true);
+    const strip = (r: unknown) => { const { compositeRank: _rank, ...rest } = r as Record<string, unknown>; return rest; };
+    const bytes = JSON.stringify({ latest: strip(dto.latest), history: dto.history.map(strip) });
     expect(bytes.length).toBeGreaterThan(1_000_000);
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(FROZEN_EQ_DTO_SHA256);
   });

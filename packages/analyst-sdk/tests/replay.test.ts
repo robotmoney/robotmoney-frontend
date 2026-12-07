@@ -17,7 +17,7 @@ import { PANELS } from "../src/analyze/indicators.ts";
 import { canonicalStringify } from "../src/report/canonical.ts";
 import type { FileRecord, Row } from "../src/archive/format1.ts";
 import type { Archive } from "../src/archive/reader.ts";
-import { COMPARED_FIELDS, LABEL_FIELDS, publicationCandidates, replayRun, UnknownRunError, type ReplayResult } from "../src/replay/index.ts";
+import { COMPARED_FIELDS, LABEL_FIELDS, publicationCandidates, replayRun, UnknownRunError, UNLABELLED_REPLAY_VERSION, type ReplayResult } from "../src/replay/index.ts";
 import { ArchiveCopy, sha256, tamperArtifact } from "./support/archive-tamper.ts";
 
 const ARCHIVE = join(import.meta.dir, "fixtures/archive");
@@ -241,13 +241,16 @@ describe("the methodology label picks the version (issue 1765)", () => {
     expect(r.diff).not.toBeNull();
   }, 120_000);
 
-  test("a copy with no methodology table replays under the current version, with a note", () => {
+  // Issue 1791: the unlabelled-run fallback is pinned to v4, not the served version (v5).
+  test("a copy with no methodology label replays under v4, with a note", () => {
     const c = BASE.clone();
     c.dropTable("analytics_ledger_methodology_versions");
     const r = replayRun(c.open(), FACTS.v4.runKey);
     expect(r.run.methodology.label).toBeNull();
-    expect(r.version).toBe(CURRENT_REGIME_VERSION);
-    expect(r.notes).toEqual([`the copy records no methodology label for the run; replayed under the current version ${CURRENT_REGIME_VERSION}`]);
+    expect(CURRENT_REGIME_VERSION).toBe("v5");
+    expect(UNLABELLED_REPLAY_VERSION).toBe("v4");
+    expect(r.version).toBe("v4");
+    expect(r.notes).toEqual(["the copy records no methodology label for the run; replayed under v4"]);
     expect(r.diff!.match).toBe(true);
   }, 120_000);
 });

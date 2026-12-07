@@ -13,7 +13,9 @@
 // compares the as-of rows with compareRows: every compared field exactly, in a
 // fixed order, and the sha256 of the canonical JSON of each side. A label this
 // SDK does not compute (the fixtures' regime-v3) replays under the SDK's
-// current version, as before. The published report (`/reports?run=`) is the
+// unlabelled-run version (UNLABELLED_REPLAY_VERSION, v4; an SDK before issue
+// 1791 has none and its current version, v4, is used), so the served version
+// moving to v5 moves no fixture's replay. The published report (`/reports?run=`) is the
 // envelope {asof, toolId, results} and `bun run regime` prints the regime
 // report, so the two are never byte-equal and are not compared.
 //
@@ -77,7 +79,12 @@ export interface ReplaySdk {
   publicationCandidates(archive: SdkArchive, toolId: string, opts?: { line?: "main" | "beside"; methodology?: string }): PublishedRunCandidate[];
   labelMismatches(c: RowComparison): string[];
   UnknownRunError: new (runKey: string) => Error;
+  /** The served version at that commit: its line is the one the post-seal check replays (issue 1791). */
   CURRENT_REGIME_VERSION: NonNullable<ReplayOptions["fallbackVersion"]>;
+  /** Where each version's rows are frozen at that commit. */
+  REGIME_LINE: Readonly<Record<string, "main" | "beside">>;
+  /** The version a run with a label that SDK does not compute replays under. */
+  fallbackVersion: NonNullable<ReplayOptions["fallbackVersion"]>;
 }
 
 /** The SDK's replay at `dir`, or null when that commit has no src/replay (it predates issue 1765). */
@@ -92,6 +99,8 @@ export async function loadReplaySdk(sdkDir: string): Promise<ReplaySdk | null> {
     labelMismatches: replay.labelMismatches,
     UnknownRunError: replay.UnknownRunError,
     CURRENT_REGIME_VERSION: ver.CURRENT_REGIME_VERSION,
+    REGIME_LINE: ver.REGIME_LINE,
+    fallbackVersion: replay.UNLABELLED_REPLAY_VERSION ?? ver.CURRENT_REGIME_VERSION,
   };
 }
 
@@ -114,7 +123,7 @@ async function main(): Promise<number> {
   }
   let r: ReplayResult;
   try {
-    r = sdk.replayRun(sdk.openBackupsDir(archive), run, { fallbackVersion: sdk.CURRENT_REGIME_VERSION });
+    r = sdk.replayRun(sdk.openBackupsDir(archive), run, { fallbackVersion: sdk.fallbackVersion });
   } catch (e) {
     if (e instanceof sdk.UnknownRunError) {
       console.log(JSON.stringify({ problems: [(e as Error).message] }));

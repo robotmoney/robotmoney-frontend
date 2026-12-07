@@ -77,7 +77,7 @@ const FIX = join(import.meta.dir, "fixtures");
 const fixtureCsv = readFileSync(join(FIX, "raw-indicator-history.csv"), "utf8");
 const fixtureHistory: RawIndicatorHistory = toHistory(parseRawHistory(fixtureCsv));
 const goldenText = readFileSync(join(import.meta.dir, "golden", "regime-report.json"), "utf8");
-const report = (h: RawIndicatorHistory) => JSON.stringify(buildReport(runRegime(h)), null, 2) + "\n";
+const report = (h: RawIndicatorHistory) => JSON.stringify(buildReport(runRegime(h, { version: "v4" })), null, 2) + "\n";
 
 function renamed(h: RawIndicatorHistory, from: string, to: string): RawIndicatorHistory {
   const out: RawIndicatorHistory = {};
@@ -309,26 +309,26 @@ describe("date axis, usable series and optional sections", () => {
   // The start is a refresh date of the weight calendar (2018-01-01 + 21k days, issue 1739).
   test("an unread future series does not extend the date axis or change the report", () => {
     const base = axisRows(60, "yahoo:^VIX").concat(axisRows(60, "fred:T10Y2Y"));
-    const a = buildReport(runRegime(parseInput(csv(base)).history, { start: "2024-01-15" }));
-    const b = buildReport(runRegime(parseInput(csv([...base, "2027-06-01,test:FOO,1"])).history, { start: "2024-01-15" }));
+    const a = buildReport(runRegime(parseInput(csv(base)).history, { start: "2024-01-15", version: "v4" }));
+    const b = buildReport(runRegime(parseInput(csv([...base, "2027-06-01,test:FOO,1"])).history, { start: "2024-01-15", version: "v4" }));
     expect(b.asof).toBe(a.asof);
     expect(JSON.stringify(b)).toBe(JSON.stringify(a));
   });
 
   test("no usable series, or a start after every usable row, is rejected", () => {
-    expect(() => runRegime(parseInput(csv(["2024-01-01,test:FOO,1"])).history)).toThrow(/no series the run reads/);
-    expect(() => runRegime(parseInput(csv(axisRows(10, "yahoo:^VIX"))).history, { start: "2025-01-01" })).toThrow(/after every input row/);
-    expect(() => runRegime({}, {})).toThrow(RangeError);
+    expect(() => runRegime(parseInput(csv(["2024-01-01,test:FOO,1"])).history, { version: "v4" })).toThrow(/no series the run reads/);
+    expect(() => runRegime(parseInput(csv(axisRows(10, "yahoo:^VIX"))).history, { start: "2025-01-01", version: "v4" })).toThrow(/after every input row/);
+    expect(() => runRegime({}, { version: "v4" })).toThrow(RangeError);
   });
 
   test("without the price series the correlations and backtest sections are null", () => {
-    const r = buildReport(runRegime(parseInput(csv(axisRows(40, "yahoo:^VIX"))).history, { start: "2024-01-15" }));
+    const r = buildReport(runRegime(parseInput(csv(axisRows(40, "yahoo:^VIX"))).history, { start: "2024-01-15", version: "v4" }));
     expect(r.correlations).toBeNull();
     expect(r.backtest).toBeNull();
     // SPX and ETH without TBILL3M: correlations only. yahoo:ETH-USD is also a
     // BTC_ETH leg, so the input carries the other leg too (analytics 4.3: one
     // leg alone is a missing input, MissingRatioLegError).
-    const r2 = buildReport(runRegime(parseInput(csv([...axisRows(40, "yahoo:^VIX"), ...axisRows(40, "yahoo:^GSPC"), ...axisRows(40, "yahoo:ETH-USD"), ...axisRows(40, "yahoo:BTC-USD")])).history, { start: "2024-01-15" }));
+    const r2 = buildReport(runRegime(parseInput(csv([...axisRows(40, "yahoo:^VIX"), ...axisRows(40, "yahoo:^GSPC"), ...axisRows(40, "yahoo:ETH-USD"), ...axisRows(40, "yahoo:BTC-USD")])).history, { start: "2024-01-15", version: "v4" }));
     expect(r2.correlations).not.toBeNull();
     expect(r2.backtest).toBeNull();
   });

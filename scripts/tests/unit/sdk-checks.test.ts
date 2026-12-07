@@ -116,14 +116,15 @@ function modelRunsWith(table?: string, edit?: (r: Row) => Row): string {
   return dir;
 }
 
-// The v4 run's ledger id in the recorded copy.
-const MODEL_V4_ID = openBackupsDir(MODEL_RUNS).table("analytics_ledger_runs").find((r) => r.run_key === MODEL_FACTS.v4.runKey)!.id!;
+// The newest v5 run, the served line's newest (issue 1791): the run the post-seal check replays, and its ledger id in the recorded copy.
+const SERVED_RUN = MODEL_FACTS.v5.at(-1)!;
+const MODEL_SERVED_ID = openBackupsDir(MODEL_RUNS).table("analytics_ledger_runs").find((r) => r.run_key === SERVED_RUN.runKey)!.id!;
 
-/** An edit of the v4 run's published main-line artifact: `change` alters its as-of row; the payload hash is recomputed unless `rehash` is false. */
-const tamperV4Asof = (change: (row: Record<string, unknown>) => void, rehash = true) => (o: Row): Row => {
-  if (o.run_id !== MODEL_V4_ID || o.artifact_kind !== REGIME_ARTIFACT_KIND.main) return o;
+/** An edit of the served run's published artifact (its own line's kind): `change` alters its as-of row; the payload hash is recomputed unless `rehash` is false. */
+const tamperServedAsof = (change: (row: Record<string, unknown>) => void, rehash = true) => (o: Row): Row => {
+  if (o.run_id !== MODEL_SERVED_ID || o.artifact_kind !== REGIME_ARTIFACT_KIND.beside) return o;
   const rows = JSON.parse(o.payload_json!) as Record<string, unknown>[];
-  change(rows.find((r) => r.date === MODEL_FACTS.v4.asof)!);
+  change(rows.find((r) => r.date === SERVED_RUN.asof)!);
   const text = JSON.stringify(rows);
   return { ...o, payload_json: text, payload_sha256: rehash ? sha256Hex(text) : o.payload_sha256 };
 };
@@ -315,11 +316,11 @@ describe("post-seal: the full-archive replay (bun scripts/release/sdk-check.ts -
     expect(compareRows(published, printed).match).toBe(true);
   });
 
-  test("issue 1765 D-c, end to end: the newest report is a v5 run; the check replays the newest main-line run (v4), its whole row matches, and both hashes are reported", async () => {
+  test("issue 1791, end to end: the check replays the newest run of the served line (v5), its whole row matches, and both hashes are reported", async () => {
     await withApi(MODEL_RUNS, MODEL_REPORTS, async (net) => {
       const r = await postSealCheck(localDeps(net), COMMIT);
-      expect(r.found.newestPublishedRun).toBe(MODEL_FACTS.v5.at(-1)!.runKey);
-      expect(r.found).toMatchObject({ run_key: MODEL_FACTS.v4.runKey, asof: MODEL_FACTS.v4.asof, methodology: "v4", tier: "full", fixedProducer: true });
+      expect(r.found.newestPublishedRun).toBe(SERVED_RUN.runKey);
+      expect(r.found).toMatchObject({ run_key: SERVED_RUN.runKey, asof: SERVED_RUN.asof, methodology: "v5", tier: "full", fixedProducer: true });
       expect(r.problems).toEqual([]);
       expect(r.found.sdkRowSha256).toBe(r.found.publishedRowSha256);
       expect(String(r.found.sdkRowSha256)).toMatch(/^[0-9a-f]{64}$/);
@@ -327,13 +328,13 @@ describe("post-seal: the full-archive replay (bun scripts/release/sdk-check.ts -
   });
 
   test("a run of the old producer fails naming the sealed days; a fixed run's tampered number fails naming the field and both hashes", async () => {
-    const legacy = modelRunsWith("analytics_ledger_runs", (r) => (r.run_key === MODEL_FACTS.v4.runKey ? { ...r, build_identity: "pkg:0.1.0+bun:1.4.4" } : r));
+    const legacy = modelRunsWith("analytics_ledger_runs", (r) => (r.run_key === SERVED_RUN.runKey ? { ...r, build_identity: "pkg:0.1.0+bun:1.4.4" } : r));
     await withApi(legacy, MODEL_REPORTS, async (net) => {
       const r = await postSealCheck(localDeps(net), COMMIT);
       expect(r.problems.join()).toContain("old producer");
       expect(r.problems.join()).toContain("sealed backups run through");
     });
-    await withApi(modelRunsWith("analytics_output_snapshots", tamperV4Asof((row) => void (row.composite = 0.123456))), MODEL_REPORTS, async (net) => {
+    await withApi(modelRunsWith("analytics_output_snapshots", tamperServedAsof((row) => void (row.composite = 0.123456))), MODEL_REPORTS, async (net) => {
       const r = await postSealCheck(localDeps(net), COMMIT);
       expect(r.found.tier).toBe("full");
       expect(r.problems.join()).toContain("differs from the published one in composite");
@@ -342,13 +343,13 @@ describe("post-seal: the full-archive replay (bun scripts/release/sdk-check.ts -
   });
 
   test("RED CONTROL: a label that differs fails", async () => {
-    await withApi(modelRunsWith("analytics_output_snapshots", tamperV4Asof((row) => void (row.regime = "not-a-regime"))), MODEL_REPORTS, async (net) => {
+    await withApi(modelRunsWith("analytics_output_snapshots", tamperServedAsof((row) => void (row.regime = "not-a-regime"))), MODEL_REPORTS, async (net) => {
       expect((await postSealCheck(localDeps(net), COMMIT)).problems.join()).toContain("differs from the published one in regime");
     });
   });
 
   test("RED CONTROL: a published payload that does not match its stored payload_sha256 fails, never compared", async () => {
-    await withApi(modelRunsWith("analytics_output_snapshots", tamperV4Asof((row) => void (row.composite = 0.123456), false)), MODEL_REPORTS, async (net) => {
+    await withApi(modelRunsWith("analytics_output_snapshots", tamperServedAsof((row) => void (row.composite = 0.123456), false)), MODEL_REPORTS, async (net) => {
       const r = await postSealCheck(localDeps(net), COMMIT);
       expect(r.problems.join()).toContain("does not match its stored payload_sha256");
     });
@@ -361,12 +362,17 @@ describe("post-seal: the full-archive replay (bun scripts/release/sdk-check.ts -
   });
 
   test("red: a published artifact with no row for the as-of day fails; a published run with no artifact in the copy fails", async () => {
-    await withApi(modelRunsWith("analytics_output_snapshots", tamperV4Asof((row) => void (row.date = "2001-01-01"))), MODEL_REPORTS, async (net) => {
-      expect((await postSealCheck(localDeps(net), COMMIT)).problems.join()).toContain(`has no as-of row for ${MODEL_FACTS.v4.asof}`);
+    await withApi(modelRunsWith("analytics_output_snapshots", tamperServedAsof((row) => void (row.date = "2001-01-01"))), MODEL_REPORTS, async (net) => {
+      expect((await postSealCheck(localDeps(net), COMMIT)).problems.join()).toContain(`has no as-of row for ${SERVED_RUN.asof}`);
     });
-    // The run published (its report is in the copy) but its regime artifact is not.
+    // The run published (its report is in the copy) but its regime artifact is not: the served run's rows filed under another kind.
+    const unfiled = modelRunsWith("analytics_output_snapshots", (o) => (o.run_id === MODEL_SERVED_ID && o.artifact_kind === REGIME_ARTIFACT_KIND.beside ? { ...o, artifact_kind: "warnings" } : o));
+    await withApi(unfiled, MODEL_REPORTS, async (net) => {
+      expect((await postSealCheck(localDeps(net), COMMIT)).problems.join()).toContain(`has no ${REGIME_ARTIFACT_KIND.beside} artifact`);
+    });
+    // A copy whose only published run is of another line (an unlabelled main-line run) holds no served-line run.
     await withApi(recordingWithReportOnly(), recordedReport, async (net) => {
-      expect((await postSealCheck(localDeps(net), COMMIT)).problems.join()).toContain(`has no ${REGIME_ARTIFACT_KIND.main} artifact`);
+      expect((await postSealCheck(localDeps(net), COMMIT)).problems.join()).toContain("no sealed backup holds a published run yet");
     });
     // A run that froze a vintage and published nothing (no report, no artifact) is no candidate (D-c).
     await withApi(RECORDING, recordedReport, async (net) => {
@@ -513,7 +519,7 @@ function writeCopy(dir: string, backup: string, tables: Record<string, { header:
   writeFileSync(join(dir, "csv", backup, "backup.json"), JSON.stringify({ format: 1, backup, append_only }, null, 2));
 }
 
-describe("the post-seal check replays the newest published main-line run the archive holds (issue 1765, D-c)", () => {
+describe("the post-seal check replays the newest published run of the served line the archive holds (issue 1765, D-c; issue 1791)", () => {
   let sdk: ReplaySdk;
   beforeAll(async () => {
     sdk = (await loadReplaySdk(join(repoRoot, "packages/analyst-sdk")))!;
@@ -522,11 +528,11 @@ describe("the post-seal check replays the newest published main-line run the arc
   const sha = "4b4414c0759305df046a2de511bb446070ee7057";
   const pkg = "pkg:0.1.0+bun:1.4.4";
   /**
-   * A filled copy: v4 runs 1 to 3 (old producer, fixed, old producer) and the newest run 5 under methodology 2,
-   * labelled `label2` ("v5": a beside run). Each froze a vintage and published a report. Run 4 is published but
-   * made after the newest sealed backup, so it is not in the copy.
+   * A filled copy: runs 1 to 3 (old producer, fixed, old producer) under methodology 1, labelled `label1`, and the
+   * newest run 5 under methodology 2, labelled `label2`. Each froze a vintage and published a report. Run 4 is
+   * published but made after the newest sealed backup, so it is not in the copy.
    */
-  const filledCopy = (label2: string): string => {
+  const filledCopy = (label1: string, label2: string): string => {
     const dir = homeScratch("sdk-ledger-test-");
     cleanup.push(dir);
     const runs: [string, string, string, string, string][] = [["1", k1, "2026-10-20", "1", pkg], ["2", k2, "2026-10-24", "1", sha], ["3", k3, "2026-10-26", "1", pkg], ["5", k5, "2026-10-28", "2", sha]];
@@ -534,7 +540,7 @@ describe("the post-seal check replays the newest published main-line run the arc
     writeCopy(dir, "2026-11-01T000000Z", {
       analytics_ledger_methodology_versions: {
         header: ["id", "tool_id", "version_label", "config", "config_digest", "created_at"],
-        rows: [["1", "regime", "v4", "{}", "d".repeat(64), "2026-10-01 00:00:00+00"], ["2", "regime", label2, "{}", "e".repeat(64), "2026-10-01 00:00:00+00"]],
+        rows: [["1", "regime", label1, "{}", "d".repeat(64), "2026-10-01 00:00:00+00"], ["2", "regime", label2, "{}", "e".repeat(64), "2026-10-01 00:00:00+00"]],
       },
       analytics_ledger_runs: {
         header: ["id", "run_key", "asof", "tool_id", "source_label", "methodology_version_id", "build_identity", "job_id", "created_at"],
@@ -554,25 +560,33 @@ describe("the post-seal check replays the newest published main-line run the arc
   const row = (id: number, k: string) => ({ report_id: id, run_key: k, asof: "2026-10-2" + id, checksum: "c", byte_length: 1 });
   const published = [row(1, k1), row(2, k2), row(3, k3), row(4, k4), row(5, k5)];
 
-  test("the newest report is a v5 run: the choice skips it, and the run published after the newest sealed backup, for the newest main-line run", () => {
-    const runs = archivedRuns(sdk, filledCopy("v5"));
-    // Main-line runs only, newest first (publicationCandidates over the copy, opened with the SDK's reader).
-    expect([...runs.keys()]).toEqual([k3, k2, k1]);
-    expect(runs.get(k3)).toMatchObject({ methodology: "v4", asof: "2026-10-26", buildIdentity: pkg });
+  test("the served version is v5: the choice is the v5 run, never a v4 run, and never the run published after the newest sealed backup", () => {
+    expect(sdk.CURRENT_REGIME_VERSION).toBe("v5");
+    const runs = archivedRuns(sdk, filledCopy("v4", "v5"));
+    // Served-line runs only, newest first (publicationCandidates over the copy, opened with the SDK's reader).
+    expect([...runs.keys()]).toEqual([k5]);
+    expect(runs.get(k5)).toMatchObject({ methodology: "v5", asof: "2026-10-28", buildIdentity: sha });
     expect(latestReport(published)?.run_key).toBe(k5);
-    expect(newestArchivedReport(published, runs)?.run_key).toBe(k3);
+    expect(newestArchivedReport(published, runs)?.run_key).toBe(k5);
     expect(newestArchivedReport([row(4, k4)], runs)).toBeUndefined();
-    expect(newestArchivedReport([row(5, k5)], runs)).toBeUndefined();
+    expect(newestArchivedReport([row(1, k1), row(2, k2), row(3, k3)], runs)).toBeUndefined();
   });
 
-  test("RED CONTROL: with the v5 run relabelled v4 (a main-line run), the same copy's choice is that run", () => {
-    const runs = archivedRuns(sdk, filledCopy("v4"));
-    expect([...runs.keys()]).toEqual([k5, k3, k2, k1]);
-    expect(newestArchivedReport(published, runs)?.run_key).toBe(k5);
+  test("RED CONTROL: with the v5 run relabelled v4, the copy holds no served-line run", () => {
+    const runs = archivedRuns(sdk, filledCopy("v4", "v4"));
+    expect([...runs.keys()]).toEqual([]);
+    expect(newestArchivedReport(published, runs)).toBeUndefined();
+  });
+
+  test("an SDK whose served version is frozen on the main kind (v4, before issue 1791) chooses the main-line runs, as before", () => {
+    const runs = archivedRuns({ ...sdk, CURRENT_REGIME_VERSION: "v4" }, filledCopy("v4", "v5"));
+    expect([...runs.keys()]).toEqual([k3, k2, k1]);
+    expect(newestArchivedReport(published, runs)?.run_key).toBe(k3);
   });
 
   test("the build identity splits the producers; a folder with no csv/ is no copy", () => {
-    const runs = archivedRuns(sdk, filledCopy("v5"));
+    const runs = archivedRuns(sdk, filledCopy("v5", "v5"));
+    expect([...runs.keys()]).toEqual([k5, k3, k2, k1]);
     expect(isFixedProducer(runs.get(k1)!.buildIdentity)).toBe(false);
     expect(isFixedProducer(runs.get(k2)!.buildIdentity)).toBe(true);
     expect(isFixedProducer("")).toBe(false);

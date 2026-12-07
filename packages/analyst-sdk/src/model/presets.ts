@@ -39,8 +39,9 @@
 // calendar (rules.weightRefresh), never on the run's last day, which v3 keeps.
 //
 // v5 (issue 1753, decision D96): the model ported from the downstream
-// experiment-lex-equity. It is computed and published beside the served line
-// (REGIME_LINE), never on it. Its registry is V5_INDICATORS
+// experiment-lex-equity. Its rows are frozen beside the main artifact kind
+// (REGIME_LINE), and since issue 1791 (D96 amended) it is the served version.
+// Its registry is V5_INDICATORS
 // (analyze/indicators.ts): VIX in the factor panel and four derived indicators.
 // Every day is computed on the day and kept (analyze/kept-regime.ts): weights
 // are refit every day, the composite is the mid-rank of the equal-weight panel
@@ -59,8 +60,11 @@ export { seriesMappingFor, storedUnderFor, type PresetSeries } from "./preset-se
 export const REGIME_VERSIONS = ["v3", "v4", "v5"] as const;
 export type RegimeVersion = (typeof REGIME_VERSIONS)[number];
 
-// The served methodology: the last version declared main (D88 item 2 as D96 amends it; REGIME_LINE).
-export const CURRENT_REGIME_VERSION: RegimeVersion = "v4";
+// The served methodology (D88 item 2 as D96 amends it, issue 1791): declared
+// directly. REGIME_LINE names where a version's rows are frozen, never which
+// version is served. Every reader's default answer, the producer's tick and a
+// run with no version name this version.
+export const CURRENT_REGIME_VERSION: RegimeVersion = "v5";
 
 /**
  * One lookback window of the regime engine (issue 1659). `trailing` is the
@@ -103,10 +107,11 @@ export const WEIGHT_REFRESH_ANCHOR = "2018-01-01";
 export type MissingPanelRule = "rebase" | "nan";
 
 /**
- * How the composite is normalised (issue 1753). `none`: the composite is the
- * mean of the panel indices (v3, v4). `percentile`: the composite is the
- * mid-rank of that mean over the percentile lookback (v5: since inception), and
- * no second percentile of the composite or of a panel is computed.
+ * How the composite is normalised (issue 1753). The composite is always the
+ * mean of the panel indices. `none`: nothing more (v3, v4). `percentile`: the
+ * mid-rank of that mean over the percentile lookback (v5: since inception) is
+ * compositeRank, the series the composite label is cut on (issue 1798), and no
+ * second percentile of the composite or of a panel is computed.
  */
 export type CompositeNormalisation = "none" | "percentile";
 
@@ -245,10 +250,11 @@ const V5: ModelFacts = Object.freeze({
     weightRefresh: Object.freeze({ intervalDays: 1, anchor: WEIGHT_REFRESH_ANCHOR, refitOnLastDay: false }),
     missingPanel: "rebase",
     labelCut: "series",
-    // The composite is ranked within every kept mean since inception.
+    // The composite's rank (compositeRank) is taken within every kept mean since inception.
     lookback: Object.freeze({ rank: TRAILING_3Y, weight: TRAILING_3Y, percentile: Object.freeze({ kind: "inception" }) }),
     // The day the model was chosen. It is not v5's backtest split (REGIME_BACKTEST_RULES.v5).
     adoptionDate: "2026-11-23",
+    // compositeRank is the mid-rank of the composite (the 1/n panel mean); the label is cut on it (issue 1798).
     compositeNormalisation: "percentile",
     keptHistory: true,
   }),

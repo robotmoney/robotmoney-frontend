@@ -45,8 +45,8 @@ describe("publication rules are required", () => {
     const bare = { ...ind("VIX"), id: "NO_RULE" } as Partial<Indicator>;
     delete bare.publication;
     const raw: RawIndicatorHistory = { NO_RULE: [{ date: "2024-01-02", value: 1 }] };
-    expect(() => prepareRegimeInputs(raw, { start: "2024-01-01", asof: "2024-01-05", indicators: [bare as Indicator] })).toThrow(PublicationRuleError);
-    expect(() => prepareRegimeInputs(raw, { start: "2024-01-01", asof: "2024-01-05", indicators: [bare as Indicator] })).toThrow(/NO_RULE/);
+    expect(() => prepareRegimeInputs(raw, { start: "2024-01-01", asof: "2024-01-05", indicators: [bare as Indicator], version: "v4" })).toThrow(PublicationRuleError);
+    expect(() => prepareRegimeInputs(raw, { start: "2024-01-01", asof: "2024-01-05", indicators: [bare as Indicator], version: "v4" })).toThrow(/NO_RULE/);
   });
 
   test("the loader throws PublicationRuleError naming a research input with no rule", () => {
@@ -96,7 +96,7 @@ describe("each slow-release series carries its publication date, not its period 
       ICSA: [{ date: "2024-02-24", value: 200_000 }, { date: "2024-03-02", value: 300_000 }],
       SHILLER_CAPE: [{ date: "2024-02-01", value: 30 }, { date: "2024-03-01", value: 33 }],
     };
-    const p = prepareRegimeInputs(raw, { start: "2024-02-01", asof: "2024-04-02", indicators: [ind("ICSA"), ind("SHILLER_CAPE")] });
+    const p = prepareRegimeInputs(raw, { start: "2024-02-01", asof: "2024-04-02", indicators: [ind("ICSA"), ind("SHILLER_CAPE")], version: "v4" });
     const at = (id: string, day: string) => p.transformed[id]![p.dateAxis.indexOf(day)];
     expect(at("ICSA", "2024-03-06")).toBe(200_000);
     expect(at("ICSA", "2024-03-07")).toBe(300_000);
@@ -202,10 +202,10 @@ describe("partial-day capture (finding E4)", () => {
 
   test("a replay as of that day does not see the later full-day value", () => {
     const raw: RawIndicatorHistory = { DEFI_TVL: rows };
-    const p = prepareRegimeInputs(raw, { start: "2024-03-05", asof: "2024-03-06", indicators: [ind("DEFI_TVL")] });
+    const p = prepareRegimeInputs(raw, { start: "2024-03-05", asof: "2024-03-06", indicators: [ind("DEFI_TVL")], version: "v4" });
     expect(p.transformed.DEFI_TVL!.at(-1)).toBe(10);
     expect(p.lastRaw.DEFI_TVL).toEqual({ date: "2024-03-06", value: 10 });
-    const later = prepareRegimeInputs(raw, { start: "2024-03-05", asof: "2024-03-07", indicators: [ind("DEFI_TVL")] });
+    const later = prepareRegimeInputs(raw, { start: "2024-03-05", asof: "2024-03-07", indicators: [ind("DEFI_TVL")], version: "v4" });
     expect(later.transformed.DEFI_TVL!.slice(0, 2)).toEqual(p.transformed.DEFI_TVL!);
     expect(later.transformed.DEFI_TVL!.at(-1)).toBe(12);
   });
@@ -291,7 +291,7 @@ describe("prefix invariance", () => {
     ...base.ICSA!.map((p, i) => ({ date: p.date, value: revise(p.value, i), known: `${publishedOn(publishedOn(p.date, rule("ICSA")), { kind: "next-weekday", weekday: 4 })}T13:30:00Z` })),
   ];
   const END = base.VIX!.at(-1)!.date;
-  const full = requireComplete(runRegime(revised, { asof: END }));
+  const full = requireComplete(runRegime(revised, { asof: END, version: "v4" }));
 
   const rowOf = (run: ReturnType<typeof requireComplete>, day: string) => {
     const i = run.dateAxis.indexOf(day);
@@ -307,14 +307,14 @@ describe("prefix invariance", () => {
   };
 
   test.each(["2023-06-14", "2024-02-08", "2024-09-30"])("runRegime as-of %s equals that row of a later full run, for every series", (t) => {
-    const asof = requireComplete(runRegime(revised, { asof: t }));
+    const asof = requireComplete(runRegime(revised, { asof: t, version: "v4" }));
     expect(rowOf(asof, t)).toEqual(rowOf(full, t));
   });
 
   test("non-vacuity: a run that reads the revisions by period date gives another ICSA row", () => {
     const leaked: RawIndicatorHistory = { ...base, ICSA: base.ICSA!.map((p, i) => ({ date: p.date, value: revise(p.value, i) })) };
     const t = "2024-02-08";
-    const a = rowOf(requireComplete(runRegime(leaked, { asof: t })), t);
+    const a = rowOf(requireComplete(runRegime(leaked, { asof: t, version: "v4" })), t);
     expect(a.signed.ICSA).not.toEqual(rowOf(full, t).signed.ICSA);
   });
 });
@@ -349,7 +349,7 @@ describe("calendar and publication are validated only when the rules read them (
 
   test("under REGIME_RULES.v4 it throws CalendarError or PublicationRuleError naming the indicator", () => {
     const refuse = (indicators: Indicator[], type: typeof CalendarError | typeof PublicationRuleError) => {
-      for (const rules of [{ rules: REGIME_RULES.v4 }, { version: "v4" as const }, {}]) {
+      for (const rules of [{ rules: REGIME_RULES.v4 }, { version: "v4" as const }]) {
         let err: unknown;
         try {
           prepareRegimeInputs(raw, { ...opts, indicators, ...rules });
