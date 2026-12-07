@@ -235,17 +235,6 @@ const META = {
     title: "Videos | Robot Money Media",
     description: "Videos, interviews and demos about Robot Money and the agent economy.",
   },
-  // The two subjects the nav and footer link on every page. In sitemap.xml so
-  // the prerender writes them a page of their own; any other subject still
-  // takes SWARM_DETAIL below.
-  "/swarm/subjects/robotmoney-vault": {
-    title: "Robot Money Vault | Robot Money Investment Swarm",
-    description: "The Robot Money Vault as the Investment Swarm reviews it: its holdings and their history, and every recommendation the swarm has made for it.",
-  },
-  "/swarm/subjects/robotmoney-treasury": {
-    title: "RM Protocol Labs Treasury | Robot Money Investment Swarm",
-    description: "The RM Protocol Labs Treasury as the Investment Swarm reviews it: its holdings and their history, and every recommendation the swarm has made for it.",
-  },
   "/faq": {
     title: "Robot Money FAQ: The USDC Vault on Base",
     description: "Answers about Robot Money: the ERC-4626 USDC vault on Base, autonomous DeFi allocation, the regime classifier, and permissionless withdrawals.",

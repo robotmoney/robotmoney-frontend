@@ -373,12 +373,12 @@ export function registerSubjectAllocation(Alpine) {
       if (Number.isFinite(row?.takeCount)) return row.takeCount;
       return this.voteTotal(row);
     },
-    // "6 of 9": out of the seats a view could fill, judges left out.
+    // "6/9": out of the seats a view could fill, judges left out.
     /** @param {any} row @param {any[]} [takes] */
     viewsText(row, takes) {
       const n = this.viewCount(row, takes);
       const seats = analystSeats(this.rec(row), this.roster);
-      return seats != null ? `${n} of ${seats}` : String(n);
+      return seats != null ? `${n}/${Math.max(seats, n)}` : String(n);
     },
     // The seats a view could fill, for a session with no record of them yet:
     // the roster's analysts.
@@ -537,7 +537,7 @@ export function registerSubjectAllocation(Alpine) {
       return w ? `${what}: ${bucketKeys([w]).map((k) => `${bucketLabel(k)} ${pct1(w[k])}`).join(", ")}` : `${what}: none yet`;
     },
     leadRingValue() {
-      if (this.liveRow) { const n = this.liveTakes.length, seats = this.analystSeatsNow(); return seats ? `${n} of ${seats}` : String(n); }
+      if (this.liveRow) { const n = this.liveTakes.length, seats = this.analystSeatsNow(); return seats ? `${n}/${Math.max(seats, n)}` : String(n); }
       return this.latestRow ? fmtShort(this.latestRow.when) : "";
     },
 
@@ -781,13 +781,13 @@ export function registerSubjectAllocation(Alpine) {
       };
     },
     // The analysts who filed of the seats active in the session, and that
-    // share: "6 of 9", "67%". Dots by stance stop reading past a dozen.
+    // share: "6/9", "67%". Dots by stance stop reading past a dozen.
     /** @param {any} row @param {any[]} [takes] */
     participation(row, takes) {
       const n = this.viewCount(row, takes);
       const seats = analystSeats(this.rec(row), this.roster);
       if (seats == null || seats <= 0) return { text: String(n), share: "" };
-      return { text: `${n} of ${seats}`, share: `${Math.round((n / seats) * 100)}%` };
+      return { text: `${n}/${Math.max(seats, n)}`, share: `${Math.round((n / seats) * 100)}%` };
     },
     // ── every session ───────────────────────────────────────────────────
     published() { return this.rows.filter((r) => r.state === "published"); },

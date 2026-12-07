@@ -159,7 +159,7 @@ test("the lead: the latest swarm average, the judge's call and every signed view
   await expect(call.locator(".rr-advice-badge")).toHaveText("Hold");
   // The first concern, verbatim.
   await expect(call.locator(".sma__quote")).toHaveText("“Thinly supported: only three analysts filed.”");
-  await expect(call.locator(".sma__lean")).toHaveText(/3 of 5 analysts filed$/);
+  await expect(call.locator(".sma__lean")).toHaveText(/3\/5 analysts filed$/);
   await expect(call.locator(".sma__judgement")).toHaveAttribute("href", "/swarm/judgements/300");
 
   const table = lead.locator(".sma__views table");
@@ -200,7 +200,7 @@ test("a session still collecting leads with the live strip, the average so far, 
   const lead = page.locator("#latest");
   // /swarm's one-line live strip, not a banner.
   const strip = lead.locator(".sma__live");
-  await expect(strip).toContainText("2 of 5 signed views filed");
+  await expect(strip).toContainText("2/5 signed views filed");
   await expect(strip).toContainText("Window closes in");
   await expect(strip.locator("a")).toHaveAttribute("href", `/swarm/sessions/${LIVE_ID}`);
   // The strip links the session; no date beside the heading to argue with it.
@@ -245,7 +245,7 @@ test("every session pages twelve at a time, and a row opens its swarm average ag
   await expect(rows.first().locator("th")).toHaveText("Nov 29, 2026");
   await expect(rows.first().locator(".rr-advice-badge")).toHaveText("Hold");
   // Signed views as a count of the seats and a share: dots stop scaling (David, 4 Dec).
-  await expect(rows.first().locator("td.sma__part")).toHaveText(/^\s*3 of 5\s*60%\s*$/);
+  await expect(rows.first().locator("td.sma__part")).toHaveText(/^\s*3\/5\s*60%\s*$/);
   // The regime each session was briefed with, where Largest change was (David, 4 Dec).
   await expect(all.locator("thead th")).toContainText([/^Regime/]);
   await expect(all.locator("thead")).not.toContainText("Largest change");
