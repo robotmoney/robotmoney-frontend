@@ -37,9 +37,12 @@ export function shareChartXs(dates) {
  * majority of the book). `overlay` is drawn last (a target line).
  * `fillOpacity` and `edges` let a page draw solid bands with no coloured top
  * edge (/model-portfolio's target history); the defaults are the swarm's.
- * @param {{ xs: number[], series: { token: string, color: string, shares: number[], mark?: string, gaps?: boolean }[], overlay?: string, fillOpacity?: number, edges?: boolean }} m
+ * `seams: false` drops the page-ground hairline round each band, for a
+ * stepped daily chart whose many steps would draw it as a dark zigzag
+ * (/vault's holdings over time).
+ * @param {{ xs: number[], series: { token: string, color: string, shares: number[], mark?: string, gaps?: boolean }[], overlay?: string, fillOpacity?: number, edges?: boolean, seams?: boolean }} m
  */
-export function shareChartSvg({ xs, series, overlay = "", fillOpacity = 0.62, edges: drawEdges = true }) {
+export function shareChartSvg({ xs, series, overlay = "", fillOpacity = 0.62, edges: drawEdges = true, seams = true }) {
   const y = (/** @type {number} */ frac) => (100 - clamp(frac * 100)).toFixed(2);
   const base = xs.map(() => 0);
   const fills = [];
@@ -52,7 +55,7 @@ export function shareChartSvg({ xs, series, overlay = "", fillOpacity = 0.62, ed
     const tok = esc(b.token);
     const mark = b.mark ? ` data-mark="${esc(b.mark)}"` : "";
     fills.push(`<polygon data-token="${tok}"${mark} points="${upper.concat(lower).join(" ")}" fill="${b.color}" fill-opacity="${fillOpacity}"`
-      + ` stroke="var(--color-void)" stroke-width="1" vector-effect="non-scaling-stroke"/>`);
+      + (seams ? ` stroke="var(--color-void)" stroke-width="1" vector-effect="non-scaling-stroke"/>` : ` stroke="none"/>`));
     // `gaps`: the edge runs only where the band holds something, so a band
     // at zero (a sleeve not yet open, or closed) draws no line along its
     // neighbour's top.

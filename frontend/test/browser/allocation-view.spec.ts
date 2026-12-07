@@ -151,6 +151,10 @@ test("the page reads the targets and the sessions, never the house book (RM-103)
   expect(houseBook).toEqual([]);
   // The vaults are /vault's: no section here, one card that links there.
   await expect(page.locator("#vaults, #vault")).toHaveCount(0);
+  const vault = page.locator(".mpf__way").filter({ has: page.locator('a[href="/vault"]') });
+  await expect(vault).toContainText("Robot Money Vault");
+  // Ways to use it are buttons: the vault's the primary, the API's the outlined one.
+  await expect(vault.locator("a.btn-primary")).toHaveText("View the vault →");
   await expect(page.locator('#use a.mpf__cta--line[href="/docs/investment-swarm/api-reference"]')).toHaveText("Read the API docs →");
   await expect(page.locator("section.mpf")).not.toContainText("AUM");
   expect(errors).toEqual([]);

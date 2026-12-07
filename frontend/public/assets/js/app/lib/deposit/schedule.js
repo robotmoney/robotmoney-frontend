@@ -153,7 +153,7 @@ export function fmtAt(ms, now) {
 export function fmtClock(ms) {
   const t = Math.max(0, Math.floor(ms / S));
   const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
-  const two = (n) => String(n).padStart(2, "0");
+  const two = (/** @type {number} */ n) => String(n).padStart(2, "0");
   return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }
 

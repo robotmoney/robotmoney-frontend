@@ -272,8 +272,8 @@ test("copy, CTAs and routes: the approved page, no em dash, coming soon only on 
   await expect(hero.locator(".hm-rot.is-live .hm-rot__vis")).toHaveAttribute("aria-hidden", "true");
   await expect.poll(() => hero.locator(".hm-rot__w:last-child .hm-rot__l").evaluateAll((ls) => ls.map((l) => (l as HTMLElement).dataset.ch).join("")), { timeout: 8_000 })
     .toBe("DAOs");
-  await expect(hero.locator(".hm-hero__cta .btn-primary")).toHaveAttribute("href", "/early-access");
-  await expect(hero.locator(".hm-hero__cta .btn-primary")).toContainText("Request early access");
+  await expect(hero.locator(".hm-hero__cta .btn-primary")).toHaveAttribute("href", "/deposit");
+  await expect(hero.locator(".hm-hero__cta .btn-primary")).toContainText("Deposit");
   await expect(hero.locator(".hm-hero__cta .rr-btn")).toHaveAttribute("href", "/model-portfolio");
 
   // Fixed and clear over the monument: a WebGL canvas is not sampled by
@@ -317,7 +317,7 @@ test("copy, CTAs and routes: the approved page, no em dash, coming soon only on 
   await expect(page.locator("#members a").filter({ hasText: "Apply for a seat" })).toHaveAttribute("href", "/swarm/apply");
   await expect(page.locator("#members a").filter({ hasText: "regime" })).toHaveAttribute("href", "/regime");
   await expect(page.locator("#members a").filter({ hasText: "Read our research" })).toHaveAttribute("href", "/blog");
-  await expect(page.locator("#hold .btn-primary")).toHaveAttribute("href", "/early-access");
+  await expect(page.locator("#hold .btn-primary")).toHaveAttribute("href", "/deposit");
   // Deposits wait for the vaults: no prompt sends an agent to the deposit skill.
   await expect(page.locator("#hold")).not.toContainText("skill.md");
 
@@ -343,7 +343,7 @@ test("copy, CTAs and routes: the approved page, no em dash, coming soon only on 
   await expect(soon).toHaveCount(2);
   await expect(page.locator("#hold li").filter({ hasText: "Your own account" }).locator(".rm-soon")).toHaveText("Coming soon");
   await expect(page.locator("#hold li").filter({ hasText: "Partner platforms" }).locator(".rm-soon")).toHaveText("Coming soon");
-  await expect(page.locator("#hold li").filter({ hasText: "Robot Money vaults" }).locator(".rm-soon")).toHaveCount(0);
+  await expect(page.locator("#hold li").filter({ hasText: "Robot Money Vault" }).locator(".rm-soon")).toHaveCount(0);
   const prose = await page.locator(".hm").evaluate((el) => {
     const c = el.cloneNode(true) as HTMLElement;
     c.querySelectorAll(".rm-soon").forEach((n: Element) => n.remove());
@@ -391,8 +391,8 @@ test("the ring is the targets in force: four arcs in each sleeve's own hue, and 
 
   await keys.locator(".hm-keys__row").first().hover();
   const tok = page.locator(".hm-ring__tok");
-  await expect(tok).toHaveText("rmUSDC");
-  await expect(tok).toHaveAttribute("href", "/vault/rmusdc");
+  await expect(tok).toHaveText("rmFUND");
+  await expect(tok).toHaveAttribute("href", "/vault");
   await expect(page.locator(".hm-ring circle[data-sleeve].is-muted")).toHaveCount(3);
 
   // Once scrolled, the bar is a dark veil over a blur, dark enough that the

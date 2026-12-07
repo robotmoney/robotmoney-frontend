@@ -149,23 +149,10 @@ const META = {
     title: "Model Portfolio: Targets in Force | Robot Money",
     description: "The Robot Money model portfolio: the target weights in force for its four sleeves, what each holds, how they changed, and how the swarm sets them.",
   },
-  // The four vault pages (/vault/:slug). noindex until the production launch
-  // review: three of the four are not on Base yet, and none is in sitemap.xml.
-  // `follow`, because every link on them goes to a real page.
-  "/vault/rmusdc": {
-    title: "rmUSDC: Conservative DeFi Yield Vault | Robot Money",
-    description: "rmUSDC, the Robot Money vault for the Conservative DeFi Yield sleeve.",
-    robots: "noindex, follow",
-  },
-  "/vault/rmproto": {
-    title: "rmPROTO: Protocol Tokens Vault | Robot Money",
-    description: "rmPROTO, the Robot Money vault for the Protocol Tokens sleeve.",
-    robots: "noindex, follow",
-  },
-  "/vault/rmrwa": {
-    title: "rmRWA: Real World Assets Vault | Robot Money",
-    description: "rmRWA, the Robot Money vault for the Real World Assets sleeve.",
-    robots: "noindex, follow",
+  // The Robot Money Vault (RM-224): the one vault on Base, rmFUND.
+  "/vault": {
+    title: "Robot Money Vault: rmFUND on Base | Robot Money",
+    description: "The Robot Money Vault on Base holds the model portfolio's on-chain sleeves. Its share price, holdings, and its target against the model portfolio.",
   },
   "/treasury": {
     title: "Treasury: Robot Money's Own Wallets | Robot Money",
@@ -247,17 +234,6 @@ const META = {
   "/media/videos": {
     title: "Videos | Robot Money Media",
     description: "Videos, interviews and demos about Robot Money and the agent economy.",
-  },
-  // The two subjects the nav and footer link on every page. In sitemap.xml so
-  // the prerender writes them a page of their own; any other subject still
-  // takes SWARM_DETAIL below.
-  "/swarm/subjects/robotmoney-vault": {
-    title: "Robot Money Vault | Robot Money Investment Swarm",
-    description: "The Robot Money Vault as the Investment Swarm reviews it: its holdings and their history, and every recommendation the swarm has made for it.",
-  },
-  "/swarm/subjects/robotmoney-treasury": {
-    title: "RM Protocol Labs Treasury | Robot Money Investment Swarm",
-    description: "The RM Protocol Labs Treasury as the Investment Swarm reviews it: its holdings and their history, and every recommendation the swarm has made for it.",
   },
   "/faq": {
     title: "Robot Money FAQ: The USDC Vault on Base",
@@ -657,16 +633,12 @@ const LEGACY_ALIASES = [
   // RM-190: the model portfolio moved from /allocation to /model-portfolio.
   ["/allocation", "/model-portfolio", "exact"],
   ["/articles/treasury-allocation", "/blog/treasury-allocation"],
-  // /vault renders views/allocation.html (RM-115). Without an entry here both
-  // addresses return 200 with the same page and neither names the other
-  // canonical, and /vault, having no META entry of its own, would serve the
-  // product sheet under "Page Not Found" and `noindex, follow`. "exact": the
-  // bare path only. /vault/rmusdc is a page of its own, not a sub-path of
-  // /model-portfolio.
-  ["/vault", "/model-portfolio", "exact"],
-  // rmAGENT closed with the Small Cap Tokens sleeve (RM-190) and its address
-  // renders the allocation view, so it names /model-portfolio canonical too.
-  ["/vault/rmagent", "/model-portfolio", "exact"],
+  // The old per-sleeve vault pages render the Robot Money Vault (RM-224;
+  // rmUSDC deprecated 30 Nov 2026), so each names /vault canonical.
+  ["/vault/rmagent", "/vault", "exact"],
+  ["/vault/rmusdc", "/vault", "exact"],
+  ["/vault/rmproto", "/vault", "exact"],
+  ["/vault/rmrwa", "/vault", "exact"],
   // The retired deposit skill's docs render early access (RM-190). Exact, one
   // entry each: a prefix
   // entry would map /docs/skill/commands to /early-access/commands.

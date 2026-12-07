@@ -21,3 +21,15 @@ export const VAULT_SUBJECT_ID = "robotmoney-vault";
 export function isPublishedAllocationSession(s) {
   return !!s && s.state === "published" && s.subjectId === ALLOCATION_SUBJECT_ID;
 }
+
+// The subjects the site lists. Since 7 Dec 2026 the swarm's public pages
+// cover the Model Portfolio alone (David, with Lex): the vault, the RM
+// Protocol Labs Treasury and Woon still convene, and their subject and
+// session URLs still resolve for old links, but no list, nav or hub shows
+// them. One set, so every list hides the same ones.
+export const LISTED_SUBJECT_IDS = Object.freeze([ALLOCATION_SUBJECT_ID]);
+
+/** @param {string | null | undefined} id */
+export function isListedSubject(id) {
+  return !!id && LISTED_SUBJECT_IDS.includes(id);
+}

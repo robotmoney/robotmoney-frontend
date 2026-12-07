@@ -1140,7 +1140,7 @@ a[target="_blank"]:not(:has(img, svg, picture, div, p)):not([class*="btn"]):not(
 .sk__title, .rv__title, .tok__h1, .a2-hero__title,
 .md-hero__title, .cl__h1, .sv__title,
 .sv__detail-title, .ap-hero__title, .alh__title,
-.blog-idx__title, .ri__title, .stub__title, .rs__title {
+.blog-idx__title, .ri__title, .stub__title, .rs__title, .faq__title {
   font-family: var(--font-display) !important;
   font-stretch: var(--font-display-stretch);
   font-weight: 700 !important;
@@ -1155,7 +1155,7 @@ a[target="_blank"]:not(:has(img, svg, picture, div, p)):not([class*="btn"]):not(
    /allocation's `#vault` section.) */
 .sk__title, .rv__title, .tok__h1, .a2-hero__title,
 .md-hero__title, .cl__h1, .sv__title,
-.blog-idx__title, .ri__title, .stub__title, .rs__title {
+.blog-idx__title, .ri__title, .stub__title, .rs__title, .faq__title {
   /* /regime and /swarm carried an 8px top margin, which is enough to read
      as a jump when the headline is otherwise pinned to the same offset. */
   margin-top: 0 !important;

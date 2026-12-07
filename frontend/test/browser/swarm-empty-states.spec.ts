@@ -52,7 +52,9 @@ test("a subject with no session and no book keeps its rings, its chart frame and
   });
   await page.goto("/swarm/subjects/empty-co");
 
-  await expect(emptyRing(page, "#latest")).toHaveText("No session yet");
+  // A portfolio's recommendation is words (David, 4 Dec): its empty state is
+  // the recommendation card saying there is none yet, not a ring.
+  await expect(page.locator("#latest .sbj__wait-k")).toHaveText("No recommendation yet");
   await expect(emptyRing(page, "#holdings")).toHaveText("No data yet");
   await expect(page.locator("#holdings .rr-prose")).toHaveText("The wallets have not been read yet.");
   // The chart keeps its frame, once.

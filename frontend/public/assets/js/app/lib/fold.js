@@ -17,6 +17,9 @@ export function watchFold(cmp, key) {
   cmp.$watch(key, (/** @type {unknown} */ now, /** @type {unknown} */ was) => {
     if (now != null && now === cmp.folding) cmp.folding = null;
     if (was == null || was === now) return;
+    // A component that keeps the clicked row in place shuts the old one at
+    // once (`skipFold`, set for that one change), since a fold would move it.
+    if (cmp.skipFold) { cmp.skipFold = false; return; }
     if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     clearTimeout(t);
     cmp.folding = was;
