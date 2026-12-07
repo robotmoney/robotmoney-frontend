@@ -96,7 +96,8 @@ const LATEST_TAKES = [
 ];
 const LIVE_TAKES = [take("l1", ROSTER[0], "cautious", [0.5, 0.07, 0.29, 0.14], "2026-11-30T13:00:00Z"), take("l2", ROSTER[2], "neutral", [0.52, 0.06, 0.28, 0.14], "2026-11-30T13:05:00Z")];
 
-async function stub(page: Page, list: { fail?: () => "503" | "empty" | ""; live?: boolean } = {}) {
+async function stub(page: Page, list: { fail?: () => "503" | "empty" | ""; live?: boolean; rows?: Row[] } = {}) {
+  const rows = list.rows ?? ROWS;
   await page.route("**/api/**", (route: Route) => {
     const u = new URL(route.request().url());
     const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
@@ -105,10 +106,10 @@ async function stub(page: Page, list: { fail?: () => "503" | "empty" | ""; live?
       if (fail === "503") return json({ error: "unavailable" }, 503);
       if (fail === "empty") return json({ sessions: [], nextCursor: null });
       // Two pages, so the first session's date is only known once the list is read to its end.
-      if (u.searchParams.get("cursor") === "page-2") return json({ sessions: ROWS.slice(20), nextCursor: null });
-      return json({ sessions: [...(list.live === false ? [] : [LIVE]), ...ROWS.slice(0, 20)], nextCursor: "page-2" });
+      if (u.searchParams.get("cursor") === "page-2") return json({ sessions: rows.slice(20), nextCursor: null });
+      return json({ sessions: [...(list.live === false ? [] : [LIVE]), ...rows.slice(0, 20)], nextCursor: "page-2" });
     }
-    if (u.pathname === `/api/swarm/sessions/${ROWS[0].id}`) return json({ session: ROWS[0], takes: LATEST_TAKES });
+    if (u.pathname === `/api/swarm/sessions/${ROWS[0].id}`) return json({ session: rows[0], takes: LATEST_TAKES });
     if (u.pathname === `/api/swarm/sessions/${LIVE_ID}`) return json({ session: LIVE, takes: LIVE_TAKES });
     if (u.pathname === "/api/swarm/members") return json({ members: ROSTER });
     if (u.pathname === "/api/dashboards/allocation") return json(ALLOCATION);
@@ -175,6 +176,21 @@ test("the lead: the latest swarm average, the judge's call and every signed view
   // The stance badge explains itself.
   await expect(table.locator("tbody tr").first().locator(".rm-tip__bub")).toHaveText(/^Cautious: /);
 
+  expect(errors).toEqual([]);
+});
+
+// A session the judge never ruled on wears the judges' chip, not plain text.
+test("a session with no judgement shows the no-judgement chip, and it explains itself", async ({ page }) => {
+  const errors = collectErrors(page);
+  const bare = { ...ROWS[0], swarmRecommendation: { ...(ROWS[0].swarmRecommendation as Row), judge: null, release_safety: null } } as Row;
+  await stub(page, { live: false, rows: [bare, ...ROWS.slice(1)] });
+  await page.goto("/index.html");
+  await navigate(page, PATH);
+  const call = page.locator("#latest .sma__call");
+  const chip = call.locator(".sv__stance-badge.sbj__chip-none");
+  await expect(chip).toHaveText("No judgement");
+  await expect(call.locator(".rr-advice-badge")).toHaveCount(0);
+  await expect(call.locator(".rm-tip__bub")).toHaveText("The judge filed no judgement for this session, so it carries no advice.");
   expect(errors).toEqual([]);
 });
 

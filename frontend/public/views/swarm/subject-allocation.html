@@ -106,7 +106,7 @@
                     <div>
                       <p class="rr-advice__l"><span class="rr-advice__k">Judge<template x-if="judgeName(latestRow)"><span> · <template x-if="judgeHref(latestRow)"><a class="rr-lnk" :href="judgeHref(latestRow)" x-text="judgeName(latestRow)"></a></template><template x-if="!judgeHref(latestRow)"><span x-text="judgeName(latestRow)"></span></template></span></template></span>
                         <template x-if="advice(latestRow)"><span class="rm-tip rm-tip--label sma__tipbadge"><button class="rm-tip__btn rm-tip__btn--text" type="button"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${advice(latestRow).key}`"><i aria-hidden="true"></i><span x-text="advice(latestRow).label"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="adviceTip(advice(latestRow))"></span></span></template>
-                        <template x-if="!advice(latestRow)"><span class="sma__muted">No judgement</span></template>
+                        <template x-if="!advice(latestRow)"><span class="rm-tip rm-tip--label sma__tipbadge"><button class="rm-tip__btn rm-tip__btn--text" type="button"><span class="sv__stance-badge sbj__chip-none">No judgement</span></button><span class="rm-tip__bub" role="tooltip" x-text="noJudgementTip()"></span></span></template>
                       </p>
                       <template x-if="concerns(latestRow).length"><p class="sma__quote" x-text="`“${concerns(latestRow)[0]}”`"></p></template>
                       <p class="rr-note sma__lean" x-text="[swarmLean(latestRow, latestTakes), `${participation(latestRow, latestTakes).text} analysts filed`].filter(Boolean).join(', ')"></p>

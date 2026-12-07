@@ -314,6 +314,7 @@ export function registerSubjectAllocation(Alpine) {
     stanceColor(/** @type {string} */ s) { return stanceColor(s); },
     stanceTip(/** @type {string} */ s) { return `${cap(String(s || "neutral"))}: ${STANCE_TIP}`; },
     adviceTip(/** @type {any} */ call) { return call ? ADVICE_TIP[call.key] || "" : ""; },
+    noJudgementTip() { return "The judge filed no judgement for this session, so it carries no advice."; },
     regimeName(/** @type {string} */ r) { return r ? cap(this.regimeLabel(r)) : ""; },
     takeHref(/** @type {any} */ t) { return takeHref(t); },
     // "View Athena's signed view, session of 29 Nov 2026": each View link
