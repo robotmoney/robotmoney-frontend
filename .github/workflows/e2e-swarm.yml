@@ -112,6 +112,27 @@ jobs:
           CI: "true"
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
+      # Issue 1814: the member image carries OpenCode's plugin install, so a
+      # member's OpenCode runs never install it on the model stream's thread.
+      # After the session, every member home volume must still hold the
+      # image's exact package-lock.json and no ~/.npm (an install leaves both).
+      - name: Member homes did no OpenCode plugin install
+        env:
+          SMOKE_PROJECT: ${{ steps.stack.outputs.smoke-project }}
+        run: |
+          set -euo pipefail
+          img="${SMOKE_PROJECT}-member-agent"
+          lock=/home/agent/.config/opencode/package-lock.json
+          want=$(docker run --rm --entrypoint sha256sum "$img" "$lock" | cut -d' ' -f1)
+          vols=$(docker volume ls -q --filter "label=robotmoney.smoke.project=${SMOKE_PROJECT}" | grep '_member_home_' || true)
+          [ -n "$vols" ] || { echo "::error::no member home volume for ${SMOKE_PROJECT}"; exit 1; }
+          bad=0
+          for v in $vols; do
+            got=$(docker run --rm -v "$v:/home/agent" --entrypoint sh "$img" -c \
+              "if [ -e /home/agent/.npm ]; then echo npm-present; else sha256sum $lock | cut -d' ' -f1; fi")
+            if [ "$got" = "$want" ]; then echo "ok: $v"; else echo "::error::$v: $got (image lock $want)"; bad=1; fi
+          done
+          exit "$bad"
       - name: Starter agent (REST, with its two missing-credential guards)
         run: bun --no-env-file scripts/smoke-ci-checks.ts --check starter-agent
         env:
