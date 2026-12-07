@@ -31,7 +31,7 @@ import { DIAL_KEYS, DIAL_LABEL_AT, dialReading, regimeDialAt, regimeDialSvg, reg
 // The lib's two types, restated: the asset stamper reads a JSDoc type import
 // as a module specifier, so one here would break the static build.
 /** @typedef {"risk_off" | "neutral" | "risk_on"} DialKey */
-/** @typedef {{ value: number | null | undefined, riskOff: number, riskOn: number, regime?: string | null, composite?: number | null }} DialModel */
+/** @typedef {{ value: number | null | undefined, riskOff: number, riskOn: number, regime?: string | null, ranked?: boolean }} DialModel */
 
 const OPEN_DELAY_MS = 70;
 const CLOSE_DELAY_MS = 120;

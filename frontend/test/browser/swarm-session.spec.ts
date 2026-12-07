@@ -1305,6 +1305,47 @@ test("a reading with no composite percentile and with panel levels plots every l
   await expect(signal.locator(".sig__row.is-lead .sig__tip span")).toHaveText("Macro, on-chain and equity factor averaged. Its cuts set the regime.");
 });
 
+// Issue 1785 (owner, 2026-12-01): a v5 reading cuts its label on composite_rank, so the composite's dot takes
+// the band its own level sits in: 0.52 is neutral grey, though the rank labels it risk-on. The tip keeps the
+// label. A panel's dot keeps its own label's colour.
+test("a v5 reading colours the composite dot by the band the composite sits in", async ({ page }) => {
+  const base = positionSession("2026-12-02", "robotmoney-vault", "Robot Money Vault");
+  await mockSessionApi(page, {
+    session: {
+      ...base,
+      regime_summary: {
+        regime: "risk_on", composite: 0.52, composite_rank: 0.91,
+        macro_index: 0.2, onchain_index: 0.5, factor_index: 0.8,
+        macro_regime: "risk_off", onchain_regime: "neutral", factor_regime: "risk_on",
+      },
+    },
+    allocation: ALLOCATION,
+  });
+
+  await page.goto("/swarm/2026-12-02/robotmoney-vault");
+
+  const signal = page.locator("#reasoning .rr-context");
+  const dots = signal.locator(".sig__row .sig__dot");
+  await expect(dots).toHaveCount(4);
+  await expect(dots.nth(0)).toHaveCSS("background-color", "rgb(126, 136, 158)");
+  await expect(dots.nth(1)).toHaveCSS("background-color", "rgb(255, 122, 41)");
+  await expect(dots.nth(3)).toHaveCSS("background-color", "rgb(16, 185, 129)");
+  await expect(signal.locator(".sig__row.is-lead .sig__tip b")).toHaveText("Composite 0.520 · risk-on");
+});
+
+// An older reading, with no composite_rank, keeps the label's colour on the composite dot.
+test("a reading with no composite_rank colours the composite dot by its label", async ({ page }) => {
+  const base = positionSession("2026-11-21", "robotmoney-vault", "Robot Money Vault");
+  await mockSessionApi(page, {
+    session: { ...base, regime_summary: { regime: "risk_off", composite: 0.52, macro_regime: "risk_off" } },
+    allocation: ALLOCATION,
+  });
+
+  await page.goto("/swarm/2026-11-21/robotmoney-vault");
+
+  await expect(page.locator("#reasoning .rr-context .sig__row.is-lead .sig__dot")).toHaveCSS("background-color", "rgb(255, 122, 41)");
+});
+
 // A sleeve published with no weight has none: it is not a move to zero.
 test("a sleeve published with no weight is not drawn as a move to zero", async ({ page }) => {
   await mockSessionApi(page, {

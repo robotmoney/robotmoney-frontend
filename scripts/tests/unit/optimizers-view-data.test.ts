@@ -109,7 +109,9 @@ describe("optimizers.js reads today's regime from the default answer only when i
     test(`a default regime answer that ${name} gives way to the figures' own regime day`, async () => {
       const { view } = await loadWith(served, regime);
       const rm = LATEST.regime_model;
-      expect(view.regime).toEqual({ state: rm.state, date: rm.date, composite: rm.composite ?? null, cuts: null });
+      // The data file carries both figures (issue 1798): the dial's dot reads compositeRank, the bowl the composite.
+      expect(view.regime).toEqual({ state: rm.state, date: rm.date, composite: rm.composite ?? null, compositeRank: rm.compositeRank, cuts: null });
+      expect(rm.compositeRank).not.toBe(rm.composite);
     });
   }
 

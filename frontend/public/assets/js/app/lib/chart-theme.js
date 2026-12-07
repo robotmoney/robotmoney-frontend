@@ -81,6 +81,20 @@ export function regimeHue(key) {
   return REGIME[/** @type {keyof typeof REGIME} */ (key)] || REGIME.neutral;
 }
 
+/**
+ * The regime band a composite level sits in (owner, 2026-12-01): neutral from
+ * the lower cut up to the upper one, risk_on at or above the upper cut,
+ * risk_off below the lower one. A dot drawn at the composite's level takes this
+ * band's colour; under v5 the label itself is cut on compositeRank, not here.
+ * A missing level reads as neutral.
+ * @param {number | null | undefined} v @param {number} [riskOff] @param {number} [riskOn]
+ * @returns {"risk_on" | "neutral" | "risk_off"}
+ */
+export function compositeBand(v, riskOff = 0.33, riskOn = 0.67) {
+  if (v == null || !Number.isFinite(+v)) return "neutral";
+  return +v >= riskOn ? "risk_on" : +v < riskOff ? "risk_off" : "neutral";
+}
+
 // Shared axis typography (regime uses JetBrains Mono 10 everywhere).
 // A fallback stack, not the face alone: before the web font arrives Chart.js
 // would otherwise draw its ticks in the browser's default serif.
