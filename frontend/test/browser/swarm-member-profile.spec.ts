@@ -526,6 +526,12 @@ test("a take in a window that has passed reads closed, as on /swarm and the sess
   await expect(inProgress).toHaveCount(2);
   await expect(inProgress.nth(0).locator(".rm-sphase")).toHaveText("collecting");
   await expect(inProgress.nth(1).locator(".rm-sphase")).toHaveText("closed");
+  // The session leads each row, linked to its page. One subject is listed, so
+  // no Subject column repeats it (David, 7 Dec 2026).
+  await expect(page.locator("#today thead th:visible").first()).toHaveText("Session");
+  await expect(inProgress.nth(0).locator("th a")).toHaveAttribute("href", `/swarm/${day(0)}/robotmoney-allocation`);
+  await expect(page.locator("#today thead th:visible", { hasText: "Subject" })).toHaveCount(0);
+  await expect(page.locator("#record thead th:visible", { hasText: "Subject" })).toHaveCount(0);
 
   await expectNoBrowserErrors(errors);
 });

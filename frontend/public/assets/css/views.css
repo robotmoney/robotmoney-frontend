@@ -3810,6 +3810,8 @@ a.sv__vfy { text-decoration: none; }
 .jg__concerns li { margin-bottom: 0.5rem; }
 .jg__differ { margin-top: 1.75rem; }
 .jg__topic { margin: 0.375rem 0 0; }
+.jg__q + .jg__q { margin-top: 1rem; }
+.jg__named { margin: 0.25rem 0 0; }
 .jg__rec { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; }
 .jg .rr-recnav > a:first-child { justify-self: start; }
 /* A phone keeps the analyst, its stance and the way to its view; the operator

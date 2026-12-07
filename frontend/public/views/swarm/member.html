@@ -215,8 +215,8 @@
                   <table class="rr-table rr-table--compact mb__table">
                     <thead>
                       <tr>
-                        <th scope="col">Subject</th>
                         <th scope="col">Session</th>
+                        <th scope="col" x-show="multiSubject()">Subject</th>
                         <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Stance</button><span class="rm-tip__bub" role="tooltip" x-text="stanceTip"></span></span></th>
                         <th scope="col" class="q mb__wide"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Self-rated confidence</button><span class="rm-tip__bub" role="tooltip" x-text="confidenceTip"></span></span></th>
                         <th scope="col" class="q">Filed</th>
@@ -226,8 +226,8 @@
                     <tbody>
                       <template x-for="row in sortedBy(inProgressTakes())" :key="`ip-${row.session.date}-${row.session.subjectId}-${row.take.id}`">
                         <tr>
-                          <th scope="row"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(row.session.subjectId)}`" x-text="subjectNameOf(row.session)"></a></th>
-                          <td><span :class="phaseChipClass(row.phase)" x-text="phaseLabel(row.phase)"></span></td>
+                          <th scope="row"><a class="rr-lnk" :href="`/swarm/${row.session.date}/${row.session.subjectId}`" x-text="fmtDayL(row.session.date)"></a> <span :class="phaseChipClass(row.phase)" x-text="phaseLabel(row.phase)"></span></th>
+                          <td class="rr-table__text" x-show="multiSubject()"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(row.session.subjectId)}`" x-text="subjectNameOf(row.session)"></a></td>
                           <td>
                             <span class="rm-tip rm-tip--label"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${row.take.stance}: what it means`"><span class="sv__stance-badge" :style="stanceStyle(row.take.stance)"><i :style="`background:${stanceColor(row.take.stance)}`"></i><span x-text="row.take.stance"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="stanceTip"></span></span>
                             <template x-if="!row.take.verified && !row.take.archival"><small class="mb__unv">not verified</small></template>
@@ -281,7 +281,7 @@
                   <thead>
                     <tr>
                       <th scope="col">Session</th>
-                      <th scope="col">Subject</th>
+                      <th scope="col" x-show="multiSubject()">Subject</th>
                       <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Stance</button><span class="rm-tip__bub" role="tooltip" x-text="stanceTip"></span></span></th>
                       <th scope="col" class="q mb__wide"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Self-rated confidence</button><span class="rm-tip__bub" role="tooltip" x-text="confidenceTip"></span></span></th>
                       <th scope="col" class="q"><span class="rr-sr">View</span></th>
@@ -294,7 +294,7 @@
                     <template x-for="row in visibleTakes().slice(0, shown)" :key="`${row.session.date}-${row.session.subjectId}-${row.take.id}`">
                       <tr>
                         <th scope="row"><a class="rr-lnk" :href="`/swarm/${row.session.date}/${row.session.subjectId}`" x-text="fmtDayL(row.session.date)"></a><small class="rr-dim" x-text="filedNote(row)"></small></th>
-                        <td class="rr-table__text"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(row.session.subjectId)}`" x-text="subjectNameOf(row.session)"></a></td>
+                        <td class="rr-table__text" x-show="multiSubject()"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(row.session.subjectId)}`" x-text="subjectNameOf(row.session)"></a></td>
                         <td>
                           <span class="rm-tip rm-tip--label"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${row.take.stance}: what it means`"><span class="sv__stance-badge" :style="stanceStyle(row.take.stance)"><i :style="`background:${stanceColor(row.take.stance)}`"></i><span x-text="row.take.stance"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="stanceTip"></span></span>
                           <template x-if="!row.take.verified && !row.take.archival"><small class="mb__unv">not verified</small></template>
@@ -374,7 +374,7 @@
                     <thead>
                       <tr>
                         <th scope="col">Session</th>
-                        <th scope="col">Subject</th>
+                        <th scope="col" x-show="multiSubject()">Subject</th>
                         <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Advice</button><span class="rm-tip__bub" role="tooltip" x-text="adviceTip"></span></span></th>
                         <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Concerns</button><span class="rm-tip__bub" role="tooltip" x-text="concernsTip"></span></span></th>
                         <th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Views read</button><span class="rm-tip__bub" role="tooltip" x-text="viewsReadTip"></span></span></th>
@@ -385,7 +385,7 @@
                       <template x-for="j in judgements.slice(0, shown)" :key="j.id">
                         <tr>
                           <th scope="row" x-text="fmtDayL(j.sessionOpenedAt || j.sessionDate)"></th>
-                          <td class="rr-table__text"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(j.subjectId)}`" x-text="subjectNames[j.subjectId] || j.subjectId"></a></td>
+                          <td class="rr-table__text" x-show="multiSubject()"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(j.subjectId)}`" x-text="subjectNames[j.subjectId] || j.subjectId"></a></td>
                           <td>
                             <template x-if="judgementCall(j)">
                               <span class="rm-tip rm-tip--label"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${judgementCall(j).label}: what it means`"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${judgementCall(j).key}`"><i aria-hidden="true"></i><span x-text="judgementCall(j).label"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="adviceTip"></span></span>

@@ -1264,6 +1264,21 @@ export function registerStaticViews(Alpine) {
       return !!day && this.targetsAsOf <= day;
     },
     topics() { return (this.judgement?.disagreements || []).map((d) => String(d?.topic || "").trim()).filter(Boolean); },
+    // Each question the views part on, with the analysts it named there, each
+    // linked to its signed view: "Views it named: Athena, Kappa and Orion".
+    // A position carries the analyst's view whole, so the line names them
+    // rather than quoting them (David, 7 Dec 2026).
+    differ() {
+      return (this.judgement?.disagreements || []).map((d, i) => {
+        const topic = String(d?.topic || "").trim();
+        const seen = new Set();
+        const named = (d?.positions || [])
+          .filter((p) => p?.member_id && !seen.has(p.member_id) && seen.add(p.member_id))
+          .map((p) => ({ key: p.member_id, name: this.positionName(p), href: this.positionHref(p) }));
+        named.forEach((n, k) => { n.sep = k < named.length - 2 ? ", " : k === named.length - 2 ? " and " : ""; });
+        return { key: `${i}-${topic}`, topic, named };
+      }).filter((d) => d.topic);
+    },
     ratLong() { return String(this.rationale() || "").length > 420; },
     // The rationale's first sentence, quoted under an Update with no concern.
     leadSentence() {
@@ -2067,6 +2082,9 @@ export function registerStaticViews(Alpine) {
     // Only a model's own words, as on the session and judgement pages.
     judgementProse(j) { return j?.source === "model" ? j.rationale || "" : ""; },
     judgementsCapped() { return (this.judgementsGot || 0) >= MEMBER_JUDGEMENTS_MAX; },
+    // A Subject column only while the site lists more than one subject: with
+    // the Model Portfolio alone it would read the same on every row (7 Dec).
+    multiSubject() { return tkSubj.LISTED_SUBJECT_IDS.length > 1; },
     judgeStats() {
       return {
         sessions: this.judgements.length,

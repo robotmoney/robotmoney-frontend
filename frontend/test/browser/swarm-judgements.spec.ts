@@ -278,6 +278,12 @@ test("a judgement's own page: who advised what, why, in its own words, the views
   ]);
   await expect(why.locator(".jg__topic")).toHaveText(["“Whether the agent-token sleeve earns its 5%”"]);
   await expect(why).not.toContainText("90-day median");
+  // Each question names the analysts it set apart, each linked to its signed
+  // view; their views are not quoted (David, 7 Dec 2026).
+  await expect(why.locator(".jg__named")).toHaveText(["Views it named: Athena and ShodAI"]);
+  await expect(why.locator(".jg__named a").nth(0)).toHaveAttribute("href", "/swarm/takes/take-athena");
+  await expect(why.locator(".jg__named a").nth(1)).toHaveAttribute("href", "/swarm/takes/take-shodai");
+  await expect(why).not.toContainText("sized for optionality");
 
   // A name that ends in s takes the apostrophe alone.
   await expect(page.locator("#rationale h2")).toHaveText("In Themis' words");

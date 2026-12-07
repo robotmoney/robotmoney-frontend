@@ -85,7 +85,14 @@
           <template x-if="topics().length">
             <div class="jg__differ">
               <p class="rr-k rr-sub">Where views differ</p>
-              <template x-for="(t, i) in topics()" :key="i"><p class="rr-prose jg__topic" x-text="`“${t}”`"></p></template>
+              <template x-for="d in differ()" :key="d.key">
+                <div class="jg__q">
+                  <p class="rr-prose jg__topic" x-text="`“${d.topic}”`"></p>
+                  <template x-if="d.named.length">
+                    <p class="rr-note jg__named">Views it named: <template x-for="n in d.named" :key="n.key"><span><a class="rr-lnk" :href="n.href" x-text="n.name"></a><span x-text="n.sep"></span></span></template></p>
+                  </template>
+                </div>
+              </template>
             </div>
           </template>
         </section>
