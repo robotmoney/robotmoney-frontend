@@ -313,7 +313,7 @@ export function registerRegimeView(Alpine) {
     // A 0-1 percentile as an ordinal, "91st". Appending "th" to the integer
     // printed "91th", "92th" and "93th".
     ordinalPct(x) {
-      if (x == null || !isFinite(x)) return "—";
+      if (x == null || !isFinite(x)) return "–";
       const n = Math.round(x * 100);
       const rem100 = n % 100;
       if (rem100 >= 11 && rem100 <= 13) return `${n}th`;
@@ -321,7 +321,7 @@ export function registerRegimeView(Alpine) {
     },
     // The names the Market context markup reads.
     ordinal(p) { return this.ordinalPct(p); },
-    fmtNum(v, d = 2) { return v == null || !isFinite(v) ? "—" : (+v).toFixed(d); },
+    fmtNum(v, d = 2) { return v == null || !isFinite(v) ? "–" : (+v).toFixed(d); },
     // A row's tip: its label and value (the composite, or the panel's index)
     // and its reading.
     signalTip(r) {
@@ -330,8 +330,8 @@ export function registerRegimeView(Alpine) {
       const rank = r.key === "composite" && this.latest?.compositeRank != null ? `rank ${this.fmtNum(this.latest.compositeRank)}` : "";
       return [v == null ? name : `${name} ${this.fmtNum(v)}`, rank, r.kind === "context" ? "" : (r.regime ? this.regimeLabel(r.regime) : "")].filter(Boolean).join(" · ");
     },
-    fmtWeight(w) { return w == null ? "—" : (w * 100).toFixed(1) + "%"; },
-    regimeLabel(r) { return r == null ? "—" : ({ risk_off: "Risk-off", neutral: "Neutral", risk_on: "Risk-on" }[r] || String(r).replace(/_/g, "-")); },
+    fmtWeight(w) { return w == null ? "–" : (w * 100).toFixed(1) + "%"; },
+    regimeLabel(r) { return r == null ? "–" : ({ risk_off: "Risk-off", neutral: "Neutral", risk_on: "Risk-on" }[r] || String(r).replace(/_/g, "-")); },
     // One regime palette, the session page's: green risk-on, slate neutral,
     // beacon risk-off. It marks a reading as a small round dot or a line, and a
     // run behind a chart as a faint wash, never as type, so the regime card's label stays in the
@@ -368,8 +368,8 @@ export function registerRegimeView(Alpine) {
       if (ind.panel === "factor") return `${(w * 100).toFixed(1)}% of the ${panel} index, which is left out of the composite.`;
       return `${(w * 100).toFixed(1)}% of the ${panel} index, and so ${(w * 50).toFixed(1)}% of the composite.`;
     },
-    fmtSign(s) { return s == null ? "—" : (s >= 0 ? "+" : "") + s; },
-    sourceLabel(s) { return SOURCE_LABEL[s] || s || "—"; },
+    fmtSign(s) { return s == null ? "–" : (s >= 0 ? "+" : "") + s; },
+    sourceLabel(s) { return SOURCE_LABEL[s] || s || "–"; },
     // Row-level provenance badge label (issue #397): which AnalyticsDataSource
     // wrote the served snapshot — distinct from sourceLabel() above, which
     // labels a PER-INDICATOR upstream vendor (FRED/Yahoo/…). `latest.source`
@@ -427,14 +427,14 @@ export function registerRegimeView(Alpine) {
     bucketPct(key) {
       const t = this.latest?.bucketThresholds;
       const v = t && t[key] != null ? t[key] : ({ risk_off: 0.33, risk_on: 0.67 })[key];
-      return v == null ? "—" : (v * 100).toFixed(0);
+      return v == null ? "–" : (v * 100).toFixed(0);
     },
 
     // Last visible value (transformed for change series), formatted by unit.
     fmtLast(ind) {
       const t = ind.transform;
       const v = (t === "change30" || t === "change90") ? ind.transformed_value : ind.raw_value;
-      if (v == null) return "—";
+      if (v == null) return "–";
       const u = ind.unit;
       if (u === "percent") return v.toFixed(2) + "%";
       if (u === "percent_change") return signedFig(v * 100, 1, "%", true);
@@ -450,7 +450,7 @@ export function registerRegimeView(Alpine) {
       if (u === "usd") return fmtUsdCompact(v, { trillion: true, skipKTier: true, baseInteger: true });
       return v.toFixed(2);
     },
-    fmtSigned(v) { return v == null ? "—" : Math.round(v * 100).toString(); },
+    fmtSigned(v) { return v == null ? "–" : Math.round(v * 100).toString(); },
     // Which side of its median a sign-aligned percentile sits: at or above
     // 0.5 it leans risk-on, below it risk-off. Indicators have no buckets of
     // their own (only the composite is bucketed at 0.33 / 0.67), so this is a
@@ -531,11 +531,11 @@ export function registerRegimeView(Alpine) {
       return this.historyEmpty() ? this.historyEmptyTitle() : null;
     },
     btEmptyDetail(key) { return this._curveKeys(key).length ? this.historyEmptyDetail() : ""; },
-    fmtNum2(v) { return v == null ? "—" : (+v).toFixed(2); },
-    fmtPctSigned(v) { return v == null ? "—" : signedFig(v * 100, 1, "%", true); },
-    fmtPctUnsigned(v) { return v == null ? "—" : signedFig(v * 100, 1, "%", false); },
+    fmtNum2(v) { return v == null ? "–" : (+v).toFixed(2); },
+    fmtPctSigned(v) { return v == null ? "–" : signedFig(v * 100, 1, "%", true); },
+    fmtPctUnsigned(v) { return v == null ? "–" : signedFig(v * 100, 1, "%", false); },
     ddColor(v) { return v == null ? PALETTE.textMuted : v < -0.5 ? PALETTE.warn : PALETTE.textMuted; },
-    tradesText(row) { return row.baseline ? "—" : (row.s.transitions ?? "—"); },
+    tradesText(row) { return row.baseline ? "–" : (row.s.transitions ?? "–"); },
     describeWeights(w) { return Object.keys(ASSET_COLOR).filter((a) => w[a]).map((a) => Math.round(w[a] * 100) + "% " + ASSET_LABEL[a]).join(" / "); },
     // Allocation pie glyph (inline SVG) for a per-regime weight map.
     statePie(w) {
@@ -691,11 +691,11 @@ export function registerRegimeView(Alpine) {
     historyLegend() {
       const m = this._hist();
       const lastOf = (arr) => { for (let k = arr.length - 1; k >= 0; k--) if (arr[k] != null) return arr[k]; return null; };
-      const rows = this.historySeries().map((s) => { const v = lastOf(m.values[s.key]); return { ...s, on: !!this.series[s.key], split: s.key === "composite", value: v == null ? "—" : this._histFmt(v) }; });
+      const rows = this.historySeries().map((s) => { const v = lastOf(m.values[s.key]); return { ...s, on: !!this.series[s.key], split: s.key === "composite", value: v == null ? "–" : this._histFmt(v) }; });
       for (const k of ["spx", "eth"]) {
         if (!(this.latest?.extras?.[k] || []).length) continue;
         const v = lastOf(m.values[k]);
-        rows.push({ key: k, label: k === "spx" ? "S&P 500" : "ETH", color: this.overlayColor(k), dash: this.overlayStyle(k).dash, on: !!this.visible[k], value: v == null ? "—" : fmtUsdCompact(v), price: true });
+        rows.push({ key: k, label: k === "spx" ? "S&P 500" : "ETH", color: this.overlayColor(k), dash: this.overlayStyle(k).dash, on: !!this.visible[k], value: v == null ? "–" : fmtUsdCompact(v), price: true });
       }
       return rows;
     },
@@ -716,7 +716,7 @@ export function registerRegimeView(Alpine) {
       if (k == null || m.idx[k] == null) return null;
       const i = m.idx[k];
       const r = this.history.find((h) => h.date === m.days[i]);
-      const items = this._histLines().map((l) => ({ token: l.token, label: this.historyLegend().find((x) => x.key === l.token)?.label || l.token, color: this._sideColor(l, l.values[k]), value: l.values[k] == null ? "—" : l.price ? fmtUsdCompact(l.values[k]) : this._histFmt(l.values[k]) }));
+      const items = this._histLines().map((l) => ({ token: l.token, label: this.historyLegend().find((x) => x.key === l.token)?.label || l.token, color: this._sideColor(l, l.values[k]), value: l.values[k] == null ? "–" : l.price ? fmtUsdCompact(l.values[k]) : this._histFmt(l.values[k]) }));
       return { left: (i / Math.max(1, m.n - 1)) * 100, date: this.dateLong(m.days[i]), regime: r?.regime ? this.regimeLabel(r.regime) : "", regimeColor: this.regimeColor(r?.regime), items };
     },
 
@@ -727,7 +727,7 @@ export function registerRegimeView(Alpine) {
     // 2024-01-31); the ends are the strategy's own start and end dates.
     btWindow(key) {
       const s = this.latest?.backtest?.[key]?.composite || Object.values(this.latest?.backtest?.[key] || {})[0] || {};
-      const my = (d) => { const t = Date.parse(String(d) + "T00:00:00Z"); return isFinite(t) ? new Date(t).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }) : "—"; };
+      const my = (d) => { const t = Date.parse(String(d) + "T00:00:00Z"); return isFinite(t) ? new Date(t).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }) : "–"; };
       return { start: my(s.start_date), end: my(s.end_date), inEnd: "Jan 2024", outStart: "Feb 2024" };
     },
     marketLabel(bt) { return bt.title.replace(/^Backtest · /, "").replace(/SP500/g, "S&P 500"); },
@@ -853,9 +853,9 @@ export function registerRegimeView(Alpine) {
       const from = m.from ? this.dateLong(m.from) : "the start";
       return `What $1 put into each strategy on ${from} was worth at each month-end after. Log scale: an equal step up or down is the same percentage move.`;
     },
-    fmtMultiple(v) { return v == null || !isFinite(v) ? "—" : (+v).toFixed(2) + "×"; },
+    fmtMultiple(v) { return v == null || !isFinite(v) ? "–" : (+v).toFixed(2) + "×"; },
     money(v) {
-      if (v == null || !isFinite(v)) return "—";
+      if (v == null || !isFinite(v)) return "–";
       const n = +v;
       return "$" + (Number.isInteger(n) ? String(n) : n.toFixed(2));
     },

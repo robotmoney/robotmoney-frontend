@@ -59,48 +59,16 @@
 
   <!-- ── The model portfolio ── -->
   <section class="hm-sec" id="model" x-data="homeRegime()">
-    <div class="hm-grid">
-      <div class="hm-reveal">
-        <p class="hm-k hm-aside">
-          <template x-if="model"><span><span x-text="model.date"></span><template x-if="model.receiptHref"><span> · <a :href="model.receiptHref">Receipt</a></span></template></span></template>
-        </p>
-        <h2 class="hm-h2">The model portfolio</h2>
-        <p class="hm-lede">How the swarm would split a dollar. The agents read the <a href="/regime">market regime</a>, then set two things: how much goes to each sleeve, and how much each asset gets inside it.</p>
-        <p class="hm-more"><a href="/swarm/subjects/robotmoney-allocation" :href="historyHref()">Recommendation history</a></p>
+    <!-- The model portfolio in the order it is made (David, 4 Dec): the title,
+         then three chapters whose picture changes sides, the regime (right),
+         the optimizer (left), and the targets they come out as (right). -->
+    <div class="hm-grid hm-mp__head hm-reveal">
+      <h2 class="hm-h2">The model portfolio</h2>
+      <div>
+        <p class="hm-lede">The <a href="/regime">market regime</a> sets how much goes to risk-on assets, and an <a href="/optimizers">optimizer</a> splits it across crypto, US equities and gold. A swarm of AI agents reviews the weights every day.</p>
       </div>
-      <figure class="hm-model hm-reveal" x-data="sleeveExplorer()"
-              @keydown.escape.window="close()" @pointerleave="leave()"
-              :aria-label="modelLabel()">
-        <div class="hm-ring" :class="{ 'is-hot': active() }"
-             @pointerover="overRing($event)" @pointerout="cancelIntent()" @click="clickRing($event)">
-          <div class="hm-ring__svg"
-               x-html="ringHtml()"
-               x-effect="active(); $nextTick(() => syncArcs($el))"></div>
-          <p class="rr-empty__t hm-ring__empty" x-show="modelLoaded && !model" x-cloak>No recommendation yet</p>
-          <div class="hm-ring__hole" x-show="activeRow() && vaultSymbol(activeRow().key)" x-cloak>
-            <span class="hm-ring__pct" x-text="activeRow() ? countPct(activeRow().pct) : ''"></span>
-            <a class="hm-ring__tok" :href="activeRow() ? vaultHref(activeRow().key) : null"
-               x-text="activeRow() ? vaultSymbol(activeRow().key) : ''"></a>
-          </div>
-        </div>
-        <ul class="hm-keys" x-show="model" x-cloak>
-          <template x-for="r in (model ? model.rows : [])" :key="r.key">
-            <li>
-              <button type="button" class="hm-keys__row" :data-sleeve-btn="r.key"
-                      :class="{ 'is-hot': active() === r.key, 'is-dim': active() && active() !== r.key }"
-                      :style="`--c:${r.colour}`"
-                      @pointerenter="preview(r.key, $event)" @pointerleave="cancelIntent()"
-                      @focus="preview(r.key)" @blur="leave()" @click="toggle(r.key)">
-                <i data-mark="series" aria-hidden="true"></i>
-                <b x-text="r.label"></b>
-                <span class="hm-keys__pct" x-text="countPct(r.pct)"></span>
-                <small x-show="r.assets" x-text="r.assets"></small>
-              </button>
-            </li>
-          </template>
-        </ul>
-      </figure>
     </div>
+
     <!-- The market regime it is read against (home-regime.js): the dial with the
          regime beside it, then the last year on the site's chart. On the grid's
          own two columns, so the chart starts under the ring. -->
@@ -171,6 +139,96 @@
         <template x-if="regimeLoaded && !yearReady()">
           <div class="rr-empty rr-empty--chart rm-nodata"><p class="rm-nodata__h" x-text="regimeFailed ? 'No data available' : 'Not enough data yet'"></p></div>
         </template>
+      </figure>
+    </div>
+
+    <!-- The optimizer the regime's share is split by (home-optimizers.js): the
+         six methods /optimizers backtests, one 100% bar each, by money or by
+         risk, with each method's backtest return a year. Under the regime, on
+         the regime's two columns, mirrored: its picture on the left. -->
+    <div class="hm-opt hm-opt--flip hm-reveal" x-data="homeOptimizers()">
+      <figure class="hm-opt__fig">
+        <figcaption class="hm-reg__cap hm-opt__cap">
+          <span class="hm-k" x-text="optCap()">How each splits the risk-on share</span>
+          <span class="hm-opt__key"><template x-for="a in optKey()" :key="a.key"><span><i data-mark="series" aria-hidden="true" :style="`background:${a.hue}`"></i><span x-text="a.label"></span></span></template></span>
+        </figcaption>
+        <div class="rm-chips hm-opt__switch" role="group" aria-label="Split by">
+          <button type="button" class="rm-chip" :aria-pressed="split === 'money' ? 'true' : 'false'" @click="setSplit('money')">By money</button>
+          <button type="button" class="rm-chip" :aria-pressed="split === 'risk' ? 'true' : 'false'" @click="setSplit('risk')">By risk</button>
+        </div>
+        <template x-if="opt">
+          <div class="hm-opt__rows">
+            <div class="hm-opt__head"><span></span><span></span><span class="rm-tip rm-tip--label rm-tip--end"><button type="button" class="rm-tip__btn rm-tip__btn--text">A year, backtest</button><span class="rm-tip__bub" role="tooltip" x-text="optReturnTip()"></span></span></div>
+            <template x-for="(r, i) in opt.rows" :key="r.key">
+              <div class="hm-opt__row" :style="`--i:${i}`">
+                <span class="hm-opt__name" x-text="r.label"></span>
+                <span class="hm-opt__bar" role="img" :aria-label="barLabel(r)">
+                  <template x-for="s in segs(r)" :key="s.key"><span class="hm-opt__seg" data-mark="series" :style="`--c:${s.hue};flex:${s.v} 0 0`" x-text="s.text"></span></template>
+                </span>
+                <b class="hm-opt__ret" :aria-label="`${cagrText(r)} a year, backtest`" x-text="cagrText(r)"></b>
+              </div>
+            </template>
+            <p class="hm-opt__note" x-text="optNote()"></p>
+          </div>
+        </template>
+        <template x-if="!opt && !optFailed">
+          <div class="hm-opt__rows" aria-hidden="true"><template x-for="i in 6" :key="i"><div class="hm-opt__row is-skel"><span class="hm-opt__name"></span><span class="hm-opt__bar"></span><b class="hm-opt__ret"></b></div></template></div>
+        </template>
+        <template x-if="optLoaded && optFailed">
+          <div class="rr-empty rr-empty--chart rm-nodata hm-opt__empty"><p class="rm-nodata__h">No data available</p><button type="button" class="rr-btn" @click="loadOpt()">Try again</button></div>
+        </template>
+      </figure>
+      <div class="hm-opt__read">
+        <h3 class="hm-k hm-reg__h">The optimizer</h3>
+        <p class="hm-reg__now hm-opt__now" x-text="opt ? optHead() : 'Six splits'">Six splits</p>
+        <p class="hm-reg__since"><template x-if="opt"><span>The regime puts <span x-text="optShare()"></span> in risk-on assets today. </span></template>Each optimizer splits it across crypto, US equities and gold, reset on the first trading day of each month.</p>
+        <p class="hm-more"><a href="/optimizers">See the optimizers</a></p>
+      </div>
+    </div>
+
+    <!-- The targets in force, the chapter the other two lead to: the ring and
+         its sleeves (sleeveExplorer), its picture on the right. -->
+    <div class="hm-mp">
+      <div class="hm-mp__read hm-reveal">
+        <h3 class="hm-k hm-reg__h">The targets</h3>
+        <p class="hm-reg__now hm-mp__now" x-text="targetsLine()"></p>
+        <p class="hm-k hm-aside">
+          <template x-if="model"><span><span x-text="model.date"></span><template x-if="model.receiptHref"><span> · <a :href="model.receiptHref">Receipt</a></span></template><template x-if="latestSessionDate"><span> · Latest session <a href="/swarm/subjects/robotmoney-allocation" x-text="latestSessionDate"></a></span></template></span></template>
+        </p>
+        <p class="hm-reg__since">On the judge's Update, the swarm average becomes the targets.</p>
+        <p class="hm-more"><a href="/swarm/subjects/robotmoney-allocation" :href="historyHref()">Session history</a></p>
+      </div>
+      <figure class="hm-model hm-reveal" x-data="sleeveExplorer()"
+              @keydown.escape.window="close()" @pointerleave="leave()"
+              :aria-label="modelLabel()">
+        <div class="hm-ring" :class="{ 'is-hot': active() }"
+             @pointerover="overRing($event)" @pointerout="cancelIntent()" @click="clickRing($event)">
+          <div class="hm-ring__svg"
+               x-html="ringHtml()"
+               x-effect="active(); $nextTick(() => syncArcs($el))"></div>
+          <p class="rr-empty__t hm-ring__empty" x-show="modelLoaded && !model" x-cloak>No data yet</p>
+          <div class="hm-ring__hole" x-show="activeRow() && vaultSymbol(activeRow().key)" x-cloak>
+            <span class="hm-ring__pct" x-text="activeRow() ? countPct(activeRow().pct) : ''"></span>
+            <a class="hm-ring__tok" :href="activeRow() ? vaultHref(activeRow().key) : null"
+               x-text="activeRow() ? vaultSymbol(activeRow().key) : ''"></a>
+          </div>
+        </div>
+        <ul class="hm-keys" x-show="model" x-cloak>
+          <template x-for="r in (model ? model.rows : [])" :key="r.key">
+            <li>
+              <button type="button" class="hm-keys__row" :data-sleeve-btn="r.key"
+                      :class="{ 'is-hot': active() === r.key, 'is-dim': active() && active() !== r.key }"
+                      :style="`--c:${r.colour}`"
+                      @pointerenter="preview(r.key, $event)" @pointerleave="cancelIntent()"
+                      @focus="preview(r.key)" @blur="leave()" @click="toggle(r.key)">
+                <i data-mark="series" aria-hidden="true"></i>
+                <b x-text="r.label"></b>
+                <span class="hm-keys__pct" x-text="countPct(r.pct)"></span>
+                <small x-show="r.assets" x-text="r.assets"></small>
+              </button>
+            </li>
+          </template>
+        </ul>
       </figure>
     </div>
   </section>

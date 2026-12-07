@@ -39,12 +39,12 @@ export const floorTo = (n, places) => Math.floor(n * 10 ** places) / 10 ** place
 
 const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const two = (n) => String(n).padStart(2, "0");
-/** "Sat 14 Nov · 01:00" in local time. @param {number|null|undefined} ms */
+const two = (/** @type {number} */ n) => String(n).padStart(2, "0");
+/** "Sat Nov 14 · 01:00" in local time. @param {number|null|undefined} ms */
 export function fmtWhen(ms) {
   if (ms == null || !Number.isFinite(ms)) return "—";
   const d = new Date(ms);
-  return `${WD[d.getDay()]} ${d.getDate()} ${MO[d.getMonth()]} · ${two(d.getHours())}:${two(d.getMinutes())}`;
+  return `${WD[d.getDay()]} ${MO[d.getMonth()]} ${d.getDate()} · ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 /** "Sat 01:00": the short form for tables. @param {number|null|undefined} ms */
 export function fmtWhenShort(ms) {

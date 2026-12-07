@@ -40,7 +40,7 @@ test("the swarm with no members and no session keeps every table and the ring, e
   await expect(page.locator("#history thead th").first()).toHaveText("Session");
 });
 
-test("a subject with no session and no book keeps its ring, positions and history, and draws no empty chart twice", async ({ page }) => {
+test("a subject with no session and no book keeps its rings, its chart frame and its history, each saying what is missing", async ({ page }) => {
   await stub(page, {
     "/api/swarm/subjects/empty-co": {
       id: "empty-co", status: "active", name: "Empty Co Treasury", operator: "empty-co", source: { type: "rpc" },
@@ -52,28 +52,29 @@ test("a subject with no session and no book keeps its ring, positions and histor
   });
   await page.goto("/swarm/subjects/empty-co");
 
-  await expect(emptyRing(page, "#latest")).toHaveText("No recommendation yet");
-  await expect(emptyRow(page, "#holdings .rr-positions")).toHaveText("No holdings read yet");
-  // With no reading at all the positions row has said it: no chart frame to
-  // say it again.
-  await expect(page.locator("#holdings .rr-area")).toHaveCount(0);
-  await expect(emptyRow(page, "#history")).toHaveText("No session published yet");
+  await expect(emptyRing(page, "#latest")).toHaveText("No session yet");
+  await expect(emptyRing(page, "#holdings")).toHaveText("No data yet");
+  await expect(page.locator("#holdings .rr-prose")).toHaveText("The wallets have not been read yet.");
+  // The chart keeps its frame, once.
+  await expect(page.locator("#holdings .rr-area .rm-nodata")).toHaveCount(1);
+  await expect(page.locator("#history .rr-note")).toHaveText("No sessions yet.");
 });
 
 test("a book read once draws the chart's frame, saying a line needs another reading", async ({ page }) => {
+  const today = new Date().toISOString().slice(0, 10);
   await stub(page, {
     "/api/swarm/subjects/empty-co": {
       id: "empty-co", status: "active", name: "Empty Co Treasury", operator: "empty-co", source: { type: "rpc" }, recommendationType: "position_actions",
     },
     "/api/swarm/sessions": { sessions: [], nextCursor: null, nextSessionAt: null },
     "/api/swarm/subjects/empty-co/snapshots": {
-      snapshots: [{ id: "s1", subjectId: "empty-co", date: "2026-09-18", totalValueUsd: 1000, positions: [{ token: "USDC", chain: "base", value_usd: 1000 }] }],
+      snapshots: [{ id: "s1", subjectId: "empty-co", date: today, totalValueUsd: 1000, positions: [{ token: "USDC", chain: "base", balance: 1000, price_usd: 1, value_usd: 1000 }] }],
     },
     "/api/swarm/members": { members: [] },
   });
   await page.goto("/swarm/subjects/empty-co");
 
-  await expect(page.locator("#holdings .rr-positions tbody tr")).toHaveCount(1);
+  await expect(page.locator("#holdings .sbj__hold tbody tr")).toHaveCount(1);
   await expect(page.locator("#holdings .rr-area .rm-nodata__h")).toHaveText("Not enough data yet");
   // The title alone: one reading needs no fact under it.
   await expect(page.locator("#holdings .rr-area .rr-empty__t")).toHaveCount(0);

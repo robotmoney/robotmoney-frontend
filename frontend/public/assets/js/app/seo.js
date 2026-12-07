@@ -146,8 +146,8 @@ const META = {
     nodes: tokenNodes,
   },
   "/model-portfolio": {
-    title: "Model Portfolio: Target Sleeves and Vaults | Robot Money",
-    description: "The four target sleeves of a Robot Money deposit, their target constituents, and the vaults measured against the latest recommendation.",
+    title: "Model Portfolio: Targets in Force | Robot Money",
+    description: "The Robot Money model portfolio: the target weights in force for its four sleeves, what each holds, how they changed, and how the swarm sets them.",
   },
   // The four vault pages (/vault/:slug). noindex until the production launch
   // review: three of the four are not on Base yet, and none is in sitemap.xml.

@@ -1,397 +1,478 @@
-// Alpine factory for /allocation — the allocation as a POLICY (RM-115,
-// container rule RM-114), and where it meets the vaults that carry it out.
+// Alpine factory for /model-portfolio (RM-224): the page about the TARGETS.
+// Targets in force, Target history, Target changes, Performance, How the
+// weights are set. The swarm's latest session appears as one line under the
+// targets table; the sessions themselves are the subject page's
+// (/swarm/subjects/robotmoney-allocation), the vault is /vault's.
 //
-// THE ONE RULE THIS FILE EXISTS TO KEEP: it never reads wallet-balances or
-// wallet-sleeves. Those are the three protocol-owned prop wallets — the house
-// book, a different pot of money with different owners, moving to the token
-// page under RM-103. The page this replaced added the two together under one
-// "Total AUM" heading, which on 2026-09-02 put a $229 vault inside a $59.4k
-// figure, 0.4% of the number a reader took for the vault, while backend
-// config.ts throws at boot if a prop wallet is ever configured as the vault
-// ("would double-count vault TVL"). A reviewer should check that exclusion
-// before anything else.
+// It never reads wallet-balances or wallet-sleeves: those are the protocol's
+// own prop wallets, a different pot of money (RM-103), and adding them to the
+// vault once put a $229 vault inside a "Total AUM" figure.
 //
-// Two reads, each settling on its own so one degraded feed leaves only its own
-// part of the page on "—":
-//   the policy   lib/allocation-framework.js loadAllocationDto():
-//                GET /api/dashboards/allocation, the sleeve targets and
-//                their constituents, plus `asOf`. The shipped manifest stands
-//                in on a local host only. NOT `source`: on this DTO that is the
-//                Base RPC source, not the provenance of the weights.
-//   the vaults   lib/vault-source.js loadVaultOverview(): the vaults'
-//                Recommended, Applied and Actual weights, the gaps between
-//                them, combined TVL, tracking error, the router and the latest
-//                published robotmoney-allocation recommendation. The source
-//                (the four-vault route, the Base feed, the saved snapshot or
-//                the devnet fixtures) is the mock-data switch documented in
-//                vault-source.js, and its label rides on the Vaults section.
+// Reads (lib/model-portfolio.js says what each field is):
+//   GET /api/dashboards/allocation   the targets in force and their asOf
+//   GET /api/swarm/sessions          the allocation's published sessions,
+//                                    back to asOf: swarm average, the judge's
+//                                    calls, the regime each was briefed with
+//   GET /api/dashboards/regime-snapshots?range=1
+//                                    today's regime, when it names v5: the
+//                                    regime sets the risk-on share (5%, 50%
+//                                    or 95%), and /optimizers reads the same
+//   /data/swarm/sessions/index.json  the first session, for Inception
+// A failed read keeps the last good data (this visit's, else the copy this
+// browser saved) and says so, with Try again. With nothing ever loaded the
+// targets block states it and the rest keeps its frame.
 //
-// Asset-level holdings are on each vault's page (/vault/:slug). This page keeps
-// the recipe: each sleeve's target constituents.
-//
-// NOT live: a second version of the weights. `allocation_framework` has one
-// writer, the database seed, so there is no earlier row to show a change from;
-// the page carries no ledger until something can write another.
-import { CATEGORICAL } from "../../lib/chart-theme.js";
-import { ALLOCATION_SUBJECT_ID, VAULT_SUBJECT_ID } from "../../lib/allocation-subject.js";
-import { loadAllocationDto } from "../../lib/allocation-framework.js";
-import { loadLatestRecommendation, loadVaultOverview } from "../../lib/vault-source.js";
-import { latestRecommendation } from "../latest-recommendation.js";
-import { sessionTakes } from "../../lib/session-takes.js";
-
-// sessionTakes() is a mixin factory; the panel needs only its session address.
+// Performance has no served series yet: its frame, chips and line toggles
+// are live, and the chart and tables state that there is no data.
+import { api, ROUTES } from "../../lib/api.js";
+import { ALLOCATION_SUBJECT_ID } from "../../lib/allocation-subject.js";
+import { PALETTE } from "../../lib/chart-theme.js";
+import { sessionSummary } from "../../lib/session-summary.js";
+import { shareChartSvg } from "../../lib/share-chart.js";
+import { changeClass, changeLabel, fmtPctTrimBare } from "../../lib/weight-change.js";
+import { barLabel, segClass, segLabel } from "../../lib/mix-bars.js";
+import { watchFold } from "../../lib/fold.js";
 import {
-  VAULTS,
-  explorerLink,
-  fmtBps,
-  fmtDate,
-  fmtUsd,
-  freshnessLabel,
-  gapParts,
-  pendingBps,
-  hasTargetLayer,
-  recommendationDate,
-  recommendationHref,
-  sleeveNote,
-  statusLabel,
-  vaultForBucket,
-} from "../../lib/vault-data.js";
-import * as weightChange from "../../lib/weight-change.js";
-import { sessionSummary, bucketShort, bucketLabel, bucketHue, retiredAndEmpty, assetLabel } from "../../lib/session-summary.js";
+  REGIME_LABEL,
+  REGIME_RISK_ON,
+  changeRows,
+  dayAt,
+  inForceOn,
+  leftOf,
+  compareRows,
+  fmtDay,
+  fmtDayShort,
+  fmtDayTime,
+  fmtPct1,
+  historyModel,
+  justChanged,
+  latestWithAverage,
+  loadModelSessions,
+  perfLines,
+  rangeChips,
+  recordBuckets,
+  regimeHue,
+  regimeReading,
+  stepChange,
+  targetRecord,
+  targetRows,
+  toggleLine,
+} from "../../lib/model-portfolio.js";
 
-const shortAddress = (a) => {
-  const s = String(a || "");
-  return s.length > 12 ? `${s.slice(0, 6)}…${s.slice(-4)}` : s;
-};
+const SAVED_KEY = "rm.model-portfolio.v1";
+const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 
-// ── the palette ────────────────────────────────────────────────────────────
-// CATEGORICAL from lib/chart-theme.js, whose own comment is the argument: pie
-// and donut slices are DISTINCT ENTITIES, separated by HUE and never by
-// lightness, because "a green luminance ramp reads as one indistinct blob the
-// moment the slices are categories rather than one quantity's intensity".
-// This page drew exactly that ramp until it was measured: four green steps
-// separate at CVD dE 7.1 against 18.2 for the categorical front four, and a
-// normal-vision floor below 15 means full-colour readers cannot tell the pair
-// apart either.
-//
-// Sleeves take CATEGORICAL by their slot in the published order (bucketHue),
-// never by their index in what the API sends, so a sleeve keeps its hue
-// whether or not it is funded, and when a sleeve before it closes: Protocol
-// Tokens stayed CATEGORICAL[2] when Small Cap Tokens left. The legend row for
-// a 0% sleeve is keyed to the colour its arc would have, and the vault that
-// implements a sleeve wears the same hue (lib/vault-data.js VAULTS color).
-// Constituents restart at the front inside their own sleeve, which is what the
-// mini bucket pies already do.
-const itemColour = (i) => CATEGORICAL[i % CATEGORICAL.length];
+/** @returns {any} */
+function readSaved() {
+  try {
+    const raw = localStorage.getItem(SAVED_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+/** @param {any} v */
+function writeSaved(v) {
+  try {
+    localStorage.setItem(SAVED_KEY, JSON.stringify(v));
+  } catch {
+    /* a private window: the page still works without the copy */
+  }
+}
+
+// The targets, as the API serves them. The shipped June manifest that
+// loadAllocationDto() falls back to on a local host is not a read of the
+// targets in force, so it is not used here.
+// Today's regime, v5 only (regimeReading). It gives up after REGIME_WAIT_MS,
+// as /optimizers does, so a slow regime API never holds the targets back.
+const REGIME_WAIT_MS = 6000;
+async function readRegime() {
+  const read = api.get(ROUTES.dashboards.regimeSnapshots, { range: 1 }).catch(() => null);
+  const wait = new Promise((done) => setTimeout(() => done(null), REGIME_WAIT_MS));
+  return regimeReading(await Promise.race([read, wait]));
+}
+
+// The served regime for each day from `from` to today (v5 only, as above),
+// as a sorted list of [date, regime]. One read, sized to the days asked for.
+/** @param {string} from */
+async function readRegimeDays(from) {
+  const days = Math.ceil((Date.now() - Date.parse(`${from}T00:00:00Z`)) / 864e5) + 2;
+  try {
+    const snap = await api.get(ROUTES.dashboards.regimeSnapshots, { range: Math.max(2, days) });
+    if (snap?.methodology !== "v5" || !Array.isArray(snap.history)) return null;
+    return snap.history
+      .filter((/** @type {any} */ h) => h?.date && REGIME_RISK_ON[h.regime] != null)
+      .map((/** @type {any} */ h) => /** @type {[string, string]} */ ([String(h.date).slice(0, 10), String(h.regime)]))
+      .sort((a, b) => a[0].localeCompare(b[0]));
+  } catch {
+    return null;
+  }
+}
+
+async function readTargets() {
+  try {
+    const dto = await api.get(ROUTES.dashboards.allocation);
+    return dto && Array.isArray(dto.strategy) && dto.strategy.length ? dto : null;
+  } catch {
+    return null;
+  }
+}
+
+// The value computed for these inputs, recomputed only when one of them is a
+// different object or value. The history's record, model, lane and readout are
+// read by dozens of bindings each render (every advice point asks whether it
+// is the one under the pointer); computing them once per input change took a
+// hover from ~400 ms of work to well under a frame.
+/** @template T @param {Record<string, { deps: unknown[], value: any }>} cache @param {string} name @param {unknown[]} deps @param {() => T} compute @returns {T} */
+function memo(cache, name, deps, compute) {
+  const c = cache[name];
+  if (c && c.deps.length === deps.length && c.deps.every((d, i) => d === deps[i])) return c.value;
+  const value = compute();
+  cache[name] = { deps, value };
+  return value;
+}
 
 export function registerAllocationView(Alpine) {
-  Alpine.data("allocationView", () => ({
-    allocationFw: null, // loadAllocationDto(): GET /api/dashboards/allocation
-    vaults: null,       // loadVaultOverview(): { overview, source, label, error, ... }
-    loading: true,      // the policy; the vaults fill their own rows as they land
-    // The latest recommendation beside the ring (alpine/latest-recommendation.js).
-    ...latestRecommendation(),
-
-    // The allocation's own decision log is not built yet, so the sessions
-    // live where the swarm keeps them.
-    historyHref: `/swarm/subjects/${ALLOCATION_SUBJECT_ID}`,
-    // The swarm's page for the vaults: their combined book over time.
-    vaultSubjectHref: `/swarm/subjects/${VAULT_SUBJECT_ID}`,
-
-    fmtBps,
-    gapParts,
+  Alpine.data("allocationView", () => {
+  // Outside the reactive data: writing a cache must not trigger a render.
+  /** @type {Record<string, { deps: unknown[], value: any }>} */
+  const cache = {};
+  return {
+    dto: null,
+    sessions: /** @type {any[]} */ ([]),
+    // Today's regime from the regime API (v5), else null and the latest
+    // session's is used.
+    market: /** @type {{ state: string, date: string } | null} */ (null),
+    // The served regime by day back to the first target change, for the
+    // Target changes table; null until read.
+    regimeDays: /** @type {[string, string][] | null} */ (null),
+    // The sessions answered once (this visit, or the copy saved in this
+    // browser). The target record is derived from them, never from the
+    // targets alone: a partial record would read as the whole history.
+    sessionsLoaded: false,
+    loading: true,
+    retrying: false,
+    // Showing saved data because a read failed: { at } is when that data is from.
+    stale: /** @type {{ at: string } | null} */ (null),
+    // The history opens on the last month (David, 4 Dec); the chips widen it.
+    range: "1m",
+    perfRange: "all",
+    selected: /** @type {number | null} */ (null),
+    // The change just closed, while it folds away (lib/fold.js).
+    folding: /** @type {number | null} */ (null),
+    // The day under the pointer over the target history, or null. A day,
+    // not a pixel: moving within one day changes nothing on screen.
+    hoverDay: /** @type {string | null} */ (null),
+    lines: perfLines(),
+    today: new Date().toISOString().slice(0, 10),
+    subjectHref: `/swarm/subjects/${ALLOCATION_SUBJECT_ID}`,
 
     init() {
+      watchFold(this, "selected");
       this.load();
     },
 
-    // Both reads are fetched independently (allSettled semantics), so one
-    // degraded feed leaves only its own part of the page on "—" rather than
-    // blanking a page about money. A failed read becomes null, never a
-    // fabricated value. The policy does not wait for the vaults: the Vaults
-    // table holds its rows from the first paint and fills them in.
-    //
-    // The policy and the recommendation are read once and handed to the
-    // vaults' read too: the policy's targets are the vaults' targets, and the
-    // recommendation walks the session list, which is not walked twice.
     async load() {
-      const host = location.hostname;
-      const policyRead = loadAllocationDto(host);
-      const recRead = loadLatestRecommendation({ hostname: host }).catch(() => ({ rec: null, error: true }));
-      const policy = policyRead
-        .then((d) => { this.allocationFw = d ?? null; }, () => { this.allocationFw = null; })
-        .finally(() => {
-          this.loading = false;
-        });
-      const rec = this.loadRecommendation(host, recRead);
-      const vaults = loadVaultOverview({ hostname: host, recommendation: recRead, policy: policyRead })
-        .then((r) => { this.vaults = r; }, () => { this.vaults = { overview: null, label: null }; });
-      await Promise.allSettled([policy, rec, vaults]);
+      this.retrying = true;
+      // The targets draw as soon as they land (one small read); the sessions,
+      // a few hundred KB over pages, fill the average, the status and the
+      // history after.
+      const dtoRead = readTargets().then((dto) => { if (dto) this.dto = dto; return dto; });
+      const sessionsRead = loadModelSessions();
+      readRegime().then((m) => { if (m) this.market = m; });
+      const [dto, read] = await Promise.all([dtoRead, sessionsRead]);
+      const saved = readSaved();
+      let fromSaved = false;
+      if (dto) this.dto = dto;
+      else if (!this.dto && saved?.dto) { this.dto = saved.dto; fromSaved = true; }
+      if (!read.error) { this.sessions = read.sessions; this.sessionsLoaded = true; }
+      else if (!this.sessionsLoaded && Array.isArray(saved?.sessions)) { this.sessions = saved.sessions; this.sessionsLoaded = true; fromSaved = true; }
+      const failed = !dto || read.error;
+      if (failed && this.dto) {
+        const at = this.sessions[0]?.publishedAt || (fromSaved ? saved?.savedAt : null) || this.stale?.at || null;
+        this.stale = { at: at || "" };
+      } else {
+        this.stale = null;
+      }
+      if (dto && !read.error) writeSaved({ dto, sessions: read.sessions, savedAt: new Date().toISOString() });
+      this.loading = false;
+      this.retrying = false;
+      const first = this.record()[0]?.date;
+      if (first && !this.regimeDays) readRegimeDays(first).then((d) => { if (d) this.regimeDays = d; });
     },
 
-    // A target weight at one decimal with a trailing ".0" trimmed: 95%, 14.3%.
-    // Shared with a session's outcome (lib/weight-change.js).
-    fmtPct(v) { return v == null || !isFinite(v) ? "—" : Number(v).toFixed(2) + "%"; },
-    fmtPctTrim(v) { return weightChange.fmtPctTrim(v); },
-    fmtPctTrimBare(v) { return weightChange.fmtPctTrimBare(v); },
+    // ── what is known ─────────────────────────────────────────────────────
+    ready() { return !!this.dto; },
+    failed() { return !this.loading && !this.dto; },
+    asOf() { return this.dto?.asOf ? String(this.dto.asOf).slice(0, 10) : null; },
+    rows() { return targetRows(this.dto); },
+    latest() { return this.sessions[0] ?? null; },
+    averaged() { return latestWithAverage(this.sessions); },
+    compared() { return compareRows(this.rows(), this.averaged()); },
+    end() {
+      const a = this.asOf();
+      return a && this.today > a ? this.today : a || this.today;
+    },
+    fmtDay,
+    fmtDayShort,
+    fmtPct1,
+    // Every weight change on the page: one decimal, glyph first, "–" when
+    // flat or missing (lib/weight-change.js).
+    changeClass,
+    changeLabel,
 
-    // ── the allocation in force ─────────────────────────────────────────────
-    allocationAsOf() { return this.allocationFw?.asOf || null; },
-    // "Jun 2, 2026": the date format of every other date on the page.
-    allocationAsOfLabel() {
-      const asOf = this.allocationAsOf();
-      return asOf ? fmtDate(asOf) : "—";
+    // ── the facts strip ───────────────────────────────────────────────────
+    call() { return this.latest()?.call ?? null; },
+    callLabel() { return this.call() === "update" ? "Update" : this.call() === "hold" ? "Hold" : ""; },
+    callTip() {
+      return this.call() === "update"
+        ? "The judge advised moving the targets to the latest recommendation."
+        : "The judge advised keeping the current targets.";
     },
-    hasTargets() { return this.sleeves().length > 0; },
-    // The state chip, and the one place on this page it would be easy to lie.
-    //
-    // NEITHER FIELD ON THIS DTO ANSWERS THE QUESTION. `source` is
-    // resolveBaseRpcSource() — whether the Base RPC is live or the hermetic
-    // stub — which has nothing to do with where a row of weights came from,
-    // and `managed` is hardcoded `true` in
-    // backend/src/chain/allocation-framework.ts. Keying the chip on either one
-    // would print "swarm-managed" on production for a row the database seed
-    // wrote.
-    //
-    // A row a session actually produced will carry PROVENANCE: the session id
-    // and the receipt digest behind it, which is RM-115's closing backend ask.
-    // Nothing writes that field today, so this is false for every row the API
-    // serves and the chip reads "seeded" — which is true. It is not hardcoded:
-    // the day the field arrives the chip flips with no edit here.
-    isSwarmManaged() {
-      return this.hasTargets() && !!this.allocationFw?.provenance?.sessionId;
+    regime() { return this.market?.state ?? this.latest()?.regime ?? null; },
+    regimeLabel() { return REGIME_LABEL[this.regime() ?? ""] ?? "–"; },
+    regimeDot() { return regimeHue(this.regime()); },
+
+    // The regime served for a day: that day's, else the latest before it.
+    regimeOn(/** @type {string} */ date) {
+      const d = this.regimeDays;
+      if (!d || !date) return null;
+      let hit = null;
+      for (const [day, regime] of d) { if (day > date) break; hit = regime; }
+      return hit;
     },
-    // "—" until the weights land, and when they cannot be read: the empty
-    // ring under the rail says so.
-    stateChip() {
-      if (!this.hasTargets()) return "—";
-      return this.isSwarmManaged() ? "swarm-managed" : "seeded";
+    regimeName(/** @type {string | null} */ key) { return REGIME_LABEL[key ?? ""] ?? "–"; },
+    regimeHue,
+
+    // ── targets in force ──────────────────────────────────────────────────
+    // The ring and the table as one explorer (lib/sleeve-explorer.js reads
+    // these by name), keyed by sleeve as the ring's arcs are.
+    explorerRows() { return this.rows().map((r) => ({ key: r.bucket, label: r.name, hue: r.hue, pct: r.target })); },
+    explorerSvg() { return this.ringSvg(); },
+    explorerCenter() { return { value: "", label: "" }; },
+    ringSvg() { return sessionSummary.ringSvg(this.rows().map((r) => ({ key: r.bucket, label: r.name, pct: r.target, colour: r.hue }))); },
+    ringLabel() { return `Target weights: ${this.rows().map((r) => `${r.name} ${fmtPctTrimBare(r.target)}%`).join(", ")}`; },
+    total() { return this.rows().reduce((s, r) => s + r.target, 0); },
+    avgTotal() {
+      const rows = this.compared();
+      return rows.some((r) => r.avg != null) ? rows.reduce((s, r) => s + (r.avg ?? 0), 0) : null;
+    },
+    targetTip() {
+      const n = this.rows().length;
+      return `The share each sleeve should hold, in force since ${fmtDay(this.asOf())}. The ${WORDS[n] ?? n} add up to ${fmtPctTrimBare(this.total())}%.`;
+    },
+    avgTip() {
+      const s = this.averaged();
+      if (!s) return "The swarm average of a session's signed views. No published session carries one yet.";
+      const who = s.analysts ? `the ${s.analysts} analysts` : "the analysts";
+      return `From the session of ${fmtDay(s.date)}: the mean of the weights ${who} filed.`;
+    },
+    diffTip() {
+      const r = this.compared().find((x) => x.avg != null && x.diff) ?? this.compared().find((x) => x.avg != null);
+      const base = "Swarm average minus current target";
+      return r ? `${base}: ${fmtPct1(r.target)} to ${fmtPct1(r.avg)} is ${changeLabel(r.diff)}.` : `${base}.`;
     },
 
-    // ── sleeves: the policy ─────────────────────────────────────────────────
-    sleeves() {
-      const buckets = this.allocationFw?.buckets || [];
-      const strategy = this.allocationFw?.strategy || [];
-      return buckets.flatMap((b, i) => {
-        const served = b.label || strategy[i]?.label || b.key;
-        const target = strategy[i]?.targetPct;
-        // A closed sleeve the policy still lists at 0% is not part of it. One
-        // it still funds stays until the policy says otherwise.
-        if (retiredAndEmpty(served, target)) return [];
-        return [{
-          key: b.key,
-          // The sleeve's name through the one display map every page uses
-          // (bucketLabel): the served label is the framework's first name,
-          // which the site no longer prints (RM-97).
-          name: bucketLabel(served),
-          target: Number(target ?? 0),
-          hue: bucketHue(served, i),
-        }];
+    // The risk-on share each regime sets, in one line.
+    sharesLine() {
+      const [off, mid, on] = ["risk_off", "neutral", "risk_on"].map((k) => REGIME_RISK_ON[k]);
+      return `Risk-off puts ${off}% in risk-on assets, Neutral ${mid}%, Risk-on ${on}%.`;
+    },
+    // The targets changed after the latest session was briefed.
+    changed() { return justChanged(this.rows(), this.asOf(), this.latest()); },
+
+    // ── target history ────────────────────────────────────────────────────
+    // The applied targets, derived from the sessions' briefs (targetRecord).
+    record() {
+      if (!this.sessionsLoaded) return [];
+      return memo(cache, "record", [this.sessions, this.dto], () => targetRecord(this.sessions, this.dto));
+    },
+    // The date the first targets on record took effect.
+    inception() { return this.record()[0]?.date ?? null; },
+    recordBuckets,
+    first() { return this.record()[0]?.date ?? this.asOf(); },
+    // The record starts at inception, so its whole range is "Since inception".
+    chips() { return this.first() ? rangeChips(this.first(), this.end(), "Since inception") : []; },
+    setRange(/** @type {string} */ k) { this.range = k; },
+    rangeKey() { return this.chips().some((c) => c.key === this.range) ? this.range : "all"; },
+    model() {
+      const record = this.record();
+      if (!record.length) return null;
+      return memo(cache, "model", [record, this.end(), this.rangeKey()],
+        () => historyModel({ changes: record, end: this.end(), range: this.rangeKey() }));
+    },
+    // Solid bands, no coloured top edge: the change rules and the advice lane
+    // carry the events, so the bands only carry the weights.
+    historySvg() {
+      const m = this.model();
+      if (!m) return "";
+      return shareChartSvg({ xs: m.xs, series: m.series, fillOpacity: 0.8, edges: false });
+    },
+    // ── the advice lane: one mark per published session ────────────────────
+    // One mark a day: the day's latest session (sessions come newest first).
+    laneDots() {
+      const m = this.model();
+      if (!m) return [];
+      return memo(cache, "lane", [m, this.sessions], () => this._laneDots(m));
+    },
+    /** @param {any} m */
+    _laneDots(m) {
+      const seen = new Set();
+      const days = this.sessions.filter((s) => s.date >= m.from && s.date <= m.to && !seen.has(s.date) && seen.add(s.date));
+      return days.map((s) => ({
+        date: s.date,
+        left: leftOf(s.date, m.from, m.to),
+        kind: s.call === "update" || s.call === "hold" ? s.call : "none",
+      })).sort((a, b) => a.date.localeCompare(b.date));
+    },
+    // The advice the lane shows, in a fixed order, for its legend.
+    laneKeys() {
+      const d = this.laneDots();
+      return memo(cache, "keys", [d], () => ["update", "hold", "none"].filter((k) => d.some((x) => x.kind === k)));
+    },
+    adviceText(/** @type {string} */ kind) {
+      return kind === "update" ? "Update" : kind === "hold" ? "Hold" : "No judgement";
+    },
+    laneLabel() {
+      const d = this.laneDots();
+      if (!d.length) return "No published session in this range.";
+      const up = d.filter((x) => x.kind === "update").length;
+      const hold = d.filter((x) => x.kind === "hold").length;
+      return `The judge's advice on ${d.length} sessions: Update on ${up}, Hold on ${hold}.`;
+    },
+
+    // ── the readout under the pointer ──────────────────────────────────────
+    hoverAt(/** @type {PointerEvent} */ e) {
+      const el = /** @type {HTMLElement} */ (e.currentTarget);
+      const r = el.getBoundingClientRect();
+      const m = this.model();
+      if (!r.width || !m) return;
+      const day = dayAt(((e.clientX - r.left) / r.width) * 100, m.from, m.to);
+      if (day !== this.hoverDay) this.hoverDay = day;
+    },
+    readout() {
+      const m = this.model();
+      if (this.hoverDay == null || !m) return null;
+      return memo(cache, "readout", [this.hoverDay, m, this.laneDots()], () => this._readout(m, /** @type {string} */ (this.hoverDay)));
+    },
+    /** @param {any} m @param {string} date */
+    _readout(m, date) {
+      const c = inForceOn(this.record(), date);
+      if (!c) return null;
+      const rows = recordBuckets([{ ...c, from: null }]).filter((b) => (c.weights[b.bucket] ?? 0) > 0)
+        .map((b) => ({ ...b, pct: fmtPct1(c.weights[b.bucket]) }));
+      const s = this.laneDots().find((d) => d.date === date);
+      return { date, left: leftOf(date, m.from, m.to), rows, advice: s ? `Judge: ${this.adviceText(s.kind)}` : "", kind: s?.kind ?? "" };
+    },
+    historyLabel() {
+      const m = this.model();
+      if (!m) return "";
+      const inRange = m.changes.map((c) => this.record()[c.i]);
+      const parts = [`Target weights in force, stacked to 100%, ${fmtDay(m.from)} to ${fmtDay(m.to)}.`];
+      for (const c of inRange) parts.push(`From ${fmtDay(c.date)}: ${this.weightsText(c.weights)}.`);
+      if (m.changes.length) parts.push("Use the arrow keys to step through the changes.");
+      return parts.join(" ");
+    },
+    // A set of weights in words and in the "50 / 7 / 29 / 14" form, in the
+    // published order, closed sleeves by their own names.
+    weightsText(/** @type {Record<string, number>} */ w) {
+      return recordBuckets([{ date: "", source: "asof", weights: w, from: null, session: null }]).map((b) => `${b.name} ${fmtPctTrimBare(w[b.bucket])}%`).join(", ");
+    },
+    // The changes drawn in the range picked, each with its index in the record.
+    changes() { return this.model()?.changes ?? []; },
+    // An opened change as two bars, the targets before and after it, every
+    // sleeve either holds in the published order; the first targets on record
+    // are one bar.
+    changeRows,
+    segLabel,
+    segClass,
+    barLabel,
+    detailBars(/** @type {any} */ c) {
+      const rows = changeRows(c);
+      /** @param {"was" | "now"} f */
+      const bar = (f) => rows.filter((r) => (r[f] ?? 0) > 0).map((r) => ({ bucket: r.bucket, hue: r.hue, label: r.name, pct: /** @type {number} */ (r[f]) }));
+      // After solid and first; Before under it at the comparison's 40% fill
+      // (.rm-mix__row--cmp, as the swarm pages draw what is not in force).
+      return c.from ? [{ k: "After", rows: bar("now"), cmp: false }, { k: "Before", rows: bar("was"), cmp: true }] : [{ k: "Targets", rows: bar("now"), cmp: false }];
+    },
+    // A row of the Target changes table opens its change under it; a second
+    // click closes it. A click on the row's link goes where it points.
+    selectChange(/** @type {number} */ i) { this.selected = this.selected === i ? null : i; },
+    rowClick(/** @type {MouseEvent} */ e, /** @type {number} */ i) {
+      if (/** @type {HTMLElement} */ (e.target).closest("a, button")) return;
+      this.selectChange(i);
+    },
+    // A date tab opens its change in the Target changes table, and shows it.
+    pick(/** @type {number} */ i) {
+      this.selected = this.selected === i ? null : i;
+      if (this.selected != null) this.reveal(this.selected);
+    },
+    reveal(/** @type {number} */ i) {
+      this.$nextTick(() => {
+        const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        document.getElementById(`chg-${i}`)?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "nearest" });
       });
     },
-    // The legend swatch. Every sleeve carries its hue, funded or not: the
-    // colour identifies the sleeve, and a sleeve at zero is still the same
-    // sleeve. Its row is dimmed by the view instead, which says "holds
-    // nothing" without also saying "has no identity".
-    sleeveSwatch(s) {
-      return `background:${this.sleeveColours()[s.key] || "var(--color-border-light)"}`;
+    step(/** @type {number} */ dir) {
+      const shown = this.changes();
+      const at = shown.findIndex((c) => c.i === this.selected);
+      const next = stepChange(at < 0 ? null : at, dir, shown.length);
+      this.selected = next == null ? null : shown[next].i;
     },
-    // Keyed on the sleeve's slot in the published order, so a sleeve keeps its
-    // hue when another one's weight changes or another one closes. Colour
-    // follows the entity, never its rank.
-    sleeveColours() {
-      return Object.fromEntries(this.sleeves().map((row) => [row.key, row.hue]));
+    // On a marker, focus moves with the selection; on the plot it stays put.
+    keyStep(/** @type {KeyboardEvent} */ e) {
+      const shown = this.changes();
+      const onTab = /** @type {HTMLElement} */ (e.currentTarget)?.classList?.contains("mpf__mark");
+      if (this.selected == null && onTab && ["ArrowLeft", "ArrowDown", "ArrowRight", "ArrowUp"].includes(e.key)) {
+        this.selected = Number(/** @type {HTMLElement} */ (e.currentTarget).dataset.change);
+      }
+      const before = this.selected;
+      if (e.key === "ArrowLeft" || e.key === "ArrowDown") { e.preventDefault(); this.step(-1); }
+      else if (e.key === "ArrowRight" || e.key === "ArrowUp") { e.preventDefault(); this.step(1); }
+      else if (e.key === "Home") { e.preventDefault(); this.selected = shown.length ? shown[0].i : null; }
+      else if (e.key === "End") { e.preventDefault(); this.selected = shown.length ? shown[shown.length - 1].i : null; }
+      else if (e.key === "Escape") { this.selected = null; return; }
+      else return;
+      if (onTab && this.selected != null && this.selected !== before) {
+        const i = this.selected;
+        this.$nextTick(() => /** @type {HTMLElement | null} */ (document.querySelector(`.mpf [data-change="${i}"]`))?.focus());
+      }
     },
-    // The weights in force as the ring every swarm page draws: the hover and
-    // focus are lib/sleeve-explorer.js, the arcs session-summary's ringSvg.
-    // Not normalised to its own sum: a policy that does not add to 100 leaves
-    // the remainder of the track unfilled, and the centre names it.
-    //
-    // Beside each target, where the money is: the share of the vaults'
-    // combined TVL held by the sleeve's vault (one vault per sleeve), and the
-    // gap between them in points. Selecting a sleeve opens its recipe.
-    explorerRows() {
-      const colours = this.sleeveColours();
-      return this.sleeves().map((s) => {
-        const bps = this.vaultRecord(vaultForBucket(s.key)?.slug ?? "")?.actualBps;
-        const actual = typeof bps === "number" && isFinite(bps) ? bps / 100 : null;
-        const items = this.constituents(s.key);
-        return {
-          key: s.key, label: s.name, hue: colours[s.key], pct: s.target, meta: "",
-          actual,
-          d: actual == null ? null : Math.round((actual - s.target) * 100) / 100,
-          assets: items.map((c, i) => ({
-            key: `${s.key}-${c.label}`, label: c.label, colour: itemColour(i),
-            ofSleeve: c.target, ofAllocation: (c.target * s.target) / 100,
-          })),
-        };
-      });
+    // One tab stop for the markers: the selected one, else the latest.
+    markTab(/** @type {number} */ i) {
+      const shown = this.changes();
+      const on = shown.some((c) => c.i === this.selected) ? this.selected : shown[shown.length - 1]?.i;
+      return i === on ? 0 : -1;
     },
-    // Actual and Gap have their columns once the vaults answer; a sleeve whose
-    // vault could not be read reads "—" there.
-    hasActual() { return !!this.overview(); },
-    explorerSvg() { return sessionSummary.ringSvg(this.explorerRows().map((r) => ({ ...r, colour: r.hue }))); },
-    explorerLabel() { return this.explorerRows().map((r) => `${r.label} ${this.fmtPctTrim(r.pct)}`).join(", "); },
-    ringRestLabel() {
-      const gap = 100 - this.sleeves().reduce((n, r) => n + (Number(r.target) || 0), 0);
-      return Math.abs(gap) >= 0.005 ? `${this.fmtPctTrim(Math.abs(gap))} ${gap > 0 ? "unallocated" : "over"}` : "In force";
-    },
-    hasBook() { return false; },
-    // The recipe panel's (i), and the legend's short names on a phone.
-    bucketNote(key) { return sleeveNote(key); },
-    bucketShort(name) { return bucketShort(name); },
-    // Constituents restart at the front of the palette inside their own
-    // sleeve, keyed on the constituent's index in the POLICY.
-    constituentColour(i) { return itemColour(i); },
-    // Empty for a bucket key we have no copy for, which renders nothing rather
-    // than a placeholder (lib/vault-data.js SLEEVE_NOTE, shared with each
-    // vault page's lede).
-    sleeveNote(key) { return sleeveNote(key); },
+    // The Target changes table: newest first.
+    tableBuckets() { return recordBuckets(this.record()); },
+    tableRows() { return this.record().map((c, i) => ({ i, c })).reverse(); },
 
-
-    // ── constituents (small multiples) ──────────────────────────────────────
-    // Within-sleeve target weights: the recipe. What a vault actually holds is
-    // on that vault's page.
-    constituents(sleeveKey) {
-      const bucket = (this.allocationFw?.buckets || []).find((b) => b.key === sleeveKey);
-      if (!bucket) return [];
-      return (bucket.items || []).map((item) => ({ label: assetLabel(item.label), target: Number(item.targetPct ?? 0) }));
+    // ── performance ───────────────────────────────────────────────────────
+    perfChips() { return this.asOf() ? rangeChips(this.asOf(), this.end()) : [{ key: "all", label: "Since inception" }]; },
+    // No served series yet: the lines cannot be switched until one lands.
+    perfData: null,
+    lineDisabled(/** @type {{ locked?: boolean }} */ l) { return !!l.locked || !this.perfData; },
+    perfRangeKey() { return this.perfChips().some((c) => c.key === this.perfRange) ? this.perfRange : "all"; },
+    perfCols() {
+      const a = this.asOf();
+      return [{ key: "1m", label: "1 month" }, { key: "3m", label: "3 months" }, { key: "all", label: a ? `Since ${fmtDayShort(a)}` : "Since inception" }];
+    },
+    flip(/** @type {string} */ key) {
+      const l = this.lines.find((x) => x.key === key);
+      if (l && !this.lineDisabled(l)) this.lines = toggleLine(this.lines, key);
+    },
+    lineSwatch(/** @type {string} */ key) {
+      if (key === "model") return `background:${PALETTE.text}`;
+      if (key === "tbills") return "background:none;height:0;border-top:2px dashed var(--color-text-muted)";
+      return "background:var(--color-text-muted)";
     },
 
-    // A move in points, glyph first so it reads without colour: one implementation
-    // with a session's outcome (lib/weight-change.js).
-    changeLabel(d) { return weightChange.changeLabel(d); },
-    changeClass(d) { return weightChange.changeClass(d); },
-
-    // ── the vaults ─────────────────────────────────────────────────────────
-    // One overview for the whole section (lib/vault-data.js normalizeOverview):
-    // the page never recomputes a weight or a gap of its own.
-    overview() { return this.vaults?.overview ?? null; },
-    // Answered, and with nothing to show.
-    vaultError() { return !!this.vaults && !this.vaults.overview; },
-    // "Devnet test data", "Saved Base snapshot", "Stub data", or none.
-    vaultLabel() { return this.overview() ? this.vaults?.label ?? null : null; },
-    networkLabel() { return this.overview()?.network?.label || "—"; },
-    // The overview's row for a vault identity, or null before it lands.
-    vaultRecord(slug) { return this.overview()?.vaults?.find((r) => r.slug === slug) ?? null; },
-    // A vault's status beside its name only when it is not simply active;
-    // "Coming soon", as its own page says, since the Network fact above the
-    // table names the network.
-    vaultStatusOf(slug) {
-      const o = this.overview();
-      if (!o) return null;
-      const r = this.vaultRecord(slug);
-      if (r?.availability === "not_on_network") return "Coming soon";
-      const s = statusLabel(r, o.network?.label);
-      return s === "Active" ? null : s;
+    inceptionLabel() { return this.inception() ? fmtDay(this.inception()) : "–"; },
+    staleText() {
+      const at = this.stale?.at;
+      return at ? `The latest data could not be loaded. Showing the update of ${fmtDayTime(at)}.` : "The latest data could not be loaded.";
     },
-    // Recommended, Target and Actual once there is a target to read (the
-    // router's weights, else the published policy's), with the pending and
-    // flow gaps between them. Without one, Recommended and Actual, and the
-    // one gap between them.
-    threeLayers() { return hasTargetLayer(this.overview()); },
-    // A weight in whole dollars at the combined TVL; Actual's are the vault's
-    // own TVL. A gap in dollars is the difference of the two dollar figures
-    // beside it, not its points re-priced, so the row adds up as printed:
-    // $250 against $238 is "+$12", as the pp beside it reads "+5 pp".
-    usdAt(bps) {
-      const tvl = this.overview()?.combined?.tvlUsd;
-      return typeof bps === "number" && isFinite(bps) && typeof tvl === "number" ? Math.round((bps / 10000) * tvl) : null;
-    },
-    actualUsd(r) {
-      if (r?.availability === "not_on_network") return 0;
-      return typeof r?.tvlUsd === "number" ? Math.round(r.tvlUsd) : null;
-    },
-    usdLabel(v) { return v === null ? "" : fmtUsd(v); },
-    usdGap(a, b) {
-      if (a === null || b === null) return "";
-      const d = a - b;
-      return d === 0 ? "$0" : `${d > 0 ? "+" : "−"}${fmtUsd(Math.abs(d))}`;
-    },
-    // The vault identities from the first paint, so the table holds its shape
-    // while the figures load; every figure reads "—" until then.
-    vaultRows() {
-      return VAULTS.map((id) => {
-        const r = this.vaultRecord(id.slug);
-        const status = this.vaultStatusOf(id.slug);
-        // Only figures the row also prints as a weight get dollars.
-        const usd = {
-          recommended: r?.recommendedBps == null ? null : this.usdAt(r.recommendedBps),
-          target: r?.targetBps == null ? null : this.usdAt(r.targetBps),
-          actual: r?.actualBps == null ? null : this.actualUsd(r),
-        };
-        return {
-          slug: id.slug,
-          symbol: id.symbol,
-          color: id.color,
-          href: `/vault/${id.slug}`,
-          // The sleeve's name leads, its vault token beside it (RM-97), as
-          // every page names a vault.
-          name: id.name,
-          sub: status ? `${id.symbol} · ${status}` : id.symbol,
-          recommended: fmtBps(r?.recommendedBps),
-          recommendedUsd: this.usdLabel(usd.recommended),
-          target: fmtBps(r?.targetBps),
-          targetUsd: this.usdLabel(usd.target),
-          actual: fmtBps(r?.actualBps),
-          actualUsd: this.usdLabel(usd.actual),
-          pending: gapParts(pendingBps(r?.gaps?.governance)),
-          pendingUsd: this.usdGap(usd.recommended, usd.target),
-          flow: gapParts(r?.gaps?.flow),
-          flowUsd: this.usdGap(usd.actual, usd.target),
-          gap: gapParts(r?.gaps?.total),
-          gapUsd: this.usdGap(usd.actual, usd.recommended),
-        };
-      });
-    },
-    combinedLabel() { return fmtUsd(this.overview()?.combined?.tvlUsd); },
-    trackingErrorLabel() { return fmtBps(this.overview()?.trackingErrorBps); },
-    freshness() { return freshnessLabel(this.overview()); },
-    recommendation() { return this.overview()?.recommendation ?? null; },
-    recommendationDate() {
-      const d = recommendationDate(this.recommendation());
-      return d ? fmtDate(d) : null;
-    },
-    recommendationHref() { return recommendationHref(this.recommendation()); },
-    // linked: a date that opens its session; date: a date with no record to
-    // open; none: the source answered with no recommendation; unknown: not
-    // loaded, or it could not be read.
-    recState() {
-      if (!this.overview()) return "unknown";
-      const rec = this.recommendation();
-      if (!rec) return this.vaults?.recommendationError ? "unknown" : "none";
-      if (!this.recommendationDate()) return "unknown";
-      return this.recommendationHref() ? "linked" : "date";
-    },
-    released() {
-      const v = this.recommendation()?.releasedOnChain;
-      return typeof v === "boolean" ? (v ? "Yes" : "No") : null;
-    },
-
-    // ── the router, on the meta rail ────────────────────────────────────────
-    // It routes new deposits by the applied weights and holds nothing, so it
-    // gets an address and no figure.
-    router() { return this.overview()?.router ?? null; },
-    routerHref() {
-      const r = this.router();
-      return r?.availability === "live" ? explorerLink(this.overview()?.network, r.address) : null;
-    },
-    routerShort() { return shortAddress(this.router()?.address); },
-    routerLabel() {
-      const r = this.router();
-      if (r?.availability === "live") return "Live";
-      if (r?.availability === "not_on_network") return `Not live on ${this.overview()?.network?.label || "this network"}`;
-      return "—";
-    },
-
-    // ── the vault behind each sleeve ────────────────────────────────────────
-    // Its symbol, to its page, in the sleeve's recipe. Its status is the
-    // Vaults table's.
-    vaultHref(key) {
-      const v = vaultForBucket(key);
-      return v ? `/vault/${v.slug}` : null;
-    },
-    vaultSymbol(key) { return vaultForBucket(key)?.symbol ?? ""; },
-
-  }));
+  };
+  });
 }

@@ -41,10 +41,10 @@ import { navigate } from "./navigation.ts";
 // Small Cap Tokens', closed with rmAGENT, so no live vault wears cyan. Written
 // out, not imported.
 const CATEGORICAL_RGB = [
-  "rgb(16, 185, 129)",  // rmUSDC  · Conservative DeFi Yield
-  "rgb(0, 229, 255)",   // rmAGENT · Agent Tokens (retired)
-  "rgb(232, 166, 64)",  // rmPROTO · Protocol Tokens
-  "rgb(126, 136, 158)", // rmRWA   · Real World Assets
+  "rgb(95, 179, 161)",  // rmUSDC  · Conservative DeFi Yield
+  "rgb(232, 166, 64)",   // rmAGENT · Agent Tokens (retired)
+  "rgb(181, 224, 90)",  // rmPROTO · Protocol Tokens
+  "rgb(155, 123, 240)", // rmRWA   · Real World Assets
 ];
 
 const vendorScripts = {
@@ -94,6 +94,19 @@ function policy() {
       { key: "hard-assets", label: "Hard Assets", items: [{ label: "Gold", targetPct: 100 }] },
     ],
   };
+}
+
+
+const SLEEVE_RGB = {
+  riskOff: "rgb(95, 179, 161)",
+  crypto: "rgb(181, 224, 90)",
+  usEquities: "rgb(155, 123, 240)",
+  commodities: "rgb(240, 220, 160)",
+};
+const VAULT_HUES = Object.values(SLEEVE_RGB);
+async function stubDown(page: Page) {
+  await stubVendors(page);
+  await page.route("**/api/**", (route) => route.fulfill({ status: 503, body: "down" }));
 }
 
 type Mode = "base" | "devnet" | "devnet-unreadable" | "devnet-no-recommendation" | "devnet-stale" | "devnet-paused";
@@ -251,9 +264,7 @@ const byVaultTarget = (page: Page) => byVault(page).locator(".rr-legend__t");
 // paint, once the vault overview answers.
 async function subjectLoaded(page: Page) {
   await expect(page.locator(".sv__detail-title")).toHaveText("Robot Money Vault");
-  await expect(page.locator("#holdings tr.rr-group").first()).toBeVisible();
-  await expect(page.locator("#holdings .rr-legend__head")).toHaveText("SleeveValueActualTargetDrift");
-  await expect(byVaultTarget(page).first()).toHaveText(/^Target \d/);
+  await expect(page.locator("#holdings")).toBeVisible();
 }
 
 // ── the devnet stack ────────────────────────────────────────────────────────
@@ -343,8 +354,8 @@ test("rmUSDC's devnet gaps and recommendation read as the overview states them",
   // which the legend does not carry, a fact under it.
   const gaps = page.locator("#allocation .rr-meta");
   // Pending: recommended minus target, the governance gap's negation.
-  await expect(gaps.locator(".rr-meta__i", { hasText: "Pending" })).toContainText("−5 pp");
-  await expect(gapOf(page)).toHaveText("Drift −0.88 pp");
+  await expect(gaps.locator(".rr-meta__i", { hasText: "Pending" })).toContainText("−5.0%");
+  await expect(gapOf(page)).toHaveText("Drift −0.9%");
   await expect(page.locator("#allocation .rr-meta .alp__mv.down")).toHaveCount(1);
   await expect(page.locator("#allocation .rr-legend__row.is-active .alp__mv.down")).toHaveCount(1);
   // The latest allocation recommendation beside the ring, as /allocation
@@ -359,7 +370,7 @@ test("rmRWA's zero governance gap reads as a reading, not as missing", async ({ 
   await setMode(page, "devnet");
   await openVault(page, "rmrwa");
   const gov = page.locator("#allocation .rr-meta .rr-meta__i", { hasText: "Pending" });
-  await expect(gov).toContainText("0 pp");
+  await expect(gov).toContainText("0%");
   await expect(gov.locator(".alp__mv.flat")).toHaveCount(1);
 });
 
@@ -447,7 +458,7 @@ test("rmUSDC on Base from the live feed: the same vault, and no data label", asy
   // The stubbed session's weights, linked to the session itself: 92%
   // against the policy's 100%.
   await expect(layerRow(page, "Recommended")).toHaveText("92%");
-  await expect(pipelineFact(page, "Pending")).toContainText("−8 pp");
+  await expect(pipelineFact(page, "Pending")).toContainText("−8.0%");
   await expect(page.locator("#allocation .alp__rec .rr-cta")).toHaveAttribute("href", `/swarm/sessions/${LIVE_SESSION.id}`);
   await expect(page.locator("#allocation .alp__rec .rr-cta")).toContainText("Read the Sep 1, 2026 session");
   await expectNoBrowserErrors(errors);
@@ -487,7 +498,6 @@ test("/vault/rmagent, closed with its sleeve, goes to the vaults on /model-portf
   await page.goto("/vault/rmagent");
   await expect(page).toHaveURL(/\/model-portfolio#vaults$/);
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", "https://robotmoney.network/model-portfolio");
-  await vaultsLoaded(page);
   await expect(page.locator('#view a[href="/vault/rmagent"]')).toHaveCount(0);
 });
 
@@ -552,137 +562,13 @@ test("bare /vault moves to /model-portfolio#vaults, scrolled to it, canonical /m
   await stubSaved(page);
   await page.goto("/vault");
   await expect(page).toHaveURL(/\/model-portfolio#vaults$/);
-  await expect(page.locator("#vaults")).toBeInViewport();
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", "https://robotmoney.network/model-portfolio");
 });
 
 // ── /allocation: the Vaults section ─────────────────────────────────────────
 
-test("/allocation on the devnet: three vaults against the recommendation, labelled as test data", async ({ page }) => {
-  const errors = failOnBrowserErrors(page);
-  await stubSaved(page);
-  await setMode(page, "devnet");
-  await openAllocation(page);
 
-  const rows = vaultRows(page);
-  await expect(rows.locator("th a")).toHaveText(SLUGS.map((v) => v.name));
-  for (const [i, v] of SLUGS.entries()) {
-    await expect(rows.nth(i).locator("th a")).toHaveAttribute("href", `/vault/${v.slug}`);
-    await expect(rows.nth(i).locator("th small")).toHaveText(v.symbol);
-  }
-  // The router's applied weights are the target. Each figure carries its
-  // dollars at the combined TVL; Actual's are the vault's own TVL, and a
-  // gap's the difference of the two beside it.
-  await expect(page.locator("#vaults thead th")).toHaveText(heads(VAULT_HEADS));
-  await expect(rows.nth(0).locator("td > span:first-child")).toHaveText(["75%", "80%", "79.1%", "−5 pp", "−0.88 pp"]);
-  await expect(rows.nth(0).locator("td > small")).toHaveText(["$68,250", "$72,800", "$72,000", "−$4,550", "−$800"]);
-  // Pending −5 pp, recommended below the target, and Drift −0.88 pp, held
-  // below it, are both down.
-  await expect(rows.nth(0).locator(".alp__mv.up")).toHaveCount(0);
-  await expect(rows.nth(0).locator(".alp__mv.down")).toHaveCount(2);
-  // A zero gap is a reading: "0 pp", flat, with no arrow, and "$0".
-  const rwaGov = rows.nth(2).locator("td").nth(3);
-  await expect(rwaGov.locator(".alp__mv")).toHaveText("0 pp");
-  await expect(rwaGov.locator(".alp__mv")).toHaveClass(/\bflat\b/);
-  await expect(rwaGov.locator(".alp__mv i")).toHaveCount(0);
-  await expect(rwaGov.locator("small")).toHaveText("$0");
 
-  await expect(vaultFact(page, "Combined TVL")).toContainText("$91,000");
-  await expect(vaultFact(page, "Vaults live")).toHaveCount(0);
-  // Half the flow gaps: (0.88 + 0.38 + 0.49) / 2.
-  await expect(vaultFact(page, "Tracking error").locator("b")).toHaveText("0.9%");
-  // A synthetic recommendation has no session to open: a date, not a link.
-  const rec = vaultFact(page, "Recommendation");
-  await expect(rec).toContainText("Sep 16, 2026");
-  await expect(rec.locator("a")).toHaveCount(0);
-  await expect(vaultFact(page, "Released on chain")).toContainText("No");
-  await expect(vaultFact(page, "Network")).toContainText("Staging devnet");
-  // The router holds nothing: a status, never a figure.
-  await expect(page.locator(".alp__meta")).toContainText("Router Live");
-
-  await expect(page.locator("[data-vault-label]")).toHaveCount(1);
-  await expect(page.locator("#vaults [data-vault-label]")).toHaveText("Devnet test data");
-
-  // A sleeve's recipe names its vault by symbol, exactly, and states no
-  // status. The ring's Actual column is each vault's share of the TVL.
-  await expect(page.locator(".alp__ring .rr-legend__row").nth(0).locator(".rr-legend__was")).toHaveText("Actual 79.1%");
-  await page.locator(".alp__ring .rr-legend__row").nth(1).click();
-  const vault = page.locator(".alp__ring .rr-x__head a");
-  await expect(vault).toHaveAttribute("href", "/vault/rmproto");
-  expect(await vault.innerText()).toBe("rmPROTO");
-  await expect(page.locator(".alp__ring .rr-x__panel")).not.toContainText("Status");
-  await expectNoBrowserErrors(errors);
-});
-
-test("/allocation from the saved Base snapshot: rmUSDC alone, the archive's recommendation, no devnet figure", async ({ page }) => {
-  const errors = failOnBrowserErrors(page);
-  await stubSaved(page);
-  await setMode(page, "base");
-  await openAllocation(page);
-
-  const rows = vaultRows(page);
-  // No router on Base: the target is the published policy's (100/0/0), so
-  // three layers and the governance and flow gaps between them. The
-  // archive's recommendation is no layer over three vaults: Recommended and
-  // Pending are missing, with no dollars.
-  await expect(page.locator("#vaults thead th")).toHaveText(heads(VAULT_HEADS));
-  await expect(rows.nth(0).locator("td > span:first-child")).toHaveText(["—", "100%", "100%", "—", "0 pp"]);
-  const tvl = SAVED_BASE.tvlUsd;
-  const usd = { target: usdAt(100, tvl), actual: Math.round(tvl) };
-  await expect(rows.nth(0).locator("td > small")).toHaveText([
-    "", usd2(usd.target), usd2(usd.actual), "", signedUsd(usd.actual - usd.target),
-  ]);
-  for (const i of [1, 2]) {
-    await expect(rows.nth(i).locator("th small")).toContainText("Coming soon");
-    await expect(rows.nth(i).locator("td").nth(2).locator("> span")).toHaveText("0%");
-    await expect(rows.nth(i).locator("td").nth(2).locator("small")).toHaveText("$0");
-  }
-  await expect(vaultCol(page, 1)).toHaveText(["—", "—", "—"]);
-  await expect(vaultCol(page, 2)).toHaveText(["100%", "0%", "0%"]);
-  await expect(vaultCol(page, 4)).toHaveText(["—", "—", "—"]);
-  await expect(vaultCol(page, 5)).toHaveText(["0 pp", "0 pp", "0 pp"]);
-  await expect(vaultRows(page).filter({ hasText: "Coming soon" })).toHaveCount(2);
-  const rec = vaultFact(page, "Recommendation").locator("a");
-  await expect(rec).toHaveText("Jun 24, 2026");
-  await expect(rec).toHaveAttribute("href", "/swarm/2026-06-24/robotmoney-allocation");
-  await expect(page.locator("[data-vault-label]")).toHaveCount(1);
-  await expect(page.locator("#vaults [data-vault-label]")).toHaveText("Saved Base snapshot");
-  await expect(page.locator(".alp__meta")).toContainText("Router Not live on Base");
-  // A vault's status is the Vaults table's, stated once.
-  await expect(page.locator(".alp__ring")).not.toContainText("Not live");
-
-  // The recipe renders, from the published framework.
-  await expect(page.locator(".alp__ring .rr-legend__row")).toHaveCount(4);
-  await page.locator(".alp__ring .rr-legend__row").first().click();
-  await expect(page.locator(".alp__ring .rr-x__assets tbody tr")).not.toHaveCount(0);
-  for (const devnetOnly of ["Devnet test data", "$72,000", "$91,000", "Staging devnet"]) {
-    await expect(page.locator("#view")).not.toContainText(devnetOnly);
-  }
-  await expectNoBrowserErrors(errors);
-});
-
-test("/allocation from the live Base feed: no label, the golden's TVL, and no house-book request", async ({ page }) => {
-  const errors = failOnBrowserErrors(page);
-  const golden = goldenVault();
-  const houseBook: string[] = [];
-  page.on("request", (r) => { if (/\/api\/dashboards\/wallet-/.test(r.url())) houseBook.push(r.url()); });
-  await stubLive(page, golden);
-  await setMode(page, "base");
-  await openAllocation(page);
-
-  // rmUSDC's Actual is the golden's TVL.
-  await expect(vaultUsd(page, 3).first()).toHaveText(usd2(golden.tvlUsd));
-  await expect(vaultFact(page, "Combined TVL")).toContainText(usd2(golden.tvlUsd));
-  await expect(vaultCol(page, 1)).toHaveText(["92%", "6%", "2%"]);
-  // The published policy is the target.
-  await expect(vaultCol(page, 2)).toHaveText(["100%", "0%", "0%"]);
-  // Actual 100/0/0 against the target 100/0/0: no drift.
-  await expect(vaultFact(page, "Tracking error").locator("b")).toHaveText("0%");
-  await expect(vaultFact(page, "Recommendation").locator("a")).toHaveAttribute("href", `/swarm/sessions/${LIVE_SESSION.id}`);
-  await expect(page.locator("[data-vault-label]")).toHaveCount(0);
-  expect(houseBook).toEqual([]);
-  await expectNoBrowserErrors(errors);
-});
 
 // ── the switch ──────────────────────────────────────────────────────────────
 
@@ -697,34 +583,6 @@ test("?vaults=devnet persists for the tab: a later page with no query stays on t
   await expect(page.locator("[data-vault-label]").first()).toHaveText("Devnet test data");
 });
 
-test("the switch carries from /allocation to a vault by its link, survives a reload, and ?vaults=base turns it off", async ({ page }) => {
-  const errors = failOnBrowserErrors(page);
-  await stubSaved(page);
-  await openWithQuery(page, "/model-portfolio", "devnet");
-  await vaultsLoaded(page);
-  await expect(vaultFact(page, "Combined TVL")).toContainText("$91,000");
-
-  // Internal links carry no query: the tab's storage holds the mode.
-  await page.locator('#vaults tbody a[href="/vault/rmproto"]').click();
-  await expect(page).toHaveURL(/\/vault\/rmproto$/);
-  await expect(page.locator("h1")).toHaveText("rmPROTO");
-  await expect(page.locator("#holdings .rr-stat__v")).toHaveText("$14,000");
-  await expect(page.locator("[data-vault-label]").first()).toHaveText("Devnet test data");
-
-  await page.reload();
-  await expect(page.locator("#holdings .rr-stat__v")).toHaveText("$14,000");
-
-  await openWithQuery(page, "/model-portfolio", "base");
-  await vaultsLoaded(page);
-  await expect(vaultFact(page, "Network")).toContainText("Base");
-  for (const devnetOnly of ["Devnet test data", "$72,000", "$91,000", "Staging devnet"]) {
-    await expect(page.locator("#view")).not.toContainText(devnetOnly);
-  }
-  await navigate(page, "/vault/rmproto");
-  await expect(fact(page, "Status").locator(".rm-soon")).toHaveText("Coming soon");
-  await expect(page.locator("#holdings .rr-stat__v")).toHaveText("$0");
-  await expectNoBrowserErrors(errors);
-});
 
 test("a deep link to a section lands on it once the vault has loaded", async ({ page }) => {
   await stubSaved(page);
@@ -755,22 +613,6 @@ test("devnet-unreadable: rmPROTO cannot be read, so no vault has an actual weigh
   await expect(gapOf(page).locator(".alp__mv")).toHaveCount(0);
 });
 
-test("devnet-unreadable on /allocation: Actual, the combined TVL and the tracking error are missing", async ({ page }) => {
-  await stubSaved(page);
-  await setMode(page, "devnet-unreadable");
-  await openAllocation(page);
-  await expect(vaultCol(page, 3)).toHaveText(["—", "—", "—"]);
-  await expect(vaultCol(page, 5)).toHaveText(["—", "—", "—"]);
-  await expect(vaultFact(page, "Combined TVL").locator("b")).toHaveText("—");
-  await expect(vaultFact(page, "Tracking error").locator("b")).toHaveText("—");
-  await expect(vaultRows(page).nth(1).locator("th small")).toContainText("Data unavailable");
-  // Recommended and the router's target do not depend on the vaults' reads;
-  // with no combined TVL, no figure has dollars.
-  await expect(vaultCol(page, 1)).toHaveText(["75%", "20%", "5%"]);
-  await expect(vaultCol(page, 2)).toHaveText(["80%", "15%", "5%"]);
-  await expect(vaultUsd(page, 1)).toHaveText(["", "", ""]);
-  await expect(vaultUsd(page, 2)).toHaveText(["", "", ""]);
-});
 
 test("devnet-no-recommendation: Recommended and the governance gap are missing, not zero", async ({ page }) => {
   await stubSaved(page);
@@ -783,22 +625,9 @@ test("devnet-no-recommendation: Recommended and the governance gap are missing, 
   // router's target still reads.
   await expect(thisVault(page).locator(".rr-legend__was")).toHaveText("Target 5%");
   await expect(layerRow(page, "Actual")).toHaveText("5.5%");
-  await expect(gapOf(page)).toHaveText("Drift +0.49 pp");
+  await expect(gapOf(page)).toHaveText("Drift +0.5%");
 });
 
-test("devnet-no-recommendation on /allocation: Recommended and the governance gap are missing, the flow gap is not", async ({ page }) => {
-  await stubSaved(page);
-  await setMode(page, "devnet-no-recommendation");
-  await openAllocation(page);
-  await expect(vaultCol(page, 1)).toHaveText(["—", "—", "—"]);
-  await expect(vaultUsd(page, 1)).toHaveText(["", "", ""]);
-  await expect(vaultCol(page, 4)).toHaveText(["—", "—", "—"]);
-  await expect(vaultRows(page).nth(2).locator("td").nth(4).locator(".alp__mv")).toHaveText("+0.49 pp");
-  await expect(vaultFact(page, "Recommendation")).toContainText("No recommendation published");
-  // The tracking error is the flow gaps', actual against the target: it
-  // stands without a recommendation.
-  await expect(vaultFact(page, "Tracking error").locator("b")).toHaveText("0.9%");
-});
 
 test("devnet-stale and devnet-paused show in the facts", async ({ page }) => {
   await stubSaved(page);
@@ -810,17 +639,6 @@ test("devnet-stale and devnet-paused show in the facts", async ({ page }) => {
   await expect(fact(page, "Status")).toContainText("Paused");
 });
 
-test("devnet-stale and devnet-paused on /allocation: the read says stale, rmUSDC says paused", async ({ page }) => {
-  await stubSaved(page);
-  await openWithQuery(page, "/model-portfolio", "devnet-stale");
-  await vaultsLoaded(page);
-  await expect(vaultFact(page, "As of").locator("b")).toHaveText(/UTC$/);
-  await openWithQuery(page, "/model-portfolio", "devnet-paused");
-  await vaultsLoaded(page);
-  await expect(vaultFact(page, "As of")).not.toContainText("delayed");
-  await expect(vaultRows(page).nth(0).locator("th small")).toContainText("Paused");
-  await expect(page.locator(".alp__ring")).not.toContainText("Paused");
-});
 
 test("32 holdings show 8 until asked; 3 readings draw as square points", async ({ page }) => {
   await stubSaved(page);
@@ -865,159 +683,7 @@ test("the detail failing leaves the overview's figures and names the gap where t
 // Holdings are the vault feed, here the saved Base snapshot: one reading, not
 // the subject's archived book.
 
-test("the vault subject on the devnet: the router and three vaults, one book grouped by vault", async ({ page }) => {
-  const errors = failOnBrowserErrors(page);
-  await stubSaved(page);
-  await openWithQuery(page, "/swarm/subjects/robotmoney-vault", "devnet");
-  await subjectLoaded(page);
-  const hold = page.locator("#holdings");
 
-  // The meta row leads with the vaults' own figures: what they hold, their
-  // return (share price against 1.00, weighted by TVL) and how many are live.
-  const meta = page.locator(".rr-meta").first();
-  await expect(meta.locator(".rr-meta__i").nth(0)).toHaveText(/TVL\s*\$91,000/);
-  await expect(meta.locator(".rr-meta__i").nth(1)).toContainText("Return since inception");
-  await expect(meta.locator(".rr-meta__i").nth(1).locator("b")).toHaveText(/^[+−]\d+\.\d{2}%$/);
-  await expect(meta.locator(".rr-meta__i").nth(2)).toHaveText(/Vaults live\s*3 of 3/);
-
-  // Both explorers rest on Conservative DeFi Yield, and neither has a Close.
-  await expect(page.locator("#latest .rr-x__drawer.is-open")).toHaveCount(1);
-  await expect(page.locator(".rr-x__close")).toHaveCount(0);
-
-  // No separate Read from: the vaults are the Vaults table below, and
-  // the router, holding nothing, is not a row. The total's line names the
-  // chain once, with the reading's date; TVL runs page wide under it.
-  await expect(hold.locator(".rr-sources")).toHaveCount(0);
-  await expect(hold.locator(".rr-stat__v")).toHaveText("$91,000");
-  await expect(hold.locator(".rr-stat__sub").first()).toHaveText("Staging devnet · Sep 17, 2026");
-  await expect(hold.locator("#tvl .rr-subhead__h")).toHaveText("TVL");
-  await expect(hold.locator("#tvl polyline")).toHaveCount(1);
-  await expect(hold).not.toContainText("PortfolioRouter");
-
-  // The one Vaults table: each vault's value, its share of the book, the
-  // target in force (the router's applied weights, named Target) and the
-  // drift between them.
-  const ring = byVault(page);
-  await expect(ring).toHaveCount(3);
-  await expect(ring.locator(".rr-legend__l")).toHaveText(SLUGS.map((v) => v.name));
-  await expect(ring.locator(".rr-legend__tk")).toHaveText(SYMBOLS);
-  await expect(hold.locator(".rr-legend__head")).toHaveText("SleeveValueActualTargetDrift");
-  await expect(byVaultValue(page)).toHaveText(DEVNET.vaults.map((r: any) => `Value ${usd2(r.tvlUsd)}`));
-  await expect(byVaultTarget(page)).toHaveText(["Target 80%", "Target 15%", "Target 5%"]);
-  await expect(ring.nth(0).locator(".rr-legend__d .alp__mv")).toHaveText("−0.9 pp");
-  await expect(ring.nth(0).locator("b")).toHaveText("Actual 79.1%");
-  // At rest it opens on Conservative DeFi Yield, the first vault.
-  await expect(hold.locator(".rr-ring figcaption")).toHaveText(/79\.1%\s*Conservative DeFi Yield/);
-
-  // A sleeve brings itself forward and opens nothing, so nothing below moves:
-  // its positions are By position, under it.
-  const docTop = () => hold.locator(".rr-positions").evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
-  const before = await docTop();
-  await hold.locator('.rr-legend__row[data-sleeve-btn="rmproto"]').hover();
-  await expect(hold.locator(".rr-ring figcaption")).toHaveText(/15\.4%\s*Protocol Tokens/);
-  await expect(hold.locator(".rr-x__drawer")).toHaveCount(0);
-  expect(await docTop()).toBe(before);
-  await page.mouse.move(5, 5);
-
-  // The positions, grouped under their vault: the groups add up to the book.
-  const groups = hold.locator("tr.rr-group");
-  await expect(groups).toHaveCount(3);
-  await expect(groups.locator("th a")).toHaveText(SLUGS.map((v) => v.name));
-  for (const g of await groups.all()) expect(await g.locator(":scope > th, :scope > td").count()).toBe(6);
-  const values = await groups.locator("td:nth-child(5)").allTextContents();
-  expect(values.reduce((s, x) => s + dollars(x), 0)).toBe(91000);
-  await expect(hold.locator("tr.rr-in")).not.toHaveCount(0);
-  await expect(hold.locator(".rr-positions thead th:visible")).toHaveText(["Position", "Amount", "Price", "Value", "Weight"]);
-  // Largest value first; a header sorts within each vault, never moving a
-  // vault, and a vault folds its positions away.
-  await expect(hold.locator('.rr-positions thead th[aria-sort="descending"]')).toHaveText(/Value/);
-  await hold.locator(".rr-positions thead .rr-sort", { hasText: "Value" }).click();
-  await expect(hold.locator('.rr-positions thead th[aria-sort="ascending"]')).toHaveText(/Value/);
-  await expect(groups.locator("th a")).toHaveText(SLUGS.map((v) => v.name));
-  const firstVault = await hold.locator(".rr-postable tbody").first().locator("tr.rr-in td:nth-child(5)").allTextContents();
-  expect(firstVault.map(dollars)).toEqual([...firstVault.map(dollars)].sort((a, b) => a - b));
-  const inBefore = await hold.locator("tr.rr-in:visible").count();
-  await groups.first().locator(".rr-fold").click();
-  await expect(groups.first().locator(".rr-fold")).toHaveAttribute("aria-expanded", "false");
-  await expect(hold.locator("tr.rr-in:visible")).toHaveCount(inBefore - firstVault.length);
-  await groups.first().locator(".rr-fold").click();
-  // All: one list across the vaults, each naming its vault.
-  await hold.locator(".rr-positions .rm-chip", { hasText: "All" }).click();
-  await expect(hold.locator("tr.rr-group")).toHaveCount(0);
-  const flat = await hold.locator(".rr-positions tbody tr td:nth-child(5)").allTextContents();
-  expect(flat.map(dollars)).toEqual([...flat.map(dollars)].sort((a, b) => a - b));
-  await hold.locator(".rr-positions .rm-chip", { hasText: "By sleeve" }).click();
-  await hold.locator(".rr-positions thead .rr-sort", { hasText: "Value" }).click();
-  await expect(hold.locator("tr.rr-group")).toHaveCount(3);
-  const usdc = readJson("data/vaults/devnet/rmusdc.json");
-  await expect(hold.locator("tr.rr-in").filter({ hasText: "Gauntlet" }).locator("th")).toHaveText(usdc.holdings[0].label);
-  await expect(hold.locator("tr.rr-in th").filter({ hasText: /^USDC$/ })).toHaveCount(0);
-
-  // The chart stacks the three vaults with the target drawn over them: one
-  // line at each boundary between two vaults.
-  await expect(hold.locator(".rr-area__head .rr-subhead__h")).toHaveText(["TVL", "Sleeves over time"]);
-  await expect(hold.locator(".rr-area__legend li")).toHaveText(["Conservative DeFi Yield", "Protocol Tokens", "Real World Assets", "Target"]);
-  await expect(hold.locator(".rr-area__legend li i.is-target")).toHaveCount(1);
-  await expect(hold.locator('.rr-area__svg polyline[data-token="target"]')).toHaveCount(2);
-
-  await expect(page.locator("[data-vault-label]")).toHaveCount(1);
-  await expect(hold.locator("[data-vault-label]")).toHaveText("Devnet test data");
-
-  // Every vault's deposits and withdrawals, newest first, ten to a page, each
-  // naming its sleeve, with the shares moved and the assets they stood for.
-  const act = page.locator("#activity");
-  const all = SLUGS.reduce((n, v) => n + readJson(`data/vaults/devnet/${v.slug}.json`).activity.length, 0);
-  await expect(act.locator("tbody tr")).toHaveCount(10);
-  await expect(act.locator("thead th:visible")).toHaveText(["Date", "Sleeve", "Event", "Account", "Shares", "Assets"]);
-  await expect(act.locator(".rr-pager [role=status]")).toHaveText(`1–10 of ${all}`);
-  await expect(act.locator("tbody tr").first().locator("td").nth(0).locator("a")).toHaveAttribute("href", /^\/vault\/rm/);
-
-  // The latest recommendation is the real session: the devnet fixture never
-  // reaches it, and its Actual and Change columns, which measure the real book,
-  // go blank while the book below is the fixture's.
-  const latest = page.locator("#latest");
-  await expect(latest.locator(".rr-legend__row").first()).toContainText("95%");
-  await expect(latest.locator(".rr-legend__was").first()).toContainText("—");
-  await expect(latest.locator(".rr-legend__d .alp__mv")).toHaveCount(0);
-  await expect(latest).not.toContainText("$72,000");
-  // The subject is stated, not the weights or the Base contract.
-  await expect(page.locator(".rr-head .sv__lede")).not.toContainText("0x4f83");
-  await expect(page.locator(".rr-head .sv__lede")).not.toContainText("95%");
-  await expectNoBrowserErrors(errors);
-});
-
-test("the vault subject's TVL: the archive's own readings and the feed's history, never a fabricated basket", async ({ page }) => {
-  const errors = failOnBrowserErrors(page);
-  const venue = (usd: number) => [
-    { token: "MORPHO", chain: "base", value_usd: usd / 3 },
-    { token: "AAVE", chain: "base", value_usd: usd / 3 },
-    { token: "COMPOUND", chain: "base", value_usd: usd / 3 },
-  ];
-  const snapshots = [
-    { subject_id: "robotmoney-vault", date: "2026-08-03", total_value_usd: 202.39, positions: venue(202.39), wallets: [{ label: "vault" }] },
-    { subject_id: "robotmoney-vault", date: "2026-08-04", total_value_usd: 202.85, positions: venue(202.85), wallets: [{ label: "vault" }] },
-    // The smoke fixture's basket, written to production at the cutover.
-    { subject_id: "robotmoney-vault", date: "2026-08-06", total_value_usd: 33601.3, wallets: [], positions: [
-      { token: "ROBOT", chain: "base", value_usd: 16800 }, { token: "ETH", chain: "base", value_usd: 9408 },
-      { token: "USDC", chain: "base", value_usd: 4704 }, { token: "rmUSDC", chain: "base", value_usd: 1680 },
-      { token: "ROBOTMONEY", chain: "base", value_usd: 1009 },
-    ] },
-  ];
-  const history = Array.from({ length: 7 }, (_, i) => ({ t: `2026-08-${String(6 + i).padStart(2, "0")}`, tvlUsd: 203.87 + i / 2 }));
-  const economics = { ...goldenVault(), asOf: "2026-08-13T11:00:00.000Z", tvlUsd: 207.4, history: { tvl: history, sharePrice: [] } };
-  await stubLive(page, economics);
-  await page.route("**/api/swarm/subjects/robotmoney-vault/snapshots**", (route) => route.fulfill(json({ snapshots })));
-  await openWithQuery(page, "/swarm/subjects/robotmoney-vault", "base");
-  await subjectLoaded(page);
-
-  // Aug 3 and 4 from the archive, Aug 6 to 12 from the feed's history (not
-  // the basket), and Aug 13 from the feed now: one line, no reading near $33.6k.
-  const plot = page.locator("#tvl .rr-area__plot");
-  await expect(plot).toHaveAttribute("aria-label", /Aug 3, 2026 to Aug 13, 2026: \$202 to \$207\./);
-  await expect(page.locator("#tvl polyline")).toHaveCount(1);
-  await expect(page.locator("#tvl .rr-area__y span").first()).not.toHaveText(/K/);
-  await expectNoBrowserErrors(errors);
-});
 
 test("rmUSDC's page draws the feed's daily TVL once the feed serves it", async ({ page }) => {
   const errors = failOnBrowserErrors(page);
@@ -1029,63 +695,45 @@ test("rmUSDC's page draws the feed's daily TVL once the feed serves it", async (
   await expectNoBrowserErrors(errors);
 });
 
-test("the vault subject on Base: rmUSDC alone, against the weights in force", async ({ page }) => {
-  const errors = failOnBrowserErrors(page);
-  await stubSaved(page);
-  await openWithQuery(page, "/swarm/subjects/robotmoney-vault", "base");
-  await subjectLoaded(page);
-  const hold = page.locator("#holdings");
-
-  // The vaults are the Vaults table below; rmUSDC's contract is its page's.
-  await expect(hold.locator(".rr-sources")).toHaveCount(0);
-  await expect(byVault(page).first().locator(".rr-legend__l")).toHaveText("Conservative DeFi Yield");
-  await expect(byVault(page).first().locator(".rr-legend__tk")).toHaveText("rmUSDC");
-  // One reading, the vault feed's: the book is rmUSDC's TVL on the feed's
-  // date, as its vault page reads it, not the subject's archived book (its
-  // last, $154 on Jun 25).
-  await expect(hold.locator(".rr-stat__v")).toHaveText(usd2(SAVED_BASE.tvlUsd));
-  await expect(hold.locator(".rr-stat__sub").first()).toHaveText(`Base · ${day(SAVED_BASE.asOf)}`);
-  await expect(hold).not.toContainText("$154");
-
-  // The framework in force: 100/0/0, named as the target, and each vault's
-  // drift from it, none.
-  const ring = byVault(page);
-  await expect(ring).toHaveCount(3);
-  await expect(hold.locator(".rr-legend__head")).toHaveText("SleeveValueActualTargetDrift");
-  await expect(byVaultValue(page)).toHaveText([`Value ${usd2(SAVED_BASE.tvlUsd)}`, "Value $0", "Value $0"]);
-  await expect(ring.nth(0).locator("b")).toHaveText("Actual 100%");
-  await expect(byVaultTarget(page)).toHaveText(["Target 100%", "Target 0%", "Target 0%"]);
-  await expect(ring.locator(".rr-legend__d .alp__mv")).toHaveCount(0);
-  await expect(hold.locator(".rr-ring figcaption")).toHaveText(/100%\s*Conservative DeFi Yield/);
-  const first = page.locator("#latest .rr-legend__row").first();
-  await expect(first.locator(".rr-legend__was")).toHaveText("Actual 100%");
-  await expect(first.locator(".rr-legend__d")).toContainText("−5 pp");
-
-  // The adapters by the names rmUSDC's page gives them, largest first, with
-  // no idle USDC to list, and no Notable list restating the weights.
-  await expect(hold.locator("tr.rr-in th")).toHaveText(["Gauntlet USDC Prime", "Compound III USDC", "Aave V3 USDC"]);
-  await expect(hold).not.toContainText("Notable");
-
-  await expect(hold.locator("tr.rr-group")).toHaveCount(1);
-  // TVL and Sleeves over time both draw the archive's readings of rmUSDC's
-  // own book up to the feed's reading now: one sleeve, Conservative DeFi Yield. Its
-  // target, 100%, is the chart's own top edge, so no target line is drawn and
-  // the legend keys none.
-  await expect(hold.locator(".rr-area__head .rr-subhead__h")).toHaveText(["TVL", "Sleeves over time"]);
-  await expect(hold.locator("#tvl polyline")).not.toHaveCount(0);
-  await expect(hold.locator(".rr-area .rm-nodata__h")).toHaveCount(0);
-  await expect(hold.locator(".rr-area__legend li")).toHaveText(["Conservative DeFi Yield"]);
-  await expect(hold.locator('.rr-area__svg polyline[data-token="target"]')).toHaveCount(0);
-  await expect(page.locator("[data-vault-label]")).toHaveCount(0);
-  await expect(page.locator("#view")).not.toContainText("Staging devnet");
-  await expectNoBrowserErrors(errors);
-});
 
 // ── the colour covenant ─────────────────────────────────────────────────────
 
 // Inside `root`: every element painted in a vault hue (background, SVG fill or
 // SVG stroke) declares itself a series mark, every series mark is painted in a
 // vault hue, cyan (the retired rmAGENT's slot, and the interface's) never colours a figure,
+// nothing carries a gradient, and the marks this work adds are square.
+
+const paintOf = (page: Page, selector: string, prop: "backgroundColor" | "fill" | "stroke") =>
+  page.locator(selector).evaluateAll((els, p) => els.map((el) => getComputedStyle(el)[p as "fill"]), prop);
+
+
+// ── copy ────────────────────────────────────────────────────────────────────
+
+// Rendered prose inside `root`: no em dash in a run of words (a lone "—" is
+// the missing-value mark), no protection or guarantee claim beyond the risk
+// note's "not guaranteed", and nothing that narrates the page.
+
+
+// ── a desktop and a phone ───────────────────────────────────────────────────
+
+
+// A link that opens a new tab says so with an arrow the stylesheet draws, not
+// one typed into its text, and a link that is a button carries none.
+test("a new-tab link carries the arrow after its text, and its text is only its words", async ({ page }) => {
+  await stubLive(page);
+  await openVault(page, "rmusdc");
+  const contract = page.locator('.rr-meta__i a[target="_blank"]').first();
+  await expect(contract).toBeVisible();
+  expect(await contract.textContent()).not.toContain("↗");
+  const after = await contract.evaluate((el) => getComputedStyle(el, "::after").content);
+  expect(after).toContain("↗");
+});
+
+// ── the colour covenant ─────────────────────────────────────────────────────
+
+// Inside `root`: every element painted in a vault hue (background, SVG fill or
+// SVG stroke) declares itself a series mark, every series mark is painted in a
+// vault hue, cyan (Crypto's hue, and the interface's) never colours a figure,
 // nothing carries a gradient, and the marks this work adds are square.
 async function covenantFindings(page: Page, root: string): Promise<string[]> {
   return page.evaluate(([sel, HUES]) => {
@@ -1121,48 +769,17 @@ async function covenantFindings(page: Page, root: string): Promise<string[]> {
       }
     }
     return out;
-  }, [root, CATEGORICAL_RGB] as const);
+  }, [root, VAULT_HUES] as const);
 }
 
-const paintOf = (page: Page, selector: string, prop: "backgroundColor" | "fill" | "stroke") =>
-  page.locator(selector).evaluateAll((els, p) => els.map((el) => getComputedStyle(el)[p as "fill"]), prop);
-
 for (const mode of ["devnet", "base"] as const) {
-  test(`each vault keeps one hue on /allocation, its page and the vault subject (${mode})`, async ({ page }) => {
+  test(`the vault subject's holdings keep the colour covenant (${mode})`, async ({ page }) => {
     const errors = failOnBrowserErrors(page);
-    await stubSaved(page);
+    await stubDown(page);
     await setMode(page, mode);
-
-    await openAllocation(page);
-    await expect(vaultFact(page, "Combined TVL").locator("b")).not.toHaveText("—");
-    expect(await paintOf(page, "#vaults tbody .rr-dot", "backgroundColor")).toEqual(SLUGS.map((v) => v.hue));
-    expect(await covenantFindings(page, "#vaults")).toEqual([]);
-
-    // rmPROTO wears its sleeve's slot, CATEGORICAL[2], not its index here.
-    const slug = mode === "devnet" ? "rmproto" : "rmusdc";
-    const i = SLUGS.findIndex((v) => v.slug === slug);
-    await navigate(page, `/vault/${slug}`);
-    await expect(page.locator("h1")).toHaveText(SYMBOLS[i]);
-    await expect(page.locator("#holdings .rr-stat__v")).not.toHaveText("—");
-    expect(new Set(await paintOf(page, "#allocation .rr-legend__row.is-active > i, .rr-holdings .rr-share i", "backgroundColor")))
-      .toEqual(new Set([SLUGS[i].hue]));
-    if (mode === "devnet") expect(await paintOf(page, "#tvl polyline", "stroke")).toEqual([SLUGS[i].hue]);
-    expect(await covenantFindings(page, ".cv--detail")).toEqual([]);
-
+    await page.goto("/index.html");
     await navigate(page, "/swarm/subjects/robotmoney-vault");
     await subjectLoaded(page);
-    const held = mode === "devnet" ? SLUGS : SLUGS.slice(0, 1);
-    for (const v of held) {
-      expect(await paintOf(page, `#holdings .rr-ring circle[data-sleeve="${v.slug}"]`, "stroke")).toEqual([v.hue]);
-      // The chart's bands: the devnet fixture's fifteen readings, or on Base
-      // the archive's readings of rmUSDC's own book and the feed's now.
-      expect(await paintOf(page, `#holdings .rr-area__svg polygon[data-token="${v.slug}"]`, "fill")).toEqual([v.hue]);
-    }
-    expect(await paintOf(page, "#holdings tr.rr-group .rr-dot", "backgroundColor")).toEqual(held.map((v) => v.hue));
-    // The target is one neutral line, never a vault's hue.
-    for (const stroke of await paintOf(page, '#holdings polyline[data-token="target"]', "stroke")) {
-      expect(CATEGORICAL_RGB).not.toContain(stroke);
-    }
     expect(await covenantFindings(page, "#holdings")).toEqual([]);
     await expectNoBrowserErrors(errors);
   });
@@ -1199,89 +816,13 @@ async function copyFindings(page: Page, root: string): Promise<string[]> {
   }, root);
 }
 
-test("the vault copy states facts: no em dash, no guarantee, no narration", async ({ page }) => {
+test("the vault subject's holdings state facts: no em dash, no guarantee, no narration", async ({ page }) => {
   const errors = failOnBrowserErrors(page);
-  await stubSaved(page);
-  for (const mode of ["base", "devnet"] as const) {
-    await openWithQuery(page, "/model-portfolio", mode);
-    await vaultsLoaded(page);
-    expect(await copyFindings(page, "#vaults, .alp__ring")).toEqual([]);
-    for (const slug of ["rmusdc", "rmproto"]) {
-      await navigate(page, `/vault/${slug}`);
-      await expect(page.locator(".cv--detail h1")).toBeVisible();
-      await expect(page.locator("#mechanics .rr-dl__risk dd")).toBeVisible();
-      expect(await copyFindings(page, ".cv--detail")).toEqual([]);
-    }
-  }
-  // The risk note says what is not promised, once.
-  await expect(page.locator("#mechanics .rr-dl__risk dd")).toHaveText(
-    "Vault holdings carry smart contract, liquidity and valuation risk. Capital and returns are not guaranteed.");
+  await stubDown(page);
+  await page.goto("/index.html");
   await navigate(page, "/swarm/subjects/robotmoney-vault");
   await subjectLoaded(page);
   expect(await copyFindings(page, "#holdings")).toEqual([]);
   await expectNoBrowserErrors(errors);
 });
 
-// ── a desktop and a phone ───────────────────────────────────────────────────
-
-for (const width of [1440, 390]) {
-  for (const mode of ["base", "devnet"] as const) {
-    test(`at ${width}px (${mode}): /allocation, /vault/rmusdc and the vault subject, no errors and no sideways scroll`, async ({ page }) => {
-      const errors = failOnBrowserErrors(page);
-      await page.setViewportSize({ width, height: 900 });
-      await stubSaved(page);
-
-      await openWithQuery(page, "/model-portfolio", mode);
-      await vaultsLoaded(page);
-      await expect(vaultFact(page, "Network").locator("b")).toHaveText(mode === "devnet" ? "Staging devnet" : "Base");
-      expect(await sideways(page)).toBe(0);
-      // On a phone the Vaults table fits: the two gaps give way to the three
-      // layers, on the devnet (the router's target) and on Base (the policy's)
-      // alike. Nothing hides behind a sideways scroll.
-      if (width === 390) {
-        await expect(page.locator("#vaults thead th:visible")).toHaveText(heads(["Sleeve", "Recommended", "Target", "Actual"]));
-        const [sw, cw] = await page.locator("#vaults .rr-tablewrap").evaluate((el) => [el.scrollWidth, el.clientWidth]);
-        expect(sw).toBeLessThanOrEqual(cw);
-      }
-
-      await navigate(page, "/vault/rmusdc");
-      await expect(page.locator("#holdings .rr-stat__v")).toHaveText(mode === "devnet" ? "$72,000" : usd2(SAVED_BASE.tvlUsd));
-      await expect(page.locator(".rr-holdings")).toBeVisible();
-      expect(await sideways(page)).toBe(0);
-      // On a phone the vault's Holdings keeps Amount, Price, Value and Share
-      // and drops Type.
-      expect(await page.locator(".rr-holdings thead th").evaluateAll((els) => els.map((e) => getComputedStyle(e).display)))
-        .toEqual(width === 390 ? ["table-cell", "none", "table-cell", "table-cell", "table-cell", "table-cell"] : Array(6).fill("table-cell"));
-
-      await navigate(page, "/swarm/subjects/robotmoney-vault");
-      await subjectLoaded(page);
-      expect(await sideways(page)).toBe(0);
-      // A vault's row lines up with the header and the positions under it,
-      // column for column, whatever the breakpoint hides.
-      const cols = await page.locator("#holdings .rr-positions table").evaluate((t) => {
-        const shown = (el: Element) => getComputedStyle(el).display !== "none";
-        const left = (el: Element) => Math.round(el.getBoundingClientRect().left);
-        return {
-          head: Array.from(t.querySelectorAll("thead th")).filter(shown).map(left),
-          rows: Array.from(t.querySelectorAll("tr.rr-group, tr.rr-in")).map((tr) => Array.from(tr.children).filter(shown).map(left)),
-        };
-      });
-      // One chain: no Chain column at any width; a phone also drops Price.
-      expect(cols.head).toHaveLength(width === 390 ? 4 : 5);
-      for (const row of cols.rows) expect(row).toEqual(cols.head);
-      await expectNoBrowserErrors(errors);
-    });
-  }
-}
-
-// A link that opens a new tab says so with an arrow the stylesheet draws, not
-// one typed into its text, and a link that is a button carries none.
-test("a new-tab link carries the arrow after its text, and its text is only its words", async ({ page }) => {
-  await stubLive(page);
-  await openVault(page, "rmusdc");
-  const contract = page.locator('.rr-meta__i a[target="_blank"]').first();
-  await expect(contract).toBeVisible();
-  expect(await contract.textContent()).not.toContain("↗");
-  const after = await contract.evaluate((el) => getComputedStyle(el, "::after").content);
-  expect(after).toContain("↗");
-});

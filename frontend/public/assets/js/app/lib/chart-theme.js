@@ -47,7 +47,15 @@ export const SERIES = {
   mint: "#9cffd2", // conservative strategy (light green)
   sand: "#e8a640", // aggressive strategy (warm)
   emerald: "#10b981", // stable / protocol wallet + stable fee slice
+  gold: "#f0dca0", // Gold sleeve (pale gold; RM-224)
   amber: "#e8a640", // bankr fee slice (warm, off Tailwind)
+  // US equities sleeve (4 Dec 2026): emerald sat too close to Risk-off's teal
+  // (CVD dE 8); violet keeps dE 33 or more from teal, gold and sand.
+  violet: "#9b7bf0",
+  // Crypto sleeve (4 Dec 2026): cyan is the brand's interface colour (Beam),
+  // so charts no longer wear it; lime keeps CVD dE 25 or more from teal,
+  // violet and gold.
+  lime: "#b5e05a",
 };
 
 // Ordered categorical palette for "tell-apart" figures — pie/donut slices and
@@ -59,14 +67,17 @@ export const SERIES = {
 // Green leads (Pool = value, the dominant brand hue, so the largest allocation
 // still reads as money), then the set steps through maximally-contrasting hues.
 // Consumers slice from the front by index; a pie with N slices uses the first N.
+// Cyan (the brand's Beam) and slate (grey) left the set on 4 Dec 2026 (David):
+// lime and violet took their places, so no other entry moves.
 export const CATEGORICAL = [
   SERIES.emerald, // #10b981 green  — value anchor (Pool)
-  PALETTE.accent, // #00e5ff cyan   — Beam
+  SERIES.lime,    // #b5e05a lime   — the Crypto sleeve (was cyan)
   SERIES.sand,    // #e8a640 sand
-  SERIES.slate,   // #7e889e slate
+  SERIES.violet,  // #9b7bf0 violet — the US equities sleeve (was slate)
   SERIES.beacon,  // #ff7a29 beacon
-  SERIES.teal,    // #5fb3a1 teal
+  SERIES.teal,    // #5fb3a1 teal   — the Risk-off assets sleeve
   SERIES.mint,    // #9cffd2 mint   — 7th (light), rare
+  SERIES.gold,    // #f0dca0 gold   — 8th, the Gold sleeve
 ];
 
 // One regime palette, site-wide. A regime reading keeps these hues wherever it

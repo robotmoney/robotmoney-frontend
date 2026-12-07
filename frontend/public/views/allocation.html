@@ -1,591 +1,290 @@
-<!-- /allocation — the product sheet (RM-115; container rule RM-114), and
-     where the recommendation meets execution (docs/plans/vault-pages.md).
-     The allocation is a POLICY and gets a page of its own. A portfolio is a
-     book of holdings and gets a row on /swarm plus its own subject page. This
-     page is the policy as it stands now, and the vaults that carry it
-     out. How it has changed is every session that reviewed it, on the swarm's
-     page for the subject.
+<!-- /model-portfolio (RM-224): the page about the TARGETS. Targets in force,
+     Target history, Target changes, Performance, Ways to use it, How the
+     weights are set. The latest session is one line under the targets table,
+     linking to the subject page; the vault is /vault's own page.
 
-     THE CONSTRAINT A REVIEWER SHOULD CHECK FIRST: this page reads the
-     allocation DTO (GET /api/dashboards/allocation; the shipped manifest
-     stands in on a local host only), the vault overview
-     (lib/vault-source.js: the vaults route, else the Base vault feed with
-     the latest published robotmoney-allocation session laid over it), and
-     nothing else. It never reads wallet-balances or wallet-sleeves: those are
-     the three protocol-owned prop wallets, a different pot of money that
-     moves to the token page under RM-103. Adding them together under one
-     heading is what made a $229 vault 0.4% of a "Total AUM" figure printed
-     under a heading about the vault.
+     Reads only the allocation DTO and the allocation subject's published
+     sessions (alpine/views/allocation.js, lib/model-portfolio.js). Never the
+     house book (wallet-balances / wallet-sleeves, RM-103).
 
-     Sections: Allocation (the weights in force as the ring, each sleeve's
-     actual share and gap beside its target, its recipe on selection, the
-     router) · Vaults (Recommended, Applied and Actual per vault, and the
-     gaps) · How the weights are set.
+     No figure is written into this markup: prerender inlines it, and every
+     number on the page is drawn from a read. Styles: the RM-224 model
+     portfolio block at the end of views.css (.mpf*). id="allocation" is the
+     citable anchor RM-115 named; it wraps the facts and the targets. -->
 
-     A vault's asset-level holdings are on its own page, /vault/:slug, which
-     each Vaults row and each sleeve's recipe links to, and the vaults'
-     combined holdings on the vault subject's page.
+<section class="mpf" x-data="allocationView()">
 
-     id="allocation", id="vaults" and id="vault" are load-bearing: RM-115
-     names the first as a citable anchor, bare /vault redirects to #vaults,
-     and /allocation#vault is the address the deposit skill and the swarm's
-     vault row point at. #vault sits on the Vaults heading.
-
-     The mock-data switch (?vaults=devnet on a local host) is documented in
-     lib/vault-source.js; its label ("Devnet test data", "Saved Base
-     snapshot", "Stub data") rides on the Vaults heading. See
-     alpine/views/allocation.js. -->
-
-<section class="alp" x-data="allocationView()">
-
-  <!-- ── HERO ─────────────────────────────────────────────────────────────
-       .a2-hero / .a2-hero__inner / .a2-hero__title are the SHARED hero
-       component (assets/css/components.css pins their offset, size and
-       typeface with !important so every nav page's headline lands in the same
-       place). The old two-figure money card that used to sit beside the
-       headline is gone with the house book; the stat rail below carries the
-       figures now, which is also what retires the 8px headline drift that
-       card's centring caused. -->
   <header class="a2-hero">
     <div class="a2-hero__viz" x-data="meshHero()" aria-hidden="true"></div>
     <div class="a2-hero__inner">
-      <h1 class="a2-hero__title">Model <span class="a2-grad">Portfolio</span></h1>
-      <p class="a2-hero__lede">
-        Four sleeves, weighted by the investment swarm of agents and in force
-        until a recommendation changes them. Each sleeve gets its own vault.
-      </p>
+      <h1 class="a2-hero__title">Model Portfolio</h1>
+      <p class="a2-hero__lede">Target weights for four sleeves. The <a href="/regime">regime</a> sets how much is in risk-on assets, an <a href="/optimizers">optimizer</a> splits it, and a swarm of AI analysts reviews the weights every day.</p>
     </div>
   </header>
-  <!-- ── § ALLOCATION ─────────────────────────────────────────────────────
-       id="allocation" is load-bearing: RM-115 names it as a citable anchor,
-       and it belongs on the weights themselves rather than on a comparison
-       table about them. -->
-  <div class="alp__force" id="allocation">
-    <!-- The meta rail: facts about the weights, and the router that applies
-         them to new deposits. The router holds nothing, so it gets an address
-         (on Base, once it has one) or its status, and no figure. The vaults'
-         own figures are the Vaults section's. -->
-    <div class="alp__meta">
-      <span>In force since <b x-text="allocationAsOfLabel()">—</b></span>
-      <span>Weights <b class="alp__chip" x-text="stateChip()">—</b></span>
-      <template x-if="routerHref()">
-        <a class="alp__nav--addr" :href="routerHref()" target="_blank" rel="noopener"
-           aria-label="Router contract on BaseScan">Router <b x-text="routerShort()"></b></a>
-      </template>
-      <template x-if="!routerHref()">
-        <span>Router <b x-text="routerLabel()">—</b></span>
-      </template>
-      <!-- Newer sessions that published no weights held the target, as
-           /swarm states it over its ring: here with the rail's other facts
-           about the target, not inside the panel beside the ring. The date
-           rides in the value so it cannot read as a second "since" beside
-           In force since. -->
-      <template x-if="recHeldBy()">
-        <span>Latest session <b><a class="rr-lnk" :href="recHref(recHeldBy())" x-text="recDate(recHeldBy())"></a></b></span>
-      </template>
-      <template x-if="recHeldBy()">
-        <span>Recommendation <b>Held since <span class="alp__nowrap" x-text="recDate(recSession)"></span></b></span>
-      </template>
-    </div>
 
-    <!-- One deposit, split into the sleeves it is allocated to. A donut, not
-         the fan this page carried while it was framed vault-first: the Vaults
-         section below carries recommended against applied against held, so
-         this only has to answer "what is the recipe". The ring underneath is the full 360, so a policy
-         whose weights do not add to 100 leaves the remainder unfilled instead
-         of being rescaled to look complete. -->
-    <!-- The skeleton is not decoration: it is the CLS fix. Everything here was
-         behind x-show="!loading", so the page painted headings over nothing and
-         then shoved them down when three feeds landed. It now holds the shape
-         and the row count from the first paint, and the real content crossfades
-         into it. No shimmer: a pulsing block is a decoration this brand does
-         not spend, and a still one reads as "not here yet" just as clearly. -->
-    <div class="alp__figslot" :class="!loading && !hasTargets() ? 'is-empty' : ''">
-    <div class="alp__split alp__sk" x-show="loading" x-cloak aria-hidden="true">
-      <div class="alp__skring"></div>
-      <div class="alp__skrows">
-        <div class="alp__skrow"><i class="alp__sk-b"></i><div><b class="alp__sk-b"></b><span class="alp__sk-b"></span></div></div>
-        <div class="alp__skrow"><i class="alp__sk-b"></i><div><b class="alp__sk-b"></b><span class="alp__sk-b"></span></div></div>
-        <div class="alp__skrow"><i class="alp__sk-b"></i><div><b class="alp__sk-b"></b><span class="alp__sk-b"></span></div></div>
-        <div class="alp__skrow"><i class="alp__sk-b"></i><div><b class="alp__sk-b"></b><span class="alp__sk-b"></span></div></div>
-      </div>
-    </div>
-
-    <!-- The weights in force as the ring every swarm page draws
-         (lib/sleeve-explorer.js), and where the money is against them: the
-         legend's columns are each sleeve's target, its vault's share of the
-         combined TVL, and the gap in points. Selecting a sleeve opens its
-         recipe, the assets inside it, and names the vault that holds it. -->
-    <div class="rr alp__ring alp__fade" x-show="hasTargets()" x-cloak>
-      <!-- Beside the ring, as /swarm sets its own: the latest recommendation,
-           why, and the way to its session. The ring is the target in force;
-           a recommendation is not the target until it is applied (RM-115),
-           and the Vaults table below sets each one against the other. -->
-      <div class="rr-split rr-split--rule">
-        <div>
-        <!-- The largest sleeve rests open, so its recipe shows without a hover. -->
-        <div class="rr-x" x-data="sleeveExplorer()" @keydown.escape.window="close()" @pointerleave="leave()"
-             x-effect="if (rest === null && explorerRows().length) rest = (explorerRows().find((r) => r.pct > 0) || explorerRows()[0]).key">
-          <div class="rr-mix">
-            <figure class="rr-ring" @pointerover="overRing($event)" @pointerout="cancelIntent()" @click="clickRing($event)">
-              <span class="sv__wdonut-host" role="img" :aria-label="`Target weights: ${explorerLabel()}`"
-                    x-html="explorerSvg()"
-                    x-effect="active(); $nextTick(() => syncArcs($el))"></span>
-              <figcaption>
-                <b x-show="activeRow()" x-text="activeRow() ? fmtPctTrim(activeRow().pct) : ''"></b>
-                <span x-text="activeRow() ? activeRow().label : ringRestLabel()"></span>
-              </figcaption>
-            </figure>
-            <div class="rr-legend" :class="hasActual() ? 'rr-legend--cols' : ''">
-              <template x-if="hasActual()">
-                <div class="rr-legend__head" aria-hidden="true"><span></span><span>Sleeve</span><span>Target</span><span>Actual</span><span>Drift</span></div>
-              </template>
-              <template x-for="r in explorerRows()" :key="r.key">
-                <button type="button" class="rr-legend__row" :data-sleeve-btn="r.key"
-                        :class="{ 'is-active': active() === r.key, 'is-zero': !r.pct, 'is-muted': active() && active() !== r.key }"
-                        :aria-expanded="pinned === r.key ? 'true' : 'false'" :aria-controls="`sleeve-${r.key}`"
-                        @pointerenter="preview(r.key, $event)" @pointerleave="cancelIntent()" @focus="preview(r.key)" @blur="leave()" @click="toggle(r.key)">
-                  <i data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i>
-                  <span><span class="rr-legend__l" x-text="r.label"></span><template x-if="hasActual() && bucketShort(r.label)"><span class="rr-legend__s" aria-hidden="true" x-text="bucketShort(r.label)"></span></template></span>
-                  <b x-text="fmtPctTrim(r.pct)"></b>
-                  <template x-if="hasActual()"><span class="rr-legend__was"><span class="rr-sr">Actual </span><span x-text="r.actual == null ? '—' : fmtPctTrim(r.actual)"></span></span></template>
-                  <template x-if="hasActual()"><span class="rr-legend__d"><span class="rr-sr" x-show="r.d">Drift </span><template x-if="r.d"><span class="alp__mv" :class="changeClass(r.d)" x-text="changeLabel(r.d)"></span></template></span></template>
-                </button>
-              </template>
-            </div>
-          </div>
-          <div class="rr-x__drawer" :class="activeRow() ? 'is-open' : ''" :inert="!activeRow()">
-            <div class="rr-x__clip">
-              <template x-if="panelRow()">
-                <div class="rr-x__panel" :id="`sleeve-${panelRow().key}`" role="region" :aria-label="`${panelRow().label} recipe`">
-                  <div class="rr-x__head">
-                    <p><i data-mark="series" :style="`background:${panelRow().hue}`" aria-hidden="true"></i><b x-text="panelRow().label"></b><template x-if="bucketNote(panelRow().key)"><span class="rm-tip"><button class="rm-tip__btn" type="button" :aria-label="`About ${panelRow().label}`">i</button><span class="rm-tip__bub" role="tooltip" x-text="bucketNote(panelRow().key)"></span></span></template></p>
-                    <!-- Its vault on the right. No Close: the breakdown rests on
-                         the largest sleeve, and Escape or the row lets go. -->
-                    <template x-if="vaultHref(panelRow().key)"><span class="alp__vault">Vault <a class="rr-lnk alp__vtok" :href="vaultHref(panelRow().key)" x-text="vaultSymbol(panelRow().key)"></a></span></template>
-                  </div>
-                  <table class="rr-table rr-x__assets">
-                    <thead><tr><th scope="col">Asset</th><th scope="col" class="q">% of sleeve</th><th scope="col" class="q">% of portfolio</th></tr></thead>
-                    <tbody>
-                      <template x-for="a in panelRow().assets" :key="a.key">
-                        <tr>
-                          <th scope="row"><i data-mark="series" :style="`background:${a.colour}`" aria-hidden="true"></i><span x-text="a.label"></span></th>
-                          <td class="q" x-text="fmtPctTrim(a.ofSleeve)"></td>
-                          <td class="q" x-text="fmtPctTrim(a.ofAllocation)"></td>
-                        </tr>
-                      </template>
-                      <template x-if="!panelRow().assets.length">
-                        <tr><td class="rr-table__empty" colspan="3"><span class="rr-empty__t">No assets published</span></td></tr>
-                      </template>
-                    </tbody>
-                  </table>
-                </div>
-              </template>
-            </div>
-          </div>
-          <span class="rr-sr" role="status" x-text="status"></span>
-        </div>
-        </div>
-        <div class="alp__rec" x-data="{ more: false }">
-          <template x-if="recSession">
-            <div>
-              <p class="rr-k rr-sub">Latest recommendation</p>
-              <template x-if="recRationale()">
-                <div>
-                  <template x-if="recRationaleLabel()">
-                    <p class="rr-k rr-sub" x-html="recRationaleLabel()"></p>
-                  </template>
-                  <div class="rr-prose" :class="!more && String(recRationale()).length > 480 ? 'is-clamped' : ''" style="--rr-lines:8"
-                       x-html="linkified(recRationale())"></div>
-                  <template x-if="String(recRationale()).length > 480">
-                    <button type="button" class="rr-more" @click="more = !more" :aria-expanded="more ? 'true' : 'false'">
-                      <span x-text="more ? 'Show less' : 'Read full rationale'"></span>
-                    </button>
-                  </template>
-                </div>
-              </template>
-              <template x-if="recTally().length">
-                <p class="rr-counts">
-                  <template x-for="x in recTally()" :key="x.stance">
-                    <span :style="`color:${stanceColor(x.stance)}`"><i :style="`background:${stanceColor(x.stance)}`" aria-hidden="true"></i><span x-text="x.stance"></span><b x-text="x.n"></b></span>
-                  </template>
-                  <em x-text="recTallyNote()"></em>
-                </p>
-              </template>
-              <a class="rr-cta" :href="recHref(recSession)">
-                <span x-text="`Read the ${recDate(recSession)} session`"></span><span aria-hidden="true">→</span>
-              </a>
-            </div>
-          </template>
-          <!-- None published is a fact; a read that failed is not "none". -->
-          <template x-if="recLoaded && !recSession">
-            <p class="rr-note" style="margin:0" x-text="recError ? 'Recommendation unavailable' : 'No recommendation published'"></p>
-          </template>
-        </div>
-      </div>
-    </div>
-
-    <!-- Empty, the donut is its bare track with the fact inside, as every
-         ring on the site draws one, and the slot gives up the height it held
-         for the loaded figure. -->
-    <figure class="rr-ring rr-ring--empty alp__nofig" x-show="!loading && !hasTargets()" x-cloak>
-      <svg class="sv__wdonut" viewBox="0 0 42 42" aria-hidden="true" focusable="false"><circle cx="21" cy="21" r="15.9155" fill="none" stroke="var(--color-border)" stroke-width="4"></circle></svg>
-      <figcaption><span class="rr-empty__t">Target weights unavailable</span></figcaption>
-    </figure>
-    </div>
-
-    <!-- The weights feed failing renders, rather than warning to a console:
-         the empty ring above says so. The vault feed's own states (stub,
-         stale, caught up late) are on the vault pages beside the positions
-         they describe, and its label on the Vaults heading. -->
-  </div>
-
-
-  <!-- ── § VAULTS ─────────────────────────────────────────────────────────
-       Where the recommendation meets execution: a leg vault per sleeve
-       (three: Hard Assets has none yet), behind a router that routes new deposits by its applied weights
-       and holds nothing itself. Recommended is the latest published
-       robotmoney-allocation recommendation; Target the weights in force, the
-       router's once it reports them and the published policy's until then
-       (Base today), the same targets the ring above draws; Actual each
-       vault's share of the vaults' combined TVL. Pending is recommended minus
-       target (a recommendation not applied; RM-97), drift actual
-       minus target (RM-115): on Base the ring's gap, both measured against
-       the policy. On the devnet the router's weights are the target, and the
-       fixture's policy is not what its router applied. With no target to read there is
-       no Target column and one Gap, actual minus recommended. Each figure
-       carries its dollars at the combined TVL: Actual's are the vault's TVL.
-       Every figure comes from one overview (lib/vault-data.js
-       normalizeOverview), so this table and each vault's page cannot
-       disagree.
-       Built from the research record's .rr-* parts inside the page's own
-       section shell. Static, not behind an x-if: the four rows paint from the
-       first frame with "—" and fill in, so nothing below them moves, and the
-       /vault redirect's scroll finds #vaults. No figure is written into the
-       markup: prerender inlines this fragment. On a phone the two gaps give
-       way (.rr-vaults__wide): each vault's page carries them. -->
-  <section class="alp__sec" id="vaults">
-    <!-- id="vault": the legacy anchor the deposit skill and the swarm's vault
-         row cite. -->
-    <div class="alp__sec-head alp__sec-head--bare" id="vault">
-      <h2 class="alp__h2">Vaults</h2>
-      <template x-if="vaultLabel()"><span class="rr-sec__aside" data-vault-label x-text="vaultLabel()"></span></template>
-    </div>
-    <div class="rr">
-      <p class="alp__empty" x-show="vaultError()" x-cloak>Vault data unavailable</p>
-      <div class="rr-meta rr-meta--lead" x-show="!vaultError()">
-        <span class="rr-meta__i">Combined TVL <b x-text="combinedLabel()">—</b></span>
-        <span class="rr-meta__i">Tracking error <b x-text="trackingErrorLabel()">—</b></span>
-        <span class="rr-meta__i">Recommendation
-          <template x-if="recState() === 'linked'"><b><a class="rr-lnk" :href="recommendationHref()" x-text="recommendationDate()"></a></b></template>
-          <template x-if="recState() === 'date'"><b x-text="recommendationDate()"></b></template>
-          <template x-if="recState() === 'none'"><b>No recommendation published</b></template>
-          <template x-if="recState() === 'unknown'"><b>—</b></template>
+  <div class="mpf__body rr">
+    <div id="allocation">
+      <div class="rr-meta mpf__meta">
+        <span class="rr-meta__i">In force since <b x-text="asOf() ? fmtDay(asOf()) : '–'">–</b></span>
+        <span class="rr-meta__i">Latest session
+          <template x-if="latest()"><a class="rr-lnk" :href="latest().href" x-text="fmtDay(latest().date)"></a></template>
+          <template x-if="!latest()"><b>–</b></template>
         </span>
-        <template x-if="released()"><span class="rr-meta__i">Released on chain <b x-text="released()"></b></span></template>
-        <span class="rr-meta__i">As of <b x-text="freshness()">—</b></span>
-        <span class="rr-meta__i">Network <b x-text="networkLabel()">—</b></span>
-        <a class="rr-meta__lnk" :href="`${vaultSubjectHref}#holdings`">Combined holdings</a>
+        <span class="rr-meta__i mpf__advice">Judge advised
+          <template x-if="call()">
+            <span class="rm-tip rm-tip--label"><button type="button" class="rm-tip__btn rm-tip__btn--text mpf__badgebtn"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${call()}`"><i aria-hidden="true"></i><span x-text="callLabel()"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="callTip()"></span></span>
+          </template>
+          <template x-if="!call()"><b x-text="latest() ? 'No judgement yet' : '–'">–</b></template>
+        </span>
+        <span class="rr-meta__i">Regime
+          <template x-if="regimeDot()"><i aria-hidden="true" :style="`background:${regimeDot()}`"></i></template>
+          <template x-if="regime()"><a class="rr-lnk" href="/regime" x-text="regimeLabel()"></a></template>
+          <template x-if="!regime()"><b>–</b></template>
+        </span>
+        <span class="rr-meta__i">Inception <b x-text="inceptionLabel()">–</b></span>
       </div>
 
-      <div class="rr-tablewrap rr-tablewrap--tips" x-show="!vaultError()">
-        <table class="rr-table rr-table--compact rr-vaults">
-          <thead>
-            <tr>
-              <th scope="col">Sleeve</th>
-              <!-- Each column says what it measures, and each gap how it is
-                   taken: the difference of the two columns it names. -->
-              <th scope="col" class="q">Recommended <span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="About Recommended">i</button><span class="rm-tip__bub" role="tooltip">The weights the swarm's latest recommendation set.</span></span></th>
-              <template x-if="threeLayers()"><th scope="col" class="q">Target <span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="About Target">i</button><span class="rm-tip__bub" role="tooltip">The weights in force: the published policy, until the vault router reports the weights it applied.</span></span></th></template>
-              <th scope="col" class="q">Actual <span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="About Actual">i</button><span class="rm-tip__bub" role="tooltip">Each vault's share of their combined value.</span></span></th>
-              <template x-if="threeLayers()"><th scope="col" class="q rr-vaults__wide">Pending <span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="About Pending">i</button><span class="rm-tip__bub" role="tooltip">Recommended minus target: the change the swarm's latest recommendation would make if it were applied.</span></span></th></template>
-              <template x-if="threeLayers()"><th scope="col" class="q rr-vaults__wide">Drift <span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="About Drift">i</button><span class="rm-tip__bub" role="tooltip">Actual minus target: how far what the vaults hold has moved from the weights in force.</span></span></th></template>
-              <template x-if="!threeLayers()"><th scope="col" class="q">Gap <span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="About Gap">i</button><span class="rm-tip__bub" role="tooltip">Actual minus recommended: how far what the vaults hold is from the swarm's latest recommendation.</span></span></th></template>
-            </tr>
-          </thead>
-          <tbody>
-            <template x-for="v in vaultRows()" :key="v.slug">
-              <tr>
-                <th scope="row">
-                  <i class="rr-dot" data-mark="series" :style="`background:${v.color}`" aria-hidden="true"></i><a class="rr-lnk" :href="v.href" x-text="v.name"></a>
-                  <small x-text="v.sub"></small>
-                </th>
-                <td class="q"><span x-text="v.recommended"></span><small x-text="v.recommendedUsd"></small></td>
-                <template x-if="threeLayers()"><td class="q"><span x-text="v.target"></span><small x-text="v.targetUsd"></small></td></template>
-                <td class="q" data-col="actual"><span x-text="v.actual"></span><small x-text="v.actualUsd"></small></td>
-                <!-- In percentage points with the sign, as every move on the
-                     site (lib/weight-change.js through gapParts): a zero gap is
-                     a reading, "0 pp"; a missing one is "—". -->
-                <template x-if="threeLayers()"><td class="q rr-vaults__wide"><span class="alp__mv" :class="v.pending.cls"><span x-text="v.pending.label"></span></span><small x-text="v.pendingUsd"></small></td></template>
-                <template x-if="threeLayers()"><td class="q rr-vaults__wide"><span class="alp__mv" :class="v.flow.cls"><span x-text="v.flow.label"></span></span><small x-text="v.flowUsd"></small></td></template>
-                <template x-if="!threeLayers()"><td class="q"><span class="alp__mv" :class="v.gap.cls"><span x-text="v.gap.label"></span></span><small x-text="v.gapUsd"></small></td></template>
-              </tr>
+      <template x-if="stale">
+        <p class="mpf__status mpf__status--row" role="status"><span x-text="staleText()"></span><button type="button" class="rr-btn mpf__btn" @click="load()" :disabled="retrying">Try again</button></p>
+      </template>
+
+      <section class="rr-sec" id="targets" aria-labelledby="targets-h">
+        <div class="rr-sec__head"><h2 class="rr-sec__h" id="targets-h">Target weights</h2></div>
+
+        <template x-if="loading && !ready()">
+          <div class="sv__skel mpf__skel" aria-hidden="true">
+            <div class="mpf__skelmix"><div class="sv__skel-box mpf__skelring"></div><div class="sv__skel-rows"><div class="sv__skel-row"></div><div class="sv__skel-row"></div><div class="sv__skel-row"></div><div class="sv__skel-row"></div><div class="sv__skel-row"></div></div></div>
+          </div>
+        </template>
+        <p class="rm-visually-hidden" role="status" x-text="loading ? 'Loading the model portfolio' : ''"></p>
+
+        <template x-if="failed()">
+          <div class="rr-empty rr-empty--chart rm-nodata"><p class="rm-nodata__h">No data available</p><p class="rr-empty__t">The model portfolio could not be loaded</p><button type="button" class="rr-btn mpf__btn" @click="load()" :disabled="retrying">Try again</button></div>
+        </template>
+
+        <template x-if="ready()">
+          <div>
+            <template x-if="changed()">
+              <div class="mpf__changed">
+                <p class="mpf__status" x-text="`The targets changed on ${fmtDay(asOf())}.`"></p>
+                <div class="rr-tablewrap"><table class="rr-table rr-table--compact">
+                  <thead><tr><th scope="col">Sleeve</th><th scope="col" class="q">Before</th><th scope="col" class="q">After</th><th scope="col" class="q">Change</th></tr></thead>
+                  <tbody>
+                    <template x-for="r in changed().rows" :key="r.bucket">
+                      <tr><th scope="row"><i data-mark="series" aria-hidden="true" :style="`background:${r.hue}`"></i><span x-text="r.name"></span></th><td class="q" x-text="fmtPct1(r.was)"></td><td class="q"><b x-text="fmtPct1(r.now)"></b></td><td class="q"><span class="alp__mv" :class="changeClass(r.diff)" x-text="changeLabel(r.diff)"></span></td></tr>
+                    </template>
+                  </tbody>
+                </table></div>
+              </div>
             </template>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
 
-  <!-- ── § HOW THE WEIGHTS ARE SET ────────────────────────────────────────
-       Closing context, and the page's only handoff. It opened the page for
-       one commit, where it put a third page's subject between the headline
-       and the weights: a reader arrives to see the allocation, not to be
-       taught the swarm. At the bottom it answers the question the numbers
-       raise on the way out, and points at the two pages that own the answer.
-
-       The mechanism only, and it is true of every session. What one session
-       decided is a fact about that session, and the ledger above reports it. -->
-  <section class="alp__sec alp__how" id="how-weights-are-set">
-    <div class="alp__sec-head alp__sec-head--bare">
-      <h2 class="alp__h2">How the weights are set</h2>
+            <!-- The ring and the table as one explorer, as the home page's ring
+                 and legend (lib/sleeve-explorer.js): a sleeve under the pointer,
+                 on the ring or in the table, holds its colour while the rest
+                 recede, and the ring's centre names it. -->
+            <div class="mpf__mix" x-data="sleeveExplorer()" @pointerleave="leave()" @keydown.escape.window="close()">
+              <figure class="rr-ring mpf__ring" :class="{ 'is-hot': active() }"
+                      @pointerover="overRing($event)" @pointerout="cancelIntent()" @click="clickRing($event)">
+                <span class="sv__wdonut-host" role="img" :aria-label="ringLabel()" x-html="ringSvg()" x-effect="active(); $nextTick(() => syncArcs($el))"></span>
+                <figcaption><b x-text="activeRow() ? fmtPct1(activeRow().pct) : `${fmtPct1(total()).replace('.0%', '%')}`"></b><span x-text="activeRow() ? activeRow().label : 'Targets'"></span></figcaption>
+              </figure>
+              <div>
+                <div class="rr-tablewrap rr-tablewrap--tips"><table class="rr-table mpf__targets">
+                  <thead><tr>
+                    <th scope="col">Sleeve</th>
+                    <th scope="col" class="rm-wide">Assets</th>
+                    <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button type="button" class="rm-tip__btn rm-tip__btn--text">Current</button><span class="rm-tip__bub" role="tooltip" x-text="targetTip()"></span></span></th>
+                    <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button type="button" class="rm-tip__btn rm-tip__btn--text">Swarm average</button><span class="rm-tip__bub" role="tooltip" x-text="avgTip()"></span></span></th>
+                    <th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button type="button" class="rm-tip__btn rm-tip__btn--text">Difference</button><span class="rm-tip__bub" role="tooltip" x-text="diffTip()"></span></span></th>
+                  </tr></thead>
+                  <tbody>
+                    <template x-for="r in compared()" :key="r.bucket">
+                      <tr :class="{ 'is-hot': active() === r.bucket, 'is-dim': active() && active() !== r.bucket }"
+                          @pointerenter="preview(r.bucket, $event)" @pointerleave="cancelIntent()" @click="toggle(r.bucket)">
+                        <th scope="row"><i data-mark="series" aria-hidden="true" :style="`background:${r.hue}`"></i><span x-text="r.name"></span><small class="mpf__holds-sm" x-text="r.holds"></small></th>
+                        <td class="mpf__holds rm-wide" x-text="r.holds"></td>
+                        <td class="q"><b x-text="fmtPct1(r.target)"></b></td>
+                        <td class="q" x-text="sessionsLoaded ? fmtPct1(r.avg) : ''"></td>
+                        <td class="q"><span class="alp__mv" :class="changeClass(r.diff)" x-text="sessionsLoaded ? changeLabel(r.diff) : ''"></span></td>
+                      </tr>
+                    </template>
+                  </tbody>
+                  <tfoot><tr><th scope="row">Total</th><td class="rm-wide"></td><td class="q" x-text="fmtPct1(total())"></td><td class="q" x-text="sessionsLoaded ? fmtPct1(avgTotal()) : ''"></td><td></td></tr></tfoot>
+                </table></div>
+                <p class="mpf__more"><a class="rr-lnk" :href="subjectHref">All sessions</a></p>
+              </div>
+            </div>
+          </div>
+        </template>
+      </section>
     </div>
-    <!-- The swarm page's steps, in the same blocks: one mechanism, one look. -->
-    <div class="rr-steps">
-      <div>
-        <p class="rr-k">Step 1</p>
-        <p class="rr-steps__t">The regime is read</p>
-        <p class="rr-steps__d">A daily risk-on / risk-off composite over the macro, on-chain and equity factor panels. Every take starts from the same reading.</p>
-      </div>
-      <div>
-        <p class="rr-k">Step 2</p>
-        <p class="rr-steps__t">Analysts file takes</p>
-        <p class="rr-steps__d">Each files a signed position with its reasoning, its sources and a confidence.</p>
-      </div>
-      <div>
-        <p class="rr-k">Step 3</p>
-        <p class="rr-steps__t">The judge reads the takes</p>
-        <p class="rr-steps__d">The judge reads every session, with no vote of its own. It explains where the takes agree and where they part, and advises whether to update the target or hold it.</p>
-      </div>
-      <div>
-        <p class="rr-k">Step 4</p>
-        <p class="rr-steps__t">A recommendation is published</p>
-        <p class="rr-steps__d">The window closes, the takes aggregate into one recommendation, and it publishes with its quorum, mean confidence and any advice from the judge.</p>
-      </div>
-    </div>
-    <p class="alp__how-links">
-      <a class="alp__nav" :href="historyHref">Recommendation history &rarr;</a>
-      <a class="alp__nav" href="/regime">Regime &rarr;</a>
-      <a class="alp__nav" href="/swarm">The swarm &rarr;</a>
-    </p>
-  </section>
 
+    <section class="rr-sec" id="history" aria-labelledby="history-h">
+      <div class="rr-sec__head"><h2 class="rr-sec__h" id="history-h">Target history</h2>
+        <div class="rm-chips" role="group" aria-label="Time range" x-show="chips().length > 1">
+          <template x-for="c in chips()" :key="c.key"><button type="button" class="rm-chip" :aria-pressed="rangeKey() === c.key ? 'true' : 'false'" @click="setRange(c.key)" x-text="c.label"></button></template>
+        </div>
+      </div>
+
+      <template x-if="loading && !model()"><div class="sv__skel" aria-hidden="true"><div class="sv__skel-box mpf__skelhist"></div></div></template>
+      <template x-if="!loading && !model()"><div class="rr-empty rr-empty--chart rm-nodata"><p class="rm-nodata__h">No data available</p><p class="rr-empty__t">The target history could not be loaded</p><button type="button" class="rr-btn mpf__btn" @click="load()" :disabled="retrying">Try again</button></div></template>
+
+      <template x-if="model()">
+        <div>
+          <figure class="rr-area mpf__hist">
+            <ul class="rr-area__legend mpf__advlegend" aria-label="The judge's advice, one point a session">
+              <template x-for="k in laneKeys()" :key="k"><li class="mpf__lgadv"><i aria-hidden="true" class="mpf__adv" :class="`is-${k}`"></i><span x-text="adviceText(k)"></span></li></template>
+            </ul>
+            <div class="rr-area__frame mpf__frame">
+              <span class="mpf__lanek" aria-hidden="true">Judge</span>
+              <div class="mpf__advlane" role="img" :aria-label="laneLabel()" @pointermove="hoverAt($event)" @pointerleave="hoverDay = null">
+                <template x-for="d in laneDots()" :key="d.date"><i class="mpf__adv" :class="[`is-${d.kind}`, hoverDay === d.date ? 'is-on' : ''].join(' ')" :style="`left:${d.left}%`"></i></template>
+              </div>
+              <!-- Each change is a tab on the chart with a rule through the bands. -->
+              <div class="mpf__marks" role="group" aria-label="Changes to the targets in force">
+                <template x-for="c in changes()" :key="c.date">
+                  <button type="button" class="mpf__mark" :class="c.left < 6 ? 'is-start' : c.left > 94 ? 'is-end' : ''" :data-change="c.i" :tabindex="markTab(c.i)" :aria-pressed="selected === c.i ? 'true' : 'false'" :aria-label="`Targets ${record()[c.i].from ? 'changed' : 'set'} ${fmtDay(c.date)}`" :style="`left:${c.left}%`" @click="pick(c.i)" @keydown="keyStep($event)" x-text="fmtDayShort(c.date)"></button>
+                </template>
+              </div>
+              <div class="rr-area__y" aria-hidden="true"><span style="top:0%">100%</span><span style="top:25%">75%</span><span style="top:50%">50%</span><span style="top:75%">25%</span><span style="top:100%">0%</span></div>
+              <div class="rr-area__plot" tabindex="0" role="img" :aria-label="historyLabel()" @keydown="keyStep($event)" @pointermove="hoverAt($event)" @pointerleave="hoverDay = null">
+                <div class="rr-area__svg mpf__bands" x-html="historySvg()"></div>
+                <template x-for="c in changes()" :key="`r-${c.date}`"><span class="mpf__rule" :class="selected === c.i ? 'is-on' : ''" :style="`left:${c.left}%`" aria-hidden="true"></span></template>
+                <template x-if="readout()">
+                  <div aria-hidden="true">
+                    <span class="rr-area__cross" :style="`left:${readout().left}%`"></span>
+                    <div class="rr-area__tip mpf__tip" :class="readout().left > 62 ? 'is-left' : ''" :style="`left:${readout().left}%`">
+                      <p class="rr-area__tip-h"><b x-text="fmtDay(readout().date)"></b><span>Targets</span></p>
+                      <ul><template x-for="w in readout().rows" :key="w.bucket"><li><i :style="`background:${w.hue}`"></i><span x-text="w.name"></span><b x-text="w.pct"></b></li></template></ul>
+                      <template x-if="readout().advice"><p class="mpf__tipadv"><i class="mpf__adv" :class="`is-${readout().kind}`"></i><span x-text="readout().advice"></span></p></template>
+                    </div>
+                  </div>
+                </template>
+              </div>
+              <div class="rr-area__x" aria-hidden="true">
+                <template x-for="t in model().ticks" :key="t.key"><span :class="t.cls" :style="`left:${t.left}%`" x-text="t.label"></span></template>
+              </div>
+            </div>
+            <ul class="rr-area__legend">
+              <template x-for="b in model().buckets" :key="b.bucket"><li><i aria-hidden="true" :style="`background:${b.hue}`"></i><span x-text="b.name"></span></li></template>
+            </ul>
+          </figure>
+
+        </div>
+      </template>
+
+      <div class="rr-block mpf__block">
+        <div class="rr-subhead"><h3 class="rr-subhead__h">Target changes</h3></div>
+        <div class="rr-tablewrap rr-tablewrap--tips"><table class="rr-table mpf__changes">
+          <thead><tr>
+            <th scope="col">In force from</th>
+            <template x-for="b in tableBuckets()" :key="b.bucket"><th scope="col" class="q rm-wide"><i data-mark="series" aria-hidden="true" :style="`background:${b.hue}`"></i><span x-text="b.name"></span></th></template>
+            <th scope="col"><span class="rm-tip rm-tip--label rm-tip--end"><button type="button" class="rm-tip__btn rm-tip__btn--text">Regime</button><span class="rm-tip__bub" role="tooltip">The market regime on the day these targets took effect.</span></span></th>
+          </tr></thead>
+          <template x-for="r in tableRows()" :key="r.c.date + r.i">
+            <tbody :class="selected === r.i ? 'is-open' : ''">
+              <tr class="mpf__chgrow" :class="selected === r.i ? 'is-on' : ''" @click="rowClick($event, r.i)">
+                <th scope="row"><button type="button" class="mpf__rowpick" :data-row="r.i" :aria-expanded="selected === r.i ? 'true' : 'false'" :aria-controls="`chg-${r.i}`" @click="selectChange(r.i)"><span class="mpf__chev" aria-hidden="true"></span><span x-text="fmtDay(r.c.date)"></span></button></th>
+                <template x-for="b in tableBuckets()" :key="b.bucket"><td class="q rm-wide" :class="r.c.weights[b.bucket] == null ? 'is-empty' : ''" x-text="r.c.weights[b.bucket] == null ? '–' : fmtPct1(r.c.weights[b.bucket])"></td></template>
+                <td class="mpf__regcell"><template x-if="regimeOn(r.c.date)"><span><i aria-hidden="true" :style="`background:${regimeHue(regimeOn(r.c.date))}`"></i><span x-text="regimeName(regimeOn(r.c.date))"></span></span></template><template x-if="!regimeOn(r.c.date)"><span class="mpf__muted">–</span></template></td>
+              </tr>
+              <!-- The change, opened under its row: the targets before and
+                   after as the same bar twice (.rm-mix, as the swarm pages
+                   compare weights), then each sleeve's change. -->
+              <template x-if="selected === r.i || folding === r.i">
+                <tr class="mpf__detailrow"><td :colspan="tableBuckets().length + 2" :id="`chg-${r.i}`">
+                  <div class="mpf__chg" :class="selected === r.i ? '' : 'is-folding'" :aria-hidden="selected === r.i ? null : 'true'" role="region" :aria-label="`Targets ${r.c.from ? 'changed' : 'set'} ${fmtDay(r.c.date)}`"><div class="mpf__chgin">
+                    <div class="rm-mix">
+                      <template x-for="bar in detailBars(r.c)" :key="bar.k">
+                        <div class="rm-mix__row" :class="bar.cmp ? 'rm-mix__row--cmp' : ''">
+                          <span class="rr-k rm-mix__k" x-text="bar.k"></span>
+                          <div class="rm-mix__bar" role="img" :aria-label="`${bar.k}: ${barLabel(bar.rows, 'pct')}`">
+                            <template x-for="s in bar.rows" :key="s.bucket"><span class="rm-mix__seg" data-mark="series" :class="segClass(s.pct) + (s.pct < 20 ? ' mpf__seg--md' : '')" :style="`--c:${s.hue};flex:${s.pct} 0 0`" x-text="segLabel(s.pct)"></span></template>
+                          </div>
+                        </div>
+                      </template>
+                    </div>
+                    <p class="mpf__chgfigs">
+                      <template x-for="s in changeRows(r.c)" :key="s.bucket">
+                        <span><i data-mark="series" aria-hidden="true" :style="`background:${s.hue}`"></i><span x-text="s.name"></span><template x-if="r.c.from"><span class="mpf__chgval" x-text="`${fmtPct1(s.was ?? 0)} → ${fmtPct1(s.now ?? 0)}`"></span></template><b :class="r.c.from ? `alp__mv ${changeClass(s.diff)}` : ''" x-text="r.c.from ? changeLabel(s.diff) : fmtPct1(s.now)"></b></span>
+                      </template>
+                    </p>
+                    <template x-if="r.c.source === 'session'"><p class="mpf__chgnote">Dated by the first session briefed with these targets.</p></template>
+                  </div></div>
+                </td></tr>
+              </template>
+            </tbody>
+          </template>
+          <template x-if="!record().length">
+            <tbody><tr><td class="rr-table__empty" colspan="7"><span class="rr-empty__t" x-text="loading ? 'Loading' : 'The target changes could not be loaded'"></span></td></tr></tbody>
+          </template>
+        </table></div>
+      </div>
+    </section>
+
+    <section class="rr-sec" id="performance" aria-labelledby="perf-h">
+      <div class="rr-sec__head"><h2 class="rr-sec__h" id="perf-h">Performance</h2></div>
+      <div class="mpf__perf">
+        <figure class="rr-area">
+          <figcaption class="rr-area__head mpf__perfhead"><h3 class="rr-subhead__h">Growth of $100</h3>
+            <div class="rm-chips" role="group" aria-label="Time range for growth of $100" x-show="perfChips().length > 1">
+              <template x-for="c in perfChips()" :key="c.key"><button type="button" class="rm-chip" :aria-pressed="perfRangeKey() === c.key ? 'true' : 'false'" @click="perfRange = c.key" x-text="c.label"></button></template>
+            </div>
+          </figcaption>
+          <div class="rr-empty rr-empty--chart rm-nodata mpf__perfempty"><p class="rm-nodata__h">No data yet</p><p class="rr-empty__t" x-text="asOf() ? `Targets in force since ${fmtDay(asOf())}` : 'No record of the targets in force'"></p></div>
+          <ul class="mpf__lg" role="group" aria-label="Lines shown">
+            <template x-for="l in lines" :key="l.key">
+              <li><button type="button" class="mpf__lgbtn" :aria-pressed="l.on ? 'true' : 'false'" :aria-disabled="lineDisabled(l) ? 'true' : null" :data-line="l.key" @click="flip(l.key)"><i aria-hidden="true" :style="lineSwatch(l.key)"></i><span x-text="l.label"></span></button></li>
+            </template>
+          </ul>
+        </figure>
+        <div>
+          <div class="rr-tablewrap"><table class="rr-table rr-table--compact"><caption class="rr-k">Total return</caption>
+            <thead><tr><th scope="col"><span class="rm-visually-hidden">Portfolio</span></th><template x-for="c in perfCols()" :key="c.key"><th scope="col" class="q" x-text="c.label"></th></template></tr></thead>
+            <tbody>
+              <template x-for="l in lines" :key="l.key"><tr><th scope="row" x-text="l.label"></th><td class="q">–</td><td class="q">–</td><td class="q">–</td></tr></template>
+            </tbody>
+          </table></div>
+          <div class="rr-tablewrap mpf__risk"><table class="rr-table rr-table--compact"><caption class="rr-k">Risk, model portfolio</caption><tbody>
+            <tr><th scope="row">Volatility, annualized</th><td class="q">–</td></tr>
+            <tr><th scope="row">Max drawdown</th><td class="q">–</td></tr>
+            <tr><th scope="row">Sharpe ratio</th><td class="q">–</td></tr>
+          </tbody></table></div>
+        </div>
+      </div>
+      <div class="mpf__backtest"><span><span class="rr-k mpf__inlinek">Backtest, hypothetical</span>Six optimizers, backtested since 2018.</span><a class="rr-lnk" href="/optimizers">Optimizers</a></div>
+    </section>
+
+    <section class="rr-sec" id="use" aria-labelledby="use-h">
+      <div class="rr-sec__head"><h2 class="rr-sec__h" id="use-h">Ways to use it</h2></div>
+      <div class="mpf__ways">
+        <div class="mpf__way"><span class="rr-k">Public data</span><b>Follow the published model</b><span>The targets in force and every session: its views, weights and judgement.</span><a class="mpf__cta mpf__cta--line" href="/docs/investment-swarm/api-reference">Read the API docs →</a></div>
+      </div>
+    </section>
+
+    <section class="rr-sec" id="how" aria-labelledby="how-h">
+      <div class="rr-sec__head"><h2 class="rr-sec__h" id="how-h">How the weights are set</h2></div>
+      <ol class="mpf__steps">
+        <li><span class="rr-k">Step 1</span><h3>The regime sets the risk-on share</h3><p>Thirty indicators in three panels give one regime a day. <span x-text="sharesLine()"></span></p><a class="rr-lnk" href="/regime">Regime</a></li>
+        <li><span class="rr-k">Step 2</span><h3>An optimizer splits it</h3><p>Crypto, US equities and gold, reset on the first trading day of each month.</p><a class="rr-lnk" href="/optimizers">Optimizers</a></li>
+        <li><span class="rr-k">Step 3</span><h3>The swarm recommends, the judge decides</h3><p>Analysts file signed weights; their mean is the swarm average. On Update, it becomes the targets in force.</p><a class="rr-lnk" :href="subjectHref">Sessions</a></li>
+      </ol>
+    </section>
+
+    <section class="rr-sec" id="info" aria-label="Important information" x-data="{ open: location.hash === '#info' }">
+      <div class="rr-disc" :class="open ? 'is-open' : ''">
+        <button type="button" class="rr-disc__btn" aria-controls="info-a" :aria-expanded="open ? 'true' : 'false'" @click="open = !open"><span>Important information</span></button>
+        <div class="rr-disc__anim" id="info-a" role="region" aria-label="Important information"><div class="rr-disc__clip"><div class="rr-disc__body mpf__info">
+          <dl class="mpf__info-list">
+            <div><dt>Information only</dt><dd>Published by RM Protocol Labs, Inc. (Robot Money). Not an offer to sell or a request to buy any security, token or other financial product. Not investment, legal, tax or accounting advice.</dd></div>
+            <div><dt>Performance</dt><dd>Of the published targets, not of an account, before costs and taxes.</dd></div>
+            <div><dt>Backtests</dt><dd>Hypothetical: today's rules on past prices, with hindsight, at an assumed 0.1% per trade. Past results, real or hypothetical, do not predict future ones.</dd></div>
+            <div><dt>AI agents</dt><dd>Can be wrong. Their views are inputs to the model portfolio, not advice.</dd></div>
+            <div><dt>Risk of loss</dt><dd>Crypto assets, stablecoins, lending apps and smart contracts can lose some or all of their value: code errors, attacks, failed price feeds, a stablecoin losing its peg.</dd></div>
+            <div><dt>Third-party data</dt><dd>Believed reliable, not guaranteed. Names belong to their owners and imply no endorsement.</dd></div>
+          </dl>
+        </div></div></div>
+      </div>
+    </section>
+  </div>
 </section>
-
-<style>
-/* /allocation — page-local styles. `alp__` is this page; `a2-hero*` above is
-   the shared hero component, whose offset, size and typeface are pinned in
-   assets/css/components.css. No hex is introduced here that is not already a
-   token in tokens.css. */
-
-.alp {
-  max-width: 1180px;
-  margin: 0 auto;
-  padding: 0 1.5rem 6rem;
-  color: var(--color-text);
-}
-
-/* ── shared hero component ─────────────────────────────────────────────── */
-/* Full-bleed: breaks out of the .alp content band. The offset, size and
-   typeface of .a2-hero__title come from components.css and are deliberately
-   not restated here. */
-.a2-hero {
-  position: relative;
-  width: 100vw;
-  margin-left: calc(50% - 50vw);
-  margin-right: calc(50% - 50vw);
-  min-height: 52vh;
-  display: flex;
-  align-items: center;
-  overflow: hidden;
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-void);
-  margin-bottom: 3rem;
-}
-.a2-hero__inner {
-  position: relative;
-  z-index: 2;
-  width: 100%;
-  max-width: 80rem;
-  margin-inline: auto;
-  padding: 2.5rem 1.5rem;
-}
-.a2-hero__viz { position: absolute; inset: 0; z-index: 0; }
-.a2-hero__viz canvas { display: block; width: 100%; height: 100%; }
-/* Hero legibility. The lede sits over a live mesh, and a bright node passing
-   behind a glyph is worse than the average contrast suggests. A FLAT veil, not
-   the bottom-fade gradient this page used to carry: the covenant does not
-   spend a gradient on a scrim, and a uniform one reads the same everywhere. */
-.a2-hero__viz::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: rgba(6, 8, 12, 0.45);
-}
-.a2-hero__lede {
-  color: var(--color-text-muted);
-  font-size: 1rem;
-  line-height: 1.6;
-  margin: 1rem 0 0;
-  max-width: 44rem;
-}
-.a2-grad {
-  color: var(--color-text);
-  font-style: normal;
-  font-family: var(--font-display);
-  font-weight: 700;
-}
-
-/* ── how the weights are set: the closing section ──────────────────────── */
-/* A rule above it, because it is a change of subject rather than one more
-   thing about the allocation: everything above reports the weights, and this
-   explains where they come from. The steps sit in the same auto-fit grid as
-   the two rails, so the page has one grid and not three. */
-.alp__how { border-top: 1px solid var(--color-border); padding-top: 1.75rem; }
-/* Its own top margin: no section on this page carries a sub under its heading. */
-.alp__how-links { display: flex; flex-wrap: wrap; gap: 1.5rem; margin: 1.75rem 0 0; }
-
-/* ── weights in force ──────────────────────────────────────────────────── */
-.alp__force { border-bottom: 1px solid var(--color-border); padding-bottom: 2rem; }
-/* The slot, not the figure. Skeleton, figure and empty state are three
-   elements taking turns in the same place, so a reservation on any one of them
-   is gone the moment another is showing — which is exactly when the swap
-   happens and everything below jumps.
-   All three share ONE grid cell, which is what actually removes the shift: the
-   slot is as tall as its tallest child whether that child is showing or not,
-   so the swap changes nothing. The floor only has to cover the case where the
-   skeleton is shorter than the figure, which is the stacked phone layout. */
-.alp__figslot { display: grid; min-height: 15.7rem; }
-.alp__figslot > * { grid-area: 1 / 1; align-self: start; }
-@media (max-width: 679px) { .alp__figslot { min-height: 30.2rem; } }
-/* Provenance is a fact about the weights, so it sits in the rail with the
-   other facts about them rather than in a pill of its own. */
-.alp__chip { text-transform: none; }
-
-/* The ring and its legend are the shared research-record figure (.rr-mix in
-   views.css). The skeleton holds the same shape: the ring's track, then the
-   legend's rows, side by side where there is room. */
-.alp__ring, .alp__split { margin: 1.6rem 0 0; }
-/* The legend and the recipe are tracked to the ring they key: across a wide
-   page their figures would sit a thousand pixels from their names, a lookup
-   rather than a read. */
-.alp__ring .rr-x { max-width: 44rem; }
-/* The ring and its four-column legend want more of the row than /swarm's
-   three-column one; the recommendation beside it is prose and wraps. */
-.alp__ring > .rr-split { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
-@media (max-width: 860px) { .alp__ring > .rr-split { grid-template-columns: minmax(0, 1fr); } }
-.alp__split { display: grid; gap: 1.5rem 2.25rem; align-items: center; grid-template-columns: 11.5rem minmax(0, 1fr); }
-@media (max-width: 679px) { .alp__split { grid-template-columns: 1fr; } }
-
-/* The meta rail that replaced it: one line of facts, none of which is a
-   figure that does not exist yet. */
-/* A GRID, not a wrapping flex row. How many lines a flex row wraps to depends
-   on how long its values are, so this rail grew the moment "—" became
-   "$231.51" and shoved the figure below it down: 0.18 of layout shift on a
-   phone, all of it from one line of text getting longer. Fixed tracks make the
-   row count a function of the viewport alone. */
-.alp__meta {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-  gap: 0.75rem 1.5rem; margin: 1rem 0 0;
-  font-family: var(--font-mono); font-size: 0.7rem; text-transform: uppercase;
-  letter-spacing: 0.12em; color: var(--color-text-muted);
-}
-.alp__meta b {
-  display: block; margin-top: 0.25rem; color: var(--color-text); font-weight: 500;
-  text-transform: none; letter-spacing: 0.02em; font-size: 0.875rem;
-}
-
-/* ── sections ──────────────────────────────────────────────────────────── */
-.alp__sec { margin-top: 3rem; }
-.alp__sec-head {
-  display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap;
-  gap: 0.5rem 1rem; margin-bottom: 0.25rem;
-}
-/* A heading with nothing between it and its content keeps that distance itself. */
-.alp__sec-head--bare { margin-bottom: 1.25rem; }
-.alp__h2 {
-  font-family: var(--font-display); font-weight: 700; text-transform: uppercase;
-  font-size: clamp(1.15rem, 3vw, 1.9rem); line-height: 1.05; letter-spacing: -0.01em;
-  margin: 0; color: var(--color-text);
-}
-.alp__figslot.is-empty { min-height: 0; }
-.alp__nofig { justify-self: start; margin-top: 1.5rem; }
-/* .alp__nav is a place to go: the section action and the links under How the
-   weights are set. Mono, tracked, quiet until you reach for it, when it and its
-   rule take the full text colour. Inline links are the shared .rr-lnk
-   (views.css). */
-.alp__nav {
-  font-family: var(--font-mono); font-size: 0.6rem; text-transform: uppercase;
-  letter-spacing: 0.13em; color: var(--color-text-soft); text-decoration: none;
-  /* The link rule at rest: at border-light these read as labels rather than
-     as links. */
-  border-bottom: 1px solid var(--color-link-line); padding-bottom: 0.25rem;
-  transition: color 150ms var(--ease-out-expo), border-color 150ms var(--ease-out-expo);
-}
-.alp__nav:hover, .alp__nav:focus-visible { color: var(--color-text); border-bottom-color: var(--color-link); }
-.alp__nav:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
-/* The router is one more fact about the weights, so it reads as a rail item
-   and not as a link sitting in a row of labels: the link rule sits under the
-   address alone, and takes the full text colour on hover. */
-.alp__nav--addr {
-  color: inherit; text-decoration: none;
-  transition: color 150ms var(--ease-out-expo);
-}
-/* An address is case-sensitive: EIP-55 checksums live in its capitalisation.
-   inline-block so the rule under it hugs the address instead of running the
-   width of the track, and a step down in size so 18 characters sit inside one
-   track rather than over the edge of the rail. */
-.alp__nav--addr b {
-  display: inline-block; max-width: 100%; font-size: 0.8rem; letter-spacing: 0.02em;
-  border-bottom: 1px solid var(--color-link-line);
-  transition: border-color 150ms var(--ease-out-expo);
-}
-.alp__nav--addr:hover b, .alp__nav--addr:focus-visible b { border-bottom-color: var(--color-link); }
-.alp__nav--addr:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
-/* A date breaks before it, never inside it. */
-.alp__nowrap { white-space: nowrap; }
-/* A session date in the rail links as every inline link on the site does,
-   monochrome over its hairline (.rr a.rr-lnk, whose scope the rail is outside). */
-.alp__meta a.rr-lnk { color: var(--color-link); text-decoration: none; border-bottom: 1px solid var(--color-link-line);
-  transition: border-color 100ms var(--ease-out-expo); }
-.alp__meta a.rr-lnk:hover, .alp__meta a.rr-lnk:focus-visible { border-bottom-color: var(--color-link); }
-.alp__meta a.rr-lnk:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
-
-/* ── motion, and the skeleton that removes the layout shift ─────────────── */
-/* 100/300/500: 150ms for feedback, 300ms for a layout change like the
-   disclosure. Exponential easing, never bounce. Only opacity and
-   grid-template-rows move; nothing here animates width, height or margin. */
-.alp__fade { animation: alp-in 300ms var(--ease-out-expo) both; }
-@keyframes alp-in { from { opacity: 0; } to { opacity: 1; } }
-
-/* Placeholder blocks, still and quiet. They carry the row count and the
-   geometry so the page does not resize under the reader when the feeds land.
-   No shimmer: a pulsing block is a decoration this brand does not spend, and a
-   still one reads as "not here yet" just as clearly. */
-.alp__sk { pointer-events: none; }
-.alp__sk-b { display: block; background: var(--color-surface-light); }
-/* The ring's track at the size the shared ring draws it (a 42-unit viewBox at
-   11.5rem: the track's diameter is 0.853 of the box, its stroke 4 units). */
-.alp__skring {
-  width: 9.8rem; aspect-ratio: 1; margin: 0.85rem;
-  border-radius: 50%; border: 1.1rem solid var(--color-surface-light);
-}
-.alp__skrows { display: grid; gap: 0; }
-.alp__skrow {
-  display: grid; grid-template-columns: 0.7rem 1fr; gap: 0 0.8rem; align-items: start;
-  padding: 0.3rem 0.4rem; border-bottom: 1px solid var(--color-border);
-}
-.alp__skrow:first-child { border-top: 1px solid var(--color-border); }
-.alp__skrow i { width: 0.7rem; height: 0.7rem; margin-top: 0.36rem; }
-.alp__skrow b { width: 11rem; height: 0.95rem; margin: 0.1rem 0 0.5rem; }
-.alp__skrow span { width: 16rem; height: 0.72rem; margin-bottom: 0.35rem; }
-
-@media (prefers-reduced-motion: reduce) {
-  .alp__fade { animation: none; }
-  .alp__nav, .alp__nav--addr, .alp__nav--addr b { transition: none !important; }
-}
-
-/* An ERC-4626 share symbol is case-carrying: rmUSDC is not RMUSDC. */
-.alp__vtok { letter-spacing: 0.02em; }
-.alp__vault { font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
-</style>
