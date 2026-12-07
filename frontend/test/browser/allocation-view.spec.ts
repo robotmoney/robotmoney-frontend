@@ -100,7 +100,12 @@ const sessions = () => [
   session("2026-06-13", "hold", "risk_off", { referenceAllocation: OLD_REF }),
 ];
 
+// The fixtures run to 2 Dec 2026, and the page's ranges (1M, 3M) count back from today:
+// the page reads them on a fixed day, so a test cannot change with the calendar.
+export const TODAY = new Date("2026-12-03T12:00:00Z");
+
 async function stub(page: Page, { dto, rows }: { dto?: unknown | null; rows?: unknown[] | null } = {}) {
+  await page.clock.setFixedTime(TODAY);
   for (const [url, file] of Object.entries(vendorScripts)) {
     await page.route(url, (route) => route.fulfill({ path: join(process.cwd(), file), contentType: "application/javascript" }));
   }
