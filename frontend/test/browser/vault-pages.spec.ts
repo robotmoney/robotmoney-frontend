@@ -24,8 +24,20 @@ const SLEEVE_RGB = {
   usEquities: "rgb(155, 123, 240)",  // US equities, violet (since 4 Dec)
   commodities: "rgb(240, 220, 160)", // Gold
 };
+// The hues a holding takes when its sleeve's hue is spoken for or it has none
+// (subject.js ASSET_HUES; David, 5 Dec: no two holdings share a hue).
+const ASSET_RGB = [
+  "rgb(155, 123, 240)", // violet
+  "rgb(232, 166, 64)",  // sand
+  "rgb(240, 220, 160)", // gold
+  "rgb(16, 185, 129)",  // emerald
+  "rgb(156, 255, 210)", // mint
+  "rgb(181, 224, 90)",  // lime
+  "rgb(95, 179, 161)",  // teal
+  "rgb(255, 122, 41)",  // beacon
+];
 // The hues a series mark on these pages may wear.
-const VAULT_HUES = Object.values(SLEEVE_RGB);
+const VAULT_HUES = [...new Set([...Object.values(SLEEVE_RGB), ...ASSET_RGB])];
 
 const vendorScripts = {
   "https://cdn.jsdelivr.net/npm/alpinejs@3.14.9/dist/cdn.min.js":
