@@ -89,6 +89,8 @@ export interface ApiIndicator {
 export interface ApiRow {
   date: string;
   composite: number | null;
+  /** v5 only: the composite's rank among every day since inception, the series the label is cut on; null or absent under v3 and v4 */
+  compositeRank?: number | null;
   regime: string | null;
   version?: string;
   macroIndex?: number | null;
@@ -179,6 +181,8 @@ export interface Facts {
   model: string;
   stale: boolean | null;
   composite: number;
+  /** v5's rank of the composite since inception, which the label is cut on; null when the label is cut on the composite */
+  compositeRank: number | null;
   label: string | null;
   /** how the composite is built, in one sentence */
   compositeRule: string;
@@ -233,11 +237,12 @@ export function ordinal(p: number): string {
 
 /** The methodologies production serves, by the name the API gives them (`version` on every row, and `methodology`
  *  on a response that asks for one), and how each builds the composite from its panel indices:
- *  - `mean`: the average of the panels in it (v3 averages macro and on-chain; v4 the panels its rows list);
- *  - `ranked-mean`: that average, ranked against every day of the model's record since 2018 (v5).
+ *  - `mean`: the average of the panels in it (v3 averages macro and on-chain; v4 and v5 the panels their rows list);
+ *  - `mean-ranked-label`: that average as the composite, with the label cut on its rank since inception, which the
+ *    API serves beside it as `compositeRank` (v5, issue 1798).
  *  `v*` names are reserved for these; every other model is an experiment named `experiment-<name>`. A name not in
  *  this table is refused: its rule is unknown, and a read must not guess it. */
-export const METHODOLOGIES: Readonly<Record<string, "mean" | "ranked-mean">> = { v3: "mean", v4: "mean", v5: "ranked-mean" };
+export const METHODOLOGIES: Readonly<Record<string, "mean" | "mean-ranked-label">> = { v3: "mean", v4: "mean", v5: "mean-ranked-label" };
 export const DEPLOYED_MODELS: readonly string[] = Object.keys(METHODOLOGIES);
 export const isExperiment = (model: string): boolean => /^experiment-[a-z0-9]+(-[a-z0-9]+)*$/.test(model);
 
@@ -249,14 +254,14 @@ export function modelOf(r: ApiRow): string {
 }
 
 /**
- * The panels in the composite. A `mean` methodology computes every panel but averages some: find the set whose mean is
- * the composite. A `ranked-mean` methodology or an experiment transforms that mean (ranks it, for example), so the
- * composite cannot be matched; it uses the panels its row lists.
+ * The panels in the composite. A production methodology computes every panel but averages some: find the set whose
+ * mean is the composite. An experiment may transform that mean (ranks it, for example), so its composite cannot be
+ * matched; it uses the panels its row lists.
  */
 export function includedPanels(r: ApiRow): Panel[] {
   const model = modelOf(r);
   const listed = (r.panels ?? []).filter((p): p is Panel => (PANELS as readonly string[]).includes(p));
-  if ((isExperiment(model) || METHODOLOGIES[model] === "ranked-mean") && listed.length) return listed;
+  if (isExperiment(model) && listed.length) return listed;
   const candidates: Panel[][] = [["macro", "onchain"], ["macro", "onchain", "factor"], listed];
   for (const set of candidates) {
     const m = mean(set.map((p) => panelIndex(r, p)).filter(isNum));
@@ -265,11 +270,11 @@ export function includedPanels(r: ApiRow): Panel[] {
   throw new Error(`model ${r.version ?? "unknown"}, ${r.date}: no set of panels averages to the composite ${r.composite}, so the panels in the composite are unknown`);
 }
 
-function compositeRule(model: string, included: Panel[], composite: number): string {
+function compositeRule(model: string, included: Panel[], rank: number | null): string {
   const names = included.map((p) => PANEL_NAME[p].toLowerCase());
   const list = names.length > 2 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names.join(" and ");
   if (isExperiment(model)) return `This is an experiment, not a deployed model. Its composite is built from the ${list} panels by the experiment's own rule, which may not be their plain average.`;
-  if (METHODOLOGIES[model] === "ranked-mean") return `The composite is the average of the ${list} indices, each a weighted average of its indicators' percentiles, ranked against every day of the model's record since 2018: today's ${composite.toFixed(2)} means the average is higher than on about ${Math.round(composite * 100)}% of those days.`;
+  if (METHODOLOGIES[model] === "mean-ranked-label") return `The composite is the average of the ${list} indices, each a weighted average of its indicators' percentiles. The label is cut on the composite's rank against every day of the model's record since 2018${rank === null ? ", which this response does not carry" : `: today's rank ${rank.toFixed(2)} means the composite is higher than on about ${Math.round(rank * 100)}% of those days`}.`;
   return `The composite is the average of the ${list} indices, each a weighted average of its indicators' percentiles.`;
 }
 
@@ -279,6 +284,7 @@ export function facts(res: ApiResponse, source: Source): Facts {
   if (!L || !isNum(L.composite)) throw new Error("the response has no latest composite");
   const model = modelOf(L);
   const included = includedPanels(L);
+  const rank = METHODOLOGIES[model] === "mean-ranked-label" && isNum(L.compositeRank) ? L.compositeRank : null;
   const hist = (res.history ?? []).filter((h) => isNum(h.composite)).sort((a, b) => (a.date < b.date ? -1 : 1));
   const back = (days: number): ApiRow | undefined => {
     const t = Date.parse(L.date) - days * 864e5;
@@ -341,8 +347,8 @@ export function facts(res: ApiResponse, source: Source): Facts {
   const panelMoves = panels.filter((p) => p.change30 !== null && Math.abs(p.change30) >= 0.05).map((p) => ({ panel: p.panel, included: p.included, change30: p.change30! }));
   const research: Facts["research"] = { window: { from, to: L.date }, drivers, panelMoves };
   return {
-    source, experiment: isExperiment(model), asOf: L.date, model, stale: res.staleness?.stale ?? null, composite: L.composite, label: L.regime,
-    compositeRule: compositeRule(model, included, L.composite), included, panelMean: meanOf(L), history, panels, indicators,
+    source, experiment: isExperiment(model), asOf: L.date, model, stale: res.staleness?.stale ?? null, composite: L.composite, compositeRank: rank, label: L.regime,
+    compositeRule: compositeRule(model, included, rank), included, panelMean: meanOf(L), history, panels, indicators,
     pullingDown, holdingUp, research,
   };
 }
@@ -368,7 +374,7 @@ export function markdown(x: Facts): string {
       : `Source: ${x.source.ref}. **Not the live production regime:** a saved file or another URL. Say so in the headline of the read.`, "");
   if (x.stale) out.push("**The data is stale: the response says the snapshot has not refreshed.**", "");
   else if (x.stale === null) out.push("**The response has no staleness check.** Confirm the as-of date is the date you meant before you write the read.", "");
-  out.push(`- Composite: **${x.composite.toFixed(2)}**, label **${LABEL[x.label ?? ""] ?? x.label ?? "none"}**. Labels are cut at 0.33 and 0.67.`);
+  out.push(`- Composite: **${x.composite.toFixed(2)}**, label **${LABEL[x.label ?? ""] ?? x.label ?? "none"}**. ${x.compositeRank === null ? "Labels are cut at 0.33 and 0.67." : `Composite rank since inception **${x.compositeRank.toFixed(2)}**: labels are cut on the rank at 0.33 and 0.67, not on the composite.`}`);
   out.push(`- ${x.compositeRule}`);
   if (x.experiment && x.panelMean !== null) out.push(`- The 1/n mean of the included panels today: ${x.panelMean.toFixed(3)}.`);
   if (x.history) {

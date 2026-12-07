@@ -68,14 +68,23 @@ describe("regime-read on the deployed model", () => {
     expect(includedPanels({ ...row(0.5), version: "v4" })).toEqual(["macro", "onchain", "factor"]);
     expect(() => includedPanels({ ...row(0.31), version: "v4" })).toThrow(/no set of panels averages to the composite/);
   });
-  test("v5 ranks the mean, so it cannot be matched: it uses the panels its row lists, and says how it is built", () => {
-    expect(METHODOLOGIES.v5).toBe("ranked-mean");
-    expect(includedPanels({ ...row(0.1), version: "v5" })).toEqual(["macro", "onchain", "factor"]);
-    const v5: ApiResponse = { ...res, latest: { ...res.latest, version: "v5" }, history: res.history.map((h) => ({ ...h, version: "v5" })) };
+  test("v5's composite is the mean of its panels, found by matching, and its label is cut on compositeRank (issue 1798)", () => {
+    expect(METHODOLOGIES.v5).toBe("mean-ranked-label");
+    expect(includedPanels({ ...row(0.5), version: "v5" })).toEqual(["macro", "onchain", "factor"]);
+    expect(() => includedPanels({ ...row(0.1), version: "v5" })).toThrow(/no set of panels averages to the composite/);
+    const L = res.latest;
+    const v5mean = (L.panels ?? []).length ? includedPanels({ ...L, version: "experiment-x" }) : [];
+    const panelMean = v5mean.map((p) => (L as any)[`${p}Index`] as number).reduce((a, b) => a + b, 0) / v5mean.length;
+    const latest = { ...L, version: "v5", composite: panelMean, compositeRank: 0.31 };
+    const v5: ApiResponse = { ...res, latest, history: res.history.map((h) => ({ ...h, version: "v5" })) };
     const x = facts(v5, describeSource("https://robotmoney.network/api/dashboards/regime-snapshots?range=400&methodology=v5"));
-    expect(x.included).toEqual(["macro", "onchain", "factor"]);
-    expect(x.compositeRule).toContain("ranked against every day of the model's record since 2018");
-    expect(x.compositeRule).toContain(`today's ${res.latest.composite!.toFixed(2)}`);
+    expect(x.included).toEqual(v5mean);
+    expect(x.compositeRank).toBe(0.31);
+    expect(x.compositeRule).toContain("The label is cut on the composite's rank against every day of the model's record since 2018");
+    expect(x.compositeRule).toContain("today's rank 0.31");
+    expect(markdown(x)).toContain("Composite rank since inception **0.31**: labels are cut on the rank at 0.33 and 0.67, not on the composite.");
+    const noRank = facts({ ...v5, latest: { ...latest, compositeRank: null } }, describeSource("https://robotmoney.network/api/dashboards/regime-snapshots?range=400&methodology=v5"));
+    expect(noRank.compositeRule).toContain("which this response does not carry");
     expect(markdown(x)).toContain("methodology v5 as asked");
     expect(markdown(x)).toContain("may be published beside the regime the site shows");
   });
