@@ -66,9 +66,6 @@
           <template x-if="latestPublished()">
             <span class="rr-meta__i">Latest published <a class="rr-lnk" :href="sessionHref(latestPublished())" x-text="fmtDay(whenOf(latestPublished()))"></a></span>
           </template>
-          <template x-if="nextSessionAt">
-            <span class="rr-meta__i">Next session <b x-text="fmtDayTime(nextSessionAt)"></b></span>
-          </template>
         </div>
 
         <!-- THE MODEL PORTFOLIO. Its latest session against the targets in
@@ -205,9 +202,11 @@
           </template>
         </section>
 
-        <!-- THE BOOKS. One row per portfolio the swarm reviews: what it is and
-             how its latest review came out. Built from published sessions, so
-             it is empty until one is published, and says so in its one row. -->
+        <!-- THE BOOKS. One row per listed portfolio the swarm reviews: what it
+             is and how its latest review came out. Since 7 Dec the site lists
+             the Model Portfolio alone, which has its own block above, so the
+             section stands down until another portfolio is listed. -->
+        <template x-if="portfolios().length">
         <section class="rr-sec" id="portfolios" aria-labelledby="port-h">
           <div class="rr-sec__head">
             <h2 class="rr-sec__h" id="port-h">Portfolio reviews</h2>
@@ -249,24 +248,23 @@
                     </td>
                   </tr>
                 </template>
-                <template x-if="!portfolios().length">
-                  <tr><td class="rr-table__empty" colspan="5"><span class="rr-empty__t">No portfolio reviewed yet</span></td></tr>
-                </template>
               </tbody>
             </table>
           </div>
         </section>
+        </template>
 
-        <!-- THE RECOMMENDATION HISTORY, across every subject: the same row a
-             subject page lists, with the subject named. The Subject column
-             drops while a chip filters to one subject: the pressed chip names
-             it. The session page is one click away. -->
+        <!-- THE RECOMMENDATION HISTORY, across every listed subject: the same
+             row a subject page lists. The chips and the Subject column show
+             only when it spans more than one subject, and the column drops
+             while a chip filters to one: the pressed chip names it. The
+             session page is one click away. -->
         <section class="rr-sec" id="history" aria-labelledby="hist-h">
           <div class="rr-sec__head">
             <h2 class="rr-sec__h" id="hist-h">Recommendation history</h2>
             <template x-if="sessionsTruncated"><span class="rr-sec__aside" x-text="`Latest ${publishedSessions().length} sessions`"></span></template>
           </div>
-          <div class="mp-filter" x-show="sessionFilters().length" x-cloak>
+          <div class="mp-filter" x-show="multiSubject()" x-cloak>
             <button type="button" class="mp-chip" :class="{ 'is-on': subjectFilter === null }"
                     @click="subjectFilter = null; shown = 20" :aria-pressed="subjectFilter === null">
               All <span class="mp-chip__n" x-text="publishedSessions().length"></span>
@@ -284,7 +282,7 @@
               <thead>
                 <tr>
                   <th scope="col">Session</th>
-                  <th scope="col" x-show="!subjectFilter">Subject</th>
+                  <th scope="col" x-show="!subjectFilter && multiSubject()">Subject</th>
                   <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Swarm view</button><span class="rm-tip__bub" role="tooltip" x-text="swarmViewTip"></span></span></th>
                   <th scope="col"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Judge advised</button><span class="rm-tip__bub" role="tooltip" x-text="adviceTip"></span></span></th>
                 </tr>
@@ -298,7 +296,7 @@
                       <a class="rr-lnk" :href="sessionHref(s)" x-text="fmtDay(whenOf(s))"></a>
                       <small x-text="[rowTime(s), viewsOf(s)].filter(Boolean).join(' · ')"></small>
                     </th>
-                    <td class="rr-table__text rr-hist__subj" x-show="!subjectFilter"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(s.subjectId || '')}`" x-text="sessionSubjectName(s)"></a></td>
+                    <td class="rr-table__text rr-hist__subj" x-show="!subjectFilter && multiSubject()"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(s.subjectId || '')}`" x-text="sessionSubjectName(s)"></a></td>
                     <td><span class="sw__lbl">Swarm view</span>
                       <template x-if="lean(s)">
                         <span class="rm-tip rm-tip--label"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${leanLabel(s)}: what it means`"><span class="sv__stance-badge" :style="leanBadgeStyle(s)"><i x-show="leanStance(s)" :style="leanDotStyle(s)"></i><span x-text="leanLabel(s)"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="viewTip(s)"></span></span>
@@ -336,7 +334,7 @@
           <div class="rr-tablewrap rr-tablewrap--tips">
             <table class="rr-table rr-table--compact rr-members">
               <thead>
-                <tr><th scope="col">Analyst</th><th scope="col">Operator</th><th scope="col">Lens</th><th scope="col">Latest view</th><th scope="col">Latest subject</th><th scope="col" class="q">Last filed</th></tr>
+                <tr><th scope="col">Analyst</th><th scope="col">Operator</th><th scope="col">Lens</th><th scope="col">Latest view</th><th scope="col" x-show="multiSubject()">Latest subject</th><th scope="col" class="q">Last filed</th></tr>
               </thead>
               <tbody>
                 <template x-for="m in analysts()" :key="m.id">
@@ -355,11 +353,11 @@
                       </template>
                       <template x-if="!l?.stance"><span class="rr-dim">–</span></template>
                     </td>
-                    <td class="rr-table__text">
+                    <td class="rr-table__text" x-show="multiSubject()">
                       <template x-if="l?.subjectId"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(l.subjectId)}`" x-text="subjectNameOf(l)"></a></template>
                       <template x-if="!l?.subjectId"><span class="rr-dim">–</span></template>
                     </td>
-                    <td class="q" :class="m.lastTakeAt ? '' : 'rr-dim'" x-text="m.lastTakeAt ? fmtRecent(m.lastTakeAt) : 'Not yet'"></td>
+                    <td class="q" :class="l?.at ? '' : 'rr-dim'" x-text="l ? (l.at ? fmtRecent(l.at) : 'Not yet') : '–'"></td>
                   </tr>
                 </template>
                 <template x-if="!analysts().length">
@@ -372,7 +370,7 @@
             <div class="rr-tablewrap rr-tablewrap--tips sw__judges">
               <table class="rr-table rr-table--compact rr-members">
                 <thead>
-                  <tr><th scope="col">Judge</th><th scope="col">Operator</th><th scope="col">Lens</th><th scope="col">Latest advice</th><th scope="col">Latest subject</th><th scope="col" class="q">Last judged</th></tr>
+                  <tr><th scope="col">Judge</th><th scope="col">Operator</th><th scope="col">Lens</th><th scope="col">Latest advice</th><th scope="col" x-show="multiSubject()">Latest subject</th><th scope="col" class="q">Last judged</th></tr>
                 </thead>
                 <tbody>
                   <template x-for="m in judges()" :key="m.id">
@@ -391,11 +389,11 @@
                         </template>
                         <template x-if="!l?.call"><span class="rr-dim">–</span></template>
                       </td>
-                      <td class="rr-table__text">
+                      <td class="rr-table__text" x-show="multiSubject()">
                         <template x-if="l?.subjectId"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(l.subjectId)}`" x-text="subjectNameOf(l)"></a></template>
                         <template x-if="!l?.subjectId"><span class="rr-dim">–</span></template>
                       </td>
-                      <td class="q" :class="l?.at ? '' : 'rr-dim'" x-text="l?.at ? fmtRecent(l.at) : 'Not yet'"></td>
+                      <td class="q" :class="l?.at ? '' : 'rr-dim'" x-text="l ? (l.at ? fmtRecent(l.at) : 'Not yet') : '–'"></td>
                     </tr>
                   </template>
                 </tbody>
@@ -450,12 +448,8 @@
       </div>
     </template>
 
-    <!-- Outside the loading template on purpose: the disclaimer is true before
-         the feed arrives and true if it never does. One string, four surfaces —
-         see assets/js/app/lib/swarm-disclaimer.js. -->
-    <section class="rm-disclaimer" role="note" aria-label="Disclaimer" x-data="swarmDisclaimer()">
-      <p class="rm-disclaimer__label">Disclaimer</p>
-      <p class="rm-disclaimer__body" x-text="text"></p>
-    </section>
+    <!-- Advice only, as the subject page closes (David, 7 Dec); the swarm
+         disclaimer itself is on /disclaimer. See lib/swarm-disclaimer.js. -->
+    <p class="sbj__advice rr-advice-foot" x-data="swarmFootnote()"><span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="About advice only">i</button><span class="rm-tip__bub" role="tooltip" x-text="tip"></span></span><span class="sbj__advice-t" x-text="text"></span></p>
   </div>
 </section>

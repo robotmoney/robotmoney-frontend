@@ -249,6 +249,17 @@ export const ADVICE_CALLS = { hold: { key: "hold", label: "Hold" }, safe: { key:
 // A session the judge filed nothing on reads "No judgement" (David, 4 Dec),
 // never a bare dash: the dash says a figure is missing, this says no call.
 export const NO_JUDGEMENT_TIP = "The judge filed no judgement for this session, so it carries no advice.";
+// The seats of a session collecting with no view on file, as a count, never
+// by name: who still has to file would be guessed from today's roster, which
+// can name an analyst seated after the session opened. Names wait on the
+// backend naming each session's seats (#1802; David, 7 Dec). Past the window
+// the seats filed nothing.
+/** @param {number} n @param {boolean} [open] */
+export function seatsToFile(n, open = true) {
+  if (!(n > 0)) return "";
+  const seats = n === 1 ? "1 seat" : `${n} seats`;
+  return open ? `${seats} still to file` : `${seats} filed no view`;
+}
 // Whether a judge's call has anything to act on: a recommendation that sets
 // weights, which Update would make the target. A session that published no
 // weights holds the target by itself, and a portfolio review sets none: there

@@ -90,8 +90,8 @@
                   <template x-if="liveRow">
                     <div>
                       <p class="rr-advice__l"><span class="rr-advice__k">Judge</span><span class="sma__muted">Pending</span></p>
-                      <template x-if="stillToFile().length">
-                        <p class="rr-note sma__still">Still to file <template x-for="(m, i) in stillToFile()" :key="m.id"><span><a class="rr-lnk" :href="m.href" x-text="m.name"></a><span x-text="i < stillToFile().length - 1 ? ', ' : ''"></span></span></template></p>
+                      <template x-if="seatsToFileLine()">
+                        <p class="rr-note sma__still" x-text="seatsToFileLine()"></p>
                       </template>
                     </div>
                   </template>
@@ -307,9 +307,8 @@
       </div>
     </template>
 
-    <section class="rm-disclaimer" role="note" aria-label="Disclaimer" x-data="swarmDisclaimer()">
-      <p class="rm-disclaimer__label">Disclaimer</p>
-      <p class="rm-disclaimer__body" x-text="text"></p>
-    </section>
+    <!-- Advice only, as every swarm page closes (David, 7 Dec); the swarm
+         disclaimer itself is on /disclaimer. See lib/swarm-disclaimer.js. -->
+    <p class="sbj__advice rr-advice-foot" x-data="swarmFootnote()"><span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="About advice only">i</button><span class="rm-tip__bub" role="tooltip" x-text="tip"></span></span><span class="sbj__advice-t" x-text="text"></span></p>
   </div>
 </section>

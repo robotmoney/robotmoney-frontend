@@ -1,5 +1,11 @@
-// The Investment Swarm disclaimer, as ONE string every swarm surface
-// renders (Alpine factory `swarmDisclaimer`, registered in static-views.js).
+// The Investment Swarm disclaimer, as ONE string, and the footnote the swarm
+// pages close on instead of it.
+//
+// Since 7 Dec 2026 (David, RM-225) the swarm pages end on the subject page's
+// footnote, "Advice only." with an info tip, and the footer's Disclaimer link
+// carries this string: /disclaimer renders it, section 10, through the
+// Alpine factory `swarmDisclaimer` (static-views.js). It moved; it was not
+// cut, for the reasons below.
 //
 // Why this exists: production robotmoney.network renders this block in the page
 // body, above the footer, on /swarm, on every session page and on every
@@ -30,3 +36,9 @@ export const SWARM_DISCLAIMER = [
   "Some personas hold positions in portfolios they discuss; their manifests disclose what they hold.",
   "Always do your own research.",
 ].join(" ");
+
+// The footnote every swarm page closes on, as the subject page's memo does
+// (views/swarm/subject.html, adviceOnly()). Across subjects, so it names no
+// operator: the vault's signers, the treasury's and Woon's operators.
+export const SWARM_ADVICE_ONLY = "Advice only. Whoever runs each portfolio decides whether to act, and makes any trade itself.";
+export const SWARM_ADVICE_TIP = "The swarm reviews each portfolio and recommends. It does not trade.";

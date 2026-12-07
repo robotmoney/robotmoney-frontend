@@ -15,7 +15,7 @@ import * as weightChange from "../../lib/weight-change.js";
 import { RANGES, inRange, rangeAdds } from "../../lib/timeframe.js";
 import { nearestReading, shareChartSvg, shareChartTicks, shareChartXs } from "../../lib/share-chart.js";
 import { STANCE_COLORS, stanceColor } from "../../lib/stance.js";
-import { ADVICE_TIP, adviceCall, analystAbsent, analystCount, analystSeats, isJudge, judgeHref, judgeName, loadRoster } from "../../lib/judgements.js";
+import { ADVICE_TIP, adviceCall, analystAbsent, analystCount, analystSeats, isJudge, judgeHref, judgeName, loadRoster, seatsToFile } from "../../lib/judgements.js";
 import { VAULT_SUBJECT_ID } from "../../lib/allocation-subject.js";
 import { watchFold } from "../../lib/fold.js";
 import { vaultModel, flowReadable } from "./robotmoney-vault.js";
@@ -917,8 +917,9 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
       }
       return { items, conf };
     },
-    // Every seat: the views in the order they were filed, then the seats
-    // still to file (or, once published, that filed none).
+    // Every seat: the views in the order they were filed, then, while the
+    // session collects, one row counting the seats still to file; once
+    // published, each analyst the record names as filing none.
     rosterRows() {
       const s = this.leadRow();
       if (!s) return [];
@@ -947,9 +948,13 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
             readLabel: `Read ${name}'s signed view in the session of ${this.fmtDay(this.whenOf(s))}`,
           };
         });
-      const pending = this.collecting && this.windowLeft(this.collecting);
-      const open = (this.collecting ? this.stillToFile() : this.absentRows())
-        .map((m) => ({ key: `o-${m.id}`, filed: false, name: m.name, href: m.href, color: "", meta: pending ? "Not filed yet" : "No view", conf: "", read: "", readLabel: "" }));
+      if (this.collecting) {
+        const { n, of } = this.rosterCount();
+        const name = seatsToFile(of - n, !!this.windowLeft(this.collecting));
+        return name ? [...filed, { key: "o-seats", filed: false, name, href: "", color: "", meta: "", conf: "", read: "", readLabel: "" }] : filed;
+      }
+      const open = this.absentRows()
+        .map((m) => ({ key: `o-${m.id}`, filed: false, name: m.name, href: m.href, color: "", meta: "No view", conf: "–", read: "", readLabel: "" }));
       return [...filed, ...open];
     },
     /** @param {any} s @param {Event} [ev] */
@@ -983,13 +988,6 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
     leadRow() { return this.collecting || this.latest(); },
     leadTakes() { return this.collecting ? this.liveTakes : this.latestTakes; },
     windowLeft(/** @type {any} */ s) { return timeLeft(s?.windowClosesAt); },
-    // Analysts yet to file in the session collecting.
-    stillToFile() {
-      const filed = new Set(this.liveTakes.flatMap((t) => [t.memberId, t.memberHandle]).filter(Boolean));
-      return this.members
-        .filter((m) => !isJudge(m) && (m.status ?? "active") === "active" && !filed.has(m.id) && !filed.has(m.handle))
-        .map((m) => ({ id: m.id, name: m.name || m.handle || m.id, href: this.memberHref(m.handle || m.id) }));
-    },
     // Signed views as a count of the seats and its share: "8/9", "89%".
     // Stance dots stop reading past a dozen analysts (David, 4 Dec).
     participation(/** @type {any} */ s, /** @type {number} */ n) {

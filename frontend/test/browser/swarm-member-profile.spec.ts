@@ -389,7 +389,7 @@ function clockFixture(now: number) {
   const at = (ms: number, stance: string, confidence: number, subject: string, id: string) => ({
     sessionDate: new Date(now - ms).toISOString().slice(0, 10),
     subjectId: subject,
-    subjectName: subject === "vault" ? "Robot Money Vault" : "Woon Treasury",
+    subjectName: subject === "robotmoney-allocation" ? "Robot Money Model Portfolio" : "Woon Treasury",
     sessionState: "published",
     take: {
       id, member_id: "athena", stance, confidence,
@@ -399,10 +399,13 @@ function clockFixture(now: number) {
   });
   return {
     takes: [
-      at(3 * 60 * 60 * 1000, "constructive", 0.44, "vault", "t-recent"),   // 3h ago, lowest confidence
-      at(2 * DAY + 6 * 60 * 60 * 1000, "neutral", 0.91, "woon", "t-mid"),  // same day as t-mid2, later
-      at(2 * DAY + 18 * 60 * 60 * 1000, "cautious", 0.55, "vault", "t-mid2"),
-      at(40 * DAY, "bearish", 0.70, "woon", "t-old"),                      // oldest
+      at(3 * 60 * 60 * 1000, "constructive", 0.44, "robotmoney-allocation", "t-recent"),   // 3h ago, lowest confidence
+      at(2 * DAY + 6 * 60 * 60 * 1000, "neutral", 0.91, "robotmoney-allocation", "t-mid"),  // same day as t-mid2, later
+      at(2 * DAY + 18 * 60 * 60 * 1000, "cautious", 0.55, "robotmoney-allocation", "t-mid2"),
+      at(40 * DAY, "bearish", 0.70, "robotmoney-allocation", "t-old"),                      // oldest
+      // A retired subject's view (7 Dec): its page stands, but the record lists
+      // the Model Portfolio's alone.
+      at(5 * 60 * 60 * 1000, "bullish", 0.99, "woon", "t-retired"),
     ],
   };
 }
@@ -449,9 +452,9 @@ test("the track record states when each view was filed, and its order is a contr
   expect(await confidences()).toEqual(["91%", "70%", "55%", "44%"]);
   await expect(page.locator(".mp-chip--sort[aria-pressed='true']")).toHaveCount(1);
 
-  // Filter and sort compose: narrowing to one portfolio keeps the chosen order.
-  await page.getByRole("button", { name: /^Woon Treasury/ }).click();
-  expect(await confidences()).toEqual(["91%", "70%"]);
+  // The retired subject's view is not listed, and one subject needs no chips.
+  await expect(page.locator("#record")).not.toContainText("Woon Treasury");
+  await expect(page.locator("#record .mp-filter").first()).toBeHidden();
 
   await expectNoBrowserErrors(errors);
 });
@@ -491,24 +494,26 @@ test("a row's date opens the session its view belongs to, and its view opens on 
 test("a take in a window that has passed reads closed, as on /swarm and the session page", async ({ page }) => {
   const errors = failOnBrowserErrors(page);
   const now = Date.now();
-  const date = new Date(now).toISOString().slice(0, 10);
-  const row = (id: string, closesIn: number) => ({
-    sessionDate: date, subjectId: id, subjectName: id, sessionState: "collecting",
-    take: { id: `t-${id}`, member_id: "athena", stance: "cautious", confidence: 0.7, body: "A take.", verified: true, revision: 1, received_at: new Date(now - 30 * 60_000).toISOString() },
+  // Two Model Portfolio sessions, a day apart: the newer still open, the older
+  // past its deadline but still `collecting`.
+  const day = (back: number) => new Date(now - back * 86_400_000).toISOString().slice(0, 10);
+  const row = (id: string, date: string, filedAgo: number, closesIn: number) => ({
+    sessionDate: date, subjectId: "robotmoney-allocation", subjectName: "Robot Money Model Portfolio", sessionState: "collecting",
+    take: { id: `t-${id}`, member_id: "athena", stance: "cautious", confidence: 0.7, body: "A take.", verified: true, revision: 1, received_at: new Date(now - filedAgo * 60_000).toISOString() },
     closesIn,
   });
-  const rows = [row("overdue", -40), row("open", 200)];
+  const rows = [row("open", day(0), 30, 200), row("overdue", day(1), 24 * 60, -40)];
 
   await page.route("**/api/swarm/**", (route) => {
     const { pathname } = new URL(route.request().url());
     const ok = (body: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
     if (/\/api\/swarm\/members\/athena\/takes/.test(pathname)) return ok({ takes: rows.map(({ closesIn: _, ...r }) => r) });
     if (/\/api\/swarm\/members\/athena$/.test(pathname)) return ok(RENAMED_ATHENA);
-    const m = pathname.match(/^\/api\/swarm\/sessions\/\d{4}-\d{2}-\d{2}\/([^/]+)$/);
-    const r = m && rows.find((x) => x.subjectId === m[1]);
+    const m = pathname.match(/^\/api\/swarm\/sessions\/(\d{4}-\d{2}-\d{2})\/([^/]+)$/);
+    const r = m && rows.find((x) => x.sessionDate === m[1] && x.subjectId === m[2]);
     if (r) {
       return ok({
-        session: { id: `s-${r.subjectId}`, date, subject_id: r.subjectId, state: "collecting", window_closes_at: new Date(now + r.closesIn * 60_000).toISOString() },
+        session: { id: `s-${r.sessionDate}`, date: r.sessionDate, subject_id: r.subjectId, state: "collecting", window_closes_at: new Date(now + r.closesIn * 60_000).toISOString() },
         takes: [r.take],
       });
     }
@@ -516,10 +521,11 @@ test("a take in a window that has passed reads closed, as on /swarm and the sess
   });
 
   await page.goto("/swarm/members/athena");
-  // Views in sessions not yet published, one row each (RM-225).
-  const inProgress = (name: string) => page.locator("#today tbody tr").filter({ has: page.locator("th a", { hasText: new RegExp(`^${name}$`) }) });
-  await expect(inProgress("overdue").locator(".rm-sphase")).toHaveText("closed");
-  await expect(inProgress("open").locator(".rm-sphase")).toHaveText("collecting");
+  // Views in sessions not yet published, one row each (RM-225), newest filed first.
+  const inProgress = page.locator("#today tbody tr");
+  await expect(inProgress).toHaveCount(2);
+  await expect(inProgress.nth(0).locator(".rm-sphase")).toHaveText("collecting");
+  await expect(inProgress.nth(1).locator(".rm-sphase")).toHaveText("closed");
 
   await expectNoBrowserErrors(errors);
 });
@@ -637,7 +643,7 @@ test("a plain-headed view quotes its Allocation lines; the names, the operator a
   const errors = failOnBrowserErrors(page);
   const minds = { id: "minds", handle: "minds-by-animoca-brands", status: "active", role: "member", name: "Minds by Animoca Brands", operator: null, lens: "AI agents and digital entertainment" };
   const take = (id: string, state: string, date: string, body: string) => ({
-    sessionDate: date, subjectId: "woon", subjectName: "Woon Treasury", sessionState: state,
+    sessionDate: date, subjectId: "robotmoney-allocation", subjectName: "Robot Money Model Portfolio", sessionState: state,
     take: { id, member_id: "minds", stance: "cautious", confidence: 0.5, body, verified: true, revision: 1, received_at: `${date}T12:00:00Z` },
   });
   const body = "DISCLOSURE\nWe hold no WOON.\n\nALLOCATION\n- USDC: hold.\n- WOON: no adds.\n\nRISKS\nConcentration.";

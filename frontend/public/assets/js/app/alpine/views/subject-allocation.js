@@ -20,7 +20,7 @@ import { helpers, camelSession, camelTake, loadArchiveSession, takeHref } from "
 import { sessionSummary, bucketHue, bucketLabel, bucketRank, isRetiredBucket, BUCKET_ORDER } from "../../lib/session-summary.js";
 import { sessionTakes } from "../../lib/session-takes.js";
 import { stanceColor } from "../../lib/stance.js";
-import { ADVICE_TIP, adviceCall, analystAbsent, analystSeats, isJudge, judgeHref, judgeName, loadRoster } from "../../lib/judgements.js";
+import { ADVICE_TIP, adviceCall, analystAbsent, analystSeats, isJudge, judgeHref, judgeName, loadRoster, seatsToFile } from "../../lib/judgements.js";
 import { shareChartSvg, shareChartXs, nearestReading } from "../../lib/share-chart.js";
 import { RANGES, rangeAdds, rangeStart } from "../../lib/timeframe.js";
 import { changeClass, changeLabel, fmtPctTrim } from "../../lib/weight-change.js";
@@ -475,12 +475,10 @@ export function registerSubjectAllocation(Alpine) {
         return { id, name: m?.name || "", href: `/swarm/members/${encodeURIComponent(m?.handle || id)}` };
       }).filter((a) => a.name);
     },
-    // Analysts yet to file in a session still collecting.
-    stillToFile() {
-      const filed = new Set(this.liveTakes.flatMap((t) => [t.memberId, t.memberHandle]).filter(Boolean));
-      return this.roster
-        .filter((m) => !isJudge(m) && (m.status ?? "active") === "active" && !filed.has(m.id) && !filed.has(m.handle))
-        .map((m) => ({ id: m.id, name: m.name || m.handle || m.id, href: `/swarm/members/${encodeURIComponent(m.handle || m.id)}` }));
+    // The seats with no view yet in a session still collecting, as a count
+    // (lib/judgements.js seatsToFile: names wait on #1802).
+    seatsToFileLine() {
+      return seatsToFile(this.analystSeatsNow() - this.liveTakes.length, !!this.windowLeft(this.liveRow));
     },
     // A session held for too few views: published, and no swarm average.
     /** @param {any} row @param {any[]} takes */

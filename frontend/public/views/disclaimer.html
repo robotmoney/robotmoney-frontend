@@ -121,10 +121,18 @@
         </p>
       </section>
 
+      <!-- The Investment Swarm disclaimer, production's wording verbatim:
+           one string, lib/swarm-disclaimer.js. The swarm pages link here
+           from the footer and close on "Advice only." (David, 7 Dec 2026). -->
+      <section class="dc__sec" id="investment-swarm">
+        <h2 class="dc__h2">10. Investment Swarm</h2>
+        <p class="dc__p" x-data="swarmDisclaimer()" x-text="text"></p>
+      </section>
+
     </div>
 
     <div class="dc__updated">
-      <p class="dc__updated-text">Last Updated: March 2026</p>
+      <p class="dc__updated-text">Last Updated: December 2026</p>
       <!-- issue #395: cross-link the two new static policy pages here, in the
            page body, rather than the shared site footer (frontend/public/
            index.html) — the footer's grid overflows its 5-column row (Brand

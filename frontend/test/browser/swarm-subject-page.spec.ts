@@ -359,14 +359,15 @@ test("a session in progress: the recommendation waits, the seats so far, who is 
   await expect(latest.locator(".sbj__quote, .rr-advice-badge")).toHaveCount(0);
   await expect(latest.locator(".rr-sec__aside")).toHaveCount(0);
   await expect(latest.locator(".sbj__standcard, .sbj__views")).toHaveCount(0);
-  // The roster: 2/4, a segment per seat, the views so far, then who is still to file.
+  // The roster: 2/4, a segment per seat, the views so far, then one row
+  // counting the seats still to file, never naming them (#1802; David, 7 Dec).
   const roster = memo.locator(".sbj__roster");
   await expect(roster.locator(".sbj__roster-n")).toHaveText("2/4");
   await expect(roster.locator(".sbj__meter i")).toHaveCount(4);
   const seats = roster.locator(".sbj__seats-list li");
-  await expect(seats.locator(".sbj__seat-name")).toHaveText(["Athena", "Woon", "DualMint", "Minds by Animoca Brands"]);
-  await expect(seats.locator(".sbj__seat-meta").nth(2)).toHaveText("Not filed yet");
-  await expect(roster.locator("li.is-open")).toHaveCount(2);
+  await expect(seats.locator(".sbj__seat-name")).toHaveText(["Athena", "Woon", "2 seats still to file"]);
+  await expect(roster.locator("li.is-open")).toHaveCount(1);
+  await expect(seats.nth(2).locator("a, .sbj__seat-meta")).toHaveCount(0);
   await expect(roster.locator(".sbj__roster-lnk")).toHaveAttribute("href", "/swarm/sessions/c0ffee00-0000-4000-8000-000000000000");
   // First after the facts strip, then the holdings (David, 4 Dec).
   const order = await latest.evaluate((el) => {

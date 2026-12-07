@@ -9,7 +9,7 @@ import { archiveHasSnapshot, loadArchiveBrief } from "../lib/swarm-archive.js";
 import { assetDot, subjectDot, resolveTokenColors } from "./views/shared.js";
 import { CATEGORICAL, SERIES, REGIME } from "../lib/chart-theme.js";
 import { forgetApplication, rememberApplication } from "../lib/application-memory.js";
-import { SWARM_DISCLAIMER } from "../lib/swarm-disclaimer.js";
+import { SWARM_DISCLAIMER, SWARM_ADVICE_ONLY, SWARM_ADVICE_TIP } from "../lib/swarm-disclaimer.js";
 import { memberAvatarMarkup } from "../lib/member-mark.js";
 import { memberAvatarSrc } from "../lib/member-logos.js";
 import { sessionPhase } from "../lib/session-phase.js";
@@ -36,7 +36,7 @@ import { targetRows as mbTargetRows, fmtPct1 as mbFmtPct1, fmtDay as mbFmtDay, f
 import { ADVICE_TIP as MB_ADVICE_TIP } from "../lib/judgements.js";
 import { ANALYST_STANCE_TIP as MB_STANCE_TIP } from "../lib/stance.js";
 import { canonicalUrlFor, setCanonicalUrl, citeTitle } from "../seo.js";
-import { VAULT_SUBJECT_ID } from "../lib/allocation-subject.js";
+import { VAULT_SUBJECT_ID, isListedSubject } from "../lib/allocation-subject.js";
 import { nearestReading, shareChartSvg, shareChartTicks, shareChartXs } from "../lib/share-chart.js";
 import { VAULTS, VAULT_SLUGS, vaultBySlug, vaultForBucket, layerComplete, positionName, isVaultBookReading, portfolioTwr, fmtUsd as fmtVaultUsd } from "../lib/vault-data.js";
 import { DEVNET_LABEL, loadVaultDetail, loadVaultOverview, loadVaultSubjectFixture, vaultMode } from "../lib/vault-source.js";
@@ -718,9 +718,11 @@ export const helpers = {
 };
 
 export function registerStaticViews(Alpine) {
-  // One string, four swarm surfaces. See lib/swarm-disclaimer.js for
-  // why the wording is production's verbatim and not this repo's to edit.
+  // The swarm disclaimer, on /disclaimer, and the footnote the swarm pages
+  // close on. See lib/swarm-disclaimer.js for why the disclaimer's wording
+  // is production's verbatim and not this repo's to edit.
   Alpine.data("swarmDisclaimer", () => ({ text: SWARM_DISCLAIMER }));
+  Alpine.data("swarmFootnote", () => ({ text: SWARM_ADVICE_ONLY, tip: SWARM_ADVICE_TIP }));
   Alpine.data("sleeveExplorer", sleeveExplorer);
   // A baked list narrowed by one tag, rows hidden and never removed: the
   // smart contract risks index (lib/tag-filter.js).
@@ -1751,7 +1753,8 @@ export function registerStaticViews(Alpine) {
       if (!this.recordLoaded || this.pulseTicks++ % 3 === 0) await this.loadRecord();
       try {
         const res = await api.get(`${ROUTES.swarm.sessions}?state=collecting&limit=10`);
-        this.openSessions = res.sessions || [];
+        // The window it points an operator at is a listed subject's.
+        this.openSessions = (res.sessions || []).filter((s) => isListedSubject(s.subjectId));
       } catch { /* best-effort: an unreachable index just means no window shown */ }
     },
     // The first session this member could still file in, or null.
@@ -1914,9 +1917,15 @@ export function registerStaticViews(Alpine) {
         if (isJudge(this.member)) {
           const [judgements] = await Promise.all([loadMemberJudgements(memberId), this.loadOfRecord()]);
           this.judgementsRead = judgements !== null;
-          this.judgements = judgements || [];
+          // Listed subjects only (lib/allocation-subject.js): the retired ones
+          // keep their pages but no list shows them. The caps read the
+          // route's own count, before the filter.
+          this.judgementsGot = (judgements || []).length;
+          this.judgements = (judgements || []).filter((j) => isListedSubject(j.subjectId));
         } else {
-          this.rows = await this.loadRows(memberId);
+          const rows = await this.loadRows(memberId);
+          this.rowsGot = rows.length;
+          this.rows = rows.filter((r) => isListedSubject(r.session.subjectId));
           await this.loadLatestExtras();
         }
         try {
@@ -2057,7 +2066,7 @@ export function registerStaticViews(Alpine) {
     adviceReason(j) { return adviceOf(j?.releaseSafety)?.reason || ""; },
     // Only a model's own words, as on the session and judgement pages.
     judgementProse(j) { return j?.source === "model" ? j.rationale || "" : ""; },
-    judgementsCapped() { return this.judgements.length >= MEMBER_JUDGEMENTS_MAX; },
+    judgementsCapped() { return (this.judgementsGot || 0) >= MEMBER_JUDGEMENTS_MAX; },
     judgeStats() {
       return {
         sessions: this.judgements.length,
@@ -2066,7 +2075,7 @@ export function registerStaticViews(Alpine) {
     },
     allTakes() { return this.member ? this.rows : []; },
     // At the route's ceiling there may be more: the counts are the latest ones.
-    takesCapped() { return this.allTakes().length >= MEMBER_TAKES_MAX; },
+    takesCapped() { return (this.rowsGot || 0) >= MEMBER_TAKES_MAX; },
     // The record at a glance. Counts every take, published or still collecting,
     // so a just-submitted one registers immediately rather than reading as zero
     // while its window is open. Conviction is the mean confidence across them.
@@ -2348,7 +2357,7 @@ export function registerStaticViews(Alpine) {
     async loadOfRecord() {
       try {
         const res = await api.get(ROUTES.swarm.sessions, { state: "published", limit: "25" });
-        const rows = (res?.sessions || []).filter((s) => s.state === "published");
+        const rows = (res?.sessions || []).filter((s) => s.state === "published" && isListedSubject(s.subjectId));
         if (!rows.length) return;
         const me = new Set([this.member?.id, this.member?.handle].filter(Boolean));
         let mine = 0;

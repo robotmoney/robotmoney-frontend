@@ -480,6 +480,31 @@ test("an open session states its views filed of the analysts seated and when its
   await expect(page.locator("#takes .rr-note")).toContainText("Each view is public as soon as it is filed.");
 });
 
+// The seats with no view yet are counted, never named: who has still to file
+// would be guessed from today's roster (#1802; David, 7 Dec).
+test("an open session counts the seats still to file under its views, and names none of them", async ({ page }) => {
+  const closes = new Date(Date.now() + 5 * 3600 * 1000).toISOString();
+  const session = { ...bucketSession("2026-06-26", { conservative_defi_yield: 0.95, agent_tokens: 0.05, protocol_tokens: 0, real_world_assets: 0 }), state: "collecting", window_closes_at: closes, swarm_recommendation: null };
+  const members = { members: [...MEMBERS.members, { id: "ceres", status: "active", name: "Ceres", lens: "rates" }, { id: "juno", status: "active", name: "Juno", lens: "flows" }] };
+  await mockSessionApi(page, { session, members, allocation: ALLOCATION });
+  await page.goto("/swarm/2026-06-26/robotmoney-allocation");
+
+  await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Signed views/ }).locator("b")).toHaveText("3/5");
+  const open = viewsTable(page).locator("tr.sn__open");
+  await expect(open).toHaveText("2 seats still to file");
+  await expect(viewsTable(page)).not.toContainText("Ceres");
+  await expect(viewsTable(page)).not.toContainText("Juno");
+
+  // None filed: the table's one line, and the same count under it.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await mockSessionApi(page, { session, takes: [], members, allocation: ALLOCATION });
+  await page.goto("/swarm/2026-06-26/robotmoney-allocation");
+  const empty = viewsTable(page).locator("td.rr-table__empty");
+  await expect(empty.locator(".rr-empty__t")).toHaveText("No signed views filed yet");
+  await expect(empty.locator(".sn__open-fact")).toHaveText("5 seats still to file");
+  await expect(viewsTable(page).locator("tr.sn__open")).toHaveCount(0);
+});
+
 // Issue #593. A RENAMED member: every member link on the page addresses its
 // public handle, never the id its view was signed under.
 test("a renamed member's session links address the public handle, never the id the view was signed under", async ({ page }) => {

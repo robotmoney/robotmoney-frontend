@@ -18,7 +18,7 @@ import { sessionWhen as whenOf } from "../../lib/session-when.js";
 // in force, the portfolio reviews, the history, and the members by role.
 import { api, ROUTES, path } from "../../lib/api.js";
 import { memberAvatarMarkup } from "../../lib/member-mark.js";
-import { ALLOCATION_SUBJECT_ID } from "../../lib/allocation-subject.js";
+import { ALLOCATION_SUBJECT_ID, isListedSubject } from "../../lib/allocation-subject.js";
 import { sessionSummary } from "../../lib/session-summary.js";
 import { sessionTakes } from "../../lib/session-takes.js";
 import { allocationFramework } from "../../lib/allocation-framework.js";
@@ -57,6 +57,9 @@ const LIVE_TICK_MS = 30 * 1000;
 const SESSION_PAGE_SIZE = 100;
 const MAX_SESSION_PAGES = 12;
 const SESSIONS_SHOWN_STEP = 20;
+// A member's newest few records, for its latest one on a listed subject: four
+// subjects convene daily, so 20 reach back about five days.
+const LATEST_READ = 20;
 
 // Short row copy, keyed on the served name so an admin rename drops the
 // override in one line. The API blurbs reprint the 95/5/0/0 weights, the
@@ -92,7 +95,6 @@ export function registerSwarmView(Alpine) {
     subjectCache: {},
     sessionsTruncated: false,
     shown: SESSIONS_SHOWN_STEP,
-    nextSessionAt: null,
     // What each member last did: an analyst's latest signed view, a judge's
     // latest judgement. Keyed by member id; a member missing here shows "–".
     memberLatest: {},
@@ -122,8 +124,11 @@ export function registerSwarmView(Alpine) {
           this.loadAllSessions().catch(() => this.archiveSessions()),
         ]);
         this.members = memberData.members || [];
-        this.sessions = sessionData;
-        this.published = sessionData.filter((s) => s.state === "published")
+        // Only the subjects the site lists (lib/allocation-subject.js): the
+        // retired ones still convene and keep their URLs, but no list here
+        // shows them, so every figure below counts the listed ones alone.
+        this.sessions = sessionData.filter((s) => isListedSubject(s.subjectId));
+        this.published = this.sessions.filter((s) => s.state === "published")
           .sort((a, b) => String(whenOf(b)).localeCompare(String(whenOf(a))));
         // Subject records carry each portfolio's name, operator, wallets and
         // `source.type`, which tells the model portfolio from the books.
@@ -146,7 +151,6 @@ export function registerSwarmView(Alpine) {
         if (cursor) query.cursor = cursor;
         const res = await api.get(ROUTES.swarm.sessions, query);
         rows.push(...(res.sessions || []));
-        if (res.nextSessionAt !== undefined) this.nextSessionAt = res.nextSessionAt;
         cursor = res.nextCursor || null;
         if (!cursor) return rows;
       }
@@ -200,7 +204,11 @@ export function registerSwarmView(Alpine) {
     },
     // One small read per member: an analyst's newest signed view (in-progress
     // sessions included, as its own page lists them), a judge's newest public
-    // judgement. A failed read leaves that member's cells empty.
+    // judgement, each on a listed subject. The routes take no subject filter,
+    // so a few are read and the first listed one kept. With none among them,
+    // the row reads "Not yet" only when that was the member's whole record;
+    // a full page proves nothing older, so it keeps the dashes a failed read
+    // leaves.
     async loadMemberLatest() {
       const out = {};
       await Promise.all(this.members.map(async (m) => {
@@ -208,13 +216,17 @@ export function registerSwarmView(Alpine) {
         if (!id) return;
         try {
           if (isJudge(m)) {
-            const r = await api.get(path(ROUTES.swarm.memberJudgements, { id }), { limit: "1" });
-            const j = (r?.judgements || [])[0];
+            const r = await api.get(path(ROUTES.swarm.memberJudgements, { id }), { limit: String(LATEST_READ) });
+            const rows = r?.judgements || [];
+            const j = rows.find((x) => isListedSubject(x.subjectId));
             if (j) out[m.id] = { subjectId: j.subjectId || null, call: adviceCall(j.releaseSafety ?? j.release_safety), at: j.createdAt || null };
+            else if (rows.length < LATEST_READ) out[m.id] = {};
           } else {
-            const r = await api.get(path(ROUTES.swarm.memberTakes, { id }), { limit: "1" });
-            const t = (r?.takes || [])[0];
-            if (t) out[m.id] = { subjectId: t.subjectId || null, subjectName: t.subjectName || null, stance: t.take?.stance || null };
+            const r = await api.get(path(ROUTES.swarm.memberTakes, { id }), { limit: String(LATEST_READ) });
+            const rows = r?.takes || [];
+            const t = rows.find((x) => isListedSubject(x.subjectId));
+            if (t) out[m.id] = { subjectId: t.subjectId || null, subjectName: t.subjectName || null, stance: t.take?.stance || null, at: t.take?.receivedAt || t.sessionDate || null };
+            else if (rows.length < LATEST_READ) out[m.id] = {};
           }
         } catch (_) { /* the row keeps its dashes */ }
       }));
@@ -427,6 +439,10 @@ export function registerSwarmView(Alpine) {
       for (const p of this.portfolios()) rows.push({ id: p.id, name: p.name, count: p.count });
       return rows;
     },
+    // The Subject column and the chips only when the history spans more than
+    // one subject: with the Model Portfolio alone they would repeat its name
+    // on every row.
+    multiSubject() { return this.sessionFilters().length > 1; },
     filterBy(id) { this.subjectFilter = this.subjectFilter === id ? null : id; this.shown = SESSIONS_SHOWN_STEP; },
     visibleSessions() {
       const rows = this.publishedSessions();

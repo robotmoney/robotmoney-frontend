@@ -340,9 +340,11 @@ test("a judge's page: the role, the sessions it judged instead of takes, and its
     "/api/swarm/members/themis/judgements": {
       judgements: [
         THEMIS_J,
-        judgement({ id: "38", sessionId: S3, subjectId: "woon", sessionDate: "2026-09-16", releaseSafety: SAFE, disagreements: [] }),
-        // A portfolio review sets no weights: nothing to update, so no call.
-        judgement({ id: "37", sessionId: S3, subjectId: "woon", sessionDate: "2026-09-15", releaseSafety: SAFE, disagreements: [], recommendsWeights: false }),
+        judgement({ id: "38", sessionId: S3, subjectId: "robotmoney-allocation", sessionDate: "2026-09-16", releaseSafety: SAFE, disagreements: [] }),
+        // A recommendation that sets no weights: nothing to update, so no call.
+        judgement({ id: "37", sessionId: S3, subjectId: "robotmoney-allocation", sessionDate: "2026-09-15", releaseSafety: SAFE, disagreements: [], recommendsWeights: false }),
+        // A retired subject's (7 Dec): its page stands, but no list shows it.
+        judgement({ id: "36", sessionId: S3, subjectId: "woon", sessionDate: "2026-09-14", releaseSafety: SAFE, disagreements: [] }),
       ],
     },
     "/api/swarm/subjects/robotmoney-allocation": { id: "robotmoney-allocation", name: "Robot Money Allocation", source: { type: "framework" } },
@@ -371,7 +373,8 @@ test("a judge's page: the role, the sessions it judged instead of takes, and its
   await expect(rows.nth(0).locator("td").nth(3).locator("span").first()).toHaveText("3");
   await expect(rows.nth(0).getByRole("link", { name: "Read the judgement" })).toHaveAttribute("href", "/swarm/judgements/41");
   // A call that clears, with nothing recorded against the views.
-  await expect(rows.nth(1).locator("td").nth(0)).toHaveText("Woon Treasury");
+  await expect(rows.nth(1).locator("td").nth(0)).toHaveText("Robot Money Allocation");
+  await expect(page.locator("#record")).not.toContainText("Woon Treasury");
   await expect(rows.nth(1).locator(".rr-advice-badge--update")).toHaveText("Update");
   await expect(rows.nth(1).locator("td").nth(2).locator("span").first()).toHaveText("0");
   await expect(rows.nth(2).locator(".rr-advice-badge--update")).toHaveText("Update");

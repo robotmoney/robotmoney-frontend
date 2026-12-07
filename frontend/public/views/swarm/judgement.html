@@ -179,11 +179,8 @@
       </article>
     </template>
 
-    <!-- See assets/js/app/lib/swarm-disclaimer.js: one string, every swarm
-         surface, production's wording verbatim. -->
-    <section class="rm-disclaimer" role="note" aria-label="Disclaimer" x-data="swarmDisclaimer()">
-      <p class="rm-disclaimer__label">Disclaimer</p>
-      <p class="rm-disclaimer__body" x-text="text"></p>
-    </section>
+    <!-- Advice only, as the subject page closes (David, 7 Dec); the swarm
+         disclaimer itself is on /disclaimer. See lib/swarm-disclaimer.js. -->
+    <p class="sbj__advice rr-advice-foot" x-data="swarmFootnote()"><span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="About advice only">i</button><span class="rm-tip__bub" role="tooltip" x-text="tip"></span></span><span class="sbj__advice-t" x-text="text"></span></p>
   </div>
 </section>

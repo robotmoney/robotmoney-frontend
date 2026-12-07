@@ -35,11 +35,12 @@ test("the swarm with no members and no session keeps every table and the model f
   // The model portfolio keeps its frame and states the fact (.rm-nodata).
   await expect(page.locator("#model .rm-nodata__h")).toHaveText("No data yet");
   await expect(page.locator("#model .rr-empty__t")).toHaveText("The model portfolio has no published session yet.");
-  await expect(emptyRow(page, "#portfolios")).toHaveText("No portfolio reviewed yet");
   await expect(emptyRow(page, "#history")).toHaveText("No session published yet");
   // The heads stay, so a reader sees what each table will hold.
-  await expect(page.locator("#portfolios thead th")).toHaveCount(5);
   await expect(page.locator("#history thead th").first()).toHaveText("Session");
+  // The books section is for portfolios besides the model one; with the
+  // Model Portfolio the only subject listed (7 Dec) it stands down.
+  await expect(page.locator("#portfolios")).toHaveCount(0);
 });
 
 test("a subject with no session and no book keeps its rings, its chart frame and its history, each saying what is missing", async ({ page }) => {
@@ -97,9 +98,11 @@ test("a session whose window just opened keeps the outcome and the views table's
   await page.goto("/swarm/2026-09-19/empty-co");
 
   await expect(page.locator("#outcome .rr-profile__lens")).toHaveText("Not published yet");
-  // The views table keeps its head and says what is missing.
+  // The views table keeps its head and says what is missing, then counts the
+  // seats still to file (never naming them: #1802).
   await expect(page.locator("#takes .sn__views thead th").first()).toHaveText("Analyst");
-  await expect(page.locator("#takes .rr-table__empty")).toHaveText("No signed views filed yet");
+  await expect(page.locator("#takes .rr-table__empty .rr-empty__t")).toHaveText("No signed views filed yet");
+  await expect(page.locator("#takes .rr-table__empty .sn__open-fact")).toHaveText("1 seat still to file");
   await expect(page.locator(".rr-meta").first()).toContainText("Signed views 0/1");
 });
 

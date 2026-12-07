@@ -2955,6 +2955,8 @@ a.sv__vfy { text-decoration: none; }
 /* Advice only: the memo's footnote (David, 5 Dec). */
 .sbj__advice { display: flex; align-items: center; gap: 0.5rem; margin: auto 0 0; padding-top: 0.25rem; font-size: 0.75rem; line-height: 1.5; color: var(--color-text-muted); }
 .sbj__advice .rm-tip { margin-left: 0; }
+/* The same footnote closing a swarm page, where its disclaimer was. */
+.sbj__advice.rr-advice-foot { margin: 3rem 0 0; padding-top: 1.1rem; border-top: 1px solid var(--color-border); }
 /* The roster: every seat. A segment per seat in the stance filed (a meter,
    so a bar, not a dot), then each seat as a round dot, its stance and when
    it filed, its confidence and the signed view. */
@@ -3888,6 +3890,13 @@ a.sv__vfy { text-decoration: none; }
 .sn__qpair { padding-top: 1.5rem; border-top: 1px solid var(--color-border); }
 /* The analysts' weights as one line under the name, on a phone only. */
 .sn__sum { display: none; }
+/* The seats still to file: one row after the views, a dashed seat as the
+   subject page's roster draws it, the count in muted text. */
+.sn__views tr.sn__open td { padding-top: 0.75rem; padding-bottom: 0.75rem; border-top: 1px dashed var(--color-border-light);
+  font-family: var(--font-sans); font-size: 0.875rem; color: var(--color-text-soft); }
+.sn__open i { display: inline-block; width: 0.625rem; height: 0.625rem; margin-right: 0.75rem; border: 1px dashed var(--color-text-muted);
+  border-radius: 50%; box-sizing: border-box; vertical-align: -1px; }
+.sn__open-fact { display: block; margin-top: 0.5rem; font-size: 0.8125rem; color: var(--color-text-soft); }
 @media (max-width: 640px) {
   .sn .rr-split--one > :last-child { border-top: 0; padding-top: 0; }
   /* The analysts' table stacks: name, stance and the way in on one line, its weights under them. */
@@ -3898,6 +3907,9 @@ a.sv__vfy { text-decoration: none; }
   .sn__views tbody th, .sn__views tbody td, .sn__views tfoot th, .sn__views tfoot td { padding: 0; border: 0; }
   .sn__views .sn__w, .sn__views tfoot td:empty:not(.sn__sum) { display: none; }
   .sn__views .sn__sum { display: block; grid-column: 1 / -1; font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-soft); }
+  .sn__views tr.sn__open td, .sn__views td.rr-table__empty { grid-column: 1 / -1; }
+  .sn__views tr.sn__open { border-bottom: 0; }
+  .sn__views tr.sn__open td { border-top: 0; padding: 0; }
   /* The agreement table stacks too, each figure under its own label. */
   .sn__agree .rr-table { min-width: 0; }
   .sn__agree thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

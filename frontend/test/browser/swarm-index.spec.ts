@@ -233,17 +233,13 @@ test("a published session's history row states its swarm view, the judge's advic
   });
   await page.route("**/api/swarm/members*", (route) =>
     route.fulfill(json({ members: [{ id: "m1", status: "active", name: "Athena", lens: "macro" }] })));
-  // A row names its subject from the SUBJECT RECORD (sessionSubjectName reads
-  // subjectCache first), not from the session's denormalised subjectName.
-  await page.route("**/api/swarm/subjects/woon", (route) =>
-    route.fulfill(json({ id: "woon", name: "Woon", operator: "peaq", source: { type: "rpc" } })));
   await page.route("**/api/swarm/subjects/robotmoney-allocation", (route) =>
     route.fulfill(json({ id: "robotmoney-allocation", name: "Robot Money Allocation", operator: "Robot Money", source: { type: "framework" } })));
   await page.route("**/api/swarm/sessions*", (route) =>
     route.fulfill(json({
       sessions: [
         session("sess-alloc", "robotmoney-allocation", "committee allocation", { ...WEIGHTS_REC, release_safety: { release: "safe", concerns: [] } }),
-        session("sess-outcome", "woon", "woon (test)", AUTHORED_REC),
+        session("sess-outcome", "robotmoney-allocation", "committee allocation", AUTHORED_REC),
       ],
       nextCursor: null,
     })));
@@ -252,12 +248,12 @@ test("a published session's history row states its swarm view, the judge's advic
   const hist = page.locator(".rr-hist");
   const rows = hist.locator("tbody tr");
   await expect(rows).toHaveCount(2);
-  // Each header that carries a tooltip holds its sentence too, so match the label.
-  await expect(hist.locator("thead th")).toHaveText([/^Session$/, /^Subject$/, /^Swarm view/, /^Judge advised/]);
+  // Each header that carries a tooltip holds its sentence too, so match the
+  // label. One subject listed (7 Dec): no Subject column repeating its name.
+  await expect(hist.locator("thead th:visible")).toHaveText([/^Session$/, /^Swarm view/, /^Judge advised/]);
 
   const alloc = rows.nth(0);
-  await expect(alloc.locator(".rr-hist__subj")).toHaveText("Robot Money Allocation");
-  await expect(alloc.locator(".rr-hist__subj a")).toHaveAttribute("href", "/swarm/subjects/robotmoney-allocation");
+  await expect(alloc.locator(".rr-hist__subj")).toBeHidden();
   await expect(alloc.locator("th a")).toHaveText("Jul 15, 2026");
   // The time a row prints is when the session convened, not when it
   // published; the count is views filed of the analysts seated.
@@ -267,16 +263,15 @@ test("a published session's history row states its swarm view, the judge's advic
   await expect(alloc.locator(".rr-advice-badge")).toHaveText("Update");
   await expect(alloc.locator(".rr-advice-badge")).toHaveClass(/rr-advice-badge--update/);
 
-  // A portfolio review its members wrote, with no judge and no count: dashes,
-  // never a "0 views" that would claim nobody filed.
-  const woon = rows.nth(1);
-  await expect(woon.locator(".rr-hist__subj")).toHaveText("Woon");
-  await expect(woon.locator(".rr-advice-badge")).toHaveCount(0);
+  // A session its members wrote, with no judge and no count: dashes, never a
+  // "0 views" that would claim nobody filed.
+  const authored = rows.nth(1);
+  await expect(authored.locator(".rr-advice-badge")).toHaveCount(0);
   // No judge filed: the cell says so in words, with its reason on hover,
   // never a bare dash (David, 4 Dec).
-  await expect(woon.locator("td").nth(2).locator(".rm-tip__btn")).toHaveText("No judgement");
-  await expect(woon.locator("td").nth(2).locator(".rm-tip__bub")).toHaveText("The judge filed no judgement for this session, so it carries no advice.");
-  await expect(woon.locator("th small")).toHaveText("11:00 UTC");
+  await expect(authored.locator("td").nth(2).locator(".rm-tip__btn")).toHaveText("No judgement");
+  await expect(authored.locator("td").nth(2).locator(".rm-tip__bub")).toHaveText("The judge filed no judgement for this session, so it carries no advice.");
+  await expect(authored.locator("th small")).toHaveText("11:00 UTC");
 
   // The model portfolio's latest session, in the same words.
   const model = page.locator("#model");
@@ -303,8 +298,8 @@ test("a history row's advice: Update, Hold, or none", async ({ page }) => {
     route.fulfill(json({
       sessions: [
         session("s-update", "robotmoney-allocation", { ...WEIGHTS_REC, release_safety: { release: "safe" } }),
-        session("s-hold", "woon", { ...SESSION_REC, release_safety: { release: "hold", concerns: ["Thin."] } }),
-        session("s-none", "robotmoney-vault", null),
+        session("s-hold", "robotmoney-allocation", { ...SESSION_REC, release_safety: { release: "hold", concerns: ["Thin."] } }),
+        session("s-none", "robotmoney-allocation", null),
       ],
       nextCursor: null,
     })));
@@ -333,8 +328,8 @@ test("the history loads no session's takes; its row opens the session, which doe
   const session = {
     id: SESSION_ID,
     date: "2026-07-15",
-    subjectId: "woon",
-    subjectName: "Woon",
+    subjectId: "robotmoney-allocation",
+    subjectName: "Robot Money Model Portfolio",
     state: "published",
     windowClosesAt: "2026-07-15T12:00:00Z",
     publishedAt: "2026-07-15T12:00:00Z",
@@ -396,10 +391,11 @@ test("the history loads no session's takes; its row opens the session, which doe
 });
 
 
-// Allocation sessions used to be dropped from this list and only reachable
-// from the panel link. They belong here: the chips separate targets from
-// holdings, the history itself does not.
-test("allocation sessions are listed, and the chips keep them off the vault", async ({ page }) => {
+// Since 7 Dec the site lists the Model Portfolio alone (David, with Lex): the
+// retired subjects still convene and keep their URLs, but no list shows them.
+// With one subject the history needs no chips and no Subject column, and the
+// books section stands down.
+test("the history lists the Model Portfolio's sessions alone, and a retired subject's are hidden", async ({ page }) => {
   const session = (id: string, subjectId: string, subjectName: string, rec: unknown) => ({
     id,
     date: "2026-08-29",
@@ -420,59 +416,29 @@ test("allocation sessions are listed, and the chips keep them off the vault", as
       sessions: [
         session("sess-alloc", "robotmoney-allocation", "Robot Money Allocation", WEIGHTS_REC),
         session("sess-vault", "robotmoney-vault", "Robot Money Vault", SESSION_REC),
+        session("sess-woon", "woon", "Woon Treasury", SESSION_REC),
       ],
       nextCursor: null,
     })));
   await page.route("**/api/swarm/subjects/robotmoney-allocation", (route) =>
-    route.fulfill(json({
-      id: "robotmoney-allocation",
-      name: "Robot Money Allocation",
-      operator: "Robot Money",
-      source: { type: "framework" },
-    })));
+    route.fulfill(json({ id: "robotmoney-allocation", name: "Robot Money Allocation", operator: "Robot Money", source: { type: "framework" } })));
   await page.route("**/api/swarm/subjects/robotmoney-vault", (route) =>
-    route.fulfill(json({
-      id: "robotmoney-vault",
-      name: "Robot Money Vault",
-      operator: "Robot Money",
-      source: { type: "vault_tvl" },
-    })));
+    route.fulfill(json({ id: "robotmoney-vault", name: "Robot Money Vault", operator: "Robot Money", source: { type: "vault_tvl" } })));
 
   await page.goto("/swarm");
 
-  // The total is stated once, in the row of facts and on the All chip; the
-  // section head does not repeat it.
+  // The total is stated once, in the row of facts.
   await expect(page.locator("#history .rr-sec__aside")).toHaveCount(0);
-  await expect(page.locator(".rr-meta__i", { hasText: /^Sessions/ }).locator("b")).toHaveText("2");
-  await expect(page.locator(".rr-hist .rr-hist__subj")).toHaveText([
-    "Robot Money Allocation",
-    "Robot Money Vault",
-  ]);
-
-  const chips = page.locator(".mp-filter .mp-chip");
-  await expect(chips).toHaveCount(3);
-  await expect(chips.nth(0)).toContainText("All");
-  await expect(chips.nth(0).locator(".mp-chip__n")).toHaveText("2");
-  await expect(chips.nth(1)).toContainText("Robot Money Allocation");
-  await expect(chips.nth(2)).toContainText("Robot Money Vault");
-
-  // Folded framework sessions are not a second portfolio, and they do not
-  // inflate the vault's session count.
-  const ports = page.locator(".rr-ports tbody tr");
-  await expect(ports).toHaveCount(1);
-  // The rows are the count: no aside restates it.
-  await expect(page.locator("#portfolios .rr-sec__aside")).toHaveCount(0);
-  await expect(ports.locator("th a")).toHaveText("Robot Money Vault");
-  // The vault's session count is its history chip's, which the table no
-  // longer repeats in a column.
-  await expect(chips.nth(2).locator(".mp-chip__n")).toHaveText("1");
-
-  await chips.nth(1).click();
-  await expect(page.locator(".rr-hist tbody tr")).toHaveCount(1);
-  await expect(page.locator(".rr-hist .rr-hist__subj")).toHaveText("Robot Money Allocation");
-  // Filtered, the pressed chip names the subject; the column would repeat it on every row.
-  await expect(chips.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".rr-meta__i", { hasText: /^Sessions/ }).locator("b")).toHaveText("1");
+  const rows = page.locator(".rr-hist tbody tr");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.locator("th a")).toHaveAttribute("href", "/swarm/sessions/sess-alloc");
   await expect(page.locator(".rr-hist .rr-hist__subj")).toBeHidden();
+  await expect(page.locator("#history .mp-filter")).toBeHidden();
+  // The books section stands down: the Model Portfolio has its own block.
+  await expect(page.locator("#portfolios")).toHaveCount(0);
+  await expect(page.locator("section.sw")).not.toContainText("Robot Money Vault");
+  await expect(page.locator("section.sw")).not.toContainText("Woon Treasury");
 });
 
 
@@ -487,7 +453,7 @@ test("a tooltip anchored in a nowrap header still wraps its text", async ({ page
   await page.route("**/api/swarm/sessions*", (route) => route.fulfill(json({ sessions: [], nextCursor: null })));
 
   await page.goto("/swarm");
-  const host = page.locator("#portfolios thead th", { hasText: "Swarm view" });
+  const host = page.locator("#history thead th", { hasText: "Swarm view" });
   const tip = host.locator(".rm-tip");
   await expect(tip).toHaveCount(1);
   await host.evaluate((el) => { (el as HTMLElement).style.whiteSpace = "nowrap"; });
@@ -512,9 +478,9 @@ test("a tooltip anchored in a nowrap header still wraps its text", async ({ page
   expect(box.lines).toBeLessThan(4);
 });
 
-// Read from the shipped archive (32 sessions, the 2026-06-24 allocation
-// session the latest) when the API is down: the model portfolio still reads,
-// and the history's one count is how far into the list the reader is.
+// Read from the shipped archive (32 sessions, 6 of them the Model Portfolio's,
+// the 2026-06-24 one the latest) when the API is down: the model portfolio
+// still reads, and the history lists the listed subject's sessions alone.
 test("the model portfolio and the history read from the archive when the API is down", async ({ page }) => {
   await page.route("**/api/**", (route) =>
     route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
@@ -527,10 +493,7 @@ test("the model portfolio and the history read from the archive when the API is 
   await expect(model.locator(".rr-cta")).toContainText("Read the Jun 24, 2026 session");
 
   const history = page.locator("#history");
-  await expect(history.locator(".rr-hist tbody tr")).toHaveCount(20);
-  await expect(history.locator(".rr-pager > span")).toHaveText("20 of 32");
-  await history.getByRole("button", { name: "Show more" }).click();
-  await expect(history.locator(".rr-hist tbody tr")).toHaveCount(32);
+  await expect(history.locator(".rr-hist tbody tr")).toHaveCount(6);
   await expect(history.locator(".rr-pager")).toHaveCount(0);
 });
 
@@ -616,17 +579,19 @@ test("the model portfolio block: the targets in force against the newest swarm a
   await expect(model.locator(".sw__asides a").nth(1)).toHaveAttribute("href", "/swarm/subjects/robotmoney-allocation");
 });
 
-test("the model portfolio's session in progress shows under its latest result", async ({ page }) => {
+test("the model portfolio's session in progress holds the live strip; a retired subject's never does", async ({ page }) => {
   await page.route("**/api/dashboards/allocation", (route) => route.fulfill(json(TARGETS_DTO)));
   const analysts = Array.from({ length: 9 }, (_, i) => ({ id: `a${i}`, status: "active", name: `Analyst ${i}`, role: "member" }));
   await page.route("**/api/swarm/members*", (route) => route.fulfill(json({ members: [...analysts, { id: "j1", status: "active", name: "Themis", role: "judge" }] })));
+  await page.route("**/api/swarm/subjects/robotmoney-allocation", (route) =>
+    route.fulfill(json({ id: "robotmoney-allocation", name: "Robot Money Model Portfolio", operator: "Robot Money", source: { type: "framework" } })));
   const closes = new Date(Date.now() + 6 * 3600_000).toISOString();
   await page.route("**/api/swarm/sessions*", (route) =>
     route.fulfill(json({
       sessions: [
         { ...allocSession("sess-live", "2026-11-30", null), state: "collecting", publishedAt: null, windowClosesAt: closes, takeCount: 5 },
-        // A newer session on another subject holds the live strip at the top,
-        // so the model portfolio's own line shows in its block.
+        // A newer session on a retired subject: it convenes, but the strip
+        // never shows it.
         { ...allocSession("sess-woon", "2026-11-30", null), subjectId: "woon", subjectName: "Woon Treasury", state: "collecting", publishedAt: null,
           windowClosesAt: new Date(Date.now() + 12 * 3600_000).toISOString(), takeCount: 7 },
         allocSession("sess-29", "2026-11-29", avgRec("hold", { conservative_defi_yield: 0.5, protocol_tokens: 0.07, real_world_assets: 0.29, hard_assets: 0.14 })),
@@ -635,16 +600,14 @@ test("the model portfolio's session in progress shows under its latest result", 
     })));
 
   await page.goto("/swarm");
-  const now = page.locator("#model .sw__now");
-  await expect(now).toHaveCount(1);
-  // Analysts only: the judge files no view and holds no seat a view could fill.
-  await expect(now.locator(".sw__now-t")).toContainText("5/9 signed views");
-  await expect(now.locator(".sw__now-t")).toContainText("window closes");
-  await expect(now.locator("a")).toHaveText("Signed views so far");
-  await expect(now.locator("a")).toHaveAttribute("href", "/swarm/sessions/sess-live");
-  // The live strip names the newest session in progress, with its count.
-  await expect(page.locator(".sv__live .sv__live-name")).toHaveText("Woon Treasury");
-  await expect(page.locator(".sv__live")).toContainText("7/9 signed views");
+  // The live strip names the model portfolio's session, with its count of the
+  // analysts seated: the judge files no view and holds no seat a view could fill.
+  await expect(page.locator(".sv__live .sv__live-name")).toHaveText("Robot Money Model Portfolio");
+  await expect(page.locator(".sv__live")).toContainText("5/9 signed views");
+  await expect(page.locator(".sv__live a")).toHaveAttribute("href", "/swarm/sessions/sess-live");
+  // The strip already shows it, so the model block does not say it twice.
+  await expect(page.locator("#model .sw__now")).toHaveCount(0);
+  await expect(page.locator("section.sw")).not.toContainText("Woon Treasury");
   // The facts row counts every member, by role.
   await expect(page.locator(".rr-meta__i", { hasText: /^Members/ })).toHaveText("Members 109 analysts, 1 judge");
 });
@@ -657,16 +620,31 @@ test("members are listed by role, each with what it last did", async ({ page }) 
         members: [
           { id: "athena", handle: "athena", status: "active", name: "Athena", role: "member", operator: "robotmoney", lens: "quant risk", lastTakeAt: "2026-11-27T12:00:00Z" },
           { id: "dm", handle: "dualmint", status: "active", name: "DualMint", role: "member", operator: null, lens: null, lastTakeAt: null },
+          { id: "kappa", handle: "kappa", status: "active", name: "Kappa", role: "member", operator: null, lens: null, lastTakeAt: "2026-11-28T06:00:00Z" },
           { id: "themis", handle: "themis", status: "active", name: "Themis", role: "judge", operator: "RM Protocol Labs", lens: "consensus judge" },
           { id: "bouncer", handle: "bouncer", status: "active", name: "Bouncer", role: "judge", operator: "TNT Labs", lens: "Coherence & release" },
         ],
       }));
     }
+    // Each member's newest records, a retired subject's first: the row reads
+    // the newest one on the listed subject.
     if (pathname === "/api/swarm/members/athena/takes") {
-      return route.fulfill(json({ takes: [{ sessionDate: "2026-11-27", subjectId: "woon", subjectName: "Woon Treasury", sessionState: "published", take: { stance: "cautious" } }] }));
+      return route.fulfill(json({ takes: [
+        { sessionDate: "2026-11-27", subjectId: "woon", subjectName: "Woon Treasury", sessionState: "published", take: { stance: "bullish", receivedAt: "2026-11-27T07:00:00Z" } },
+        { sessionDate: "2026-11-26", subjectId: "robotmoney-allocation", subjectName: "Robot Money Model Portfolio", sessionState: "published", take: { stance: "cautious", receivedAt: "2026-11-26T13:00:00Z" } },
+      ] }));
+    }
+    // A full page with none on the listed subject proves nothing older: dashes,
+    // never "Not yet".
+    if (pathname === "/api/swarm/members/kappa/takes") {
+      return route.fulfill(json({ takes: Array.from({ length: 20 }, (_, i) => (
+        { sessionDate: "2026-11-28", subjectId: "woon", subjectName: "Woon Treasury", sessionState: "published", take: { stance: "neutral", receivedAt: `2026-11-28T0${i % 10}:00:00Z` } })) }));
     }
     if (pathname === "/api/swarm/members/themis/judgements") {
-      return route.fulfill(json({ judgements: [{ id: "308", subjectId: "robotmoney-vault", sessionId: "s1", createdAt: "2026-11-27T06:53:09Z", releaseSafety: { release: "safe" } }] }));
+      return route.fulfill(json({ judgements: [
+        { id: "309", subjectId: "robotmoney-vault", sessionId: "s2", createdAt: "2026-11-27T06:53:09Z", releaseSafety: { release: "hold" } },
+        { id: "308", subjectId: "robotmoney-allocation", sessionId: "s1", createdAt: "2026-11-26T13:20:00Z", releaseSafety: { release: "safe" } },
+      ] }));
     }
     if (/^\/api\/swarm\/members\/[^/]+\/(takes|judgements)$/.test(pathname)) return route.fulfill(json({ takes: [], judgements: [] }));
     if (pathname === "/api/swarm/sessions") return route.fulfill(json({ sessions: [], nextCursor: null }));
@@ -675,23 +653,28 @@ test("members are listed by role, each with what it last did", async ({ page }) 
 
   await page.goto("/swarm");
   const [analysts, judges] = [page.locator(".rr-members").nth(0), page.locator(".rr-members").nth(1)];
-  await expect(analysts.locator("thead th")).toHaveText(["Analyst", "Operator", "Lens", "Latest view", "Latest subject", "Last filed"]);
-  await expect(judges.locator("thead th")).toHaveText(["Judge", "Operator", "Lens", "Latest advice", "Latest subject", "Last judged"]);
+  // One subject listed: no Latest subject column repeating its name.
+  await expect(analysts.locator("thead th:visible")).toHaveText(["Analyst", "Operator", "Lens", "Latest view", "Last filed"]);
+  await expect(judges.locator("thead th:visible")).toHaveText(["Judge", "Operator", "Lens", "Latest advice", "Last judged"]);
 
   const athena = analysts.locator("tbody tr", { hasText: "Athena" });
-  // Our operator under its one name, the lens with a capital, the latest view's stance and subject.
-  // The stance badge carries its tooltip, so its cell is matched by how it starts.
-  await expect(athena.locator("td")).toHaveText(["RM Protocol Labs", "Quant risk", /^\s*cautious/, "Woon Treasury", "Nov 27"]);
-  await expect(athena.locator("td a")).toHaveAttribute("href", "/swarm/subjects/woon");
+  // Our operator under its one name, the lens with a capital, the latest
+  // listed view's stance and when it was filed (not the roster's lastTakeAt,
+  // which a retired subject's view can hold). The stance badge carries its
+  // tooltip, so its cell is matched by how it starts.
+  await expect(athena.locator("td:visible")).toHaveText(["RM Protocol Labs", "Quant risk", /^\s*cautious/, "Nov 26"]);
   const dm = analysts.locator("tbody tr", { hasText: "DualMint" });
-  await expect(dm.locator("td")).toHaveText(["Not stated", "Not stated", "–", "–", "Not yet"]);
+  await expect(dm.locator("td:visible")).toHaveText(["Not stated", "Not stated", "–", "Not yet"]);
+  const kappa = analysts.locator("tbody tr", { hasText: "Kappa" });
+  await expect(kappa.locator("td:visible")).toHaveText(["Not stated", "Not stated", "–", "–"]);
 
   await expect(judges.locator("tbody tr")).toHaveCount(2);
   const themis = judges.locator("tbody tr", { hasText: "Themis" });
   await expect(themis.locator(".rr-advice-badge")).toHaveText("Update");
-  await expect(themis.locator("td").nth(4)).toHaveText("Nov 27");
+  await expect(themis.locator("td").nth(4)).toHaveText("Nov 26");
   await expect(judges.locator("tbody tr", { hasText: "Bouncer" }).locator("td").nth(4)).toHaveText("Not yet");
-  await expect(page.locator(".rr-meta__i", { hasText: /^Members/ })).toHaveText("Members 42 analysts, 2 judges");
+  await expect(page.locator(".rr-meta__i", { hasText: /^Members/ })).toHaveText("Members 53 analysts, 2 judges");
+  await expect(page.locator("section.sw")).not.toContainText("Woon Treasury");
 });
 
 // A session waits for its brief: on 2026-09-28 four rows were created at 00:11 to 00:40 UTC and briefed on 09-29 and
@@ -700,15 +683,13 @@ test("members are listed by role, each with what it last did", async ({ page }) 
 test("a session that waited for its brief is shown on the day it opened, not the day its row was created", async ({ page }) => {
   await page.route("**/api/swarm/members*", (route) =>
     route.fulfill(json({ members: [{ id: "m1", status: "active", name: "Athena", lens: "macro" }] })));
-  await page.route("**/api/swarm/subjects/woon", (route) =>
-    route.fulfill(json({ id: "woon", name: "Woon", operator: "peaq", source: { type: "rpc" } })));
   await page.route("**/api/swarm/sessions*", (route) =>
     route.fulfill(json({
       sessions: [{
         id: "sess-backlog",
         date: "2026-09-28",
-        subjectId: "woon",
-        subjectName: "Woon",
+        subjectId: "robotmoney-allocation",
+        subjectName: "Robot Money Model Portfolio",
         state: "published",
         windowClosesAt: "2026-09-30T22:33:16Z",
         openedAt: "2026-09-30T16:33:16Z",
@@ -728,9 +709,10 @@ test("a session that waited for its brief is shown on the day it opened, not the
   await expect(page.locator(".rr-hist")).not.toContainText("Sep 28, 2026");
 });
 
-// The history lists sessions newest first by when each OPENED, across every subject. The API pages by (date, generated_at),
-// both the row's creation: on 2026-09-28 treasury was created at 00:40 and allocation at 00:39, yet allocation opened on
-// 10-01 and treasury on 09-29. Served in API order, treasury (Sep 29) printed above allocation (Oct 1).
+// The history lists sessions newest first by when each OPENED. The API pages by (date, generated_at), both the row's
+// creation: on 2026-09-28 one row was created at 00:40 and another at 00:39, yet the later-created one opened on 09-29
+// and the earlier on 10-01. Served in API order, Sep 29 printed above Oct 1. (Seen across two subjects; the order is the
+// same rule on one.)
 test("the history is ordered by when each session opened, not by when its row was created", async ({ page }) => {
   await page.route("**/api/swarm/members*", (route) =>
     route.fulfill(json({ members: [{ id: "m1", status: "active", name: "Athena", lens: "macro" }] })));
@@ -743,7 +725,7 @@ test("the history is ordered by when each session opened, not by when its row wa
     route.fulfill(json({
       // API order: by (date, generated_at) descending, i.e. creation order.
       sessions: [
-        row("sess-treasury", "robotmoney-treasury", "Treasury", "2026-09-28T00:40:35Z", "2026-09-29T18:26:00Z"),
+        row("sess-a", "robotmoney-allocation", "Allocation", "2026-09-28T00:40:35Z", "2026-09-29T18:26:00Z"),
         row("sess-alloc", "robotmoney-allocation", "Allocation", "2026-09-28T00:39:40Z", "2026-10-01T02:01:00Z"),
       ],
       nextCursor: null,

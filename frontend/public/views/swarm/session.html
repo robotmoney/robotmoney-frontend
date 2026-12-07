@@ -456,8 +456,12 @@
                     <template x-if="showWeightCols()"><td class="sn__sum" x-text="weightsLine(v.weights)"></td></template>
                   </tr>
                 </template>
+                <!-- The seats with no view yet, counted, never named (#1802). -->
+                <template x-if="takes.length && seatsOpenLine()">
+                  <tr class="sn__open"><td :colspan="viewColCount()"><i aria-hidden="true"></i><span x-text="seatsOpenLine()"></span></td></tr>
+                </template>
                 <template x-if="!takes.length">
-                  <tr><td class="rr-table__empty" :colspan="viewColCount()"><span class="rr-empty__t" x-text="noViewsText()"></span></td></tr>
+                  <tr><td class="rr-table__empty" :colspan="viewColCount()"><span class="rr-empty__t" x-text="noViewsText()"></span><template x-if="seatsOpenLine()"><span class="sn__open-fact" x-text="seatsOpenLine()"></span></template></td></tr>
                 </template>
               </tbody>
               <template x-if="isPublished() && showWeightCols() && hasWeights() && takes.length">
@@ -680,12 +684,8 @@
       </div>
     </template>
 
-    <!-- The page that prints stances, confidence figures and a recommendation
-         is the page that most needs to say a member may hold what it argues
-         about. See assets/js/app/lib/swarm-disclaimer.js. -->
-    <section class="rm-disclaimer" role="note" aria-label="Disclaimer" x-data="swarmDisclaimer()">
-      <p class="rm-disclaimer__label">Disclaimer</p>
-      <p class="rm-disclaimer__body" x-text="text"></p>
-    </section>
+    <!-- Advice only, as the subject page closes (David, 7 Dec); the swarm
+         disclaimer itself is on /disclaimer. See lib/swarm-disclaimer.js. -->
+    <p class="sbj__advice rr-advice-foot" x-data="swarmFootnote()"><span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="About advice only">i</button><span class="rm-tip__bub" role="tooltip" x-text="tip"></span></span><span class="sbj__advice-t" x-text="text"></span></p>
   </div>
 </section>

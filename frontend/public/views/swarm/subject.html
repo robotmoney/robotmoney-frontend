@@ -179,9 +179,9 @@
                     <template x-for="r in rosterRows()" :key="r.key">
                       <li :class="r.filed ? '' : 'is-open'">
                         <i class="sbj__seat-dot" aria-hidden="true" :style="r.filed ? `background:${r.color}` : ''"></i>
-                        <span class="sbj__seat-who"><a class="sbj__seat-name" :href="r.href" x-text="r.name"></a><span class="sbj__seat-meta" x-text="r.meta"></span></span>
+                        <span class="sbj__seat-who"><template x-if="r.href"><a class="sbj__seat-name" :href="r.href" x-text="r.name"></a></template><template x-if="!r.href"><span class="sbj__seat-name" x-text="r.name"></span></template><template x-if="r.meta"><span class="sbj__seat-meta" x-text="r.meta"></span></template></span>
                         <span class="sbj__seat-end">
-                          <span class="sbj__seat-conf" x-text="r.filed ? r.conf : '–'"></span>
+                          <span class="sbj__seat-conf" x-text="r.conf"></span>
                           <template x-if="r.read"><a class="sbj__seat-read" :href="r.read" :aria-label="r.readLabel">Read</a></template>
                         </span>
                       </li>

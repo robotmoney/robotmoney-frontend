@@ -215,7 +215,9 @@ test("a session still collecting leads with the live strip, the average so far, 
   // The judge's call waits for the window.
   await expect(lead.locator(".sma__call .rr-advice__l")).toHaveText(/^Judge\s*Pending$/);
   await expect(lead.locator(".sma__call .rr-advice-badge")).toHaveCount(0);
-  await expect(lead.locator(".sma__still a")).toHaveText(["Woon", "Zyfai", "ShodAI"]);
+  // The seats with no view yet, counted, never named: names wait on #1802 (David, 7 Dec).
+  await expect(lead.locator(".sma__still")).toHaveText("3 seats still to file");
+  await expect(lead.locator(".sma__still a")).toHaveCount(0);
 
   await expect(lead.locator(".sma__views .rr-subhead__h")).toHaveText("Signed views so far");
   await expect(lead.locator(".sma__views tbody tr")).toHaveCount(2);

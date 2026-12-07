@@ -19,6 +19,7 @@ import { api, ROUTES, path } from "../../lib/api.js";
 import { SWARM_ROSTER_CAP, ONBOARDING_PROMPT, SWARM_ONBOARDING_SKILL_URL } from "../../contract/index.js";
 import { forgetApplication, recallApplication } from "../../lib/application-memory.js";
 import { sessionPhase, isLiveState } from "../../lib/session-phase.js";
+import { isListedSubject } from "../../lib/allocation-subject.js";
 import { timeAgo, absoluteUtc } from "../../lib/relative-time.js";
 
 // The canonical production home. The onboarding skill defaults to this host
@@ -113,7 +114,7 @@ export function registerApplyForm(Alpine) {
     async loadLiveSession() {
       try {
         const d = await api.get(`${ROUTES.swarm.sessions}?limit=20`);
-        this.liveSessions = d?.sessions || [];
+        this.liveSessions = (d?.sessions || []).filter((s) => isListedSubject(s.subjectId));
       } catch { this.liveSessions = []; }
     },
     // Derivation is shared with /swarm and the session page (lib/session-phase.js)

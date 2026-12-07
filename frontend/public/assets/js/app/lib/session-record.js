@@ -18,7 +18,7 @@ import { holdsLine, fmtDay, fmtDayShort } from "./model-portfolio.js";
 import { weightMap, turnover } from "./swarm-average.js";
 import { mixRows, segLabel, segClass, barLabel } from "./mix-bars.js";
 import { weightDelta, changeLabel, changeClass, fmtPctTrim } from "./weight-change.js";
-import { ADVICE_TIP, adviceCall, adviceOf, analystAbsent, analystSeats, isJudge } from "./judgements.js";
+import { ADVICE_TIP, adviceCall, adviceOf, analystAbsent, analystSeats, isJudge, seatsToFile } from "./judgements.js";
 import { SWARM_VIEW_TIP, ANALYST_STANCE_TIP } from "./stance.js";
 import { operatorName, isHouseOperator, HOUSE_OPERATOR } from "./operator.js";
 import { quoteOf } from "./view-sections.js";
@@ -304,12 +304,21 @@ export function sessionRecord() {
     // "6 of 9": views filed, of the analysts seated for it. An open window
     // counts against the analysts seated now.
     viewsFiled() {
+      const n = (/** @type {any} */ (this).takes || []).length;
+      const seats = this.seatCount();
+      return seats ? `${n}/${seats}` : String(n);
+    },
+    seatCount() {
       const self = /** @type {any} */ (this);
-      const n = (self.takes || []).length;
-      const seats = this.isPublished()
+      return this.isPublished()
         ? analystSeats(self.session?.swarmRecommendation, self.members)
         : (self.members || []).filter((/** @type {any} */ m) => !isJudge(m) && (m.status ?? "active") === "active").length;
-      return seats ? `${n}/${seats}` : String(n);
+    },
+    // While the window is open, the seats with no view yet, as a count
+    // (lib/judgements.js seatsToFile: names wait on #1802).
+    seatsOpenLine() {
+      if (this.isPublished() || !this.phaseNow()?.isOpen) return "";
+      return seatsToFile((this.seatCount() || 0) - (/** @type {any} */ (this).takes || []).length);
     },
     // The seal for the views together: verified when every one checks out.
     sealOk() { return (/** @type {any} */ (this).takes || []).every((/** @type {any} */ t) => t.verified); },
