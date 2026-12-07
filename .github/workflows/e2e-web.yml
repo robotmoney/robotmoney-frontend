@@ -116,16 +116,6 @@ jobs:
           browser: "true"
           opencode-api-key: ${{ secrets.OPENCODE_API_KEY }}
           agent-model: ${{ vars.AGENT_MODEL || '' }}
-      # Issue 1814, diagnostic only: one minimal streamed call to the members'
-      # Zen model from the runner, timed by curl (DNS, connect, TLS, first
-      # byte, first content). Read it beside the [member-timing] lines. It
-      # always exits 0 and never prints the key.
-      - name: Probe the OpenCode provider from the runner (diagnostic)
-        continue-on-error: true
-        run: bun --no-env-file scripts/opencode-provider-probe.ts
-        env:
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-          AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
       # The specs read the published swarm sessions the session driver files
       # (spa.spec.ts resolves the seeded "woon" session, swarm-receipts.spec.ts a
       # server-verified take). The blank boot has none, so this domain runs the
