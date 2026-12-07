@@ -100,7 +100,7 @@ test("a session whose window just opened keeps the outcome and the views table's
   // The views table keeps its head and says what is missing.
   await expect(page.locator("#takes .sn__views thead th").first()).toHaveText("Analyst");
   await expect(page.locator("#takes .rr-table__empty")).toHaveText("No signed views filed yet");
-  await expect(page.locator(".rr-meta").first()).toContainText("Signed views 0 of 1");
+  await expect(page.locator(".rr-meta").first()).toContainText("Signed views 0/1");
 });
 
 test("a member with no take keeps the track record's frame", async ({ page }) => {

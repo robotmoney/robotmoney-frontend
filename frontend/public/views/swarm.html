@@ -95,7 +95,7 @@
                   <template x-if="model().call">
                     <span class="rm-tip rm-tip--label"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${model().call.label}: what it means`"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${model().call.key}`"><i aria-hidden="true"></i><span x-text="model().call.label"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="adviceTip"></span></span>
                   </template>
-                  <template x-if="!model().call"><b>–</b></template>
+                  <template x-if="!model().call"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" aria-label="No judgement: what it means"><span class="sv__stance-badge sbj__chip-none">No judgement</span></button><span class="rm-tip__bub" role="tooltip" x-text="noJudgementTip"></span></span></template>
                 </span>
                 <span class="rr-meta__i"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Swarm view</button><span class="rm-tip__bub" role="tooltip" x-text="swarmViewTip"></span></span>
                   <template x-if="lean(model().raw)">
@@ -241,7 +241,7 @@
                       <template x-if="c">
                         <span class="rm-tip rm-tip--label"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${c.label}: what it means`"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${c.key}`"><i aria-hidden="true"></i><span x-text="c.label"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="adviceTip"></span></span>
                       </template>
-                      <template x-if="!c"><span class="rr-dim">–</span></template>
+                      <template x-if="!c"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" aria-label="No judgement: what it means"><span class="sv__stance-badge sbj__chip-none">No judgement</span></button><span class="rm-tip__bub" role="tooltip" x-text="noJudgementTip"></span></span></template>
                     </td>
                     <td class="q"><span x-text="signedViews(portfolioLatest(p)) || '–'"></span><template x-if="signedViews(portfolioLatest(p))"><span class="sw__unit"> signed views</span></template></td>
                     <td class="q">
@@ -309,7 +309,7 @@
                       <template x-if="c">
                         <span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${c.label}: what it means`"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${c.key}`"><i aria-hidden="true"></i><span x-text="c.label"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="adviceTip"></span></span>
                       </template>
-                      <template x-if="!c"><span class="rr-dim">–</span></template>
+                      <template x-if="!c"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" aria-label="No judgement: what it means"><span class="sv__stance-badge sbj__chip-none">No judgement</span></button><span class="rm-tip__bub" role="tooltip" x-text="noJudgementTip"></span></span></template>
                     </td>
                   </tr>
                 </template>

@@ -169,10 +169,10 @@ export function sessionBrief() {
           .map((x, i) => ({ key: `${key}-${i}`, text: x.text, href: x.href && isKnownPage(x.href) ? x.href : "" }));
       const day = (/** @type {unknown} */ v) => {
         const d = new Date(`${String(v || "").slice(0, 10)}T00:00:00Z`);
-        // "28 Nov", the date form every swarm page writes (RM-225). Spelled
-        // here, not by a locale: en-GB writes September "Sept".
+        // "Nov 28", the site's one date form, month first (David, 4 Dec).
+        // Spelled here, not by a locale, so every page writes it alike.
         const mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-        return Number.isNaN(d.getTime()) ? "" : `${d.getUTCDate()} ${mon[d.getUTCMonth()]}`;
+        return Number.isNaN(d.getTime()) ? "" : `${mon[d.getUTCMonth()]} ${d.getUTCDate()}`;
       };
       const human = (/** @type {unknown} */ k) => {
         const t = String(k || "").replace(/[_-]+/g, " ").trim();

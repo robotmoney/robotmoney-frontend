@@ -431,7 +431,7 @@ test("the track record states when each view was filed, and its order is a contr
   // (with the filed day when it is not the session's), so two views filed the
   // same day never read alike.
   const stamps = await rows.locator("th").allInnerTexts();
-  for (const t of stamps) expect(t.replace(/\s+/g, " ")).toMatch(/^\d{1,2} [A-Z][a-z]{2} \d{4} Filed (\d{1,2} [A-Z][a-z]{2}(?: \d{4})?, )?\d{2}:\d{2} UTC$/);
+  for (const t of stamps) expect(t.replace(/\s+/g, " ")).toMatch(/^[A-Z][a-z]{2} \d{1,2}, \d{4} Filed ([A-Z][a-z]{2} \d{1,2}(?:, \d{4})?, )?\d{2}:\d{2} UTC$/);
   expect(new Set(stamps).size).toBe(stamps.length);
 
   // Default order is newest-filed first, and the control says so.
@@ -476,7 +476,7 @@ test("a row's date opens the session its view belongs to, and its view opens on 
   const fixture = clockFixture(now).takes[0];
   // The session is the day the room convened, which every /swarm URL is keyed on.
   await expect(first.locator("th a")).toHaveAttribute("href", `/swarm/${fixture.sessionDate}/${fixture.subjectId}`);
-  await expect(first.locator("th a")).toHaveText(/^\d{1,2} [A-Z][a-z]{2} \d{4}$/);
+  await expect(first.locator("th a")).toHaveText(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
   await expect(first.locator("th small")).toHaveText(/^Filed \d{2}:\d{2} UTC$/);
   await expect(first.getByRole("link", { name: "Read", exact: true })).toHaveCount(1);
 
@@ -566,7 +566,7 @@ test("a latest view with weights draws them against the targets in force, explor
   await page.goto("/swarm/members/athena");
   const latest = page.locator("#latest");
   await expect(latest.locator(".rm-mix__row")).toHaveCount(2);
-  await expect(latest.locator(".rm-mix__row--cmp .rm-mix__k")).toHaveText("Athena, 27 Nov");
+  await expect(latest.locator(".rm-mix__row--cmp .rm-mix__k")).toHaveText("Athena, Nov 27");
   await expect(latest.locator(".rm-mix__row").first().locator(".rm-mix__seg").first()).toHaveAttribute("data-mark", "series");
   const rows = latest.locator(".mb__mixtable tbody tr");
   await expect(rows).toHaveCount(4);
@@ -620,10 +620,10 @@ test("a seat silent past its threshold reads Quiet, with when it last filed and 
   const strip = page.locator(".rr-meta").first();
   await expect(strip).toContainText("Quiet");
   await expect(strip).not.toContainText("Active");
-  await expect(strip.locator(".rr-meta__i", { hasText: "Last view" }).locator("b")).toHaveText("3 Nov 2026");
+  await expect(strip.locator(".rr-meta__i", { hasText: "Last view" }).locator("b")).toHaveText("Nov 3, 2026");
   await expect(strip.locator(".rr-meta__i", { hasText: "Sessions missed" }).locator("b")).toHaveText("9");
   const note = page.getByTestId("member-status-line");
-  await expect(note).toContainText("Zyfai has filed no view since 3 Nov 2026.");
+  await expect(note).toContainText("Zyfai has filed no view since Nov 3, 2026.");
   await expect(note.locator("a")).toHaveAttribute("href", "/docs/investment-swarm/runbook#watch");
   await expectNoBrowserErrors(errors);
 });

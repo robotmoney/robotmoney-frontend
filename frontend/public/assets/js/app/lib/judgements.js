@@ -246,6 +246,9 @@ export function adviceOf(rs) {
 export const ADVICE_TIP = "Hold keeps the targets; Update rebalances to the swarm’s weights.";
 /** @type {Record<"hold" | "safe", { key: "hold" | "update", label: string }>} */
 export const ADVICE_CALLS = { hold: { key: "hold", label: "Hold" }, safe: { key: "update", label: "Update" } };
+// A session the judge filed nothing on reads "No judgement" (David, 4 Dec),
+// never a bare dash: the dash says a figure is missing, this says no call.
+export const NO_JUDGEMENT_TIP = "The judge filed no judgement for this session, so it carries no advice.";
 // Whether a judge's call has anything to act on: a recommendation that sets
 // weights, which Update would make the target. A session that published no
 // weights holds the target by itself, and a portfolio review sets none: there

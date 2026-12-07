@@ -48,14 +48,14 @@ export function listNames(names) {
 /** "Woon's", "Minds by Animoca Brands'". @param {string} name */
 export const possessive = (name) => (/s$/i.test(String(name)) ? `${name}'` : `${name}'s`);
 
-/** "26 Nov, 12:52 UTC": a moment the page's date already places in its year. @param {unknown} iso */
+/** "Nov 26, 12:52 UTC": a moment the page's date already places in its year. @param {unknown} iso */
 export function dayTime(iso) {
   const t = Date.parse(String(iso ?? ""));
   if (!Number.isFinite(t)) return "";
   const d = new Date(t);
   const hh = String(d.getUTCHours()).padStart(2, "0");
   const mm = String(d.getUTCMinutes()).padStart(2, "0");
-  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}, ${hh}:${mm} UTC`;
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${hh}:${mm} UTC`;
 }
 /** "12:52 UTC". @param {unknown} iso */
 export function clockTime(iso) {
@@ -309,7 +309,7 @@ export function sessionRecord() {
       const seats = this.isPublished()
         ? analystSeats(self.session?.swarmRecommendation, self.members)
         : (self.members || []).filter((/** @type {any} */ m) => !isJudge(m) && (m.status ?? "active") === "active").length;
-      return seats ? `${n} of ${seats}` : String(n);
+      return seats ? `${n}/${seats}` : String(n);
     },
     // The seal for the views together: verified when every one checks out.
     sealOk() { return (/** @type {any} */ (this).takes || []).every((/** @type {any} */ t) => t.verified); },
@@ -452,10 +452,8 @@ export function sessionRecord() {
       const changed = this.changedSince();
       const set = h.asOf ? `, set ${fmtDay(h.asOf)}` : "";
       if (changed) return `This session was handed ${slashes(h.rows)}${set}. The targets in force changed on ${fmtDay(changed)}.`;
-      const update = this.judgeCall()?.key === "update";
       return [
         `The targets in force stay at ${slashes(h.rows)}${set}.`,
-        update ? "The judge advised Update; it was not applied." : "",
         this.tradeLine(),
       ].filter(Boolean).join(" ");
     },
@@ -822,7 +820,8 @@ export function sessionRecord() {
       const vw = this.viewList();
       return vw.length === 1
         ? `${possessive(vw[0].name)} weights, the only view with weights.`
-        : `The mean of the ${numberWord(vw.length)} signed views' weights, sleeve by sleeve. Each view counts the same.`;
+        // No views read yet (or none with weights): no count, never "the no signed views".
+        : `The mean of the ${vw.length ? `${numberWord(vw.length)} ` : ""}signed views' weights, sleeve by sleeve. Each view counts the same.`;
     },
     rangeTip() {
       const vw = this.viewList();

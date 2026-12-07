@@ -149,7 +149,7 @@ test("a session one judge worked on: its call, its reasons once each, its questi
 
   // A judge is not absent, and not a seat: 3 of the 5 who file took part.
   await expect(page.locator("#takes .rr-note a.rr-lnk")).toHaveText(["Maximus", "DualMint"]);
-  await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Signed views/ }).locator("b")).toHaveText("3 of 5");
+  await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Signed views/ }).locator("b")).toHaveText("3/5");
   await noSafe(page);
 });
 
@@ -250,14 +250,14 @@ test("a judgement's own page: who advised what, why, in its own words, the views
   await page.goto("/swarm/judgements/41");
 
   await expect(page.locator("h1")).toHaveText("Themis advised Hold");
-  await expect(page).toHaveTitle("Judgement by Themis, 17 Sep 2026: Robot Money Investment Swarm");
+  await expect(page).toHaveTitle("Judgement by Themis, Sep 17, 2026: Robot Money Investment Swarm");
   const crumbs = page.locator(".rr-crumbs");
-  await expect(crumbs.locator("a")).toHaveText(["Swarm", "Robot Money Allocation", "17 Sep 2026"]);
+  await expect(crumbs.locator("a")).toHaveText(["Swarm", "Robot Money Allocation", "Sep 17, 2026"]);
   await expect(crumbs.locator("[aria-current]")).toHaveText("Judgement");
   await expect(page.locator(".rr-head .sv__eyebrow")).toHaveText("Judgement · Robot Money Allocation");
-  await expect(page.locator(".rr-when a")).toHaveText("Session of 17 Sep 2026");
+  await expect(page.locator(".rr-when a")).toHaveText("Session of Sep 17, 2026");
   await expect(page.locator(".rr-when a")).toHaveAttribute("href", `/swarm/sessions/${S1}`);
-  await expect(page.locator(".rr-when")).toContainText("Recorded 17 Sep 2026, 10:00 UTC");
+  await expect(page.locator(".rr-when")).toContainText("Recorded Sep 17, 2026, 10:00 UTC");
 
   const fact = (k: string) => page.locator(".rr-meta .rr-meta__i", { hasText: k });
   await expect(fact("Judge").locator("a")).toHaveAttribute("href", "/swarm/members/themis");
@@ -362,7 +362,7 @@ test("a judge's page: the role, the sessions it judged instead of takes, and its
   // how many concerns it recorded, how many views it read, and the judgement.
   const rows = page.locator("#record tbody tr");
   await expect(rows).toHaveCount(3);
-  await expect(rows.nth(0).locator("th")).toHaveText("17 Sep 2026");
+  await expect(rows.nth(0).locator("th")).toHaveText("Sep 17, 2026");
   await expect(rows.nth(0).locator("td").nth(0)).toHaveText("Robot Money Allocation");
   await expect(rows.nth(0).locator(".rr-advice-badge--hold")).toHaveText("Hold");
   // The count, and the unit it carries on a phone where the headings go.
@@ -451,9 +451,9 @@ test("a signed view names its session, the swarm's view and the judge's advice, 
   });
   await page.goto("/swarm/takes/take-athena");
 
-  await expect(page.locator(".rr-crumbs a")).toHaveText(["Swarm", "Robot Money Allocation", "17 Sep 2026"]);
+  await expect(page.locator(".rr-crumbs a")).toHaveText(["Swarm", "Robot Money Allocation", "Sep 17, 2026"]);
   await expect(page.locator(".rr-crumbs [aria-current]")).toHaveText("Athena");
-  await expect(page.locator(".rr-head .sv__lede")).toHaveText("Signed view on the model portfolio · session of 17 Sep 2026 · filed 09:12 UTC");
+  await expect(page.locator(".rr-head .sv__lede")).toHaveText("Signed view on the model portfolio · session of Sep 17, 2026 · filed 09:12 UTC");
   const session = page.locator(".rr-meta .rr-meta__i", { hasText: "Session" });
   await expect(session.locator("a")).toHaveAttribute("href", `/swarm/sessions/${S1}`);
   await expect(session.locator(".rm-sphase")).toHaveText("published");
@@ -464,7 +464,7 @@ test("a signed view names its session, the swarm's view and the judge's advice, 
   const landed = page.locator("#landed");
   await expect(landed.locator("h2")).toHaveText("Against the swarm");
   await expect(landed.locator("dl > div", { hasText: "Swarm view" }).locator(".sv__stance-badge")).toHaveText("constructive");
-  await expect(landed.locator("dl > div").filter({ has: page.locator("dt", { hasText: /^Signed views$/ }) }).locator("dd")).toHaveText("3 of 5");
+  await expect(landed.locator("dl > div").filter({ has: page.locator("dt", { hasText: /^Signed views$/ }) }).locator("dd")).toHaveText("3/5");
   await expect(landed.locator(".rr-advice__k")).toHaveText("Judge · Themis");
   await expect(landed.locator(".rr-advice-badge--hold")).toHaveText("Hold");
   await expect(landed.locator("a", { hasText: "Read the judgement" })).toHaveAttribute("href", "/swarm/judgements/41");
@@ -500,7 +500,7 @@ test("/swarm: a judge sits with the judges, members are counted by role, and its
   // analysts seated: the judge is not a seat a view could fill.
   const model = page.locator("#model");
   await expect(model.locator(".rr-advice-badge")).toHaveText("Hold");
-  await expect(model.locator(".rr-meta__i", { hasText: "Signed views" }).locator("b")).toHaveText("4 of 5");
+  await expect(model.locator(".rr-meta__i", { hasText: "Signed views" }).locator("b")).toHaveText("4/5");
   await noSafe(page);
 });
 
@@ -515,7 +515,7 @@ test("a judged session not yet published reads as aggregation under way, not as 
   await expect(page.locator(".rr-meta > .rm-sphase")).toHaveClass(/rm-sphase--aggregating/);
   // While the window is being worked on, the views count against the members
   // who file them: five, not the six seats on the roster.
-  await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Signed views/ }).locator("b")).toHaveText("3 of 5");
+  await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Signed views/ }).locator("b")).toHaveText("3/5");
 });
 
 // Issue 1084. The judged session was created on 2026-09-17 and its brief went out on 2026-09-19: the judgement's page says
@@ -530,10 +530,10 @@ test("a judgement is dated by the day its session opened, and falls back to the 
   });
   await page.goto("/swarm/judgements/41");
   await expect(page.locator("h1")).toHaveText("Themis advised Hold");
-  await expect(page).toHaveTitle("Judgement by Themis, 19 Sep 2026: Robot Money Investment Swarm");
-  await expect(page.locator(".rr-crumbs a")).toHaveText(["Swarm", "Robot Money Allocation", "19 Sep 2026"]);
-  await expect(page.locator(".rr-when a")).toHaveText("Session of 19 Sep 2026");
-  await expect(page.locator("body")).not.toContainText("17 Sep 2026");
+  await expect(page).toHaveTitle("Judgement by Themis, Sep 19, 2026: Robot Money Investment Swarm");
+  await expect(page.locator(".rr-crumbs a")).toHaveText(["Swarm", "Robot Money Allocation", "Sep 19, 2026"]);
+  await expect(page.locator(".rr-when a")).toHaveText("Session of Sep 19, 2026");
+  await expect(page.locator("body")).not.toContainText("Sep 17, 2026");
 
   await page.unroute("**/api/**");
   await stub(page, {
@@ -542,7 +542,7 @@ test("a judgement is dated by the day its session opened, and falls back to the 
     "/api/swarm/members": ROSTER,
   });
   await page.goto("/swarm/judgements/41");
-  await expect(page).toHaveTitle("Judgement by Themis, 17 Sep 2026: Robot Money Investment Swarm");
+  await expect(page).toHaveTitle("Judgement by Themis, Sep 17, 2026: Robot Money Investment Swarm");
 });
 
 // ── The signed view and the judgement, RM-225 ───────────────────────────────
@@ -623,10 +623,10 @@ test("a signed view on the model portfolio: its weights against the targets in f
   const mix = page.locator("#mix");
   await expect(mix.locator(".rm-mix__row")).toHaveCount(2);
   await expect(mix.locator(".rm-mix__row").nth(0).locator(".rm-mix__seg")).toHaveText(["50.0%", "7.0%", "29.0%", "14.0%"]);
-  await expect(mix.locator(".rm-mix__row").nth(1).locator(".rm-mix__k")).toHaveText("Athena, 30 Nov");
+  await expect(mix.locator(".rm-mix__row").nth(1).locator(".rm-mix__k")).toHaveText("Athena, Nov 30");
   await expect(mix.locator(".rm-mix__row").nth(1).locator(".rm-mix__seg")).toHaveText(["54.0%", "6.0%", "20.0%", "20.0%"]);
   await expect(mix.locator(".tk__weights tbody tr").nth(2).locator("td")).toHaveText(["29.0%", "20.0%", "−9.0%"]);
-  await expect(mix.locator(".tk__since")).toHaveText(/Since its last view on 29 Nov: same weights; self-rated confidence 64% then, 62% now\./);
+  await expect(mix.locator(".tk__since")).toHaveText(/Since its last view on Nov 29: same weights; self-rated confidence 64% then, 62% now\./);
   await expect(mix.locator(".tk__since a")).toHaveAttribute("href", `/swarm/takes/${TK_PREV}`);
   // The ring's explorer, on bars: a sleeve in focus recedes the others and
   // opens what it holds in the targets.
@@ -655,7 +655,7 @@ test("a signed view on the model portfolio: its weights against the targets in f
   await expect(why).not.toContainText("Macro at the 3rd percentile.");
   const read = page.locator("#read");
   await expect(read.locator(".rr-dl").first().locator("dd")).toHaveText(["Neutral", "0.336", "Risk-off", "Neutral", "Neutral"]);
-  await expect(read).toContainText("Set 4 Nov 2026. In the brief and in the analysts' own words these sleeves are Conservative DeFi Yield, Protocol Tokens, Real World Assets and Hard Assets.");
+  await expect(read).toContainText("Set Nov 4, 2026. In the brief and in the analysts' own words these sleeves are Conservative DeFi Yield, Protocol Tokens, Real World Assets and Hard Assets.");
   await expect(read.locator(".rr-disc__btn")).toHaveText("Its notes on the brief · the Regime and Lens sections of its signed view, as filed");
   await read.locator(".rr-disc__btn").click();
   await expect(read.locator(".tk__notes")).toContainText("Macro at the 3rd percentile.");
@@ -670,11 +670,11 @@ test("a signed view on the model portfolio: its weights against the targets in f
   await expect(sig.locator(".tk__fp .rr-mono")).toHaveText("sha256:519a16bb…cdc56631");
   await expect(sig.locator(".rr-copy")).toHaveAttribute("data-copy", "sha256:519a16bb25edff2e28a026c099579fb25e852b54485e41a68d6a42d8cdc56631");
   await expect(sig.locator(".tk__rec a").first()).toHaveAttribute("href", `/api/swarm/takes/${TK}`);
-  await expect(page.locator(".rr-recnav > a").first()).toHaveText("← Athena, 29 Nov");
+  await expect(page.locator(".rr-recnav > a").first()).toHaveText("← Athena, Nov 29");
   // The pager's link is as wide as its words, not its grid track.
   expect((await page.locator(".tk__prev").boundingBox())!.width).toBeLessThan(260);
   // The tab names whose view, on what, and when.
-  await expect(page).toHaveTitle("Signed view by Athena on Robot Money Allocation, 30 Nov 2026: Robot Money Investment Swarm");
+  await expect(page).toHaveTitle("Signed view by Athena on Robot Money Allocation, Nov 30, 2026: Robot Money Investment Swarm");
   await noSafe(page);
   expect(await page.locator(".cv--detail article").innerText(), "no em dash in the record").not.toContain("—");
 });

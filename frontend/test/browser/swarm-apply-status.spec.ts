@@ -79,7 +79,7 @@ test("status, applied: the name is the eyebrow and the crumb, the headline is th
   await expect(page.locator(".as-meta .rr-copy")).toHaveAttribute("data-copy", ID);
   await expect(page.locator("#progress .rr-sec__aside")).toHaveText("Step 2 of 4");
   await expect(steps(page)).toHaveCount(4);
-  await expect(steps(page).nth(0).locator(".as-step__when")).toHaveText("28 Nov 2026, 10:00 UTC");
+  await expect(steps(page).nth(0).locator(".as-step__when")).toHaveText("Nov 28, 2026, 10:00 UTC");
   await expect(steps(page).nth(1)).toHaveClass(/as-step--next/);
   await expect(steps(page).nth(1)).toHaveAttribute("aria-current", "step");
   await expect(steps(page).nth(1).locator(".as-step__when")).toHaveText("Waiting on RM Protocol Labs");
@@ -131,7 +131,7 @@ test("status, filing: green 'active', the ladder complete, and its newest views 
   await expect(chip(page)).toHaveText("active");
   await expect(chip(page)).toHaveClass(/rm-status--good/);
   await expect(page.locator("#progress .rr-sec__aside")).toHaveText("Complete");
-  await expect(steps(page).nth(3).locator(".as-step__when")).toHaveText("29 Nov 2026, 09:00 UTC");
+  await expect(steps(page).nth(3).locator(".as-step__when")).toHaveText("Nov 29, 2026, 09:00 UTC");
   await expect(page.locator("#views .rr-meta")).toContainText("Signed views 2");
   await expect(page.locator("#views .rr-meta")).toContainText("Signature verified 1 of 2");
   const rows = page.locator(".as-views tbody tr");
@@ -151,7 +151,7 @@ test("status, declined: the warm dot marks it, later steps are not reached, and 
   await expect(page.locator("h1")).toHaveText("Not approved");
   await expect(chip(page)).toHaveText("declined");
   await expect(chip(page)).toHaveClass(/rm-status--alert/);
-  await expect(steps(page).nth(1).locator(".as-step__when")).toHaveText("Declined 29 Nov 2026, 11:00 UTC");
+  await expect(steps(page).nth(1).locator(".as-step__when")).toHaveText("Declined Nov 29, 2026, 11:00 UTC");
   await expect(steps(page).nth(2).locator(".as-step__when")).toHaveText("Not reached");
   await expect(page.locator("#views")).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText("Lost the key?");

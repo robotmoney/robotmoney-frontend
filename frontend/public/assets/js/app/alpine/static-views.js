@@ -761,6 +761,7 @@ export function registerStaticViews(Alpine) {
     memberTakes: [],
     now: Date.now(),
     adviceTip: tkJudge.ADVICE_TIP,
+    noJudgementTip: tkJudge.NO_JUDGEMENT_TIP,
     stanceTip: tkStance.ANALYST_STANCE_TIP,
     swarmViewTip: tkStance.SWARM_VIEW_TIP,
     confidenceTip: "How sure the analyst says it is, 0 to 100%. Its own rating, not a probability we measure.",
@@ -1095,7 +1096,7 @@ export function registerStaticViews(Alpine) {
     signedViewsLine() {
       const n = Number(this.rec()?.quorum?.submitted);
       const seats = tkJudge.analystSeats(this.rec(), this.roster);
-      return Number.isFinite(n) && n > 0 ? (seats ? `${n} of ${seats}` : String(n)) : "";
+      return Number.isFinite(n) && n > 0 ? (seats ? `${n}/${seats}` : String(n)) : "";
     },
     published() { return !!this.rec(); },
 
@@ -1420,11 +1421,8 @@ export function registerStaticViews(Alpine) {
     // so in its own frame, apart from an answer that did not come.
     missing: false,
     notFound() { return this.missing; },
-    // "1 Dec 2026", the site's date form, for a session's day.
-    fmtDay(v) {
-      const d = new Date(`${String(v || "").slice(0, 10)}T00:00:00Z`);
-      return Number.isFinite(d.getTime()) ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "–";
-    },
+    // "Dec 1, 2026", the site's date form, for a session's day.
+    fmtDay(v) { return tkModel.fmtDay(v); },
     id: null,
     loading: true,
     error: null,
@@ -1590,15 +1588,12 @@ export function registerStaticViews(Alpine) {
     // The record is read newest first, up to MEMBER_TAKES_MAX: at the cap it
     // is the latest views, not all of them.
     recordCapped() { return this.record.length >= MEMBER_TAKES_MAX; },
-    // "1 Dec 2026, 06:52 UTC", to the minute as the rest of the site gives a
+    // "Dec 1, 2026, 06:52 UTC", to the minute as the rest of the site gives a
     // time (RM-225 design review). UTC is stated so an operator and an
     // administrator read one clock.
     stamp(at) {
-      const d = new Date(at);
-      if (!at || !Number.isFinite(d.getTime())) return "";
-      const day = d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-      const t = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC" });
-      return `${day}, ${t} UTC`;
+      if (!at || !Number.isFinite(Date.parse(String(at)))) return "";
+      return tkModel.fmtDayTime(at);
     },
     stepWhen(step) {
       const at = this.stepAt(step);

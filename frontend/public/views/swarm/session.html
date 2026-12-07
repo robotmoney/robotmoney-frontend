@@ -250,9 +250,9 @@
                 <thead>
                   <tr>
                     <th scope="col">Sleeve</th>
-                    <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">In force</button><span class="rm-tip__bub" role="tooltip" x-text="handed()?.asOf ? `The target weights in force for this session, set ${fmtDay(handed().asOf)}.` : 'The target weights in force for this session.'"></span></span></th>
+                    <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Current</button><span class="rm-tip__bub" role="tooltip" x-text="handed()?.asOf ? `The target weights in force for this session, set ${fmtDay(handed().asOf)}.` : 'The target weights in force for this session.'"></span></span></th>
                     <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Swarm average</button><span class="rm-tip__bub" role="tooltip" x-text="avgTip()"></span></span></th>
-                    <th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Difference</button><span class="rm-tip__bub" role="tooltip">Swarm average minus in force, sleeve by sleeve.</span></span></th>
+                    <th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Difference</button><span class="rm-tip__bub" role="tooltip">Swarm average minus current target, sleeve by sleeve.</span></span></th>
                     <template x-if="previous"><th scope="col" class="q sn__wide"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="`Since ${prevDate()}`"></button><span class="rm-tip__bub" role="tooltip">Change from the previous session's swarm average.</span></span></th></template>
                   </tr>
                 </thead>
@@ -326,7 +326,7 @@
                   <thead>
                     <tr>
                       <th scope="col">Sleeve</th>
-                      <th scope="col" class="q">In force</th>
+                      <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Current</button><span class="rm-tip__bub" role="tooltip" x-text="handed()?.asOf ? `The target weights in force for this session, set ${fmtDay(handed().asOf)}.` : 'The target weights in force for this session.'"></span></span></th>
                       <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Range</button><span class="rm-tip__bub" role="tooltip" x-text="rangeTip()"></span></span></th>
                       <th scope="col">Most views</th>
                       <th scope="col">Apart</th>
@@ -495,7 +495,7 @@
                   </template>
                   <template x-if="riskAvg().riskOn != null"><span class="sn__risk-avg" :style="`left:${riskAvg().riskOn}%`" aria-hidden="true"></span></template>
                   <template x-for="r in riskRows()" :key="r.key">
-                    <button type="button" class="sn__risk-dot" :class="riskFocus ? (riskFocus === r.key ? 'is-active' : 'is-muted') : ''" :style="`left:${r.riskOn}%;top:calc(50% + ${lanes[r.key] || 0}px)`"
+                    <button type="button" class="sn__risk-dot" data-mark="series" :class="riskFocus ? (riskFocus === r.key ? 'is-active' : 'is-muted') : ''" :style="`left:${r.riskOn}%;top:calc(50% + ${lanes[r.key] || 0}px)`"
                             :aria-label="`${r.name}: ${pctOf(r.riskOn)} risk-on`" @pointerenter="riskFocus = r.key" @focus="riskFocus = r.key" @blur="riskFocus = null"></button>
                   </template>
                 </div>
@@ -509,7 +509,7 @@
                   <div class="sn__risk-track" role="group" :aria-label="`Each signed view's expected yearly swing, 0 to ${riskScale()}%`" x-data="{ lanes: riskLanes('swing') }" :style="`height:${riskTrackH('swing')}px`">
                     <span class="sn__risk-avg" :style="`left:${riskAt(riskAvg().swing)}%`" aria-hidden="true"></span>
                     <template x-for="r in riskRows().filter((x) => x.swing != null)" :key="r.key">
-                      <button type="button" class="sn__risk-dot" :class="riskFocus ? (riskFocus === r.key ? 'is-active' : 'is-muted') : ''" :style="`left:${riskAt(r.swing)}%;top:calc(50% + ${lanes[r.key] || 0}px)`"
+                      <button type="button" class="sn__risk-dot" data-mark="series" :class="riskFocus ? (riskFocus === r.key ? 'is-active' : 'is-muted') : ''" :style="`left:${riskAt(r.swing)}%;top:calc(50% + ${lanes[r.key] || 0}px)`"
                               :aria-label="`${r.name}: ${pctOf(r.swing)} expected yearly swing`" @pointerenter="riskFocus = r.key" @focus="riskFocus = r.key" @blur="riskFocus = null"></button>
                     </template>
                   </div>
@@ -519,7 +519,7 @@
               </template>
               <figcaption class="sn__risk-foot">
                 <span class="sn__risk-read" aria-live="polite" x-text="riskReadout()"></span>
-                <span class="sn__risk-key"><span><i class="sn__risk-key-dot" aria-hidden="true"></i>Signed view</span><span><i class="sn__risk-key-avg" aria-hidden="true"></i>Swarm average</span><template x-if="riskRegimeSets() != null"><span><i class="sn__risk-key-ref" aria-hidden="true"></i>The regime's share</span></template></span>
+                <span class="sn__risk-key"><span><i class="sn__risk-key-dot" data-mark="series" aria-hidden="true"></i>Signed view</span><span><i class="sn__risk-key-avg" aria-hidden="true"></i>Swarm average</span><template x-if="riskRegimeSets() != null"><span><i class="sn__risk-key-ref" aria-hidden="true"></i>The regime's share</span></template></span>
               </figcaption>
             </figure>
           </template>

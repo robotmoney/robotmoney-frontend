@@ -24,8 +24,8 @@ import { sessionTakes } from "../../lib/session-takes.js";
 import { allocationFramework } from "../../lib/allocation-framework.js";
 import { memberAvatarSrc } from "../../lib/member-logos.js";
 import { loadArchiveMember, loadArchiveSession, loadArchiveSubject, KNOWN_ARCHIVE_MEMBERS } from "../static-views.js";
-import { ADVICE_TIP, adviceCall, analystSeats, isJudge } from "../../lib/judgements.js";
-import { modelSession, targetRows, callsSince, listDays, fmtDay, fmtDayShort, fmtDayTime, latestWithAverage, sameWeights, fmtPct1 } from "../../lib/model-portfolio.js";
+import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystSeats, isJudge } from "../../lib/judgements.js";
+import { modelSession, targetRows, callsSince, fmtDay, fmtDayShort, fmtDayTime, latestWithAverage, sameWeights, fmtPct1 } from "../../lib/model-portfolio.js";
 import { mixRows, segLabel, segClass, barLabel } from "../../lib/mix-bars.js";
 import { changeLabel, changeClass } from "../../lib/weight-change.js";
 
@@ -104,6 +104,7 @@ export function registerSwarmView(Alpine) {
     liveTimer: null,
     // The words every badge and header on the page explains itself with.
     adviceTip: ADVICE_TIP,
+    noJudgementTip: NO_JUDGEMENT_TIP,
     swarmViewTip: SWARM_VIEW_TIP,
     analystStanceTip: ANALYST_STANCE_TIP,
     signedViewsTip: "Analysts who filed a view, out of those seated. Each view is signed with the analyst’s own key.",
@@ -242,14 +243,7 @@ export function registerSwarmView(Alpine) {
         const sessions = raws.map((s) => modelSession(s)).filter(Boolean);
         const asOf = this.allocationFw?.asOf ? String(this.allocationFw.asOf).slice(0, 10) : null;
         const since = callsSince(sessions, asOf);
-        // An Update the targets followed set them that day: only the ones
-      // after the targets were set went unapplied.
-      const updates = since.filter((s) => s.call === "update" && s.date > asOf).map((s) => s.date);
-        let why = "";
-        if (asOf) {
-          why = `${since.length} ${since.length === 1 ? "session" : "sessions"} since the last change.`;
-          if (updates.length) why += ` The judge advised Update on ${listDays(updates)}; none was applied.`;
-        }
+        const why = asOf ? `${since.length} ${since.length === 1 ? "session" : "sessions"} since the last change.` : "";
         value = { raw: raws[0], asOf, why, call: this.callOf(raws[0]), bars: this.modelBars(sessions) };
       }
       modelMemo = { of: this.published, fw: this.allocationFw, value };
@@ -305,7 +299,7 @@ export function registerSwarmView(Alpine) {
     liveTakesLabel() {
       const n = Number(this.liveSession()?.takeCount);
       const seats = this.seatedAnalysts();
-      return Number.isFinite(n) && seats ? `${n} of ${seats} signed views` : "";
+      return Number.isFinite(n) && seats ? `${n}/${seats} signed views` : "";
     },
     liveSubjectName() {
       const s = this.liveSession();
@@ -336,16 +330,17 @@ export function registerSwarmView(Alpine) {
       const s = this.modelLive();
       return s ? sessionPhase(s, this.now) : null;
     },
-    // "6 of 9": views filed so far, of the analysts seated now.
+    // "6/9": views filed so far, of the analysts seated now (n/of scales, David 5 Dec).
     liveViewsLabel() {
       const n = Number(this.modelLive()?.takeCount);
       const seats = this.seatedAnalysts();
-      return Number.isFinite(n) && seats ? `${n} of ${seats}` : "";
+      return Number.isFinite(n) && seats ? `${n}/${seats}` : "";
     },
     liveWindowLabel() {
       const at = this.modelLive()?.windowClosesAt;
       if (!at) return "";
-      const t = fmtDayTime(at).replace(/ \d{4},/, ",");
+      // "Nov 30, 13:07 UTC": the year goes, as the strip is about today.
+      const t = fmtDayTime(at).replace(/, \d{4},/, ",");
       return this.modelLivePhase()?.isOpen ? ` · window closes ${t}` : ` · window closed ${timeAgo(at, this.now)}`;
     },
 
@@ -366,7 +361,7 @@ export function registerSwarmView(Alpine) {
       const n = this.takesCount(s);
       const seats = analystSeats(this.rec(s), this.members);
       if (!Number.isFinite(n) || (!n && !seats)) return "";
-      return seats ? `${n} of ${seats}` : String(n);
+      return seats ? `${n}/${seats}` : String(n);
     },
     viewsOf(s) {
       const v = this.signedViews(s);

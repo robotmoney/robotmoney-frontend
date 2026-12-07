@@ -124,7 +124,7 @@ test("renders allocation and dynamic swarm routes through Alpine", async ({ page
   const rows = takesSection.locator(".sn__views tbody tr");
   await expect(rows).toHaveCount(woon.takes);
   // The turnout is the facts row's count of signed views, stated once.
-  await expect(page.locator(".rr-meta > .rr-meta__i").filter({ hasText: /^\s*Signed views/ }).locator("b")).toHaveText(new RegExp(`^\\s*${woon.takes}(\\s+of\\s+\\d+)?\\s*$`));
+  await expect(page.locator(".rr-meta > .rr-meta__i").filter({ hasText: /^\s*Signed views/ }).locator("b")).toHaveText(new RegExp(`^\\s*${woon.takes}(/\\d+)?\\s*$`));
 
   // Live loadApi -> camelTake -> render path (issue #75): a live Woon session
   // served from the Postgres swarm API renders one row per participating

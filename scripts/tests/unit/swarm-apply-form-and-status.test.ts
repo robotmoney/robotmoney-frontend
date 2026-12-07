@@ -308,7 +308,7 @@ describe("swarmApplyStatus: pendingWindow()/lead() trust windowClosesAt over the
     expect(pending).not.toBeNull();
     expect(pending.subjectId).toBe("woon");
     expect(s.lead()).toContain("A session is open on Woon Treasury: Test Agent has until");
-    expect(s.stepNote("filed")).toMatch(/^Session open until \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} UTC$/);
+    expect(s.stepNote("filed")).toMatch(/^Session open until [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{2}:\d{2} UTC$/);
     expect(s.openHref()).toBe("/swarm/2026-07-30/woon");
   });
 });
@@ -331,7 +331,7 @@ describe("swarmApplyStatus: the four steps, the state chip and the headline in e
     expect(s.stateChip()).toEqual({ label: "pending", tone: "pending" });
     expect(s.stateHeadline()).toBe("Waiting for review");
     expect(s.progressAside()).toBe("Step 2 of 4");
-    expect(s.stepNote("applied")).toBe("28 Nov 2026, 10:00 UTC");
+    expect(s.stepNote("applied")).toBe("Nov 28, 2026, 10:00 UTC");
     expect(s.stepNote("approved")).toBe("Waiting on RM Protocol Labs");
     expect(s.stepNote("filed")).toBe("Not yet");
   });
@@ -363,7 +363,7 @@ describe("swarmApplyStatus: the four steps, the state chip and the headline in e
     const viaRecord = make("claimed", { recordLoaded: true, record: [{ take: { id: "take-1", receivedAt: "2026-11-30T09:00:00Z" }, sessionDate: "2026-11-30", subjectId: "mav" }] });
     expect(viaRecord.stepClass("filed")).toBe("done");
     // A whole record names the first view's own time.
-    expect(viaRecord.stepNote("filed")).toBe("30 Nov 2026, 09:00 UTC");
+    expect(viaRecord.stepNote("filed")).toBe("Nov 30, 2026, 09:00 UTC");
   });
 
   test("a record at the cap is the latest views: the first view's date is not in it, so none is given", () => {
@@ -378,7 +378,7 @@ describe("swarmApplyStatus: the four steps, the state chip and the headline in e
     expect(classes(s)).toEqual(["done", "moot", "moot", "moot"]);
     expect(s.stateChip()).toEqual({ label: "declined", tone: "alert" });
     expect(s.stateHeadline()).toBe("Not approved");
-    expect(s.stepNote("approved")).toBe("Declined 29 Nov 2026, 11:00 UTC");
+    expect(s.stepNote("approved")).toBe("Declined Nov 29, 2026, 11:00 UTC");
     expect(s.stepNote("claimed")).toBe("Not reached");
     expect(s.progressAside()).toBe("Declined");
   });
