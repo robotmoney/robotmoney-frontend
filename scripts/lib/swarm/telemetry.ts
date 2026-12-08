@@ -1,4 +1,6 @@
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { transcriptSpend } from "../../agent/transcript.ts";
 import {
@@ -76,6 +78,10 @@ export interface SwarmSessionArtifactWriter {
   readonly directory: string;
   readonly sink: OnboardingEventSink;
   captureInspect(containerName: string, env: Record<string, string>): void;
+  /** OpenCode's log files and this run's session rows, redacted (issue 1814). */
+  captureOpenCodeState(containerName: string, env: Record<string, string>, sinceMs: number): void;
+  /** The member's WHOLE transcript, redacted and uncapped (issue 1814). */
+  writeTranscript(transcript: string): void;
   finish(result: unknown): void;
 }
 
@@ -110,6 +116,7 @@ export function createSwarmSessionArtifactWriter(input: {
     stderr: join(directory, "stderr.log"),
     inspect: join(directory, "container-inspect.json"),
     result: join(directory, "result.json"),
+    transcript: join(directory, "transcript.log"),
   };
   for (const path of Object.values(paths)) writeFileSync(path, "", { mode: 0o600 });
   const manifest: Record<string, unknown> = {
@@ -183,6 +190,73 @@ export function createSwarmSessionArtifactWriter(input: {
         ? projectContainerInspect(inspected.stdout.toString())
         : { unavailable: true, exitCode: inspected.exitCode, error: bounded(inspected.stderr.toString(), redactions).slice(-1000) };
       writeFileSync(paths.inspect, JSON.stringify(projection, null, 2) + "\n", { mode: 0o600 });
+    },
+    captureOpenCodeState(containerName, env, sinceMs) {
+      // ISSUE 1814: OpenCode's own record of the run, taken from the stopped
+      // (or killed) container before `docker rm -f`, so a timeout keeps it.
+      // The raw data folder is copied to a scratch dir and NEVER into the
+      // artifact whole: opencode.db also holds account/credential tables, and
+      // HOME is the member's keystore volume. Only text logs and the
+      // session/message/part/event rows of this run go in, redacted.
+      const scratch = mkdtempSync(join(tmpdir(), "rm-opencode-state-"));
+      const out = join(directory, "opencode");
+      ownerOnlyDirectory(out);
+      const notes: string[] = [];
+      try {
+        const cp = Bun.spawnSync(
+          ["docker", "cp", `${containerName}:/home/agent/.local/share/opencode`, scratch],
+          { env, stdin: "ignore", stdout: "ignore", stderr: "pipe" },
+        );
+        if (cp.exitCode !== 0) {
+          notes.push(`docker cp exit=${cp.exitCode}: ${redactTelemetryText(cp.stderr.toString(), redactions).slice(0, 500)}`);
+          return;
+        }
+        const data = join(scratch, "opencode");
+        const logDir = join(data, "log");
+        if (existsSync(logDir)) {
+          for (const name of readdirSync(logDir)) {
+            if (!name.endsWith(".log")) continue;
+            const text = readFileSync(join(logDir, name), "utf8");
+            writeFileSync(join(out, `log-${safeSegment(name)}`), redactTelemetryText(text, redactions), { mode: 0o600 });
+          }
+        } else notes.push("no OpenCode log directory");
+        const dbPath = join(data, "opencode.db");
+        if (!existsSync(dbPath)) {
+          notes.push("no opencode.db");
+          return;
+        }
+        const db = new Database(dbPath);
+        try {
+          const since = Math.max(0, sinceMs - 60_000);
+          const sessions = db.query("select * from session where time_updated >= ? order by time_created").all(since) as Array<{ id: string }>;
+          const ids = sessions.map((s) => s.id);
+          const inIds = (table: string, order: string) => ids.length === 0
+            ? []
+            : db.query(`select * from ${table} where session_id in (${ids.map(() => "?").join(",")}) order by ${order}`).all(...ids);
+          const eventRows = ids.length === 0
+            ? []
+            : db.query(`select * from event where aggregate_id in (${ids.map(() => "?").join(",")}) order by aggregate_id, seq`).all(...ids);
+          const exported = {
+            exportedAt: new Date().toISOString(),
+            note: "session/message/part/event rows for sessions touched by this run; times are epoch ms",
+            sessions,
+            messages: inIds("message", "time_created"),
+            parts: inIds("part", "time_created"),
+            events: eventRows,
+          };
+          writeFileSync(join(out, "session-export.json"), redactTelemetryText(JSON.stringify(exported, null, 2), redactions) + "\n", { mode: 0o600 });
+        } finally {
+          db.close();
+        }
+      } catch (error) {
+        notes.push(`capture failed: ${redactTelemetryText(error instanceof Error ? error.message : String(error), redactions).slice(0, 500)}`);
+      } finally {
+        if (notes.length > 0) writeFileSync(join(out, "capture-notes.txt"), notes.join("\n") + "\n", { mode: 0o600 });
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    },
+    writeTranscript(transcript) {
+      writeFileSync(paths.transcript, redactTelemetryText(transcript, redactions), { mode: 0o600 });
     },
     finish(result) {
       // The manifest is rewritten, not appended to: it is the one file a reader

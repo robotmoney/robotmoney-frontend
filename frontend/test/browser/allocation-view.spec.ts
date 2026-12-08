@@ -114,6 +114,10 @@ async function stub(page: Page, { dto, rows }: { dto?: unknown | null; rows?: un
     (dto === null ? route.fulfill({ status: 503, body: "down" }) : route.fulfill(json(dto ?? framework()))));
   await page.route("**/api/swarm/sessions**", (route) =>
     (rows === null ? route.fulfill({ status: 503, body: "down" }) : route.fulfill(json({ sessions: rows ?? sessions(), nextCursor: null }))));
+  // The regime feed too, or the page reads the live stack's: an answer that
+  // names no methodology is not used, so the latest session's regime stands.
+  // A test that serves a v5 regime routes it after this, and its route wins.
+  await page.route("**/api/dashboards/regime-snapshots**", (route) => route.fulfill(json({})));
 }
 
 function failOnBrowserErrors(page: Page): string[] {
