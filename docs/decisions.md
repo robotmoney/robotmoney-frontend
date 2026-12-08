@@ -6850,13 +6850,13 @@ Panel weights refit every 21 days on a fixed calendar anchored at 2018-01-01. A 
 
 **Amendment (2026-11-30, issue 1791) — the served line's reference backtest follows its version's rules.**
 
-**Status:** proposed. Drafted by the agent with issue 1791 (pr 1792) from the owner's decision of 2026-11-30; the owner accepts it.
+**Status:** Accepted 2026-12-02 (owner, in the v0.12.0 release session, issue 1785). Drafted by the agent with issue 1791 (pr 1792) from the owner's decision of 2026-11-30.
 
 The served line's reference backtest (the backtest on the served as-of row, shown on `/regime`) follows the backtest rules of the served version, `REGIME_BACKTEST_RULES[CURRENT_REGIME_VERSION]`. Since methodology `v5` is served (D96, amended), that is `REGIME_BACKTEST_RULES.v5`, unchanged: a label trades at the close of its own day, every market trades on every axis day, cash earns the T-bill quote read as a yearly yield, the Sharpe ratio is taken on pre-cost daily returns, and the in-sample period ends on 2024-01-31. The `/regime` backtest panel labels it hypothetical, as `/optimizers` labels its curves (D99 item 7). Items 1 to 9 keep applying to `v3` and `v4`, whose rows declare them, and to every backtest that is not a version's reference backtest. Item 3's `BACKTEST_IN_SAMPLE_END` is pinned to the `v4` adoption date, 2026-11-17, so no `v3` or `v4` figure, golden or archive fixture moves.
 
 ## D95 — A downstream regime model states each engine rule as an option; every default is the 0.8.0 behaviour (issue 1751)
 
-**Status:** proposed. Drafted by the agent with issue 1751 (pr 1752); the owner accepts it. `packages/analyst-sdk/src/analyze/backtest.ts`, `packages/analyst-sdk/src/analyze/regime-versions.ts` (`RegimeRules`, `REGIME_RULES`), `packages/analyst-sdk/src/analyze/compute.ts`, `packages/analyst-sdk/src/prepare.ts`, `packages/analyst-sdk/src/run.ts`, `packages/analyst-sdk/src/transform/derived.ts`, `packages/analyst-sdk/src/report/`, `docs/technical/analyst-sdk-requirements.md` section 8.
+**Status:** Accepted 2026-12-02 (owner, in the v0.12.0 release session, issue 1785). Drafted by the agent with issue 1751 (pr 1752). `packages/analyst-sdk/src/analyze/backtest.ts`, `packages/analyst-sdk/src/analyze/regime-versions.ts` (`RegimeRules`, `REGIME_RULES`), `packages/analyst-sdk/src/analyze/compute.ts`, `packages/analyst-sdk/src/prepare.ts`, `packages/analyst-sdk/src/run.ts`, `packages/analyst-sdk/src/transform/derived.ts`, `packages/analyst-sdk/src/report/`, `docs/technical/analyst-sdk-requirements.md` section 8.
 
 **Decision.**
 
@@ -6879,7 +6879,7 @@ The served line's reference backtest (the backtest on the served as-of row, show
 
 ## D96 — Regime methodology `v5` is computed and published beside the main line; its figures are fixed by its frozen golden (issue 1753; amends D88 item 2; amends D94 for `v5` only)
 
-**Status:** proposed. Drafted by the agent with issue 1753 (pr 1755); the owner accepts it. `packages/analyst-sdk/src/analyze/regime-versions.ts` (`REGIME_VERSIONS`, `REGIME_LINE`, `REGIME_RULES.v5`, `REGIME_REGISTRY`), `packages/analyst-sdk/src/analyze/indicators.ts` (`V5_INDICATORS`), `packages/analyst-sdk/src/transform/derived.ts` (`V5_DERIVED_SERIES`), `packages/analyst-sdk/src/analyze/kept-regime.ts`, `packages/analyst-sdk/src/analyze/backtest.ts` (`REGIME_BACKTEST_RULES`), `packages/analyst-sdk/src/extract/collected-series.ts`, `backend/src/analytics/index.ts`, `backend/src/analytics/cutover/ledger-current.ts`, `backend/src/analytics/store/output-snapshot-store.ts`, `backend/migrations/0136_regime_beside_snapshots.sql`, `packages/analyst-sdk/tests/regime-v5-golden.test.ts`. Methodology in [`docs/technical/regime-engine.md` §13](technical/regime-engine.md#13-methodology-v5-the-served-line-issues-1753-and-1791-d96).
+**Status:** Accepted 2026-12-02 (owner, in the v0.12.0 release session, issue 1785). Drafted by the agent with issue 1753 (pr 1755). `packages/analyst-sdk/src/analyze/regime-versions.ts` (`REGIME_VERSIONS`, `REGIME_LINE`, `REGIME_RULES.v5`, `REGIME_REGISTRY`), `packages/analyst-sdk/src/analyze/indicators.ts` (`V5_INDICATORS`), `packages/analyst-sdk/src/transform/derived.ts` (`V5_DERIVED_SERIES`), `packages/analyst-sdk/src/analyze/kept-regime.ts`, `packages/analyst-sdk/src/analyze/backtest.ts` (`REGIME_BACKTEST_RULES`), `packages/analyst-sdk/src/extract/collected-series.ts`, `backend/src/analytics/index.ts`, `backend/src/analytics/cutover/ledger-current.ts`, `backend/src/analytics/store/output-snapshot-store.ts`, `backend/migrations/0136_regime_beside_snapshots.sql`, `packages/analyst-sdk/tests/regime-v5-golden.test.ts`. Methodology in [`docs/technical/regime-engine.md` §13](technical/regime-engine.md#13-methodology-v5-the-served-line-issues-1753-and-1791-d96).
 
 **Decision.**
 
@@ -6902,7 +6902,7 @@ The served line's reference backtest (the backtest on the served as-of row, show
 
 **Amendment (2026-11-30, issue 1791) — `v5` is the served line.**
 
-**Status:** proposed. Drafted by the agent with issue 1791 (pr 1792) from the owner's decision of 2026-11-30 ("0.12.0 must use the v5 for everything"); the owner accepts it. `packages/analyst-sdk/src/model/presets.ts` (`CURRENT_REGIME_VERSION`), `packages/analyst-sdk/src/analyze/regime-versions.ts` (`BESIDE_REGIME_VERSIONS`), `backend/src/analytics/cutover/ledger-current.ts` (`SERVED_REGIME_LINE`), `backend/src/analytics/report/projections.ts`, `backend/src/producer/index.ts` (`TICK_REGIME_VERSIONS`). Methodology in [`docs/technical/regime-engine.md` §13](technical/regime-engine.md#13-methodology-v5-the-served-line-issues-1753-and-1791-d96).
+**Status:** Accepted 2026-12-02 (owner, in the v0.12.0 release session, issue 1785). Drafted by the agent with issue 1791 (pr 1792) from the owner's decision of 2026-11-30 ("0.12.0 must use the v5 for everything"). `packages/analyst-sdk/src/model/presets.ts` (`CURRENT_REGIME_VERSION`), `packages/analyst-sdk/src/analyze/regime-versions.ts` (`BESIDE_REGIME_VERSIONS`), `backend/src/analytics/cutover/ledger-current.ts` (`SERVED_REGIME_LINE`), `backend/src/analytics/report/projections.ts`, `backend/src/producer/index.ts` (`TICK_REGIME_VERSIONS`). Methodology in [`docs/technical/regime-engine.md` §13](technical/regime-engine.md#13-methodology-v5-the-served-line-issues-1753-and-1791-d96).
 
 This amendment replaces items 2, 3, 9 and 10, and the first rejection, for the platform from the release that ships it (v0.12.0). Items 1 and 4 to 8, 11 and 12 are unchanged.
 
@@ -6936,7 +6936,7 @@ This amendment replaces items 2, 3, 9 and 10, and the first rejection, for the p
 
 ## D98 — Per-asset trading is an option of the drifting simulator, and one preset holds the optimizers page's values (issue 1766; D94 item 2 stays the default)
 
-**Status:** proposed. Drafted by the agent with issue 1766 (pr 1780); the owner accepts it. `packages/analyst-sdk/src/analyze/backtest.ts`, `packages/analyst-sdk/src/analyze/equity-curves.ts`, `packages/analyst-sdk/src/analyze/curve-checks.ts`, `packages/analyst-sdk/src/allocate/weighting-rules.ts` (`OPTIMIZERS_PRESET`), `packages/analyst-sdk/src/archive/reader.ts` (`latestStoredSeries`), `docs/technical/analytics-requirements.md` sections 5.3, 5.4 and 5.7.
+**Status:** Accepted 2026-12-02 (owner, in the v0.12.0 release session, issue 1785). Drafted by the agent with issue 1766 (pr 1780). `packages/analyst-sdk/src/analyze/backtest.ts`, `packages/analyst-sdk/src/analyze/equity-curves.ts`, `packages/analyst-sdk/src/analyze/curve-checks.ts`, `packages/analyst-sdk/src/allocate/weighting-rules.ts` (`OPTIMIZERS_PRESET`), `packages/analyst-sdk/src/archive/reader.ts` (`latestStoredSeries`), `docs/technical/analytics-requirements.md` sections 5.3, 5.4 and 5.7.
 
 **Decision.**
 

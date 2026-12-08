@@ -92,7 +92,11 @@ describe("shared OpenCode run contract", () => {
       HOME: "/home/agent",
       TERM: "xterm",
       OPENCODE_API_KEY: "sk-secret",
+      // Issue 1814 DEBUG canary: always the empty inline config.
+      OPENCODE_CONFIG_CONTENT: "{}",
     });
+    // A host-side inline config never crosses the boundary; the canary replaces it.
+    expect(buildOpenCodeSpawnEnv({ ...hostEnv, OPENCODE_CONFIG_CONTENT: '{"provider":{}}' }).OPENCODE_CONFIG_CONTENT).toBe("{}");
     const argv = buildOpenCodeRunArgs(run, PROMPT);
     expect(argv.filter((value) => value === PROMPT)).toHaveLength(1);
     expect(argv.at(-1)).toBe(PROMPT);

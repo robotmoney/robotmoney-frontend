@@ -7,7 +7,7 @@ import { enhanceHeadings } from "../../lib/heading-anchors.js";
 import { fmtUsdCompact } from "../lib/dash-format.js";
 import { sessionBrief } from "../../lib/session-brief.js";
 import { PALETTE, SERIES, REGIME } from "../../lib/chart-theme.js";
-import { dialModelOf, labelSeriesOf, rankWords, regimeDialValid } from "../../lib/regime-dial.js";
+import { dialModelOf, rankWords, regimeDialValid } from "../../lib/regime-dial.js";
 import { denseDays, sampleDays, yScale, lineChartSvg, bandRuns, dateTicks, nearestSample, stepAt, logTicks, dragWindow } from "../../lib/line-chart.js";
 import {
   alignToDates,
@@ -19,6 +19,7 @@ import {
   SOURCE_LABEL,
   REGIME_BG_LEGEND,
   COMPOSITE_AREA,
+  compositeDotColor,
   REGIME_BAND_BG,
 } from "./shared.js";
 
@@ -51,10 +52,12 @@ const WEEKLY_AFTER_DAYS = 400;
 // panel may wear them. Cyan (Beam) and the light text are the two hues left;
 // equity factor takes slate, which on this chart only ever names a band that
 // is drawn clear.
-// The composite's rank since inception (compositeRank, issue 1798), the series
-// the label is cut on, takes sand: the one warm hue no other line wears.
-const HISTORY_LINE = { macro: PALETTE.accent, onchain: PALETTE.text, factor: SERIES.slate, rank: SERIES.sand };
-const HISTORY_SERIES = [["rank", "Rank since 2018"], ["composite", "Composite"], ["macro", "Macro"], ["onchain", "On-chain"], ["factor", "Equity factor"]];
+// The history chart draws the composite itself (the 1/n panel mean) and the
+// panel indices. The composite's rank since inception (compositeRank, issue
+// 1798), the series the v5 label is cut on, is the dial's: the chart shows the
+// label only as background bands (owner, 2026-12-01).
+const HISTORY_LINE = { macro: PALETTE.accent, onchain: PALETTE.text, factor: SERIES.slate };
+const HISTORY_SERIES = [["composite", "Composite"], ["macro", "Macro"], ["onchain", "On-chain"], ["factor", "Equity factor"]];
 
 // Chart models are memoised outside Alpine data: one per history and range
 // for the history chart, one per market for the backtests. Held in component
@@ -107,7 +110,7 @@ export function registerRegimeView(Alpine) {
     visible: { spx: false, eth: false, bands: true, btBands: true },
     // Each index line on the history chart, on or off from its chip.
     // The composite alone to start; each panel's line is a click away.
-    series: { rank: true, composite: true, macro: false, onchain: false, factor: false },
+    series: { composite: true, macro: false, onchain: false, factor: false },
     range: "1y",
     ranges: RANGES,
     // True once the whole history and the backtests have landed.
@@ -310,7 +313,7 @@ export function registerRegimeView(Alpine) {
     // A 0-1 percentile as an ordinal, "91st". Appending "th" to the integer
     // printed "91th", "92th" and "93th".
     ordinalPct(x) {
-      if (x == null || !isFinite(x)) return "—";
+      if (x == null || !isFinite(x)) return "–";
       const n = Math.round(x * 100);
       const rem100 = n % 100;
       if (rem100 >= 11 && rem100 <= 13) return `${n}th`;
@@ -318,7 +321,7 @@ export function registerRegimeView(Alpine) {
     },
     // The names the Market context markup reads.
     ordinal(p) { return this.ordinalPct(p); },
-    fmtNum(v, d = 2) { return v == null || !isFinite(v) ? "—" : (+v).toFixed(d); },
+    fmtNum(v, d = 2) { return v == null || !isFinite(v) ? "–" : (+v).toFixed(d); },
     // A row's tip: its label and value (the composite, or the panel's index)
     // and its reading.
     signalTip(r) {
@@ -327,8 +330,8 @@ export function registerRegimeView(Alpine) {
       const rank = r.key === "composite" && this.latest?.compositeRank != null ? `rank ${this.fmtNum(this.latest.compositeRank)}` : "";
       return [v == null ? name : `${name} ${this.fmtNum(v)}`, rank, r.kind === "context" ? "" : (r.regime ? this.regimeLabel(r.regime) : "")].filter(Boolean).join(" · ");
     },
-    fmtWeight(w) { return w == null ? "—" : (w * 100).toFixed(1) + "%"; },
-    regimeLabel(r) { return r == null ? "—" : ({ risk_off: "Risk-off", neutral: "Neutral", risk_on: "Risk-on" }[r] || String(r).replace(/_/g, "-")); },
+    fmtWeight(w) { return w == null ? "–" : (w * 100).toFixed(1) + "%"; },
+    regimeLabel(r) { return r == null ? "–" : ({ risk_off: "Risk-off", neutral: "Neutral", risk_on: "Risk-on" }[r] || String(r).replace(/_/g, "-")); },
     // One regime palette, the session page's: green risk-on, slate neutral,
     // beacon risk-off. It marks a reading as a small round dot or a line, and a
     // run behind a chart as a faint wash, never as type, so the regime card's label stays in the
@@ -337,8 +340,8 @@ export function registerRegimeView(Alpine) {
     // The top-line dial's reading (alpine/regime-dial.js); null without a
     // composite or cuts, and the plain readout stands in.
     dialModel() {
-      // The dot and the cuts sit on the label series (compositeRank under v5);
-      // the bowl prints the composite.
+      // The dot, the cuts and the printed number sit on the label series
+      // (compositeRank under v5), so the bowl and the dot agree.
       const m = dialModelOf(this.latest, { riskOff: +this.bucketPct("risk_off") / 100, riskOn: +this.bucketPct("risk_on") / 100, regime: this.latest?.regime });
       return regimeDialValid(m) ? m : null;
     },
@@ -365,8 +368,8 @@ export function registerRegimeView(Alpine) {
       if (ind.panel === "factor") return `${(w * 100).toFixed(1)}% of the ${panel} index, which is left out of the composite.`;
       return `${(w * 100).toFixed(1)}% of the ${panel} index, and so ${(w * 50).toFixed(1)}% of the composite.`;
     },
-    fmtSign(s) { return s == null ? "—" : (s >= 0 ? "+" : "") + s; },
-    sourceLabel(s) { return SOURCE_LABEL[s] || s || "—"; },
+    fmtSign(s) { return s == null ? "–" : (s >= 0 ? "+" : "") + s; },
+    sourceLabel(s) { return SOURCE_LABEL[s] || s || "–"; },
     // Row-level provenance badge label (issue #397): which AnalyticsDataSource
     // wrote the served snapshot — distinct from sourceLabel() above, which
     // labels a PER-INDICATOR upstream vendor (FRED/Yahoo/…). `latest.source`
@@ -424,14 +427,14 @@ export function registerRegimeView(Alpine) {
     bucketPct(key) {
       const t = this.latest?.bucketThresholds;
       const v = t && t[key] != null ? t[key] : ({ risk_off: 0.33, risk_on: 0.67 })[key];
-      return v == null ? "—" : (v * 100).toFixed(0);
+      return v == null ? "–" : (v * 100).toFixed(0);
     },
 
     // Last visible value (transformed for change series), formatted by unit.
     fmtLast(ind) {
       const t = ind.transform;
       const v = (t === "change30" || t === "change90") ? ind.transformed_value : ind.raw_value;
-      if (v == null) return "—";
+      if (v == null) return "–";
       const u = ind.unit;
       if (u === "percent") return v.toFixed(2) + "%";
       if (u === "percent_change") return signedFig(v * 100, 1, "%", true);
@@ -447,7 +450,7 @@ export function registerRegimeView(Alpine) {
       if (u === "usd") return fmtUsdCompact(v, { trillion: true, skipKTier: true, baseInteger: true });
       return v.toFixed(2);
     },
-    fmtSigned(v) { return v == null ? "—" : Math.round(v * 100).toString(); },
+    fmtSigned(v) { return v == null ? "–" : Math.round(v * 100).toString(); },
     // Which side of its median a sign-aligned percentile sits: at or above
     // 0.5 it leans risk-on, below it risk-off. Indicators have no buckets of
     // their own (only the composite is bucketed at 0.33 / 0.67), so this is a
@@ -528,11 +531,11 @@ export function registerRegimeView(Alpine) {
       return this.historyEmpty() ? this.historyEmptyTitle() : null;
     },
     btEmptyDetail(key) { return this._curveKeys(key).length ? this.historyEmptyDetail() : ""; },
-    fmtNum2(v) { return v == null ? "—" : (+v).toFixed(2); },
-    fmtPctSigned(v) { return v == null ? "—" : signedFig(v * 100, 1, "%", true); },
-    fmtPctUnsigned(v) { return v == null ? "—" : signedFig(v * 100, 1, "%", false); },
+    fmtNum2(v) { return v == null ? "–" : (+v).toFixed(2); },
+    fmtPctSigned(v) { return v == null ? "–" : signedFig(v * 100, 1, "%", true); },
+    fmtPctUnsigned(v) { return v == null ? "–" : signedFig(v * 100, 1, "%", false); },
     ddColor(v) { return v == null ? PALETTE.textMuted : v < -0.5 ? PALETTE.warn : PALETTE.textMuted; },
-    tradesText(row) { return row.baseline ? "—" : (row.s.transitions ?? "—"); },
+    tradesText(row) { return row.baseline ? "–" : (row.s.transitions ?? "–"); },
     describeWeights(w) { return Object.keys(ASSET_COLOR).filter((a) => w[a]).map((a) => Math.round(w[a] * 100) + "% " + ASSET_LABEL[a]).join(" / "); },
     // Allocation pie glyph (inline SVG) for a per-regime weight map.
     statePie(w) {
@@ -580,8 +583,7 @@ export function registerRegimeView(Alpine) {
     bandBg(state) { return REGIME_BAND_BG[state] || "transparent"; },
     historySeries() {
       const hasFactor = this.history.some((h) => this._idx(h, "factor") != null);
-      const hasRank = this.history.some((h) => h.compositeRank != null);
-      return HISTORY_SERIES.filter(([k]) => (k !== "factor" || hasFactor) && (k !== "rank" || hasRank)).map(([key, label]) => ({ key, label, color: HISTORY_LINE[key] ?? STRATEGY_STYLE[key].color }));
+      return HISTORY_SERIES.filter(([k]) => k !== "factor" || hasFactor).map(([key, label]) => ({ key, label, color: HISTORY_LINE[key] ?? STRATEGY_STYLE[key].color }));
     },
     toggleSeries(key) { this.series[key] = !this.series[key]; },
     setRange(id) { this.range = id; this.histWin = null; this.histAt = null; },
@@ -625,8 +627,7 @@ export function registerRegimeView(Alpine) {
       // Each line is its index level, 0 to 1: the composite, and each panel's
       // weighted mean of its indicators' percentiles. The scale the regime is
       // cut on, and the one Market context draws.
-      // The rank is the series the label is cut on, so it alone owns the cuts.
-      const read = { rank: (r) => r.compositeRank, composite: (r) => r.composite, macro: (r) => this._idx(r, "macro"), onchain: (r) => this._idx(r, "onchain"), factor: (r) => this._idx(r, "factor") };
+      const read = { composite: (r) => r.composite, macro: (r) => this._idx(r, "macro"), onchain: (r) => this._idx(r, "onchain"), factor: (r) => this._idx(r, "factor") };
       const values = {};
       for (const k of Object.keys(read)) values[k] = idx.map((i) => { const r = byDate.get(days[i]); const v = r ? read[k](r) : null; return v == null ? null : +v; });
       const extras = this.latest?.extras || {};
@@ -667,11 +668,12 @@ export function registerRegimeView(Alpine) {
       });
     },
     historyBands() { return this.visible.bands ? this._hist().runs : []; },
-    // The cuts are levels of the label series: the rank when the history
-    // carries one (and only while its line is on), else the composite.
-    _cutsShown() { return !this.historySeries().some((s) => s.key === "rank") || !!this.series.rank; },
-    // The axis, 0 to 1, marked at the cuts while the label series is drawn:
-    // below the lower one reads risk-off, above the upper one risk-on.
+    // The cuts are levels of the label series. Under v5 that is the rank, which
+    // the chart does not draw, so the composite's axis carries no cut lines. An
+    // older API sends no rank: its composite is the label series and keeps them.
+    _cutsShown() { return !this.history.some((h) => h.compositeRank != null); },
+    // The axis, 0 to 1, marked at the cuts only when the composite is the label
+    // series: below the lower one reads risk-off, above the upper one risk-on.
     historyYTicks() {
       const lo = +this.bucketPct("risk_off") / 100, hi = +this.bucketPct("risk_on") / 100;
       const cuts = this._cutsShown();
@@ -682,26 +684,27 @@ export function registerRegimeView(Alpine) {
       const m = this._hist();
       if (!m.n) return "";
       const last = this.history[this.history.length - 1];
-      return `The composite and each panel's index, on a scale of 0 to 1, ${this.dateLong(m.days[0])} to ${this.dateLong(m.days[m.n - 1])}${m.weekly ? ", one reading a week" : ""}. Latest: ${this.regimeLabel(last?.regime)}, composite ${this.fmtNum(last?.composite)}${last?.compositeRank != null ? `, rank ${this.fmtNum(last.compositeRank)}` : ""}. Use the arrow keys to step through the readings.`;
+      return `The composite and each panel's index, on a scale of 0 to 1, ${this.dateLong(m.days[0])} to ${this.dateLong(m.days[m.n - 1])}${m.weekly ? ", one reading a week" : ""}. Latest: ${this.regimeLabel(last?.regime)}, composite ${this.fmtNum(last?.composite)}. Use the arrow keys to step through the readings.`;
     },
     // The legend: each line with its latest value; hover focuses it, a click
     // switches it off and on.
     historyLegend() {
       const m = this._hist();
       const lastOf = (arr) => { for (let k = arr.length - 1; k >= 0; k--) if (arr[k] != null) return arr[k]; return null; };
-      const rows = this.historySeries().map((s) => { const v = lastOf(m.values[s.key]); return { ...s, on: !!this.series[s.key], split: s.key === "composite", value: v == null ? "—" : this._histFmt(v) }; });
+      const rows = this.historySeries().map((s) => { const v = lastOf(m.values[s.key]); return { ...s, on: !!this.series[s.key], split: s.key === "composite", value: v == null ? "–" : this._histFmt(v) }; });
       for (const k of ["spx", "eth"]) {
         if (!(this.latest?.extras?.[k] || []).length) continue;
         const v = lastOf(m.values[k]);
-        rows.push({ key: k, label: k === "spx" ? "S&P 500" : "ETH", color: this.overlayColor(k), dash: this.overlayStyle(k).dash, on: !!this.visible[k], value: v == null ? "—" : fmtUsdCompact(v), price: true });
+        rows.push({ key: k, label: k === "spx" ? "S&P 500" : "ETH", color: this.overlayColor(k), dash: this.overlayStyle(k).dash, on: !!this.visible[k], value: v == null ? "–" : fmtUsdCompact(v), price: true });
       }
       return rows;
     },
-    // The composite is drawn in the colour of its side of the median, so its
-    // reading in the tip takes that colour; every other line keeps its own.
+    // The composite's mark in the tip takes the regime colour of the band its
+    // reading sits in (neutral grey between the cuts, owner 2026-12-01); its line
+    // and fill still split at the median. Every other line keeps its own colour.
     _sideColor(l, v) {
       if (l.token !== "composite" || v == null) return l.color;
-      return v >= COMPOSITE_AREA.base ? COMPOSITE_AREA.above.line : COMPOSITE_AREA.below.line;
+      return compositeDotColor(v, +this.bucketPct("risk_off") / 100, +this.bucketPct("risk_on") / 100);
     },
     splitKey() { return [COMPOSITE_AREA.above.line, COMPOSITE_AREA.below.line]; },
     legendToggle(row) { if (row.price) this.toggle(row.key); else this.toggleSeries(row.key); },
@@ -713,7 +716,7 @@ export function registerRegimeView(Alpine) {
       if (k == null || m.idx[k] == null) return null;
       const i = m.idx[k];
       const r = this.history.find((h) => h.date === m.days[i]);
-      const items = this._histLines().map((l) => ({ token: l.token, label: this.historyLegend().find((x) => x.key === l.token)?.label || l.token, color: this._sideColor(l, l.values[k]), value: l.values[k] == null ? "—" : l.price ? fmtUsdCompact(l.values[k]) : this._histFmt(l.values[k]) }));
+      const items = this._histLines().map((l) => ({ token: l.token, label: this.historyLegend().find((x) => x.key === l.token)?.label || l.token, color: this._sideColor(l, l.values[k]), value: l.values[k] == null ? "–" : l.price ? fmtUsdCompact(l.values[k]) : this._histFmt(l.values[k]) }));
       return { left: (i / Math.max(1, m.n - 1)) * 100, date: this.dateLong(m.days[i]), regime: r?.regime ? this.regimeLabel(r.regime) : "", regimeColor: this.regimeColor(r?.regime), items };
     },
 
@@ -724,7 +727,7 @@ export function registerRegimeView(Alpine) {
     // 2024-01-31); the ends are the strategy's own start and end dates.
     btWindow(key) {
       const s = this.latest?.backtest?.[key]?.composite || Object.values(this.latest?.backtest?.[key] || {})[0] || {};
-      const my = (d) => { const t = Date.parse(String(d) + "T00:00:00Z"); return isFinite(t) ? new Date(t).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }) : "—"; };
+      const my = (d) => { const t = Date.parse(String(d) + "T00:00:00Z"); return isFinite(t) ? new Date(t).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }) : "–"; };
       return { start: my(s.start_date), end: my(s.end_date), inEnd: "Jan 2024", outStart: "Feb 2024" };
     },
     marketLabel(bt) { return bt.title.replace(/^Backtest · /, "").replace(/SP500/g, "S&P 500"); },
@@ -746,7 +749,7 @@ export function registerRegimeView(Alpine) {
       const idx = sampleDays(all.length, 60);
       if (which === "hist") {
         const byDate = new Map(this.history.map((r) => [r.date, r]));
-        return lineChartSvg({ n: all.length, y: (v) => v, series: [{ token: "nav", color: "rgba(242,244,249,0.45)", width: 1, points: idx.map((i) => { return { i, v: labelSeriesOf(byDate.get(all[i])) }; }) }] });
+        return lineChartSvg({ n: all.length, y: (v) => v, series: [{ token: "nav", color: "rgba(242,244,249,0.45)", width: 1, points: idx.map((i) => { const v = byDate.get(all[i])?.composite; return { i, v: v == null ? null : +v }; }) }] });
       }
       const curve = this.latest?.backtest?.[this.btMarket]?.composite?.equity_curve || [];
       const pos = new Map(all.map((d, i) => [d, i]));
@@ -850,9 +853,9 @@ export function registerRegimeView(Alpine) {
       const from = m.from ? this.dateLong(m.from) : "the start";
       return `What $1 put into each strategy on ${from} was worth at each month-end after. Log scale: an equal step up or down is the same percentage move.`;
     },
-    fmtMultiple(v) { return v == null || !isFinite(v) ? "—" : (+v).toFixed(2) + "×"; },
+    fmtMultiple(v) { return v == null || !isFinite(v) ? "–" : (+v).toFixed(2) + "×"; },
     money(v) {
-      if (v == null || !isFinite(v)) return "—";
+      if (v == null || !isFinite(v)) return "–";
       const n = +v;
       return "$" + (Number.isInteger(n) ? String(n) : n.toFixed(2));
     },

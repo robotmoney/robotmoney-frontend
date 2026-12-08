@@ -134,7 +134,9 @@ describe("opencode subprocess env is scrubbed down to the single model credentia
     expect(fresh[0].envKeys).not.toContain("RMPC_COMMITTEE_IDENTITY_PASSPHRASE");
     // Everything present is on the documented allowlist. XDG overrides are
     // intentionally absent: isolation comes from the member container HOME.
-    const allowed = new Set(["PATH", "HOME", "TERM", "OPENCODE_API_KEY"]);
+    // OPENCODE_CONFIG_CONTENT is the issue 1814 DEBUG canary: always the
+    // constant "{}", never a host value (opencode-run-parity.test.ts pins it).
+    const allowed = new Set(["PATH", "HOME", "TERM", "OPENCODE_API_KEY", "OPENCODE_CONFIG_CONTENT"]);
     for (const k of fresh[0].envKeys) expect(allowed.has(k), `unexpected child env key ${k}`).toBe(true);
     expect(fresh[0].envKeys).not.toContain("XDG_DATA_HOME");
     expect(fresh[0].envKeys).not.toContain("XDG_STATE_HOME");
@@ -150,9 +152,10 @@ describe("opencode subprocess env is scrubbed down to the single model credentia
       ANALYTICS_TOKEN: "nope",
       DATABASE_URL: "nope",
     });
-    expect(env).toEqual({ PATH: "/bin", HOME: "/home/x", TERM: "xterm", OPENCODE_API_KEY: "sk-test" });
+    // Plus the issue 1814 DEBUG canary, a constant, never read from the input.
+    expect(env).toEqual({ PATH: "/bin", HOME: "/home/x", TERM: "xterm", OPENCODE_API_KEY: "sk-test", OPENCODE_CONFIG_CONTENT: "{}" });
     // No key configured → no credential entry at all (not an empty string).
-    expect(Object.keys(opencodeSpawnEnv({ PATH: "/bin" }))).toEqual(["PATH"]);
+    expect(Object.keys(opencodeSpawnEnv({ PATH: "/bin" }))).toEqual(["PATH", "OPENCODE_CONFIG_CONTENT"]);
   });
 });
 

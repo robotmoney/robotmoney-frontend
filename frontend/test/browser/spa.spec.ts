@@ -4,7 +4,6 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { navigate } from "./navigation.ts";
 import { renderMeta } from "../../public/assets/js/app/seo.js";
-import { VAULTS } from "../../public/assets/js/app/lib/vault-data.js";
 
 const vendorScripts = {
   "https://cdn.jsdelivr.net/npm/alpinejs@3.14.9/dist/cdn.min.js":
@@ -81,41 +80,14 @@ test("renders allocation and dynamic swarm routes through Alpine", async ({ page
   await page.goto("/");
   await navigate(page, "/model-portfolio");
   await expect(page.getByRole("heading", { name: "Model Portfolio", exact: true })).toBeVisible();
-  // The allocationView factory draws the allocation donut and the yield
-  // comparison as hand-authored inline SVG (RM-115 replaced the Chart.js pies).
-  await expect(page.locator(".alp__ring circle[data-sleeve]").first()).toBeVisible();
-
-  // RM-115: the page reads the VAULTS and the allocation framework, and the
-  // house book is gone from it entirely. Until the vaults route is served,
-  // the Vaults section reads rmUSDC from vault-economics (lib/vault-source.js),
-  // so its TVL is derived from that same endpoint and stays correct as the
-  // in-CI Base RPC stub's fixtures evolve (issue #48; zero live Base mainnet
-  // calls).
-  const expected = await page.evaluate(async () => {
-    const v = await fetch("/api/dashboards/vault-economics").then((r) => r.json());
-    // Mirrors allocationView.actualUsd through fmtUsd, whole dollars,
-    // INCLUDING its null branch. A documented #120 degrade (a null tvlUsd, say)
-    // has to surface here as a text diff against the rendered "", not as an
-    // opaque TypeError inside evaluate().
-    const usd0 = (n: number | null) =>
-      typeof n !== "number" ? "" : n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
-    return { vault: usd0(v.tvlUsd) };
-  });
-  // The vault's TVL is rmUSDC's Actual in dollars, in the Vaults table; the
-  // meta rail above the weights carries the router, which holds nothing.
-  const vaultRows = page.locator("#vaults tbody tr");
-  const rmusdcTvl = vaultRows.first().locator("td[data-col=actual] small");
-  // One row per vault in VAULTS: three since rmAGENT closed with its sleeve,
-  // and a fourth when the gold vault gets one (RM-190).
-  await expect(vaultRows).toHaveCount(VAULTS.length);
-  await expect(rmusdcTvl).toHaveText(expected.vault);
-  await expect(page.locator(".alp__meta")).not.toContainText("Deployed");
+  // The targets in force, drawn as the ring (RM-224). The vaults moved to
+  // /vault; this page reads the allocation DTO and the allocation sessions.
+  await expect(page.locator(".mpf__mix circle[data-sleeve]").first()).toBeVisible();
+  await expect(page.locator(".mpf__targets tbody tr").first()).toBeVisible();
 
   // THE CONSTRAINT A REVIEWER CHECKS FIRST (RM-115): depositor capital and the
-  // protocol's own wallets are different money, and this page reads only the
-  // first. Asserted as the absence of the REQUEST, not of a number: a page that
-  // fetched the house book and merely declined to print it would still be one
-  // edit away from printing it again.
+  // protocol's own wallets are different money, and this page reads neither
+  // house-book feed. Asserted as the absence of the REQUEST, not of a number.
   const houseBookHits: string[] = [];
   await page.route("**/api/dashboards/wallet-*", (route) => {
     houseBookHits.push(route.request().url());
@@ -123,16 +95,9 @@ test("renders allocation and dynamic swarm routes through Alpine", async ({ page
   });
   await navigate(page, "/");
   await navigate(page, "/model-portfolio");
-  await expect(rmusdcTvl).toHaveText(expected.vault);
+  await expect(page.locator(".mpf__targets tbody tr").first()).toBeVisible();
   expect(houseBookHits).toEqual([]);
   await page.unroute("**/api/dashboards/wallet-*");
-
-  // The NAV line went to the vault pages with the holdings it described.
-  await expect(page.locator(".alp__pending")).toHaveCount(0);
-
-  // #vault is still the anchor the deposit skill and the swarm's vault row
-  // point at. It sits on the Vaults heading, inside #vaults.
-  await expect(page.locator("#vaults #vault")).toBeVisible();
   await expect(page.locator("#allocation")).toBeVisible();
 
   // The protocol wallets' page, at its address since RM-157.
@@ -417,32 +382,31 @@ for (const { path, title } of NOINDEX_STUB_ROUTES) {
   });
 }
 
-test("/vault renders the allocation page and declares it canonical", async ({ page }) => {
-  // Bare /vault is the vaults table on /model-portfolio: the router moves the
-  // address to /model-portfolio#vaults before it renders, so navigate(), which
-  // waits for the render of the path it pushed, cannot drive it. A direct load
-  // can. It is still an EXPLICIT route, not an absence: the catch-all maps an
-  // unknown path to /views/<path>.html, which for /vault is now the per-vault
-  // page.
+test("/vault is the Robot Money Vault's own page and declares itself canonical", async ({ page }) => {
+  // Since RM-224 /vault is the one vault's page, not the model portfolio's
+  // Vaults section: its own view, its own canonical, indexed.
   await page.goto("/vault");
-  await expect(page).toHaveURL(/\/model-portfolio#vaults$/);
-  await expect(page.locator("section.alp")).toHaveCount(1);
-  // Two addresses, one page: seo.js names /model-portfolio canonical for both so
-  // they do not compete as duplicates, and the page stays indexable.
+  await expect(page).toHaveURL(/\/vault$/);
+  await expect(page.locator("section.vlt")).toHaveCount(1);
+  await expect(page.locator("#view h1")).toHaveText("Robot Money Vault");
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
-    "href", "https://robotmoney.network/model-portfolio");
+    "href", "https://robotmoney.network/vault");
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /^index, follow/);
 });
 
 test("/allocation moves to /model-portfolio with its query and fragment", async ({ page }) => {
-  // The model portfolio's old address (RM-190). Archived sessions and the
-  // deposit skill cite /allocation#vault, and the vault data switch rides on
-  // the query, so the move keeps both.
-  await page.goto("/allocation?vaults=devnet#vaults");
-  await expect(page).toHaveURL(/\/model-portfolio\?vaults=devnet#vaults$/);
-  await expect(page.getByRole("heading", { name: "Model Portfolio", exact: true })).toBeVisible();
+  // The model portfolio's old address (RM-190). The vault data switch rides
+  // on the query, so the move keeps it, and the fragment with it.
+  await page.goto("/allocation?vaults=devnet#targets");
+  await expect(page).toHaveURL(/\/model-portfolio\?vaults=devnet#targets$/);
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
     "href", "https://robotmoney.network/model-portfolio");
+  // Its old Vaults section (#vaults, and #vault, which archived sessions and
+  // the deposit skill cite) is the Robot Money Vault's page now (RM-224).
+  await page.goto("/allocation?vaults=devnet#vault");
+  await expect(page).toHaveURL(/\/vault\?vaults=devnet$/);
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+    "href", "https://robotmoney.network/vault");
 });
 
 test("the noindex override does not leak onto the next route", async ({ page }) => {

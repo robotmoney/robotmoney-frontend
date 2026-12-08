@@ -104,8 +104,9 @@
                      @keydown.escape="point = null; pinned = null">
                   <div class="rm-dial__arc" x-ref="arc">
                     <div class="rm-dial__svg" x-html="svg()"></div>
-                    <!-- The reading in the bowl: the composite (the dot marks its
-                         rank), with the regime it reads as under it. -->
+                    <!-- The reading in the bowl: the number the dot marks (the
+                         composite's rank since 2018, or the composite from an
+                         older API), with the regime it reads as under it. -->
                     <p class="rm-dial__v">
                       <b class="rm-dial__n" x-text="reading()"></b>
                       <span class="rm-dial__name" x-text="regimeLabel(latest.regime)"></span>
@@ -126,9 +127,9 @@
               <template x-if="!dialModel()">
                 <p class="rr-stat__v rv__today-v"><i class="rv__regime-dot" :style="`background:${regimeColor(latest.regime)}`" aria-hidden="true"></i><span x-text="regimeLabel(latest.regime)"></span></p>
               </template>
-              <!-- With the dial, its bowl carries the composite, so this line says what
-                   the number is; without it, the line carries the number too. -->
-              <p class="rr-stat__sub" x-show="dialModel()">The composite: the mean of the macro, on-chain and equity factor indices</p>
+              <!-- With the dial, its bowl carries the number its dot marks, so this line
+                   says what that number is; without it, the line carries the composite. -->
+              <p class="rr-stat__sub" x-show="dialModel()" x-text="dialModel()?.ranked ? 'The composite\'s rank among every day since 2018, which the label is cut on' : 'The composite: the mean of the macro, on-chain and equity factor indices'">The composite: the mean of the macro, on-chain and equity factor indices</p>
               <p class="rr-stat__sub" x-show="!dialModel()">Composite <b x-text="latest.composite == null ? '—' : latest.composite.toFixed(2)"></b></p>
             </div>
             <!-- The session page's Market context component, fed index levels
@@ -157,7 +158,7 @@
                     <span class="sig__track">
                       <b class="sig__mid"></b>
                       <template x-for="c in signalCuts()" :key="c"><b class="sig__cut" :style="`left:${c}`"></b></template>
-                      <i class="sig__dot" :style="`left:${r.at};` + (r.kind === 'context' ? '' : `background:${regimeColor(r.regime)}`)"></i>
+                      <i class="sig__dot" :style="`left:${r.at};` + (r.kind === 'context' ? '' : `background:${regimeColor(r.dot)}`)"></i>
                             <!-- The reading beside its dot, so it reads without a hover; it
                                  turns to the dot's left near the top end, and just
                                  under the midpoint, where it would sit on the mark. -->
@@ -296,7 +297,7 @@
                     <!-- The Risk-on and Weight headers carry the .rm-tip explainer
                          for what a one-word header cannot hold. The sparkline
                          plots the SAME series as the Risk-on column. -->
-                    <tr><th scope="col">Indicator</th><th scope="col">2 years<span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="About 2 years">i</button><span class="rm-tip__bub" role="tooltip">The percentile each month for 2 years, flipped so up means more risk-on. Green if it rose, orange if it fell. Dashed line: the 50th.</span></span></th><th scope="col" class="rv__num">Last</th><th scope="col" class="rv__num">Percentile<span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="About Percentile">i</button><span class="rm-tip__bub" role="tooltip">Where today's reading ranks in its own last 3 years, flipped so higher leans risk-on. Indicators only lean; the composite sets the regime.</span></span></th><th scope="col" class="rv__num">Weight<span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="About Weight">i</button><span class="rm-tip__bub" role="tooltip">Its share of the panel index; each panel sums to 100%. The three panels count equally in the composite. Indicators that echo others count less.</span></span></th></tr>
+                    <tr><th scope="col">Indicator</th><th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">2 years</button><span class="rm-tip__bub" role="tooltip">The percentile each month for 2 years, flipped so up means more risk-on. Green if it rose, orange if it fell. Dashed line: the 50th.</span></span></th><th scope="col" class="rv__num">Last</th><th scope="col" class="rv__num"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button">Percentile</button><span class="rm-tip__bub" role="tooltip">Where today's reading ranks in its own last 3 years, flipped so higher leans risk-on. Indicators only lean; the composite sets the regime.</span></span></th><th scope="col" class="rv__num"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button">Weight</button><span class="rm-tip__bub" role="tooltip">Its share of the panel index; each panel sums to 100%. The three panels count equally in the composite. Indicators that echo others count less.</span></span></th></tr>
                   </thead>
                   <tbody>
                     <template x-for="ind in indicatorsIn(p)" :key="ind.id">
@@ -361,8 +362,8 @@
               <p class="rr-note" data-testid="regime-backtest-hypothetical">Hypothetical backtest, not live results. Each label trades at the close of the day that set it, which no real strategy could do.</p>
               <div class="rr-meta rv__bt-facts">
                 <span class="rr-meta__i">Cost <b>10 bps per rebalance</b></span>
-                <span class="rr-meta__i">In-sample<span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="What in-sample means">i</button><span class="rm-tip__bub" role="tooltip">Before Feb 2024. A date split, not a true holdout: the indicators and settings were chosen later, with this whole period in view.</span></span> <b x-text="`${btWindow(bt.key).start} to ${btWindow(bt.key).inEnd}`"></b></span>
-                <span class="rr-meta__i">Out-of-sample<span class="rm-tip rm-tip--end"><button class="rm-tip__btn" type="button" aria-label="What out-of-sample means">i</button><span class="rm-tip__bub" role="tooltip">From Feb 2024. The method was built after this too, so it is a softer test than a true holdout.</span></span> <b x-text="`${btWindow(bt.key).outStart} to ${btWindow(bt.key).end}`"></b></span>
+                <span class="rr-meta__i"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">In-sample</button><span class="rm-tip__bub" role="tooltip">Before Feb 2024. A date split, not a true holdout: the indicators and settings were chosen later, with this whole period in view.</span></span> <b x-text="`${btWindow(bt.key).start} to ${btWindow(bt.key).inEnd}`"></b></span>
+                <span class="rr-meta__i"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button">Out-of-sample</button><span class="rm-tip__bub" role="tooltip">From Feb 2024. The method was built after this too, so it is a softer test than a true holdout.</span></span> <b x-text="`${btWindow(bt.key).outStart} to ${btWindow(bt.key).end}`"></b></span>
               </div>
               <template x-if="btEmptyTitle(bt.key)">
                 <div class="rr-empty rr-empty--chart rm-nodata"><p class="rm-nodata__h" x-text="btEmptyTitle(bt.key)"></p><p class="rm-nodata__d" x-show="btEmptyDetail(bt.key)" x-text="btEmptyDetail(bt.key)"></p></div>
@@ -463,9 +464,9 @@
                 <table class="rr-table rv__bt-table">
                   <thead>
                     <tr>
-                      <th scope="col">Strategy<span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="About the strategies">i</button><span class="rm-tip__bub" role="tooltip">Every strategy holds the three mixes above. They differ in which reading picks the regime. The last two rows are baselines that never switch.</span></span></th>
+                      <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Strategy</button><span class="rm-tip__bub" role="tooltip">Every strategy holds the three mixes above. They differ in which reading picks the regime. The last two rows are baselines that never switch.</span></span></th>
                       <template x-for="c in btColumns()" :key="c.key">
-                        <th scope="col" class="rv__num"><span x-text="c.label"></span><span class="rm-tip" :class="{ 'rm-tip--end': c.end }"><button class="rm-tip__btn" type="button" :aria-label="`About ${c.label}`">i</button><span class="rm-tip__bub" role="tooltip" x-text="c.tip"></span></span></th>
+                        <th scope="col" class="rv__num"><span class="rm-tip rm-tip--label" :class="{ 'rm-tip--end': c.end }"><button class="rm-tip__btn rm-tip__btn--text" type="button" x-text="c.label"></button><span class="rm-tip__bub" role="tooltip" x-text="c.tip"></span></span></th>
                       </template>
                     </tr>
                   </thead>

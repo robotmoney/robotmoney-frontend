@@ -79,8 +79,10 @@ export function resolveOpenCodeRun(options: ResolveOpenCodeRunOptions): Resolved
  *
  * The prompt is always the final positional argument. Supplying --title is
  * load-bearing: it prevents OpenCode from starting an auxiliary GPT title
- * agent. --print-logs + DEBUG are supported by the pinned CLI and make a
- * pre-stream stall diagnosable.
+ * agent. --print-logs + DEBUG are supported by the pinned CLI. DEBUG adds no
+ * stream-path lines in 1.18.1 (see buildOpenCodeSpawnEnv's canary); the
+ * stream's own record is OpenCode's session database, which the swarm
+ * artifact exports after each member run (issue 1814).
  */
 export function buildOpenCodeRunArgs(
   run: ResolvedOpenCodeRun,
@@ -126,5 +128,12 @@ export function buildOpenCodeSpawnEnv(
   }
   const modelKey = hostEnv[ZEN_KEY_ENV];
   if (modelKey) out[ZEN_KEY_ENV] = modelKey;
+  // ISSUE 1814: a DEBUG canary. `--log-level DEBUG` is honoured by 1.18.1, but
+  // its 173 debug call sites sit on config, glob and SDK paths, none on the
+  // model stream, so a run normally prints zero DEBUG lines and a reader cannot
+  // tell "DEBUG off" from "nothing to say". An empty inline config is a no-op
+  // merge that makes OpenCode print exactly one DEBUG line ("loaded custom
+  // config from OPENCODE_CONFIG_CONTENT"), proving the level is in force.
+  out.OPENCODE_CONFIG_CONTENT = "{}";
   return out;
 }

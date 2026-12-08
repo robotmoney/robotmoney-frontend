@@ -46,12 +46,13 @@ test.afterAll(async () => {
 
 const CATEGORICAL_RGB = [
   "rgb(16, 185, 129)",
-  "rgb(0, 229, 255)",
+  "rgb(181, 224, 90)",
   "rgb(232, 166, 64)",
-  "rgb(126, 136, 158)",
+  "rgb(155, 123, 240)",
   "rgb(255, 122, 41)",
   "rgb(95, 179, 161)",
   "rgb(156, 255, 210)",
+  "rgb(240, 220, 160)",
 ];
 
 const SESSION_ID = "8f0d6c21-4a5e-4a1c-9f2b-7c1de2a44b10";
@@ -110,10 +111,9 @@ const TARGETS: AllocationFramework = {
   ],
   asOf: "2026-11-04", source: "seed", managed: true, provenance: null,
 };
-// A sleeve's hue is its place in the published order (bucketHue), and
-// Small Cap Tokens keeps its slot though closed: the four open sleeves wear
-// CATEGORICAL 0, 2, 3 and 4.
-const TARGET_RGB = [0, 2, 3, 4].map((i) => CATEGORICAL_RGB[i]);
+// A sleeve's hue is keyed by the sleeve (bucketHue, RM-224): Risk-off assets
+// teal, Crypto cyan, US equities emerald, Gold pale gold.
+const TARGET_RGB = ["rgb(95, 179, 161)", "rgb(181, 224, 90)", "rgb(155, 123, 240)", "rgb(240, 220, 160)"];
 
 function loadGolden<T>(route: string): T {
   const goldens = JSON.parse(readFileSync(join(repoRoot, "goldens/api-goldens.json"), "utf8")) as {
@@ -150,6 +150,36 @@ function roster(seatsAvailable = 3) {
   return { members: [...ANALYSTS, JUDGE, INACTIVE], rosterCap: 20, seatsFilled: 3, seatsAvailable };
 }
 
+// The optimizers API as production served it on 4 Dec 2026, less the curves:
+// the six methods' splits of the risk-on share by money and by risk.
+function optimizersPayload() {
+  const e = (key: string, money: number[], risk: number[], cagr: number) => ({
+    key,
+    money: { crypto: money[0], us_equities: money[1], gold: money[2] },
+    risk: { crypto: risk[0], us_equities: risk[1], gold: risk[2] },
+    stats: { cagr, start_date: "2018-06-01", end_date: "2026-12-04" },
+    curve: [],
+  });
+  return {
+    latest: {
+      asof: "2026-12-04", rebalance_date: "2026-12-01", cost_bps: 10,
+      label_share: { risk_off: 0.05, neutral: 0.5, risk_on: 0.95 },
+      assets: ["crypto", "us_equities", "gold"],
+      regime_model: { name: "v5", state: "risk_off", date: "2026-12-04" },
+      engines: [
+        e("naive", [1 / 3, 1 / 3, 1 / 3], [0.611, 0.123, 0.266], 0.2166),
+        e("inverse_vol", [0.164, 0.555, 0.281], [0.332, 0.345, 0.323], 0.1329),
+        e("equal_risk", [0.165, 0.544, 0.29], [0.333, 0.333, 0.334], 0.1302),
+        e("risk_budget", [0.62, 0.235, 0.145], [0.9, 0.05, 0.05], 0.2558),
+        e("min_variance", [0, 0.902, 0.098], [0, 0.9, 0.1], 0.0841),
+        e("markowitz", [0.326, 0.503, 0.171], [0.78, 0.2, 0.02], 0.1262),
+      ],
+      benchmarks: [],
+    },
+    methodology: "v5",
+  };
+}
+
 async function stubHome(
   page: Page,
   {
@@ -157,11 +187,13 @@ async function stubHome(
     members,
     framework,
     regime,
+    optimizers,
   }: {
     sessions?: unknown[] | null;
     members?: unknown | null;
     framework?: AllocationFramework | null;
     regime?: unknown | null;
+    optimizers?: unknown | null;
   } = {},
 ) {
   await mockVendorScripts(page);
@@ -185,6 +217,10 @@ async function stubHome(
     (regime === null
       ? route.fulfill({ status: 503, body: "down" })
       : route.fulfill(json(regime ?? regimeSnapshots()))));
+  await page.route("**/api/dashboards/optimizers*", (route) =>
+    (optimizers === null
+      ? route.fulfill({ status: 503, body: "down" })
+      : route.fulfill(json(optimizers ?? optimizersPayload()))));
   await page.route("**/api/swarm/sessions**", (route) => {
     if (sessions === null) return route.fulfill({ status: 503, body: "down" });
     const rows = sessions ?? [weightsSession()];
@@ -236,8 +272,8 @@ test("copy, CTAs and routes: the approved page, no em dash, coming soon only on 
   await expect(hero.locator(".hm-rot.is-live .hm-rot__vis")).toHaveAttribute("aria-hidden", "true");
   await expect.poll(() => hero.locator(".hm-rot__w:last-child .hm-rot__l").evaluateAll((ls) => ls.map((l) => (l as HTMLElement).dataset.ch).join("")), { timeout: 8_000 })
     .toBe("DAOs");
-  await expect(hero.locator(".hm-hero__cta .btn-primary")).toHaveAttribute("href", "/early-access");
-  await expect(hero.locator(".hm-hero__cta .btn-primary")).toContainText("Request early access");
+  await expect(hero.locator(".hm-hero__cta .btn-primary")).toHaveAttribute("href", "/deposit");
+  await expect(hero.locator(".hm-hero__cta .btn-primary")).toContainText("Deposit");
   await expect(hero.locator(".hm-hero__cta .rr-btn")).toHaveAttribute("href", "/model-portfolio");
 
   // Fixed and clear over the monument: a WebGL canvas is not sampled by
@@ -273,7 +309,7 @@ test("copy, CTAs and routes: the approved page, no em dash, coming soon only on 
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   await expect.poll(veilAlpha).toBeLessThan(0.1);
 
-  await expect(page.locator("#model a").filter({ hasText: "Recommendation history" }))
+  await expect(page.locator("#model a").filter({ hasText: "Session history" }))
     .toHaveAttribute("href", "/swarm/subjects/robotmoney-allocation");
   await expect(page.locator("#made a").filter({ hasText: "Check the math" }))
     .toHaveAttribute("href", `/swarm/sessions/${SESSION_ID}`);
@@ -281,7 +317,7 @@ test("copy, CTAs and routes: the approved page, no em dash, coming soon only on 
   await expect(page.locator("#members a").filter({ hasText: "Apply for a seat" })).toHaveAttribute("href", "/swarm/apply");
   await expect(page.locator("#members a").filter({ hasText: "regime" })).toHaveAttribute("href", "/regime");
   await expect(page.locator("#members a").filter({ hasText: "Read our research" })).toHaveAttribute("href", "/blog");
-  await expect(page.locator("#hold .btn-primary")).toHaveAttribute("href", "/early-access");
+  await expect(page.locator("#hold .btn-primary")).toHaveAttribute("href", "/deposit");
   // Deposits wait for the vaults: no prompt sends an agent to the deposit skill.
   await expect(page.locator("#hold")).not.toContainText("skill.md");
 
@@ -307,7 +343,7 @@ test("copy, CTAs and routes: the approved page, no em dash, coming soon only on 
   await expect(soon).toHaveCount(2);
   await expect(page.locator("#hold li").filter({ hasText: "Your own account" }).locator(".rm-soon")).toHaveText("Coming soon");
   await expect(page.locator("#hold li").filter({ hasText: "Partner platforms" }).locator(".rm-soon")).toHaveText("Coming soon");
-  await expect(page.locator("#hold li").filter({ hasText: "Robot Money vaults" }).locator(".rm-soon")).toHaveCount(0);
+  await expect(page.locator("#hold li").filter({ hasText: "Robot Money Vault" }).locator(".rm-soon")).toHaveCount(0);
   const prose = await page.locator(".hm").evaluate((el) => {
     const c = el.cloneNode(true) as HTMLElement;
     c.querySelectorAll(".rm-soon").forEach((n: Element) => n.remove());
@@ -320,13 +356,13 @@ test("copy, CTAs and routes: the approved page, no em dash, coming soon only on 
   await expectNoBrowserErrors(errors);
 });
 
-test("the ring is the targets in force: four CATEGORICAL arcs in the published order, and the session that set them", async ({ page }) => {
+test("the ring is the targets in force: four arcs in each sleeve's own hue, and the session that set them", async ({ page }) => {
   const errors = failOnBrowserErrors(page);
   await stubHome(page, { framework: { ...TARGETS, provenance: { sessionId: SESSION_ID } } });
   await openHome(page);
 
   await expect(page.locator(".hm-aside")).toContainText("In force since Nov 4, 2026");
-  await expect(page.locator(".hm-aside a")).toHaveAttribute("href", `/swarm/sessions/${SESSION_ID}`);
+  await expect(page.locator(".hm-aside a").first()).toHaveAttribute("href", `/swarm/sessions/${SESSION_ID}`);
 
   const arcs = page.locator('.hm-ring circle[data-mark="series"]');
   await expect(arcs).toHaveCount(4);
@@ -336,16 +372,16 @@ test("the ring is the targets in force: four CATEGORICAL arcs in the published o
   await page.locator(".hm-model").scrollIntoViewIfNeeded();
   const keys = page.locator(".hm-keys li");
   await expect(keys).toHaveCount(4);
-  await expect(keys.nth(0)).toContainText("Conservative DeFi Yield");
+  await expect(keys.nth(0)).toContainText("Risk-off assets");
   await expect(keys.nth(0).locator(".hm-keys__pct")).toHaveText("50%", { timeout: 3_000 });
-  await expect(keys.nth(1)).toContainText("Protocol Tokens");
+  await expect(keys.nth(1)).toContainText("Crypto");
   await expect(keys.nth(1)).toContainText("BTC, ETH");
   await expect(keys.nth(1).locator(".hm-keys__pct")).toHaveText("7%");
-  await expect(keys.nth(2)).toContainText("Real World Assets");
+  await expect(keys.nth(2)).toContainText("US equities");
   await expect(keys.nth(2)).toContainText("S&P 500");
   await expect(keys.nth(2)).not.toContainText("SPY");
   await expect(keys.nth(2).locator(".hm-keys__pct")).toHaveText("29%");
-  await expect(keys.nth(3)).toContainText("Hard Assets");
+  await expect(keys.nth(3)).toContainText("Gold");
   await expect(keys.nth(3)).toContainText("Gold");
   await expect(keys.nth(3).locator(".hm-keys__pct")).toHaveText("14%");
 
@@ -355,8 +391,8 @@ test("the ring is the targets in force: four CATEGORICAL arcs in the published o
 
   await keys.locator(".hm-keys__row").first().hover();
   const tok = page.locator(".hm-ring__tok");
-  await expect(tok).toHaveText("rmUSDC");
-  await expect(tok).toHaveAttribute("href", "/vault/rmusdc");
+  await expect(tok).toHaveText("rmFUND");
+  await expect(tok).toHaveAttribute("href", "/vault");
   await expect(page.locator(".hm-ring circle[data-sleeve].is-muted")).toHaveCount(3);
 
   // Once scrolled, the bar is a dark veil over a blur, dark enough that the
@@ -378,13 +414,15 @@ test("the ring is the targets in force: four CATEGORICAL arcs in the published o
   await expectNoBrowserErrors(errors);
 });
 
-test("seeded targets, as production has them: no receipt beside the date, and Check the math opens the latest session", async ({ page }) => {
+test("seeded targets, as production has them: no receipt beside the date, the latest session linked, and Check the math opens it", async ({ page }) => {
   const errors = failOnBrowserErrors(page);
   await stubHome(page, { framework: TARGETS });
   await openHome(page);
 
   await expect(page.locator(".hm-aside")).toContainText("In force since Nov 4, 2026");
-  await expect(page.locator(".hm-aside a")).toHaveCount(0);
+  await expect(page.locator(".hm-aside")).toContainText("Latest session");
+  await expect(page.locator(".hm-aside a")).toHaveCount(1);
+  await expect(page.locator(".hm-aside a")).toHaveAttribute("href", "/swarm/subjects/robotmoney-allocation");
   await expect(page.locator('.hm-ring circle[data-mark="series"]')).toHaveCount(4);
   await expect(page.locator("#made a").filter({ hasText: "Check the math" }))
     .toHaveAttribute("href", `/swarm/sessions/${SESSION_ID}`);
@@ -392,27 +430,24 @@ test("seeded targets, as production has them: no receipt beside the date, and Ch
   await expectNoBrowserErrors(errors);
 });
 
-test("targets unreadable: the latest recommendation stands in, dated and with its receipt", async ({ page }) => {
+test("targets unreadable: a session's advice never stands in for the portfolio, so the ring stays empty", async ({ page }) => {
   const errors = failOnBrowserErrors(page);
   await stubHome(page, { framework: null });
   await openHome(page);
 
-  await expect(page.locator(".hm-aside")).toContainText("Sep 1, 2026");
-  await expect(page.locator(".hm-aside a")).toHaveAttribute("href", `/swarm/sessions/${SESSION_ID}`);
-  await page.locator(".hm-model").scrollIntoViewIfNeeded();
-  const keys = page.locator(".hm-keys li");
-  await expect(keys).toHaveCount(4);
-  await expect(keys.nth(0).locator(".hm-keys__pct")).toHaveText("90%", { timeout: 3_000 });
+  await expect(page.locator(".hm-ring__empty")).toHaveText("No data yet");
+  await expect(page.locator('.hm-ring circle[data-mark="series"]')).toHaveCount(0);
+  await expect(page.locator(".hm-keys")).toBeHidden();
 
   await expectNoBrowserErrors(errors, { allowNetworkNoise: true });
 });
 
-test("neither targets nor a published recommendation: a bare ring and No recommendation yet", async ({ page }) => {
+test("neither targets nor a published recommendation: a bare ring and No data yet", async ({ page }) => {
   const errors = failOnBrowserErrors(page);
   await stubHome(page, { sessions: [], framework: null });
   await openHome(page);
 
-  await expect(page.locator(".hm-ring__empty")).toHaveText("No recommendation yet");
+  await expect(page.locator(".hm-ring__empty")).toHaveText("No data yet");
   await expect(page.locator('.hm-ring circle[data-mark="series"]')).toHaveCount(0);
   await expect(page.locator(".hm-keys")).toBeHidden();
   await expect(page.locator(".hm-ring .sv__wdonut circle")).toHaveCount(1);
@@ -468,6 +503,62 @@ test("the roster lists the analysts, then the judges under their own label", asy
 
 // The market regime under the portfolio: the dial with the regime beside it,
 // and the last year on a chart with both axes labelled, on the composite's own
+test("the optimizer reads under the regime: six splits of its share, by money or by risk", async ({ page }) => {
+  const errors = failOnBrowserErrors(page);
+  await stubHome(page);
+  let reads = 0;
+  page.on("request", (r) => { if (r.url().includes("/api/dashboards/optimizers")) reads += 1; });
+  await openHome(page);
+  // Read only as the section nears, as the regime is.
+  expect(reads).toBe(0);
+  const block = page.locator(".hm-opt");
+  await block.scrollIntoViewIfNeeded();
+  await expect(block.locator(".hm-opt__row:not(.is-skel)")).toHaveCount(6);
+  expect(reads).toBe(1);
+  await expect(block.locator(".hm-reg__now")).toHaveText("Six splits");
+  await expect(block.locator(".hm-reg__since")).toHaveText(
+    "The regime puts 5% in risk-on assets today. Each optimizer splits it across crypto, US equities and gold, reset on the first trading day of each month.");
+  await expect(block.getByRole("link", { name: "See the optimizers" })).toHaveAttribute("href", "/optimizers");
+  // /optimizers' own names, in its order, with each method's backtest return.
+  await expect(block.locator(".hm-opt__name")).toHaveText([
+    "Equal weight", "Inverse volatility", "Risk budget: parity", "Risk budget: crypto", "Minimum variance", "Markowitz",
+  ]);
+  await expect(block.locator(".hm-opt__row .hm-opt__ret")).toHaveText(["21.7%", "13.3%", "13.0%", "25.6%", "8.4%", "12.6%"]);
+  // By money first; each asset in its sleeve's hue, a declared series mark.
+  await expect(block.locator(".hm-opt__cap .hm-k")).toHaveText("How each splits the risk-on share, Dec 1");
+  await expect(block.locator('.rm-chip[aria-pressed="true"]')).toHaveText("By money");
+  const bar = block.locator(".hm-opt__bar").first();
+  await expect(bar).toHaveAttribute("aria-label", "Equal weight, money: Crypto 33.3%, US equities 33.3%, Gold 33.3%");
+  const hues = await bar.locator(".hm-opt__seg").evaluateAll((els) => els.map((el) => getComputedStyle(el).backgroundColor));
+  expect(hues).toEqual(["rgb(181, 224, 90)", "rgb(155, 123, 240)", "rgb(240, 220, 160)"]);
+  // A method that holds none of an asset draws no segment for it.
+  await expect(block.locator(".hm-opt__bar").nth(4).locator(".hm-opt__seg")).toHaveCount(2);
+  // By risk: each asset's share of the split's volatility.
+  await block.getByRole("button", { name: "By risk" }).click();
+  await expect(block.locator('.rm-chip[aria-pressed="true"]')).toHaveText("By risk");
+  await expect(block.locator(".hm-opt__cap .hm-k")).toHaveText("Where each split's risk comes from, Dec 1");
+  await expect(bar).toHaveAttribute("aria-label", "Equal weight, risk: Crypto 61.1%, US equities 12.3%, Gold 26.6%");
+  await expect(block.locator(".hm-opt__note")).toHaveText("Each asset's share of the split's volatility, over the last year.");
+  // The return column says what it is on hover.
+  await block.locator(".hm-opt__head .rm-tip__btn").hover();
+  await expect(block.locator(".hm-opt__head .rm-tip__bub")).toHaveText(
+    "Hypothetical: each method's rules on prices since Jun 2018, at 0.1% a trade. Past results do not predict future ones.");
+  expect(errors.filter((e) => !NETWORK_NOISE.test(e))).toEqual([]);
+});
+
+test("the optimizer, unread, keeps its frame and says so, with Try again", async ({ page }) => {
+  await stubHome(page, { optimizers: null });
+  await openHome(page);
+  const block = page.locator(".hm-opt");
+  await block.scrollIntoViewIfNeeded();
+  await expect(block.locator(".rm-nodata__h")).toHaveText("No data available");
+  await expect(block.locator(".hm-reg__now")).toHaveText("Six splits");
+  await page.unroute("**/api/dashboards/optimizers*");
+  await page.route("**/api/dashboards/optimizers*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(optimizersPayload()) }));
+  await block.getByRole("button", { name: "Try again" }).click();
+  await expect(block.locator(".hm-opt__row:not(.is-skel)")).toHaveCount(6);
+});
+
 // 0 to 1 scale.
 test("the market regime reads under the portfolio, and is fetched only as the section nears", async ({ page }) => {
   const errors = failOnBrowserErrors(page);
@@ -486,7 +577,7 @@ test("the market regime reads under the portfolio, and is fetched only as the se
   // An older API (no compositeRank): the label is cut on the composite and
   // holds after five readings below 0.33.
   await expect(block.locator(".hm-reg__since")).toHaveText(
-    /^Since [A-Z][a-z]{2} \d{1,2}, 2026\. The composite is the mean of the macro, on-chain and equity factor panels, on a scale of 0 to 1\.$/);
+    /^Since [A-Z][a-z]{2} \d{1,2}, 2026\. The composite of the macro, on-chain and equity factor panels runs from 0 to 1\.$/);
   await expect(block.getByRole("link", { name: "See the market regime" })).toHaveAttribute("href", "/regime");
 
   await expect(block.locator(".hm-reg__cap .hm-k")).toHaveText("Composite, last 12 months");
@@ -517,27 +608,33 @@ test("the market regime reads under the portfolio, and is fetched only as the se
   await expectNoBrowserErrors(errors);
 });
 
-// Issue 1798: against a v5 API the bowl prints the composite (the panel mean),
-// the rank is said in words, and the dot, the chart and its cuts read the rank.
-// The older stub above has no compositeRank and its composite is both.
-test("a v5 answer with compositeRank: the composite in the bowl, the rank in words, the chart on the rank", async ({ page }) => {
+// Issue 1798 (owner, 2026-12-01): against a v5 API the dial's dot, its cuts and
+// the number in its bowl read the rank the label is cut on, named "Composite
+// rank"; the rank is said in words, and the year chart draws the composite itself with
+// the label as bands and no cut lines. The older stub above has no compositeRank
+// and its composite is both, so its chart keeps the cuts.
+test("a v5 answer with compositeRank: the dial and its number on the rank, the composite on the chart", async ({ page }) => {
   const errors = failOnBrowserErrors(page);
   await stubHome(page, { regime: regimeSnapshotsV5() });
   await openHome(page);
   const block = page.locator(".hm-reg");
   await block.scrollIntoViewIfNeeded();
-  await expect(block.locator(".rm-dial__n")).toHaveText("0.32");
-  await expect(block.locator(".rm-dial__name")).toHaveText("Composite");
+  await expect(block.locator(".rm-dial__n")).toHaveText("0.31");
+  await expect(block.locator(".rm-dial__name")).toHaveText("Composite rank");
   await expect(block.locator(".hm-reg__now")).toHaveText("Risk-off");
   await expect(block.locator(".hm-reg__since")).toHaveText(
-    /^Since [A-Z][a-z]{2} \d{1,2}, 2026\. The composite is the mean of the macro, on-chain and equity factor panels, on a scale of 0 to 1\. Today it is lower than 69% of days since 2018, and the label is cut on that rank\.$/);
-  await expect(block.locator(".hm-reg__cap .hm-k")).toHaveText("Composite rank since 2018, last 12 months");
-  await expect(block.locator(".rr-area__y span")).toHaveText(["1.00", "0.67", "0.50", "0.33", "0.00"]);
+    /^Since [A-Z][a-z]{2} \d{1,2}, 2026\. The composite of the macro, on-chain and equity factor panels is lower than 69% of days since 2018\.$/);
+  await expect(block.locator(".hm-reg__cap .hm-k")).toHaveText("Composite, last 12 months");
+  await expect(block.locator(".rr-area__y span")).toHaveText(["1.00", "0.50", "0.00"]);
+  await expect(block.locator(".rv__bands i").first()).toBeAttached();
+  // The chart's last dot sits on the composite (0.32 of the 0 to 1 axis), not on the rank (0.31).
+  const last = await block.locator(".hm-reg__last").getAttribute("style");
+  expect(last).toContain("67.97");
   const plot = block.locator(".rr-area__plot");
   await plot.focus();
   await page.keyboard.press("End");
-  await expect(block.locator(".rr-area__tip li")).toContainText("Rank");
-  await expect(block.locator(".rr-area__tip li b")).toHaveText("0.31");
+  await expect(block.locator(".rr-area__tip li")).toContainText("Composite");
+  await expect(block.locator(".rr-area__tip li b")).toHaveText("0.32");
   await expectNoBrowserErrors(errors);
 });
 

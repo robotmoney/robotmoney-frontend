@@ -70,13 +70,17 @@ describe("the dial's value is the label series", () => {
     expect(labelSeriesOf(null)).toBeNull();
   });
 
-  test("a v5 reading: the dot on the rank, the bowl prints the composite, the tip speaks of the rank", () => {
+  // Owner (2026-12-01, stage review): the number in the bowl is the one the dot sits on.
+  test("a v5 reading: the dot on the rank, the bowl prints that rank, the tip speaks of the rank", () => {
     const m = dialModelOf(v5, { ...CUTS, regime: "risk_off" });
-    expect(m.value).toBe(0.018465909090909092);
-    expect(dialReading(m)).toBe("0.32");
+    expect(m).toEqual({ value: 0.018465909090909092, ...CUTS, regime: "risk_off", ranked: true });
+    expect(dialReading(m)).toBe("0.02");
+    // The stage reading of 2026-12-01: composite 0.3718, rank 0.1065. The bowl prints 0.11, never 0.37.
+    expect(dialReading(dialModelOf({ composite: 0.3718, compositeRank: 0.1065 }, { ...CUTS, regime: "risk_off" }))).toBe("0.11");
     expect(drawn(regimeDialSvg(m)).dot).toBe(drawn(dial(0.018465909090909092)).dot);
     expect(regimeDialTip(m, "risk_off").body).toContain("rank");
     expect(regimeDialTip(m, "risk_off").now).toContain("its rank is 0.02");
+    expect(regimeDialTip(m, "risk_off").body).not.toMatch(/^The composite is/);
   });
 
   test("an older reading with no rank: the dot and the bowl are the composite, as before", () => {

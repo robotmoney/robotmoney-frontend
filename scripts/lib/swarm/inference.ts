@@ -30,8 +30,8 @@
 // reachable model (external resources). When either is unavailable, this module
 // THROWS — it NEVER falls back to a templated body.
 import {
-  assistantTextParts, cliStreamErrorFromStderr, describeTranscriptError, extractAssistantText, transcriptErrors,
-  transcriptSpend,
+  assistantTextParts, cliStreamErrorFromStderr, describeTranscriptError, extractAssistantText, redactProviderText,
+  transcriptErrors, transcriptSpend,
   type TranscriptError, type TranscriptSpend,
 } from "../../agent/transcript.ts";
 import {
@@ -80,9 +80,17 @@ export type InferenceTelemetryMilestone =
   | "first_stderr_byte"
   | "first_ndjson_event"
   | "primary_stream_observed"
+  // OpenCode's own `message=stream` log line for the PRIMARY model: the moment
+  // the CLI handed the request to the provider SDK (issue 1814).
+  | "provider_stream_requested"
   | "first_assistant_text_part"
+  // One per `tool_use` event on the JSON stream; detail names the tool.
+  | "tool_call"
   | "auxiliary_title_error"
   | "primary_provider_error"
+  // The provider's error line IN FULL (redacted, never truncated), so a body
+  // such as "UnknownError: Unexpected server error" reaches the job log whole.
+  | "provider_error_raw"
   | "timeout_reached"
   | "kill_signal"
   | "process_exit"
@@ -119,6 +127,13 @@ export interface AuthorTakeOptions {
   // .recommendationType`) — never off an environment variable the harness
   // supplies, which would let the harness decide what a member was asked.
   requireWeights?: boolean;
+  /**
+   * Every complete OpenCode stdout/stderr line as it arrives, redacted (model
+   * key, prompt, provider account ids). The member client forwards these so
+   * the harness keeps OpenCode's own --print-logs output, not only a tail
+   * (issue 1814).
+   */
+  onOpenCodeLine?: (stream: "stdout" | "stderr", line: string) => void;
 }
 
 // on 2026-08-06 the smoke run's athena returned a take with REGIME and
@@ -294,6 +309,7 @@ async function runOpencode(
   let firstText = false;
   let auxiliaryTitleError = false;
   let primaryProviderError = false;
+  let streamRequested = false;
   // The CLI's own STDERR verdict on the primary stream. Set once; when it is
   // set the call is OVER — see cliStreamErrorFromStderr() for why waiting out
   // the remaining time bound buys nothing but a wrong diagnosis.
@@ -317,7 +333,10 @@ async function runOpencode(
     return lower.includes(model.toLowerCase()) || lower.includes(requestedModelId.toLowerCase()) ||
       (provider === "opencode" && /opencode\.ai\/zen\//i.test(line));
   };
+  const redactLine = (line: string) =>
+    redactProviderText(redactTelemetryText(line, inferenceRedactions(prompt)), [zenApiKey() ?? ""]);
   const inspectLine = (stream: "stdout" | "stderr", line: string) => {
+    if (options.onOpenCodeLine && line.trim()) options.onOpenCodeLine(stream, redactLine(line));
     if (isAuxiliaryTitleLine(line)) {
       if (!auxiliaryTitleError && /error|disabled|fail/i.test(line)) {
         auxiliaryTitleError = true;
@@ -326,6 +345,10 @@ async function runOpencode(
       return;
     }
     if (stream === "stderr") {
+      if (!streamRequested && /\bmessage=stream\b/.test(line) && primaryProviderEvidence(line)) {
+        streamRequested = true;
+        emit("provider_stream_requested");
+      }
       // THE ONE LINE THE STDOUT SCAN CAN NEVER SEE. A fatal provider stream
       // error here ends the call — the CLI will not answer, and the wait that
       // used to follow reported `cause=timed-out` for a provider that had
@@ -343,6 +366,7 @@ async function runOpencode(
           if (!primaryProviderError) {
             primaryProviderError = true;
             emit("primary_provider_error", describeTranscriptError(parsed));
+            emit("provider_error_raw", redactLine(line));
           }
           announceFatalStreamError?.();
         }
@@ -361,6 +385,9 @@ async function runOpencode(
       primaryStreamObserved = true;
       emit("primary_stream_observed", `type=${String(event?.type ?? "unknown")}`);
     }
+    if (event?.type === "tool_use") {
+      emit("tool_call", `tool=${String(event?.part?.tool ?? "unknown")}`);
+    }
     if (!firstText && assistantText) {
       firstText = true;
       emit("first_assistant_text_part");
@@ -369,6 +396,7 @@ async function runOpencode(
       primaryProviderError = true;
       const errors = transcriptErrors(line, [zenApiKey() ?? ""]);
       emit("primary_provider_error", errors[0] ? describeTranscriptError(errors[0]) : "structured primary error event");
+      emit("provider_error_raw", redactLine(line));
     }
   };
 

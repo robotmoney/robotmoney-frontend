@@ -7,7 +7,7 @@
 // back to the home view so internal links never 404 during early development.
 
 import { isProduction, isPrivilegedRoute } from "./analytics-policy.js";
-import { NOT_FOUND_VIEW, RETIRED_SKILL_DOCS, routeMetaFor, viewFor } from "./routes.js";
+import { LEGACY_VAULTS, NOT_FOUND_VIEW, RETIRED_SKILL_DOCS, routeMetaFor, viewFor } from "./routes.js";
 import { applyRouteMeta } from "./seo.js";
 import { isCurrentLink, navSectionFor } from "./lib/site-nav.js";
 
@@ -29,7 +29,7 @@ function outletHost(host) {
 }
 
 // Mark where the reader is in the site nav (RM-124): the group that owns the
-// path by prefix keeps its underline, so /vault/rmagent lights Vaults, and the
+// path by prefix keeps its underline, so /vault lights Vaults, and the
 // link to the page itself is aria-current. A group's button carries
 // aria-current too, since its panel (and the current link in it) is closed.
 // Sections: lib/site-nav.js.
@@ -72,23 +72,26 @@ async function render(pathname) {
     location.reload();
     return;
   }
-  // Bare /vault is the vaults on /model-portfolio. The address moves there,
-  // query kept (the vault data switch rides on it), so the page, its canonical
-  // and its #vaults section all agree on where the reader is.
-  if (pathname === "/vault" || pathname === "/vault/") {
-    history.replaceState(history.state, "", "/model-portfolio" + location.search + "#vaults");
-    pathname = "/model-portfolio";
+  // The vaults were a section of the model portfolio until the one vault got
+  // its own page (RM-224). Links to that section (#vaults, and #vault, which
+  // the deposit skill and archived sessions cite) go to /vault, query kept,
+  // from the model portfolio and from its old address alike.
+  if (/^\/(model-portfolio|allocation)\/?$/.test(pathname) && /^#vaults?$/.test(location.hash)) {
+    history.replaceState(history.state, "", "/vault" + location.search);
+    pathname = "/vault";
   }
   // The model portfolio's old address (RM-190), query and fragment kept.
   if (pathname === "/allocation" || pathname === "/allocation/") {
     history.replaceState(history.state, "", "/model-portfolio" + location.search + location.hash);
     pathname = "/model-portfolio";
   }
-  // rmAGENT closed with the Small Cap Tokens sleeve (RM-190). Its old address
-  // goes to the vaults that remain, the same way.
-  if (pathname === "/vault/rmagent" || pathname === "/vault/rmagent/") {
-    history.replaceState(history.state, "", "/model-portfolio" + location.search + "#vaults");
-    pathname = "/model-portfolio";
+  // The per-sleeve vault pages are gone: rmAGENT closed with its sleeve
+  // (RM-190), and rmUSDC is deprecated with rmPROTO and rmRWA never opened
+  // (30 Nov 2026). Their addresses go to the one vault, query and fragment
+  // kept (routes.js LEGACY_VAULTS).
+  if (LEGACY_VAULTS.test(pathname)) {
+    history.replaceState(history.state, "", "/vault" + location.search + location.hash);
+    pathname = "/vault";
   }
   // The protocol wallets' page moved to /treasury (RM-157); its old addresses
   // move there too, query and fragment kept.
@@ -321,7 +324,9 @@ function onPopState() {
   // scrolls to the fragment and keeps the view. Rendering again here re-ran
   // every fetch the view makes and scrolled to the top before the target
   // existed, so every in-page link on the site landed the reader at the top.
-  if (location.pathname === renderedPath) {
+  // The model portfolio's old #vaults section is /vault now (render() moves it).
+  const toVault = /^#vaults?$/.test(location.hash) && /^\/(model-portfolio|allocation)\/?$/.test(location.pathname);
+  if (location.pathname === renderedPath && !toVault) {
     scrollToFragment();
     return;
   }

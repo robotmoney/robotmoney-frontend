@@ -171,6 +171,29 @@ jobs:
           CI: "true"
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
+      # Issue 1814: the member image carries OpenCode's plugin install, so a
+      # member's OpenCode runs never install it on the model stream's thread.
+      # After the session, every member home volume must still hold the
+      # image's exact package-lock.json and no ~/.npm (an install leaves both).
+      - name: Member homes did no OpenCode plugin install
+        if: steps.proof.outputs.hit != 'true'
+        env:
+          # The project e2e-setup resolved with scripts/stack/print-project-name.ts.
+          STACK_PROJECT: ${{ steps.stack.outputs.smoke-project }}
+        run: |
+          set -euo pipefail
+          img="${STACK_PROJECT}-member-agent"
+          lock=/home/agent/.config/opencode/package-lock.json
+          want=$(docker run --rm --entrypoint sha256sum "$img" "$lock" | cut -d' ' -f1)
+          vols=$(docker volume ls -q --filter "label=robotmoney.smoke.project=${STACK_PROJECT}" | grep '_member_home_' || true)
+          [ -n "$vols" ] || { echo "::error::no member home volume for ${STACK_PROJECT}"; exit 1; }
+          bad=0
+          for v in $vols; do
+            got=$(docker run --rm -v "$v:/home/agent" --entrypoint sh "$img" -c \
+              "if [ -e /home/agent/.npm ]; then echo npm-present; else sha256sum $lock | cut -d' ' -f1; fi")
+            if [ "$got" = "$want" ]; then echo "ok: $v"; else echo "::error::$v: $got (image lock $want)"; bad=1; fi
+          done
+          exit "$bad"
       - name: Starter agent (REST, with its two missing-credential guards)
         if: steps.proof.outputs.hit != 'true'
         run: bun --no-env-file scripts/smoke-ci-checks.ts --check starter-agent
@@ -195,6 +218,18 @@ jobs:
           CI: "true"
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
+      # Issue 1814: every member's whole transcript, OpenCode's own
+      # --print-logs lines, timing and container state, whatever happened.
+      # Redacted at write time (scripts/lib/swarm/telemetry.ts).
+      - name: Upload swarm member transcripts and OpenCode logs
+        if: always() && steps.proof.outputs.hit != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: swarm-member-transcripts-e2e-swarm-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .agents/swarm-sessions/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
       - name: Record this tree's proof
         if: success() && steps.proof.outputs.hit != 'true'
         uses: ./.github/actions/tree-proof

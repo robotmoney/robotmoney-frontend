@@ -27,6 +27,9 @@ scripts/tests/unit/prerender-content.test.ts
 scripts/tests/unit/prerender-routes.test.ts
 scripts/tests/unit/optimizers-view-data.test.ts
 scripts/tests/unit/regime-dial.test.ts
+scripts/tests/unit/composite-dot-colour.test.ts
+scripts/tests/unit/robotmoney-vault.test.ts
+scripts/tests/unit/vault-history.test.ts
 scripts/tests/unit/seo-legacy-aliases.test.ts
 scripts/tests/unit/seo-research.test.ts
 scripts/tests/unit/seo-token-faq.test.ts
@@ -66,3 +69,6 @@ scripts/tests/unit/swarm-session-take-key.test.ts
 scripts/tests/unit/relative-time-left.test.ts
 
 scripts/tests/unit/zaraz-analytics.test.ts
+scripts/tests/unit/model-portfolio.test.ts
+scripts/tests/unit/swarm-average.test.ts
+scripts/tests/unit/timeframe.test.ts

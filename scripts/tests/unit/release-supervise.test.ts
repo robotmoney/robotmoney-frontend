@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runStamp, writeJournal, type RunJournal, type StopReason } from "../../release/journal.ts";
 import type { StopEvent } from "../../release/notify.ts";
-import { diedReason, staleHeartbeat, supervise, type ChildExit, type SuperviseDeps } from "../../release/supervise.ts";
+import { diedReason, forwardedArgs, parseSuperviseArgs, staleHeartbeat, supervise, type ChildExit, type SuperviseDeps } from "../../release/supervise.ts";
 
 const START = Date.parse("2026-11-04T12:00:00Z");
 const RUN = runStamp(new Date(START));
@@ -176,5 +176,35 @@ describe("release:supervise (issue 1555)", () => {
     expect(await supervise({ target: "prod", go: "go.txt", journalRoot: w.root }, w.deps)).toBe(2);
     expect(w.childArgs).toEqual([]);
     expect(w.logs.join("\n")).toContain("only a stage run is supervised");
+  });
+});
+
+// The owner (2026-12-01): a passing stage run stays up for the team's review. release:run has --keep-stage; the
+// supervisor carries it to every child and to its own detached re-spawn (forwardedArgs), and only when asked.
+describe("release:supervise --keep-stage", () => {
+  test("parses as a flag anywhere, and is absent unless given", () => {
+    expect(parseSuperviseArgs(["--target", "stage", "--keep-stage", "--go", "go.txt"])).toEqual({ target: "stage", go: "go.txt", keepStage: true });
+    expect(parseSuperviseArgs(["--target", "stage", "--go", "go.txt"])).toEqual({ target: "stage", go: "go.txt" });
+    expect(parseSuperviseArgs(["--target", "stage", "--go", "go.txt", "--keep"])).toEqual({ error: 'unknown argument "--keep"' });
+  });
+  test("the re-spawn and every child get --keep-stage; without it they get none", () => {
+    expect(forwardedArgs({ target: "stage", go: "go.txt", keepStage: true }, RUN)).toEqual(["--target", "stage", "--go", "go.txt", "--run", RUN, "--keep-stage"]);
+    expect(forwardedArgs({ target: "stage", go: "go.txt" }, RUN)).not.toContain("--keep-stage");
+  });
+  test("a paused then passing run: both children carry --keep-stage", async () => {
+    const T = new Date(START + 60_000);
+    const w = world([
+      ({ now, runDir }) => {
+        writeJournal(runDir(RUN), journal(RUN, { status: "incomplete", pausedUntil: T.toISOString(), stopReason: stop("paused", now(), "Q32-soak-gate") }));
+        return { code: 3, signal: null };
+      },
+      ({ now, runDir }) => {
+        writeJournal(runDir(RUN), journal(RUN, { status: "passed", stopReason: stop("passed", now()) }));
+        return { code: 0, signal: null };
+      },
+    ]);
+    expect(await supervise({ target: "stage", go: "go.txt", journalRoot: w.root, keepStage: true }, w.deps)).toBe(0);
+    expect(w.childArgs).toHaveLength(2);
+    for (const args of w.childArgs) expect(args).toEqual(["--target", "stage", "--go", "go.txt", "--run", RUN, "--journal-root", w.root, "--keep-stage"]);
   });
 });

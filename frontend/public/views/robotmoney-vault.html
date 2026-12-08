@@ -1,0 +1,415 @@
+<!-- /vault: the Robot Money Vault (rmFUND), the one vault on Base since 20 Nov
+     2026: one execution of the model portfolio, tracking it with the assets
+     it can hold on chain. Design: VaultFinal and VaultFinalStates (RM-224).
+     Factory and sources: alpine/views/robotmoney-vault.js. The vault's swarm
+     subject keeps its own page (/swarm/subjects/robotmoney-vault), linked from
+     the Swarm block for every session. rmUSDC is deprecated (30 Nov 2026):
+     nothing here links it, and /vault/rmusdc redirects to this page.
+
+     Every block keeps its frame whatever the reads return: a figure the API
+     does not serve is an empty state, never a sample. Classes: the rr-* record
+     system plus the vlt__* block in views.css (RM-224: /vault). -->
+<section class="vlt" x-data="robotmoneyVaultView()">
+  <header class="a2-hero">
+    <div class="a2-hero__viz" aria-hidden="true"><svg viewBox="0 0 1440 464" preserveAspectRatio="xMaxYMid slice" focusable="false">
+      <g fill="none" stroke="rgba(237,239,241,0.10)" stroke-width="1"><path d="M780 0V464M900 0V464M1020 0V464M1140 0V464M1260 0V464M1380 0V464"></path><path d="M700 116H1440M700 232H1440M700 348H1440"></path></g>
+      <circle cx="1140" cy="232" r="164" fill="none" stroke="rgba(237,239,241,0.22)" stroke-width="1"></circle>
+      <circle cx="1140" cy="232" r="96" fill="none" stroke="rgba(237,239,241,0.12)" stroke-width="1"></circle>
+      <path d="M1140 68A164 164 0 1 1 1006 326" fill="none" stroke="var(--color-text-muted)" stroke-width="22" stroke-opacity="0.55"></path>
+      <!-- Cyan is a line, never a mass: the short arc is a faint band with a cyan line along it. -->
+      <path d="M1006 326A164 164 0 0 1 1140 68" fill="none" stroke="var(--color-text-muted)" stroke-width="22" stroke-opacity="0.18"></path>
+      <path d="M1006 326A164 164 0 0 1 1140 68" fill="none" stroke="var(--color-accent)" stroke-width="2" stroke-opacity="0.85"></path>
+      <path d="M760 420L1260 40" stroke="var(--color-accent)" stroke-width="1" stroke-opacity="0.55"></path>
+      <path d="M860 464L1400 60" stroke="rgba(237,239,241,0.28)" stroke-width="1"></path>
+      <rect x="1296" y="300" width="56" height="56" fill="none" stroke="rgba(237,239,241,0.3)"></rect>
+      <rect x="944" y="96" width="24" height="24" fill="var(--color-text-muted)" fill-opacity="0.7"></rect>
+      <g fill="#edeff1" fill-opacity="0.55"><circle cx="1004" cy="398" r="3"></circle><circle cx="1030" cy="380" r="3"></circle><circle cx="1056" cy="362" r="3"></circle><circle cx="1210" cy="96" r="3"></circle><circle cx="1236" cy="78" r="3"></circle></g>
+    </svg></div>
+    <div class="a2-hero__inner">
+      <!-- The pilot, first on the page (David, 4 Dec): a band the page's
+           width over the title, ringed in Beacon, never a filled box. -->
+      <template x-if="ready() && !stop()">
+        <p class="vlt__pilot" data-vault-pilot>
+          <span class="vlt__pilot-k"><i aria-hidden="true"></i>Pilot</span>
+          <span class="vlt__pilot-t" x-text="pilotLine()"></span>
+          <a class="vlt__pilot-lnk" href="#facts">Limits and fees</a>
+        </p>
+      </template>
+      <h1 class="a2-hero__title">Robot Money Vault</h1>
+      <p class="a2-hero__lede">A vault on Base that holds the model portfolio's two on-chain sleeves: risk-off assets, lent out for yield, and crypto.</p>
+      <div class="vlt__acts"><a href="/deposit" class="btn-primary">Deposit</a></div>
+    </div>
+  </header>
+
+  <div class="vlt__body rr">
+    <p class="rm-visually-hidden" role="status" x-text="flow === 'loading' ? 'Loading the vault' : ''"></p>
+
+    <div class="rr-meta vlt__meta" data-vault-meta>
+      <span class="rr-meta__i">Status
+        <template x-if="stopped()"><span class="rm-sphase rm-sphase--open" x-text="status()"></span></template>
+        <template x-if="!stopped()"><b x-text="status()">–</b></template>
+      </span>
+      <span class="rr-meta__i">Share price <b x-text="meta('price')">–</b></span>
+      <span class="rr-meta__i">Net assets <b x-text="meta('nav')">–</b></span>
+      <span class="rr-meta__i">Remaining capacity <b x-text="meta('room')">–</b></span>
+    </div>
+    <p class="vlt__updated" x-show="updated()" x-text="updated()"></p>
+    <!-- The flow feature switched off is a state of the site, not a failure:
+         dashes, framed blocks and this one line, with no warning. -->
+    <p class="vlt__updated" x-show="flow === 'dormant'" data-vault-dormant>No figures yet. The fund's own record is public on <a class="rr-lnk" :href="addrHref(manifest.fund)" target="_blank" rel="noopener noreferrer" aria-label="The fund's record on BaseScan">BaseScan</a>.</p>
+
+    <template x-if="notCurrent()">
+      <p class="vlt__box vlt__box--warn vlt__box--row" data-vault-stale><span><span class="rr-k vlt__k--warn">Not current</span><span x-text="notCurrentLine()"></span></span><button type="button" class="rr-btn" @click="loadFlow()">Try again</button></p>
+    </template>
+    <template x-if="ready() && stop()">
+      <p class="vlt__box" data-vault-stop><span class="rr-k" x-text="stop().title"></span><span x-text="stop().body"></span></p>
+    </template>
+
+    <section class="rr-sec" id="performance" aria-labelledby="perf-h">
+      <div class="rr-sec__head"><h2 class="rr-sec__h" id="perf-h">Performance</h2>
+        <div class="rm-chips" role="group" aria-label="Chart">
+          <button type="button" class="rm-chip" :aria-pressed="String(chart === 'price')" @click="chart = 'price'">Share price</button>
+          <button type="button" class="rm-chip" :aria-pressed="String(chart === 'return')" @click="chart = 'return'">Return</button>
+        </div>
+      </div>
+      <template x-if="!hasPrice()">
+        <div class="rr-empty rr-empty--chart rm-nodata vlt__chart" data-vault-chart="performance"><p class="rm-nodata__h" x-text="priceEmpty().h">Loading</p><p class="rm-nodata__d" x-show="priceEmpty().d" x-text="priceEmpty().d"></p></div>
+      </template>
+      <!-- The share price, or the return since the range's first day, from
+           the daily history (lib/vault-history.js); each day a reading, a
+           missing day a break in the line. -->
+      <template x-if="hasPrice()">
+        <figure class="rr-area vlt__fig" data-vault-chart="performance">
+          <figcaption class="rr-area__head vlt__charthead">
+            <span class="rr-k" x-text="chart === 'return' ? 'Return, net of fees' : 'Share price, USDC'"></span>
+            <div class="rm-chips" role="group" aria-label="Time range" x-show="histRanges().length > 1">
+              <template x-for="r in histRanges()" :key="r.key"><button type="button" class="rm-chip" :aria-pressed="perfRange === r.key ? 'true' : 'false'" @click="perfRange = r.key; perfAt = null" x-text="r.label"></button></template>
+            </div>
+          </figcaption>
+          <div class="rr-area__frame">
+            <div class="rr-area__y" aria-hidden="true"><template x-for="t in perfModel().yTicks" :key="t.key"><span :style="`top:${t.top}%`" x-text="t.label"></span></template></div>
+            <div class="rr-area__plot" tabindex="0" role="img" :aria-label="perfLabel()"
+                 @pointermove="perfMove($event)" @pointerdown="perfMove($event)" @pointerleave="if ($event.pointerType === 'mouse') perfAt = null" @keydown="perfKey($event)" @blur="perfAt = null">
+              <div class="rr-area__svg" x-html="perfModel().svg"></div>
+              <template x-if="perfPoint()"><div class="rr-area__cross" :style="`left:${perfPoint().left}%`"></div></template>
+              <template x-if="perfPoint() && perfPoint().top != null"><i class="vlt__dot" aria-hidden="true" :style="`left:${perfPoint().left}%;top:${perfPoint().top}%;background:${perfPoint().color}`"></i></template>
+              <template x-if="perfPoint()">
+                <div class="rr-area__tip vlt__tip" :class="{ 'is-left': perfPoint().left > 62, 'is-past-mid': perfPoint().left > 50 }" :style="`left:${perfPoint().left}%`">
+                  <p class="rr-area__tip-h"><b x-text="perfPoint().date"></b></p>
+                  <ul><li><i :style="`background:${perfPoint().color}`"></i><span x-text="perfPoint().label"></span><b x-text="perfPoint().value"></b></li></ul>
+                </div>
+              </template>
+            </div>
+            <div class="rr-area__x" aria-hidden="true"><template x-for="t in perfModel().xTicks" :key="t.key"><span :class="t.cls" :style="`left:${t.left}%`" x-text="t.label"></span></template></div>
+          </div>
+        </figure>
+      </template>
+      <div class="vlt__nums">
+        <div><div class="rr-subhead"><h3 class="rr-subhead__h rr-subhead__h--minor">Total return, cumulative</h3></div>
+          <dl class="rr-dl">
+            <div><dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">1 month</button><span class="rm-tip__bub" role="tooltip">The share price change over the last month.</span></span></dt><dd :class="perfFigs().m1 == null ? 'is-empty' : signedClass(perfFigs().m1)" x-text="signedPct(perfFigs().m1)">–</dd></div>
+            <div><dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">3 months</button><span class="rm-tip__bub" role="tooltip">The share price change over the last three months.</span></span></dt><dd :class="perfFigs().m3 == null ? 'is-empty' : signedClass(perfFigs().m3)" x-text="signedPct(perfFigs().m3)">–</dd></div>
+            <div><dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Year to date</button><span class="rm-tip__bub" role="tooltip">The share price change since 1 January, or since inception if later.</span></span></dt><dd :class="perfFigs().ytd == null ? 'is-empty' : signedClass(perfFigs().ytd)" x-text="signedPct(perfFigs().ytd)">–</dd></div>
+            <div><dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Since inception</button><span class="rm-tip__bub" role="tooltip">The share price change since the vault opened.</span></span></dt><dd :class="perfFigs().si == null ? 'is-empty' : signedClass(perfFigs().si)" x-text="signedPct(perfFigs().si)">–</dd></div>
+            <div><dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Since inception, annualized</button><span class="rm-tip__bub" role="tooltip">The return since inception as a yearly rate, from the vault's first year.</span></span></dt><dd :class="perfFigs().siAnnual == null ? 'is-empty' : signedClass(perfFigs().siAnnual)" x-text="signedPct(perfFigs().siAnnual)">–</dd></div>
+          </dl>
+        </div>
+        <div><div class="rr-subhead"><h3 class="rr-subhead__h rr-subhead__h--minor">Yield</h3></div>
+          <dl class="rr-dl">
+            <div><dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Net APY, 7 days</button><span class="rm-tip__bub" role="tooltip">The share price change over the last 7 days, as a yearly rate, after fees. Not compounded.</span></span></dt><dd :class="perfFigs().apy7 == null ? 'is-empty' : signedClass(perfFigs().apy7)" x-text="signedPct(perfFigs().apy7)">–</dd></div>
+            <div><dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Net APY, 30 days</button><span class="rm-tip__bub" role="tooltip">The share price change over the last 30 days, as a yearly rate, after fees. Not compounded.</span></span></dt><dd :class="perfFigs().apy30 == null ? 'is-empty' : signedClass(perfFigs().apy30)" x-text="signedPct(perfFigs().apy30)">–</dd></div>
+          </dl>
+        </div>
+      </div>
+      <p class="rr-note">Returns are net of fees, from the share price. Past performance does not predict future results.</p>
+    </section>
+
+    <section class="rr-sec" id="holdings" aria-labelledby="hold-h">
+      <div class="rr-sec__head"><h2 class="rr-sec__h" id="hold-h">Holdings</h2>
+        <p class="vlt__aside" x-show="ready()"><span x-text="updated()"></span><button type="button" class="rr-lnk vlt__linkbtn" aria-label="Download the holdings (CSV)" @click="downloadCsv()">Download (CSV)</button></p>
+      </div>
+      <div class="rr-x"><div class="rr-mix">
+        <!-- The ring moves as the model portfolio's (.mpf__ring): its arcs
+             draw in once, and what is in focus, on the ring, in the legend or
+             in the table below, swells while the rest recede. -->
+        <figure class="rr-ring mpf__ring vlt__ring" :class="{ 'is-hot': !!hot }" @pointerover="overRing($event)" @pointerleave="hot = null">
+          <template x-if="ready()"><span class="sv__wdonut-host" role="img" :aria-label="ringLabel()" x-html="ringSvg()" x-effect="hot; $nextTick(() => syncArcs($el))"></span></template>
+          <template x-if="!ready()"><span class="rm-nodata rm-nodata--fill rm-nodata--ring"><span class="rm-nodata__h" x-text="nodata()"></span></span></template>
+          <figcaption x-show="ready()"><b x-text="centre() ? centre().pct : navShort()"></b><span x-text="centre() ? centre().label : 'Net assets'"></span></figcaption>
+        </figure>
+        <ul class="rr-legend vlt__legend" x-show="ready()" @pointerleave="hot = null">
+          <template x-for="l in legend()" :key="l.key">
+            <li :class="[l.zero ? 'is-zero' : '', inFocus(l.key) ? '' : 'is-muted'].join(' ')" @pointerenter="hot = l.key"><i :data-mark="l.series ? 'series' : null" aria-hidden="true" :style="hueStyle(l.hue)"></i><span x-text="l.label"></span><b x-text="l.pct"></b><template x-if="l.value"><small x-text="l.value"></small></template></li>
+          </template>
+        </ul>
+        <p class="rr-note vlt__legend-empty" x-show="!ready()" x-text="holdingsLine()" data-vault-holdings-line></p>
+      </div></div>
+      <template x-if="ready() && m.allCash">
+        <p class="vlt__box" data-vault-cash><span class="rr-k">Not yet invested</span>Nothing is lent or bought yet, so the vault holds cash.</p>
+      </template>
+      <div class="vlt__block"><div class="rr-tablewrap rr-tablewrap--tips"><table class="rr-table rr-table--compact vlt__hold" @pointerleave="hot = null">
+        <thead><tr>
+          <th scope="col">Holding</th>
+          <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Venue</button><span class="rm-tip__bub" role="tooltip">Where the holding sits: a lending app, or the vault itself.</span></span></th>
+          <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Lending APY</button><span class="rm-tip__bub" role="tooltip">The yearly rate a lending app pays today; it moves with demand to borrow. Crypto and cash earn none.</span></span></th>
+          <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Amount</button><span class="rm-tip__bub" role="tooltip">Units held, in each asset's own terms: USDC, WETH or cbBTC.</span></span></th>
+          <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Price</button><span class="rm-tip__bub" role="tooltip">In USD, from time-weighted pool prices checked against outside price feeds.</span></span></th>
+          <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Value (USD)</button><span class="rm-tip__bub" role="tooltip">Amount times price.</span></span></th>
+          <th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Weight</button><span class="rm-tip__bub" role="tooltip">Value as a share of net assets.</span></span></th>
+          <th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Target</button><span class="rm-tip__bub" role="tooltip">The weight the vault's contract rebalances toward, set by its signers.</span></span></th>
+          <th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Drift</button><span class="rm-tip__bub" role="tooltip">Weight minus target, in percentage points: 20.0% to 26.1% is +6.1%.</span></span></th>
+        </tr></thead>
+        <template x-if="!ready()">
+          <tbody><tr><td colspan="9" class="is-empty vlt__none">–</td></tr></tbody>
+        </template>
+        <template x-for="g in (ready() ? m.sleeves : [])" :key="g.key">
+          <tbody>
+            <!-- A sleeve is one row; it opens to its holdings (David, 4 Dec).
+                 Closed, its Venue cell names what is inside. -->
+            <tr class="vlt__grp" :class="[isOpen(g.key) ? 'is-open' : '', sleeveInFocus(g) ? '' : 'is-dim'].join(' ')" @pointerenter="hot = `s:${g.key}`" @click="if (!$event.target.closest('a, button')) toggleSleeve(g.key)">
+              <th scope="rowgroup"><button type="button" class="mpf__rowpick vlt__pick" :aria-expanded="isOpen(g.key) ? 'true' : 'false'" @click="toggleSleeve(g.key)"><span class="mpf__chev" aria-hidden="true"></span><i data-mark="series" aria-hidden="true" :style="hueStyle(g.hue)"></i><span x-text="g.label"></span></button></th>
+              <td class="vlt__inside" x-text="inside(g)"></td>
+              <td class="q" x-text="g.apy == null ? '' : fmtPct1(g.apy)"></td><td></td><td></td>
+              <td class="q" x-text="groupValue(g)"></td><td class="q" x-text="groupWeight(g)"></td><td class="q" x-text="fmtPct1(g.targetBps / 100)"></td>
+              <td class="q" :class="driftClass(g.weight)" x-text="driftText(g.weight, g.targetBps)"></td>
+            </tr>
+            <template x-for="h in g.holdings" :key="h.key">
+              <tr class="vlt__sub" :class="inFocus(h.key) ? '' : 'is-dim'" @pointerenter="hot = h.key" x-show="isOpen(g.key)" x-transition:enter="vlt-sub-enter" x-transition:enter-start="vlt-sub-from" x-transition:leave="vlt-sub-leave" x-transition:leave-end="vlt-sub-from"><th scope="row"><i data-mark="series" aria-hidden="true" :style="hueStyle(g.hue)"></i><span x-text="h.name"></span></th>
+                <td x-text="h.venue"></td>
+                <td class="q" :class="h.lending && h.apy == null ? 'is-empty' : ''" x-text="h.lending ? fmtPct1(h.apy) : ''"></td>
+                <td class="q" :class="amountOf(h) == null ? 'is-empty' : ''" x-text="fmtAmount(h)"></td>
+                <td class="q" :class="priceOf(h) == null ? 'is-empty' : ''" x-text="priceOf(h) == null ? dash : fmtUnitPrice(priceOf(h))"></td>
+                <td class="q" :class="h.value == null ? 'is-empty' : ''" x-text="h.value == null ? dash : fmtUsd2(h.value)"></td>
+                <td class="q" :class="h.weight == null ? 'is-empty' : ''" x-text="fmtPct1(h.weight)"></td>
+                <td class="q" x-text="fmtPct1(h.targetBps / 100)"></td>
+                <td class="q" :class="driftClass(h.weight)" x-text="driftText(h.weight, h.targetBps)"></td></tr>
+            </template>
+          </tbody>
+        </template>
+        <template x-if="ready()">
+          <tbody>
+            <!-- Cash has one line: a row of its own, nothing to open. -->
+            <tr class="vlt__grp vlt__grp--cash" :class="inFocus('cash') ? '' : 'is-dim'" @pointerenter="hot = 'cash'"><th scope="row"><span class="vlt__pick vlt__pick--still"><i aria-hidden="true" class="vlt__hollow"></i>Cash (USDC)</span></th><td>In the vault</td><td class="q is-empty">–</td><td class="q" x-text="m.idle == null ? dash : m.idle.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })"></td><td class="q">1.00</td><td class="q" x-text="fmtUsd2(m.idle)"></td><td class="q" x-text="fmtPct1(m.cashPct)"></td><td class="q is-empty">–</td><td class="q is-empty">–</td></tr>
+          </tbody>
+        </template>
+        <template x-if="ready()">
+          <tbody><tr class="vlt__tot"><th scope="row" colspan="5">Total</th><td class="q" x-text="fmtUsd2(m.nav)"></td><td class="q" x-text="m.allCash && m.cashPct != null ? fmtPct1(100) : dash"></td><td class="q" x-text="fmtPct1(m.targetBps / 100)"></td><td></td></tr></tbody>
+        </template>
+      </table></div></div>
+    </section>
+
+    <section class="rr-sec" id="history" aria-labelledby="hist-h">
+      <div class="rr-sec__head"><h2 class="rr-sec__h" id="hist-h">Holdings over time</h2></div>
+      <template x-if="!hasWeights()">
+        <div class="rr-empty rr-empty--chart rm-nodata vlt__chart" data-vault-chart="history"><p class="rm-nodata__h" x-text="historyEmpty().h">Loading</p><p class="rm-nodata__d" x-show="historyEmpty().d" x-text="historyEmpty().d"></p></div>
+      </template>
+      <!-- Each sleeve's share of net assets, stacked to 100%, a day at a
+           time, under a lane of the regime each day was in: a change of
+           regime is where the mix moves. -->
+      <template x-if="hasWeights()">
+        <figure class="rr-area vlt__fig" data-vault-chart="history">
+          <figcaption class="rr-area__head vlt__charthead">
+            <span class="rr-k">Share of net assets</span>
+            <div class="rm-chips" role="group" aria-label="Time range" x-show="histRanges().length > 1">
+              <template x-for="r in histRanges()" :key="r.key"><button type="button" class="rm-chip" :aria-pressed="holdRange === r.key ? 'true' : 'false'" @click="holdRange = r.key; holdAt = null" x-text="r.label"></button></template>
+            </div>
+          </figcaption>
+          <div class="rr-area__frame vlt__holdframe">
+            <span class="vlt__lanek" aria-hidden="true">Regime</span>
+            <div class="vlt__lane" aria-hidden="true"><template x-for="b in holdModel().lane" :key="b.key"><i :style="`left:${b.left}%;width:${b.width}%;background:${b.color}`"></i></template></div>
+            <div class="rr-area__y" aria-hidden="true"><span style="top:0%">100%</span><span style="top:25%">75%</span><span style="top:50%">50%</span><span style="top:75%">25%</span><span style="top:100%">0%</span></div>
+            <div class="rr-area__plot" tabindex="0" role="img" :aria-label="holdLabel()"
+                 @pointermove="holdMove($event)" @pointerdown="holdMove($event)" @pointerleave="if ($event.pointerType === 'mouse') holdAt = null" @keydown="holdKey($event)" @blur="holdAt = null">
+              <div class="rr-area__svg" x-html="holdModel().svg"></div>
+              <template x-if="holdPoint()"><div class="vlt__daycol" aria-hidden="true" :style="`left:${holdPoint().colLeft}%;width:${holdPoint().colWidth}%`"></div></template>
+              <template x-if="holdPoint()">
+                <div class="rr-area__tip vlt__tip" :class="{ 'is-left': holdPoint().left > 62, 'is-past-mid': holdPoint().left > 50 }" :style="`left:${holdPoint().left}%`">
+                  <p class="rr-area__tip-h"><b x-text="holdPoint().date"></b><span class="vlt__tipreg" x-show="holdPoint().regime"><i :style="`background:${holdPoint().regimeColor}`" aria-hidden="true"></i><span x-text="holdPoint().regime"></span></span></p>
+                  <ul><template x-for="r in holdPoint().rows" :key="r.key"><li><i data-mark="series" :style="`background:${r.hue}`"></i><span x-text="r.label"></span><b x-text="r.pct"></b></li></template></ul>
+                </div>
+              </template>
+            </div>
+            <div class="rr-area__x" aria-hidden="true"><template x-for="t in holdModel().xTicks" :key="t.key"><span :class="t.cls" :style="`left:${t.left}%`" x-text="t.label"></span></template></div>
+          </div>
+          <ul class="rr-area__legend">
+            <template x-for="k in holdModel().keys" :key="k.key"><li><i data-mark="series" aria-hidden="true" :style="`background:${k.hue}`"></i><span x-text="k.label"></span></li></template>
+            <template x-for="r in regimeLegend()" :key="r.key"><li class="vlt__lgreg"><i aria-hidden="true" :style="`background:${r.color}`"></i><span x-text="r.label"></span></li></template>
+          </ul>
+        </figure>
+      </template>
+    </section>
+
+    <section class="rr-sec" id="rebalances" aria-labelledby="rb-h">
+      <div class="rr-sec__head"><h2 class="rr-sec__h" id="rb-h">Rebalances</h2></div>
+      <div class="rr-tablewrap rr-tablewrap--tips"><table class="rr-table rr-table--compact vlt__rb" :class="rebalances.length ? '' : 'vlt__rb--empty'">
+        <thead><tr>
+          <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Rebalance</button><span class="rm-tip__bub" role="tooltip">One round of trades that moves the vault back to its target weights.</span></span></th>
+          <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Opened</button><span class="rm-tip__bub" role="tooltip">When the rebalance started.</span></span></th>
+          <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Trades</button><span class="rm-tip__bub" role="tooltip">Trades done, out of those the rebalance needs.</span></span></th>
+          <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Status</button><span class="rm-tip__bub" role="tooltip">Open until every trade in the rebalance has settled.</span></span></th>
+          <th scope="col"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Transactions</button><span class="rm-tip__bub" role="tooltip">The rebalance's transactions on BaseScan, the public record of the Base network.</span></span></th>
+        </tr></thead>
+        <template x-if="!rebalances.length">
+          <tbody><tr><td colspan="5" class="vlt__none vlt__none--center"><span class="rm-nodata__h">No data yet</span></td></tr></tbody>
+        </template>
+        <!-- Each rebalance, newest first: why it opened, when, its trades and
+             their transactions (#1789, PROVISIONAL shape, rebalancesOf()). -->
+        <template x-if="rebalances.length">
+          <tbody>
+            <template x-for="r in rebalances.slice(0, rbShown)" :key="r.id">
+              <tr>
+                <th scope="row"><span class="vlt__rbid" x-text="`#${r.id}`"></span><small x-show="r.reason" x-text="r.reason"></small></th>
+                <td x-text="fmtStamp(r.openedAt)"></td>
+                <td class="q" x-text="r.tradesTotal ? `${r.tradesDone} of ${r.tradesTotal}` : dash"></td>
+                <td><span class="vlt__rbst" :class="r.open ? 'is-open' : ''"><i aria-hidden="true"></i><span x-text="r.open ? 'Open' : 'Settled'"></span></span></td>
+                <td><template x-for="(tx, k) in r.txs.slice(0, 3)" :key="tx"><span><a class="rr-lnk vlt__tx" :href="txHref(tx)" target="_blank" rel="noopener noreferrer" :aria-label="`Transaction ${shortAddr(tx)} on BaseScan`" x-text="shortAddr(tx)"></a><span x-show="k < Math.min(3, r.txs.length) - 1">, </span></span></template><span class="vlt__more" x-show="r.txs.length > 3" x-text="` +${r.txs.length - 3}`"></span></td>
+              </tr>
+            </template>
+          </tbody>
+        </template>
+      </table></div>
+      <template x-if="rebalances.length > rbShown">
+        <p class="vlt__more-row"><button type="button" class="rr-btn" @click="rbShown += 5">Show earlier</button></p>
+      </template>
+    </section>
+
+    <section class="rr-sec" id="model-portfolio" aria-labelledby="mp-h">
+      <div class="rr-sec__head"><h2 class="rr-sec__h" id="mp-h">Against the model portfolio</h2><a class="rr-lnk" href="/model-portfolio">See the model portfolio</a></div>
+      <p class="rr-prose vlt__lede" x-show="modelLede()" x-text="modelLede()"></p>
+      <div class="rr-tablewrap rr-tablewrap--tips"><table class="rr-table rr-table--compact vlt__model">
+        <thead><tr>
+          <th scope="col">Sleeve</th>
+          <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Model target</button><span class="rm-tip__bub" role="tooltip" x-text="modelSince() ? `The model portfolio's target weight for each sleeve, in force since ${modelSince()}.` : `The model portfolio's target weight for each sleeve.`">The model portfolio's target weight for each sleeve.</span></span></th>
+          <th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Vault target</button><span class="rm-tip__bub" role="tooltip">The weight the vault rebalances toward in each sleeve.</span></span></th>
+          <th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Vault actual</button><span class="rm-tip__bub" role="tooltip">What the vault holds now, as a share of net assets.</span></span></th>
+        </tr></thead>
+        <tbody>
+          <template x-if="dtoState !== 'ok' || !model().length">
+            <tr><td colspan="4" class="is-empty vlt__none" x-text="dtoState === 'loading' ? 'Loading' : 'No data available'"></td></tr>
+          </template>
+          <template x-for="r in model()" :key="r.key">
+            <tr><th scope="row"><i data-mark="series" aria-hidden="true" :style="hueStyle(r.hue)"></i><span x-text="r.label"></span></th>
+              <td class="q" :class="r.model == null ? 'is-empty' : ''" x-text="modelCell(r, 'model')"></td>
+              <td class="q" :class="r.vault == null ? 'is-empty' : ''" x-text="modelCell(r, 'vault')"></td>
+              <td class="q" :class="r.actual == null ? 'is-empty' : ''" x-text="modelCell(r, 'actual')"></td></tr>
+          </template>
+          <tr><th scope="row"><i aria-hidden="true" class="vlt__hollow"></i><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Cash (USDC)</button><span class="rm-tip__bub" role="tooltip">USDC the vault has not yet lent or invested. In the model, cash is part of risk-off assets.</span></span></th>
+            <td class="q is-empty">–</td><td class="q is-empty">–</td>
+            <td class="q" :class="ready() && m.cashPct != null ? '' : 'is-empty'" x-text="ready() ? fmtPct1(m.cashPct) : dash">–</td></tr>
+          <tr class="vlt__tot"><th scope="row">Total</th><td class="q" x-text="modelTotal('model')">–</td><td class="q" x-text="modelTotal('vault')">–</td><td class="q" x-text="modelTotal('actual')">–</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <!-- DETAILS (David, 4 Dec): the fact sheet, the risks and the legal lines
+         are reference, so they sit under one quiet section, each a row that
+         opens, not three full sections with a data section's weight. A
+         link to #facts (the pilot line's) opens its row. -->
+    <section class="rr-sec vlt__details" id="details" aria-labelledby="dt-h">
+      <div class="rr-sec__head"><h2 class="rr-sec__h" id="dt-h">Details</h2></div>
+      <div class="rr-disc vlt__detail" id="facts" x-data="{ open: location.hash === '#facts' }" @hashchange.window="if (location.hash === '#facts') open = true" :class="open ? 'is-open' : ''">
+        <button type="button" class="rr-disc__btn" :aria-expanded="open ? 'true' : 'false'" aria-controls="facts-a" @click="open = !open"><span class="vlt__detail-h">Fact sheet</span><small>Caps, timings, fees, contracts and audit</small></button>
+        <div class="rr-disc__anim" id="facts-a" role="region" aria-label="Fact sheet" :inert="!open"><div class="rr-disc__clip"><div class="rr-disc__body">
+      <div class="vlt__facts">
+        <div><div class="rr-subhead"><h3 class="rr-subhead__h rr-subhead__h--minor">Overview</h3></div>
+          <dl class="rr-dl">
+            <div><dt>Denomination</dt><dd class="is-text">USDC</dd></div>
+            <div><dt>Share token</dt><dd class="is-text" x-text="shareSymbol">rmFUND</dd></div>
+            <div><dt>Network</dt><dd class="is-text">Base</dd></div>
+            <div><dt>Operator</dt><dd class="is-text">RM Protocol Labs</dd></div>
+            <div><dt>Target changes</dt><dd class="is-text">Two of three signers</dd></div>
+            <div class="is-long"><dt>Pricing</dt><dd class="is-text">Lending at what the venue owes; crypto at time-weighted pool prices, checked against outside price feeds. Never the spot price.</dd></div>
+          </dl>
+        </div>
+        <div><div class="rr-subhead"><h3 class="rr-subhead__h rr-subhead__h--minor">Fees</h3></div>
+          <dl class="rr-dl">
+            <div><dt>Entry fee</dt><dd class="is-text">None</dd></div>
+            <div><dt>Exit fee</dt><dd :class="exitFee() === dash ? 'is-empty' : ''" x-text="exitFee()">–</dd></div>
+          </dl>
+        </div>
+        <div><div class="rr-subhead"><h3 class="rr-subhead__h rr-subhead__h--minor">Limits and timings</h3></div>
+          <dl class="rr-dl">
+            <div><dt>Per deposit</dt><dd :class="ready() ? '' : 'is-empty'" x-text="ready() ? fmtUsdc(m.perDeposit) : dash">–</dd></div>
+            <div><dt>Net assets cap</dt><dd :class="ready() ? '' : 'is-empty'" x-text="ready() ? fmtUsdc(m.tvlCap) : dash">–</dd></div>
+            <div><dt>Remaining capacity</dt><dd :class="ready() ? '' : 'is-empty'" x-text="meta('room')">–</dd></div>
+            <div><dt>Batches</dt><dd class="is-text" x-text="every(flowParams.epochLength)"></dd></div>
+            <div><dt>Minimum request</dt><dd x-text="fmtUsdc(flowParams.minRequestUsdc)"></dd></div>
+            <div><dt>Minimum hold</dt><dd class="is-text" x-text="span(flowParams.minHold)"></dd></div>
+            <div><dt>Requests lock</dt><dd class="is-text" x-text="`${span(flowParams.cancelBuffer)} before the batch closes`"></dd></div>
+          </dl>
+        </div>
+        <div><div class="rr-subhead"><h3 class="rr-subhead__h rr-subhead__h--minor">Vault target</h3></div>
+          <template x-if="vaultTargets().length">
+            <dl class="rr-dl"><template x-for="t in vaultTargets()" :key="t.key"><div><dt x-text="t.label"></dt><dd x-text="t.pct"></dd></div></template></dl>
+          </template>
+          <template x-if="!vaultTargets().length"><p class="vlt__none" x-text="flow === 'loading' ? 'Loading' : 'Not available yet'"></p></template>
+        </div>
+        <div id="contracts"><div class="rr-subhead"><h3 class="rr-subhead__h rr-subhead__h--minor">Contracts</h3></div>
+          <dl class="rr-dl">
+            <div><dt>Fund</dt><dd><span class="vlt__addr"><a class="rr-lnk" :href="addrHref(manifest.fund)" target="_blank" rel="noopener noreferrer" aria-label="The fund contract on BaseScan" x-text="shortAddr(manifest.fund)"></a><button type="button" class="rr-copy" aria-label="Copy the fund address" @click="copy('fund', manifest.fund, $el)"><span x-text="copied === 'fund' ? 'Copied' : 'Copy'">Copy</span></button></span></dd></div>
+            <div><dt>Queue</dt><dd><span class="vlt__addr"><a class="rr-lnk" :href="addrHref(manifest.queue)" target="_blank" rel="noopener noreferrer" aria-label="The queue contract on BaseScan" x-text="shortAddr(manifest.queue)"></a><button type="button" class="rr-copy" aria-label="Copy the queue address" @click="copy('queue', manifest.queue, $el)"><span x-text="copied === 'queue' ? 'Copied' : 'Copy'">Copy</span></button></span></dd></div>
+            <div><dt>Lending venues</dt><dd class="is-text" x-text="venues()"></dd></div>
+          </dl>
+          <p class="rm-visually-hidden" role="status" x-text="copied ? 'Address copied' : ''"></p>
+        </div>
+        <div><div class="rr-subhead"><h3 class="rr-subhead__h rr-subhead__h--minor">Audit</h3></div>
+          <dl class="rr-dl">
+            <div><dt>Outside audit</dt><dd class="is-text">Not yet</dd></div>
+            <div><dt>Automated scans</dt><dd class="is-text">TestMachine</dd></div>
+          </dl>
+        </div>
+      </div>
+    
+        </div></div></div>
+      </div>
+      <div class="rr-disc vlt__detail" id="faq" x-data="{ open: location.hash === '#faq' }" @hashchange.window="if (location.hash === '#faq') open = true" :class="open ? 'is-open' : ''">
+        <button type="button" class="rr-disc__btn" :aria-expanded="open ? 'true' : 'false'" aria-controls="faq-a" @click="open = !open"><span class="vlt__detail-h">Risks and questions</span><small>Smart contracts, lending venues, prices, the queue</small></button>
+        <div class="rr-disc__anim" id="faq-a" role="region" aria-label="Risks and questions" :inert="!open"><div class="rr-disc__clip"><div class="rr-disc__body">
+      <div class="vlt__faq">
+        <div class="rr-disc" id="smart-contract" x-data="{ open: location.hash === '#smart-contract' }" :class="open ? 'is-open' : ''">
+          <button type="button" class="rr-disc__btn" :aria-expanded="open ? 'true' : 'false'" aria-controls="smart-contract-a" @click="open = !open"><span>Smart contract risk</span></button>
+          <div class="rr-disc__anim" id="smart-contract-a" role="region" aria-label="Smart contract risk" :inert="!open"><div class="rr-disc__clip"><div class="rr-disc__body"><p>The contracts have had automated scans but no outside audit. A bug could lose some or all of the money in the vault.</p></div></div></div>
+        </div>
+        <div class="rr-disc" id="protections" x-data="{ open: location.hash === '#protections' }" :class="open ? 'is-open' : ''">
+          <button type="button" class="rr-disc__btn" :aria-expanded="open ? 'true' : 'false'" aria-controls="protections-a" @click="open = !open"><span>What protects the money</span></button>
+          <div class="rr-disc__anim" id="protections-a" role="region" aria-label="What protects the money" :inert="!open"><div class="rr-disc__clip"><div class="rr-disc__body"><div class="rr-tablewrap"><table class="rr-table rr-table--compact vlt__protect"><thead><tr><th scope="col">If this happens</th><th scope="col">What stops it</th><th scope="col">Today</th></tr></thead><tbody><tr><th scope="row">A fake or careless analyst view</th><td class="rr-table__text">Each view is signed and is one of many; a judge reviews every session.</td><td class="rr-table__text">Live</td></tr><tr><th scope="row">One signer’s key is stolen</th><td class="rr-table__text">Every change to the target needs two of three signers.</td><td class="rr-table__text">Live</td></tr><tr><th scope="row">A harmful change is scheduled</th><td class="rr-table__text">It waits 48 hours in public: signers can cancel, and holders can redeem first.</td><td class="rr-table__text">Planned</td></tr><tr><th scope="row">A bug in the code</th><td class="rr-table__text">Automated scans by TestMachine. No outside audit yet.</td><td class="rr-table__text">In progress</td></tr></tbody></table></div></div></div></div>
+        </div>
+        <div class="rr-disc" id="venue" x-data="{ open: location.hash === '#venue' }" :class="open ? 'is-open' : ''">
+          <button type="button" class="rr-disc__btn" :aria-expanded="open ? 'true' : 'false'" aria-controls="venue-a" @click="open = !open"><span>Venue risk</span></button>
+          <div class="rr-disc__anim" id="venue-a" role="region" aria-label="Venue risk" :inert="!open"><div class="rr-disc__clip"><div class="rr-disc__body"><p x-text="`Risk-off money is lent on ${venues().replace(/, ([^,]*)$/, ' and $1')}. A failure or a pause at one of them can delay or reduce what the vault gets back.`"></p></div></div></div>
+        </div>
+        <div class="rr-disc" id="oracle" x-data="{ open: location.hash === '#oracle' }" :class="open ? 'is-open' : ''">
+          <button type="button" class="rr-disc__btn" :aria-expanded="open ? 'true' : 'false'" aria-controls="oracle-a" @click="open = !open"><span>Oracle risk</span></button>
+          <div class="rr-disc__anim" id="oracle-a" role="region" aria-label="Oracle risk" :inert="!open"><div class="rr-disc__clip"><div class="rr-disc__body"><p>Crypto is valued at time-weighted pool prices, checked against outside price feeds. While a feed stops updating, or a pool price and its feed disagree, no batch runs: requests wait in the queue for the first batch that can.</p></div></div></div>
+        </div>
+        <div class="rr-disc" id="depeg" x-data="{ open: location.hash === '#depeg' }" :class="open ? 'is-open' : ''">
+          <button type="button" class="rr-disc__btn" :aria-expanded="open ? 'true' : 'false'" aria-controls="depeg-a" @click="open = !open"><span>Stablecoin depeg</span></button>
+          <div class="rr-disc__anim" id="depeg-a" role="region" aria-label="Stablecoin depeg" :inert="!open"><div class="rr-disc__clip"><div class="rr-disc__body"><p>The vault counts in USDC. If USDC loses its peg, the value of every share in dollars falls with it, and no batch runs while USDC trades away from one dollar.</p></div></div></div>
+        </div>
+        <div class="rr-disc" id="queue" x-data="{ open: location.hash === '#queue' }" :class="open ? 'is-open' : ''">
+          <button type="button" class="rr-disc__btn" :aria-expanded="open ? 'true' : 'false'" aria-controls="queue-a" @click="open = !open"><span>Queue delay</span></button>
+          <div class="rr-disc__anim" id="queue-a" role="region" aria-label="Queue delay" :inert="!open"><div class="rr-disc__clip"><div class="rr-disc__body"><p x-text="`Deposits and redemptions settle in ${every(flowParams.epochLength).toLowerCase()} batches, and new shares are ready to claim ${span(flowParams.minHold)} after their batch. Any part of a request a batch does not fill joins the next; a deposit that no batch fills within ${span(flowParams.maxRoll * flowParams.epochLength)} expires, and its USDC can be withdrawn.`"></p></div></div></div>
+        </div>
+        <div class="rr-disc" id="wind-down" x-data="{ open: location.hash === '#wind-down' }" :class="open ? 'is-open' : ''">
+          <button type="button" class="rr-disc__btn" :aria-expanded="open ? 'true' : 'false'" aria-controls="wind-down-a" @click="open = !open"><span>Wind-down</span></button>
+          <div class="rr-disc__anim" id="wind-down-a" role="region" aria-label="Wind-down" :inert="!open"><div class="rr-disc__clip"><div class="rr-disc__body"><p>If the vault winds down, deposits and batches stop, and requests still in the queue are released for their owners to withdraw.</p></div></div></div>
+        </div>
+      </div>
+    
+        </div></div></div>
+      </div>
+      <div class="rr-disc vlt__detail" id="important" x-data="{ open: location.hash === '#important' }" @hashchange.window="if (location.hash === '#important') open = true" :class="open ? 'is-open' : ''">
+        <button type="button" class="rr-disc__btn" :aria-expanded="open ? 'true' : 'false'" aria-controls="important-a" @click="open = !open"><span class="vlt__detail-h">Important information</span><small>Who runs the vault, and what this page is not</small></button>
+        <div class="rr-disc__anim" id="important-a" role="region" aria-label="Important information" :inert="!open"><div class="rr-disc__clip"><div class="rr-disc__body">
+      <div class="vlt__legal">
+        <p>The vault is run by RM Protocol Labs, Inc. (Robot Money). This page is for information. It is not an offer to sell or a request to buy any security, token or other financial product, and not investment, legal, tax or accounting advice.</p>
+        <p>The vault contracts have not had an outside audit. Smart contracts, stablecoins, lending apps and crypto assets can lose some or all of the money put in them.</p>
+        <p>Returns are from the share price, net of the exit fee where it applies. Past performance does not predict future results.</p>
+        <p>Names and logos belong to their owners; showing them does not mean they endorse Robot Money. Speak with your own advisers before acting.</p>
+      </div>
+    
+        </div></div></div>
+      </div>
+    </section>
+  </div>
+</section>

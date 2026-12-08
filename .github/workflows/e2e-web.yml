@@ -185,6 +185,18 @@ jobs:
         run: |
           jq -e '(.stats.expected + .stats.flaky) >= 90 and .stats.skipped == 0 and .stats.unexpected == 0' playwright-report/e2e-web.json \
             || { echo "::error::the live specs ran short, skipped or failed"; jq '.stats' playwright-report/e2e-web.json; exit 1; }
+      # Issue 1814: every member's whole transcript, OpenCode's own
+      # --print-logs lines, timing and container state, whatever happened.
+      # Redacted at write time (scripts/lib/swarm/telemetry.ts).
+      - name: Upload swarm member transcripts and OpenCode logs
+        if: always() && steps.proof.outputs.hit != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: swarm-member-transcripts-e2e-web-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .agents/swarm-sessions/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
       - name: Record this tree's proof
         if: success() && steps.proof.outputs.hit != 'true'
         uses: ./.github/actions/tree-proof

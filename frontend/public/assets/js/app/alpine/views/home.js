@@ -17,18 +17,20 @@ import { api, ROUTES } from "../../lib/api.js";
 import { ALLOCATION_SUBJECT_ID } from "../../lib/allocation-subject.js";
 import { allocationFramework } from "../../lib/allocation-framework.js";
 import { isJudge } from "../../lib/judgements.js";
-import { sessionSummary, retiredAndEmpty, assetLabel, bucketLabel, bucketHue, bucketRank, BUCKET_ORDER } from "../../lib/session-summary.js";
+import { sessionSummary, assetLabel, bucketLabel, bucketHue, bucketRank, BUCKET_ORDER } from "../../lib/session-summary.js";
 import { sessionTakes } from "../../lib/session-takes.js";
 import { memberAvatarSrc } from "../../lib/member-logos.js";
 import { memberAvatarMarkup } from "../../lib/member-mark.js";
 import { fmtDate, vaultForBucket } from "../../lib/vault-data.js";
+import { FUND_SLEEVES, FUND_SYMBOL } from "./robotmoney-vault.js";
 import { loadLatestRecommendation } from "../../lib/vault-source.js";
 import { createMonument } from "../../home/scene.js";
 import { runHero } from "../../home/loop.js";
 import { runRotator } from "../../home/rotator.js";
 import { mountPlate } from "../../home/plate.js";
-import { STILL_AT } from "../../home/story.js";
+import { STILL_AT, shortLens } from "../../home/story.js";
 import { registerHomeRegime } from "./home-regime.js";
+import { registerHomeOptimizers } from "./home-optimizers.js";
 
 const PLATE_SRC = "/assets/img/home/plate.jpg";
 /** @param {string} name */
@@ -59,6 +61,7 @@ let enterStart = null;
 /** @param {import("alpinejs").Alpine} Alpine */
 export function registerHomeView(Alpine) {
   registerHomeRegime(Alpine);
+  registerHomeOptimizers(Alpine);
   Alpine.data("homeView", () => ({
     ...allocationFramework(),
 
@@ -70,6 +73,8 @@ export function registerHomeView(Alpine) {
     // targets in force.
     /** @type {string | null} */
     latestSessionHref: null,
+    /** @type {string | null} */
+    latestSessionDate: null,
     /** @type {any[]} */
     analysts: [],
     /** @type {any[]} */
@@ -113,21 +118,17 @@ export function registerHomeView(Alpine) {
       if (this._destroyed) return;
 
       const session = rec.status === "fulfilled" ? rec.value?.session : null;
-      // The targets in force, as the model portfolio page reads them
-      // (RM-115): the framework's sleeves in its published order. The latest
-      // session's weights stand in only when the framework cannot be read,
-      // leaving out a closed sleeve it gives 0%; the session's own page keeps
-      // it.
-      const fw = this._targetRows();
-      const rows = fw.length ? fw : session
-        ? (sessionSummary.sessionWeights(session) || []).filter((r) => !retiredAndEmpty(r.key, r.pct))
-        : [];
-      const fromSession = !fw.length && !!session;
+      // The targets in force, exactly as the model portfolio page shows them
+      // (RM-115, RM-224): the framework's sleeves in its published order. A
+      // session's weights are advice, not the portfolio, so they never stand
+      // in for it: with no targets to read, the ring stays empty.
+      const rows = this._targetRows();
       this.latestSessionHref = session ? sessionTakes().sessionHref(session) : null;
+      this.latestSessionDate = session ? fmtDate(session.date || session.publishedAt) : null;
       const fwSession = this.allocationFw?.provenance?.sessionId;
       this.model = rows.length ? {
-        date: fromSession ? fmtDate(session.date || session.publishedAt) : (this.allocationFw?.asOf ? `In force since ${fmtDate(this.allocationFw.asOf)}` : ""),
-        receiptHref: fromSession ? sessionTakes().sessionHref(session) : fwSession ? `/swarm/sessions/${fwSession}` : null,
+        date: this.allocationFw?.asOf ? `In force since ${fmtDate(this.allocationFw.asOf)}` : "",
+        receiptHref: fwSession ? `/swarm/sessions/${fwSession}` : null,
         rows: rows.map((r) => ({ ...r, assets: this._assetsFor(r.key) })),
         ringHtml: sessionSummary.ringSvg(rows),
       } : null;
@@ -156,6 +157,8 @@ export function registerHomeView(Alpine) {
       return `The model portfolio: ${this.model.rows.map((r) => `${r.label} ${pctText(r.pct)}`).join(", ")}`;
     },
     historyHref() { return `/swarm/subjects/${ALLOCATION_SUBJECT_ID}`; },
+    // The targets in force in one line, in the published order: "50 / 7 / 29 / 14".
+    targetsLine() { return this.model ? this.model.rows.map((r) => `${r.pct}`).join(" / ") : "–"; },
     // The sleeve explorer reads these by name (lib/sleeve-explorer.js). Hue
     // follows the published order, the same index the ring already paints.
     explorerRows() {
@@ -166,12 +169,13 @@ export function registerHomeView(Alpine) {
     explorerSvg() { return this.ringHtml(); },
     explorerCenter() { return { value: "", label: "" }; },
     /** @param {string | null | undefined} key */
+    // The one vault, rmFUND, holds two of the four sleeves (RM-218): those
+    // link to /vault; a sleeve it does not hold links nowhere.
     vaultHref(key) {
-      const v = vaultForBucket(key);
-      return v ? `/vault/${v.slug}` : null;
+      return FUND_SLEEVES.includes(BUCKET_ORDER[bucketRank(key)]) ? "/vault" : null;
     },
     /** @param {string | null | undefined} key */
-    vaultSymbol(key) { return vaultForBucket(key)?.symbol ?? ""; },
+    vaultSymbol(key) { return this.vaultHref(key) ? FUND_SYMBOL : ""; },
     // The framework's sleeves as ring rows, { key, label, pct, colour }, keyed
     // and coloured by the published order so a sleeve wears one hue
     // everywhere (bucketHue).
@@ -207,8 +211,9 @@ export function registerHomeView(Alpine) {
     /** @param {any} m */
     memberHref(m) { return `/swarm/members/${encodeURIComponent(m?.handle || m?.id || "")}`; },
     /** @param {any} m */
-    // Judges sit under their own label, so only an analyst's lens is noted.
-    memberNote(m) { return isJudge(m) ? "" : (m?.lens || ""); },
+    // Judges sit under their own label, so only an analyst's lens is noted,
+    // capped as the hero's is (a bio filed as a lens reads as its first words).
+    memberNote(m) { return isJudge(m) ? "" : shortLens(m?.lens || ""); },
     /** @param {string} name */
     initials(name) {
       return String(name || "")

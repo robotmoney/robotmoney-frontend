@@ -113,6 +113,17 @@ export function initTooltips() {
     const btn = e.target instanceof Element ? e.target.closest(".rm-tip__btn") : null;
     if (!btn) { close(); return; }
     e.stopPropagation();
+    // A mouse click never pins a bubble (David, 4 Dec): hover opens it and
+    // leaving closes it, so a click that held it open read as frozen. The
+    // focus goes too, or the focus ring stays on the header. A tap still
+    // toggles, and the keyboard opens it on focus.
+    const mouse = /** @type {PointerEvent} */ (e).pointerType === "mouse"
+      || (!(/** @type {PointerEvent} */ (e).pointerType) && e.detail > 0 && matchMedia("(hover: hover) and (pointer: fine)").matches);
+    if (mouse) {
+      close();
+      /** @type {HTMLElement} */ (btn).blur();
+      return;
+    }
     const tip = btn.closest(SEL);
     const wasOpen = bubble(tip)?.hasAttribute(OPEN);
     close();

@@ -54,6 +54,7 @@
 //   RM_ENROLL {json}   enroll-mode result: { keystoreKind, publicKey?, tokenValid, memberId? }
 //   RM_STAGE  {json}   { stage: connect|fetch|thinking|reporting|done, stance?, confidence? }
 //   RM_TELEMETRY {json} incremental, redacted OpenCode lifecycle milestone
+//   RM_OPENCODE {json}  { at, stream, line }: one redacted OpenCode output line
 //   RM_RESULT {json}   { memberId, stance, confidence, memoUrl?, verified }
 //
 // LOUD-FAILURE CONTRACT: any failure exits non-zero with the reason on
@@ -389,6 +390,9 @@ async function participate(): Promise<void> {
     subjectId,
     {
       telemetry: (event) => out("RM_TELEMETRY", event),
+      // OpenCode's own --print-logs lines, already redacted, so the harness
+      // artifact carries the whole CLI log rather than a tail (issue 1814).
+      onOpenCodeLine: (stream, line) => out("RM_OPENCODE", { at: new Date().toISOString(), stream, line }),
       diagnosticArtifactPath: process.env.RM_DIAGNOSTIC_ARTIFACT,
       requireWeights,
       targets: brief.status === 200 ? sleeveTargetsFromBrief(brief.body?.body) : [],
