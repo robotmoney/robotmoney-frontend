@@ -110,7 +110,7 @@
                             <th scope="row"><button type="button" class="rr-x__pick" :data-sleeve-btn="r.key" :aria-pressed="pinned === r.key ? 'true' : 'false'" @focus="preview(r.key)" @blur="leave()"><i data-mark="series" aria-hidden="true" :style="`background:${r.hue}`"></i><span x-text="r.label"></span></button></th>
                             <td class="q" x-text="pct1(r.target)"></td>
                             <template x-if="!noViewYet()"><td class="q"><b x-text="pct1(r.other)"></b></td></template>
-                            <template x-if="!noViewYet()"><td class="q"><span class="rm-dcell"><span class="rm-dbar" :class="changeClass(r.d)" :style="diffBarStyle(r.d, diffScaleOf())" aria-hidden="true"><span class="rm-dbar__f"></span></span><span class="alp__mv" :class="changeClass(r.d)" x-text="changeLabel(r.d)"></span></span></td></template>
+                            <template x-if="!noViewYet()"><td class="q"><span class="rm-dcell"><span class="alp__mv" :class="changeClass(r.d)" x-text="changeLabel(r.d)"></span></span></td></template>
                           </tr>
                         </template>
                         <template x-if="!explorerRows().length">
@@ -127,7 +127,7 @@
                        no second count here). -->
                   <template x-if="liveRow">
                     <div>
-                      <p class="rr-advice__l"><span class="rr-advice__k">Judge</span><span class="sma__muted">Pending</span></p>
+                      <p class="rr-advice__l"><span class="rr-advice__k">Judge</span><span class="rm-tip rm-tip--label sma__tipbadge"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" aria-label="Pending: what it means"><span class="sv__stance-badge rr-advice-badge rr-advice-badge--pending"><i aria-hidden="true"></i><span>Pending</span></span></button><span class="rm-tip__bub" role="tooltip">The judge reads every signed view once the window closes, then advises Update or Hold.</span></span></p>
                     </div>
                   </template>
                   <!-- Published and held: too few views, no swarm recommendation. -->
@@ -318,7 +318,7 @@
                                     <th scope="row"><i data-mark="series" aria-hidden="true" :style="`background:${d.hue}`"></i><span x-text="d.label"></span></th>
                                     <template x-if="rowDetail(r).prev"><td class="q" x-text="pct1(d.was)"></td></template>
                                     <td class="q"><b x-text="pct1(d.now)"></b></td>
-                                    <template x-if="rowDetail(r).prev"><td class="q"><span class="rm-dcell"><span class="rm-dbar" :class="changeClass(d.d)" :style="diffBarStyle(d.d, rowDetail(r).scale)" aria-hidden="true"><span class="rm-dbar__f"></span></span><span class="alp__mv" :class="changeClass(d.d)" x-text="changeLabel(d.d)"></span></span></td></template>
+                                    <template x-if="rowDetail(r).prev"><td class="q"><span class="rm-dcell"><span class="alp__mv" :class="changeClass(d.d)" x-text="changeLabel(d.d)"></span></span></td></template>
                                   </tr>
                                 </template>
                               </tbody>

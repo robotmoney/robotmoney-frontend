@@ -120,18 +120,6 @@ export function handedTargets(brief) {
 /** "50 / 7 / 29 / 14". @param {{ target: number }[]} rows */
 export const slashes = (rows) => rows.map((r) => fmtPctTrim(r.target).replace("%", "")).join(" / ");
 
-// The line under the targets handed that maps the names the site prints to
-// the ones the brief and the analysts' own words use, built from the sleeves
-// the brief handed, in their order: the Jun 2 brief's are Conservative DeFi
-// Yield, Agent Tokens, Protocol Tokens and Real World Assets, the Nov 4
-// brief's Hard Assets in place of Agent Tokens. Empty when every sleeve goes
-// by the same name in both.
-/** @param {{ bucket: string, name: string, served?: string }[]} rows */
-export function briefNamesNote(rows) {
-  const names = rows.map((r) => briefLabel(r.bucket, r.served));
-  if (!names.length || names.every((n, i) => n === rows[i].name)) return "";
-  return `In the brief and in the analysts' own words these sleeves are ${listNames(names)}.`;
-}
 
 // ── where the views agree and differ ────────────────────────────────────────
 
@@ -1155,9 +1143,9 @@ export function sessionRecord() {
     handedNote() {
       const h = this.handed();
       if (!h) return "";
-      const set = h.asOf ? `Set ${fmtDay(h.asOf)}.` : "";
-      const live = this.handedIsLive() ? "The live model portfolio." : "";
-      return [set, live, briefNamesNote(h.rows)].filter(Boolean).join(" ");
+      // The day these targets were set, and nothing about the page's own
+      // naming (David, 8 Dec 2026: the sleeve-name aside narrated the site).
+      return h.asOf ? `Set ${fmtDay(h.asOf)}.` : "";
     },
     // A sleeve's note in its drawer describes today's sleeves, so it shows
     // only when the targets handed are the live ones: on a Jun 2 session it

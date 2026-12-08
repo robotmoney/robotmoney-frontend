@@ -71,7 +71,7 @@
                   <thead><tr><th scope="col">Sleeve</th><th scope="col" class="q">Before</th><th scope="col" class="q">After</th><th scope="col" class="q">Change</th></tr></thead>
                   <tbody>
                     <template x-for="r in changed().rows" :key="r.bucket">
-                      <tr><th scope="row"><i data-mark="series" aria-hidden="true" :style="`background:${r.hue}`"></i><span x-text="r.name"></span></th><td class="q" x-text="fmtPct1(r.was)"></td><td class="q"><b x-text="fmtPct1(r.now)"></b></td><td class="q"><span class="rm-dcell"><span class="rm-dbar" :class="changeClass(r.diff)" :style="diffBarStyle(r.diff, changedScale())" aria-hidden="true"><span class="rm-dbar__f"></span></span><span class="alp__mv" :class="changeClass(r.diff)" x-text="changeLabel(r.diff)"></span></span></td></tr>
+                      <tr><th scope="row"><i data-mark="series" aria-hidden="true" :style="`background:${r.hue}`"></i><span x-text="r.name"></span></th><td class="q" x-text="fmtPct1(r.was)"></td><td class="q"><b x-text="fmtPct1(r.now)"></b></td><td class="q"><span class="rm-dcell"><span class="alp__mv" :class="changeClass(r.diff)" x-text="changeLabel(r.diff)"></span></span></td></tr>
                     </template>
                   </tbody>
                 </table></div>
@@ -106,7 +106,7 @@
                         <td class="mpf__holds rm-wide" x-text="r.holds"></td>
                         <td class="q"><b x-text="fmtPct1(r.target)"></b></td>
                         <td class="q" x-text="sessionsLoaded ? fmtPct1(r.avg) : ''"></td>
-                        <td class="q"><span class="rm-dcell" x-show="sessionsLoaded"><span class="rm-dbar" :class="changeClass(r.diff)" :style="diffBarStyle(r.diff, diffScaleOf())" aria-hidden="true"><span class="rm-dbar__f"></span></span><span class="alp__mv" :class="changeClass(r.diff)" x-text="changeLabel(r.diff)"></span></span></td>
+                        <td class="q"><span class="rm-dcell" x-show="sessionsLoaded"><span class="alp__mv" :class="changeClass(r.diff)" x-text="changeLabel(r.diff)"></span></span></td>
                       </tr>
                     </template>
                   </tbody>
@@ -210,7 +210,7 @@
                             <th scope="row"><i data-mark="series" aria-hidden="true" :style="`background:${s.hue}`"></i><span x-text="s.name"></span></th>
                             <template x-if="r.c.from"><td class="q" x-text="fmtPct1(s.was)"></td></template>
                             <td class="q"><b x-text="fmtPct1(s.now)"></b></td>
-                            <template x-if="r.c.from"><td class="q"><span class="rm-dcell"><span class="rm-dbar" :class="changeClass(s.diff)" :style="diffBarStyle(s.diff, changeScale(r.c))" aria-hidden="true"><span class="rm-dbar__f"></span></span><span class="alp__mv" :class="changeClass(s.diff)" x-text="changeLabel(s.diff)"></span></span></td></template>
+                            <template x-if="r.c.from"><td class="q"><span class="rm-dcell"><span class="alp__mv" :class="changeClass(s.diff)" x-text="changeLabel(s.diff)"></span></span></td></template>
                           </tr>
                         </template>
                       </tbody>

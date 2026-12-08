@@ -690,8 +690,8 @@ test("a signed view on the model portfolio: its weights against the targets in f
   await expect(rows.nth(1).locator("td")).toHaveText(["7.0%", "6.0%", "−1.0%", "5.2%"]);
   await expect(rows.nth(2).locator("td")).toHaveText(["29.0%", "20.0%", "−9.0%", "22.4%"]);
   await expect(rows.nth(3).locator("td")).toHaveText(["14.0%", "20.0%", "+6.0%", "17.2%"]);
-  await expect(rows.nth(2).locator(".rm-dbar")).toHaveClass(/\bdown\b/);
-  await expect(rows.nth(3).locator(".rm-dbar")).toHaveClass(/\bup\b/);
+  await expect(rows.nth(2).locator(".rm-dcell .alp__mv")).toHaveClass(/\bdown\b/);
+  await expect(rows.nth(3).locator(".rm-dcell .alp__mv")).toHaveClass(/\bup\b/);
   // Each arc wears its row's hue.
   for (const [i, key] of ["conservative_defi_yield", "protocol_tokens", "real_world_assets", "hard_assets"].entries()) {
     const hue = await rows.nth(i).locator("th i").evaluate((e) => (e as HTMLElement).style.background);
@@ -741,7 +741,8 @@ test("a signed view on the model portfolio: its weights against the targets in f
   expect(await page.locator("#why, #mix").evaluateAll((els) => els.map((e) => e.id))).toEqual(["why", "mix"]);
   const read = page.locator("#read");
   await expect(read.locator(".rr-dl").first().locator("dd")).toHaveText(["Neutral", "0.336", "Risk-off", "Neutral", "Neutral"]);
-  await expect(read).toContainText("Set Nov 4, 2026. The live model portfolio. In the brief and in the analysts' own words these sleeves are Conservative DeFi Yield, Protocol Tokens, Real World Assets and Hard Assets.");
+  // The day the targets were set, and nothing more (David, 8 Dec 2026).
+  await expect(read.locator(".rr-note").filter({ hasText: /^Set / })).toHaveText("Set Nov 4, 2026.");
   // No fold of its notes under the brief: they read with its view.
   await expect(read.locator(".tk__notes")).toHaveCount(0);
   await expect(read).not.toContainText("Macro at the 3rd percentile.");

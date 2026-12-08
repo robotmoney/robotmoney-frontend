@@ -588,12 +588,11 @@ test("the model portfolio block: the targets in force against the newest swarm r
   await expect(rows.locator("td:nth-child(4) .alp__mv")).toHaveText(["+4.3%", "−2.0%", "−6.0%", "+3.7%"]);
   // Green up, warn down; one scale for the column (the largest move, 6.0,
   // rounds up to 10), so each strip reads at its true proportion.
-  const strips = rows.locator(".rm-dbar");
+  const strips = rows.locator(".rm-dcell .alp__mv");
   await expect(strips.nth(0)).toHaveClass(/\bup\b/);
   await expect(strips.nth(1)).toHaveClass(/\bdown\b/);
   await expect(strips.nth(2)).toHaveClass(/\bdown\b/);
   await expect(strips.nth(3)).toHaveClass(/\bup\b/);
-  expect(await strips.evaluateAll((els) => els.map((e) => e.getAttribute("style")))).toEqual(["--dw:0.430", "--dw:0.200", "--dw:0.600", "--dw:0.370"]);
   // Each sleeve keeps its one hue, on its swatch and on its arc, in the
   // published order; both are declared series marks.
   const hues = ["#5fb3a1", "#b5e05a", "#9b7bf0", "#f0dca0"];

@@ -173,11 +173,9 @@ test("the lead: the latest swarm recommendation, the judge's call and every sign
   await expect(leadRows.nth(1).locator("td")).toHaveText(["7.0%", "5.0%", "−2.0%"]);
   await expect(leadRows.nth(2).locator("td")).toHaveText(["29.0%", "30.0%", "+1.0%"]);
   await expect(leadRows.nth(3).locator("td")).toHaveText(["14.0%", "15.0%", "+1.0%"]);
-  await expect(leadRows.nth(0).locator(".rm-dbar")).toHaveClass(/flat/);
-  await expect(leadRows.nth(1).locator(".rm-dbar")).toHaveClass(/down/);
-  await expect(leadRows.nth(1).locator(".rm-dbar")).toHaveAttribute("style", "--dw:1.000");
-  await expect(leadRows.nth(2).locator(".rm-dbar")).toHaveClass(/up/);
-  await expect(leadRows.nth(2).locator(".rm-dbar")).toHaveAttribute("style", "--dw:0.500");
+  await expect(leadRows.nth(0).locator(".rm-dcell .alp__mv")).toHaveClass(/flat/);
+  await expect(leadRows.nth(1).locator(".rm-dcell .alp__mv")).toHaveClass(/down/);
+  await expect(leadRows.nth(2).locator(".rm-dcell .alp__mv")).toHaveClass(/up/);
   // Each sleeve's swatch is its arc's hue, and the ring draws the four.
   const hues = await leadRows.locator("th i").evaluateAll((els) => els.map((e) => getComputedStyle(e).backgroundColor));
   const arcs = await mix.locator("circle[data-sleeve]").evaluateAll((els) => els.map((e) => getComputedStyle(e).stroke));
@@ -277,8 +275,11 @@ test("a session still collecting leads with the live strip and the mean so far a
   await expect(rows.nth(2).locator("th, td")).toHaveText(["US equities", "29.0%", "28.5%", "−0.5%"]);
   await expect(rows.nth(3).locator("th, td")).toHaveText(["Gold", "14.0%", "14.0%", "–"]);
   // The judge's call waits for the window.
-  await expect(lead.locator(".sma__call .rr-advice__l")).toHaveText(/^Judge\s*Pending$/);
-  await expect(lead.locator(".sma__call .rr-advice-badge")).toHaveCount(0);
+  await expect(lead.locator(".sma__call .rr-advice__l")).toHaveText(/^Judge\s*Pending$/i, { useInnerText: true });
+  // Pending is a badge, as Hold and Update are (David, 8 Dec 2026).
+  await expect(lead.locator(".sma__call .rr-advice__l").locator(".rr-advice-badge--pending")).toHaveText("Pending");
+  // The only advice badge while it collects is Pending: no Hold or Update yet.
+  await expect(lead.locator(".sma__call .rr-advice-badge:not(.rr-advice-badge--pending)")).toHaveCount(0);
   // The strip's 2/5 says how many are still to file (David, 8 Dec): no second count here.
   await expect(lead.locator(".sma__call")).not.toContainText("still to file");
 
@@ -383,10 +384,9 @@ test("every session pages twelve at a time, and a row opens its swarm recommenda
   await expect(chg.nth(1).locator("th, td")).toHaveText(["Crypto", "5.0%", "5.0%", "–"]);
   await expect(chg.nth(2).locator("th, td")).toHaveText(["US equities", "26.0%", "28.0%", "+2.0%"]);
   await expect(chg.nth(3).locator("th, td")).toHaveText(["Gold", "15.0%", "15.0%", "–"]);
-  await expect(chg.nth(0).locator(".rm-dbar")).toHaveClass(/down/);
-  await expect(chg.nth(0).locator(".rm-dbar")).toHaveAttribute("style", "--dw:1.000");
-  await expect(chg.nth(2).locator(".rm-dbar")).toHaveClass(/up/);
-  await expect(chg.nth(1).locator(".rm-dbar")).toHaveClass(/flat/);
+  await expect(chg.nth(0).locator(".rm-dcell .alp__mv")).toHaveClass(/down/);
+  await expect(chg.nth(2).locator(".rm-dcell .alp__mv")).toHaveClass(/up/);
+  await expect(chg.nth(1).locator(".rm-dcell .alp__mv")).toHaveClass(/flat/);
   // Each sleeve in its own hue, a declared series mark, in the published order.
   const swatches = await chg.locator("th i[data-mark='series']").evaluateAll((els) => els.map((e) => getComputedStyle(e).backgroundColor));
   const legend = await page.locator("#history .rr-area__legend:not(.mpf__advlegend) li").evaluateAll((els) => Object.fromEntries(els.map((e) => [e.textContent?.trim(), getComputedStyle(e.querySelector("i")!).backgroundColor])));
@@ -456,12 +456,10 @@ test("a row's figures keep their total, and an opened row's Change is After minu
   await expect(chg.nth(2).locator("th, td")).toHaveText(["US equities", "27.8%", "27.3%", "−0.5%"]);
   await expect(chg.nth(3).locator("th, td")).toHaveText(["Gold", "16.2%", "15.3%", "−0.9%"]);
   // The strip is the printed Change on the table's scale (the largest, 1.8, rounds up to 2).
-  await expect(chg.nth(0).locator(".rm-dbar")).toHaveAttribute("style", "--dw:0.900");
-  await expect(chg.nth(1).locator(".rm-dbar")).toHaveAttribute("style", "--dw:0.200");
   // The primary column is bold, as the targets table's.
   await expect(chg.nth(0).locator("td b")).toHaveCSS("font-weight", "700");
-  // Every strip's zero tick on one line down the column.
-  const centres = await chg.locator(".rm-dbar").evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return r.left + r.width / 2; }));
+  // Every signed figure ends on one line down the column; no strip beside it.
+  const centres = await chg.locator(".rm-dcell .alp__mv").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right));
   expect(Math.max(...centres) - Math.min(...centres)).toBeLessThanOrEqual(0.5);
   // The download's largest change is the opened row's, from the same printed
   // tenths: +1.8, where the served weights' own move rounds to 1.7. Its

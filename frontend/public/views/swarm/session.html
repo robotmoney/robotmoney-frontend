@@ -216,7 +216,7 @@
                         <th scope="row"><button type="button" class="rr-x__pick" :data-sleeve-btn="r.key" :aria-expanded="pinned === r.key ? 'true' : 'false'" :aria-controls="`sleeve-${r.key}`" @focus="preview(r.key)" @blur="leave()"><i class="sn__dot" data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="r.label"></span></button></th>
                         <td class="q" x-text="pctOf(r.target)"></td>
                         <td class="q"><b x-text="pctOf(r.other)"></b></td>
-                        <td class="q"><span class="rm-dcell"><span class="rm-dbar" :class="changeClassOf(r.d)" :style="diffBarStyle(r.d, diffScaleOf())" aria-hidden="true"><span class="rm-dbar__f"></span></span><span class="alp__mv" :class="changeClassOf(r.d)" x-text="changeLabelOf(r.d)"></span></span></td>
+                        <td class="q"><span class="rm-dcell"><span class="alp__mv" :class="changeClassOf(r.d)" x-text="changeLabelOf(r.d)"></span></span></td>
                         <template x-if="sinceShown()"><td class="q sn__since"><span class="alp__mv" :class="r.sinceWait ? '' : changeClassOf(r.since)" :aria-hidden="r.sinceWait ? 'true' : null" x-text="r.sinceWait ? '' : changeLabelOf(r.since)"></span></td></template>
                       </tr>
                     </template>

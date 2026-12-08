@@ -287,8 +287,8 @@ test("a weights session is measured against the targets in force, sleeve by slee
   const arc = await mix.locator('.rr-ring circle[data-sleeve="conservative_defi_yield"]').evaluate((e) => getComputedStyle(e).stroke);
   expect(arc).toBe(hue);
   // The Difference is drawn: green up, --color-warn down, on one scale.
-  await expect(risk.locator(".rm-dbar")).toHaveClass(/\bup\b/);
-  await expect(cmpRow(page, "Directional Crypto").locator(".rm-dbar")).toHaveClass(/\bdown\b/);
+  await expect(risk.locator(".rm-dcell .alp__mv")).toHaveClass(/\bup\b/);
+  await expect(cmpRow(page, "Directional Crypto").locator(".rm-dcell .alp__mv")).toHaveClass(/\bdown\b/);
   await expect(outcome(page).locator(".rm-mix")).toHaveCount(0);
   await expect(outcome(page)).not.toContainText("Not applied");
 });
@@ -1453,16 +1453,12 @@ test("a session handed targets no longer in force names them so, and its drawer 
 // The line under the targets handed names the sleeves the brief handed, in
 // their order, as the brief and the analysts call them (C14): never today's
 // four on a brief that held others.
-test("the briefing names the sleeves the brief handed, by the brief's own names", async ({ page }) => {
+test("the briefing dates the targets it handed and says nothing about the page's own sleeve names", async ({ page }) => {
   await mockPair(page, { wide: true });
   await page.goto(`/swarm/sessions/${CUR}`);
-  await expect(page.locator("#brief .rr-note").filter({ hasText: "In the brief" })).toContainText(
-    "In the brief and in the analysts' own words these sleeves are Conservative DeFi Yield, Agent Tokens, Protocol Tokens, Real World Assets and Hard Assets.");
-  await page.unrouteAll({ behavior: "ignoreErrors" });
-  await mockPair(page);
-  await page.goto(`/swarm/sessions/${CUR}`);
-  await expect(page.locator("#brief .rr-note").filter({ hasText: "In the brief" })).toContainText(
-    "these sleeves are Conservative DeFi Yield, Protocol Tokens and Real World Assets.");
+  // David, 8 Dec 2026: the sleeve-name aside narrated the site.
+  await expect(page.locator("#brief")).not.toContainText("In the brief and in the analysts' own words");
+  await expect(page.locator("#brief")).not.toContainText("The live model portfolio.");
 });
 
 // Who stood apart, farthest from the target first, those at one weight as
@@ -1808,7 +1804,6 @@ test("the ring and the table are one explorer: a sleeve in focus recedes the oth
   await ring.locator('circle[data-sleeve="real_world_assets"]').dispatchEvent("click");
   await expect(mix.locator(".rr-x__drawer")).toHaveClass(/is-open/);
   await expect(mix.locator(".rr-x__panel .rr-x__head b")).toHaveText("US equities");
-  // Every strip shares one scale: the widest move fills its half.
-  const widths = await mix.locator(".rm-dbar__f").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
-  expect(Math.max(...widths)).toBe(32);
+  // The Difference column is the signed figure alone (David, 8 Dec 2026).
+  await expect(mix.locator(".rm-dbar")).toHaveCount(0);
 });

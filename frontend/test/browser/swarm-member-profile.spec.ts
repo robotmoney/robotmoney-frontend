@@ -604,8 +604,8 @@ test("a latest view with weights draws them against the targets in force, explor
   await expect(latest.locator(".mb__mixtable thead th").nth(1).locator(".rm-tip__bub")).toHaveText("The target weights in force, set Nov 4, 2026.");
   await expect(rows.nth(0).locator("td")).toHaveText(["50.0%", "54.0%", "+4.0%"]);
   await expect(rows.nth(1).locator("td")).toHaveText(["7.0%", "5.0%", "−2.0%"]);
-  await expect(rows.nth(0).locator(".rm-dbar")).toHaveClass(/\bup\b/);
-  await expect(rows.nth(1).locator(".rm-dbar")).toHaveClass(/\bdown\b/);
+  await expect(rows.nth(0).locator(".rm-dcell .alp__mv")).toHaveClass(/\bup\b/);
+  await expect(rows.nth(1).locator(".rm-dcell .alp__mv")).toHaveClass(/\bdown\b/);
   // The Allocation lines are not quoted when the weights say it.
   await expect(latest).not.toContainText("Keep the defensive tilt");
   // A sleeve in focus recedes the others on the ring and in the table, and the

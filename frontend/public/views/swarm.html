@@ -123,7 +123,7 @@
                             <th scope="row"><button type="button" class="rr-x__pick" :data-sleeve-btn="r.key" :aria-expanded="pinned === r.key ? 'true' : 'false'" :aria-controls="`sleeve-${r.key}`" @focus="preview(r.key)" @blur="leave()"><i class="sn__dot" data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="r.label"></span></button></th>
                             <td class="q" x-text="fmtPct1(r.target)"></td>
                             <td class="q"><b x-text="fmtPct1(r.other)"></b></td>
-                            <td class="q"><span class="rm-dcell"><span class="rm-dbar" :class="changeClass(r.d)" :style="diffBarStyle(r.d, diffScaleOf())" aria-hidden="true"><span class="rm-dbar__f"></span></span><span class="alp__mv" :class="changeClass(r.d)" x-text="changeLabel(r.d)"></span></span></td>
+                            <td class="q"><span class="rm-dcell"><span class="alp__mv" :class="changeClass(r.d)" x-text="changeLabel(r.d)"></span></span></td>
                           </tr>
                         </template>
                       </tbody>

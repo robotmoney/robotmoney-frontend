@@ -1191,24 +1191,13 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
 .alp__mv.up { color: var(--color-green); }
 .alp__mv.down { color: var(--color-warn); }
 .alp__mv.flat { color: var(--color-text-muted); }
-/* A signed difference, drawn (lib/weight-change.js diffBarStyle): a 4px strip
-   either side of a zero tick, then the signed number at a fixed width so every
-   row's tick sits on one line. Green up, --color-warn down; flat draws no strip.
-   One component for every comparison of two mixes on the site (David, 8 Dec). */
-.rm-dcell { display: inline-flex; align-items: center; justify-content: flex-end; gap: 0.625rem; }
+/* A signed difference: the number alone, green up and --color-warn down, at
+   a fixed width so the column's figures line up. The strip drawn beside it
+   added nothing (David, 8 Dec 2026) and is gone from every table. */
+.rm-dcell { display: inline-flex; align-items: center; justify-content: flex-end; }
 /* 7ch holds the widest label a weight can take ("−100.0%" in the mono
-   figures), so a "−45.0%" beside a "+7.0%" no longer pushes its strip left. */
+   figures). */
 .rm-dcell .alp__mv { flex: none; min-width: 7ch; }
-.rm-dbar { position: relative; flex: none; width: 4rem; height: 0.75rem; }
-.rm-dbar::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--color-border-light); }
-.rm-dbar__f { position: absolute; top: calc(50% - 2px); height: 4px; width: calc(var(--dw, 0) * 50%); }
-.rm-dbar.up .rm-dbar__f { left: 50%; background: var(--color-green); }
-.rm-dbar.down .rm-dbar__f { right: 50%; background: var(--color-warn); }
-.rm-dbar.flat .rm-dbar__f { display: none; }
-/* A phone keeps the signed number and lets the strip go: the column has no
-   room for both, and the number carries the figure. */
-@media (max-width: 640px) { .rm-dbar { display: none; } }
-@media (forced-colors: active) { .rm-dbar__f { background: CanvasText; } }
 /* ── The review band's lower half ────────────────────────────────────────
    Shared by the subject page's latest review and the session page. */
 /* OUTCOME leads the band: what the session decided, then the signal and the
@@ -2414,14 +2403,23 @@ a.sv__vfy { text-decoration: none; }
 .rr-advice { margin: 0 0 1rem; }
 .rr-advice__l { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin: 0; font-size: 0.875rem; line-height: 1.6; color: var(--color-text); }
 .rr-advice__k { font-size: 0.75rem; color: var(--color-text-muted); }
-/* The judge's call, in the stance badge's shape (.sv__stance-badge). Hold
-   means nothing happens, so it takes no hue; Update calls for action, so it
-   takes Beacon, the brand's point for attention (David, 30 Nov 2026, RM-224).
-   Never green: green would read as money, and a stance colour as a view. */
-.rr-advice-badge--hold { border-color: var(--color-border-light); color: var(--color-text-soft); }
-.rr-advice-badge--hold i { background: var(--color-text-muted); }
-.rr-advice-badge--update { border-color: color-mix(in srgb, var(--color-beacon) 40%, transparent); color: var(--color-beacon); }
+/* The judge's call, in the stance badge's shape (.sv__stance-badge), three
+   states, one palette, brand tokens only (David, 8 Dec 2026; grey Hold read
+   as broken beside the stance badges):
+   - Update keeps Beacon, the brand's point for attention: the targets change.
+   - Hold is the full-contrast text colour: settled, the targets stay. Not
+     grey, and never green: green would read as money, and a stance colour as
+     a view (David, 30 Nov 2026, RM-224).
+   - Pending is the warm amber every session in progress wears, with its
+     pulsing mark and a dashed outline: still to come. */
+.rr-advice-badge--update { border-color: color-mix(in srgb, var(--color-beacon) 45%, transparent); color: var(--color-beacon); }
 .rr-advice-badge--update i { background: var(--color-beacon); }
+.rr-advice-badge--hold { border-color: color-mix(in srgb, var(--color-text) 55%, transparent); color: var(--color-text); }
+.rr-advice-badge--hold i { background: var(--color-text); }
+.rr-advice-badge--pending { border-style: dashed; border-color: color-mix(in srgb, var(--color-warm) 55%, transparent); color: var(--color-warm); }
+.rr-advice-badge--pending i { position: relative; background: var(--color-warm); }
+.rr-advice-badge--pending i::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--color-warm); border-radius: inherit; animation: rm-collecting 1.6s ease-out infinite; }
+@media (prefers-reduced-motion: reduce) { .rr-advice-badge--pending i::after { animation: none; transform: scale(1.9); opacity: 0.32; } }
 /* A record card's reason to hold, over the judge's own words. */
 .rr-advice__why { margin: 0 0 0.5rem; font-size: 0.875rem; color: var(--color-text); }
 .rr-advice .rr-list { margin-top: 0.5rem; }

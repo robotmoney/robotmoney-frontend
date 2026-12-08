@@ -24,7 +24,7 @@ import { sessionTakes } from "../lib/session-takes.js";
 import { allocationFramework } from "../lib/allocation-framework.js";
 import { sessionBrief, factorIn, servedRegimeOn } from "../lib/session-brief.js";
 // The session page's record (RM-225): outcome, agreement, views, briefing.
-import { sessionRecord, readingWithin, lastReadingOn, REGIME_NOTE, REGIME_NOTE_RANK, compositeTip, briefNamesNote } from "../lib/session-record.js";
+import { sessionRecord, readingWithin, lastReadingOn, REGIME_NOTE, REGIME_NOTE_RANK, compositeTip } from "../lib/session-record.js";
 import { sleeveExplorer } from "../lib/sleeve-explorer.js";
 import { tagFilter } from "../lib/tag-filter.js";
 import { takeCard, takeWeightRows } from "../lib/take-card.js";
@@ -955,10 +955,9 @@ export function registerStaticViews(Alpine) {
       const rows = this.briefRows();
       if (!rows.length) return "";
       const asOf = this.briefAsOf();
-      const set = asOf ? `Set ${tkModel.fmtDay(asOf)}.` : "";
-      const live = this.handedIsLive() ? "The live model portfolio." : "";
-      // The sleeves it draws, by the names the brief gave them (lib/session-record.js).
-      return [set, live, briefNamesNote(rows)].filter(Boolean).join(" ");
+      // The day these targets were set; nothing about the page's own naming
+      // (David, 8 Dec 2026).
+      return asOf ? `Set ${tkModel.fmtDay(asOf)}.` : "";
     },
     // A sleeve's note describes today's sleeves: only over targets that are
     // still the live ones (lib/session-record.js sleeveNote).

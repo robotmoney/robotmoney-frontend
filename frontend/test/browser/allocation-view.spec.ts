@@ -323,19 +323,17 @@ test("target history steps between the changes the briefs record, with the judge
   await expect(nov4.locator("td.q")).toHaveText(["50.0%", "–", "7.0%", "29.0%", "14.0%"]);
   // The After column is bold, as the targets table prints its figures.
   await expect(chgRows.nth(0).locator("td b")).toHaveCSS("font-weight", "700");
-  // Every strip's zero tick sits on one line down the column, however long
-  // its label ("−45.0%" beside "+7.0%").
-  const centres = await card.locator(".rm-dbar").evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return r.left + r.width / 2; }));
+  // Every signed figure ends on one line down the column, however long its
+  // label ("−45.0%" beside "+7.0%"). No strip beside it (David, 8 Dec 2026).
+  const centres = await card.locator(".rm-dcell .alp__mv").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right));
   expect(centres).toHaveLength(5);
   expect(Math.max(...centres) - Math.min(...centres)).toBeLessThanOrEqual(0.5);
   await expect(card.locator("button")).toHaveCount(0);
   // The change is drawn on one scale for the table (the largest move, 45,
   // rounds up to 50): green up, --color-warn down.
-  await expect(chgRows.nth(0).locator(".rm-dbar")).toHaveClass(/down/);
-  await expect(chgRows.nth(0).locator(".rm-dbar")).toHaveAttribute("style", "--dw:0.900");
-  await expect(chgRows.nth(3).locator(".rm-dbar")).toHaveClass(/up/);
-  await expect(chgRows.nth(3).locator(".rm-dbar")).toHaveAttribute("style", "--dw:0.580");
-  const strips = await card.locator(".rm-dbar__f").evaluateAll((els) => els.map((e) => getComputedStyle(e).backgroundColor));
+  await expect(chgRows.nth(0).locator(".rm-dcell .alp__mv")).toHaveClass(/down/);
+  await expect(chgRows.nth(3).locator(".rm-dcell .alp__mv")).toHaveClass(/up/);
+  const strips = await card.locator(".rm-dcell .alp__mv").evaluateAll((els) => els.map((e) => getComputedStyle(e).color));
   expect(strips).toEqual([1, 1, 0, 0, 0].map((down) => (down ? "rgb(255, 102, 68)" : "rgb(16, 185, 129)")));
   // Each sleeve's swatch is its own hue, a declared series mark; Small Cap
   // Tokens keeps its own.
@@ -437,7 +435,7 @@ test("with no v5 regime served, the latest session's regime is read; targets new
   await expect(page.locator(".mpf__changed tbody tr").first()).toHaveText(/Risk-off assets\s*95\.0%\s*50\.0%\s*−45\.0%/);
   // The Change column draws the signed strip, as every comparison table does.
   await expect(page.locator(".mpf__changed thead th")).toHaveText(["Sleeve", "Before", "After", "Change"]);
-  await expect(page.locator(".mpf__changed tbody tr").first().locator(".rm-dbar")).toHaveClass(/\bdown\b/);
+  await expect(page.locator(".mpf__changed tbody tr").first().locator(".rm-dcell .alp__mv")).toHaveClass(/\bdown\b/);
   await expect(page.locator(".mpf__meta .rr-meta__i").filter({ hasText: "Regime" })).toContainText("Risk-off");
   // No sentence above the table restates the regime (David, 2 Dec).
   await expect(page.locator("#targets")).not.toContainText("sets 5% in risk-on assets");
@@ -640,7 +638,7 @@ test("on a phone what a sleeve holds folds under its name, a change opens from i
   // The change's own table fits its card: four columns, the strip given way.
   const cardOverflow = await chg.locator(".rr-tablewrap").evaluate((e) => e.scrollWidth - e.clientWidth);
   expect(cardOverflow).toBeLessThanOrEqual(1);
-  await expect(chg.locator(".rm-dbar").first()).toBeHidden();
+  await expect(chg.locator(".rm-dbar")).toHaveCount(0);
   await expect(chg.locator(".rm-dcell .alp__mv").first()).toBeVisible();
   for (const wrap of await page.locator(".mpf .rr-tablewrap:visible").all()) await expectReachable(wrap);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

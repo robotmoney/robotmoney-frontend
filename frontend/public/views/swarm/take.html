@@ -228,7 +228,7 @@
                         </th>
                         <template x-if="briefed()"><td class="q" x-text="fmtPct1(r.target)"></td></template>
                         <td class="q"><b x-text="fmtPct1(r.other)"></b></td>
-                        <template x-if="briefed()"><td class="q"><span class="rm-dcell"><span class="rm-dbar" :class="changeClass(r.d)" :style="diffBarStyle(r.d, diffScaleOf())" aria-hidden="true"><span class="rm-dbar__f"></span></span><span class="alp__mv" :class="changeClass(r.d)" x-text="changeLabel(r.d)"></span></span></td></template>
+                        <template x-if="briefed()"><td class="q"><span class="rm-dcell"><span class="alp__mv" :class="changeClass(r.d)" x-text="changeLabel(r.d)"></span></span></td></template>
                         <template x-if="averageRows().length"><td class="q" x-text="fmtPct1(r.avg)"></td></template>
                       </tr>
                     </template>
