@@ -24,23 +24,25 @@ test.describe("desktop", () => {
     await page.goto("/");
     await expect(page.locator(".nav__top--active")).toHaveCount(0);
 
-    await navigate(page, "/vault/rmproto");
+    await navigate(page, "/vault");
     await expect(page.locator(".nav__top--active")).toHaveCount(1);
     await expect(top(page, "vaults")).toHaveClass(/nav__top--active/);
-    // The card names one vault and no sub-vaults, so no link here is current.
+    // The card names one vault, /vault, with no figure and no sub-vaults
+    // (#1800), so that link is the current one.
     await expect(panel(page, "vaults").locator('a[href^="/vault/"]')).toHaveCount(0);
-    await expect(page.locator('.nav a[aria-current="page"]')).toHaveCount(0);
+    await expect(page.locator('.nav a[aria-current="page"]')).toHaveCount(1);
+    await expect(page.locator('.nav a[href="/vault"]')).toHaveAttribute("aria-current", "page");
     const underline = top(page, "vaults").locator(".nav__underline");
     await expect(underline).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
     // Monochrome, like every link on the site: never the accent.
     await expect(underline).toHaveCSS("background-color", "rgb(242, 244, 249)");
 
-    // The Robot Money Vault's address is under /swarm; it still lights Vaults.
+    // The Robot Money Vault's swarm page is under /swarm; it still lights Vaults,
+    // and no nav link is its own (the card's link is /vault).
     await navigate(page, "/swarm/subjects/robotmoney-vault");
     await expect(top(page, "vaults")).toHaveClass(/nav__top--active/);
     await expect(top(page, "swarm")).not.toHaveClass(/nav__top--active/);
-    await expect(page.locator('.nav a[aria-current="page"]')).toHaveCount(1);
-    await expect(page.locator('.nav a[href="/swarm/subjects/robotmoney-vault"]')).toHaveAttribute("aria-current", "page");
+    await expect(page.locator('.nav a[aria-current="page"]')).toHaveCount(0);
 
     await navigate(page, "/regime/indicators");
     await expect(top(page, "research")).toHaveClass(/nav__top--active/);
@@ -233,9 +235,9 @@ test.describe("desktop", () => {
     await expect(page).toHaveURL(/\/swarm#history$/);
 
     await top(page, "vaults").click();
-    await panel(page, "vaults").locator('a[href="/swarm/subjects/robotmoney-vault"]').click();
+    await panel(page, "vaults").locator('a[href="/vault"]').click();
     await expect(panel(page, "vaults")).toBeHidden();
-    await expect(page).toHaveURL(/\/swarm\/subjects\/robotmoney-vault$/);
+    await expect(page).toHaveURL(/\/vault$/);
   });
 });
 
@@ -274,7 +276,7 @@ test.describe("phone", () => {
     }
 
     const cta = page.locator(".nav__cta");
-    await expect(cta).toHaveText("Request early access");
+    await expect(cta).toHaveText("Deposit");
     const box = await cta.boundingBox();
     expect(box!.y + box!.height).toBeLessThanOrEqual(844);
     // The page behind does not scroll, and nothing runs off the side.

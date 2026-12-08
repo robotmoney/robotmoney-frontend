@@ -104,19 +104,16 @@ async function main() {
     "stub__series",
   ]);
   await checkView("/views/allocation.html", [
-    "x-data=\"allocationView()\"",
-    "x-data=\"sleeveExplorer()\"", // the target ring, each sleeve opening onto its recipe
-    "alp__meta",                   // the rail: in force since, provenance, router
-    "id=\"vaults\"",               // the Vaults section, where bare /vault lands
-    "vaultRows()",                 // its four rows: recommended, applied, actual, gaps
-    "id=\"vault\"",                // the legacy anchor the deposit skill cites, on the Vaults heading
+    "x-data=\"allocationView()\"", // the model portfolio page (RM-224)
+    "id=\"targets\"",               // targets in force: ring and table
+    "id=\"history\"",               // target history
   ]);
-  // One vault's page, /vault/:slug: the factsheet's Alpine view, its holdings
-  // table, and the data-source label that marks devnet and saved figures.
-  await checkView("/views/vault.html", [
-    "x-data=\"vaultView()\"",
-    "rr-holdings",
-    "data-vault-label",
+  // The Robot Money Vault, /vault (RM-224): the one vault's Alpine view, its
+  // holdings table, and the line it shows while the flow feature is off.
+  await checkView("/views/robotmoney-vault.html", [
+    "x-data=\"robotmoneyVaultView()\"",
+    "vlt__hold",
+    "data-vault-dormant",
   ]);
   // The protocol wallets' page (RM-157, formerly /performance): its factory
   // and the shared value chart it draws in.

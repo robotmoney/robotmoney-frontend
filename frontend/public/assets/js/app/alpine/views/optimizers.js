@@ -9,6 +9,7 @@
 // last price day). Today's regime comes from the live regime API, so the
 // highlighted split and the whole-portfolio rings follow it. The chart is lib/line-chart.js, the part /regime
 // draws; the rings and pictures are drawn here from the same data file.
+import { ENGINE_LABEL } from "../../lib/optimizer-engines.js";
 import { api, ROUTES } from "../../lib/api.js";
 import { REGIME, SERIES, PALETTE } from "../../lib/chart-theme.js";
 import { regimeDialValid } from "../../lib/regime-dial.js";
@@ -32,13 +33,13 @@ const apiRead = (route, query) => Promise.race([
 const STATE_LABEL = { risk_off: "Risk-off", neutral: "Neutral", risk_on: "Risk-on" };
 
 // One colour per asset group, the same on every ring, bar and picture: four
-// hues far apart, so no two groups can be confused. Risk-off is slate. The
-// data file keys commodities as `gold` (the bucket holds GLD).
+// hues far apart, so no two groups can be confused. Risk-off is teal. The
+// data file keys the Gold sleeve as `gold` (the bucket holds GLD).
 const ASSET = {
-  risk_off: { label: "Risk-off assets", colour: SERIES.slate },
-  crypto: { label: "Crypto", colour: PALETTE.accent },
-  us_equities: { label: "US equities", colour: SERIES.emerald },
-  gold: { label: "Commodities", colour: SERIES.sand },
+  risk_off: { label: "Risk-off assets", colour: SERIES.teal },
+  crypto: { label: "Crypto", colour: SERIES.lime },
+  us_equities: { label: "US equities", colour: SERIES.violet },
+  gold: { label: "Gold", colour: SERIES.gold },
 };
 const RISK_ON = ["crypto", "us_equities", "gold"];
 const VOID = PALETTE.void;
@@ -46,13 +47,14 @@ const INK = "#f2f4f9";
 
 // One colour per optimizer on the backtest chart, each a solid line. Only
 // the comparisons (BENCH) are dashed.
+// The names are shared with the home page's teaser (lib/optimizer-engines.js).
 const ENGINE = {
-  naive: { label: "Equal weight", colour: SERIES.slate },
-  inverse_vol: { label: "Inverse volatility", colour: "#c2c9d8" },
-  equal_risk: { label: "Risk budget: parity", colour: SERIES.emerald },
-  risk_budget: { label: "Risk budget: crypto", colour: PALETTE.accent },
-  min_variance: { label: "Minimum variance", colour: SERIES.sand },
-  markowitz: { label: "Markowitz", colour: SERIES.beacon },
+  naive: { label: ENGINE_LABEL.naive, colour: SERIES.slate },
+  inverse_vol: { label: ENGINE_LABEL.inverse_vol, colour: "#c2c9d8" },
+  equal_risk: { label: ENGINE_LABEL.equal_risk, colour: SERIES.emerald },
+  risk_budget: { label: ENGINE_LABEL.risk_budget, colour: PALETTE.accent },
+  min_variance: { label: ENGINE_LABEL.min_variance, colour: SERIES.sand },
+  markowitz: { label: ENGINE_LABEL.markowitz, colour: SERIES.beacon },
 };
 
 // The comparisons a reader can tick on: each is held from the first day
@@ -122,7 +124,8 @@ const ICON = {
     "A balance with three equal weights"),
   // a risk circle: half to crypto, a quarter each to the others
   risk_budget: (a) => icon(
-    `<path d="M24 24L24 7A17 17 0 1 1 14.01 10.25Z" fill="${a}" fill-opacity="0.9" stroke="${a}"/><circle cx="24" cy="24" r="17"/><path d="M24 24L24 7M24 24L14.01 10.25M24 24L18.75 7.83"/>`
+    // The 90% as a line round the circle: cyan is a line on this site, never a fill.
+    `<circle cx="24" cy="24" r="17"/><path d="M24 7A17 17 0 1 1 14.01 10.25" stroke="${a}" stroke-width="3.5" stroke-linecap="butt"/><path d="M24 24L24 7M24 24L14.01 10.25"/>`
     + `<path d="M24 3V5M24 43V45M3 24H5M43 24H45"/>`,
     "A circle, 90% filled for crypto"),
   // the bottom of a bowl
@@ -276,6 +279,17 @@ export function registerOptimizersView(Alpine) {
       return [...this.rows(e.money).map((r) => ({ ...r, pct: r.pct * s })), { key: "risk_off", label: ASSET.risk_off.label, colour: ASSET.risk_off.colour, pct: (1 - s) * 100 }];
     },
     wholeSvg(key) { return ringSvg(this.wholeRows(key), null); },
+    // Each optimizer's rule, as the card prints it; its tooltip reads it out.
+    formula(/** @type {string} */ k) {
+      return /** @type {Record<string, string>} */ ({
+        naive: "w = 1/3 for each asset",
+        inverse_vol: "wᵢ = (1/σᵢ) ÷ (1/σ₁ + 1/σ₂ + 1/σ₃)",
+        equal_risk: "wᵢ(Σw)ᵢ ÷ wᵀΣw = 1/3 for each asset",
+        risk_budget: "wᵢ(Σw)ᵢ ÷ wᵀΣw = 90% crypto, 5% US equities, 5% gold",
+        min_variance: "minimize wᵀΣw, with each w ≥ 0 and the weights adding to 1",
+        markowitz: "maximize (wᵀμ − r) ÷ √(wᵀΣw), with each w ≥ 0",
+      })[k] || "";
+    },
     icon(key) { return ICON[key] ? ICON[key](ENGINE[key].colour) : ""; },
     firm(key) { return FIRM[key]; },
     // The symbols a card's formula uses, in words.
@@ -289,7 +303,7 @@ export function registerOptimizersView(Alpine) {
       if (key === "markowitz") return `${w} ${cov} μ is the expected returns and r is the 3-month T-bill rate.`;
       return `${w} ${cov} wᵢ(Σw)ᵢ ÷ wᵀΣw is asset i's share of the mix's risk.`;
     },
-    pct(v) { return v == null || !isFinite(v) ? "—" : `${Math.round(+v)}%`; },
+    pct(v) { return v == null || !isFinite(v) ? "–" : `${Math.round(+v)}%`; },
 
     // ── the backtest ────────────────────────────────────────────────────
     // Every line on one weekly date axis, with the regime's runs behind them.
@@ -352,7 +366,7 @@ export function registerOptimizersView(Alpine) {
     // names sit on top of each other.
     btEnds() {
       // Before the data file: the six names, spaced, with no figure.
-      if (!this.data) return this.loading ? Object.entries(ENGINE).map(([token, e], i) => ({ token, label: e.label, colour: e.colour, dash: null, value: "—", top: 10 + i * 14 })) : [];
+      if (!this.data) return this.loading ? Object.entries(ENGINE).map(([token, e], i) => ({ token, label: e.label, colour: e.colour, dash: null, value: "–", top: 10 + i * 14 })) : [];
       const ax = this._axis();
       const rows = this._shown().filter((l) => l.last != null).map((l) => ({ token: l.token, label: l.label, colour: l.colour, dash: l.dash, value: this.money(l.last), top: (1 - ax.f(l.last)) * 100 })).sort((a, x) => a.top - x.top);
       const gap = 7;
@@ -395,10 +409,10 @@ export function registerOptimizersView(Alpine) {
       // Before the data file: the nine rows by name, with no figure.
       return this.loading ? [...Object.entries(ENGINE).map(([key, e]) => ({ key, label: e.label, colour: e.colour, dash: null, baseline: false, s: {} })), ...Object.entries(BENCH).map(([key, x]) => ({ key, label: x.long, colour: x.colour, dash: x.dash, baseline: true, s: {} }))] : [];
     },
-    money(v) { return v == null || !isFinite(v) ? "—" : `$${(+v).toFixed(2)}`; },
+    money(v) { return v == null || !isFinite(v) ? "–" : `$${(+v).toFixed(2)}`; },
     // A figure that rounds to zero is shown without a sign.
-    fmtPct(v) { return v == null || !isFinite(v) ? "—" : `${(+v * 100).toFixed(1).replace(/^-(?=0\.0$)/, "").replace("-", "−")}%`; },
-    fmtNum(v) { return v == null || !isFinite(v) ? "—" : (+v).toFixed(2); },
+    fmtPct(v) { return v == null || !isFinite(v) ? "–" : `${(+v * 100).toFixed(1).replace(/^-(?=0\.0$)/, "").replace("-", "−")}%`; },
+    fmtNum(v) { return v == null || !isFinite(v) ? "–" : (+v).toFixed(2); },
     monthYear(d) {
       const t = Date.parse(String(d || "") + "T00:00:00Z");
       return isFinite(t) ? new Date(t).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }) : "";

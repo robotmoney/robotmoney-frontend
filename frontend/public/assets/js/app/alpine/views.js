@@ -10,6 +10,7 @@
 // unchanged — factories must still be registered at boot, before Alpine
 // processes the DOM, because views inject via innerHTML.
 import { registerHomeView } from "./views/home.js";
+import { registerFaqView } from "./views/faq.js";
 import { registerProjectsView } from "./views/projects.js";
 import { registerRegimeView } from "./views/regime.js";
 import { registerResearchView } from "./views/research.js";
@@ -21,7 +22,9 @@ import { registerSwarmAnnouncement } from "./views/swarm-announcement.js";
 import { registerBuybackSummary } from "./views/buyback-summary.js";
 import { registerAllocationView } from "./views/allocation.js";
 import { registerVaultView } from "./views/vault.js";
+import { registerRobotmoneyVaultView } from "./views/robotmoney-vault.js";
 import { registerSwarmView } from "./views/swarm.js";
+import { registerSubjectPage } from "./views/subject.js";
 import { registerCommentsThread } from "./views/comments.js";
 import { registerApplyForm } from "./views/apply-form.js";
 import { registerEarlyAccessForm } from "./views/early-access.js";
@@ -49,9 +52,11 @@ import { registerProjectProfileView } from "./views/dash-project-profile.js";
 import { registerCoinProfileView } from "./views/dash-coin-profile.js";
 import { registerVaultProfileView } from "./views/dash-vault-profile.js";
 import { registerWalletProfileView } from "./views/dash-wallet-profile.js";
+import { registerSubjectAllocation } from "./views/subject-allocation.js";
 
 export function registerViews(Alpine) {
   registerHomeView(Alpine);
+  registerFaqView(Alpine);
   registerProjectsView(Alpine);
   registerRegimeView(Alpine);
   registerResearchView(Alpine);
@@ -63,7 +68,9 @@ export function registerViews(Alpine) {
   registerBuybackSummary(Alpine);
   registerAllocationView(Alpine);
   registerVaultView(Alpine);
+  registerRobotmoneyVaultView(Alpine);
   registerSwarmView(Alpine);
+  registerSubjectPage(Alpine);
   registerCommentsThread(Alpine);
   registerApplyForm(Alpine);
   registerEarlyAccessForm(Alpine);
@@ -91,4 +98,5 @@ export function registerViews(Alpine) {
   registerCoinProfileView(Alpine);
   registerVaultProfileView(Alpine);
   registerWalletProfileView(Alpine);
+  registerSubjectAllocation(Alpine);
 }

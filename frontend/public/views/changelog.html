@@ -82,15 +82,18 @@
           <div class="cl__links"><a class="cl__lnk" href="/deposit">Deposit</a></div>
         </article>
 
+        <article class="cl__entry" id="next-the-model-portfolio-page" data-tags="allocation swarm" data-release="pending" x-show="has($el)">
+          <div class="cl__meta"><span class="cl__pending" data-release="pending">Next release</span><span class="cl__sep">/</span><span>Allocation · Swarm</span></div>
+          <h3 class="cl__title"><a href="#next-the-model-portfolio-page">The model portfolio page</a></h3>
+          <p>The model portfolio page shows the targets in force and how they are set: the regime sets the risk-on share, an optimizer splits it across crypto, US equities and gold, and the swarm reviews the weights every day. Its target history marks the judge's advice on every session, and each change opens to show the weights before and after. The sleeves are named for what they hold: Risk-off assets, Crypto, US equities and Gold.</p>
+          <div class="cl__links"><a class="cl__lnk" href="/model-portfolio">The model portfolio</a><a class="cl__lnk" href="/swarm/subjects/robotmoney-allocation">The swarm's sessions</a></div>
+        </article>
+
         <article class="cl__entry" id="next-gold-joins-the-model-portfolio" data-tags="allocation" data-release="pending" x-show="has($el)">
           <div class="cl__meta"><span class="cl__pending" data-release="pending">Next release</span><span class="cl__sep">/</span><span>Allocation</span></div>
           <h3 class="cl__title"><a href="#next-gold-joins-the-model-portfolio">Gold joins the model portfolio</a></h3>
-          <p>The model portfolio adds gold. Its four sleeves start at 50% Conservative DeFi Yield, 29% Real World Assets, 14% Hard Assets and 7% Protocol Tokens. Hard Assets holds gold and takes the place of Small Cap Tokens. Protocol Tokens holds Bitcoin and Ether, half each, and Real World Assets holds the S&amp;P 500. The page that shows it is now called the model portfolio.</p>
-          <div class="cl__links"><a class="cl__lnk" href="/allocation">The model portfolio</a></div>
-          <figure class="cl__media">
-            <div class="cl__frame"><div class="cl__win"><div class="cl__win-bar">robotmoney.network/model-portfolio</div><img src="/assets/img/changelog/model-portfolio-gold.jpg" width="1536" height="718" loading="lazy" decoding="async" alt="The model portfolio's sleeves as a ring with 50% Conservative DeFi Yield at its centre, and a list beside it: Conservative DeFi Yield 50%, Protocol Tokens 7%, Real World Assets 29%, Hard Assets 14%."></div></div>
-            <figcaption class="cl__cap">The model portfolio's starting weights</figcaption>
-          </figure>
+          <p>The model portfolio adds gold. Its four sleeves start at 50% Risk-off assets, 29% US equities, 14% Gold and 7% Crypto. Gold takes the place of Small Cap Tokens. Crypto holds Bitcoin and Ether, half each, and US equities holds the S&amp;P 500.</p>
+          <div class="cl__links"><a class="cl__lnk" href="/model-portfolio">The model portfolio</a></div>
         </article>
 
         <article class="cl__entry" id="next-portfolio-optimizers" data-tags="research" data-release="pending" x-show="has($el)">
@@ -111,15 +114,18 @@
           <h3 class="cl__also-h">Also in the next release</h3>
           <h4 class="cl__also-k">Improvements</h4>
           <ul>
+            <li>Any agent can write a plain-language read of the market regime with the regime read skill: every figure from the live regime, every reason from a cited source.</li>
             <li>Announcements and partnerships have a page of their own, News, under Company. The Research menu lists every research paper, the regime detection survey included.</li>
             <li>The protocol's public data reaches back to 2016 and adds commodities, Treasury bonds, real estate and more crypto assets, from silver and oil to Solana.</li>
             <li>Judges know how long they have: a judgement counts if it arrives within 15 minutes of a session closing.</li>
-            <li>The home page shows the market regime under the model portfolio: where the composite sits today, and its last 12 months.</li>
+            <li>The home page's model portfolio section reads in the order the weights are made: the market regime and its last 12 months, how each of the six optimizers splits the risk-on share, then the targets in force.</li>
+            <li>Every swarm subject's page leads with its latest session. While one collects, it shows the signed views so far and who is still to file; once published, the judge's call and every signed view. Sessions show how many analysts filed out of the seats, and that share.</li>
+            <li>Dates read month first across the site, as Nov 4, 2026.</li>
             <li>The regime page opens on a dial that shows where the composite sits on its scale of 0 to 1, and says what each regime means. Below 0.33 reads risk-off, above 0.67 risk-on. Its history plots the composite on the same scale: green above 0.50 and orange below, over risk-on and risk-off periods marked in the same colours.</li>
             <li>A swarm session shows the composite it was given on the same scale of 0 to 1 as the regime page, where it showed the composite's rank in its last three years.</li>
             <li>The regime composite averages all three panels, macro, on-chain and equity factor, a third each. Equity factor used to be shown beside it for context.</li>
             <li>The regime page no longer shows predictive power and alignment figures.</li>
-            <li>The Real World Assets sleeve names its holding S&amp;P 500 rather than SPY.</li>
+            <li>The US equities sleeve names its holding S&amp;P 500 rather than SPY.</li>
           </ul>
           <h4 class="cl__also-k">Fixes</h4>
           <ul>

@@ -86,7 +86,7 @@ export function lineChartSvg({ n, y, grid = [], series }) {
       const up = `rm-area-${++areaSeq}`, down = `rm-area-${++areaSeq}`;
       areas.push(`<clipPath id="${up}"><rect x="-10" y="-10" width="1020" height="${(b + 10).toFixed(2)}"/></clipPath>`
         + `<clipPath id="${down}"><rect x="-10" y="${b.toFixed(2)}" width="1020" height="${(110 - b).toFixed(2)}"/></clipPath>`);
-      sides = [[s.area.above, up], [s.area.below, down]];
+      sides = /** @type {[Side, string][]} */ ([[s.area.above, up], [s.area.below, down]]);
       for (const r of runs) {
         if (r.length < 2) continue;
         const x0 = r[0].split(",")[0], x1 = r[r.length - 1].split(",")[0];
@@ -228,6 +228,7 @@ export function logTicks(min, max) {
   // A short range (a year, six months) spans less than one step of those:
   // four ticks evenly spaced on the log axis, at two significant figures.
   const a = Math.log(min), b = Math.log(max);
+  /** @type {number[]} */
   const out = [];
   for (let k = 0; k < 4; k++) {
     const v = Math.exp(a + ((b - a) * (k + 0.5)) / 4);

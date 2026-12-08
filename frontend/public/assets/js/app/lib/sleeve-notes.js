@@ -13,3 +13,11 @@ export const BUCKET_NOTES = {
   real_world_assets: "Tokenised US equities: the S&P 500.",
   hard_assets: "Tokenised gold.",
 };
+
+// The kind of holding a sleeve's constituents are, where their names alone do
+// not say it: the venues of the risk-off sleeve are where its USDC is lent or
+// saved. /model-portfolio prints it before the names ("USDC lent on Aave, ...").
+/** @type {Record<string, string>} */
+export const SLEEVE_HOLDS_PREFIX = {
+  conservative_defi_yield: "USDC lent on",
+};
