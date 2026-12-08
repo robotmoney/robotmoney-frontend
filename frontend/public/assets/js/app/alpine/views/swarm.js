@@ -2,7 +2,7 @@
 // coverage; issue #358 is the first thing to import this module from a
 import { sessionPhase, isLiveState } from "../../lib/session-phase.js";
 import { timeAgo, timeLeft, absoluteUtc } from "../../lib/relative-time.js";
-import { stanceColor, stanceClass, stanceStyle, SWARM_VIEW_TIP, ANALYST_STANCE_TIP } from "../../lib/stance.js";
+import { stanceColor, stanceStyle, SWARM_VIEW_TIP, ANALYST_STANCE_TIP } from "../../lib/stance.js";
 import { operatorName } from "../../lib/operator.js";
 import { sessionWhen as whenOf } from "../../lib/session-when.js";
 // typechecked .ts file (scripts/tests/unit/swarm-synthesis-preview.test.ts),
@@ -18,16 +18,17 @@ import { sessionWhen as whenOf } from "../../lib/session-when.js";
 // in force, the portfolio reviews, the history, and the members by role.
 import { api, ROUTES, path } from "../../lib/api.js";
 import { memberAvatarMarkup } from "../../lib/member-mark.js";
-import { ALLOCATION_SUBJECT_ID, isListedSubject } from "../../lib/allocation-subject.js";
+import { ALLOCATION_SUBJECT_ID, isListedSubject, subjectLabel } from "../../lib/allocation-subject.js";
 import { sessionSummary } from "../../lib/session-summary.js";
 import { sessionTakes } from "../../lib/session-takes.js";
 import { allocationFramework } from "../../lib/allocation-framework.js";
 import { memberAvatarSrc } from "../../lib/member-logos.js";
 import { loadArchiveMember, loadArchiveSession, loadArchiveSubject, KNOWN_ARCHIVE_MEMBERS } from "../static-views.js";
 import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystSeats, isJudge } from "../../lib/judgements.js";
-import { modelSession, targetRows, callsSince, fmtDay, fmtDayShort, fmtDayTime, latestWithAverage, sameWeights, fmtPct1 } from "../../lib/model-portfolio.js";
-import { mixRows, segLabel, segClass, barLabel } from "../../lib/mix-bars.js";
-import { changeLabel, changeClass } from "../../lib/weight-change.js";
+import * as tips from "../../lib/column-tips.js";
+import { modelSession, targetRows, callsSince, fmtDay, fmtDayShort, fmtDayTime, latestWithAverage, fmtPct1 } from "../../lib/model-portfolio.js";
+import { mixRows } from "../../lib/mix-bars.js";
+import { changeLabel, changeClass, diffScale, diffBarStyle } from "../../lib/weight-change.js";
 
 // A seat is an analyst unless the roster says it judges (lib/judgements.js
 // roleLabel). The projection emits `role` since #1017 ("member" | "judge"); a
@@ -56,7 +57,9 @@ const LIVE_TICK_MS = 30 * 1000;
 
 const SESSION_PAGE_SIZE = 100;
 const MAX_SESSION_PAGES = 12;
-const SESSIONS_SHOWN_STEP = 20;
+// The Sessions table shows the newest few; every session is the subject
+// page's All sessions table (David, 8 Dec 2026), one link away.
+const SESSIONS_SHOWN = 5;
 // A member's newest few records, for its latest one on a listed subject: four
 // subjects convene daily, so 20 reach back about five days.
 const LATEST_READ = 20;
@@ -81,7 +84,7 @@ export function registerSwarmView(Alpine) {
   Alpine.data("swarmView", () => {
   // The model block's figures, computed once per load rather than on every
   // binding that reads them: kept outside Alpine's reactive state, so a hover
-  // on the bars never recomputes them.
+  // on the ring or the table never recomputes them.
   let modelMemo = { of: null, fw: null, value: null };
   return {
     ...sessionSummary,
@@ -94,10 +97,12 @@ export function registerSwarmView(Alpine) {
     published: [],
     subjectCache: {},
     sessionsTruncated: false,
-    shown: SESSIONS_SHOWN_STEP,
     // What each member last did: an analyst's latest signed view, a judge's
     // latest judgement. Keyed by member id; a member missing here shows "–".
     memberLatest: {},
+    // The views the newest swarm recommendation averages, those with
+    // weights, read from its session's record: { id, count, only }.
+    avgViews: null,
     // Read by the live row so its phase re-reads without a reload. The SPA
     // swaps views without unloading the document, so the interval has to be
     // cleared on teardown or it outlives the page (same destroy() contract
@@ -107,9 +112,13 @@ export function registerSwarmView(Alpine) {
     // The words every badge and header on the page explains itself with.
     adviceTip: ADVICE_TIP,
     noJudgementTip: NO_JUDGEMENT_TIP,
-    swarmViewTip: SWARM_VIEW_TIP,
+    // "Swarm stance": the session's most common stance among the signed views.
+    swarmStanceTip: SWARM_VIEW_TIP,
     analystStanceTip: ANALYST_STANCE_TIP,
-    signedViewsTip: "Analysts who filed a view, out of those seated. Each view is signed with the analyst’s own key.",
+    // One sentence each, as every page words them (lib/column-tips.js).
+    signedViewsTip: tips.SIGNED_VIEWS_TIP,
+    latestSessionTip: tips.LATEST_SESSION_TIP,
+    targetsRule: tips.TARGETS_RULE,
     destroy() {
       if (this.liveTimer) { clearInterval(this.liveTimer); this.liveTimer = null; }
     },
@@ -134,6 +143,7 @@ export function registerSwarmView(Alpine) {
         // `source.type`, which tells the model portfolio from the books.
         await Promise.all([this.loadSubjects(), this.loadAllocationFw(), this.loadMemberLatest()]);
         this.loading = false;
+        this.loadAvgViews();
       } catch (_) {
         // Our sentence, not the exception's: a raw "Failed to fetch" is
         // machine noise to a reader.
@@ -204,7 +214,9 @@ export function registerSwarmView(Alpine) {
     },
     // One small read per member: an analyst's newest signed view (in-progress
     // sessions included, as its own page lists them), a judge's newest public
-    // judgement, each on a listed subject. The routes take no subject filter,
+    // judgement, each on a listed subject, both dated by the session's day
+    // (David, 8 Dec 2026): one clock for the two tables, the one each member's
+    // own page lists its sessions by. The routes take no subject filter,
     // so a few are read and the first listed one kept. With none among them,
     // the row reads "Not yet" only when that was the member's whole record;
     // a full page proves nothing older, so it keeps the dashes a failed read
@@ -219,13 +231,19 @@ export function registerSwarmView(Alpine) {
             const r = await api.get(path(ROUTES.swarm.memberJudgements, { id }), { limit: String(LATEST_READ) });
             const rows = r?.judgements || [];
             const j = rows.find((x) => isListedSubject(x.subjectId));
-            if (j) out[m.id] = { subjectId: j.subjectId || null, call: adviceCall(j.releaseSafety ?? j.release_safety), at: j.createdAt || null };
+            // The judged session's day, as the judge's own page lists it, not
+            // the day the judgement was written: a judgement filed on the 7th
+            // for the 6th's session reads "Dec 6".
+            if (j) out[m.id] = { subjectId: j.subjectId || null, call: adviceCall(j.releaseSafety ?? j.release_safety), at: j.sessionOpenedAt || j.sessionDate || j.createdAt || null };
             else if (rows.length < LATEST_READ) out[m.id] = {};
           } else {
             const r = await api.get(path(ROUTES.swarm.memberTakes, { id }), { limit: String(LATEST_READ) });
             const rows = r?.takes || [];
             const t = rows.find((x) => isListedSubject(x.subjectId));
-            if (t) out[m.id] = { subjectId: t.subjectId || null, subjectName: t.subjectName || null, stance: t.take?.stance || null, at: t.take?.receivedAt || t.sessionDate || null };
+            // The session's day, not the filing time: a view filed after
+            // midnight for the 7th's session reads "Dec 7", as its page does.
+            // The filing time stands in only for a row that names no session.
+            if (t) out[m.id] = { subjectId: t.subjectId || null, subjectName: t.subjectName || null, stance: t.take?.stance || null, at: t.sessionDate || t.take?.receivedAt || null };
             else if (rows.length < LATEST_READ) out[m.id] = {};
           }
         } catch (_) { /* the row keeps its dashes */ }
@@ -241,7 +259,6 @@ export function registerSwarmView(Alpine) {
       const a = this.analysts().length;
       return `${a} ${a === 1 ? "analyst" : "analysts"}, ${judges} ${judges === 1 ? "judge" : "judges"}`;
     },
-    latestPublished() { return this.publishedSessions()[0] || null; },
 
     // ── the model portfolio ──────────────────────────────────────────────
     // Its latest published session against the targets in force
@@ -255,33 +272,68 @@ export function registerSwarmView(Alpine) {
         const sessions = raws.map((s) => modelSession(s)).filter(Boolean);
         const asOf = this.allocationFw?.asOf ? String(this.allocationFw.asOf).slice(0, 10) : null;
         const since = callsSince(sessions, asOf);
-        const why = asOf ? `${since.length} ${since.length === 1 ? "session" : "sessions"} since the last change.` : "";
-        value = { raw: raws[0], asOf, why, call: this.callOf(raws[0]), bars: this.modelBars(sessions) };
+        const why = asOf ? `Unchanged for ${since.length} ${since.length === 1 ? "session" : "sessions"}.` : "";
+        value = { raw: raws[0], asOf, why, call: this.callOf(raws[0]), mix: this.modelMix(sessions) };
       }
       modelMemo = { of: this.published, fw: this.allocationFw, value };
       return value;
     },
-    // The targets in force and the newest swarm average, one row per sleeve in
-    // the published order (lib/mix-bars.js), for the two bars and the explorer.
-    modelBars(sessions) {
+    // The targets in force and the newest swarm recommendation, one row per
+    // sleeve in the published order (lib/mix-bars.js), for the ring and the
+    // table. Each row's `pct` is the ring's: the recommendation.
+    modelMix(sessions) {
       const rows = targetRows(this.allocationFw);
       const avgS = latestWithAverage(sessions);
       if (!rows.length || !avgS?.avg) return null;
-      const inForce = Object.fromEntries(rows.map((r) => [r.bucket, r.target]));
-      return { rows: mixRows(rows, avgS.avg), avgDate: avgS.date, applied: sameWeights(inForce, avgS.avg) };
+      return {
+        rows: mixRows(rows, avgS.avg).map((r) => ({ ...r, pct: r.other ?? 0 })),
+        avgDate: avgS.date,
+        avgId: avgS.id,
+      };
     },
-    // The explorer (lib/sleeve-explorer.js) reads these, as the ring's did.
-    explorerRows() { return this.model()?.bars?.rows || []; },
+    // The views the recommendation averages, counted from its session's
+    // record (the archive's rows carry their takes): the quorum counts every
+    // view filed, with weights or not.
+    async loadAvgViews() {
+      const m = this.model()?.mix;
+      const raw = m ? this.published.find((s) => s.id === m.avgId) : null;
+      if (!raw) return;
+      if (Array.isArray(raw.takeRows)) { this.avgViews = { id: raw.id, ...tips.viewsWithWeights(raw.takeRows) }; return; }
+      // An archive row's id is a composite key, not a session's.
+      if (!raw.id || String(raw.id) === `${raw.date}-${raw.subjectId}`) return;
+      try {
+        const d = await api.get(path(ROUTES.swarm.sessionById, { id: raw.id }));
+        this.avgViews = { id: raw.id, ...tips.viewsWithWeights(d?.takes || []) };
+      } catch (_) { /* the tip states the record's own figures */ }
+    },
+    // The ring and the table, one explorer (lib/sleeve-explorer.js reads
+    // these by name), keyed by sleeve as the ring's arcs are.
+    explorerRows() { return this.model()?.mix?.rows || []; },
     hasBook() { return false; },
-    segLabel(pct) { return segLabel(pct); },
-    segClass(pct) { return segClass(pct); },
+    ringRow(key) { return key ? this.explorerRows().find((r) => r.key === key) || null : null; },
+    mixRingSvg() { return this.ringSvg(this.explorerRows().map((r) => ({ key: r.key, label: r.label, pct: r.pct, colour: r.hue }))); },
+    mixRingLabel() { return `Swarm recommendation: ${this.explorerRows().filter((r) => r.pct > 0).map((r) => `${r.label} ${fmtPct1(r.pct)}`).join(", ")}`; },
+    // The centre at rest: the ring's whole.
+    ringTotal() { return fmtPct1(this.explorerRows().reduce((s, r) => s + r.pct, 0)).replace(".0%", "%"); },
+    // One scale for the Difference column's strips (lib/weight-change.js).
+    diffScaleOf() { return diffScale(this.explorerRows().map((r) => r.d)); },
+    diffBarStyle,
+    // The column definitions, each a header's tooltip, as every page words
+    // them (lib/column-tips.js). The recommendation names its session: the
+    // newest one that published weights, which need not be the latest.
+    currentTip() { return tips.currentTip(this.model()?.asOf); },
+    diffTip: tips.DIFFERENCE_TIP,
+    avgTip() {
+      const m = this.model()?.mix;
+      if (!m) return "";
+      const v = this.avgViews?.id === m.avgId ? this.avgViews : null;
+      return tips.recommendationTip(m.avgDate, v ? v.count : null, { only: v?.only });
+    },
     // A stance badge explains itself: a split is named as one.
     viewTip(s) { return this.leanStance(s) ? SWARM_VIEW_TIP : "No single stance led: the signed views split between two or more."; },
-    barLabel(rows, field) { return barLabel(rows, field); },
     changeLabel(d) { return changeLabel(d); },
     changeClass(d) { return changeClass(d); },
     fmtPct1(v) { return fmtPct1(v); },
-    allocationHref() { return `/swarm/subjects/${ALLOCATION_SUBJECT_ID}`; },
 
     // ── what is happening now ────────────────────────────────────────────
     // The one session the swarm is working on right now, or null. Newest
@@ -336,6 +388,15 @@ export function registerSwarmView(Alpine) {
       if (!Number.isFinite(closes) || this.now - closes > CLOSED_GRACE_MS) return null;
       return s;
     },
+    // The page-top strip is for a session on another portfolio: the model
+    // portfolio's own draws inside its section, as its subject page does.
+    liveElsewhere() {
+      const s = this.liveSession();
+      return s && s.subjectId !== ALLOCATION_SUBJECT_ID ? s : null;
+    },
+    modelLiveRemaining() { return timeLeft(this.modelLive()?.windowClosesAt, this.now); },
+    modelLiveClosedAgo() { return timeAgo(this.modelLive()?.windowClosesAt, this.now); },
+    modelLiveCloses() { return absoluteUtc(this.modelLive()?.windowClosesAt); },
     // Derivation lives in lib/session-phase.js so this page and the session
     // page cannot answer it differently about the same row.
     modelLivePhase() {
@@ -391,7 +452,7 @@ export function registerSwarmView(Alpine) {
         const meta = this.subjectCache[id] || {};
         const row = map.get(id) || {
           id,
-          name: meta.name || s.subjectName || id,
+          name: subjectLabel(id, meta.name || s.subjectName),
           operator: operatorName(meta.operator),
           thesisBlurb: meta.thesisBlurb || null,
           isVault: meta.source?.type === "vault_tvl",
@@ -427,7 +488,7 @@ export function registerSwarmView(Alpine) {
     publishedSessions() { return this.published; },
     sessionSubjectName(s) {
       const meta = this.subjectCache[s?.subjectId];
-      return meta?.name || s?.subjectName || s?.subjectId || "";
+      return subjectLabel(s?.subjectId, meta?.name || s?.subjectName);
     },
     subjectFilter: null,
     // Filter chips: the model portfolio first, then each portfolio.
@@ -435,7 +496,7 @@ export function registerSwarmView(Alpine) {
       const rows = [];
       const count = (id) => this.publishedSessions().filter((s) => s.subjectId === id).length;
       const model = count(ALLOCATION_SUBJECT_ID);
-      if (model) rows.push({ id: ALLOCATION_SUBJECT_ID, name: this.subjectCache[ALLOCATION_SUBJECT_ID]?.name || "Model portfolio", count: model });
+      if (model) rows.push({ id: ALLOCATION_SUBJECT_ID, name: subjectLabel(ALLOCATION_SUBJECT_ID, this.subjectCache[ALLOCATION_SUBJECT_ID]?.name), count: model });
       for (const p of this.portfolios()) rows.push({ id: p.id, name: p.name, count: p.count });
       return rows;
     },
@@ -443,18 +504,19 @@ export function registerSwarmView(Alpine) {
     // one subject: with the Model Portfolio alone they would repeat its name
     // on every row.
     multiSubject() { return this.sessionFilters().length > 1; },
-    filterBy(id) { this.subjectFilter = this.subjectFilter === id ? null : id; this.shown = SESSIONS_SHOWN_STEP; },
+    filterBy(id) { this.subjectFilter = this.subjectFilter === id ? null : id; },
     visibleSessions() {
       const rows = this.publishedSessions();
       const filtered = this.subjectFilter ? rows.filter((s) => s.subjectId === this.subjectFilter) : rows;
-      return filtered.slice(0, this.shown);
+      return filtered.slice(0, SESSIONS_SHOWN);
     },
-    matchingCount() {
-      const rows = this.publishedSessions();
-      return this.subjectFilter ? rows.filter((s) => s.subjectId === this.subjectFilter).length : rows.length;
+    // Every session: the model portfolio's All sessions table (#sessions on
+    // its subject page), or the Recommendation history (#history) of the
+    // subject a chip names. The page's only "Every session" link (8 Dec).
+    sessionsHref() {
+      const id = this.subjectFilter || ALLOCATION_SUBJECT_ID;
+      return `/swarm/subjects/${encodeURIComponent(id)}${id === ALLOCATION_SUBJECT_ID ? "#sessions" : "#history"}`;
     },
-    hasMore() { return this.shown < this.matchingCount(); },
-    showMore() { this.shown += SESSIONS_SHOWN_STEP; },
     // The aggregator fills `synthesis` by joining every take body (see
     // backend swarm/domain.ts), so a preview was a wall of raw markdown that
     // opened with "**REGIME**" on every row. Shown only when it is genuinely a
@@ -477,7 +539,7 @@ export function registerSwarmView(Alpine) {
       const l = String(m?.lens || "").trim();
       return l ? l[0].toUpperCase() + l.slice(1) : "";
     },
-    subjectNameOf(l) { return this.subjectCache[l?.subjectId]?.name || l?.subjectName || l?.subjectId || ""; },
+    subjectNameOf(l) { return subjectLabel(l?.subjectId, this.subjectCache[l?.subjectId]?.name || l?.subjectName); },
     // "27 Nov" this year, "27 Nov 2025" before it.
     fmtRecent(iso) {
       const y = String(iso || "").slice(0, 4);
@@ -505,21 +567,11 @@ export function registerSwarmView(Alpine) {
 
     // One ramp, in lib/stance.js.
     stanceColor(s) { return stanceColor(s); },
-    stanceClass(s) { return stanceClass(s); },
     stanceStyle(s) { return stanceStyle(s); },
     // The moment a session is shown as happening: the day it opened
     // (`openedAt`). `date` still names the session in its URL.
     whenOf(s) { return whenOf(s); },
     fmtDay(v) { return fmtDay(v); },
-    fmtDayShort(v) { return fmtDayShort(v); },
-    fmtDayTime(v) { return fmtDayTime(v); },
-    formatDate(value, style = "short") {
-      const date = String(value || "").includes("T") ? new Date(value) : new Date(`${value}T00:00:00Z`);
-      const opts = style === "long"
-        ? { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }
-        : { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" };
-      try { return date.toLocaleDateString("en-US", opts); } catch (_) { return value; }
-    },
   };
   });
 }

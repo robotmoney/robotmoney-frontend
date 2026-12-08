@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { navigate } from "./navigation.ts";
+import { expectNoHiddenTabStops, navigate } from "./navigation.ts";
 
 // Read-precedence coverage for the public member profile (/swarm/members/:ref),
 // issue #595.
@@ -361,8 +361,8 @@ test("an unresolvable member ref answers 404 and renders the swarm roster in pla
   // (same link shape the /swarm directory's Members table uses).
   await expect(page.locator(".profile-name")).toHaveCount(0);
   // Where the visitor landed is the breadcrumb's job; the heading names the miss.
-  await expect(page.locator(".rr-crumbs [aria-current='page']")).toHaveText("Members");
-  await expect(page.locator(".rr-head h1")).toContainText("No member matches");
+  await expect(page.locator(".rr-crumbs [aria-current='page']")).toHaveText("Analysts and judges");
+  await expect(page.locator(".rr-head h1")).toContainText("No analyst or judge matches");
   await expect(page.locator(".rr-head h1")).toContainText("not-a-real-member-anywhere");
   for (const m of ROSTER_FIXTURE) {
     const link = page.locator(`.rr-members a.rr-lnk[href="/swarm/members/${m.handle}"]`);
@@ -447,7 +447,7 @@ test("the track record states when each view was filed, and its order is a contr
   expect(await stanceOrder()).toEqual(["BEARISH", "CAUTIOUS", "NEUTRAL", "CONSTRUCTIVE"]);
 
   // Confidence is the question the "Mean self-rated confidence" figure raises.
-  await page.getByRole("button", { name: "Confidence", exact: true }).click();
+  await page.locator(".mp-chip--sort", { hasText: "Self-rated confidence" }).click();
   const confidences = () => rows.locator("td:nth-child(4)").allInnerTexts();
   expect(await confidences()).toEqual(["91%", "70%", "55%", "44%"]);
   await expect(page.locator(".mp-chip--sort[aria-pressed='true']")).toHaveCount(1);
@@ -455,6 +455,12 @@ test("the track record states when each view was filed, and its order is a contr
   // The retired subject's view is not listed, and one subject needs no chips.
   await expect(page.locator("#record")).not.toContainText("Woon Treasury");
   await expect(page.locator("#record .mp-filter").first()).toBeHidden();
+
+  // A phone keeps the record's headings for screen readers only: the Stance
+  // tip leaves the Tab order there, the stacked rows carrying the words.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator("#record thead .rm-tip__btn").first()).toHaveAttribute("tabindex", "-1");
+  await expectNoHiddenTabStops(page);
 
   await expectNoBrowserErrors(errors);
 });
@@ -481,7 +487,7 @@ test("a row's date opens the session its view belongs to, and its view opens on 
   await expect(first.locator("th a")).toHaveAttribute("href", `/swarm/${fixture.sessionDate}/${fixture.subjectId}`);
   await expect(first.locator("th a")).toHaveText(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
   await expect(first.locator("th small")).toHaveText(/^Filed \d{2}:\d{2} UTC$/);
-  await expect(first.getByRole("link", { name: "Read", exact: true })).toHaveCount(1);
+  await expect(first.getByRole("link", { name: "Read full view", exact: true })).toHaveCount(1);
 
   await expectNoBrowserErrors(errors);
 });
@@ -530,8 +536,10 @@ test("a take in a window that has passed reads closed, as on /swarm and the sess
   // no Subject column repeats it (David, 7 Dec 2026).
   await expect(page.locator("#today thead th:visible").first()).toHaveText("Session");
   await expect(inProgress.nth(0).locator("th a")).toHaveAttribute("href", `/swarm/${day(0)}/robotmoney-allocation`);
-  await expect(page.locator("#today thead th:visible", { hasText: "Subject" })).toHaveCount(0);
-  await expect(page.locator("#record thead th:visible", { hasText: "Subject" })).toHaveCount(0);
+  // Every table names the subject, one model portfolio or not (David, 8 Dec
+  // 2026, reversing 7 Dec).
+  await expect(page.locator("#today thead th:visible", { hasText: "Subject" })).toHaveCount(1);
+  await expect(page.locator("#record thead th:visible", { hasText: "Subject" })).toHaveCount(1);
 
   await expectNoBrowserErrors(errors);
 });
@@ -577,21 +585,48 @@ test("a latest view with weights draws them against the targets in force, explor
   ]);
   await page.goto("/swarm/members/athena");
   const latest = page.locator("#latest");
-  await expect(latest.locator(".rm-mix__row")).toHaveCount(2);
-  await expect(latest.locator(".rm-mix__row--cmp .rm-mix__k")).toHaveText("Athena, Nov 27");
-  await expect(latest.locator(".rm-mix__row").first().locator(".rm-mix__seg").first()).toHaveAttribute("data-mark", "series");
+  // One mix is a ring, a comparison a table (David, 8 Dec 2026): the view's
+  // weights as a ring that names the member, beside the table that sets them
+  // against the targets in force, the Difference drawn. Its session's day is
+  // the line above them.
+  await expect(latest.locator(".rm-mix")).toHaveCount(0);
+  // The session line above them is gone (David, 8 Dec); the strip dates it.
+  await expect(latest.locator(".mb__lv")).toHaveCount(0);
+  const ring = latest.locator(".mb__mix .rr-ring");
+  await expect(ring.locator("figcaption")).toHaveText(/^100%\s*Athena$/);
+  await expect(ring.locator(".sv__wdonut-host")).toHaveAttribute("aria-label", "Athena's view: Risk-off assets 54.0%, Crypto 5.0%, US equities 27.0%, Gold 14.0%");
+  await expect(ring.locator("circle[data-sleeve]").first()).toHaveAttribute("data-mark", "series");
   const rows = latest.locator(".mb__mixtable tbody tr");
   await expect(rows).toHaveCount(4);
+  await expect(latest.locator(".mb__mixtable thead th")).toHaveText([/^Sleeve$/, /^Current weights/, /^Athena weights/, /^Difference/]);
+  await expect(latest.locator(".mb__mixtable thead th").nth(2).locator(".rm-tip__bub")).toHaveText("The weights Athena filed in its latest signed view.");
+  // Current is the targets in force now, worded as the swarm page words it.
+  await expect(latest.locator(".mb__mixtable thead th").nth(1).locator(".rm-tip__bub")).toHaveText("The target weights in force, set Nov 4, 2026.");
   await expect(rows.nth(0).locator("td")).toHaveText(["50.0%", "54.0%", "+4.0%"]);
   await expect(rows.nth(1).locator("td")).toHaveText(["7.0%", "5.0%", "−2.0%"]);
+  await expect(rows.nth(0).locator(".rm-dbar")).toHaveClass(/\bup\b/);
+  await expect(rows.nth(1).locator(".rm-dbar")).toHaveClass(/\bdown\b/);
   // The Allocation lines are not quoted when the weights say it.
   await expect(latest).not.toContainText("Keep the defensive tilt");
-  // A sleeve in focus recedes the others in both bars and holds its row; Escape lets go.
-  await latest.locator(".rm-mix__key", { hasText: "Crypto" }).click();
-  await expect(latest.locator(".rm-mix__seg.is-muted")).toHaveCount(6);
-  await expect(rows.nth(1)).toHaveClass(/is-active/);
+  // A sleeve in focus recedes the others on the ring and in the table, and the
+  // ring's centre names it; a click holds it; Escape lets go.
+  await rows.nth(1).click();
+  await expect(ring.locator("circle.is-muted")).toHaveCount(3);
+  await expect(rows.nth(1)).toHaveClass(/is-hot/);
+  await expect(latest.locator(".mb__mixtable tbody tr.is-dim")).toHaveCount(3);
+  await expect(ring.locator("figcaption")).toHaveText(/^5\.0%\s*Crypto$/);
   await page.keyboard.press("Escape");
-  await expect(latest.locator(".rm-mix__seg.is-muted")).toHaveCount(0);
+  await expect(ring.locator("circle.is-muted")).toHaveCount(0);
+  // The keyboard reaches the same states through the sleeve's name; with no
+  // breakdown there is nothing to expand.
+  const pick = rows.nth(2).locator(".rr-x__pick");
+  expect(await pick.getAttribute("aria-expanded")).toBeNull();
+  await pick.focus();
+  await expect(ring.locator("figcaption")).toHaveText(/^27\.0%\s*US equities$/);
+  await page.keyboard.press("Enter");
+  await expect(pick).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(pick).toHaveAttribute("aria-pressed", "false");
   // The seat names the key that signed it, shortened, and copies it whole.
   await expect(page.locator("#seat .mb__fp .rr-mono")).toHaveText("sha256:ab12ab12…ab12ab12");
   await expect(page.locator("#seat .rr-copy")).toHaveAttribute("data-copy", `sha256:${"ab12".repeat(16)}`);
@@ -603,17 +638,17 @@ test("a latest view without weights quotes its Allocation lines, else its first 
   await stubLatest(page, STRUCTURED, null);
   await page.goto("/swarm/members/athena");
   const latest = page.locator("#latest");
-  await expect(latest.locator(".rm-mix")).toHaveCount(0);
-  await expect(latest.locator(".mb__quote")).toHaveText("In Athena’s words · the Allocation section of its view, as filed");
+  await expect(latest.locator(".rm-mix, .mb__mix")).toHaveCount(0);
+  await expect(latest.locator(".mb__said .sbj__memo-k")).toHaveText("In Athena's words");
   await expect(latest.locator(".rr-list li")).toHaveText(["Keep the defensive tilt.", "No adds to Crypto."]);
 
   await page.unroute("**/api/swarm/**");
   await page.unroute("**/api/dashboards/allocation");
   await stubLatest(page, "First thought on the book.\nSecond thought.\n\nThird thought.\nFourth thought, left for the view itself.", null);
   await page.goto("/swarm/members/athena");
-  await expect(latest.locator(".mb__quote")).toHaveText("In Athena’s words · the opening of its view, as filed");
+  await expect(latest.locator(".mb__said .sbj__memo-k")).toHaveText("In Athena's words");
   await expect(latest.locator(".rr-list li")).toHaveText(["First thought on the book.", "Second thought.", "Third thought."]);
-  await expect(latest.getByRole("link", { name: "Read it" })).toHaveAttribute("href", `/swarm/takes/${TAKE_ID}`);
+  await expect(page.locator("#latest").getByRole("link", { name: "Read full view" })).toHaveAttribute("href", `/swarm/takes/${TAKE_ID}`);
   await expectNoBrowserErrors(errors);
 });
 
@@ -664,12 +699,15 @@ test("a plain-headed view quotes its Allocation lines; the names, the operator a
   });
   await page.goto("/swarm/members/minds-by-animoca-brands");
   const latest = page.locator("#latest");
-  await expect(latest.locator(".mb__quote")).toHaveText("In Minds by Animoca Brands’ words · the Allocation section of its view, as filed");
+  await expect(latest.locator(".mb__said .sbj__memo-k")).toHaveText("In Minds by Animoca Brands' words");
   await expect(latest.locator(".rr-list li")).toHaveText(["USDC: hold.", "WOON: no adds."]);
   await expect(latest).not.toContainText("We hold no WOON");
   await expect(page.locator(".rr-meta").first().locator(".rr-meta__i", { hasText: "Operator" })).toHaveText("Operator Not stated");
-  // One published view under All, and the one in progress said to be above.
-  await expect(page.locator("#record .rr-sec__aside")).toHaveText("1 in progress, listed above");
+  // One published view under All, and the one in progress counted apart. It
+  // is the latest view, shown above, so no Views in progress section repeats it.
+  // No count beside the heading: it narrated the page (David, 8 Dec 2026).
+  await expect(page.locator("#record .rr-sec__aside")).toHaveCount(0);
+  await expect(page.locator("#today")).toHaveCount(0);
   await expectNoBrowserErrors(errors);
 });
 

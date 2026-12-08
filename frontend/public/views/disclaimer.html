@@ -2,19 +2,23 @@
      Static fragment ported from robotmoney-site/src/app/disclaimer/page.tsx
 -->
 
-<section class="dc">
-  <!-- Hero -->
-  <header class="dc__hero">
-    <div class="dc__eyebrow">Legal Notice</div>
-    <h1 class="dc__h1">Important Legal <span class="dc__grad">Disclaimers</span></h1>
-    <p class="dc__lede">Please read carefully before interacting with the Robot Money protocol</p>
+<!-- On the site's record system since 8 Dec 2026 (David: "off-brand and
+     outdated"): the header every detail page has, text the full width of its
+     column, sections ruled as rr-sec. The legal text is unchanged, word for
+     word. -->
+<section class="cv cv--detail dc">
+  <div class="sv__body sv__body--narrow rr">
+  <header class="rr-head">
+    <p class="sv__eyebrow sv__eyebrow--quiet">Legal</p>
+    <h1 class="sv__detail-title">Disclaimers</h1>
+    <p class="sv__lede sv__lede--compact">Read before interacting with the Robot Money protocol.</p>
   </header>
 
   <article class="dc__article">
     <div class="dc__body">
 
-      <section class="dc__sec">
-        <h2 class="dc__h2">1. Nature of the Protocol</h2>
+      <section class="rr-sec dc__sec">
+        <h2 class="rr-sec__h dc__h2">1. Nature of the Protocol</h2>
         <p class="dc__p">
           Robot Money will be an <strong>experimental software protocol</strong> designed for integration with autonomous AI agents. It is not and will not be a financial product, investment vehicle, collective investment scheme, or any form of regulated investment contract. The protocol will consist of open-source smart contracts deployed on public blockchains, which users and autonomous agents may interact with at their sole discretion.
         </p>
@@ -23,8 +27,8 @@
         </p>
       </section>
 
-      <section class="dc__sec">
-        <h2 class="dc__h2">2. Decentralized Design Principles</h2>
+      <section class="rr-sec dc__sec">
+        <h2 class="rr-sec__h dc__h2">2. Decentralized Design Principles</h2>
         <p class="dc__p">
           The Robot Money protocol is being developed with the following design principles:
         </p>
@@ -39,8 +43,8 @@
         </p>
       </section>
 
-      <section class="dc__sec">
-        <h2 class="dc__h2">3. Decentralized Governance Architecture</h2>
+      <section class="rr-sec dc__sec">
+        <h2 class="rr-sec__h dc__h2">3. Decentralized Governance Architecture</h2>
         <p class="dc__p">
           <strong>Progressive Decentralization:</strong> The Robot Money protocol is designed to achieve progressive decentralization over time. While an initial stewardship period may involve community coordination and guidance, the long-term goal is complete decentralization of protocol governance, with all material decisions subject to on-chain votes by token holders.
         </p>
@@ -52,8 +56,8 @@
         </p>
       </section>
 
-      <section class="dc__sec">
-        <h2 class="dc__h2">4. Experimental and Evolving Nature</h2>
+      <section class="rr-sec dc__sec">
+        <h2 class="rr-sec__h dc__h2">4. Experimental and Evolving Nature</h2>
         <p class="dc__p">
           <strong>Protocol Subject to Change:</strong> The Robot Money protocol is in active development. Smart contracts, tokenomics, governance parameters, and protocol features may be modified, upgraded, or deprecated through the governance process. No representations are made regarding the finality or permanence of any current protocol configuration.
         </p>
@@ -68,8 +72,8 @@
         </p>
       </section>
 
-      <section class="dc__sec">
-        <h2 class="dc__h2">5. Relationship to Other Instruments</h2>
+      <section class="rr-sec dc__sec">
+        <h2 class="rr-sec__h dc__h2">5. Relationship to Other Instruments</h2>
         <p class="dc__p">
           The existence of the $ROBOTMONEY token and the Robot Money protocol does not preclude the creators, contributors, or partners associated with the protocol from establishing separate legal entities, issuing equity or debt securities, creating additional token instruments, or pursuing other business activities. The protocol will operate independently of any such activities.
         </p>
@@ -78,8 +82,8 @@
         </p>
       </section>
 
-      <section class="dc__sec">
-        <h2 class="dc__h2">6. Risk Disclosures</h2>
+      <section class="rr-sec dc__sec">
+        <h2 class="rr-sec__h dc__h2">6. Risk Disclosures</h2>
         <p class="dc__p">
           <strong>Smart Contract Risk:</strong> The protocol will rely on smart contracts that may undergo auditing but cannot be guaranteed to be free of defects. Despite best efforts in development and testing, smart contracts may contain bugs, vulnerabilities, or logic errors that could result in partial or total loss of funds. Participants assume all smart contract risk.
         </p>
@@ -94,8 +98,8 @@
         </p>
       </section>
 
-      <section class="dc__sec">
-        <h2 class="dc__h2">7. No Warranties</h2>
+      <section class="rr-sec dc__sec">
+        <h2 class="rr-sec__h dc__h2">7. No Warranties</h2>
         <p class="dc__p">
           THE ROBOT MONEY PROTOCOL, ITS SMART CONTRACTS, DOCUMENTATION, AND ALL ASSOCIATED MATERIALS ARE PROVIDED "AS IS" AND "AS AVAILABLE," WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED. TO THE FULLEST EXTENT PERMITTED BY APPLICABLE LAW, THE PROTOCOL CREATORS, CONTRIBUTORS, AND PARTNERS DISCLAIM ALL WARRANTIES, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, NON-INFRINGEMENT, AND ACCURACY.
         </p>
@@ -104,8 +108,8 @@
         </p>
       </section>
 
-      <section class="dc__sec">
-        <h2 class="dc__h2">8. Limitation of Liability</h2>
+      <section class="rr-sec dc__sec">
+        <h2 class="rr-sec__h dc__h2">8. Limitation of Liability</h2>
         <p class="dc__p">
           TO THE MAXIMUM EXTENT PERMITTED BY LAW, IN NO EVENT SHALL THE PROTOCOL CREATORS, CONTRIBUTORS, PARTNERS, OR ANY RELATED PARTY BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES ARISING FROM OR RELATED TO PARTICIPATION IN THE PROTOCOL, REGARDLESS OF THE THEORY OF LIABILITY AND EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
         </p>
@@ -114,19 +118,21 @@
         </p>
       </section>
 
-      <section class="dc__sec">
-        <h2 class="dc__h2">9. Acknowledgment</h2>
+      <section class="rr-sec dc__sec">
+        <h2 class="rr-sec__h dc__h2">9. Acknowledgment</h2>
         <p class="dc__p">
           BY INTERACTING WITH THE ROBOT MONEY PROTOCOL, CREATING A WALLET, HOLDING TOKENS, VOTING ON GOVERNANCE PROPOSALS, OR OTHERWISE PARTICIPATING IN THE PROTOCOL ECOSYSTEM, YOU ACKNOWLEDGE THAT YOU HAVE READ, UNDERSTOOD, AND AGREE TO BE BOUND BY THESE DISCLAIMERS. YOU FURTHER ACKNOWLEDGE THAT PARTICIPATION IS VOLUNTARY, UNSOLICITED, AND UNDERTAKEN WITH FULL AWARENESS OF THE RISKS DESCRIBED HEREIN.
         </p>
       </section>
 
       <!-- The Investment Swarm disclaimer, production's wording verbatim:
-           one string, lib/swarm-disclaimer.js. The swarm pages link here
-           from the footer and close on "Advice only." (David, 7 Dec 2026). -->
-      <section class="dc__sec" id="investment-swarm">
-        <h2 class="dc__h2">10. Investment Swarm</h2>
-        <p class="dc__p" x-data="swarmDisclaimer()" x-text="text"></p>
+           one string, lib/swarm-disclaimer.js. Then who does what, the
+           paragraph the swarm pages used to close on: the footer's
+           Disclaimer link carries it now (David, 8 Dec 2026). -->
+      <section class="rr-sec dc__sec" id="investment-swarm" x-data="swarmDisclaimer()">
+        <h2 class="rr-sec__h dc__h2">10. Investment Swarm</h2>
+        <p class="dc__p" x-text="text"></p>
+        <p class="dc__p" x-text="roles"></p>
       </section>
 
     </div>
@@ -143,163 +149,24 @@
            +60px on 8 pre-existing baselines). Page-body links carry zero
            shared-layout risk. -->
       <p class="dc__related">
-        See also: <a class="dc__link" href="/terms">Terms of Service</a> &middot;
-        <a class="dc__link" href="/privacy">Privacy Policy</a>
+        See also: <a class="rr-lnk" href="/terms">Terms of Service</a> &middot;
+        <a class="rr-lnk" href="/privacy">Privacy Policy</a>
       </p>
     </div>
-
-    <div class="dc__back">
-      <a class="dc__back-link" href="/">&larr; Back to Home</a>
-    </div>
   </article>
+  </div>
 </section>
 
 <style>
-.dc {
-  min-height: 100vh;
-  padding: 8rem 1.5rem 5rem;
-  background: var(--color-void);
-  color: var(--color-text);
-  font-family: var(--font-sans);
-}
-
-.dc__hero {
-  max-width: 720px;
-  margin: 0 auto 3rem;
-  text-align: center;
-}
-
-.dc__eyebrow {
-  font-family: var(--font-mono);
-  font-size: 0.625rem;
-  text-transform: uppercase;
-  letter-spacing: 0.3em;
-  color: var(--color-accent);
-  margin-bottom: 1rem;
-}
-
-.dc__h1 {
-  font-family: var(--font-display);
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: -0.01em;
-  font-size: 2.5rem;
-  line-height: 1.05;
-  margin: 0;
-}
-
-.dc__grad {
-  font-family: var(--font-display);
-  font-style: normal;
-  font-weight: 700;
-  color: var(--color-text);
-}
-
-.dc__lede {
-  color: var(--color-text-muted);
-  max-width: 540px;
-  margin: 1.25rem auto 0;
-  line-height: 1.6;
-}
-
-.dc__article {
-  max-width: 768px;
-  margin: 0 auto;
-}
-
-.dc__body {
-  display: flex;
-  flex-direction: column;
-  gap: 2.5rem;
-}
-
-.dc__sec {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
-.dc__h2 {
-  font-size: 1.25rem;
-  font-weight: 600;
-  color: var(--color-text);
-  margin: 0;
-  padding-bottom: 0.5rem;
-  border-bottom: 1px solid var(--color-border);
-}
-
-.dc__p {
-  font-size: 0.95rem;
-  line-height: 1.7;
-  color: var(--color-text-muted);
-  margin: 0;
-}
-
-.dc__p strong {
-  color: var(--color-text);
-  font-weight: 600;
-}
-
-.dc__updated {
-  margin-top: 4rem;
-  padding-top: 3rem;
-  border-top: 1px solid var(--color-border);
-}
-
-.dc__updated-text {
-  font-size: 0.75rem;
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  margin: 0;
-}
-
-.dc__related {
-  font-size: 0.8rem;
-  color: var(--color-text-muted);
-  margin: 0.75rem 0 0;
-}
-
-.dc__link {
-  color: var(--color-link);
-  text-decoration: underline;
-  text-decoration-color: var(--color-link-line);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
-  transition: text-decoration-color 0.2s;
-}
-
-.dc__link:hover {
-  text-decoration-color: var(--color-link);
-}
-
-.dc__back {
-  margin-top: 2rem;
-}
-
-.dc__back-link {
-  display: inline-block;
-  padding: 0.75rem 1.5rem;
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  background: transparent;
-  border: 1px solid var(--color-border-light);
-  color: var(--color-text);
-  text-decoration: none;
-  transition: border-color 0.3s, background-color 0.3s;
-}
-
-.dc__back-link:hover {
-  border-color: var(--color-text);
-  background: var(--color-surface);
-}
-
-@media (min-width: 1024px) {
-  .dc {
-    padding: 10rem 2rem 6rem;
-  }
-  .dc__h1 { font-size: 3.5rem; }
-}
+/* The legal text in the record system's measure: the column's full width
+   (no cap, RM-217), sections ruled by .rr-sec, headings .rr-sec__h. */
+.dc .dc__article { margin-top: 1rem; border-top: 1px solid var(--color-border); }
+.dc .dc__body { display: block; }
+.dc .dc__sec { display: flex; flex-direction: column; gap: 1rem; }
+.dc .dc__h2 { margin: 0 0 0.25rem; }
+.dc .dc__p { margin: 0; font-size: 1rem; line-height: 1.7; color: var(--color-text-soft); }
+.dc .dc__p strong { color: var(--color-text); font-weight: 500; }
+.dc .dc__updated { padding-top: 2.25rem; }
+.dc .dc__updated-text { margin: 0; font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.04em; color: var(--color-text-muted); }
+.dc .dc__related { margin: 0.75rem 0 0; font-size: 0.875rem; color: var(--color-text-soft); }
 </style>

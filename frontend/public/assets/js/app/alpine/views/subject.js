@@ -15,8 +15,9 @@ import * as weightChange from "../../lib/weight-change.js";
 import { RANGES, inRange, rangeAdds } from "../../lib/timeframe.js";
 import { nearestReading, shareChartSvg, shareChartTicks, shareChartXs } from "../../lib/share-chart.js";
 import { STANCE_COLORS, stanceColor } from "../../lib/stance.js";
-import { ADVICE_TIP, adviceCall, analystAbsent, analystCount, analystSeats, isJudge, judgeHref, judgeName, loadRoster, seatsToFile } from "../../lib/judgements.js";
+import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystAbsent, analystCount, analystSeats, isJudge, judgeHref, judgeName, loadRoster, seatsToFile } from "../../lib/judgements.js";
 import { VAULT_SUBJECT_ID } from "../../lib/allocation-subject.js";
+import { SIGNED_VIEWS_SHARE_TIP } from "../../lib/column-tips.js";
 import { watchFold } from "../../lib/fold.js";
 import { vaultModel, flowReadable } from "./robotmoney-vault.js";
 import { HISTORY_PATH, readHistory } from "../../lib/vault-history.js";
@@ -768,7 +769,9 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
     // One sentence on every subject (RM-225): lib/judgements.js ADVICE_TIP.
     adviceTip() { return ADVICE_TIP; },
     adviceHeadTip() { return ADVICE_TIP; },
-    noJudgementTip() { return "The judge filed no judgement for this session, so it carries no advice."; },
+    noJudgementTip() { return NO_JUDGEMENT_TIP; },
+    // The sessions table's Signed views column, as every page words it.
+    signedViewsTip: SIGNED_VIEWS_SHARE_TIP,
     // The judge's concerns, exactly as recorded.
     concerns(/** @type {any} */ s) {
       const raw = this.rsOf(s)?.concerns;

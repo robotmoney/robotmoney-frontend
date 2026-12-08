@@ -495,6 +495,9 @@ a.rv__ind-name:hover .rv__ind-info { color: var(--color-text); }
 .mp-when:hover .mp-when__tip, .mp-when:focus-visible .mp-when__tip {
   opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
 .sv__vfy:focus-visible { outline: 1px solid currentColor; outline-offset: 3px; }
+/* In a table box that scrolls (a tablet), fixed to the window and placed
+   beside its seal by lib/tooltip.js (placeSeal), so the box never slices it. */
+.sv__vfy-tip[data-fixed] { position: fixed; right: auto; bottom: auto; }
 @media (prefers-reduced-motion: reduce) { .sv__vfy-tip, .mp-when__tip { transition: none; } }
 /* The seal is icon-only and pinned to its card's top-right corner in every
    context. A badge that trails a variable-width stance chip lands at a
@@ -1188,6 +1191,24 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
 .alp__mv.up { color: var(--color-green); }
 .alp__mv.down { color: var(--color-warn); }
 .alp__mv.flat { color: var(--color-text-muted); }
+/* A signed difference, drawn (lib/weight-change.js diffBarStyle): a 4px strip
+   either side of a zero tick, then the signed number at a fixed width so every
+   row's tick sits on one line. Green up, --color-warn down; flat draws no strip.
+   One component for every comparison of two mixes on the site (David, 8 Dec). */
+.rm-dcell { display: inline-flex; align-items: center; justify-content: flex-end; gap: 0.625rem; }
+/* 7ch holds the widest label a weight can take ("−100.0%" in the mono
+   figures), so a "−45.0%" beside a "+7.0%" no longer pushes its strip left. */
+.rm-dcell .alp__mv { flex: none; min-width: 7ch; }
+.rm-dbar { position: relative; flex: none; width: 4rem; height: 0.75rem; }
+.rm-dbar::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--color-border-light); }
+.rm-dbar__f { position: absolute; top: calc(50% - 2px); height: 4px; width: calc(var(--dw, 0) * 50%); }
+.rm-dbar.up .rm-dbar__f { left: 50%; background: var(--color-green); }
+.rm-dbar.down .rm-dbar__f { right: 50%; background: var(--color-warn); }
+.rm-dbar.flat .rm-dbar__f { display: none; }
+/* A phone keeps the signed number and lets the strip go: the column has no
+   room for both, and the number carries the figure. */
+@media (max-width: 640px) { .rm-dbar { display: none; } }
+@media (forced-colors: active) { .rm-dbar__f { background: CanvasText; } }
 /* ── The review band's lower half ────────────────────────────────────────
    Shared by the subject page's latest review and the session page. */
 /* OUTCOME leads the band: what the session decided, then the signal and the
@@ -1806,17 +1827,16 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
    the mono face its neighbours do, not the label's sans (RM-225). A list of
    names (who has not filed) stays at reading size. */
 .rr-meta__i:not(.rr-meta__i--list) > .rr-lnk { font-family: var(--font-mono); font-weight: 500; font-variant-numeric: tabular-nums; }
-/* A copy button beside a figure in the strip (a member's referral code): the
-   footer's outlined Copy, sized to the row, with a square copy mark. */
-.rr-copy { display: inline-flex; align-items: center; gap: 0.375rem; min-height: 1.75rem; padding: 0 0.5rem;
-  border: 1px solid var(--color-border-light); border-radius: 0; background: transparent; color: var(--color-text-soft);
-  font-family: var(--font-mono); font-size: 0.625rem; font-weight: 500; text-transform: uppercase; letter-spacing: 0.1em;
-  cursor: pointer; transition: border-color 100ms var(--ease-out-expo), color 100ms var(--ease-out-expo); }
-.rr-copy:hover, .rr-copy.is-copied { border-color: var(--color-text); color: var(--color-text); }
-.rr-copy__i { width: 0.75rem; height: 0.75rem; flex: none; }
-/* Copy turning to Copied must not move the row (David, 5 Dec): the label
-   keeps the longer word's width. */
-.rr-copy > span:last-child { min-width: calc(6ch + 0.6em); text-align: left; }
+/* Copy, everywhere (David, 8 Dec 2026: no icon, no box, no exclamation): a
+   quiet mono word beside what it copies, brighter on hover, reading
+   "Copied" for two seconds. The label keeps the longer word's width so the
+   row never moves (David, 5 Dec). Same look as the footer's and the docs'. */
+.rr-copy { display: inline-flex; align-items: center; border: 0; border-radius: 0; background: none; padding: 0.25rem 0; min-height: 0;
+  font-family: var(--font-mono); font-size: 0.6875rem; font-weight: 400; text-transform: uppercase; letter-spacing: 0.08em;
+  color: var(--color-text-muted); cursor: pointer; transition: color 160ms var(--ease-out-expo); }
+.rr-copy:hover, .rr-copy:focus-visible { color: var(--color-text); }
+.rr-copy.is-copied { color: var(--color-text-soft); }
+.rr-copy > span:last-child { min-width: 6ch; text-align: left; }
 .rr-meta__i i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
 /* The live mark stays square beside the round regime dot it would inherit. */
 .rr-meta__i .rm-pulse { width: 0.4rem; height: 0.4rem; border-radius: 0; }
@@ -2139,6 +2159,26 @@ a.sv__vfy { text-decoration: none; }
    (the Role tip on /swarm). Under 700px the bubble is position: fixed and a
    scroll container no longer clips it, as on the regime dashboard's panels. */
 @media (min-width: 700px) { .rr-tablewrap--tips { overflow: visible; } }
+/* The swarm pages and /model-portfolio scroll a wide table in its own box up
+   to 1280px, where their column reaches its full 1232px. Measured, not
+   guessed: a session's analysts' views with five sleeves needs 1144px, so at
+   768 it spilled past its box and the page clipped Would trade and View, at
+   1024 still View; the subject page's signed views needed 1018px and its
+   session list 813px. From 1280 every one of them fits. In a box that
+   scrolls a tip's bubble is fixed to the window and placed by
+   lib/tooltip.js, so the box never slices it. */
+@media (min-width: 700px) and (max-width: 1279px) {
+  :is(.sw, .sbj, .sma, .sn, .tk, .mb, .jg, .mpf) .rr-tablewrap--tips { overflow-x: auto; }
+}
+/* A tip's tap area reaches 12px past its trigger. In a table's last column it
+   stops at the cell's edge, or a table that fits its box could still be
+   swiped 2 to 12px into blank space (12 on a phone, whose last cells have no
+   right padding). The last cell is the one with no cell after it: an x-if's
+   <template> can follow it, so :last-child would miss it. */
+.rr-tablewrap :is(th, td):not(:has(~ :is(th, td))) .rm-tip__btn::before { right: 0; }
+/* Below the last row likewise: 2px past it gave a member's record a box that
+   scrolled up and down. */
+.rr-tablewrap :is(tbody, tfoot) tr:not(:has(~ tr)) .rm-tip__btn::before { bottom: 0; }
 .rr-table { width: 100%; min-width: 44rem; border-collapse: collapse; text-align: left; }
 .rr-table th, .rr-table td { padding: 0.75rem 0.625rem; border-bottom: 1px solid var(--color-border); font-size: 0.875rem; vertical-align: middle; }
 .rr-table thead th { background: var(--color-surface); font-family: var(--font-mono); font-size: 0.6875rem; font-weight: 400; color: var(--color-text-soft); vertical-align: bottom; }
@@ -2797,9 +2837,8 @@ a.sv__vfy { text-decoration: none; }
 @media (min-width: 700px) {
   .sbj .rm-tip__bub { width: min(24rem, 80vw); max-width: min(24rem, calc(100vw - 2rem)); }
   .sbj #latest .rr-block .rm-tip__bub { width: min(31rem, 80vw); max-width: min(31rem, calc(100vw - 2rem)); }
-  .sbj #latest .sbj__lens .rm-tip__bub { width: min(40rem, 80vw); max-width: min(40rem, calc(100vw - 2rem)); }
 }
-/* Judge, swarm view, disagreements: three ruled cells, stacked on a phone. */
+/* Judge, swarm stance, disagreements: three ruled cells, stacked on a phone. */
 .sbj__three { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); margin-top: 1.5rem; border: 1px solid var(--color-border); }
 .sbj__three > div { padding: 1.25rem 1.5rem; border-right: 1px solid var(--color-border); }
 .sbj__three > div:last-child { border-right: 0; }
@@ -2848,40 +2887,36 @@ a.sv__vfy { text-decoration: none; }
   .rr-lede-box ~ .rr-links { margin-top: 0.75rem; }
 }
 /* The latest session, the page's lead (David, 4 Dec): /swarm's one-line live
-   strip while a session collects, then the ring and its sleeves beside the
-   judge's call, then the signed views. */
+   strip while a session collects, then the swarm recommendation as a ring
+   beside the table that sets it against the targets (.mpf__mix, as
+   /model-portfolio draws its targets, David 8 Dec), the judge's call beside
+   them, then the signed views. */
 .sma__live { margin: 0 0 1.75rem; }
-.sma__lead { display: grid; grid-template-columns: 11.5rem minmax(0, 15rem) minmax(0, 1fr); gap: 1.5rem 2.75rem; align-items: center; }
-.sma__ring .sv__wdonut { width: 11.5rem; height: 11.5rem; }
-/* Collecting: the ring is the views so far, drawn lighter until it publishes. */
-.sma__ring.is-partial circle[data-mark="series"] { opacity: 0.55; }
-.sma__ring figcaption b { font-size: 1.125rem; }
-.sma__legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
-.sma__legend li { display: grid; grid-template-columns: 0.5rem minmax(0, 1fr) auto; align-items: center; gap: 0.625rem; font-size: 0.9375rem; color: var(--color-text-soft); }
-.sma__legend i { width: 0.5rem; height: 0.5rem; }
-.sma__legend b { font-family: var(--font-mono); font-weight: 500; color: var(--color-text); font-variant-numeric: tabular-nums; }
+.sma__lead { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 17rem); gap: 1.5rem 2.75rem; align-items: center; }
 .sma__call { padding-left: 2.75rem; border-left: 1px solid var(--color-border); }
 .sma__call .rr-advice__l { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin: 0; }
 .sma__call .rr-note { margin-top: 0.75rem; }
 .sma__quote { margin: 0.875rem 0 0; font-size: 0.9375rem; line-height: 1.6; color: var(--color-text); }
 .sma__latest .sma__views { margin-top: 2.5rem; }
-@media (max-width: 960px) {
-  .sma__lead { grid-template-columns: 11.5rem minmax(0, 1fr); }
-  .sma__call { grid-column: 1 / -1; padding: 1.5rem 0 0; border-left: 0; border-top: 1px solid var(--color-border); }
+/* The table is a few short columns, so it fits its column at any width. */
+.sma .mpf__targets { min-width: 0; }
+@media (max-width: 1120px) {
+  .sma__lead { grid-template-columns: minmax(0, 1fr); }
+  .sma__call { padding: 1.5rem 0 0; border-left: 0; border-top: 1px solid var(--color-border); }
 }
-@media (max-width: 560px) { .sma__lead { grid-template-columns: minmax(0, 1fr); justify-items: start; } }
+/* On a phone a sleeve's name wraps beside its swatch and the headings wrap,
+   as the reference's do; figures never break. */
+@media (max-width: 640px) {
+  .sma .mpf__targets th, .sma .mpf__targets td { padding-inline: 0.3125rem; }
+  .sma .mpf__targets thead th, .sma .rr-table.mpf__targets tbody th { white-space: normal; }
+  .sma .mpf__targets thead .rm-tip--label { display: inline; white-space: normal; }
+  .sma .mpf__targets thead .rm-tip__btn--text { white-space: normal; text-align: inherit; }
+}
 @media (prefers-reduced-motion: reduce) {
   .sbj__ring circle[data-token], .sbj__legend li, .sbj__hold tbody tr { transition: none; }
 }
 .sbj .rr-vfy .sv__vfy-label { text-transform: none; }
 .sbj__metabadge { display: flex; align-items: center; }
-/* A declared lens can run to a paragraph: one line, cut on the button only so
-   its tip (a sibling) is never clipped; the whole lens is in the tip. */
-.sbj__lens .rm-tip { max-width: 100%; }
-.sbj__lens-t { display: block; max-width: 24rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-.sbj__lens--plain .sbj__lens-t { text-decoration: none; cursor: default; }
-.sbj__lens--plain .rm-tip__bub { display: none; }
-@media (max-width: 700px) { .sbj__lens-t { max-width: 14rem; } }
 /* A table that scrolls on a phone holds its screen-reader labels too. */
 .sbj .rr-tablewrap { position: relative; }
 .sbj__hold tbody th { white-space: nowrap; }
@@ -2895,7 +2930,8 @@ a.sv__vfy { text-decoration: none; }
 .sma .rr-vfy .sv__vfy-label { text-transform: none; }
 /* The scroll box holds its table's positioned marks, so a phone does not scroll sideways. */
 .sma .rr-tablewrap { position: relative; }
-.sma .rm-tip__bub { width: min(24rem, 80vw); max-width: min(24rem, calc(100vw - 2rem)); }
+/* Wider bubbles on a desktop; a phone's are pinned across the screen (components.css). */
+@media (min-width: 700px) { .sma .rm-tip__bub { width: min(24rem, 80vw); max-width: min(24rem, calc(100vw - 2rem)); } }
 /* A badge that explains itself: the badge is the tooltip's trigger. */
 .sma__tipbadge > .rm-tip__btn--text { display: inline-flex; text-decoration: none; cursor: help; }
 .sma__muted { color: var(--color-text-muted); }
@@ -2955,8 +2991,6 @@ a.sv__vfy { text-decoration: none; }
 /* Advice only: the memo's footnote (David, 5 Dec). */
 .sbj__advice { display: flex; align-items: center; gap: 0.5rem; margin: auto 0 0; padding-top: 0.25rem; font-size: 0.75rem; line-height: 1.5; color: var(--color-text-muted); }
 .sbj__advice .rm-tip { margin-left: 0; }
-/* The same footnote closing a swarm page, where its disclaimer was. */
-.sbj__advice.rr-advice-foot { margin: 3rem 0 0; padding-top: 1.1rem; border-top: 1px solid var(--color-border); }
 /* The roster: every seat. A segment per seat in the stance filed (a meter,
    so a bar, not a dot), then each seat as a round dot, its stance and when
    it filed, its confidence and the signed view. */
@@ -3112,6 +3146,9 @@ a.sv__vfy { text-decoration: none; }
 .mpf .rr-table .mpf__holds-sm { display: none; }
 /* A sleeve's swatch and name hold one line beside what it holds. */
 .mpf .mpf__targets tbody th { white-space: nowrap; }
+/* Where the name wraps (a phone), it wraps beside its swatch. */
+.mpf__sleeve { display: inline-flex; align-items: baseline; }
+.mpf__sleeve > i { flex: none; }
 .mpf__status { margin: 1rem 0 0; padding: 0.875rem 1rem; border: 1px solid var(--color-border); background: var(--color-surface);
   font-size: 0.875rem; line-height: 1.6; color: var(--color-text); }
 .mpf__more { margin: 1rem 0 0; font-size: 0.875rem; }
@@ -3163,10 +3200,11 @@ a.sv__vfy { text-decoration: none; }
 .mpf__adv.is-none { background: transparent; border: 1px solid var(--color-text-muted); }
 .mpf__adv.is-on { transform: scale(1.8); }
 .rr-area__legend .mpf__adv, .mpf__tipadv .mpf__adv { position: static; margin: 0; flex: none; }
-/* The change opened under its row: the same bar twice (.rm-mix, the swarm
-   pages' comparison), After solid and first, Before under it at the
-   comparison's 40% fill (David, 4 Dec: where it came from, less prominent),
-   then each sleeve's weight before and after and its change on one line. */
+/* The change opened under its row: each sleeve's weight before and after,
+   and the change as the signed strip (.rm-dcell), one table with one scale
+   (David, 8 Dec 2026: a comparison of two mixes is a table of signed
+   changes; the paired stacked bars are retired). The swarm page's session
+   rows open the same way (.sma__chg). */
 /* It grows open (its one row from 0fr, its padding from 0) and folds shut
    the same way (.is-folding, held on screen by lib/fold.js), so the rows
    under it slide rather than jump. */
@@ -3177,20 +3215,25 @@ a.sv__vfy { text-decoration: none; }
 .mpf__chg.is-folding { animation: mpf-chg-fold 240ms cubic-bezier(0.4, 0, 0.2, 1) both; }
 @keyframes mpf-chg-open { from { grid-template-rows: 0fr; padding-block: 0; opacity: 0; } }
 @keyframes mpf-chg-fold { to { grid-template-rows: 0fr; padding-block: 0; opacity: 0; } }
-.mpf__chg .rm-mix { margin: 0; }
-.mpf__chg .rm-mix__row { grid-template-columns: 4.5rem minmax(0, 1fr); }
-.mpf__chg .rm-mix__seg { cursor: default; }
-/* A phone's bar is too narrow to print a sleeve under 20% whole; the bar's
-   accessible name carries every figure. */
-@container (max-width: 460px) { .mpf__chg .rm-mix__bar .mpf__seg--md { color: transparent; } }
-.mpf__chgfigs { display: flex; flex-wrap: wrap; gap: 0.375rem 1.5rem; margin: 1rem 0 0; font-size: 0.875rem; color: var(--color-text-soft); }
-.mpf__chgfigs > span { display: inline-flex; align-items: center; gap: 0.5rem; }
-.mpf__chgfigs i { width: 0.5rem; height: 0.5rem; flex: none; }
-.mpf__chgfigs b { font-family: var(--font-mono); font-weight: 500; color: var(--color-text); font-variant-numeric: tabular-nums; }
-/* Each sleeve's weight before and after, then the change. */
-.mpf__chgval { font-family: var(--font-mono); font-size: 0.8125rem; color: var(--color-text-soft); font-variant-numeric: tabular-nums; }
-.mpf__chgfigs b.alp__mv.up { color: var(--color-green); }
-.mpf__chgfigs b.alp__mv.down { color: var(--color-warn); }
+/* The table sits on the card's surface: no head band, no row hover, its
+   columns as wide as their figures. */
+.mpf__chgtab { width: auto; min-width: 0; }
+.mpf__chgtab thead th { background: none; }
+.mpf__chgtab tbody tr:hover { background: none; }
+.mpf__chgtab th, .mpf__chgtab td { white-space: nowrap; }
+.mpf__chgtab th:first-child { padding-left: 0; }
+.mpf__chgtab .q { padding-left: 2.5rem; }
+/* The primary column's figure is bold, as .mpf__targets prints it. */
+.mpf__chgtab b { font-weight: 700; }
+/* A phone's card holds the four columns: the name wraps beside its swatch,
+   the figures never do, and the strip gives way to the signed number. */
+@media (max-width: 640px) {
+  .mpf__chgtab { width: 100%; }
+  .mpf__chgtab th, .mpf__chgtab td { padding-right: 0.3125rem; }
+  .mpf__chgtab .q { padding-left: 0.5rem; }
+  .mpf__chgtab tbody th { white-space: normal; }
+  .sma .mpf__chg { padding-inline: 1rem; }
+}
 .mpf__chgnote { margin: 0.75rem 0 0; font-size: 0.8125rem; color: var(--color-text-muted); }
 /* The first session has its own column, folded into the detail on a phone. */
 .mpf__regcell > span { display: inline-flex; align-items: center; gap: 0.5rem; }
@@ -3198,7 +3241,7 @@ a.sv__vfy { text-decoration: none; }
 .mpf__muted { color: var(--color-text-muted); }
 /* Target changes leads; a row opens its change in place, and the chart's
    tab for it lights. On a phone the table keeps the date and the largest
-   change; the sleeves' weights are the opened change's bars. */
+   change; the sleeves' weights are the opened change's table. */
 .mpf__chgrow { cursor: pointer; }
 .mpf__chgrow:hover > * { background: var(--color-surface); }
 .mpf__rowpick { display: inline-flex; align-items: center; gap: 0.625rem; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
@@ -3212,7 +3255,7 @@ a.sv__vfy { text-decoration: none; }
 .mpf__changes tr.is-on > * { background: var(--color-surface); }
 @media (prefers-reduced-motion: reduce) {
   .mpf__bands svg, .mpf__chg, .mpf__chg.is-folding { animation: none; }
-  .mpf__chg .rm-mix__seg, .mpf__chev, .mpf__rule, .mpf__mark, .mpf__adv { transition: none; }
+  .mpf__chev, .mpf__rule, .mpf__mark, .mpf__adv { transition: none; }
 }
 .mpf__changes td.is-empty { color: var(--color-text-muted); }
 /* Wide: it scrolls inside its box on a phone, each cell on one line. */
@@ -3296,6 +3339,12 @@ a.sv__vfy { text-decoration: none; }
   .mpf .rr-table .mpf__holds-sm { display: block; white-space: normal; color: var(--color-text-soft); font-size: 0.8125rem; margin-top: 0.25rem; }
   .mpf .mpf__targets tbody th { white-space: normal; }
   .mpf .mpf__targets th, .mpf .mpf__targets td { padding-inline: 0.3125rem; }
+  /* With the swarm pages' rules (the last column ends at the table's edge,
+     below) the Total row's 100.0% under Current still left the table 3px
+     wider than a 360px screen's 312px column. The sleeve's names give up
+     their right padding: the figures beside them are right-aligned, so the
+     gap between the two never closes. */
+  .mpf .mpf__targets tr > :first-child { padding-right: 0; }
   .mpf .mpf__changes { min-width: 0; }
   .mpf .mpf__changes th, .mpf .mpf__changes td { white-space: normal; }
   .mpf .mpf__chg { max-width: none; padding-inline: 1rem; }
@@ -3472,7 +3521,6 @@ a.sv__vfy { text-decoration: none; }
 .vlt__facts .rr-dl > div.is-long { grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
 .vlt__facts .rr-dl > div.is-long dd { text-align: left; color: var(--color-text-soft); line-height: 1.55; }
 .vlt__facts .vlt__addr a { font-family: var(--font-mono); font-size: 0.8125rem; }
-.vlt__facts .rr-copy { min-height: 1.375rem; padding: 0 0.375rem; }
 .vlt__none { margin: 0.625rem 0 0; font-size: 0.875rem; color: var(--color-text-muted); }
 .vlt__legal { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); gap: 0.75rem 3rem; }
 .vlt__legal p { margin: 0; font-size: 0.875rem; line-height: 1.65; color: var(--color-text-muted); }
@@ -3503,41 +3551,7 @@ a.sv__vfy { text-decoration: none; }
 }
 
 /* ── Shared patterns (RM-225, the 30 Nov swarm handoff) ─────────────────────
-   Weights against the targets in force (the swarm average, or one analyst's
-   view): the same bar twice. The comparison draws its fills at 40%, so it
-   reads as the same thing, not yet applied. One pattern on every page that
-   compares weights. Each segment sets --c to its sleeve's hue. */
-.rm-mix { display: flex; flex-direction: column; gap: 0.75rem; margin: 1rem 0 0; }
-.rm-mix__row { display: grid; grid-template-columns: 12rem 1fr; align-items: center; gap: 1rem; }
-.rm-mix__k { display: flex; flex-direction: column; gap: 0.25rem; }
-.rm-mix__na { font-family: var(--font-sans); font-size: 0.8125rem; letter-spacing: 0; text-transform: none; color: var(--color-text-soft); }
-.rm-mix__bar { display: flex; height: 2rem; gap: 2px; min-width: 0; container-type: inline-size; }
-/* A small segment's figure, on a bar too narrow to hold it whole. */
-@container (max-width: 700px) { .rm-mix .rm-mix__bar .rm-mix__seg--sm { color: transparent; } }
-.rm-mix__seg { box-sizing: border-box; min-width: 0; display: flex; align-items: center; justify-content: center; overflow: hidden;
-  font-family: var(--font-mono); font-size: 0.75rem; background: var(--c); color: var(--color-void); cursor: pointer; transition: opacity 240ms var(--ease-out-expo); }
-.rm-mix__row--cmp .rm-mix__seg { background: color-mix(in srgb, var(--c) 40%, transparent); color: var(--color-text); }
-.rm-mix__legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin: 1.25rem 0 0; }
-.rm-mix__legend span { display: inline-flex; align-items: center; gap: 0.5rem; }
-.rm-mix__legend i { display: inline-block; width: 0.625rem; height: 0.625rem; }
-.rm-mix + .rr-tablewrap, .rm-mix__legend + .rr-tablewrap { margin-top: 2rem; }
-@media (max-width: 640px) { .rm-mix__row { grid-template-columns: 1fr; gap: 0.375rem; } }
-
-/* The bars keep the ring's explorer (lib/sleeve-explorer.js): a sleeve in
-   focus holds its colour in both bars and the legend, the rest recede on a
-   transition, and its breakdown opens below (.rr-x__drawer). */
-.rm-mix__seg.is-muted { opacity: 0.26; }
-.rm-mix__key { display: inline-flex; align-items: center; gap: 0.5rem; margin: 0 -0.5rem; padding: 0.25rem 0.5rem;
-  border: 1px solid transparent; border-radius: 0; background: none; color: inherit; font: inherit; cursor: pointer;
-  transition: opacity 240ms var(--ease-out-expo), background-color 240ms var(--ease-out-expo), border-color 240ms var(--ease-out-expo); }
-.rm-mix__key.is-muted { opacity: 0.55; }
-.rm-mix__key.is-active { background: var(--color-surface); border-color: var(--color-border); color: var(--color-text); opacity: 1; }
-.rm-mix__key:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
-.rm-mix__figs { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin: 0; font-size: 0.875rem; color: var(--color-text-muted); }
-.rm-mix__figs b { margin-left: 0.375rem; font-family: var(--font-mono); font-weight: 500; color: var(--color-text); font-variant-numeric: tabular-nums; }
-@media (prefers-reduced-motion: reduce) { .rm-mix__seg, .rm-mix__key { transition: none; } }
-
-/* A badge that explains itself on hover: the tooltip's button, drawn as the
+   A badge that explains itself on hover: the tooltip's button, drawn as the
    badge and nothing else. */
 .rr-badgebtn { width: auto; height: auto; display: inline-flex; padding: 0; border: 0; border-radius: 0; background: none; cursor: help; text-decoration: none; }
 
@@ -3545,15 +3559,24 @@ a.sv__vfy { text-decoration: none; }
 /* ── /swarm (RM-225) ─────────────────────────────────────────────────────── */
 .sw__sub { font-family: var(--font-sans); font-size: 0.8125rem; letter-spacing: 0; text-transform: none; }
 .sw__asides { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; }
-.sw__headline { font-family: var(--font-sans); font-weight: 500; font-size: 2rem; line-height: 1.15; margin: 0.25rem 0 0.625rem; }
-.sw__why { margin-bottom: 0.5rem; }
 .sw__blurb { display: block; margin-top: 0.25rem; font-size: 0.8125rem; font-weight: 400; color: var(--color-text-soft); }
-.sw__cta { margin-top: 1.75rem; }
-/* The model portfolio's session in progress, under its latest result. */
-.sw__now { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 1rem 2rem;
-  margin-top: 2rem; padding-top: 1.25rem; border-top: 1px solid var(--color-border); }
-.sw__now-t { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.875rem; margin: 0; font-size: 0.9375rem; color: var(--color-text); }
-.sw__now-t b { font-family: var(--font-mono); font-weight: 500; }
+/* The model portfolio in one row (David, 8 Dec 2026: one heading, no
+   competing strips), laid out as its subject page's (.sma__lead): the
+   swarm recommendation against the targets, a ring and a table, then the
+   latest session's facts in one column, each key against its value. */
+.sw__call-h { margin: 0 0 0.375rem; font-size: 0.9375rem; line-height: 1.5; }
+.sw__facts > div { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; padding: 0.625rem 0; font-size: 0.875rem; }
+.sw__facts dd { text-align: right; }
+/* A badge keeps the table's height: the row's line height would add 7px. */
+.sw__facts .sv__stance-badge { line-height: 1; }
+/* Under the table (641 to 1120px, where .sma__lead stacks) the facts read
+   across, key over value, rather than a key and its value a page apart. */
+@media (min-width: 641px) and (max-width: 1120px) {
+  .sw__facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 1.5rem; }
+  .sw__facts > div { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0.375rem; padding: 0.25rem 0 0; border-bottom: 0; }
+  .sw__facts dd { text-align: left; }
+}
+.sw__num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .sw__judges { margin-top: 2.25rem; }
 .sw__join { display: flex; align-items: center; }
 /* The advice sentence fits two lines (RM-225: widen before a third). */
@@ -3586,7 +3609,7 @@ a.sv__vfy { text-decoration: none; }
 }
 /* A stacked row has no headings, so the count carries its unit there. */
 .sw__unit { display: none; }
-@media (max-width: 640px) { .sw__headline { font-size: 1.5rem; } .sw__unit { display: inline; } .sw .rr-stack td.rr-hist__subj, .sw .rr-stack td.rr-hist__subj a { white-space: normal; } }
+@media (max-width: 640px) { .sw__unit { display: inline; } .sw .rr-stack td.rr-hist__subj, .sw .rr-stack td.rr-hist__subj a { white-space: normal; } }
 
 /* ── /swarm/apply (RM-225, board SwarmFinalApply) ───────────────────────────
    Agent-first: one prompt, three steps, two roles, then the ways on. */
@@ -3701,14 +3724,9 @@ a.sv__vfy { text-decoration: none; }
 .mb__lv .rm-sphase { font-size: 0.625rem; }
 .mb__quote { margin-top: 1.5rem; }
 .mb__quote + .rr-list { margin-top: 0.75rem; }
-/* The latest view's weights: the table under the bars follows the sleeve in
-   focus, as the bars and the legend do. */
-.mb__mixtable { margin-top: 1.5rem; }
-.mb__mixtable tbody tr { cursor: pointer; transition: opacity 180ms var(--ease-out-expo), background-color 180ms var(--ease-out-expo); }
-.mb__mixtable tbody tr.is-muted { opacity: 0.55; }
-.mb__mixtable tbody tr.is-active { background: var(--color-surface); }
-.mb__sleeve { display: inline-flex; align-items: center; gap: 0.5rem; }
-.mb__sleeve i { display: inline-block; width: 0.5rem; height: 0.5rem; flex: none; }
+/* The latest view's weights: its ring beside the table, as /model-portfolio
+   draws its targets (.mpf__mix); a row in focus is the reference's. */
+.mb__mix { margin-top: 1.5rem; }
 /* A signature that did not check out says so, quietly, under its stance. */
 .mb__unv { display: block; margin-top: 0.25rem; font-family: var(--font-mono); font-size: 0.6875rem; font-weight: 500; color: var(--color-warn); }
 .mb__table th small, .mb__table td small { display: block; }
@@ -3722,7 +3740,6 @@ a.sv__vfy { text-decoration: none; }
   .mb .mb__table { min-width: 0; }
   .mb .mb__table th, .mb .mb__table td, .mb .mb__table a { white-space: normal; }
 }
-@media (prefers-reduced-motion: reduce) { .mb__mixtable tbody tr { transition: none; } }
 
 /* ── The signed view (RM-225, swarm/take.html) ─────────────────────────────── */
 /* Crumbs that come and go with the session: their parts join the row. */
@@ -3733,16 +3750,13 @@ a.sv__vfy { text-decoration: none; }
 .tk .rm-tip__bub { width: min(24rem, 80vw); max-width: min(24rem, calc(100vw - 2rem)); }
 @media (max-width: 699px) { .tk .rm-tip__bub { width: auto; max-width: none; } }
 .tk__superseded { margin: 1.25rem 0 0; padding: 0.75rem 1rem; border: 1px solid var(--color-border); font-size: 0.875rem; }
-.tk .rm-mix + .rr-tablewrap, .tk .rm-mix__legend + .rr-x__drawer + .rr-sr + .rr-tablewrap { margin-top: 2rem; }
-.tk .rr-x + .rr-tablewrap { margin-top: 1.5rem; }
-.tk__weights th i { display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.625rem; vertical-align: 0.05em; }
+.tk__weights th i { display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.5rem; vertical-align: 0.05em; }
 .tk__since { margin-top: 1rem; }
 .tk__part-sec + .tk__part-sec { margin-top: 1.75rem; }
 .tk__h { margin: 0 0 0.25rem; }
 .tk__more { display: inline-block; margin-top: 0.75rem; }
 .tk__sw { display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.5rem; vertical-align: 0.05em; }
 .tk__holds { font-size: 0.8125rem; color: var(--color-text-muted); }
-.tk__notes { margin-top: 2rem; }
 .tk__fp { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
 /* An id is one unbreakable token; on a phone it wraps rather than widening the page. */
 .tk__id, .tk__fp .rr-mono { overflow-wrap: anywhere; white-space: normal; }
@@ -3757,10 +3771,14 @@ a.sv__vfy { text-decoration: none; }
 @media (max-width: 640px) { .as-views td.q { text-align: left; } }
 
 /* ── Session page (RM-225, the 30 Nov swarm handoff) ──────────────────────
-   Outcome, where the views agree, the analysts' views, the briefing. The
-   bars are the shared .rm-mix with the ring's explorer. */
+   Outcome, where the views agree, the analysts' views, the briefing. */
 .sn .rm-tip__bub { width: min(24rem, 80vw); max-width: min(24rem, calc(100vw - 2rem)); }
 .sn .rr-table thead th .rm-tip--label { display: inline-block; white-space: nowrap; }
+/* The "Since" head is held at its widest ("Since Nov 30", 12ch of the mono
+   head) from first paint, so the column reserved while the session before
+   loads ("Since –") keeps every column in place when its date lands. */
+.sn__since .rm-tip__btn--text { display: inline-block; min-width: 12ch; text-align: right; }
+.sn__cmp td.sn__since .alp__mv { min-width: 7ch; }
 .sn .rr-split--one { grid-template-columns: minmax(0, 1fr); }
 .sn__dot { display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.5rem; flex: none; vertical-align: 0.05em; }
 .rr-meta__i > i.sn__dot { width: 7px; height: 7px; margin-right: 0; border-radius: 50%; }
@@ -3772,10 +3790,15 @@ a.sv__vfy { text-decoration: none; }
 .sn__concerns { margin-top: 0.25rem; }
 .sn__more { display: inline-block; margin-top: 0.75rem; }
 .sn__muted { color: var(--color-text-muted); }
-.sn__bars, .sn__nodata { margin-top: 2.5rem; }
-.sn__cmp { margin-top: 2rem; }
+.sn__mix, .sn__nodata { margin-top: 2.5rem; }
 .sn__gap { margin-top: 2rem; }
 .sn__moves b { font-family: var(--font-mono); font-weight: 500; }
+/* The outcome word holds its line and its width while it is undecided: an
+   empty inline block keeps the line box, so the word lands without moving
+   the line under it. */
+.sn__lens { display: inline-block; min-width: 9ch; }
+/* Over the agreement table: what its weights are counted from. */
+.sn__counted { margin: 0 0 0.75rem; }
 .sn__tally { margin: 0 0 1.25rem; }
 .sn__agree td, .sn__agree th { vertical-align: top; }
 .sn__q { margin-top: 2rem; }
@@ -3793,8 +3816,9 @@ a.sv__vfy { text-decoration: none; }
 @media (max-width: 699px) {
   .sn .rm-tip__bub { width: auto; max-width: none; }
   /* A seal's line on a phone hangs from the screen's edges, as every tip does
-     there, so a hidden one never widens the table it sits in. */
-  .sn__vfy .sv__vfy-tip, .sn__seal .sv__vfy-tip { position: fixed; left: 12px; right: 12px; top: auto; bottom: auto; width: auto; max-width: none; }
+     there, so a hidden one never widens the table it sits in, and a signed
+     view's seals (its facts strip, its Signature row) never open off the left. */
+  .sn__vfy .sv__vfy-tip, .sn__seal .sv__vfy-tip, .tk .sv__vfy-tip { position: fixed; left: 12px; right: 12px; top: auto; bottom: auto; width: auto; max-width: none; }
 }
 @media (max-width: 640px) {
   .sn__wide { display: none; }
@@ -3806,34 +3830,62 @@ a.sv__vfy { text-decoration: none; }
 /* ── The judgement (RM-225, swarm/judgement.html) ──────────────────────────── */
 .jg .rm-tip__bub { width: min(24rem, 80vw); max-width: min(24rem, calc(100vw - 2rem)); }
 @media (max-width: 699px) { .jg .rm-tip__bub { width: auto; max-width: none; } }
-.jg__who { display: inline-flex; align-items: center; gap: 0.5rem; }
-.jg__concerns li { margin-bottom: 0.5rem; }
-.jg__differ { margin-top: 1.75rem; }
-.jg__topic { margin: 0.375rem 0 0; }
-.jg__q + .jg__q { margin-top: 1rem; }
-.jg__named { margin: 0.25rem 0 0; }
 .jg__rec { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; }
+/* The judgement as a memo (subject.html's card, David 5 Dec): the rationale
+   is the quote, clamped to five lines until a reader asks for the rest; each
+   split names the views it found apart. */
+.jg__memo { margin-top: clamp(1.5rem, 3vw, 2.25rem); }
+.jg__quote p.is-clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+.jg__more { margin-top: 0.75rem; }
+/* Words a model wrote, verbatim: an analyst's view, a judge's rationale. The
+   judgement memo's frame marks them as theirs, not the page's copy (David,
+   8 Dec 2026): a hairline box a step lighter, a mono heading naming who
+   wrote it, and a byline that says it is verbatim. */
+.rr-said { margin-top: 1rem; padding: clamp(1.25rem, 2.6vw, 2rem) clamp(1.25rem, 3vw, 2.5rem); border: 1px solid var(--color-border); background: var(--color-surface); }
+.rr-said__head { margin: 0 0 1.25rem; }
+.rr-said__head > p { margin: 0; }
+.rr-said > .tk__part-sec:first-of-type { margin-top: 0; }
+.rr-said .rr-prose:last-child, .rr-said .sv__take-body:last-child { margin-bottom: 0; }
+.rr-said__head + .sn__said, .rr-said__head + div > .sn__lead { margin-top: 0; }
+.sn__saidbox { margin-top: 1rem; padding: 1.25rem; }
+.sn__saidq { margin-top: 2rem; }
+.sn__saidq .sn__qpair:first-of-type { margin-top: 0; padding-top: 0; border-top: 0; }
+.mb__said { margin-top: 1.5rem; }
+/* An analyst's words read as a quote, as the judge's do (David, 8 Dec 2026):
+   italic, and each part of the view a row, its head a mono label in a narrow
+   column and its lines beside it, no dash markers, a hairline between parts.
+   On a phone the label sits over its lines. */
+.rr-said .sv__take-body, .rr-said .rr-list li, .rr-said .sn__said, .rr-said .sma__quote, .rr-said .sn__wordlist .rr-prose { font-style: italic; }
+.rr-said .tk__part-sec { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: 0.5rem 2rem; margin: 0; padding: 1.25rem 0 0; border-top: 1px solid var(--color-border); }
+.rr-said .tk__part-sec + .tk__part-sec { margin-top: 1.25rem; }
+.rr-said__head + .tk__part-sec, .rr-said__head + template + .tk__part-sec { padding-top: 0; border-top: 0; }
+.rr-said .tk__part-sec > .tk__h { grid-column: 1; margin: 0.3rem 0 0; font-family: var(--font-mono); font-size: 0.6875rem; font-weight: 400; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-text-muted); }
+.rr-said .tk__part-sec > .sv__take-body { grid-column: 2; margin: 0; }
+.rr .rr-said .sv__take-body ul, .rr .rr-said .rr-list { display: grid; gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
+.rr .rr-said .sv__take-body li, .rr .rr-said .rr-list li { padding-left: 0; }
+.rr .rr-said .sv__take-body li::before, .rr .rr-said .rr-list li::before { content: none; }
+.rr-said .sv__take-body p:last-child { margin-bottom: 0; }
+@media (max-width: 640px) {
+  .rr-said .tk__part-sec { grid-template-columns: minmax(0, 1fr); }
+  .rr-said .tk__part-sec > .tk__h, .rr-said .tk__part-sec > .sv__take-body { grid-column: 1; }
+}
+.mb__jq p.is-clamped { -webkit-line-clamp: 4; }
+.jg__splits small { display: block; margin-top: 0.375rem; font-size: 0.8125rem; line-height: 1.55; color: var(--color-text-soft); }
 .jg .rr-recnav > a:first-child { justify-self: start; }
-/* A phone keeps the analyst, its stance and the way to its view; the operator
-   is on the analyst's page. */
-@media (max-width: 640px) { .jg__wide { display: none; } .jg .jg__views { min-width: 0; } }
-.mb__mixtable thead th { white-space: nowrap; }
-/* On a phone the analyst's name carries the row: its mark steps aside so the
-   way to its view stays in the box. */
-@media (max-width: 640px) { .jg__views .sv__mmark { display: none; } .jg__views td:last-child { white-space: nowrap; } }
+/* "Where views differ" on a phone: the confidence head wraps in two lines
+   so the figure and the Read link stay in the table's box. */
+@media (max-width: 640px) {
+  .sn__q .rr-views-t { min-width: 0; }
+  .sn__q .rr-views-t thead .rm-tip__btn--text { white-space: normal; }
+  .sn__q .rr-views-t th, .sn__q .rr-views-t td { padding-inline: 0.3125rem; }
+  .sn__q .rr-views-t tr > :first-child { padding-left: 0; }
+  .sn__q .rr-views-t tr > :last-child { padding-right: 0; }
+}
 /* The session's tables and quotes draw a member's mark at 24px, as the board does. */
 .sn .sn__name .sv__avatar { width: 1.5rem; height: 1.5rem; flex: none; }
 .sn__wordlist .sn__name { padding-top: 0.125rem; }
 /* A table box clips what is positioned inside it (a member's mark), as on the subject pages. */
 .sn .rr-tablewrap { position: relative; }
-/* On a phone a sleeve keeps its swatch and its name on one line; the cells
-   close up so the four columns stay in the box. */
-@media (max-width: 640px) {
-  .tk__weights { min-width: 0; }
-  .tk__weights th[scope="row"] { white-space: nowrap; }
-  .tk__weights th, .tk__weights td { padding-left: 0.375rem; padding-right: 0.375rem; }
-  .tk__weights thead th { white-space: normal; }
-}
 /* A row's date stays on one line; on a phone the table scrolls in its box. */
 .mb .mb__table th[scope="row"], .mb .mb__table th[scope="row"] a { white-space: nowrap; }
 /* A view's seal beside its name: the mark alone, its word kept for screen
@@ -3872,33 +3924,50 @@ a.sv__vfy { text-decoration: none; }
   .mb .mb__table tbody td.rr-table__empty { flex: 1 1 100%; margin: 0; padding: 1.5rem 0; text-align: center; }
   .mb .mb__cnt { font-size: 0.8125rem; color: var(--color-text-soft); }
   .mb .mb__unit { display: inline; font-family: var(--font-sans); }
-  /* The sleeve table keeps its four columns, tighter, its name heading free to wrap. */
-  .mb .mb__mixtable th, .mb .mb__mixtable td { padding-left: 0.375rem; padding-right: 0.375rem; }
-  .mb .mb__mixtable thead th:nth-child(3) { white-space: normal; }
 }
 /* The facts strip's tips open below it at the page's width, so none covers the title. */
 .sn .rr-meta .rm-tip__bub { top: calc(100% + 8px); bottom: auto; }
 .sn__seal .sv__vfy-tip { top: calc(100% + 9px); bottom: auto; right: auto; left: 0; width: min(24rem, 80vw); max-width: min(24rem, calc(100vw - 2rem)); }
 /* A figure or a range never breaks across lines. */
 .sn .rr-table td.q, .sn .rr-table th.q { white-space: nowrap; }
+/* One mix is a ring, a comparison a table (David, 8 Dec 2026). A session's
+   swarm recommendation, a signed view's weights and a member's latest view
+   draw as /model-portfolio draws its targets (.mpf__mix, .mpf__targets,
+   .rm-dcell); these rules carry its table onto pages outside .mpf. The table
+   is a few short columns, so it fits its column at any width. */
+.sn .mpf__targets, .tk .mpf__targets, .mb .mpf__targets, .sw .mpf__targets { min-width: 0; }
+/* Where a row opens what the sleeve holds, it says so to the pointer, and
+   its name is the keyboard's way in, drawn as the name and nothing else. */
+.rr-x.mpf__mix .mpf__targets tbody tr { cursor: pointer; }
+.rr-x__pick { display: inline-flex; align-items: baseline; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rr-x__pick > i { flex: none; }
+.rr-x__pick:focus-visible { outline: 2px solid var(--color-text); outline-offset: 3px; }
+.tk__advice { margin-top: 1.25rem; }
+.tk__advice .rr-lnk { font-size: inherit; }
+/* On a phone a sleeve's name wraps beside its swatch, as the reference's
+   does, and every column stays: the headings wrap, and a table that still
+   does not fit scrolls inside its own box, never the page. */
+@media (max-width: 640px) {
+  .sn__since .rm-tip__btn--text { min-width: 0; }
+  /* The last column's figures end at the table's edge, so four columns fit
+     a 360px screen. */
+  .sn .mpf__targets tr > :last-child, .tk .mpf__targets tr > :last-child, .mb .mpf__targets tr > :last-child, .sw .mpf__targets tr > :last-child, .sma .mpf__targets tr > :last-child, .mpf .mpf__targets tr > :last-child { padding-right: 0; }
+  .sn .mpf__targets th, .tk .mpf__targets th, .mb .mpf__targets th, .sw .mpf__targets th { padding-inline: 0.3125rem; white-space: normal; }
+  .sn .mpf__targets td, .tk .mpf__targets td, .mb .mpf__targets td, .sw .mpf__targets td { padding-inline: 0.3125rem; }
+  .sn .mpf__targets thead th.q, .sw .mpf__targets thead th.q { white-space: normal; }
+  .sn .mpf__targets thead th .rm-tip--label, .tk .mpf__targets thead th .rm-tip--label, .mb .mpf__targets thead th .rm-tip--label, .sw .mpf__targets thead th .rm-tip--label { display: inline; white-space: normal; }
+  .sn .mpf__targets thead .rm-tip__btn--text, .tk .mpf__targets thead .rm-tip__btn--text, .mb .mpf__targets thead .rm-tip__btn--text, .sw .mpf__targets thead .rm-tip__btn--text { white-space: normal; text-align: inherit; }
+}
 /* One column when the outcome has no targets: no rule beside nothing. */
 .sn .rr-split--one > :last-child { border-left: 0; padding-left: 0; }
-/* The judge's column: the swarm's view, its words on an Update, any actions. */
+/* The judge's column: the swarm stance, its words on an Update, any actions. */
 .sn__tallyk { margin-right: 0.25rem; }
 .sn__said { margin-top: 0.75rem; }
-.sn__who { color: var(--color-text-muted); }
 .sn__acts { margin-top: 1.25rem; }
 /* Each judge's question opens under a rule; its answer sits beside it, unruled. */
 .sn__qpair { padding-top: 1.5rem; border-top: 1px solid var(--color-border); }
 /* The analysts' weights as one line under the name, on a phone only. */
 .sn__sum { display: none; }
-/* The seats still to file: one row after the views, a dashed seat as the
-   subject page's roster draws it, the count in muted text. */
-.sn__views tr.sn__open td { padding-top: 0.75rem; padding-bottom: 0.75rem; border-top: 1px dashed var(--color-border-light);
-  font-family: var(--font-sans); font-size: 0.875rem; color: var(--color-text-soft); }
-.sn__open i { display: inline-block; width: 0.625rem; height: 0.625rem; margin-right: 0.75rem; border: 1px dashed var(--color-text-muted);
-  border-radius: 50%; box-sizing: border-box; vertical-align: -1px; }
-.sn__open-fact { display: block; margin-top: 0.5rem; font-size: 0.8125rem; color: var(--color-text-soft); }
 @media (max-width: 640px) {
   .sn .rr-split--one > :last-child { border-top: 0; padding-top: 0; }
   /* The analysts' table stacks: name, stance and the way in on one line, its weights under them. */
@@ -3909,19 +3978,19 @@ a.sv__vfy { text-decoration: none; }
   .sn__views tbody th, .sn__views tbody td, .sn__views tfoot th, .sn__views tfoot td { padding: 0; border: 0; }
   .sn__views .sn__w, .sn__views tfoot td:empty:not(.sn__sum) { display: none; }
   .sn__views .sn__sum { display: block; grid-column: 1 / -1; font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-soft); }
-  .sn__views tr.sn__open td, .sn__views td.rr-table__empty { grid-column: 1 / -1; }
-  .sn__views tr.sn__open { border-bottom: 0; }
-  .sn__views tr.sn__open td { border-top: 0; padding: 0; }
+  .sn__views td.rr-table__empty { grid-column: 1 / -1; }
+  /* A long name wraps inside its own cell with its seal after it, so neither
+     runs under the stance; the stance's tap area stops at its own edge, or it
+     took the seal's pointer. */
+  .sn__views tbody th .sn__name { display: flex; min-width: 0; white-space: normal; }
+  .sn__views tbody th .sn__name > .rr-lnk { min-width: 0; overflow-wrap: anywhere; }
+  .sn__views .sn__st .rm-tip__btn::before { left: 0; }
   /* The agreement table stacks too, each figure under its own label. */
   .sn__agree .rr-table { min-width: 0; }
   .sn__agree thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .sn__agree tbody tr { display: block; padding: 0.625rem 0; border-bottom: 1px solid var(--color-border); }
   .sn__agree tbody th, .sn__agree tbody td, .sn__agree tbody td.q { display: block; padding: 0.125rem 0; border: 0; text-align: left; white-space: normal; }
   .sn__agree tbody tr:last-child, .sn__views tbody tr:last-child:not(:has(+ tr)) { border-bottom: 0; }
-  /* The outcome table's four columns fit a phone: headings wrap, figures never do. */
-  .sn__cmp thead th .rm-tip--label, .sn__cmp thead th .rm-tip__btn--text { white-space: normal; }
-  .sn__cmp th, .sn__cmp td { padding-left: 0.375rem; padding-right: 0.375rem; }
-  .sn__cmp tbody th { white-space: nowrap; }
   .sn__agree tbody td::before { content: attr(data-label); margin-right: 0.5rem; font-family: var(--font-mono); font-size: 0.6875rem;
     letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-text-muted); }
 }
@@ -3931,22 +4000,16 @@ a.sv__vfy { text-decoration: none; }
 .tk .rr-recnav > .tk__next, .jg .rr-recnav > .jg__next { justify-self: end; width: max-content; max-width: 100%; }
 /* One rule closes a block: the section's. A table, a fold or the pager that
    sits on one draws none of its own. */
-.jg .jg__views tbody tr:last-child > * { border-bottom: 0; }
-.jg .jg__prov { border-top: 0; }
-.jg .jg__prov + .rr-recnav { border-top: 0; }
-.tk .tk__notes > .rr-disc__btn { border-bottom: 0; }
 /* A regime read with nothing beside it keeps its terms by their values. */
 .tk .tk__brief--one .rr-dl { width: min(100%, 28rem); }
 /* The site's list marker, a short dash, in the analyst's words too. */
 .tk .sv__take-body ul, .jg .rr-prose ul { list-style: none; margin: 0.25rem 0 1rem; padding: 0; display: grid; gap: 0.375rem; }
 .tk .sv__take-body li, .jg .rr-prose li { position: relative; margin: 0; padding-left: 1rem; }
 .tk .sv__take-body li::before, .jg .rr-prose li::before { content: ""; position: absolute; left: 0; top: 0.8em; width: 0.375rem; height: 1px; background: var(--color-text-muted); }
-/* The seal's tip reads in two lines, as every tip on these pages does. */
-.tk .sv__vfy-tip { width: min(24rem, 80vw); max-width: min(24rem, calc(100vw - 2rem)); }
-.jg .jg__lead { margin: 0.75rem 0 0; color: var(--color-text-soft); }
-/* Every table fits a phone now, so its box has nothing to scroll: a hidden
-   tooltip (fixed to the viewport there) no longer adds an empty sideways scroll. */
-@media (max-width: 640px) { .mb .rr-tablewrap { overflow-x: clip; } }
+/* The seal's tip reads in two lines, as every tip on these pages does. A
+   phone pins it across the screen instead (with the session's seals above),
+   and lib/tooltip.js keeps it inside the window wherever it opens. */
+@media (min-width: 700px) { .tk .sv__vfy-tip { width: min(24rem, 80vw); max-width: min(24rem, calc(100vw - 2rem)); } }
 /* A table's last row leaves the dividing rule to whatever follows it. */
 .sn .rr-table tbody tr:last-child > th, .sn .rr-table tbody tr:last-child > td { border-bottom: 0; }
 /* A column only wide screens carry stays out of the flowed rows too. */
@@ -3975,6 +4038,10 @@ a.sv__vfy { text-decoration: none; }
 .sn__risk-ref { position: absolute; top: -0.25rem; bottom: 0; border-left: 1px dashed var(--color-text-muted); pointer-events: none; }
 .sn__risk-ref > span { position: absolute; bottom: 100%; left: 0.375rem; font-family: var(--font-mono); font-size: 0.625rem;
   letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-text-muted); white-space: nowrap; }
+/* Past the middle of the track the label hangs left of its line (the class is
+   set in session.html), so a regime that sets 95% keeps its figure inside
+   the column. */
+.sn__risk-ref--end > span { left: auto; right: 0.375rem; }
 .sn__risk-axis { display: flex; justify-content: space-between; gap: 0.5rem; margin-top: 0.375rem; font-family: var(--font-mono);
   font-size: 0.6875rem; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
 .sn__risk-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.5rem 2rem; margin-top: 1rem; }
@@ -3986,8 +4053,20 @@ a.sv__vfy { text-decoration: none; }
 .sn__risk-key-ref { width: 0; height: 0.875rem; border-left: 1px dashed var(--color-text-muted); }
 @media (max-width: 640px) {
   .sn__risk-row { grid-template-columns: minmax(0, 1fr); gap: 0.375rem; }
+  /* The row's label stacks over its track here, so the regime's label takes
+     a line of its own between them instead of printing over "Risk-on share". */
+  .sn__risk-plot:has(> .sn__risk-track > .sn__risk-ref) { padding-top: 1.25rem; }
 }
-@media (prefers-reduced-motion: reduce) { .sn__risk-dot { transition: none; } }
+/* The swing's row while the covariance loads (session.html): its track as a
+   flat bar the height of a dot, breathing as the page's skeletons do. */
+.sn__risk-row--wait .sn__risk-track::before { content: ""; position: absolute; inset: calc(50% - 6px) 0 auto; height: 12px;
+  background: var(--color-surface); animation: sv-skel 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .sn__risk-dot { transition: none; } .sn__risk-row--wait .sn__risk-track::before { animation: none; } }
 /* The signed view's third part: its risk under its weights, then its
    Allocation lines (RM-225, 2 Dec). */
-.tk__risk, .tk__alloc { margin-top: 1.5rem; }
+.tk__risk { margin-top: 1.5rem; }
+/* A fact's sub-line runs under its figure where the column is too narrow for
+   both, never past it: on a phone "sets 5.0%" was cut at the screen's edge.
+   The label and the figure each keep one line. */
+.tk__risk .rr-meta__i { flex-wrap: wrap; row-gap: 0.25rem; white-space: normal; }
+.tk__risk .rr-meta__i > .rm-tip, .tk__risk .rr-meta__i > b { white-space: nowrap; }

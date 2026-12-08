@@ -239,16 +239,20 @@ export function adviceOf(rs) {
 // reads as a safety claim about the vault. Hold is grey (nothing happens),
 // Update wears Beacon (it asks for action): .rr-advice-badge, 30 Nov 2026.
 // Swapping a word is this table.
-// What the call means, in one sentence on every subject: the model portfolio,
-// the vault, a treasury or a wallet (David, 30 Nov 2026, RM-225). It never
-// says the call "moves the model portfolio", nor that it waits for signers:
-// once #1813 ships an Update on the model portfolio applies itself.
-export const ADVICE_TIP = "Hold keeps the targets; Update rebalances to the swarm’s weights.";
+// What the call means, in one wording on every subject and every page: the
+// model portfolio, the vault, a treasury or a wallet (David, 30 Nov 2026,
+// RM-225). It says what each call asks for, never that the Update applies
+// itself: production does not adopt it yet (#1813), and the targets in force
+// are set by hand. Nor "rebalances": the swarm does not trade. The member
+// page's judge block splits it by badge (views/swarm/member.html).
+export const ADVICE_TIP = "Update: adopt the swarm recommendation as the targets. Hold: keep the targets in force.";
 /** @type {Record<"hold" | "safe", { key: "hold" | "update", label: string }>} */
 export const ADVICE_CALLS = { hold: { key: "hold", label: "Hold" }, safe: { key: "update", label: "Update" } };
 // A session the judge filed nothing on reads "No judgement" (David, 4 Dec),
 // never a bare dash: the dash says a figure is missing, this says no call.
-export const NO_JUDGEMENT_TIP = "The judge filed no judgement for this session, so it carries no advice.";
+// One sentence wherever a page says so: the badge's tip, the session's judge
+// block and a view's. "No judge" holds for a session before any judge sat.
+export const NO_JUDGEMENT_TIP = "No judge filed a judgement for this session, so it carries no advice.";
 // The seats of a session collecting with no view on file, as a count, never
 // by name: who still has to file would be guessed from today's roster, which
 // can name an analyst seated after the session opened. Names wait on the

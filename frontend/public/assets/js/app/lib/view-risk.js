@@ -1,5 +1,5 @@
 // A set of weights' risk, worked out from the weights themselves (RM-225, 2 Dec):
-// a signed view's, or the swarm average's. Nothing here is served per view.
+// a signed view's, or the swarm recommendation's. Nothing here is served per view.
 // It is arithmetic on the filed weights and the covariance /optimizers
 // publishes, so any page can state it today.
 //
@@ -71,6 +71,22 @@ export function yearlySwing(weights, model) {
     for (let j = 0; j < x.length; j++) v += x[i] * x[j] * Number(model.cov[i]?.[j] ?? NaN);
   }
   return Number.isFinite(v) && v >= 0 ? tenth(Math.sqrt(v) * 100) : null;
+}
+
+/**
+ * True when the weights will have a swing once the covariance lands: they
+ * total more than nothing and every risk-on sleeve they hold has an asset
+ * in SLEEVE_ASSET. Known before the model loads, so a page can hold the
+ * swing's place from its first paint.
+ * @param {unknown} weights
+ */
+export function swingCovered(weights) {
+  const w = weightMap(weights);
+  if (!w) return false;
+  const total = Object.values(w).reduce((a, b) => a + b, 0);
+  if (!(total > 0)) return false;
+  return Object.entries(w).every(([sleeve, pct]) => sleeve === RISK_OFF_SLEEVE || !pct
+    || Object.prototype.hasOwnProperty.call(SLEEVE_ASSET, sleeve));
 }
 
 /**

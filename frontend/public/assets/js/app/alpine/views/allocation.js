@@ -11,7 +11,7 @@
 // Reads (lib/model-portfolio.js says what each field is):
 //   GET /api/dashboards/allocation   the targets in force and their asOf
 //   GET /api/swarm/sessions          the allocation's published sessions,
-//                                    back to asOf: swarm average, the judge's
+//                                    back to asOf: swarm recommendation, the judge's
 //                                    calls, the regime each was briefed with
 //   GET /api/dashboards/regime-snapshots?range=1
 //                                    today's regime, when it names v5: the
@@ -24,15 +24,16 @@
 //
 // Performance has no served series yet: its frame, chips and line toggles
 // are live, and the chart and tables state that there is no data.
-import { api, ROUTES } from "../../lib/api.js";
+import { api, ROUTES, path } from "../../lib/api.js";
 import { ALLOCATION_SUBJECT_ID } from "../../lib/allocation-subject.js";
 import { PALETTE } from "../../lib/chart-theme.js";
 import { DEFAULT_FLOW } from "../../lib/deposit/manifest.js";
 import { sessionSummary } from "../../lib/session-summary.js";
 import { shareChartSvg } from "../../lib/share-chart.js";
-import { changeClass, changeLabel, fmtPctTrimBare } from "../../lib/weight-change.js";
-import { barLabel, segClass, segLabel } from "../../lib/mix-bars.js";
+import { changeClass, changeLabel, diffBarStyle, diffScale, fmtPctTrimBare } from "../../lib/weight-change.js";
 import { watchFold } from "../../lib/fold.js";
+import { ADVICE_TIP } from "../../lib/judgements.js";
+import * as tips from "../../lib/column-tips.js";
 import {
   REGIME_LABEL,
   REGIME_RISK_ON,
@@ -61,7 +62,6 @@ import {
 } from "../../lib/model-portfolio.js";
 
 const SAVED_KEY = "rm.model-portfolio.v1";
-const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 
 /** @returns {any} */
 function readSaved() {
@@ -151,6 +151,9 @@ export function registerAllocationView(Alpine) {
     // browser). The target record is derived from them, never from the
     // targets alone: a partial record would read as the whole history.
     sessionsLoaded: false,
+    // The views the newest swarm recommendation averages, those with
+    // weights, read from its session's record: { id, count, only }.
+    avgViews: /** @type {{ id: string, count: number, only: string | null } | null} */ (null),
     loading: true,
     retrying: false,
     // Showing saved data because a read failed: { at } is when that data is from.
@@ -167,6 +170,8 @@ export function registerAllocationView(Alpine) {
     lines: perfLines(),
     today: new Date().toISOString().slice(0, 10),
     subjectHref: `/swarm/subjects/${ALLOCATION_SUBJECT_ID}`,
+    // When the targets change, as every page states it (lib/column-tips.js).
+    targetsRule: tips.TARGETS_RULE,
 
     init() {
       watchFold(this, "selected");
@@ -198,6 +203,7 @@ export function registerAllocationView(Alpine) {
       if (dto && !read.error) writeSaved({ dto, sessions: read.sessions, savedAt: new Date().toISOString() });
       this.loading = false;
       this.retrying = false;
+      this.loadAvgViews();
       const first = this.record()[0]?.date;
       if (first && !this.regimeDays) readRegimeDays(first).then((d) => { if (d) this.regimeDays = d; });
     },
@@ -221,15 +227,15 @@ export function registerAllocationView(Alpine) {
     // flat or missing (lib/weight-change.js).
     changeClass,
     changeLabel,
+    diffBarStyle,
+    // One scale for the Target weights table's strips.
+    diffScaleOf() { return diffScale(this.compared().map((r) => r.diff)); },
 
     // ── the facts strip ───────────────────────────────────────────────────
     call() { return this.latest()?.call ?? null; },
     callLabel() { return this.call() === "update" ? "Update" : this.call() === "hold" ? "Hold" : ""; },
-    callTip() {
-      return this.call() === "update"
-        ? "The judge advised moving the targets to the latest recommendation."
-        : "The judge advised keeping the current targets.";
-    },
+    // The advice's one definition, as every swarm page words it.
+    callTip() { return ADVICE_TIP; },
     regime() { return this.market?.state ?? this.latest()?.regime ?? null; },
     regimeLabel() { return REGIME_LABEL[this.regime() ?? ""] ?? "–"; },
     regimeDot() { return regimeHue(this.regime()); },
@@ -258,21 +264,25 @@ export function registerAllocationView(Alpine) {
       const rows = this.compared();
       return rows.some((r) => r.avg != null) ? rows.reduce((s, r) => s + (r.avg ?? 0), 0) : null;
     },
-    targetTip() {
-      const n = this.rows().length;
-      return `The share each sleeve should hold, in force since ${fmtDay(this.asOf())}. The ${WORDS[n] ?? n} add up to ${fmtPctTrimBare(this.total())}%.`;
-    },
+    // The column definitions, as every page words them (lib/column-tips.js).
+    targetTip() { return tips.currentTip(this.asOf()); },
+    // Counted from the session's record: the quorum counts every view
+    // filed, with weights or not (lib/column-tips.js).
     avgTip() {
       const s = this.averaged();
-      if (!s) return "The swarm average of a session's signed views. No published session carries one yet.";
-      const who = s.analysts ? `the ${s.analysts} analysts` : "the analysts";
-      return `From the session of ${fmtDay(s.date)}: the mean of the weights ${who} filed.`;
+      const v = s && this.avgViews?.id === s.id ? this.avgViews : null;
+      return tips.recommendationTip(s?.date ?? null, v ? v.count : null, { only: v?.only });
     },
-    diffTip() {
-      const r = this.compared().find((x) => x.avg != null && x.diff) ?? this.compared().find((x) => x.avg != null);
-      const base = "Swarm average minus current target";
-      return r ? `${base}: ${fmtPct1(r.target)} to ${fmtPct1(r.avg)} is ${changeLabel(r.diff)}.` : `${base}.`;
+    async loadAvgViews() {
+      const id = this.averaged()?.id;
+      // An archive row's id is a composite key, not a session's.
+      if (!id || id === `${this.averaged()?.date}-${ALLOCATION_SUBJECT_ID}` || this.avgViews?.id === id) return;
+      try {
+        const d = await api.get(path(ROUTES.swarm.sessionById, { id }));
+        this.avgViews = { id, ...tips.viewsWithWeights(d?.takes || []) };
+      } catch (_) { /* the tip states the record's own figures */ }
     },
+    diffTip() { return tips.DIFFERENCE_TIP; },
 
     // The risk-on share each regime sets, in one line.
     sharesLine() {
@@ -281,6 +291,8 @@ export function registerAllocationView(Alpine) {
     },
     // The targets changed after the latest session was briefed.
     changed() { return justChanged(this.rows(), this.asOf(), this.latest()); },
+    // One scale for that change's strips, as an opened change's (changeScale).
+    changedScale() { return diffScale((this.changed()?.rows ?? []).map((r) => r.diff)); },
 
     // ── target history ────────────────────────────────────────────────────
     // The applied targets, derived from the sessions' briefs (targetRecord).
@@ -381,21 +393,12 @@ export function registerAllocationView(Alpine) {
     },
     // The changes drawn in the range picked, each with its index in the record.
     changes() { return this.model()?.changes ?? []; },
-    // An opened change as two bars, the targets before and after it, every
-    // sleeve either holds in the published order; the first targets on record
-    // are one bar.
+    // An opened change as a table: every sleeve the targets held before or
+    // after it, in the published order, its weight before and after and the
+    // change; the first targets on record are one column.
     changeRows,
-    segLabel,
-    segClass,
-    barLabel,
-    detailBars(/** @type {any} */ c) {
-      const rows = changeRows(c);
-      /** @param {"was" | "now"} f */
-      const bar = (f) => rows.filter((r) => (r[f] ?? 0) > 0).map((r) => ({ bucket: r.bucket, hue: r.hue, label: r.name, pct: /** @type {number} */ (r[f]) }));
-      // After solid and first; Before under it at the comparison's 40% fill
-      // (.rm-mix__row--cmp, as the swarm pages draw what is not in force).
-      return c.from ? [{ k: "After", rows: bar("now"), cmp: false }, { k: "Before", rows: bar("was"), cmp: true }] : [{ k: "Targets", rows: bar("now"), cmp: false }];
-    },
+    // One scale for an opened change's strips (lib/weight-change.js).
+    changeScale(/** @type {any} */ c) { return diffScale(changeRows(c).map((r) => r.diff)); },
     // A row of the Target changes table opens its change under it; a second
     // click closes it. A click on the row's link goes where it points.
     selectChange(/** @type {number} */ i) { this.selected = this.selected === i ? null : i; },

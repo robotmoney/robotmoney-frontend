@@ -8,7 +8,7 @@
 //   targets   GET /api/dashboards/allocation: strategy[] targetPct, buckets[]
 //             constituents, asOf (the day the targets in force were set).
 //   sessions  GET /api/swarm/sessions for robotmoney-allocation, published:
-//             swarmRecommendation.weights (the swarm average),
+//             swarmRecommendation.weights (the swarm recommendation),
 //             release_safety.release (the judge's call), regimeSummary.regime,
 //             quorum.submitted, referenceAllocation (the targets the session
 //             was briefed with).
@@ -25,13 +25,14 @@
 // change (targetRecord). Signers and reasons are not served and not shown.
 import { api, ROUTES } from "./api.js";
 import { ALLOCATION_SUBJECT_ID } from "./allocation-subject.js";
-import { BUCKET_ORDER, bucketHue, bucketLabel, bucketRank, retiredAndEmpty, assetLabel } from "./session-summary.js";
+import { BUCKET_ORDER, bucketHue, bucketLabel, bucketRank, retiredAndEmpty, assetLabel, assetList } from "./session-summary.js";
 import { recommendationFromSession } from "./vault-source.js";
 import { adviceCall } from "./judgements.js";
 import { REGIME } from "./chart-theme.js";
 import { SLEEVE_HOLDS_PREFIX } from "./sleeve-notes.js";
 import { RANGES, rangeAdds, rangeStart } from "./timeframe.js";
 import { weightDelta } from "./weight-change.js";
+import { weightMap, recommendationTenths, tenthsKeepingTotal } from "./swarm-average.js";
 
 const DAY = 86_400_000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -101,21 +102,9 @@ export function fmtPct1(v) {
 /** @param {number} v */
 const tenth = (v) => Math.round(v * 10) / 10;
 
-// Each value to a tenth, the tenths summing to the rounded total: the largest
-// remainders take the spare tenths. Rounding each alone printed a swarm
-// average of 51.0 + 5.7 + 24.7 + 18.7 = 100.1%.
-/** @param {Record<string, number>} values @returns {Record<string, number>} */
-export function tenthsKeepingTotal(values) {
-  const keys = Object.keys(values);
-  const want = Math.round(keys.reduce((t, k) => t + values[k] * 10, 0));
-  const floors = keys.map((k) => ({ k, f: Math.floor(values[k] * 10 + 1e-9), r: values[k] * 10 - Math.floor(values[k] * 10 + 1e-9) }));
-  let spare = want - floors.reduce((t, x) => t + x.f, 0);
-  floors.slice().sort((a, b) => b.r - a.r).forEach((x) => { if (spare > 0) { x.f += 1; spare -= 1; } });
-  /** @type {Record<string, number>} */
-  const out = {};
-  for (const x of floors) out[x.k] = x.f / 10;
-  return out;
-}
+// The one rounding of a swarm recommendation lives in lib/swarm-average.js;
+// it is re-exported here for the callers that have always read it here.
+export { tenthsKeepingTotal };
 
 // ── the targets in force ────────────────────────────────────────────────────
 
@@ -166,11 +155,13 @@ export function holdsLine(bucket, items) {
   const names = items.map((it) => it.label).filter(Boolean);
   if (!names.length) return "";
   const prefix = SLEEVE_HOLDS_PREFIX[bucket];
-  if (prefix) return `${prefix} ${names.join(", ")}`;
+  // Mid-line, a label that opens with "The" takes a small letter
+  // (lib/session-summary.js assetList): "S&P 500 and the gold price (GLD)".
+  if (prefix) return `${prefix} ${assetList(names).replace(/^The /, "the ")}`;
   if (names.length === 1) return names[0];
   const equal = items.every((it) => Math.abs(it.pct - items[0].pct) < 0.01);
-  if (names.length === 2) return equal ? `${names[0]} and ${names[1]}, half each` : `${names[0]} ${items[0].pct}%, ${names[1]} ${items[1].pct}%`;
-  return equal ? `${names.join(", ")}, in equal parts` : items.map((it) => `${it.label} ${it.pct}%`).join(", ");
+  if (names.length === 2) return equal ? `${assetList(names, " and ")}, half each` : assetList(items.map((it) => `${it.label} ${it.pct}%`));
+  return equal ? `${assetList(names)}, in equal parts` : assetList(items.map((it) => `${it.label} ${it.pct}%`));
 }
 
 // The share of the targets in risk-on assets: everything but the risk-off
@@ -217,15 +208,9 @@ export function modelSession(s) {
   if (!s || !s.date) return null;
   const rec = s.swarmRecommendation ?? s.swarm_recommendation ?? null;
   const rs = rec?.release_safety ?? rec?.releaseSafety ?? null;
-  const fromSession = recommendationFromSession(s);
-  /** @type {Record<string, number> | null} */
-  let avg = null;
-  if (fromSession) {
-    /** @type {Record<string, number>} */
-    const raw = {};
-    for (const [b, bps] of Object.entries(fromSession.bpsByBucket)) if (bps != null) raw[b] = bps / 100;
-    avg = tenthsKeepingTotal(raw);
-  }
+  // The recommendation in the one rounding every page prints it in
+  // (recommendationTenths), read from the weights as served.
+  const avg = recommendationFromSession(s) ? recommendationTenths(weightMap(rec?.weights)) : null;
   const ra = s.referenceAllocation ?? s.reference_allocation ?? null;
   /** @type {Record<string, number>} */
   const refWeights = {};
@@ -289,7 +274,7 @@ export async function loadModelSessions({ maxPages = 20 } = {}) {
   return { sessions: out, error: false };
 }
 
-// The newest session that carries a swarm average.
+// The newest session that carries a swarm recommendation.
 /** @param {ModelSession[]} sessions */
 export function latestWithAverage(sessions) {
   return sessions.find((s) => s.avg) ?? null;
@@ -319,7 +304,7 @@ export function regimeSince(sessions) {
   return since;
 }
 
-// The swarm average against the targets: each sleeve's average and its
+// The swarm recommendation against the targets: each sleeve's average and its
 // difference, rounded to the tenth the table prints, so the difference is
 // the difference of the two figures beside it.
 /** @param {TargetRow[]} rows @param {ModelSession | null} session */
@@ -443,9 +428,11 @@ export function inForceOn(changes, iso) {
   return on;
 }
 // Every sleeve a change held before or after it, in the published order, with
-// the weight it moved from (null when the targets were first set), the weight
-// it moved to, the move, and "new" or "removed" for a sleeve that opened or
-// closed with it.
+// the weight it moved from, the weight it moved to, the move, and "new" or
+// "removed" for a sleeve that opened or closed with it. A side that does not
+// hold the sleeve has no weight there: null, printed "–" as the record's row
+// prints it, and the move is still the sleeve's whole weight. `was` is null
+// throughout when the targets were first set.
 /** @param {any} c */
 export function changeRows(c) {
   const from = c.from ?? null;
@@ -454,8 +441,8 @@ export function changeRows(c) {
     .filter((k) => (c.weights[k] ?? 0) > 0 || (from?.[k] ?? 0) > 0)
     .sort((a, b) => bucketRank(a) - bucketRank(b));
   return keys.map((k) => ({ bucket: k, name: bucketLabel(k), hue: bucketHue(k) })).map((b) => {
-    const was = from ? from[b.bucket] ?? 0 : null;
-    const now = c.weights[b.bucket] ?? 0;
+    const was = from && b.bucket in from ? from[b.bucket] : null;
+    const now = b.bucket in c.weights ? c.weights[b.bucket] : null;
     const m = moved.get(b.bucket);
     return { ...b, was, now, diff: m ? m.diff : 0, note: m ? m.note : "" };
   });

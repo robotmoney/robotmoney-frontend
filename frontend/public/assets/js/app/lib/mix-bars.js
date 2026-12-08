@@ -1,17 +1,16 @@
-// Weights against the targets in force, as two bars (RM-225, the 30 Nov swarm
-// handoff): the targets, and a set of weights to compare (the swarm average,
-// or one analyst's view) drawn at 40% so it reads as the same thing, not
-// applied. The bars replace the ring and keep its explorer
-// (lib/sleeve-explorer.js): hovering or focusing a sleeve recedes the others in
-// both bars and opens what it holds; a click keeps it open.
+// Weights against the targets in force, one row per sleeve (RM-225): the
+// targets, a set of weights to compare (the swarm recommendation, or one
+// analyst's view) and the difference. The paired stacked bars this file once
+// drew are retired (David, 8 Dec 2026): a comparison is the ring beside a
+// table of signed changes, one explorer (lib/sleeve-explorer.js), and these
+// rows feed both, with what each sleeve holds for the explorer's drawer.
 //
-// explorerRows() for the explorer, one row per sleeve in the published order:
+// mixRows() for the explorer, one row per sleeve in the published order:
 //   { key, label, hue, target, other, d, assets: [{ key, label, colour,
 //     ofSleeve, ofAllocation }] }
 // `other` is null when there is nothing to compare; `d` is other minus target.
 import { CATEGORICAL } from "./chart-theme.js";
 import { bucketHue, bucketLabel, bucketRank } from "./session-summary.js";
-import { fmtPct1 } from "./model-portfolio.js";
 import { weightDelta } from "./weight-change.js";
 
 /** @param {number} v */
@@ -48,24 +47,4 @@ export function mixRows(rows, other) {
       })),
     };
   });
-}
-
-// A segment names its weight when there is room to read it: from 5% on a
-// desktop bar (Crypto's 7% is 71px at 1440 and was left blank at 10%). A
-// segment under 12% is also marked small (segClass), and a narrow bar hides
-// small segments' figures (views.css, a container query on .rm-mix__bar), so
-// a phone never shows a figure cut in half. The bar's accessible name and the
-// drawer carry every figure.
-/** @param {number | null | undefined} pct */
-export const segLabel = (pct) => (pct != null && pct >= 5 ? fmtPct1(pct) : "");
-/** @param {number | null | undefined} pct */
-export const segClass = (pct) => (pct != null && pct < 12 ? "rm-mix__seg--sm" : "");
-
-// A bar's accessible name: every sleeve it holds, with its weight.
-/** @param {Array<{ label: string }>} rows @param {"target" | "other"} field */
-export function barLabel(rows, field) {
-  return rows
-    .filter((/** @type {any} */ r) => (r[field] ?? 0) > 0)
-    .map((/** @type {any} */ r) => `${r.label} ${fmtPct1(r[field])}`)
-    .join(", ");
 }

@@ -1,9 +1,8 @@
 // The Investment Swarm disclaimer, as ONE string, and the footnote the swarm
 // pages close on instead of it.
 //
-// Since 7 Dec 2026 (David, RM-225) the swarm pages end on the subject page's
-// footnote, "Advice only." with an info tip, and the footer's Disclaimer link
-// carries this string: /disclaimer renders it, section 10, through the
+// Since 8 Dec 2026 (David, RM-225) the swarm pages carry no disclaimer or
+// footnote of their own: the footer's Disclaimer link carries this string: /disclaimer renders it, section 10, through the
 // Alpine factory `swarmDisclaimer` (static-views.js). It moved; it was not
 // cut, for the reasons below.
 //
@@ -37,8 +36,8 @@ export const SWARM_DISCLAIMER = [
   "Always do your own research.",
 ].join(" ");
 
-// The footnote every swarm page closes on, as the subject page's memo does
-// (views/swarm/subject.html, adviceOnly()). Across subjects, so it names no
-// operator: the vault's signers, the treasury's and Woon's operators.
-export const SWARM_ADVICE_ONLY = "Advice only. Whoever runs each portfolio decides whether to act, and makes any trade itself.";
-export const SWARM_ADVICE_TIP = "The swarm reviews each portfolio and recommends. It does not trade.";
+// Who does what (David, 8 Dec 2026): the swarm recommends, the judge
+// advises, and the model portfolio neither trades nor gives advice. The swarm
+// pages closed on it as a footnote until the same day; it reads on
+// /disclaimer now, under the string above, and nowhere else.
+export const SWARM_ROLES = "The swarm recommends. The judge advises whether that recommendation becomes the model portfolio. The model portfolio does not trade and is not financial advice. Anyone who follows it does so by their own means.";

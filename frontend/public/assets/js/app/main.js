@@ -92,7 +92,7 @@ if (document.readyState === "loading") {
 // Global delegated "copy to clipboard" handler. An element with a
 // `data-copy="<text>"` attribute copies that literal text; an element with
 // `data-copy-code` copies the textContent of the <pre> in its closest
-// `.docs-codeblock`. Both show transient "Copied!" feedback. Registered once at
+// `.docs-codeblock`. Both read "Copied" for two seconds (David, 8 Dec 2026: no exclamation mark). Registered once at
 // boot so it works for router-injected views (whose inline scripts never run).
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-copy], [data-copy-code]");
@@ -107,7 +107,7 @@ document.addEventListener("click", (e) => {
   const done = () => {
     const label = btn.querySelector("[data-copy-label]") || btn;
     const prev = label.textContent;
-    label.textContent = btn.getAttribute("data-copied-text") || "Copied!";
+    label.textContent = btn.getAttribute("data-copied-text") || "Copied";
     btn.classList.add("is-copied");
     setTimeout(() => { label.textContent = prev; btn.classList.remove("is-copied"); }, 2000);
   };

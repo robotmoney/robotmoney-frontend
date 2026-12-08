@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectNoHiddenTabStops } from "./navigation.ts";
 
 // /swarm, as a research record (RM-121, rebuilt for RM-225): a row of facts,
 // the model portfolio against the targets in force, the Portfolio reviews, the
@@ -205,9 +206,9 @@ test("a session's regimeSummary reaches the screen on the session page", async (
   await expect(composite).not.toContainText("percentile");
 });
 
-// A history row states the session's RESULT: the swarm's view, the judge's
+// A history row states the session's RESULT: the swarm stance, the judge's
 // advice and how many analysts filed. Never the synthesis, which is reasoning.
-test("a published session's history row states its swarm view, the judge's advice and who took part", async ({ page }) => {
+test("a published session's history row states its swarm stance, the judge's advice and who took part", async ({ page }) => {
   await page.route("**/api/dashboards/allocation", (route) =>
     route.fulfill(json({
       asOf: "2026-06-02", source: "live", managed: true, buckets: [],
@@ -250,7 +251,7 @@ test("a published session's history row states its swarm view, the judge's advic
   await expect(rows).toHaveCount(2);
   // Each header that carries a tooltip holds its sentence too, so match the
   // label. One subject listed (7 Dec): no Subject column repeating its name.
-  await expect(hist.locator("thead th:visible")).toHaveText([/^Session$/, /^Swarm view/, /^Judge advised/]);
+  await expect(hist.locator("thead th:visible")).toHaveText([/^Session$/, /^Swarm stance/, /^Judge advised/]);
 
   const alloc = rows.nth(0);
   await expect(alloc.locator(".rr-hist__subj")).toBeHidden();
@@ -270,18 +271,30 @@ test("a published session's history row states its swarm view, the judge's advic
   // No judge filed: the cell says so in words, with its reason on hover,
   // never a bare dash (David, 4 Dec).
   await expect(authored.locator("td").nth(2).locator(".rm-tip__btn")).toHaveText("No judgement");
-  await expect(authored.locator("td").nth(2).locator(".rm-tip__bub")).toHaveText("The judge filed no judgement for this session, so it carries no advice.");
+  await expect(authored.locator("td").nth(2).locator(".rm-tip__bub")).toHaveText("No judge filed a judgement for this session, so it carries no advice.");
   await expect(authored.locator("th small")).toHaveText("11:00 UTC");
 
   // The model portfolio's latest session, in the same words.
   const model = page.locator("#model");
   await expect(model.locator(".rr-advice-badge")).toHaveText("Update");
-  await expect(model.locator(".rr-meta__i", { hasText: "Signed views" }).locator("b")).toHaveText("4/5");
+  await expect(model.locator(".sw__facts > div", { hasText: /^\s*Signed views/ }).locator("dd")).toHaveText("4/5");
+  // One definition of the column, as the subject page words it.
+  await expect(model.locator(".sw__facts > div", { hasText: /^\s*Signed views/ }).locator(".rm-tip__bub")).toHaveText("Analysts who filed a signed view, of the seats active in the session.");
 
   // Neither the synthesis nor a closed window is the result, and no row
   // prints either.
   await expect(hist).not.toContainText("concentration as the whole risk");
   await expect(hist).not.toContainText("window closed", { ignoreCase: true });
+
+  // A phone keeps the history's headings for screen readers only: their tips
+  // leave the Tab order there (the stacked rows carry the words), and are
+  // back in it on a wider screen.
+  await expectNoHiddenTabStops(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(hist.locator("thead .rm-tip__btn").first()).toHaveAttribute("tabindex", "-1");
+  await expectNoHiddenTabStops(page);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(hist.locator("thead .rm-tip__btn").first()).not.toHaveAttribute("tabindex", "-1");
 });
 
 // The judge's advice is its call as served: "safe" reads Update, "hold" Hold,
@@ -315,7 +328,7 @@ test("a history row's advice: Update, Hold, or none", async ({ page }) => {
   await expect(page.locator(".rr-hist")).not.toContainText("Rebalance");
   // Every advice badge explains itself, in the one sentence every subject uses.
   const tip = rows.nth(0).locator(".rm-tip__bub").last();
-  await expect(tip).toHaveText("Hold keeps the targets; Update rebalances to the swarm’s weights.");
+  await expect(tip).toHaveText("Update: adopt the swarm recommendation as the targets. Hold: keep the targets in force.");
 });
 
 // The takes live on the session page, one click from each history row. The
@@ -453,7 +466,7 @@ test("a tooltip anchored in a nowrap header still wraps its text", async ({ page
   await page.route("**/api/swarm/sessions*", (route) => route.fulfill(json({ sessions: [], nextCursor: null })));
 
   await page.goto("/swarm");
-  const host = page.locator("#history thead th", { hasText: "Swarm view" });
+  const host = page.locator("#history thead th", { hasText: "Swarm stance" });
   const tip = host.locator(".rm-tip");
   await expect(tip).toHaveCount(1);
   await host.evaluate((el) => { (el as HTMLElement).style.whiteSpace = "nowrap"; });
@@ -480,7 +493,7 @@ test("a tooltip anchored in a nowrap header still wraps its text", async ({ page
 
 // Read from the shipped archive (32 sessions, 6 of them the Model Portfolio's,
 // the 2026-06-24 one the latest) when the API is down: the model portfolio
-// still reads, and the history lists the listed subject's sessions alone.
+// still reads, and the Sessions table lists the listed subject's newest five.
 test("the model portfolio and the history read from the archive when the API is down", async ({ page }) => {
   await page.route("**/api/**", (route) =>
     route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
@@ -488,19 +501,25 @@ test("the model portfolio and the history read from the archive when the API is 
   await page.goto("/swarm");
 
   const model = page.locator("#model");
-  await expect(model.locator("p.rr-k.rr-sub")).toHaveText("Latest session · Jun 24, 2026");
-  await expect(model.locator(".rm-mix__row")).toHaveCount(2);
-  await expect(model.locator(".rr-cta")).toContainText("Read the Jun 24, 2026 session");
+  // One heading: the latest session is the facts column's link (David, 8 Dec).
+  await expect(model.locator(".sw__call-h a")).toHaveText("Jun 24, 2026 session");
+  // The swarm recommendation's ring beside the table that sets it against
+  // the targets in force.
+  await expect(model.locator(".mpf__ring")).toHaveCount(1);
+  await expect(model.locator(".mpf__ring figcaption span")).toHaveText("Recommendation");
+  expect(await model.locator(".mpf__targets tbody tr").count()).toBeGreaterThan(0);
+  await expect(model.locator(".rr-cta, .sw__headline, p.rr-k.rr-sub")).toHaveCount(0);
 
   const history = page.locator("#history");
-  await expect(history.locator(".rr-hist tbody tr")).toHaveCount(6);
+  await expect(history.locator(".rr-hist tbody tr th a")).toHaveText(["Jun 24, 2026", "Jun 21, 2026", "Jun 17, 2026", "Jun 13, 2026", "Jun 9, 2026"]);
   await expect(history.locator(".rr-pager")).toHaveCount(0);
+  await expect(history.locator(".mpf__more a")).toHaveText("Every session");
 });
 
-// The model portfolio block (RM-225): its newest session, the targets in force
-// and the newest swarm average as the same bar twice. A newer session that
-// published no weights is still the latest session; the average drawn is the
-// newest one there is, dated, and marked as not applied.
+// The model portfolio block (RM-225): its newest session, and the newest swarm
+// recommendation as a ring beside a table that sets it against the targets in
+// force. A newer session that published no weights is still the latest
+// session; the recommendation drawn is the newest one there is, dated.
 const TARGETS_DTO = {
   asOf: "2026-11-04", source: "live", managed: true, buckets: [],
   strategy: [
@@ -518,8 +537,10 @@ const avgRec = (release: string, weights: Record<string, number>) => ({
   stances: { cautious: 5, neutral: 1 }, release_safety: { release, concerns: [] },
 });
 
-test("the model portfolio block: the targets in force against the newest swarm average", async ({ page }) => {
-  await page.route("**/api/dashboards/allocation", (route) => route.fulfill(json(TARGETS_DTO)));
+test("the model portfolio block: the targets in force against the newest swarm recommendation", async ({ page }) => {
+  // The targets name what US equities holds, for the breakdown below.
+  const dto = { ...TARGETS_DTO, buckets: TARGETS_DTO.strategy.map((b) => ({ label: b.label, items: b.label === "Real World Assets" ? [{ label: "SPY", targetPct: 100 }] : [] })) };
+  await page.route("**/api/dashboards/allocation", (route) => route.fulfill(json(dto)));
   await page.route("**/api/swarm/members*", (route) =>
     route.fulfill(json({ members: [{ id: "m1", status: "active", name: "Athena", lens: "macro" }] })));
   const w = { conservative_defi_yield: 0.543, protocol_tokens: 0.05, real_world_assets: 0.23, hard_assets: 0.177 };
@@ -535,48 +556,106 @@ test("the model portfolio block: the targets in force against the newest swarm a
       ],
       nextCursor: null,
     })));
+  // The recommendation's session record: its count is of the views with
+  // weights, never the quorum (RM-225 round 4), so one view without weights
+  // leaves six of the seven counted.
+  const views = [...Array.from({ length: 6 }, (_, i) => ({ id: `t${i}`, memberId: `m${i}`, memberName: `Analyst ${i}`, weights: [{ bucket: "conservative_defi_yield", weight: 0.5 }] })),
+    { id: "t6", memberId: "m6", memberName: "Analyst 6", weights: null }];
+  await page.route("**/api/swarm/sessions/sess-22", (route) => route.fulfill(json({ session: allocSession("sess-22", "2026-11-22", avgRec("safe", w)), takes: views })));
 
   await page.goto("/swarm");
   const model = page.locator("#model");
-  await expect(model.locator("p.rr-k.rr-sub")).toHaveText("Latest session · Nov 29, 2026");
-  await expect(model.locator(".sw__headline")).toHaveText("Targets unchanged since Nov 4, 2026");
+  await expect(model.locator(".sw__call-h a")).toHaveText("Nov 29, 2026 session");
+  await expect(model.locator(".sw__facts > div", { hasText: "Targets set" }).locator("dd")).toHaveText("Nov 4, 2026");
   // Sessions since the targets were set. The Updates the targets did not
   // follow are no longer narrated (David, 4 Dec: copy follows #1813).
-  await expect(model.locator(".sw__why")).toHaveText("5 sessions since the last change.");
+  await expect(model.locator(".sw__why")).toHaveText("Unchanged for 5 sessions.");
   await expect(model.locator(".sw__why")).not.toContainText("applied");
   await expect(model.locator(".rr-advice-badge")).toHaveText("Hold");
 
-  const rows = model.locator(".rm-mix__row");
-  await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0).locator(".rm-mix__k")).toHaveText("Targets in force");
-  await expect(rows.nth(0).locator(".rm-mix__seg")).toHaveText(["50.0%", "7.0%", "29.0%", "14.0%"]);
-  await expect(rows.nth(0).locator(".rm-mix__seg").first()).toHaveAttribute("data-mark", "series");
-  // The newest average there is, dated, at 40%, and marked as not applied.
-  await expect(rows.nth(1).locator(".rm-mix__k")).toHaveText("Swarm average, Nov 22Not applied");
-  await expect(rows.nth(1).locator(".rm-mix__seg")).toHaveText(["54.3%", "5.0%", "23.0%", "17.7%"]);
-  await expect(model.locator(".rm-mix__key")).toHaveText(["Risk-off assets", "Crypto", "US equities", "Gold"]);
+  // The session's most common stance, under its own name.
+  await expect(model.locator(".sw__facts > div", { hasText: "Swarm stance" }).locator(".sv__stance-badge")).toHaveText("cautious");
 
-  // The ring's explorer, on the bars: a sleeve in focus recedes the others in
-  // both bars and opens what it holds; a click keeps it; Escape lets it go.
-  // Hover only recedes the other sleeves; the drawer waits for a click, so
-  // pointing at the bars never shifts the page.
-  await model.locator(".rm-mix__row--cmp .rm-mix__seg").nth(2).hover();
-  await expect(model.locator(".rm-mix__seg.is-muted")).toHaveCount(6);
+  // One mix is a ring, a comparison a table (David, 8 Dec 2026): the ring is
+  // the newest swarm recommendation there is, the table sets it against the
+  // targets in force, with the difference drawn as a strip either side of zero.
+  const table = model.locator(".mpf__targets");
+  await expect(table.locator("thead th")).toHaveText([/^Sleeve$/, /^Current/, /^Swarm recommendation/, /^Difference/]);
+  const rows = table.locator("tbody tr");
+  await expect(rows.locator("th")).toHaveText(["Risk-off assets", "Crypto", "US equities", "Gold"]);
+  await expect(rows.locator("td:nth-child(2)")).toHaveText(["50.0%", "7.0%", "29.0%", "14.0%"]);
+  await expect(rows.locator("td:nth-child(3)")).toHaveText(["54.3%", "5.0%", "23.0%", "17.7%"]);
+  await expect(rows.locator("td:nth-child(4) .alp__mv")).toHaveText(["+4.3%", "−2.0%", "−6.0%", "+3.7%"]);
+  // Green up, warn down; one scale for the column (the largest move, 6.0,
+  // rounds up to 10), so each strip reads at its true proportion.
+  const strips = rows.locator(".rm-dbar");
+  await expect(strips.nth(0)).toHaveClass(/\bup\b/);
+  await expect(strips.nth(1)).toHaveClass(/\bdown\b/);
+  await expect(strips.nth(2)).toHaveClass(/\bdown\b/);
+  await expect(strips.nth(3)).toHaveClass(/\bup\b/);
+  expect(await strips.evaluateAll((els) => els.map((e) => e.getAttribute("style")))).toEqual(["--dw:0.430", "--dw:0.200", "--dw:0.600", "--dw:0.370"]);
+  // Each sleeve keeps its one hue, on its swatch and on its arc, in the
+  // published order; both are declared series marks.
+  const hues = ["#5fb3a1", "#b5e05a", "#9b7bf0", "#f0dca0"];
+  const swatches = rows.locator("th i");
+  await expect(swatches.first()).toHaveAttribute("data-mark", "series");
+  expect(await swatches.evaluateAll((els) => els.map((e) => e.getAttribute("style")))).toEqual(hues.map((h) => `background:${h}`));
+  const arcs = model.locator(".mpf__ring circle[data-sleeve]");
+  expect(await arcs.evaluateAll((els) => els.map((e) => e.getAttribute("stroke")))).toEqual(hues);
+  expect(await arcs.evaluateAll((els) => els.map((e) => e.getAttribute("data-sleeve")))).toEqual(["conservative_defi_yield", "protocol_tokens", "real_world_assets", "hard_assets"]);
+  await expect(arcs.first()).toHaveAttribute("data-mark", "series");
+  await expect(model.locator(".mpf__ring .sv__wdonut-host")).toHaveAttribute("aria-label", "Swarm recommendation: Risk-off assets 54.3%, Crypto 5.0%, US equities 23.0%, Gold 17.7%");
+  await expect(model.locator(".mpf__ring figcaption")).toHaveText(/^\s*100%\s*Recommendation\s*$/);
+  // Each column defines itself in its header's tooltip. A newer session that
+  // published no weights is still the latest session; the recommendation drawn
+  // is the newest one there is, and its column dates it.
+  const tips = table.locator("thead .rm-tip__bub");
+  await expect(tips).toHaveText([
+    "The target weights in force, set Nov 4, 2026.",
+    "The mean of the six signed views' weights from the session of Nov 22, 2026, sleeve by sleeve. Each view counts the same.",
+    "The swarm recommendation minus the current target, sleeve by sleeve.",
+  ]);
+
+  // The ring and the table, one explorer: a sleeve in focus recedes the
+  // others on both and the ring's centre names it. Hover only recedes; the
+  // drawer waits for a click, so pointing at the table never shifts the page.
+  await rows.nth(2).hover();
+  await expect(table.locator("tbody tr.is-dim")).toHaveCount(3);
+  await expect(model.locator(".mpf__ring circle.is-muted")).toHaveCount(3);
+  await expect(model.locator(".mpf__ring figcaption")).toHaveText(/^\s*23\.0%\s*US equities\s*$/);
   await expect(model.locator(".rr-x__drawer")).not.toHaveClass(/is-open/);
-  const key = model.locator(".rm-mix__key", { hasText: "US equities" });
-  await key.click();
-  await expect(model.locator(".rm-mix__seg.is-muted")).toHaveCount(6);
-  await expect(key).toHaveAttribute("aria-expanded", "true");
+  // A click keeps it and opens what it holds; Escape lets it go.
+  const pick = rows.nth(2).locator(".rr-x__pick");
+  await pick.click();
+  await expect(pick).toHaveAttribute("aria-expanded", "true");
   await expect(model.locator(".rr-x__drawer")).toHaveClass(/is-open/);
-  await expect(model.locator(".rm-mix__figs")).toHaveText(/Targets in force\s*29\.0%\s*Swarm average\s*23\.0%\s*Difference\s*−6\.0%/);
+  await expect(model.locator(".rr-x__panel .rr-x__head")).toHaveText(/US equities/);
+  // The drawer opens beside a ring of the recommendation, and its figures are
+  // shares of the targets in force: the header names that basis.
+  await expect(model.locator(".rr-x__assets thead th")).toHaveText([/^Asset$/, /^% of sleeve$/, /^% of targets/]);
+  await expect(model.locator(".rr-x__assets thead th").last().locator(".rm-tip__bub")).toHaveText("Share of the targets in force.");
+  await expect(model.locator(".rr-x__assets tbody tr")).toHaveText([/S&P 500\s*100\.0%\s*29\.0%/]);
+  await expect(table.locator("tbody tr.is-dim")).toHaveCount(3);
   await page.keyboard.press("Escape");
   await expect(model.locator(".rr-x__drawer")).not.toHaveClass(/is-open/);
 
   // The way on is the latest session, which the link names.
-  await expect(model.locator(".rr-cta")).toContainText("Read the Nov 29, 2026 session");
-  await expect(model.locator(".rr-cta")).toHaveAttribute("href", "/swarm/sessions/sess-held");
-  await expect(model.locator(".sw__asides a")).toHaveText(["Targets and performance", "Every session"]);
-  await expect(model.locator(".sw__asides a").nth(1)).toHaveAttribute("href", "/swarm/subjects/robotmoney-allocation");
+  await expect(model.locator(".sw__call-h a")).toHaveText("Nov 29, 2026 session");
+  await expect(model.locator(".sw__call-h a")).toHaveAttribute("href", "/swarm/sessions/sess-held");
+  // One "Every session" on the page, under the Sessions table (8 Dec).
+  await expect(model.locator(".sw__asides a")).toHaveText(["Targets and performance"]);
+  await expect(page.getByRole("link", { name: "Every session" })).toHaveCount(1);
+
+  // The Sessions table holds the newest five, newest first, with no pager:
+  // every session is the subject page's All sessions table, one link away
+  // (David, 8 Dec 2026).
+  const history = page.locator("#history");
+  await expect(history.locator(".rr-hist tbody tr th a")).toHaveText(["Nov 29, 2026", "Nov 22, 2026", "Nov 21, 2026", "Nov 18, 2026", "Nov 10, 2026"]);
+  await expect(history.locator(".rr-pager")).toHaveCount(0);
+  await expect(history).not.toContainText("Show more");
+  const every = history.locator(".mpf__more a");
+  await expect(every).toHaveText("Every session");
+  await expect(every).toHaveAttribute("href", "/swarm/subjects/robotmoney-allocation#sessions");
 });
 
 test("the model portfolio's session in progress holds the live strip; a retired subject's never does", async ({ page }) => {
@@ -600,16 +679,16 @@ test("the model portfolio's session in progress holds the live strip; a retired 
     })));
 
   await page.goto("/swarm");
-  // The live strip names the model portfolio's session, with its count of the
-  // analysts seated: the judge files no view and holds no seat a view could fill.
-  await expect(page.locator(".sv__live .sv__live-name")).toHaveText("Robot Money Model Portfolio");
-  await expect(page.locator(".sv__live")).toContainText("5/9 signed views");
-  await expect(page.locator(".sv__live a")).toHaveAttribute("href", "/swarm/sessions/sess-live");
-  // The strip already shows it, so the model block does not say it twice.
-  await expect(page.locator("#model .sw__now")).toHaveCount(0);
+  // The live strip sits in the model portfolio's own section, as on its
+  // subject page, with its count of the analysts seated: the judge files no
+  // view and holds no seat a view could fill. One strip on the page.
+  await expect(page.locator(".sv__live")).toHaveCount(1);
+  await expect(page.locator("#model .sv__live")).toContainText("5/9 signed views filed");
+  await expect(page.locator("#model .sv__live a")).toHaveAttribute("href", "/swarm/sessions/sess-live");
   await expect(page.locator("section.sw")).not.toContainText("Woon Treasury");
-  // The facts row counts every member, by role.
-  await expect(page.locator(".rr-meta__i", { hasText: /^Members/ })).toHaveText("Members 109 analysts, 1 judge");
+  // The facts row counts analysts and judges apart.
+  await expect(page.locator(".rr-meta__i", { hasText: /^Analysts/ })).toHaveText("Analysts 9");
+  await expect(page.locator(".rr-meta__i", { hasText: /^Judges/ })).toHaveText("Judges 1");
 });
 
 test("members are listed by role, each with what it last did", async ({ page }) => {
@@ -631,7 +710,8 @@ test("members are listed by role, each with what it last did", async ({ page }) 
     if (pathname === "/api/swarm/members/athena/takes") {
       return route.fulfill(json({ takes: [
         { sessionDate: "2026-11-27", subjectId: "woon", subjectName: "Woon Treasury", sessionState: "published", take: { stance: "bullish", receivedAt: "2026-11-27T07:00:00Z" } },
-        { sessionDate: "2026-11-26", subjectId: "robotmoney-allocation", subjectName: "Robot Money Model Portfolio", sessionState: "published", take: { stance: "cautious", receivedAt: "2026-11-26T13:00:00Z" } },
+        // Filed after midnight for the 26th's session: the row dates the session.
+        { sessionDate: "2026-11-26", subjectId: "robotmoney-allocation", subjectName: "Robot Money Model Portfolio", sessionState: "published", take: { stance: "cautious", receivedAt: "2026-11-27T03:49:00Z" } },
       ] }));
     }
     // A full page with none on the listed subject proves nothing older: dashes,
@@ -643,7 +723,9 @@ test("members are listed by role, each with what it last did", async ({ page }) 
     if (pathname === "/api/swarm/members/themis/judgements") {
       return route.fulfill(json({ judgements: [
         { id: "309", subjectId: "robotmoney-vault", sessionId: "s2", createdAt: "2026-11-27T06:53:09Z", releaseSafety: { release: "hold" } },
-        { id: "308", subjectId: "robotmoney-allocation", sessionId: "s1", createdAt: "2026-11-26T13:20:00Z", releaseSafety: { release: "safe" } },
+        // Written the day after the session it judged: the row dates the
+        // session, as the judge's own page does.
+        { id: "308", subjectId: "robotmoney-allocation", sessionId: "s1", sessionDate: "2026-11-25", createdAt: "2026-11-26T13:20:00Z", releaseSafety: { release: "safe" } },
       ] }));
     }
     if (/^\/api\/swarm\/members\/[^/]+\/(takes|judgements)$/.test(pathname)) return route.fulfill(json({ takes: [], judgements: [] }));
@@ -654,13 +736,18 @@ test("members are listed by role, each with what it last did", async ({ page }) 
   await page.goto("/swarm");
   const [analysts, judges] = [page.locator(".rr-members").nth(0), page.locator(".rr-members").nth(1)];
   // One subject listed: no Latest subject column repeating its name.
-  await expect(analysts.locator("thead th:visible")).toHaveText(["Analyst", "Operator", "Lens", "Latest view", "Last filed"]);
-  await expect(judges.locator("thead th:visible")).toHaveText(["Judge", "Operator", "Lens", "Latest advice", "Last judged"]);
+  // Both tables date a member's latest activity on one clock, the session's
+  // day, under one header and one tip (David, 8 Dec 2026).
+  await expect(analysts.locator("thead th:visible")).toHaveText(["Analyst", "Operator", "Lens", "Latest view", /^Latest session/]);
+  await expect(judges.locator("thead th:visible")).toHaveText(["Judge", "Operator", "Lens", "Latest advice", /^Latest session/]);
+  const dateTip = "The day of the latest session it filed in: a signed view for an analyst, a judgement for a judge.";
+  await expect(analysts.locator("thead th").last().locator(".rm-tip__bub")).toHaveText(dateTip);
+  await expect(judges.locator("thead th").last().locator(".rm-tip__bub")).toHaveText(dateTip);
 
   const athena = analysts.locator("tbody tr", { hasText: "Athena" });
   // Our operator under its one name, the lens with a capital, the latest
-  // listed view's stance and when it was filed (not the roster's lastTakeAt,
-  // which a retired subject's view can hold). The stance badge carries its
+  // listed view's stance and its session's day (not when it was filed, and not
+  // the roster's lastTakeAt, which a retired subject's view can hold). The stance badge carries its
   // tooltip, so its cell is matched by how it starts.
   await expect(athena.locator("td:visible")).toHaveText(["RM Protocol Labs", "Quant risk", /^\s*cautious/, "Nov 26"]);
   const dm = analysts.locator("tbody tr", { hasText: "DualMint" });
@@ -671,10 +758,18 @@ test("members are listed by role, each with what it last did", async ({ page }) 
   await expect(judges.locator("tbody tr")).toHaveCount(2);
   const themis = judges.locator("tbody tr", { hasText: "Themis" });
   await expect(themis.locator(".rr-advice-badge")).toHaveText("Update");
-  await expect(themis.locator("td").nth(4)).toHaveText("Nov 26");
+  await expect(themis.locator("td").nth(4)).toHaveText("Nov 25");
   await expect(judges.locator("tbody tr", { hasText: "Bouncer" }).locator("td").nth(4)).toHaveText("Not yet");
-  await expect(page.locator(".rr-meta__i", { hasText: /^Members/ })).toHaveText("Members 53 analysts, 2 judges");
+  await expect(page.locator(".rr-meta__i", { hasText: /^Analysts/ })).toHaveText("Analysts 3");
+  await expect(page.locator(".rr-meta__i", { hasText: /^Judges/ })).toHaveText("Judges 2");
   await expect(page.locator("section.sw")).not.toContainText("Woon Treasury");
+  // The outcome step names no advice word, and the footnote names the one
+  // portfolio the swarm reviews (RM-225, 8 Dec).
+  const outcomeStep = page.locator("#how .rr-steps > div").last();
+  await expect(outcomeStep.locator(".rr-steps__t")).toHaveText("The targets update, or stay");
+  await expect(outcomeStep.locator(".rr-steps__d")).toHaveText("When an Update is applied, the swarm recommendation becomes the targets in force. Otherwise they stay.");
+  // No footnote: who does what reads on /disclaimer, the footer's link (David, 8 Dec 2026).
+  await expect(page.locator(".rr-advice-foot")).toHaveCount(0);
 });
 
 // A session waits for its brief: on 2026-09-28 four rows were created at 00:11 to 00:40 UTC and briefed on 09-29 and

@@ -132,10 +132,11 @@ test("public session view renders an unverified/tampered take as NOT verified", 
   await expectNegativeBadge(badge);
 });
 
-// A signed view's proposed weights are drawn on its own page (RM-225: the
-// targets in force and the view as the same bar twice). With no brief to set
-// them against, as here where no session could be read, the view's weights
-// still show, alone, each sleeve named with its weight.
+// A signed view's proposed weights are drawn on its own page (David, 8 Dec
+// 2026: one mix is a ring beside its table). With no brief to set them
+// against, as here where no session could be read, the view's weights still
+// show, alone: the ring, and the table with no Current or Difference column,
+// each sleeve named with its weight.
 test("a signed view with no brief to set its weights against draws them alone", async ({ page }) => {
   const takeId = "0d4f3a8e-5b8f-4c1e-9d1a-6f2b3c4d5e6f";
   const take = {
@@ -157,7 +158,12 @@ test("a signed view with no brief to set its weights against draws them alone", 
 
   await page.goto(`/swarm/takes/${takeId}`);
   const section = page.locator("#mix");
-  await expect(section.locator(".rm-mix__row")).toHaveCount(1);
-  await expect(section.locator(".rm-mix__seg")).toHaveCount(4);
-  await expect(section.locator(".rm-mix__legend > span")).toHaveText(["Risk-off assets 91.0%", "Small Cap Tokens 2.0%", "Crypto 2.0%", "US equities 5.0%"]);
+  await expect(section.locator(".rr-ring circle[data-sleeve]")).toHaveCount(4);
+  await expect(section.locator(".rr-ring figcaption")).toHaveText(/^100%\s*Athena$/);
+  const weights = section.locator(".tk__weights");
+  await expect(weights.locator("thead th")).toHaveText([/^Sleeve$/, /^Athena weights/]);
+  await expect(weights.locator("thead th").nth(1).locator(".rm-tip__bub")).toHaveText("The weights Athena filed in this signed view.");
+  const rows = weights.locator("tbody tr");
+  await expect(rows.locator("th")).toHaveText(["Risk-off assets", "Small Cap Tokens", "Crypto", "US equities"]);
+  await expect(rows.locator("td.q")).toHaveText(["91.0%", "2.0%", "2.0%", "5.0%"]);
 });

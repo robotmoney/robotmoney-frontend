@@ -13,29 +13,43 @@
 //   views     takes[]: stance, confidence, weights, body, verified.
 //   advice    swarmRecommendation.release_safety ("safe" reads Update).
 //   previous  the subject's published session before this one, read once.
-import { BUCKET_ORDER, bucketHue, bucketLabel, bucketRank, assetLabel } from "./session-summary.js";
-import { holdsLine, fmtDay, fmtDayShort } from "./model-portfolio.js";
-import { weightMap, turnover } from "./swarm-average.js";
-import { mixRows, segLabel, segClass, barLabel } from "./mix-bars.js";
-import { weightDelta, changeLabel, changeClass, fmtPctTrim } from "./weight-change.js";
-import { ADVICE_TIP, adviceCall, adviceOf, analystAbsent, analystSeats, isJudge, seatsToFile } from "./judgements.js";
+import { BUCKET_ORDER, bucketHue, bucketLabel, bucketRank, assetLabel, briefLabel } from "./session-summary.js";
+import { holdsLine, fmtDay, fmtDayShort, modelSession, targetRecord } from "./model-portfolio.js";
+import { weightMap, turnover, recommendationTenths, meanOfViews } from "./swarm-average.js";
+import { mixRows } from "./mix-bars.js";
+import { weightDelta, changeLabel, changeClass, fmtPctTrim, diffScale, diffBarStyle } from "./weight-change.js";
+import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, adviceOf, analystAbsent, analystSeats, isJudge } from "./judgements.js";
 import { SWARM_VIEW_TIP, ANALYST_STANCE_TIP } from "./stance.js";
 import { operatorName, isHouseOperator, HOUSE_OPERATOR } from "./operator.js";
 import { quoteOf } from "./view-sections.js";
-import { viewRisk, loadRiskModel } from "./view-risk.js";
+import { viewRisk, loadRiskModel, swingCovered } from "./view-risk.js";
 import { sessionPhase } from "./session-phase.js";
+import { factorIn } from "./session-brief.js";
 import { timeLeft } from "./relative-time.js";
 import { api, ROUTES, path } from "./api.js";
+// The column definitions, one sentence each (RM-225), and the count words
+// and possessive they and this record are worded with.
+import * as tips from "./column-tips.js";
+import { numberWord, possessive } from "./column-tips.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+// The regime note on every briefing (RM-225, canvas of 1 Dec): the rule
+// that sets the regime, and nothing else. The composite is defined once, in
+// its tooltip (compositeTip below), never again in the note.
+// Before v5 the label was cut on the composite itself, at the contract's
+// fixed 0.33 / 0.67 (contract/src/regime.js), not on its rank.
+export const REGIME_NOTE = "The composite's own cuts set the regime.";
+export const REGIME_NOTE_RANK = "The composite's rank among every day since 2018 sets the regime: risk-off below 0.33, risk-on above 0.67.";
+// The composite, defined once for the session and take pages, as the regime
+// page's method states it: (macro + on-chain + equity factor) / 3. Equity
+// factor is in from 21 Nov 2026 (v0.10.0, #1709), in every ranked (v5)
+// reading and in every v0 one; a live reading before averaged macro and
+// on-chain only. Both pages decide with lib/session-brief.js factorIn().
+/** @param {boolean} withFactor */
+export function compositeTip(withFactor) {
+  return withFactor ? "The mean of the macro, on-chain and equity factor indices, 0 to 1." : "The mean of the macro and on-chain indices, 0 to 1.";
+}
 
-/** "six", "twelve", "14". @param {number} n */
-// The regime note on every briefing (RM-225, canvas of 1 Dec).
-export const REGIME_NOTE = "Composite and panels on a 0 to 1 scale: each index is a weighted mean of its indicators' percentile ranks. As handed to this session.";
-export const REGIME_NOTE_RANK = "The composite averages the three panels, each a weighted mean of its indicators' percentile ranks, 0 to 1. Its rank among every day since 2018 sets the regime: risk-off below 0.33, risk-on above 0.67. As handed to this session.";
-
-export const numberWord = (n) => WORDS[n] ?? String(n);
 /** "Six". @param {number} n */
 export const NumberWord = (n) => { const w = numberWord(n); return w[0].toUpperCase() + w.slice(1); };
 
@@ -44,9 +58,6 @@ export function listNames(names) {
   const n = names.filter(Boolean);
   return n.length < 2 ? n.join("") : `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
 }
-
-/** "Woon's", "Minds by Animoca Brands'". @param {string} name */
-export const possessive = (name) => (/s$/i.test(String(name)) ? `${name}'` : `${name}'s`);
 
 /** "Nov 26, 12:52 UTC": a moment the page's date already places in its year. @param {unknown} iso */
 export function dayTime(iso) {
@@ -67,11 +78,15 @@ export function clockTime(iso) {
 const pct = (v) => (v == null || !Number.isFinite(v) ? "–" : `${Number(v).toFixed(1)}%`);
 /** @param {number} v */
 const tenth = (v) => Math.round(v * 10) / 10;
+// Each session page's one read of the session before, so a second list
+// naming it waits on the first read rather than starting another.
+/** @type {WeakMap<object, Promise<void>>} */
+const prevReads = new WeakMap();
 
 // ── the targets the session was handed ──────────────────────────────────────
 
 /**
- * @typedef {{ bucket: string, name: string, hue: string, target: number,
+ * @typedef {{ bucket: string, name: string, served?: string, hue: string, target: number,
  *   items: { label: string, pct: number }[], holds: string }} HandedRow
  */
 
@@ -94,7 +109,7 @@ export function handedTargets(brief) {
     const items = (Array.isArray(b.items) ? b.items : [])
       .map((/** @type {any} */ it) => ({ label: assetLabel(it?.name || it?.id), pct: Math.round(Number(it?.target_weight ?? it?.targetWeight) * 1e6) / 1e4 }))
       .filter((/** @type {{ pct: number }} */ it) => Number.isFinite(it.pct));
-    rows.push({ bucket, name: bucketLabel(b.name || b.id), hue: bucketHue(served, i), target: Math.round(w * 1e6) / 1e4, items, holds: holdsLine(bucket, items) });
+    rows.push({ bucket, name: bucketLabel(b.name || b.id), served: String(b.name || b.id || ""), hue: bucketHue(served, i), target: Math.round(w * 1e6) / 1e4, items, holds: holdsLine(bucket, items) });
   });
   if (!rows.length) return null;
   rows.sort((a, b) => bucketRank(a.bucket) - bucketRank(b.bucket));
@@ -104,6 +119,19 @@ export function handedTargets(brief) {
 
 /** "50 / 7 / 29 / 14". @param {{ target: number }[]} rows */
 export const slashes = (rows) => rows.map((r) => fmtPctTrim(r.target).replace("%", "")).join(" / ");
+
+// The line under the targets handed that maps the names the site prints to
+// the ones the brief and the analysts' own words use, built from the sleeves
+// the brief handed, in their order: the Jun 2 brief's are Conservative DeFi
+// Yield, Agent Tokens, Protocol Tokens and Real World Assets, the Nov 4
+// brief's Hard Assets in place of Agent Tokens. Empty when every sleeve goes
+// by the same name in both.
+/** @param {{ bucket: string, name: string, served?: string }[]} rows */
+export function briefNamesNote(rows) {
+  const names = rows.map((r) => briefLabel(r.bucket, r.served));
+  if (!names.length || names.every((n, i) => n === rows[i].name)) return "";
+  return `In the brief and in the analysts' own words these sleeves are ${listNames(names)}.`;
+}
 
 // ── where the views agree and differ ────────────────────────────────────────
 
@@ -140,7 +168,9 @@ export function agreementRows(rows, views) {
       return `${verb} ${dir === "up" ? "above" : "below"} ${t}`;
     };
     let most;
+    /** @type {string[]} */
     let apart = [];
+    let rest = 0;
     if (n === 1) {
       // One view is not a majority: it is that view's own weight.
       /** @type {Record<string, string>} */
@@ -157,25 +187,43 @@ export function agreementRows(rows, views) {
       const dir = leaders[0];
       const k = by[dir].length;
       most = `${k === n ? `All ${numberWord(n)}` : `${NumberWord(k)} of ${numberWord(n)}`} ${what(dir, by[dir])}`;
-      /** @type {Record<string, string>} */
-      const verb = { up: "raises it to", down: "cuts it to", hold: "holds it at" };
-      apart = vals.filter((v) => dirOf(v.w) !== dir).map((v) => `${v.name} ${verb[dirOf(v.w)]} ${pct(v.w)}`);
+      // Who stood apart, farthest from the target first, so the largest
+      // dissent always leads; analysts at the same weight (or holding the
+      // target) read as one group: "DualMint lifts it to 35.0%; Athena and
+      // Woon hold it at 29.0%".
+      /** @type {Map<string, { dir: string, w: number, names: string[] }>} */
+      const groups = new Map();
+      for (const v of vals.filter((x) => dirOf(x.w) !== dir)) {
+        const d = dirOf(v.w);
+        const w = d === "hold" ? r.target : tenth(v.w);
+        const g = groups.get(`${d}:${w}`) || { dir: d, w, names: [] };
+        g.names.push(v.name);
+        groups.set(`${d}:${w}`, g);
+      }
+      const ordered = [...groups.values()].sort((a, b) => Math.abs(b.w - r.target) - Math.abs(a.w - r.target));
+      /** @type {Record<string, [string, string]>} */
+      const verb = { up: ["lifts it to", "lift it to"], down: ["cuts it to", "cut it to"], hold: ["holds it at", "hold it at"] };
+      apart = ordered.slice(0, 3).map((g) => `${listNames(g.names)} ${verb[g.dir][g.names.length === 1 ? 0 : 1]} ${pct(g.w)}`);
+      rest = ordered.slice(3).reduce((s, g) => s + g.names.length, 0);
     }
-    const shown = apart.length > 2 ? [...apart.slice(0, 2), `${numberWord(apart.length - 2)} more`] : apart;
+    const apartText = apart.length ? `${apart.join("; ")}${rest ? `; ${numberWord(rest)} more ${rest === 1 ? "sits" : "sit"} nearer it` : ""}` : "None";
     return {
       key: r.bucket, name: r.name, hue: r.hue, target: r.target,
       range: n ? (tenth(min) === tenth(max) ? pct(min) : `${pct(min)} to ${pct(max)}`) : "–",
       most: n ? most : "–",
-      apart: n > 1 ? (shown.length ? listNames(shown) : "None") : "–",
+      apart: n > 1 ? apartText : "–",
     };
   });
 }
 
 // ── what moved since the previous session ───────────────────────────────────
 
-// Each sleeve's move in the swarm average, largest first, said through the
+// Each sleeve's move in the swarm recommendation, largest first, said through the
 // analysts who filed both times and moved it by half a point or more; then who
-// filed the same weights, and whether the same analysts filed.
+// filed the same weights, and whether the same analysts filed. When the
+// session before has no view with weights (a v0 session's archived record,
+// Aug 3), there is nobody to compare: each line is the sleeve and its move,
+// and `noPrior` has the note say why.
 /**
  * @param {HandedRow[]} rows
  * @param {Record<string, number>} avg @param {Record<string, number>} prevAvg
@@ -194,18 +242,22 @@ export function movesSince(rows, avg, prevAvg, views, prevViews) {
       .filter((m) => Math.abs(m.now - m.was) >= 0.5)
       .sort((a, b) => Math.abs(b.now - b.was) - Math.abs(a.now - a.was));
     const shown = movers.slice(0, 3);
+    /** @type {{ verb: string, parts: string[] }[]} */
     const groups = [];
     for (const m of shown) {
-      const verb = m.now > m.was ? "lifted it" : "cut it";
+      const verb = m.now > m.was ? "lifts it" : "cuts it";
       const last = groups[groups.length - 1];
       const phrase = `from ${pct(m.was)} to ${pct(m.now)}`;
       if (last && last.verb === verb) last.parts.push(`${m.name} ${phrase}`);
       else groups.push({ verb, parts: [`${m.name} ${verb} ${phrase}`] });
     }
     let text = groups.map((g) => listNames(g.parts)).join("; ");
-    if (movers.length > shown.length) text += `; ${numberWord(movers.length - shown.length)} more moved it less`;
-    if (!text) text = "No analyst who filed both times moved it; who filed did.";
-    return { key, name, d, text: `${text}.`.replace(/\.\.$/, ".") };
+    const more = movers.length - shown.length;
+    if (more) text += `; ${numberWord(more)} more ${more === 1 ? "moves" : "move"} it less`;
+    if (!text && prevViews.length) {
+      text = both.length ? "No analyst who filed both times moves it; the change comes from who filed" : "No analyst filed both times; the change comes from who filed";
+    }
+    return { key, name, d, text: text ? `${text}.`.replace(/\.\.$/, ".") : "" };
   }).filter((l) => l.d != null && Math.round(Math.abs(l.d) * 10) > 0)
     .sort((a, b) => Math.abs(/** @type {number} */ (b.d)) - Math.abs(/** @type {number} */ (a.d)));
   const same = both.filter((v) => {
@@ -216,7 +268,55 @@ export function movesSince(rows, avg, prevAvg, views, prevViews) {
   const ids = new Set(views.map((v) => v.id));
   const joined = views.filter((v) => !prevById.has(v.id)).map((v) => v.name);
   const left = prevViews.filter((v) => !ids.has(v.id)).map((v) => v.name);
-  return { lines, same, joined, left, sameRoster: !joined.length && !left.length, count: views.length };
+  return { lines, same, joined, left, sameRoster: !joined.length && !left.length, count: views.length, noPrior: !prevViews.length };
+}
+
+// The sessions to read for "Since", from a subject's published list (newest
+// first), nearest first: each one before this, up to the nearest the list
+// names with weights, as the subject page's history walks back. A row the
+// list names with no weights is passed over; one it says nothing of (the
+// archive's index) is read to find out.
+/** @param {any[]} list @param {number} at this session's place in it */
+export function earlierWithWeights(list, at) {
+  const out = [];
+  for (let i = at + 1; i < list.length; i += 1) {
+    const w = list[i]?.weights;
+    if (w === undefined) { out.push(list[i]); continue; }
+    if (weightMap(w)) { out.push(list[i]); break; }
+  }
+  return out;
+}
+
+/** Two mixes the same to the tenth, sleeve by sleeve. @param {Record<string, number>} a @param {Record<string, number>} b */
+export function sameTenths(a, b) {
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => Math.abs(tenth(a[k] ?? 0) - tenth(b[k] ?? 0)) < 0.05);
+}
+
+// The change in the targets that set this session's swarm recommendation in
+// force, else null. No served record names the session a change came from
+// (#1786), so a change is this session's only when it set this session's
+// printed recommendation, to the tenth, and could have followed it: on or
+// after the day it was published, and no later than the day the next
+// published session's own recommendation was. A change that sets the targets
+// this session was handed is what it was briefed with, never its doing. A
+// change is dated by its day alone, so on the day the next session's
+// recommendation was published, a change that set that one too could be
+// either's: it is not claimed for this one (the next session's page claims
+// it), so one change never reads Updated on two sessions. Where both were
+// published the same day the times say which came first, and with the next
+// one published first this session has no window at all.
+/**
+ * @param {Array<{ date: string, weights: Record<string, number> }>} changes oldest first (model-portfolio targetRecord)
+ * @param {{ day: string, at?: string | null }} self this session: its day (published, else convened) and publication moment
+ * @param {{ day: string, at?: string | null, rec?: Record<string, number> | null } | null} next the next published session, likewise, with its recommendation when the list carries it
+ * @param {Record<string, number>} rec @param {Record<string, number> | null} [handed]
+ */
+export function appliedChange(changes, self, next, rec, handed = null) {
+  const t = (/** @type {unknown} */ v) => Date.parse(String(v ?? ""));
+  if (next && next.day === self.day && Number.isFinite(t(next.at)) && Number.isFinite(t(self.at)) && t(next.at) <= t(self.at)) return null;
+  return changes.find((c) => c.date >= self.day && (!next || c.date <= next.day)
+    && sameTenths(c.weights, rec) && !(handed && sameTenths(c.weights, handed))
+    && !(next?.rec && c.date === next.day && sameTenths(c.weights, next.rec))) || null;
 }
 
 // ── a view in its own words ─────────────────────────────────────────────────
@@ -269,11 +369,36 @@ export function sessionRecord() {
     adviceTip: ADVICE_TIP,
     swarmViewTip: SWARM_VIEW_TIP,
     analystStanceTip: ANALYST_STANCE_TIP,
-    confidenceTip: "How sure the analyst says it is, 0 to 100%. Its own rating, not a probability we measure.",
+    confidenceTip: tips.CONFIDENCE_TIP,
     tradeTip: "Share of the portfolio that would trade to reach these weights: half the summed sleeve differences.",
-    compositeTip: "The mean of the macro, on-chain and equity factor indices, 0 to 1, as this session recorded it.",
+    // The composite's definition, for the reading this session was handed,
+    // by the one rule the take page keeps too (lib/session-brief.js factorIn).
+    compositeDef() {
+      const self = /** @type {any} */ (this);
+      return compositeTip(factorIn({ v0: self.readingIsV0(self.session), rank: this.regimeRead()?.rank ?? null, date: self.session?.date }));
+    },
+    // The Regime fact's source (regimeRead): the day as /regime serves it,
+    // else the brief when it carries the reading, else the session's record.
+    regimeTip() {
+      const self = /** @type {any} */ (this);
+      if (self.regimeServed) return "The regime for this day, as the regime page reads it.";
+      const r = (self.brief?.body || self.brief)?.regime;
+      return r && (r.regime || r.composite != null) ? "The regime in the session's brief." : "The regime in the session's own record.";
+    },
     /** The subject's published session before this one, with its views. @type {any} */
     previous: null,
+    /** That session as the subject's list names it, before its own record loads. @type {any} */
+    prevRef: null,
+    /** Its recommendation as the list carries it, in printed tenths, when the list names it for sure. @type {Record<string, number> | null} */
+    prevListAvg: null,
+    /** The subject's published sessions, newest first, as the longest list read so far names them. @type {any[]} */
+    subjectList: [],
+    // Whether that list is the whole index, not a page of it.
+    subjectListWhole: false,
+    // Until the subject's list and the session before have been read, the
+    // outcome table keeps a column for "Since" (it reads "–"), so the columns
+    // never reflow when it lands; it goes only once there is known to be none.
+    prevPending: true,
     /** The day of the newest genuine reading of the wallets on or before the session. @type {string | null} */
     lastRead: null,
     /** Names the roster no longer holds, read from the member route; null for a former member. @type {Record<string, any>} */
@@ -293,13 +418,14 @@ export function sessionRecord() {
       const self = /** @type {any} */ (this);
       const s = self.session;
       if (!s) return "";
-      // The day it opened (issue 1081), else the day it published, else its
-      // date; never the day its row was created.
-      const parts = [fmtDay(self.whenOf(s))];
+      // The day itself is the title (the day it opened, issue 1081, else the
+      // day it published, else its date), so this line carries only the times.
+      const parts = [];
       if (s.openedAt && self.source === "api") parts.push(`opened ${clockTime(s.openedAt)}`);
       // The window's close is the facts row's, stated once there.
       if (s.publishedAt) parts.push(`published ${dayTime(s.publishedAt)}`);
-      return parts.join(" · ");
+      const line = parts.join(" · ");
+      return line ? line[0].toUpperCase() + line.slice(1) : "";
     },
     // "6 of 9": views filed, of the analysts seated for it. An open window
     // counts against the analysts seated now.
@@ -313,12 +439,6 @@ export function sessionRecord() {
       return this.isPublished()
         ? analystSeats(self.session?.swarmRecommendation, self.members)
         : (self.members || []).filter((/** @type {any} */ m) => !isJudge(m) && (m.status ?? "active") === "active").length;
-    },
-    // While the window is open, the seats with no view yet, as a count
-    // (lib/judgements.js seatsToFile: names wait on #1802).
-    seatsOpenLine() {
-      if (this.isPublished() || !this.phaseNow()?.isOpen) return "";
-      return seatsToFile((this.seatCount() || 0) - (/** @type {any} */ (this).takes || []).length);
     },
     // The seal for the views together: verified when every one checks out.
     sealOk() { return (/** @type {any} */ (this).takes || []).every((/** @type {any} */ t) => t.verified); },
@@ -344,7 +464,9 @@ export function sessionRecord() {
       const self = /** @type {any} */ (this);
       const r = (self.brief?.body || self.brief)?.regime;
       const num = (/** @type {unknown} */ v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
-      if (r && (r.regime || r.composite != null)) {
+      // The day as /regime serves it wins over the brief (David, 8 Dec 2026):
+      // Dec 2's brief read Neutral on the old method, /regime reads Risk-off.
+      if (r && (r.regime || r.composite != null) && !(self.regimeServed && self.backdrop)) {
         return {
           regime: r.regime || null, composite: num(r.composite), rank: num(r.composite_rank ?? r.compositeRank),
           panels: [["Macro", r.macro_regime], ["On-chain", r.onchain_regime], ["Equity factor", r.factor_regime]]
@@ -386,20 +508,35 @@ export function sessionRecord() {
         }),
       };
     },
-    avgMap() { return weightMap(/** @type {any} */ (this).session?.swarmRecommendation?.weights); },
-    // The bars and the explorer: the targets handed and the swarm average. The
-    // breakdown shows the swarm's split inside a sleeve when the record carries
-    // one (a v0 session), else what the targets hold there.
+    // The swarm recommendation in tenths keeping its total, the one rounding
+    // every page prints it in (lib/swarm-average.js recommendationTenths).
+    avgMap() { return recommendationTenths(weightMap(/** @type {any} */ (this).session?.swarmRecommendation?.weights)); },
+    // While the window is open, the mean of the views filed so far stands in
+    // for the swarm recommendation the session has not published: each view
+    // counts the same, and a sleeve a view leaves out counts 0 there, as the
+    // subject page's live ring has it. null once published, or with no view
+    // that carries weights.
+    soFarMap() {
+      if (this.isPublished() || !this.isWeightsSubject()) return null;
+      return meanOfViews(this.viewList().map((v) => v.w));
+    },
+    // The mix the outcome draws: the swarm recommendation once published, the
+    // mean so far while the session collects.
+    shownMix() { return this.isPublished() ? this.avgMap() : this.soFarMap(); },
+    // The ring and the table, one explorer (lib/sleeve-explorer.js): the
+    // targets handed and the mix the session draws, each row's `pct` the
+    // ring's. The breakdown shows the swarm's split inside a sleeve when the
+    // record carries one (a v0 session), else what the targets hold there.
     explorerRows() {
       const self = /** @type {any} */ (this);
       const h = this.handed();
-      const avg = this.avgMap();
+      const avg = this.shownMix();
       if (!h || !avg) return [];
       const within = new Map((self.withinBucketWeights() || []).map((/** @type {any} */ w) => [String(w.bucket).toLowerCase().replace(/[^a-z0-9]/g, ""), w]));
-      return mixRows(h.rows, avg).map((row) => {
+      const rows = mixRows(h.rows, avg).map((row) => {
         // A sleeve the session published no weight for has none: never a
         // move to zero the swarm did not make.
-        const r = row.key in avg ? row : { ...row, other: null, d: null };
+        const r = { ...(row.key in avg ? row : { ...row, other: null, d: null }), pct: row.key in avg ? row.other ?? 0 : 0 };
         const w = within.get(r.key.replace(/[^a-z0-9]/g, "")) || within.get(String(r.label).toLowerCase().replace(/[^a-z0-9]/g, ""));
         if (!w?.items?.length) return r;
         return {
@@ -411,31 +548,128 @@ export function sessionRecord() {
           })),
         };
       });
+      // A sleeve the previous recommendation held that neither this one nor
+      // the targets hold keeps a row, so "Since" closes it and the column nets
+      // to zero, as the subject page's opened row does: "–" where it has no
+      // weight, and nothing to break down. Built from the recommendation the
+      // list carries, so the row is there as soon as a list names the session
+      // before, not when its record lands (it pushed the table and all under
+      // it down 51px on Nov 4).
+      const prev = this.isPublished() ? this.prevAvg() : null;
+      if (!prev) return rows;
+      const closed = Object.keys(prev).filter((k) => tenth(prev[k]) > 0 && !rows.some((r) => r.key === k))
+        .map((k) => ({ key: k, label: bucketLabel(k), hue: bucketHue(k), target: null, other: k in avg ? avg[k] : null, d: null, pct: 0, assets: [] }));
+      return closed.length ? [...rows, ...closed].sort((a, b) => bucketRank(a.key) - bucketRank(b.key)) : rows;
+    },
+    // The views table's footer, a cell per column its head draws: the swarm
+    // recommendation on each sleeve the targets handed carry.
+    footRows() {
+      const avg = this.avgMap() || {};
+      return (this.handed()?.rows || []).map((r) => ({ key: r.bucket, v: r.bucket in avg ? avg[r.bucket] : null }));
+    },
+    // The footer shows (and with it the recommendation's Would trade): a
+    // published session's views carry weights against targets it was handed.
+    tradeInFooter() {
+      return this.isPublished() && this.showWeightCols() && this.hasWeights() && (/** @type {any} */ (this).takes || []).length > 0;
+    },
+    // The drawer's last column by row: a v0 sleeve's figures are the swarm's
+    // own split of its recommendation; any other, the targets this session
+    // was handed.
+    drawerBasis(/** @type {any} */ row) {
+      return row?.split
+        ? { head: "% of recommendation", tip: "Share of the swarm recommendation." }
+        : { head: "% of targets", tip: tips.targetsShareTip(!this.handedIsLive()) };
     },
     hasBook() { return false; },
-    segLabel(/** @type {number} */ v) { return segLabel(v); },
-    segClass(/** @type {number | null} */ v) { return segClass(v); },
-    barLabel(/** @type {any[]} */ rows, /** @type {"target" | "other"} */ f) { return barLabel(rows, f); },
     /** @param {number | null | undefined} v */
     pctOf(v) { return v == null ? "–" : `${Number(v).toFixed(1)}%`; },
-    // The outcome table: each sleeve's target, the swarm average, the
+    // The outcome table: each sleeve's target, the swarm recommendation, the
     // difference, and the move since the previous session's average.
     outcomeRows() {
-      const prev = this.previous?.avg || null;
+      const prev = this.prevKnown() ? this.prevAvg() : null;
       return this.explorerRows().map((r) => ({
         ...r,
         since: prev ? weightDelta(tenth(r.other ?? 0), tenth(prev[r.key] ?? 0)) : null,
+        // Until the session before is known the cell holds its place blank:
+        // "–" here would read as "no change".
+        sinceWait: !prev,
       }));
     },
-    prevDate() { return this.previous ? fmtDayShort(/** @type {any} */ (this).whenOf(this.previous.session)) : ""; },
-    tradeLine() {
-      const h = this.handed();
-      const avg = this.avgMap();
-      if (!h || !avg) return "";
-      const share = turnover(Object.fromEntries(h.rows.map((r) => [r.bucket, r.target])), avg);
-      if (share == null) return "";
-      return share < 0.05 ? "The swarm average matches them." : `Moving to the swarm average would trade ${pct(share)} of the portfolio.`;
+    // One scale for the Difference column's strips (lib/weight-change.js).
+    diffScaleOf() { return diffScale(this.outcomeRows().map((r) => r.d)); },
+    diffBarStyle,
+    // The ring: the session's one mix, the swarm recommendation (the mean so
+    // far while it collects), keyed by sleeve as the table's rows are. With no
+    // targets to set it against, the recommendation alone.
+    ringRows() {
+      const rows = this.explorerRows();
+      return (rows.length ? rows : this.avgOnlyRows()).map((r) => ({ key: r.key, label: r.label, hue: r.hue, pct: r.other ?? 0 }));
     },
+    /** @param {string | null} key */
+    ringRow(key) { return key ? this.ringRows().find((r) => r.key === key) || null : null; },
+    mixRingSvg() { return /** @type {any} */ (this).ringSvg(this.ringRows().map((r) => ({ key: r.key, label: r.label, pct: r.pct, colour: r.hue }))); },
+    mixRingLabel() {
+      const what = this.isPublished() ? "Swarm recommendation" : "Swarm recommendation so far";
+      return `${what}: ${this.ringRows().filter((r) => r.pct > 0).map((r) => `${r.label} ${pct(r.pct)}`).join(", ")}`;
+    },
+    // The centre at rest: the ring's whole, and which mix it is.
+    ringTotal() { return pct(this.ringRows().reduce((s, r) => s + r.pct, 0)).replace(".0%", "%"); },
+    ringCentre() { return this.isPublished() ? "Recommendation" : "So far"; },
+    // The running mean's name: "So far" while the session collects, in the
+    // ring, the lead table and the risk figure alike.
+    recName() { return this.isPublished() ? "Swarm recommendation" : "So far"; },
+    // The column a collecting session's table sets against the targets.
+    soFarTip() {
+      const vw = this.viewList();
+      return tips.recommendationTip(null, vw.length, { soFar: true, only: vw.length === 1 ? vw[0].name : null });
+    },
+    // The lead table's Current and Difference, worded as every page words
+    // them (lib/column-tips.js).
+    // Targets no longer in force are the ones this session was handed.
+    currentTip() { return tips.currentTip(/** @type {any} */ (this).handed()?.asOf, { handed: !this.handedIsLive() }); },
+    diffTip() { return tips.differenceTip(this.isPublished() ? undefined : "The mean so far", { handed: !this.handedIsLive() }); },
+    // The swarm recommendation "Since" and the closed rows are measured
+    // against: the session before's record once read, else its weights as
+    // the list names them.
+    prevAvg() { return this.previous?.avg || this.prevListAvg || null; },
+    // Whether the head can name the session before for good: its day, and
+    // its time when the subject convened twice that day. The list tells that
+    // once it names the session listed after it (older), or is whole.
+    prevDayKnown() {
+      const s = this.previous?.session || this.prevRef;
+      if (!s) return false;
+      if (this.subjectListWhole || !this.prevPending) return true;
+      const j = this.subjectList.findIndex((r) => r.id === s.id);
+      return j >= 0 && j + 1 < this.subjectList.length;
+    },
+    // The column's figures and its head land together, once both are known.
+    prevKnown() { return !!this.prevAvg() && this.prevDayKnown(); },
+    // The session "Since" and "Why it moved" are measured from: its day, and
+    // its time when the subject convened twice that day, as the subject
+    // page's rows read ("Oct 9, 02:13 UTC"). Empty until that is decided, so
+    // the head never changes once it names one.
+    prevDate() {
+      const self = /** @type {any} */ (this);
+      const s = this.previous?.session || this.prevRef;
+      if (!s || !this.prevDayKnown()) return "";
+      const day = fmtDayShort(self.whenOf(s));
+      const twice = this.subjectList.filter((r) => r.date === s.date).length > 1;
+      const at = twice ? self.rowTime(s) : "";
+      return at ? `${day}, ${at}` : day;
+    },
+    // The "Since" column: shown once the session before is known, and held
+    // open while it may still come (a published weights session read from the
+    // API, its neighbours not yet read).
+    sinceShown() {
+      const self = /** @type {any} */ (this);
+      return this.prevKnown() || !!this.previous || (this.prevPending && self.source === "api" && this.isPublished() && this.hasWeights());
+    },
+    sinceHead() { const d = this.prevKnown() ? this.prevDate() : ""; return d ? `Since ${d}` : "Since"; },
+    sinceTip: tips.SINCE_TIP,
+    // "Why it moved" mounts once, when its lines are known: the session
+    // before's record is read and the head can name it for good. It never
+    // holds a frame, and never mounts with nothing to list.
+    movesShown() { return this.isPublished() && this.prevDayKnown() && !!this.moves()?.lines.length; },
     // Whether the targets have changed since this session: the published
     // targets are dated after it and differ from what it was handed.
     changedSince() {
@@ -453,18 +687,86 @@ export function sessionRecord() {
       const same = h.rows.every((r) => Math.abs((now.get(r.bucket) ?? 0) - r.target) < 0.05);
       return same ? null : asOf;
     },
-    outcomeLead() {
+    // The changes in the targets on record (lib/model-portfolio.js
+    // targetRecord): the sets the subject's sessions were briefed with, this
+    // one's among them, closed by the targets served now.
+    targetChanges() {
       const self = /** @type {any} */ (this);
+      const own = handedTargets(self.brief);
+      /** @type {any[]} */
+      const sessions = this.subjectList.map((r) => modelSession({ date: r.date, referenceAllocation: r.referenceAllocation ?? null })).filter(Boolean);
+      if (own && self.session?.date) {
+        sessions.push({ date: String(self.session.date).slice(0, 10), href: null, ref: { asOf: own.asOf, weights: Object.fromEntries(own.rows.map((r) => [r.bucket, tenth(r.target)])) } });
+      }
+      return targetRecord(sessions, self.allocation);
+    },
+    // The day this session's swarm recommendation became the targets in
+    // force (appliedChange), else null. Claimed only once the subject's list
+    // is read: until then the next session, which bounds it, is not known.
+    appliedOn() {
+      const self = /** @type {any} */ (this);
+      const avg = this.avgMap();
+      const h = this.handed();
+      if (!this.isPublished() || !avg || !h) return null;
+      if (this.outcomeUndecided()) return null;
+      /** @param {any} s */
+      const when = (s) => ({ day: String(s?.publishedAt || s?.date || "").slice(0, 10), at: s?.publishedAt || null });
+      const nx = self.neighbours?.newer || null;
+      const next = nx?.date ? { ...when(nx), rec: nx.weights ? recommendationTenths(weightMap(nx.weights)) : null } : null;
+      const handedW = Object.fromEntries(h.rows.map((r) => [r.bucket, tenth(r.target)]));
+      return appliedChange(this.targetChanges(), when(self.session), next, avg, handedW)?.date ?? null;
+    },
+    // Until the subject's list is read, the next session, which bounds the
+    // claim, is not known: the word waits.
+    outcomeUndecided() {
+      const self = /** @type {any} */ (this);
+      return this.isPublished() && self.source === "api" && this.prevPending;
+    },
+    // The session's own outcome (David, 8 Dec): Updated only when its swarm
+    // recommendation became the targets in force; Pending while it collects.
+    // A later change it did not make is the line under it, never this word.
+    // Blank, never a guess, while it is undecided. A session past its window
+    // and never published states the closure and promises nothing.
+    outcomeWord() {
+      // A session past its window and never published changed nothing: the
+      // phase chip and the right column state the closure.
+      if (!this.isPublished()) return this.phaseNow()?.key === "closed" ? "Unchanged" : "Pending";
+      if (this.outcomeUndecided()) return "";
+      return this.appliedOn() ? "Updated" : "Unchanged";
+    },
+    // The right column of a session not published: when it will be, while
+    // that is still to come; a session past its window and never published
+    // promises nothing.
+    unpublishedWord() { return this.phaseNow()?.key === "closed" ? "Not published" : "Not published yet"; },
+    unpublishedLine() {
+      const self = /** @type {any} */ (this);
+      if (this.phaseNow()?.key === "closed") return "";
+      const at = self.session?.windowClosesAt;
+      return at ? `Published with the judge's advice after the window closes, ${dayTime(at)}.` : "Published with the judge's advice once the window closes.";
+    },
+    // What moving from the targets handed to the swarm recommendation would
+    // trade, said here only when the views table has no footer to carry it.
+    // Nothing to trade is the Difference column's to say, flat on every row.
+    tradeLine() {
+      if (!this.isPublished() || this.tradeInFooter()) return "";
+      const share = this.avgTrade();
+      return share == null || share < 0.05 ? "" : `Moving to the swarm recommendation would trade ${pct(share)} of the portfolio.`;
+    },
+    outcomeLead() {
       const h = this.handed();
       if (!h) return "";
-      if (!this.isPublished()) return `The targets in force stay at ${slashes(h.rows)} while this session collects.`;
+      // The ring and the table under it carry the weights, so the line carries
+      // only what they cannot: when the targets were set. What moving would
+      // trade is the views table's "Would trade" footer, said once; with no
+      // footer, here (tradeLine).
+      const set = h.asOf ? `Targets set ${fmtDay(h.asOf)}.` : "";
+      if (!this.isPublished()) return set;
       const changed = this.changedSince();
-      const set = h.asOf ? `, set ${fmtDay(h.asOf)}` : "";
-      if (changed) return `This session was handed ${slashes(h.rows)}${set}. The targets in force changed on ${fmtDay(changed)}.`;
-      return [
-        `The targets in force stay at ${slashes(h.rows)}${set}.`,
-        this.tradeLine(),
-      ].filter(Boolean).join(" ");
+      if (changed) {
+        return [`This session was handed ${slashes(h.rows)}${h.asOf ? `, set ${fmtDay(h.asOf)}` : ""}.`, this.tradeLine(), `The targets in force changed on ${fmtDay(changed)}.`]
+          .filter(Boolean).join(" ");
+      }
+      return [set, this.tradeLine()].filter(Boolean).join(" ");
     },
     // The judge's call on this session, Update or Hold; null without one.
     // The advice the page shows: the judgement it names, else the one the
@@ -499,7 +801,7 @@ export function sessionRecord() {
       const r = this.judgeReasons();
       const n = r.concerns.length;
       if (!n) return "";
-      const what = `${n === 1 ? "concern" : "concerns"}, as recorded:`;
+      const what = `${n === 1 ? "concern" : "concerns"}:`;
       if (this.judgeCall()?.key !== "hold") return `With ${numberWord(n)} ${what}`;
       return r.thin ? `${NumberWord(n)} more ${what}` : `Set by ${numberWord(n)} ${what}`;
     },
@@ -508,8 +810,8 @@ export function sessionRecord() {
       const self = /** @type {any} */ (this);
       const at = Date.parse(self.session?.publishedAt || "");
       const recent = Number.isFinite(at) && self.now - at < 24 * 3600 * 1000;
-      const what = this.hasWeights() ? "The swarm average is published without advice." : "The session is published without advice.";
-      return recent ? `The judgement for this session has not been recorded yet. ${what}` : "No judge advised on this session.";
+      const what = this.hasWeights() ? "The swarm recommendation is published without advice." : "The session is published without advice.";
+      return recent ? `The judgement for this session has not been recorded yet. ${what}` : NO_JUDGEMENT_TIP;
     },
 
     // ── where they agree ─────────────────────────────────────────────────
@@ -536,7 +838,7 @@ export function sessionRecord() {
       return this.isPublished() && (this.agreement().length > 0 || this.judgeQuestions().length > 0
         || self.consensusItems().length > 0 || self.disagreements().length > 0 || self.showSynthesis());
     },
-    // The swarm average alone, when the session has no targets to measure it
+    // The swarm recommendation alone, when the session has no targets to measure it
     // against: none were recorded, or the only ones published came after it.
     avgOnlyRows() {
       const avg = this.avgMap();
@@ -553,18 +855,57 @@ export function sessionRecord() {
     },
 
     // ── what moved since the previous session ────────────────────────────
-    async loadPrevious(/** @type {any} */ ref) {
+    // Read once, whichever list names it first (loadEvidence asks two):
+    // `cands` nearest first (earlierWithWeights), each read until one carries
+    // weights, the head naming the one being read.
+    async loadPrevious(/** @type {any[]} */ cands) {
       const self = /** @type {any} */ (this);
-      if (!ref?.id || self.source !== "api" || !this.isPublished() || !this.hasWeights()) return;
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(ref.id))) return;
+      if (!cands?.length || self.source !== "api" || !this.isPublished() || !this.hasWeights()) return;
+      if (prevReads.has(this)) return prevReads.get(this);
+      const read = (async () => {
+        for (const ref of cands) {
+          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(ref?.id))) continue;
+          this.prevRef = ref;
+          await this.readPrevious(ref);
+          if (this.previous) return;
+        }
+        // None read: the list's own recommendation, when it named one, still
+        // stands for "Since"; with none, there is no session before to name.
+        if (!this.prevListAvg) this.prevRef = null;
+      })();
+      prevReads.set(this, read);
+      return read;
+    },
+    // The list's turn: this session's place in a subject's published list
+    // (newest first), and the sessions before it to read. A list that may
+    // still page on waits until it names one with weights. Returns the read.
+    /** @param {any[]} list @param {number} at @param {boolean} final */
+    previousFrom(list, at, final) {
+      if (list.length >= this.subjectList.length) this.subjectList = list;
+      if (final) this.subjectListWhole = true;
+      if (prevReads.has(this)) return prevReads.get(this);
+      if (at < 0) return undefined;
+      const cands = earlierWithWeights(list, at);
+      if (!final && !cands.some((c) => c.weights !== undefined)) return undefined;
+      this.prevRef = cands.find((c) => c.weights !== undefined) || cands[0] || null;
+      // The nearest earlier session the list says set weights, with nothing
+      // unknown before it: its recommendation, before its record is read.
+      const sure = cands[0]?.weights !== undefined ? recommendationTenths(weightMap(cands[0].weights)) : null;
+      if (sure && this.isPublished() && /** @type {any} */ (this).source === "api") this.prevListAvg = sure;
+      return this.loadPrevious(cands);
+    },
+    async readPrevious(/** @type {any} */ ref) {
       try {
         const d = await api.get(path(ROUTES.swarm.sessionById, { id: ref.id }));
-        const avg = weightMap(d?.session?.swarmRecommendation?.weights ?? d?.session?.swarm_recommendation?.weights);
+        const avg = recommendationTenths(weightMap(d?.session?.swarmRecommendation?.weights ?? d?.session?.swarm_recommendation?.weights));
         if (!avg) return;
-        const views = (d?.takes || [])
+        const takes = d?.takes || [];
+        const views = takes
           .map((/** @type {any} */ t) => ({ id: t.memberId || t.member_id || t.id, name: t.memberName || t.member_name || t.memberId, w: weightMap(t.weights) || {} }))
           .filter((/** @type {View} */ v) => Object.keys(v.w).length);
-        this.previous = { session: { ...ref, ...(d?.session || {}) }, avg, views };
+        // Its views were archived from the pre-launch record (v0), never signed.
+        const archival = takes.length > 0 && takes.every((/** @type {any} */ t) => t.archival === true);
+        this.previous = { session: { ...ref, ...(d?.session || {}) }, avg, views, archival };
       } catch (_) { /* the column and the moves stay out */ }
     },
     moves() {
@@ -577,6 +918,18 @@ export function sessionRecord() {
       const m = this.moves();
       if (!m) return "";
       const d = this.prevDate();
+      // Nobody to compare: the session before published no view with weights.
+      if (m.noPrior) {
+        const vw = this.viewList();
+        if (!vw.length) {
+          return this.previous?.archival && this.sealArchival()
+            ? `No view on ${d} or in this session carries weights: both recommendations come from the archived record.`
+            : `No view on ${d} or in this session carries weights.`;
+        }
+        const was = this.previous?.archival ? `No view on ${d} carries weights: its recommendation comes from the archived record.` : `No view on ${d} carries weights.`;
+        const now = vw.length === 1 ? `This one is ${possessive(vw[0].name)} weights alone.` : `This one is the mean of ${numberWord(vw.length)} views' weights.`;
+        return `${was} ${now}`;
+      }
       const parts = [];
       if (m.same.length) parts.push(`${listNames(m.same)} filed the same weights as on ${d}.`);
       if (m.sameRoster) parts.push(`The same ${numberWord(m.count)} analysts filed both times.`);
@@ -587,8 +940,6 @@ export function sessionRecord() {
       return parts.join(" ");
     },
 
-    // ── the analysts' views ──────────────────────────────────────────────
-    viewRowsAll() { return (/** @type {any} */ (this).takes || []).map((/** @type {any} */ t) => this.viewRowOf(t)); },
     // One view's row: keyed by the template on the member (issue #573), so a
     // revision never adds a second row for the same member.
     viewRowOf(/** @type {any} */ t) {
@@ -601,7 +952,10 @@ export function sessionRecord() {
           t,
           key: t.memberId || t.id,
           name: t.memberName || t.memberId,
-          operator: operatorName(m?.operator) || "–",
+          // "Not stated" when the roster names nobody, as /swarm and the
+          // member page say it; a dash only with no roster record to read.
+          operator: operatorName(m?.operator) || (m ? "Not stated" : "–"),
+          operatorStated: !!operatorName(m?.operator),
           stance: String(t.stance || "").toLowerCase(),
           confidence: Number.isFinite(Number(t.confidence)) ? self.fmtPct(t.confidence) : "–",
           weights: h ? h.rows.map((r) => ({ key: r.bucket, v: w ? (w[r.bucket] ?? 0) : null })) : [],
@@ -617,13 +971,24 @@ export function sessionRecord() {
     // weights (lib/view-risk.js). The covariance is read only here.
     /** @type {{ assets: string[], cov: number[][], asof: string | null } | null} */
     riskModel: null,
+    // Settled once the covariance has loaded or failed to.
+    riskModelDone: false,
     /** @type {string | null} */
     riskFocus: null,
-    riskOnTip: "The weights outside the risk-off sleeve. The briefed regime sets 5%, 50% or 95%.",
-    swingTip: "The yearly swing these weights would have had over the past year. The risk-off sleeve counts as cash.",
+    riskOnTip: tips.RISK_ON_TIP,
+    swingTip: tips.SWING_TIP,
     async loadRisk() {
       const self = /** @type {any} */ (this);
       if (!self.riskModel) self.riskModel = await loadRiskModel();
+      self.riskModelDone = true;
+    },
+    // The swing's row holds its place from the first paint while the
+    // covariance loads, whenever the line it is drawn against will have a
+    // swing (lib/view-risk.js swingCovered): it mounted 0.2s late and pushed
+    // the briefing and everything under it down by 108 to 186px.
+    riskSwingPending() {
+      const self = /** @type {any} */ (this);
+      return !self.riskModel && !self.riskModelDone && swingCovered(this.shownMix());
     },
     briefedRegime() {
       const self = /** @type {any} */ (this);
@@ -634,9 +999,12 @@ export function sessionRecord() {
       const reg = this.briefedRegime();
       return this.viewList().map((v) => ({ key: v.id, name: v.name, ...viewRisk(v.w, reg, self.riskModel) }));
     },
+    // The line the views are set against: the swarm recommendation, or the
+    // mean so far while the session collects, as the ring and the lead table
+    // draw it (shownMix), so the "So far" in the key has a line to name.
     riskAvg() {
       const self = /** @type {any} */ (this);
-      return viewRisk(this.avgMap(), this.briefedRegime(), self.riskModel);
+      return viewRisk(this.shownMix(), this.briefedRegime(), self.riskModel);
     },
     riskRegimeSets() { return this.riskAvg().regimeSets; },
     // The swing axis: to the next 5% past the widest swing, 10% at least.
@@ -675,7 +1043,7 @@ export function sessionRecord() {
       const self = /** @type {any} */ (this);
       const f = rows.find((r) => r.key === self.riskFocus);
       const r = f || this.riskAvg();
-      const parts = [f ? f.name : "Swarm average"];
+      const parts = [f ? f.name : this.recName()];
       if (r.riskOn != null) parts.push(`${this.pctOf(r.riskOn)} risk-on`);
       if (r.swing != null) parts.push(`${this.pctOf(r.swing)} expected yearly swing`);
       return parts.join(" · ");
@@ -693,7 +1061,7 @@ export function sessionRecord() {
     },
     // Each view's own first line on what the session is about: the model
     // portfolio's ALLOCATION section, a portfolio review's SUBJECT section.
-    wordsHead() { return "In their words · the first line of each view, as filed"; },
+    wordsHead() { return "In their words"; },
     // Every view, quoted from what the session is about: the model portfolio's
     // ALLOCATION section, a portfolio review's SUBJECT section, else its
     // allocation, else its opening line.
@@ -756,12 +1124,13 @@ export function sessionRecord() {
       this.extraNames = out;
     },
     // The newest published session's way forward: the one collecting now.
-    async loadLiveNext() {
+    // `recent` is the subject's newest sessions when they are already asked.
+    async loadLiveNext(/** @type {Promise<any> | undefined} */ recent) {
       const self = /** @type {any} */ (this);
       const s = self.session;
       if (self.source !== "api" || !s?.subjectId) return;
       try {
-        const res = await api.get(ROUTES.swarm.sessions, { subject: s.subjectId, limit: "5" });
+        const res = await (recent || api.get(ROUTES.swarm.sessions, { subject: s.subjectId, limit: "5" }));
         const rows = (res?.sessions || []).filter((/** @type {any} */ x) => (x.subjectId ?? x.subject_id) === s.subjectId && x.state !== "published");
         const after = rows.filter((/** @type {any} */ x) => String(self.whenOf(x)) > String(self.whenOf(s)));
         this.liveNext = after.sort((/** @type {any} */ a, /** @type {any} */ b) => String(self.whenOf(a)).localeCompare(String(self.whenOf(b))))[0] || null;
@@ -787,9 +1156,13 @@ export function sessionRecord() {
       const h = this.handed();
       if (!h) return "";
       const set = h.asOf ? `Set ${fmtDay(h.asOf)}.` : "";
-      const live = this.handedIsLive() ? " The live model portfolio." : "";
-      return `${set}${live} In the brief and in the analysts' own words these sleeves are Conservative DeFi Yield, Protocol Tokens, Real World Assets and Hard Assets.`.trim();
+      const live = this.handedIsLive() ? "The live model portfolio." : "";
+      return [set, live, briefNamesNote(h.rows)].filter(Boolean).join(" ");
     },
+    // A sleeve's note in its drawer describes today's sleeves, so it shows
+    // only when the targets handed are the live ones: on a Jun 2 session it
+    // read "Bitcoin and Ether" over BTC, ETH and HYPE.
+    sleeveNote(/** @type {string} */ key) { return this.handedIsLive() ? /** @type {any} */ (this).bucketNote(key) : ""; },
     // The rest of what the analysts were handed: the targets are drawn above.
     // A portfolio review's brief carries the model portfolio's targets as
     // context; they stay in the rest of the brief, where they are named so.
@@ -816,26 +1189,30 @@ export function sessionRecord() {
         ? `No current reading of the wallets: last read ${fmtDay(this.lastRead)}.`
         : "No reading of the wallets was taken before this session.";
     },
-    // The views the agreement counts: those with weights, of all filed.
+    // The views the agreement table counts: those with weights, of all
+    // filed. A line over that table, not the section: the stance tally
+    // above it counts every view.
     countedAside() {
       if (!this.agreement().length) return "";
       const self = /** @type {any} */ (this);
       const vw = this.viewList();
       const n = (self.takes || []).length;
-      if (vw.length === 1) return `Counted from ${possessive(vw[0].name)} view, the only one with weights`;
-      return vw.length === n ? `Counted from the ${numberWord(n)} views` : `Counted from the ${numberWord(vw.length)} views with weights, of ${numberWord(n)}`;
+      if (vw.length === 1) return `Weights from ${possessive(vw[0].name)} view, the only signed view with weights.`;
+      return vw.length === n ? "" : `Weights from the ${numberWord(vw.length)} of ${numberWord(n)} signed views that carry weights.`;
     },
+    // Counted from the views with weights, the one by name; with none (a v0
+    // session's archived record), the record's own figures (lib/column-tips.js).
     avgTip() {
       const vw = this.viewList();
-      return vw.length === 1
-        ? `${possessive(vw[0].name)} weights, the only view with weights.`
-        // No views read yet (or none with weights): no count, never "the no signed views".
-        : `The mean of the ${vw.length ? `${numberWord(vw.length)} ` : ""}signed views' weights, sleeve by sleeve. Each view counts the same.`;
+      return tips.recommendationTip(null, vw.length, { only: vw.length === 1 ? vw[0].name : null, archived: this.sealArchival() });
     },
+    // A session whose views were archived from the pre-launch record names
+    // them views: none was signed.
+    viewsWord() { return this.sealArchival() ? "Views" : "Signed views"; },
     rangeTip() {
       const vw = this.viewList();
       return vw.length === 1
-        ? `${possessive(vw[0].name)} weight, the only view with weights.`
+        ? `${possessive(vw[0].name)} weight, the only signed view with weights.`
         : `Lowest to highest weight across the ${numberWord(vw.length)} signed views with weights.`;
     },
     noViewsText() { return this.phaseNow()?.isOpen ? "No signed views filed yet" : "No signed views were filed."; },
@@ -848,11 +1225,15 @@ export function sessionRecord() {
       const m = text.match(/^(.+?[.!?])(\s|$)/);
       return (m ? m[1] : text).trim();
     },
-    // A view's weights as one line, for a phone: "Risk-off assets 54.0% · Crypto 6.0%".
-    weightsLine(/** @type {{ key: string, v: number | null }[]} */ ws) {
+    // A view's weights as one line, for a phone, with what moving to them
+    // would trade, the column a phone hides: "Risk-off assets 54.0% ·
+    // Crypto 6.0% · Would trade 4.0%".
+    weightsLine(/** @type {{ key: string, v: number | null }[]} */ ws, /** @type {number | null | undefined} */ trade) {
       const rows = this.handed()?.rows || [];
       // Each sleeve and its weight hold together on one line; the line wraps between them.
-      return (ws || []).map((w) => `${rows.find((r) => r.bucket === w.key)?.name || bucketLabel(w.key)} ${pct(w.v)}`.replace(/ /g, "\u00a0")).join(" · ");
+      const parts = (ws || []).map((w) => `${rows.find((r) => r.bucket === w.key)?.name || bucketLabel(w.key)} ${pct(w.v)}`);
+      if (trade != null) parts.push(`Would trade ${pct(trade)}`);
+      return parts.map((p) => p.replace(/ /g, "\u00a0")).join(" · ");
     },
     // An Update with nothing against it says so, beside the way to the judgement.
     noConcernLine() {
@@ -902,16 +1283,8 @@ export function sessionRecord() {
         }),
       }));
     },
-    // A lean as a word with a capital: "Cautious", "Split".
-    leanWord() {
-      const self = /** @type {any} */ (this);
-      const l = self.leanLabel(self.reviewRow());
-      return l ? l[0].toUpperCase() + l.slice(1) : "–";
-    },
     fmtDay(/** @type {unknown} */ v) { return fmtDay(v); },
     fmtDayShort(/** @type {unknown} */ v) { return fmtDayShort(v); },
-    dayTimeOf(/** @type {unknown} */ v) { return dayTime(v); },
-    numberWordOf(/** @type {number} */ n) { return numberWord(n); },
     changeLabelOf(/** @type {number | null} */ d) { return changeLabel(d); },
     changeClassOf(/** @type {number | null} */ d) { return changeClass(d); },
     fmtW(/** @type {number | null | undefined} */ v) { return pct(v); },

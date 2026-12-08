@@ -621,7 +621,9 @@
 .rm-tip__btn--text:hover, .rm-tip__btn--text[aria-expanded="true"] {
   color: var(--color-text); text-decoration-color: var(--color-text); }
 .rm-tip__bub { position: absolute; left: 50%; bottom: calc(100% + 8px);
-  transform: translate(calc(-50% + var(--rm-tip-nudge, 0px)), 3px);
+  /* Centring rides on transform; the 3px settle on open rides on translate, so
+     every anchoring below changes the one and the open state only the other. */
+  transform: translateX(calc(-50% + var(--rm-tip-nudge, 0px))); translate: 0 3px;
   width: min(17rem, 72vw); max-width: min(17rem, calc(100vw - 2rem));
   z-index: 40;
   /* A bubble is a paragraph wherever it is anchored, so the skin above resets
@@ -632,36 +634,37 @@
      caller in a table header, a chip or a truncated cell would have done the
      same. */
   white-space: normal;
-  opacity: 0; visibility: hidden; pointer-events: none;
-  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0s linear 0.14s; }
+  /* Out of layout until it opens. A closed bubble that only hid itself
+     (visibility) still had a box: one hanging off a table's last column gave
+     the table's scrolling box blank width to swipe into, and the page a
+     sideways scrollbar. placeTip() in lib/tooltip.js shows it for the instant
+     it measures. The fade survives: in on @starting-style, out on a discrete
+     display transition. */
+  display: none; opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity 0.14s ease, translate 0.14s ease, visibility 0s linear 0.14s, display 0s linear 0.14s allow-discrete; }
 .rm-tip:hover .rm-tip__bub, .rm-tip__btn:focus-visible + .rm-tip__bub, .rm-tip__bub[data-open="1"] {
-  opacity: 1; visibility: visible; transform: translate(calc(-50% + var(--rm-tip-nudge, 0px)), 0); transition-delay: 0s; }
+  display: block; opacity: 1; visibility: visible; translate: none; transition-delay: 0s; }
+@starting-style {
+  .rm-tip:hover .rm-tip__bub, .rm-tip__btn:focus-visible + .rm-tip__bub, .rm-tip__bub[data-open="1"] { opacity: 0; translate: 0 3px; }
+}
 /* Flipped below its icon when there is no room above it. Set by placeTip() in
    lib/tooltip.js, which is where the measuring has to happen. */
 .rm-tip__bub[data-below] { bottom: auto; top: calc(100% + 8px); }
 /* Right-anchored instead of centred, for a tip that sits in the last column of
-   something. placeTip() clamps a bubble back inside the page, but only on
-   pointer, focus or resize — and a bubble is `visibility: hidden` AT REST,
-   which still lays out and still counts toward the document's scroll width. So
-   a centred bubble hanging off the rightmost table header gave the whole page
-   a horizontal scrollbar before anyone hovered anything. Opening leftward from
-   the trigger's right edge means it can never stick out to begin with; the
-   clamp still runs and still nudges. */
-.rm-tip--end .rm-tip__bub { left: auto; right: 0; transform: translate(var(--rm-tip-nudge, 0px), 3px); }
-.rm-tip--end:hover .rm-tip__bub, .rm-tip--end .rm-tip__btn:focus-visible + .rm-tip__bub,
-.rm-tip--end .rm-tip__bub[data-open="1"] { transform: translate(var(--rm-tip-nudge, 0px), 0); }
+   something: opening leftward from the trigger's right edge, it starts inside
+   the page, and placeTip() still clamps and nudges. */
+.rm-tip--end .rm-tip__bub { left: auto; right: 0; transform: translateX(var(--rm-tip-nudge, 0px)); }
 @media (max-width: 699px) {
-  .rm-tip__bub { position: fixed; left: 12px; right: 12px; bottom: auto; width: auto; max-width: none;
-    transform: translateY(3px); }
-  .rm-tip:hover .rm-tip__bub, .rm-tip__btn:focus-visible + .rm-tip__bub, .rm-tip__bub[data-open="1"] {
-    transform: translateY(0); }
   /* The phone sheet is pinned to both edges, so end-anchoring has nothing to
-     say here — and it out-specifies the rule above, so it has to stand down
-     explicitly rather than by source order. */
-  .rm-tip--end .rm-tip__bub { left: 12px; right: 12px; transform: translateY(3px); }
-  .rm-tip--end:hover .rm-tip__bub, .rm-tip--end .rm-tip__btn:focus-visible + .rm-tip__bub,
-  .rm-tip--end .rm-tip__bub[data-open="1"] { transform: translateY(0); }
+     say here; it out-specifies the rule above, so it stands down explicitly. */
+  .rm-tip__bub, .rm-tip--end .rm-tip__bub { position: fixed; left: 12px; right: 12px; bottom: auto; width: auto; max-width: none;
+    transform: none; }
 }
+/* A bubble inside a box that scrolls (a wide table on a tablet, see
+   .rr-tablewrap--tips in views.css) cannot hang from its trigger: the box
+   would slice it. There it is fixed to the window instead, at its normal
+   width, and placeTip() sets it beside its trigger. */
+.rm-tip__bub[data-fixed] { position: fixed; right: auto; bottom: auto; transform: none; }
 @media (prefers-reduced-motion: reduce) { .rm-tip__bub { transition: opacity 0.01s; } }
 
 /* ─── Section links ────────────────────────────────────────────────────────

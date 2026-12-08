@@ -204,7 +204,7 @@ test("our own subjects link to their product page, never to a homepage", async (
   await expect(page.locator(".sbj .sv__eyebrow")).toHaveText("Portfolio");
   await expect(page.locator(".sbj .rr-meta").first()).toContainText("Operator RM Protocol Labs");
   // The vault's advice line names who acts on it.
-  await expect(page.locator("#latest .sbj__advice-t")).toHaveText("Advice only. The vault's signers decide whether to act, and rebalance accordingly.");
+  await expect(page.locator("#latest .sbj__advice-t")).toHaveText("Recommendation only. The vault's signers decide whether to act, and rebalance accordingly.", { useInnerText: true });
   await expect(page.locator(".sbj .rr-head .rr-links a")).toHaveCount(1);
   await expect(page.locator(".sbj .rr-head .rr-links a")).toHaveAttribute("href", "/vault");
   await expect(page.locator('.sbj a[href*="robotmoney.net"], .sbj a[href*="/allocation"]')).toHaveCount(0);
@@ -279,13 +279,13 @@ test("the recommendation: the call, the judge's read as a quote, the split and t
   await expect(memo.locator("#split-h")).toContainText("Where the analysts split");
   await expect(memo.locator(".sbj__rec-list").first().locator("li")).toHaveText(["Whether Woon should cut risk now"]);
   await expect(memo.locator(".sbj__rec-list").last().locator("li")).toHaveText(["The brief omits the hourly rows.", "Woon's read is thin."]);
-  await expect(memo.locator(".sbj__advice-t")).toHaveText("Advice only. peaq decides whether to act, and makes any trade itself.");
+  await expect(memo.locator(".sbj__advice-t")).toHaveText("Recommendation only. peaq decides whether to act, and makes any trade itself.", { useInnerText: true });
   // The verdict explains itself in one sentence on every subject (RM-225),
   // the history's header too; the footnote says who decides.
   await memo.locator(".sbj__memo-head .rm-tip__btn").hover();
   await expect(memo.locator(".sbj__memo-head .rm-tip__bub")).toBeVisible();
-  await expect(memo.locator(".sbj__memo-head .rm-tip__bub")).toHaveText("Hold keeps the targets; Update rebalances to the swarm’s weights.");
-  await expect(page.locator(".sbj__history thead .rm-tip__bub").last()).toContainText("Update rebalances to the swarm’s weights");
+  await expect(memo.locator(".sbj__memo-head .rm-tip__bub")).toHaveText("Update: adopt the swarm recommendation as the targets. Hold: keep the targets in force.");
+  await expect(page.locator(".sbj__history thead .rm-tip__bub").last()).toContainText("Update: adopt the swarm recommendation as the targets");
   // No donut, no stance board and no signed-views table: the roster carries them.
   await expect(latest.locator(".sbj__stancering, .sv__wdonut, .sbj__standcard, .sbj__views")).toHaveCount(0);
   // The footer links the disclaimer; the page repeats none (David, 5 Dec).
@@ -296,7 +296,7 @@ test("the recommendation: the call, the judge's read as a quote, the split and t
   await expect(roster.locator(".sbj__roster-n")).toHaveText("3/4");
   await expect(roster.locator(".sbj__meter i")).toHaveCount(4);
   await expect(roster.locator(".sbj__roster-tally .sbj__tally-i").first()).toHaveText(/^\s*2\s*cautious\s*$/);
-  await expect(roster.locator(".sbj__tally-conf")).toHaveText(/^\s*62%\s*mean confidence\s*$/);
+  await expect(roster.locator(".sbj__tally-conf")).toHaveText(/^\s*62%\s*mean self-rated confidence\s*$/);
   const seats = roster.locator(".sbj__seats-list li");
   await expect(seats.locator(".sbj__seat-name")).toHaveText(["DualMint", "Athena", "Woon", "Minds by Animoca Brands"]);
   await expect(seats.nth(0).locator(".sbj__seat-meta")).toHaveText(/^Neutral · .*06:52$/);
@@ -334,7 +334,7 @@ test("the recommendation: the call, the judge's read as a quote, the split and t
   // The stances in colour, one dot per view, each count a figure.
   await expect(detail.locator(".sbj__tally .sbj__seat-dots i")).toHaveCount(3);
   await expect(detail.locator(".sbj__tally-i").first()).toHaveText(/^\s*2\s*cautious\s*$/);
-  await expect(detail.locator(".sbj__tally-conf")).toHaveText(/^\s*62%\s*mean confidence\s*$/);
+  await expect(detail.locator(".sbj__tally-conf")).toHaveText(/^\s*62%\s*mean self-rated confidence\s*$/);
   await expect(detail.locator("a", { hasText: "See full session" })).toHaveAttribute("href", /\/swarm\/sessions\/00000000-0000-4000-8000-000000000001$/);
   await expect(hist.nth(1).locator(".mpf__rowpick")).toHaveAttribute("aria-expanded", "true");
 });
@@ -354,7 +354,7 @@ test("a session in progress: the recommendation waits, the seats so far, who is 
   await expect(memo.locator(".sbj__clock-n")).toHaveText(/^\d+h \d+m$/);
   await expect(memo.locator(".sbj__clock-t")).toContainText("Left until the window closes, ");
   await expect(memo.locator(".sbj__ghost .sbj__memo-sh")).toHaveText([/The judge's read\s*Pending/, /Where the analysts split\s*Pending/, /The judge's concerns\s*Pending/]);
-  await expect(memo.locator(".sbj__advice-t")).toHaveText("Advice only. peaq decides whether to act, and makes any trade itself.");
+  await expect(memo.locator(".sbj__advice-t")).toHaveText("Recommendation only. peaq decides whether to act, and makes any trade itself.", { useInnerText: true });
   // Nothing from the session before stands in for the recommendation.
   await expect(latest.locator(".sbj__quote, .rr-advice-badge")).toHaveCount(0);
   await expect(latest.locator(".rr-sec__aside")).toHaveCount(0);

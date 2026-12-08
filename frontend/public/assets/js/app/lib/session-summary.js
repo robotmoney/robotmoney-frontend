@@ -152,6 +152,17 @@ export function bucketLabel(idOrName) {
   return String(idOrName || "").replace(/[_-]+/g, " ").trim().replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+// A sleeve as the brief and the analysts' own words name it (LEGACY_LABELS'
+// first name), for the line that maps them to the names the site prints. A
+// sleeve the site does not know keeps the brief's own name, else its key.
+/** @param {unknown} idOrName @param {unknown} [served] the brief's own name */
+export function briefLabel(idOrName, served) {
+  const i = bucketIndex(idOrName);
+  if (i >= 0) return (LEGACY_LABELS[BUCKET_ORDER[i]] || [])[0] || BUCKET_LABELS[BUCKET_ORDER[i]];
+  const own = String(served || "").trim();
+  return own && !/_/.test(own) ? own : bucketLabel(idOrName);
+}
+
 // A constituent's name as a reader knows it. The allocation serves the
 // Real World Assets holding by its ticker, SPY; the site says S&P 500
 // (Philip and Lex, 2026-11-04). Tickers inside research ratios (IWM/SPY,
@@ -163,6 +174,12 @@ const ASSET_LABELS = { spy: "S&P 500", sp500: "S&P 500", gold: "The gold price (
 export function assetLabel(name) {
   const s = String(name ?? "");
   return ASSET_LABELS[s.trim().toLowerCase()] || s;
+}
+// Several holdings in one line: a label that opens with "The" takes a small
+// letter after the first, "S&P 500 and the gold price (GLD)".
+/** @param {string[]} names @param {string} [sep] */
+export function assetList(names, sep = ", ") {
+  return names.map((n, i) => (i ? String(n).replace(/^The /, "the ") : String(n))).join(sep);
 }
 
 // What each sleeve holds, in one line (lib/sleeve-notes.js): the (i) tip

@@ -313,6 +313,11 @@ test("copy, CTAs and routes: the approved page, no em dash, coming soon only on 
     .toHaveAttribute("href", "/swarm/subjects/robotmoney-allocation");
   await expect(page.locator("#made a").filter({ hasText: "Check the math" }))
     .toHaveAttribute("href", `/swarm/sessions/${SESSION_ID}`);
+  // The swarm's words (David, 8 Dec): signed views, never takes; their mean
+  // is the swarm recommendation, never consensus.
+  await expect(page.locator("#made .hm-strip dt")).toHaveText(["Signed views", "Swarm recommendation", "Judges", "Receipt"]);
+  await expect(page.locator("#made .hm-strip dd")).toHaveText(["One per analyst, each session", "Every view counts the same", "Review every session and advise Update or Hold", "Published with every signed view"]);
+  await expect(page.locator("main")).not.toContainText(/\btakes?\b|consensus/i);
   await expect(page.locator("#members a").filter({ hasText: "Meet the swarm" })).toHaveAttribute("href", "/swarm");
   await expect(page.locator("#members a").filter({ hasText: "Apply for a seat" })).toHaveAttribute("href", "/swarm/apply");
   await expect(page.locator("#members a").filter({ hasText: "regime" })).toHaveAttribute("href", "/regime");

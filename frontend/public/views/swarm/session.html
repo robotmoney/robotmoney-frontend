@@ -35,13 +35,13 @@
 
         <header class="rr-head">
           <p class="sv__eyebrow sv__eyebrow--quiet" x-text="`${kindWord()} · Session`"></p>
-          <h1 class="sv__detail-title session-title" x-text="subjectTitle()"></h1>
-          <p class="rr-when"><time :datetime="session.openedAt || session.publishedAt || session.date" x-text="whenLine()"></time></p>
+          <h1 class="sv__detail-title session-title" x-text="fmtDay(whenOf(session))"></h1>
+          <template x-if="whenLine()"><p class="rr-when"><time :datetime="session.openedAt || session.publishedAt || session.date" x-text="whenLine()"></time></p></template>
         </header>
 
         <div class="rr-meta">
           <span :class="phaseClass(session)" x-text="phaseLabel(session)"></span>
-          <span class="rr-meta__i">Signed views <b x-text="viewsFiled()"></b>
+          <span class="rr-meta__i"><span x-text="viewsWord()">Signed views</span> <b x-text="viewsFiled()"></b>
             <template x-if="takes.length">
               <span class="sv__vfy rr-vfy sn__seal" :class="{ 'sv__vfy--bad': !sealOk() && !sealArchival(), 'sv__vfy--arch': sealArchival() }" tabindex="0"
                     :aria-label="`${sealLabel()}. ${verifyTip(sealOk(), sealArchival())}`">
@@ -57,26 +57,30 @@
           <template x-if="windowFact()">
             <span class="rr-meta__i"><span x-text="windowFact().k"></span> <b :title="windowFact().title || null" x-text="windowFact().v"></b></span>
           </template>
-          <template x-if="isPublished() && judge()?.name">
-            <span class="rr-meta__i">Judged by <a class="rr-lnk" :href="judge().page || '#outcome'" x-text="judge().name"></a></span>
+          <!-- No "Judged by" here: a published session's outcome names its
+               judge ("Judge · Themis") with the way to its judgement, so the
+               strip would say it twice (RM-225, 8 Dec). -->
+          <!-- The reading the session was handed (its brief), which the views
+               and the judge cite; the session's own record only when no brief
+               was served. The record was restated once under methodology v5
+               (#1792), so before 3 Dec the two differ, and on 2 Dec even the
+               regime does (David, 7 Dec 2026). One reading, never mixed: a
+               brief without a rank shows no rank. -->
+          <template x-if="regimeRead()?.composite != null">
+            <span class="rr-meta__i"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Composite</button><span class="rm-tip__bub" role="tooltip" x-text="compositeDef()"></span></span> <b x-text="fmtNum(regimeRead().composite, 3)"></b></span>
           </template>
-          <!-- The session's own record of the regime (regimeSummary), as main
-               shows it and the v0.10.0 check pins; the briefing below shows the
-               brief as it was handed. -->
-          <template x-if="session.regimeSummary?.composite != null">
-            <span class="rr-meta__i">Composite <b x-text="fmtNum(session.regimeSummary?.composite, 3)"></b><span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="What the composite is">i</button><span class="rm-tip__bub" role="tooltip" x-text="compositeTip"></span></span></span>
+          <template x-if="regimeRead()?.rank != null">
+            <span class="rr-meta__i">Rank since 2018 <b x-text="fmtNum(regimeRead().rank, 3)"></b></span>
           </template>
-          <template x-if="(session.regimeSummary?.composite_rank ?? session.regimeSummary?.compositeRank) != null">
-            <span class="rr-meta__i">Rank since 2018 <b x-text="fmtNum(session.regimeSummary?.composite_rank ?? session.regimeSummary?.compositeRank, 3)"></b></span>
-          </template>
-          <template x-if="session.regimeSummary?.regime || regimeRead()?.regime">
-            <span class="rr-meta__i" x-data="{ k: session.regimeSummary?.regime || regimeRead()?.regime }">Regime <i class="sn__dot" :style="`background:${regimeColor(k)}`" aria-hidden="true"></i><b x-text="regimeWord(k)"></b></span>
+          <template x-if="regimeRead()?.regime">
+            <span class="rr-meta__i"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Regime</button><span class="rm-tip__bub" role="tooltip" x-text="regimeTip()"></span></span> <i class="sn__dot" :style="`background:${regimeColor(regimeRead().regime)}`" aria-hidden="true"></i><b x-text="regimeWord(regimeRead().regime)"></b></span>
           </template>
         </div>
 
         <!-- THE OUTCOME. What the session did to the targets, and what the
-             judge advised; on the model portfolio, the targets and the swarm
-             average as the same bar twice, and the table behind them. -->
+             judge advised; on the model portfolio, the swarm recommendation
+             as a ring beside the table that sets it against the targets
+             (David, 8 Dec 2026: one mix is a ring, a comparison is a table). -->
         <section class="rr-sec" id="outcome" aria-labelledby="outcome-h">
           <div class="rr-sec__head"><h2 class="rr-sec__h" id="outcome-h">Outcome</h2></div>
           <div class="rr-split rr-split--rule" :class="isWeightsSubject() && handed() ? '' : 'rr-split--one'">
@@ -86,15 +90,20 @@
             <template x-if="isWeightsSubject() && handed()">
               <div>
                 <p class="rr-k rr-sub" x-text="outcomeKicker()"></p>
-                <p class="rr-profile__lens" x-text="isPublished() && changedSince() ? `Changed on ${fmtDay(changedSince())}` : 'Unchanged'"></p>
+                <!-- The session's own outcome: Updated only when its swarm
+                     recommendation became the targets in force, Pending while
+                     it collects (outcomeWord). A later change it did not make
+                     is the line under it. While the subject's list is read the
+                     word is undecided: a blank of its width, never a guess. -->
+                <p class="rr-profile__lens"><span class="sn__lens" :aria-hidden="outcomeWord() ? null : 'true'" x-text="outcomeWord()"></span></p>
                 <p class="rr-prose" x-text="outcomeLead()"></p>
               </div>
             </template>
             <template x-if="!(isWeightsSubject() && handed()) && !isPublished()">
               <div>
-                <p class="rr-k rr-sub"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Swarm view</button><span class="rm-tip__bub" role="tooltip" x-text="swarmViewTip"></span></span></p>
-                <p class="rr-profile__lens sn__muted">Not published yet</p>
-                <p class="rr-prose" x-text="session.windowClosesAt ? `Published with the judge's advice after the window closes, ${dayTimeOf(session.windowClosesAt)}.` : 'Published with the judge\'s advice once the window closes.'"></p>
+                <p class="rr-k rr-sub"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Swarm stance</button><span class="rm-tip__bub" role="tooltip" x-text="swarmViewTip"></span></span></p>
+                <p class="rr-profile__lens sn__muted" x-text="unpublishedWord()"></p>
+                <template x-if="unpublishedLine()"><p class="rr-prose" x-text="unpublishedLine()"></p></template>
               </div>
             </template>
             <!-- Right: the judge's call and its reasons, as recorded; while the
@@ -111,26 +120,36 @@
                        swarm's view: the stance tally, turnout and confidence. -->
                   <template x-if="!(isWeightsSubject() && handed()) && stanceTally(recordRow()).length">
                     <p class="rr-counts sn__tally">
-                      <span class="rm-tip rm-tip--label sn__tallyk"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Swarm view</button><span class="rm-tip__bub" role="tooltip" x-text="swarmViewTip"></span></span>
+                      <span class="rm-tip rm-tip--label sn__tallyk"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Swarm stance</button><span class="rm-tip__bub" role="tooltip" x-text="swarmViewTip"></span></span>
                       <template x-for="x in stanceTally(recordRow())" :key="x.stance">
                         <span :style="`color:${stanceColor(x.stance)}`"><i :style="`background:${stanceColor(x.stance)}`" aria-hidden="true"></i><span x-text="x.stance"></span><b x-text="x.n"></b></span>
                       </template>
-                      <em x-text="[session.swarmRecommendation?.quorum ? quorumText(recordRow(), members) : '', meanConfidenceText(recordRow())].filter(Boolean).join(' · ')"></em>
+                      <em x-text="meanConfidenceText(recordRow())"></em>
                     </p>
                   </template>
                   <template x-if="judgeReasons().line">
                     <p class="rr-prose" x-text="judgeReasons().line"></p>
                   </template>
-                  <!-- On an Update, the judge's reasoning in its own first sentence. -->
-                  <template x-if="updateQuote()">
-                    <p class="rr-prose sn__said"><span class="sn__who" x-text="`${judge()?.name || 'The judge'} wrote:`"></span> <span x-text="`“${updateQuote()}”`"></span></p>
-                  </template>
-                  <template x-if="judgeReasons().concerns.length">
-                    <div>
-                      <p class="rr-note sn__lead" x-text="concernsLead()"></p>
-                      <ul class="rr-list sn__concerns">
-                        <template x-for="(c, i) in judgeReasons().concerns" :key="`c${i}`"><li x-text="`“${c}”`"></li></template>
-                      </ul>
+                  <!-- On an Update, the judge's reasoning in its own first sentence,
+                       three lines at most: the judgement's page has the rest. -->
+                  <!-- Its words, verbatim, in the frame every model's words take. -->
+                  <template x-if="updateQuote() || judgeReasons().concerns.length">
+                    <div class="rr-said sn__saidbox">
+                      <div class="rr-said__head"><p class="sbj__memo-k" x-text="`In ${((n) => /s$/i.test(n) ? n + '\'' : n + '\'s')(judge()?.name || 'the judge')} words`"></p><p class="sbj__memo-by" x-text="`Verbatim from ${judge()?.name || 'the judge'}, an AI judge`"></p></div>
+                      <template x-if="updateQuote()">
+                        <div x-data="{ more: false, cut: false }" x-init="$nextTick(() => { cut = $refs.q.scrollHeight > $refs.q.clientHeight + 2; })">
+                          <p class="rr-prose sn__said" x-ref="q" :class="more ? '' : 'is-clamped'" style="--rr-lines:3" x-text="updateQuote()"></p>
+                          <template x-if="cut"><button type="button" class="rr-more" :aria-expanded="more ? 'true' : 'false'" @click="more = !more"><span x-text="more ? 'Show less' : 'Read the whole rationale'"></span></button></template>
+                        </div>
+                      </template>
+                      <template x-if="judgeReasons().concerns.length">
+                        <div>
+                          <p class="rr-note sn__lead" x-text="concernsLead()"></p>
+                          <ul class="rr-list sn__concerns">
+                            <template x-for="(c, i) in judgeReasons().concerns" :key="`c${i}`"><li x-text="c"></li></template>
+                          </ul>
+                        </div>
+                      </template>
                     </div>
                   </template>
                   <template x-if="!judgeCall() && !judge()">
@@ -157,145 +176,135 @@
               </template>
               <template x-if="!isPublished() && isWeightsSubject() && handed()">
                 <div>
-                  <p class="rr-k rr-sub">Swarm average</p>
-                  <p class="rr-profile__lens sn__muted">Not published yet</p>
-                  <p class="rr-prose" x-text="session.windowClosesAt ? `Published with the judge's advice after the window closes, ${dayTimeOf(session.windowClosesAt)}.` : 'Published with the judge\'s advice once the window closes.'"></p>
+                  <p class="rr-k rr-sub">Swarm recommendation</p>
+                  <p class="rr-profile__lens sn__muted" x-text="unpublishedWord()"></p>
+                  <template x-if="unpublishedLine()"><p class="rr-prose" x-text="unpublishedLine()"></p></template>
                 </div>
               </template>
             </div>
           </div>
 
-          <!-- The same bar twice: the targets handed and the swarm average at
-               40%. Hovering or focusing a sleeve recedes the others and opens
-               what it holds; a click keeps it open (lib/sleeve-explorer.js). -->
-          <template x-if="isPublished() && explorerRows().length">
-            <div class="rr-x sn__bars" x-data="sleeveExplorer()" @keydown.escape.window="close()" @pointerleave="leave()">
-              <div class="rm-mix">
-                <div class="rm-mix__row">
-                  <span class="rr-k rm-mix__k">Targets in force</span>
-                  <div class="rm-mix__bar" role="img" :aria-label="`Targets in force: ${barLabel(explorerRows(), 'target')}`">
-                    <template x-for="r in explorerRows()" :key="r.key">
-                      <span class="rm-mix__seg" data-mark="series" :class="segClass(r.target) + (active() && active() !== r.key ? ' is-muted' : '') + (active() === r.key ? ' is-active' : '')" :style="`--c:${r.hue};flex:${r.target} 0 0`" x-text="segLabel(r.target)"
-                            @pointerenter="preview(r.key, $event)" @pointerleave="cancelIntent()" @click="toggle(r.key)"></span>
+          <!-- The ring and the table as one explorer, as /model-portfolio
+               draws its targets (lib/sleeve-explorer.js): the ring is the
+               session's swarm recommendation (the mean so far while it
+               collects), the table sets it against the targets handed. A
+               sleeve under the pointer, on the ring or in the table, holds its
+               colour while the rest recede and the ring's centre names it; a
+               click keeps it and opens what it holds. -->
+          <template x-if="explorerRows().length">
+            <div class="rr-x mpf__mix sn__mix" x-data="sleeveExplorer()" @pointerleave="leave()" @keydown.escape.window="close()">
+              <figure class="rr-ring mpf__ring" :class="{ 'is-hot': active() }"
+                      @pointerover="overRing($event)" @pointerout="cancelIntent()" @click="clickRing($event)">
+                <span class="sv__wdonut-host" role="img" :aria-label="mixRingLabel()" x-html="mixRingSvg()" x-effect="active(); $nextTick(() => syncArcs($el))"></span>
+                <figcaption><b x-text="ringRow(active()) ? pctOf(ringRow(active()).pct) : ringTotal()"></b><span x-text="ringRow(active()) ? ringRow(active()).label : ringCentre()"></span></figcaption>
+              </figure>
+              <div>
+                <div class="rr-tablewrap rr-tablewrap--tips sn__cmp"><table class="rr-table mpf__targets">
+                  <thead><tr>
+                    <th scope="col">Sleeve</th>
+                    <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Current weights</button><span class="rm-tip__bub" role="tooltip" x-text="currentTip()"></span></span></th>
+                    <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="isPublished() ? 'Swarm recommendation' : 'So far'"></button><span class="rm-tip__bub" role="tooltip" x-text="isPublished() ? avgTip() : soFarTip()"></span></span></th>
+                    <th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Difference</button><span class="rm-tip__bub" role="tooltip" x-text="diffTip()"></span></span></th>
+                    <!-- Held open while the session before loads ("–"), so no column reflows when it lands. -->
+                    <template x-if="sinceShown()"><th scope="col" class="q sn__since"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="sinceHead()"></button><span class="rm-tip__bub" role="tooltip" x-text="sinceTip"></span></span></th></template>
+                  </tr></thead>
+                  <tbody>
+                    <template x-for="r in outcomeRows()" :key="r.key">
+                      <tr :class="{ 'is-hot': active() === r.key, 'is-dim': active() && active() !== r.key }"
+                          @pointerenter="preview(r.key, $event)" @pointerleave="cancelIntent()" @click="toggle(r.key)">
+                        <!-- The keyboard's way in: the sleeve's name opens what it holds. -->
+                        <th scope="row"><button type="button" class="rr-x__pick" :data-sleeve-btn="r.key" :aria-expanded="pinned === r.key ? 'true' : 'false'" :aria-controls="`sleeve-${r.key}`" @focus="preview(r.key)" @blur="leave()"><i class="sn__dot" data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="r.label"></span></button></th>
+                        <td class="q" x-text="pctOf(r.target)"></td>
+                        <td class="q"><b x-text="pctOf(r.other)"></b></td>
+                        <td class="q"><span class="rm-dcell"><span class="rm-dbar" :class="changeClassOf(r.d)" :style="diffBarStyle(r.d, diffScaleOf())" aria-hidden="true"><span class="rm-dbar__f"></span></span><span class="alp__mv" :class="changeClassOf(r.d)" x-text="changeLabelOf(r.d)"></span></span></td>
+                        <template x-if="sinceShown()"><td class="q sn__since"><span class="alp__mv" :class="r.sinceWait ? '' : changeClassOf(r.since)" :aria-hidden="r.sinceWait ? 'true' : null" x-text="r.sinceWait ? '' : changeLabelOf(r.since)"></span></td></template>
+                      </tr>
                     </template>
-                  </div>
-                </div>
-                <div class="rm-mix__row rm-mix__row--cmp">
-                  <span class="rr-k rm-mix__k"><span x-text="`Swarm average, ${fmtDayShort(whenOf(session))}`"></span><template x-if="!changedSince()"><span class="rm-mix__na">Not applied</span></template></span>
-                  <div class="rm-mix__bar" role="img" :aria-label="`Swarm average${changedSince() ? '' : ', not applied'}: ${barLabel(explorerRows(), 'other')}`">
-                    <template x-for="r in explorerRows()" :key="r.key">
-                      <span class="rm-mix__seg" data-mark="series" :class="segClass(r.other) + (active() && active() !== r.key ? ' is-muted' : '') + (active() === r.key ? ' is-active' : '')"
-                            :style="`--c:${r.hue};flex:${r.other} 0 0`" x-text="segLabel(r.other)"
-                            @pointerenter="preview(r.key, $event)" @pointerleave="cancelIntent()" @click="toggle(r.key)"></span>
-                    </template>
-                  </div>
-                </div>
-              </div>
-              <div class="rr-note rm-mix__legend">
-                <template x-for="r in explorerRows()" :key="r.key">
-                  <button type="button" class="rm-mix__key" :data-sleeve-btn="r.key"
-                          :class="{ 'is-muted': active() && active() !== r.key, 'is-active': active() === r.key }"
-                          :aria-expanded="pinned === r.key ? 'true' : 'false'" :aria-controls="`sleeve-${r.key}`"
-                          @pointerenter="preview(r.key, $event)" @pointerleave="cancelIntent()" @focus="preview(r.key)" @blur="leave()" @click="toggle(r.key)">
-                    <i data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="r.label"></span>
-                  </button>
-                </template>
-              </div>
-              <div class="rr-x__drawer" :class="pinned ? 'is-open' : ''" :inert="!pinned">
-                <div class="rr-x__clip">
-                  <template x-if="panelRow()">
-                    <div class="rr-x__panel" :id="`sleeve-${panelRow().key}`" role="region" :aria-label="`${panelRow().label} breakdown`">
-                      <div class="rr-x__head">
-                        <p><i data-mark="series" :style="`background:${panelRow().hue}`" aria-hidden="true"></i><b x-text="panelRow().label"></b><template x-if="bucketNote(panelRow().key)"><span class="rm-tip"><button class="rm-tip__btn" type="button" :aria-label="`About ${panelRow().label}`">i</button><span class="rm-tip__bub" role="tooltip" x-text="bucketNote(panelRow().key)"></span></span></template></p>
-                        <p class="rm-mix__figs">
-                          <span>Targets in force <b x-text="pctOf(panelRow().target)"></b></span>
-                          <span>Swarm average <b x-text="pctOf(panelRow().other)"></b></span>
-                          <span>Difference <span class="alp__mv" :class="changeClassOf(panelRow().d)" x-text="changeLabelOf(panelRow().d)"></span></span>
-                        </p>
-                      </div>
-                      <template x-if="panelRow().assets.length">
-                        <div>
-                          <table class="rr-table rr-x__assets">
-                            <thead><tr><th scope="col">Asset</th><th scope="col" class="q">% of sleeve</th><th scope="col" class="q">% of portfolio</th></tr></thead>
-                            <tbody>
-                              <template x-for="a in panelRow().assets" :key="a.key">
-                                <tr>
-                                  <th scope="row"><i data-mark="series" :style="`background:${a.colour}`" aria-hidden="true"></i><span x-text="a.label"></span></th>
-                                  <td class="q" x-text="pctOf(a.ofSleeve)"></td>
-                                  <td class="q" x-text="pctOf(a.ofAllocation)"></td>
-                                </tr>
-                              </template>
-                            </tbody>
-                          </table>
+                  </tbody>
+                </table></div>
+                <!-- Opens only for a pinned sleeve (a click, or Enter on its
+                     name): hover and focus recede the rest and move nothing.
+                     Its last column names its basis by row: the session's
+                     targets, or on a v0 session the swarm's own split of its
+                     recommendation (drawerBasis). -->
+                <div class="rr-x__drawer" :class="pinned ? 'is-open' : ''" :inert="!pinned">
+                  <div class="rr-x__clip">
+                    <template x-if="panelRow()">
+                      <div class="rr-x__panel" :id="`sleeve-${panelRow().key}`" role="region" :aria-label="`${panelRow().label} breakdown`">
+                        <div class="rr-x__head">
+                          <p><i data-mark="series" :style="`background:${panelRow().hue}`" aria-hidden="true"></i><template x-if="!sleeveNote(panelRow().key)"><b x-text="panelRow().label"></b></template><template x-if="sleeveNote(panelRow().key)"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false"><b x-text="panelRow().label"></b></button><span class="rm-tip__bub" role="tooltip" x-text="sleeveNote(panelRow().key)"></span></span></template></p>
                         </div>
-                      </template>
-                      <template x-if="!panelRow().assets.length">
-                        <p class="rr-note">The targets name no holdings for this sleeve.</p>
-                      </template>
-                    </div>
-                  </template>
+                        <template x-if="panelRow().assets.length">
+                          <div>
+                            <table class="rr-table rr-x__assets">
+                              <thead><tr><th scope="col">Asset</th><th scope="col" class="q">% of sleeve</th><th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="drawerBasis(panelRow()).head"></button><span class="rm-tip__bub" role="tooltip" x-text="drawerBasis(panelRow()).tip"></span></span></th></tr></thead>
+                              <tbody>
+                                <template x-for="a in panelRow().assets" :key="a.key">
+                                  <tr>
+                                    <th scope="row"><i data-mark="series" :style="`background:${a.colour}`" aria-hidden="true"></i><span x-text="a.label"></span></th>
+                                    <td class="q" x-text="pctOf(a.ofSleeve)"></td>
+                                    <td class="q" x-text="pctOf(a.ofAllocation)"></td>
+                                  </tr>
+                                </template>
+                              </tbody>
+                            </table>
+                          </div>
+                        </template>
+                        <template x-if="!panelRow().assets.length">
+                          <p class="rr-note">The targets name no holdings for this sleeve.</p>
+                        </template>
+                      </div>
+                    </template>
+                  </div>
                 </div>
+                <span class="rr-sr" role="status" x-text="status"></span>
               </div>
-              <span class="rr-sr" role="status" x-text="status"></span>
             </div>
           </template>
           <!-- A weights session that published no average keeps the frame. -->
           <template x-if="isPublished() && isWeightsSubject() && !hasWeights()">
-            <div class="rr-empty rm-nodata sn__nodata"><p class="rm-nodata__h">No data yet</p><p class="rr-empty__t">This session published no swarm average.</p></div>
+            <div class="rr-empty rm-nodata sn__nodata"><p class="rm-nodata__h">No data yet</p><p class="rr-empty__t">This session published no swarm recommendation.</p></div>
           </template>
 
-          <template x-if="isPublished() && outcomeRows().length">
-            <div class="rr-tablewrap rr-tablewrap--tips sn__cmp">
-              <table class="rr-table rr-table--compact">
-                <thead>
-                  <tr>
-                    <th scope="col">Sleeve</th>
-                    <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Current</button><span class="rm-tip__bub" role="tooltip" x-text="handed()?.asOf ? `The target weights in force for this session, set ${fmtDay(handed().asOf)}.` : 'The target weights in force for this session.'"></span></span></th>
-                    <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Swarm average</button><span class="rm-tip__bub" role="tooltip" x-text="avgTip()"></span></span></th>
-                    <th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Difference</button><span class="rm-tip__bub" role="tooltip">Swarm average minus current target, sleeve by sleeve.</span></span></th>
-                    <template x-if="previous"><th scope="col" class="q sn__wide"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="`Since ${prevDate()}`"></button><span class="rm-tip__bub" role="tooltip">Change from the previous session's swarm average.</span></span></th></template>
-                  </tr>
-                </thead>
-                <tbody>
-                  <template x-for="r in outcomeRows()" :key="r.key">
-                    <tr>
-                      <th scope="row"><i class="sn__dot" data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="r.label"></span></th>
-                      <td class="q" x-text="pctOf(r.target)"></td>
-                      <td class="q"><b x-text="pctOf(r.other)"></b></td>
-                      <td class="q"><span class="alp__mv" :class="changeClassOf(r.d)" x-text="changeLabelOf(r.d)"></span></td>
-                      <template x-if="previous"><td class="q sn__wide"><span class="alp__mv" :class="changeClassOf(r.since)" x-text="changeLabelOf(r.since)"></span></td></template>
-                    </tr>
-                  </template>
-                </tbody>
-              </table>
-            </div>
-          </template>
-
-          <!-- The swarm average alone, measured against nothing it did not have. -->
+          <!-- The swarm recommendation alone, measured against nothing it did
+               not have: one mix, so the ring and its table, one explorer. -->
           <template x-if="isPublished() && avgOnlyRows().length">
             <div class="sn__avgonly">
-              <div class="rr-tablewrap sn__cmp">
-                <table class="rr-table rr-table--compact">
-                  <thead><tr><th scope="col">Sleeve</th><th scope="col" class="q">Swarm average</th></tr></thead>
-                  <tbody>
-                    <template x-for="r in avgOnlyRows()" :key="r.key">
-                      <tr><th scope="row"><i class="sn__dot" data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="r.label"></span></th><td class="q"><b x-text="pctOf(r.other)"></b></td></tr>
-                    </template>
-                  </tbody>
-                </table>
+              <div class="mpf__mix sn__mix" x-data="sleeveExplorer()" @pointerleave="leave()" @keydown.escape.window="close()">
+                <figure class="rr-ring mpf__ring" :class="{ 'is-hot': active() }"
+                        @pointerover="overRing($event)" @pointerout="cancelIntent()" @click="clickRing($event)">
+                  <span class="sv__wdonut-host" role="img" :aria-label="mixRingLabel()" x-html="mixRingSvg()" x-effect="active(); $nextTick(() => syncArcs($el))"></span>
+                  <figcaption><b x-text="ringRow(active()) ? pctOf(ringRow(active()).pct) : ringTotal()"></b><span x-text="ringRow(active()) ? ringRow(active()).label : ringCentre()"></span></figcaption>
+                </figure>
+                <div>
+                  <div class="rr-tablewrap rr-tablewrap--tips sn__cmp"><table class="rr-table mpf__targets">
+                    <thead><tr><th scope="col">Sleeve</th><th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Swarm recommendation</button><span class="rm-tip__bub" role="tooltip" x-text="avgTip()"></span></span></th></tr></thead>
+                    <tbody>
+                      <template x-for="r in avgOnlyRows()" :key="r.key">
+                        <tr :class="{ 'is-hot': active() === r.key, 'is-dim': active() && active() !== r.key }"
+                            @pointerenter="preview(r.key, $event)" @pointerleave="cancelIntent()" @click="toggle(r.key)">
+                          <th scope="row"><button type="button" class="rr-x__pick" :data-sleeve-btn="r.key" :aria-pressed="pinned === r.key ? 'true' : 'false'" @focus="preview(r.key)" @blur="leave()"><i class="sn__dot" data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="r.label"></span></button></th><td class="q"><b x-text="pctOf(r.other)"></b></td>
+                        </tr>
+                      </template>
+                    </tbody>
+                  </table></div>
+                  <p class="rr-note" x-text="avgOnlyNote()"></p>
+                </div>
               </div>
-              <p class="rr-note" x-text="avgOnlyNote()"></p>
             </div>
           </template>
 
-          <!-- What moved the average since the previous session, through the
-               analysts who filed both times. -->
-          <template x-if="isPublished() && moves()?.lines.length">
+          <!-- What moved the recommendation since the session before, through
+               the analysts who filed both times. It mounts once, with its
+               lines, when the session before is read and its head is decided
+               (the day, and the time on a day the subject convened twice);
+               with nothing to list it never mounts. No frame is held for it. -->
+          <template x-if="movesShown()">
             <div>
               <p class="rr-k rr-sub sn__gap" x-text="`Why it moved since ${prevDate()}`"></p>
               <ul class="rr-list sn__moves">
                 <template x-for="l in moves().lines" :key="l.key">
-                  <li><b x-text="`${l.name} ${changeLabelOf(l.d)}`"></b><span x-text="`: ${l.text}`"></span></li>
+                  <li><b x-text="`${l.name} ${changeLabelOf(l.d)}`"></b><span x-text="l.text ? `: ${l.text}` : ''"></span></li>
                 </template>
               </ul>
               <template x-if="movesNote()"><p class="rr-note" x-text="movesNote()"></p></template>
@@ -310,15 +319,20 @@
           <section class="rr-sec" id="views" aria-labelledby="views-h">
             <div class="rr-sec__head">
               <h2 class="rr-sec__h" id="views-h">Where they agree, where they differ</h2>
-              <template x-if="countedAside()"><span class="rr-sec__aside" x-text="countedAside()"></span></template>
             </div>
             <template x-if="isWeightsSubject() && handed() && stanceTally(recordRow()).length">
               <p class="rr-counts sn__tally">
                 <template x-for="x in stanceTally(recordRow())" :key="x.stance">
                   <span :style="`color:${stanceColor(x.stance)}`"><i :style="`background:${stanceColor(x.stance)}`" aria-hidden="true"></i><span x-text="x.stance"></span><b x-text="x.n"></b></span>
                 </template>
-                <em x-text="[session.swarmRecommendation?.quorum ? quorumText(recordRow(), members) : '', meanConfidenceText(recordRow())].filter(Boolean).join(' · ')"></em>
+                <em x-text="meanConfidenceText(recordRow())"></em>
               </p>
+            </template>
+            <!-- The table counts only the views with weights; the tally above
+                 counts every view, so the line that says so sits over the
+                 table, not the section. -->
+            <template x-if="agreement().length && countedAside()">
+              <p class="rr-note sn__counted" x-text="countedAside()"></p>
             </template>
             <template x-if="agreement().length">
               <div class="rr-tablewrap rr-tablewrap--tips sn__agree">
@@ -326,7 +340,7 @@
                   <thead>
                     <tr>
                       <th scope="col">Sleeve</th>
-                      <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Current</button><span class="rm-tip__bub" role="tooltip" x-text="handed()?.asOf ? `The target weights in force for this session, set ${fmtDay(handed().asOf)}.` : 'The target weights in force for this session.'"></span></span></th>
+                      <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Current weights</button><span class="rm-tip__bub" role="tooltip" x-text="currentTip()"></span></span></th>
                       <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Range</button><span class="rm-tip__bub" role="tooltip" x-text="rangeTip()"></span></span></th>
                       <th scope="col">Most views</th>
                       <th scope="col">Apart</th>
@@ -336,7 +350,7 @@
                     <template x-for="a in agreement()" :key="a.key">
                       <tr>
                         <th scope="row"><i class="sn__dot" data-mark="series" :style="`background:${a.hue}`" aria-hidden="true"></i><span x-text="a.name"></span></th>
-                        <td class="q" data-label="In force" x-text="fmtW(a.target)"></td>
+                        <td class="q" data-label="Current" x-text="fmtW(a.target)"></td>
                         <td class="q" data-label="Range" x-text="a.range"></td>
                         <td class="rr-table__text" data-label="Most views" x-text="a.most"></td>
                         <td class="rr-table__text" data-label="Apart" x-text="a.apart"></td>
@@ -346,23 +360,28 @@
                 </table>
               </div>
             </template>
-            <template x-for="q in judgeQuestions()" :key="q.key">
-              <div class="rr-split sn__q sn__qpair">
-                <div>
-                  <p class="rr-k rr-sub">Where views differ · the judge's topic</p>
-                  <p class="rr-prose" x-text="`“${q.topic}”`"></p>
-                  <template x-if="namedViews(q).length">
-                    <p class="rr-note">Views it named:
-                      <template x-for="(v, i) in namedViews(q)" :key="v.key"><span><template x-if="v.href"><a class="rr-lnk" :href="v.href" x-text="v.name"></a></template><template x-if="!v.href"><span x-text="v.name"></span></template><span x-text="andSep(i, namedViews(q).length)"></span></span></template>
-                    </p>
+            <template x-if="judgeQuestions().length">
+              <div class="rr-said sn__saidq">
+                <div class="rr-said__head"><p class="sbj__memo-k" x-text="`In ${((n) => /s$/i.test(n) ? n + '\'' : n + '\'s')(judge()?.name || 'the judge')} words`"></p><p class="sbj__memo-by" x-text="`Verbatim from ${judge()?.name || 'the judge'}, an AI judge`"></p></div>
+              <template x-for="(q, qi) in judgeQuestions()" :key="q.key">
+                <div class="rr-split sn__q sn__qpair">
+                  <div>
+                    <p class="rr-k rr-sub" x-show="qi === 0">Where views differ</p>
+                    <p class="rr-prose" x-text="q.topic"></p>
+                    <template x-if="namedViews(q).length">
+                      <p class="rr-note">Named by the judge:
+                        <template x-for="(v, i) in namedViews(q)" :key="v.key"><span><template x-if="v.href"><a class="rr-lnk" :href="v.href" x-text="v.name"></a></template><template x-if="!v.href"><span x-text="v.name"></span></template><span x-text="andSep(i, namedViews(q).length)"></span></span></template>
+                      </p>
+                    </template>
+                  </div>
+                  <template x-if="q.settles">
+                    <div>
+                      <p class="rr-k rr-sub" x-show="qi === 0">What would settle it</p>
+                      <p class="rr-prose" x-text="q.settles"></p>
+                    </div>
                   </template>
                 </div>
-                <template x-if="q.settles">
-                  <div>
-                    <p class="rr-k rr-sub">What would settle it · the judge's words</p>
-                    <p class="rr-prose" x-text="`“${q.settles}”`"></p>
-                  </div>
-                </template>
+              </template>
               </div>
             </template>
             <!-- A v0 session's own discussion, written by its members. -->
@@ -377,7 +396,7 @@
             </template>
             <template x-if="consensusItems().length">
               <div class="sn__q">
-                <p class="rr-k rr-sub">Where members agree</p>
+                <p class="rr-k rr-sub">Where analysts agree</p>
                 <ul class="rr-list"><template x-for="item in consensusItems()" :key="item"><li x-html="inlineMarks(item)"></li></template></ul>
               </div>
             </template>
@@ -385,16 +404,16 @@
               <div class="sn__q">
                 <p class="rr-k rr-sub">Where views differ</p>
                 <p class="rr-prose" x-text="mq.topic"></p>
-                <div class="rr-tablewrap">
+                <div class="rr-tablewrap rr-tablewrap--tips">
                   <table class="rr-table rr-table--compact rr-views-t">
-                    <thead><tr><th scope="col">Analyst</th><th scope="col">Stance</th><th scope="col" class="q">Confidence</th><th scope="col" class="q"><span class="rr-sr">View</span></th></tr></thead>
+                    <thead><tr><th scope="col">Analyst</th><th scope="col">Stance</th><th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Self-rated confidence</button><span class="rm-tip__bub" role="tooltip" x-text="confidenceTip"></span></span></th><th scope="col" class="q"><span class="rr-sr">View</span></th></tr></thead>
                     <tbody>
                       <template x-for="r in mq.rows" :key="r.key">
                         <tr>
                           <th scope="row"><span x-text="r.name"></span><template x-if="r.view"><small x-html="inlineMarks(r.view)"></small></template></th>
                           <td><template x-if="r.stance"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${r.stance}: what it means`"><span class="sv__stance-badge" :style="stanceStyle(r.stance)"><i :style="`background:${stanceColor(r.stance)}`"></i><span x-text="r.stance"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="analystStanceTip"></span></span></template></td>
                           <td class="q" x-text="r.confidence"></td>
-                          <td class="q"><template x-if="r.href"><a class="rr-lnk" :href="r.href">Read</a></template></td>
+                          <td class="q"><template x-if="r.href"><a class="rr-lnk" :href="r.href">Read full view</a></template></td>
                         </tr>
                       </template>
                     </tbody>
@@ -407,7 +426,7 @@
 
         <!-- THE ANALYSTS' VIEWS, one row each, each a way to its signed view. -->
         <section class="rr-sec sv__takes-section" id="takes" aria-labelledby="takes-h">
-          <div class="rr-sec__head"><h2 class="rr-sec__h" id="takes-h">The analysts’ views</h2></div>
+          <div class="rr-sec__head"><h2 class="rr-sec__h" id="takes-h">The analysts' views</h2></div>
           <div class="rr-tablewrap rr-tablewrap--tips">
             <table class="rr-table rr-table--compact sn__views">
               <thead>
@@ -446,35 +465,33 @@
                         </a>
                       </span>
                     </th>
-                    <td class="rr-table__text sn__wide" x-text="v.operator"></td>
+                    <td class="rr-table__text sn__wide" :class="v.operatorStated ? '' : 'rr-dim'" x-text="v.operator"></td>
                     <td class="sn__st"><template x-if="v.stance"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${v.stance}: what it means`"><span class="sv__stance-badge" :style="stanceStyle(v.stance)"><i :style="`background:${stanceColor(v.stance)}`"></i><span x-text="v.stance"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="analystStanceTip"></span></span></template></td>
                     <td class="q sn__wide" x-text="v.confidence"></td>
                     <template x-for="w in (showWeightCols() ? v.weights : [])" :key="w.key"><td class="q sn__w" x-text="pctOf(w.v)"></td></template>
                     <template x-if="showWeightCols()"><td class="q sn__wide" x-text="pctOf(v.trade)"></td></template>
-                    <td class="q sn__read"><template x-if="v.href"><a class="rr-lnk" :href="v.href" data-take-permalink>Read</a></template></td>
-                    <!-- On a phone the weights read as one line under the name. -->
-                    <template x-if="showWeightCols()"><td class="sn__sum" x-text="weightsLine(v.weights)"></td></template>
+                    <td class="q sn__read"><template x-if="v.href"><a class="rr-lnk" :href="v.href" data-take-permalink>Read full view</a></template></td>
+                    <!-- On a phone the weights read as one line under the name,
+                         with what moving to them would trade. -->
+                    <template x-if="showWeightCols()"><td class="sn__sum" x-text="weightsLine(v.weights, v.trade)"></td></template>
                   </tr>
                 </template>
-                <!-- The seats with no view yet, counted, never named (#1802). -->
-                <template x-if="takes.length && seatsOpenLine()">
-                  <tr class="sn__open"><td :colspan="viewColCount()"><i aria-hidden="true"></i><span x-text="seatsOpenLine()"></span></td></tr>
-                </template>
                 <template x-if="!takes.length">
-                  <tr><td class="rr-table__empty" :colspan="viewColCount()"><span class="rr-empty__t" x-text="noViewsText()"></span><template x-if="seatsOpenLine()"><span class="sn__open-fact" x-text="seatsOpenLine()"></span></template></td></tr>
+                  <tr><td class="rr-table__empty" :colspan="viewColCount()"><span class="rr-empty__t" x-text="noViewsText()"></span></td></tr>
                 </template>
               </tbody>
-              <template x-if="isPublished() && showWeightCols() && hasWeights() && takes.length">
+              <template x-if="tradeInFooter()">
                 <tfoot>
                   <tr>
-                    <th scope="row">Swarm average</th>
+                    <th scope="row">Swarm recommendation</th>
                     <td class="sn__wide"></td>
                     <td></td>
                     <td class="sn__wide"></td>
-                    <template x-for="r in explorerRows()" :key="r.key"><td class="q sn__w"><b x-text="pctOf(r.other)"></b></td></template>
+                    <template x-for="r in footRows()" :key="r.key"><td class="q sn__w"><b x-text="pctOf(r.v)"></b></td></template>
                     <td class="q sn__wide" x-text="pctOf(avgTrade())"></td>
                     <td class="sn__read"></td>
-                    <td class="sn__sum" x-text="weightsLine(explorerRows().map((r) => ({ key: r.key, v: r.other })))"></td>
+                    <!-- On a phone, the stacked line keeps what the hidden Would trade cell says. -->
+                    <td class="sn__sum" x-text="weightsLine(footRows(), avgTrade())"></td>
                   </tr>
                 </tfoot>
               </template>
@@ -485,17 +502,17 @@
                view's risk-on share against the share the briefed regime sets,
                and its expected yearly swing, worked out from its weights and the
                covariance /optimizers publishes (lib/view-risk.js). The swarm
-               average is the cyan line. Pointing at or focusing a view's dot
+               recommendation, or the mean so far, is the cyan line. Pointing at or focusing a view's dot
                names it, in both rows at once. -->
           <template x-if="isWeightsSubject() && viewList().length">
             <figure class="sn__risk" x-init="loadRisk()" @pointerleave="riskFocus = null">
-              <p class="rr-k rr-sub">Risk against the recommendation</p>
+              <p class="rr-k rr-sub" x-text="isPublished() ? 'Risk against the recommendation' : 'Risk against the recommendation so far'"></p>
               <div class="sn__risk-row">
                 <span class="rr-k sn__risk-k"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Risk-on share</button><span class="rm-tip__bub" role="tooltip" x-text="riskOnTip"></span></span></span>
                 <div class="sn__risk-plot">
                 <div class="sn__risk-track" role="group" aria-label="Each signed view's risk-on share, 0 to 100%" x-data="{ lanes: riskLanes('riskOn') }" :style="`height:${riskTrackH('riskOn')}px`">
                   <template x-if="riskRegimeSets() != null">
-                    <span class="sn__risk-ref" :style="`left:${riskRegimeSets()}%`"><span x-text="`Regime sets ${pctOf(riskRegimeSets())}`"></span></span>
+                    <span class="sn__risk-ref" :class="riskRegimeSets() > 50 ? 'sn__risk-ref--end' : ''" :style="`left:${riskRegimeSets()}%`"><span x-text="`Regime sets ${pctOf(riskRegimeSets())}`"></span></span>
                   </template>
                   <template x-if="riskAvg().riskOn != null"><span class="sn__risk-avg" :style="`left:${riskAvg().riskOn}%`" aria-hidden="true"></span></template>
                   <template x-for="r in riskRows()" :key="r.key">
@@ -506,6 +523,17 @@
                 <span class="sn__risk-axis" aria-hidden="true"><span>0%</span><span>50%</span><span>100%</span></span>
                 </div>
               </div>
+              <!-- While the covariance loads, the swing's row holds its place
+                   with its name and a flat track: no dots, no scale. -->
+              <template x-if="riskSwingPending()">
+                <div class="sn__risk-row sn__risk-row--wait" aria-hidden="true">
+                  <span class="rr-k sn__risk-k"><span class="rm-tip rm-tip--label"><span class="rm-tip__btn rm-tip__btn--text">Expected yearly swing</span></span></span>
+                  <div class="sn__risk-plot">
+                    <div class="sn__risk-track"></div>
+                    <span class="sn__risk-axis">&#8203;</span>
+                  </div>
+                </div>
+              </template>
               <template x-if="riskModel && riskAvg().swing != null">
                 <div class="sn__risk-row">
                   <span class="rr-k sn__risk-k"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Expected yearly swing</button><span class="rm-tip__bub" role="tooltip" x-text="swingTip"></span></span></span>
@@ -523,14 +551,15 @@
               </template>
               <figcaption class="sn__risk-foot">
                 <span class="sn__risk-read" aria-live="polite" x-text="riskReadout()"></span>
-                <span class="sn__risk-key"><span><i class="sn__risk-key-dot" data-mark="series" aria-hidden="true"></i>Signed view</span><span><i class="sn__risk-key-avg" aria-hidden="true"></i>Swarm average</span><template x-if="riskRegimeSets() != null"><span><i class="sn__risk-key-ref" aria-hidden="true"></i>The regime's share</span></template></span>
+                <span class="sn__risk-key"><span><i class="sn__risk-key-dot" data-mark="series" aria-hidden="true"></i>Signed view</span><span><i class="sn__risk-key-avg" aria-hidden="true"></i><span x-text="recName()"></span></span><template x-if="riskRegimeSets() != null"><span><i class="sn__risk-key-ref" aria-hidden="true"></i>The regime's share</span></template></span>
               </figcaption>
             </figure>
           </template>
 
           <template x-if="inTheirWords().length">
-            <div class="sn__words">
-              <p class="rr-k rr-sub" x-text="wordsHead()"></p>
+            <!-- Their words, verbatim, in the frame every model's words take. -->
+            <div class="sn__words rr-said">
+              <div class="rr-said__head"><p class="sbj__memo-k" x-text="wordsHead()"></p><p class="sbj__memo-by">Verbatim from each analyst, as signed</p></div>
               <ul class="sn__wordlist">
                 <template x-for="w in inTheirWords()" :key="w.key">
                   <li>
@@ -538,7 +567,7 @@
                       <a class="sv__avatar sv__avatar--mark" :href="memberHref(w.t.memberId)" :aria-label="w.name" x-html="viewMark(w.t)"></a>
                       <a class="rr-lnk" :href="memberHref(w.t.memberId)" x-text="w.name"></a>
                     </span>
-                    <span class="sn__quote"><small class="rr-k" x-text="w.part"></small><span class="rr-prose" x-text="`“${w.line}”`"></span></span>
+                    <span class="sn__quote"><small class="rr-k" x-text="w.part"></small><span class="rr-prose" x-text="w.line"></span></span>
                   </li>
                 </template>
               </ul>
@@ -612,7 +641,7 @@
             <div x-show="briefingTargets()">
               <template x-if="briefingTargets()">
                 <div>
-                  <p class="rr-k rr-sub">The model portfolio in force</p>
+                  <p class="rr-k rr-sub" x-text="handedIsLive() ? 'The model portfolio in force' : 'The targets this session was handed'">The model portfolio in force</p>
                   <dl class="rr-dl">
                     <template x-for="r in briefingTargets().rows" :key="r.bucket">
                       <div><dt><i class="sn__dot" data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="r.name"></span></dt><dd><span x-text="fmtW(r.target)"></span><template x-if="r.holds"><small class="sn__holds" x-text="` · ${r.holds}`"></small></template></dd></div>
@@ -684,8 +713,5 @@
       </div>
     </template>
 
-    <!-- Advice only, as the subject page closes (David, 7 Dec); the swarm
-         disclaimer itself is on /disclaimer. See lib/swarm-disclaimer.js. -->
-    <p class="sbj__advice rr-advice-foot" x-data="swarmFootnote()"><span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="About advice only">i</button><span class="rm-tip__bub" role="tooltip" x-text="tip"></span></span><span class="sbj__advice-t" x-text="text"></span></p>
   </div>
 </section>

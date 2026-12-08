@@ -1,4 +1,4 @@
-// The swarm average, session by session: the figures the model portfolio's
+// The swarm recommendation, session by session: the figures the model portfolio's
 // subject page (/swarm/subjects/robotmoney-allocation, RM-224) reads off a
 // subject's published sessions. Pure functions over plain rows, no fetching,
 // so a unit test can pin every rule the page states.
@@ -25,6 +25,50 @@ export function weightMap(weights) {
     out[key] = Math.round(n * 1e8) / 1e6;
   }
   return Object.keys(out).length ? out : null;
+}
+
+// Each value to a tenth, the tenths summing to the rounded total: the largest
+// remainders take the spare tenths. Rounding each alone printed a swarm
+// recommendation of 51.0 + 5.7 + 24.7 + 18.7 = 100.1%. Equal remainders (a
+// float's noise aside) go in the published order, never the order the API
+// happened to list the sleeves in: 88.25 and 8.75 read 88.3 and 8.7 however
+// the weights arrive.
+/** @param {Record<string, number>} values @returns {Record<string, number>} */
+export function tenthsKeepingTotal(values) {
+  const keys = Object.keys(values);
+  const want = Math.round(keys.reduce((t, k) => t + values[k] * 10, 0));
+  const floors = keys.map((k) => ({ k, f: Math.floor(values[k] * 10 + 1e-9), r: values[k] * 10 - Math.floor(values[k] * 10 + 1e-9) }));
+  let spare = want - floors.reduce((t, x) => t + x.f, 0);
+  floors.slice()
+    .sort((a, b) => Math.round(b.r * 1e6) - Math.round(a.r * 1e6) || bucketRank(a.k) - bucketRank(b.k))
+    .forEach((x) => { if (spare > 0) { x.f += 1; spare -= 1; } });
+  /** @type {Record<string, number>} */
+  const out = {};
+  for (const x of floors) out[x.k] = x.f / 10;
+  return out;
+}
+
+// A session's swarm recommendation, or the mean of the views filed so far,
+// as every page prints it (David, 8 Dec 2026): each sleeve to a tenth, the
+// tenths keeping the total. One rounding, so a sleeve reads the same figure
+// on /swarm, /model-portfolio, the subject page, the session page and a
+// view's page (Crypto on 6 Dec is 4.8%, never 4.9% on one page and 4.8% on
+// another), and every difference beside it is of these tenths. An analyst's
+// own filed weights are printed as filed, never through this.
+/** @param {WeightMap | null | undefined} map @returns {WeightMap | null} */
+export function recommendationTenths(map) {
+  return map && Object.keys(map).length ? tenthsKeepingTotal(map) : null;
+}
+
+// The mean of the views filed so far, as the swarm recommendation is printed:
+// each view counts the same, a sleeve a view leaves out counts 0 there, and
+// the result is in tenths keeping its total. The session page's "So far" and
+// the subject page's live lead both read it. null with no view.
+/** @param {Array<WeightMap | null | undefined>} views @returns {WeightMap | null} */
+export function meanOfViews(views) {
+  const ws = /** @type {WeightMap[]} */ (views.filter(Boolean));
+  if (!ws.length) return null;
+  return recommendationTenths(Object.fromEntries(bucketKeys(ws).map((k) => [k, ws.reduce((sum, w) => sum + (w[k] ?? 0), 0) / ws.length])));
 }
 
 // The bucket ids two or more maps carry between them, in the published order,
@@ -73,7 +117,7 @@ export function largestMove(from, to) {
 }
 
 /**
- * The sessions where the swarm average moved most. `points` are the sessions
+ * The sessions where the swarm recommendation moved most. `points` are the sessions
  * that published weights, oldest first, each with its mix as `w` and its day
  * as `when`; a session's move is its turnover() against the one before it in
  * that list. Returns up to `count` indexes into `points`, oldest first,
@@ -140,7 +184,7 @@ export function widestSpread(views, target) {
 
 /**
  * Runs of published sessions that set no weights, between two that did:
- * where the swarm average holds at the earlier session's mix. `rows` are every
+ * where the swarm recommendation holds at the earlier session's mix. `rows` are every
  * published session, oldest first, each with `w` (its mix or null) and a
  * `date`. A run shorter than `min` sessions is left out.
  * @template {{ w: WeightMap | null, date: string }} R

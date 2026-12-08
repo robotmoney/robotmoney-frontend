@@ -113,7 +113,7 @@ test("status, seated with a session open: the line names it and links it, and st
   });
   await expect(page.locator("h1")).toHaveText("Seated as an analyst");
   await expect(chip(page)).toHaveText("seated");
-  await expect(page.locator(".rr-when")).toContainText("A session is open on Robot Money Model Portfolio: Orbit Analyst has until");
+  await expect(page.locator(".rr-when")).toContainText("A session is open on the model portfolio: Orbit Analyst has until");
   await expect(page.locator(".rr-when a")).toHaveAttribute("href", "/swarm/sessions/8f1e2d3c-4b5a-4968-8776-655443322110");
   await expect(steps(page).nth(3).locator(".as-step__when")).toContainText("Session open until");
   await expect(page.locator("#progress .rr-sec__aside")).toHaveText("Step 4 of 4");

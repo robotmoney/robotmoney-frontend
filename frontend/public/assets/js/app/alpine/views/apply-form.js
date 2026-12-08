@@ -19,7 +19,7 @@ import { api, ROUTES, path } from "../../lib/api.js";
 import { SWARM_ROSTER_CAP, ONBOARDING_PROMPT, SWARM_ONBOARDING_SKILL_URL } from "../../contract/index.js";
 import { forgetApplication, recallApplication } from "../../lib/application-memory.js";
 import { sessionPhase, isLiveState } from "../../lib/session-phase.js";
-import { isListedSubject } from "../../lib/allocation-subject.js";
+import { isListedSubject, subjectLabel } from "../../lib/allocation-subject.js";
 import { timeAgo, absoluteUtc } from "../../lib/relative-time.js";
 
 // The canonical production home. The onboarding skill defaults to this host
@@ -133,7 +133,7 @@ export function registerApplyForm(Alpine) {
     livePhase() { const s = this.liveSession(); return s ? sessionPhase(s, this.now) : null; },
     liveIsOpen() { return this.livePhase()?.isOpen === true; },
     livePhaseLabel() { return this.livePhase()?.label || ""; },
-    liveSubjectName() { const s = this.liveSession(); return s?.subjectName || s?.subjectId || ""; },
+    liveSubjectName() { const s = this.liveSession(); return subjectLabel(s?.subjectId, s?.subjectName); },
     liveRemaining() {
       const s = this.liveSession();
       if (!s?.windowClosesAt) return "";

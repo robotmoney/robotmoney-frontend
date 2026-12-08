@@ -157,7 +157,7 @@
                   </div>
                 </template>
 
-                <p class="sbj__advice"><span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="About advice only">i</button><span class="rm-tip__bub" role="tooltip">The swarm reviews the portfolio and recommends. It does not trade.</span></span><span class="sbj__advice-t" x-text="`Advice only. ${adviceOnly()}`"></span></p>
+                <p class="sbj__advice"><span class="sbj__advice-t"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Recommendation only.</button><span class="rm-tip__bub" role="tooltip">The swarm reviews the portfolio and recommends. It does not trade.</span></span> <span x-text="adviceOnly()"></span></span></p>
               </article>
 
               <aside class="sbj__roster" aria-labelledby="roster-h">
@@ -171,7 +171,7 @@
                 <template x-if="rosterTally().items.length">
                   <p class="sbj__roster-tally">
                     <template x-for="t in rosterTally().items" :key="t.key"><span class="sbj__tally-i"><b x-text="t.n"></b><span x-text="t.key"></span></span></template>
-                    <template x-if="rosterTally().conf"><span class="sbj__tally-i sbj__tally-conf"><b x-text="rosterTally().conf"></b><span>mean confidence</span></span></template>
+                    <template x-if="rosterTally().conf"><span class="sbj__tally-i sbj__tally-conf"><b x-text="rosterTally().conf"></b><span>mean self-rated confidence</span></span></template>
                   </p>
                 </template>
                 <template x-if="rosterRows().length">
@@ -182,7 +182,7 @@
                         <span class="sbj__seat-who"><template x-if="r.href"><a class="sbj__seat-name" :href="r.href" x-text="r.name"></a></template><template x-if="!r.href"><span class="sbj__seat-name" x-text="r.name"></span></template><template x-if="r.meta"><span class="sbj__seat-meta" x-text="r.meta"></span></template></span>
                         <span class="sbj__seat-end">
                           <span class="sbj__seat-conf" x-text="r.conf"></span>
-                          <template x-if="r.read"><a class="sbj__seat-read" :href="r.read" :aria-label="r.readLabel">Read</a></template>
+                          <template x-if="r.read"><a class="sbj__seat-read" :href="r.read" :aria-label="r.readLabel">Read full view</a></template>
                         </span>
                       </li>
                     </template>
@@ -362,7 +362,7 @@
                   <colgroup><col class="sbj__c-day"><col class="sbj__c-part"><col class="sbj__c-lean"><col class="sbj__c-reg"><col class="sbj__c-adv"></colgroup>
                   <thead><tr>
                     <th scope="col">Session</th>
-                    <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Signed views</button><span class="rm-tip__bub" role="tooltip">The analysts who filed a signed view, of the seats active in the session, and that share.</span></span></th>
+                    <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Signed views</button><span class="rm-tip__bub" role="tooltip" x-text="signedViewsTip"></span></span></th>
                     <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Swarm stance</button><span class="rm-tip__bub" role="tooltip">The stance most analysts filed, and how many of those who filed. Split when two stances tie.</span></span></th>
                     <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Regime</button><span class="rm-tip__bub" role="tooltip">The market regime the session was briefed with.</span></span></th>
                     <th scope="col"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button">Judge advised</button><span class="rm-tip__bub" role="tooltip" x-text="adviceHeadTip()"></span></span></th>
@@ -396,7 +396,7 @@
                                   </span>
                                 </template>
                                 <template x-for="t in stanceTally(s)" :key="t.key"><span class="sbj__tally-i"><b x-text="t.n"></b><span x-text="t.key"></span></span></template>
-                                <template x-if="confOf(s)"><span class="sbj__tally-i sbj__tally-conf"><b x-text="confOf(s)"></b><span>mean confidence</span></span></template>
+                                <template x-if="confOf(s)"><span class="sbj__tally-i sbj__tally-conf"><b x-text="confOf(s)"></b><span>mean self-rated confidence</span></span></template>
                               </div>
                               <a class="sbj__bar-lnk" :href="sessionHref(s)">See full session &rarr;</a>
                             </div>
@@ -464,7 +464,6 @@
                           </td>
                           <td class="q">
                             <button type="button" class="rr-copy sbj__copy" :class="copied === w.address ? 'is-copied' : ''" :aria-label="`Copy the address of ${w.label.toLowerCase()}`" @click="copy(w.address)">
-                              <svg class="rr-copy__i" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5.5" y="5.5" width="8.5" height="8.5" stroke="currentColor" stroke-width="1.2"></rect><path d="M10.5 3.5V2H2v8.5h1.5" stroke="currentColor" stroke-width="1.2"></path></svg>
                               <span x-text="copied === w.address ? 'Copied' : 'Copy'"></span>
                             </button>
                           </td>
