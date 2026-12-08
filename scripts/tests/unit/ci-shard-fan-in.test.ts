@@ -99,7 +99,7 @@ describe("every sharded workflow fans in under its old check name", () => {
   test("web-client pins the view-spec count over every shard's report, and W03 still reads the web-client job", () => {
     const fan = (Bun.YAML.parse(readFileSync(join(wfDir, "web-client.yml"), "utf8")) as Wf).jobs!["web-client"]!;
     const pin = (fan.steps ?? []).find((s) => s.name === "View specs ran (count pinned)");
-    expect(pin?.run).toContain("(map(.expected + .flaky) | add) >= 491");
+    expect(pin?.run).toContain("(map(.expected + .flaky) | add) >= 479");
     expect(pin?.run).toContain("(map(.skipped) | add) == 0");
     const lib = readFileSync(join(wfDir, "..", "..", "scripts", "release", "web-release-lib.ts"), "utf8");
     expect(lib).toContain(`{ workflow: "web-client.yml", job: "web-client", event: "push" }`);

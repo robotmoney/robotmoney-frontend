@@ -344,15 +344,16 @@ jobs:
           pattern: web-client-shard-*
           path: ${{ runner.temp }}/shards
       # The view specs' count pin over the four shard reports: an empty or
-      # short selection is red, never green. 491 cases in the static specs
-      # (playwright test --list, 2026-12-02).
+      # short selection is red, never green. 479 cases in the static specs
+      # (playwright test --list, 2026-12-08, after main split the vault and
+      # swarm-subject specs).
       - name: View specs ran (count pinned)
         if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           n=$(ls "$RUNNER_TEMP"/shards/*/view-specs.json | wc -l)
           [ "$n" -eq 4 ] || { echo "::error::expected 4 shard reports, found $n"; exit 1; }
-          jq -s -e 'map(.stats) | ((map(.expected + .flaky) | add) >= 491) and ((map(.skipped) | add) == 0) and ((map(.unexpected) | add) == 0)' "$RUNNER_TEMP"/shards/*/view-specs.json \
+          jq -s -e 'map(.stats) | ((map(.expected + .flaky) | add) >= 479) and ((map(.skipped) | add) == 0) and ((map(.unexpected) | add) == 0)' "$RUNNER_TEMP"/shards/*/view-specs.json \
             || { echo "::error::the view specs ran short, skipped or failed"; jq -s 'map(.stats)' "$RUNNER_TEMP"/shards/*/view-specs.json; exit 1; }
       - name: Record this tree's proof
         if: success() && steps.proof.outputs.hit != 'true'
