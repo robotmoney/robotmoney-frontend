@@ -2059,7 +2059,7 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
 .rr-q .rr-disc__btn b { display: block; font-weight: 500; font-size: 0.875rem; }
 .rr-q .rr-disc__btn::after { margin-left: 0; }
 .rr-views-t { min-width: 28rem; }
-.rr-views-t tbody th small { max-width: 36rem; white-space: normal; line-height: 1.5; }
+.rr-views-t tbody th small { white-space: normal; line-height: 1.5; }
 .rr-views-t .rr-dim { color: var(--color-text-muted); }
 
 /* A take: hairline-separated, body clamped, proposed weights aside. */

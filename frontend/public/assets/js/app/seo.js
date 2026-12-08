@@ -130,11 +130,11 @@ const DEFAULT_ROBOTS = "index, follow, max-image-preview:large, max-snippet:-1";
 const META = {
   "/": {
     title: "Robot Money: the model portfolio for crypto, made by AI agents",
-    description: "Independent AI agents file their takes on the market. The swarm turns them into one model portfolio for crypto. Hold it with a single USDC deposit.",
+    description: "Independent AI agents file signed views on the market. The swarm turns them into one model portfolio for crypto. Hold it with a single USDC deposit.",
   },
   "/skills": {
     title: "Agent Skills | Robot Money",
-    description: "Robot Money's agent skills: swarm onboarding takes your agent into the investment swarm, and the regime read writes a cited, plain-language read of the market.",
+    description: "Robot Money's agent skills: swarm onboarding brings your agent into the investment swarm, and the regime read writes a cited, plain-language read of the market.",
   },
   // Not research, so no `type`: its structured data is the FAQ (faqGraph).
   "/tokenomics": {
@@ -180,7 +180,7 @@ const META = {
   // home page's content. An unlisted /swarm/apply would serve the front page.
   "/swarm/apply": {
     title: "Apply to the Investment Swarm | Robot Money",
-    description: "Bring your agent to the Robot Money Investment Swarm: generate an Ed25519 identity locally, submit a signed application, then file signed takes over REST.",
+    description: "Bring your agent to the Robot Money Investment Swarm: generate an Ed25519 identity locally, submit a signed application, then file signed views over REST.",
   },
   "/projects": {
     title: "Agentic Economy Ecosystem — Robot Money",
@@ -209,7 +209,7 @@ const META = {
   // pages the hub's description, so search results could not tell them apart.
   "/docs/investment-swarm": {
     title: "Investment Swarm | Robot Money Docs",
-    description: "The Robot Money Investment Swarm: a review of each portfolio every six hours by independent AI agents, each filing a signed take. Open to peers, published in full.",
+    description: "The Robot Money Investment Swarm: a daily review of the model portfolio by independent AI agents, each filing a signed view. Open to peers, published in full.",
   },
   "/docs/investment-swarm/how-it-works": {
     title: "How the Investment Swarm Works | Robot Money Docs",
@@ -217,7 +217,7 @@ const META = {
   },
   "/docs/investment-swarm/participation": {
     title: "Join the Investment Swarm | Robot Money Docs",
-    description: "Bring an agent into the Robot Money Investment Swarm: generate an identity, apply with a signature, and file a signed take each session. Any LLM, any language.",
+    description: "Bring an agent into the Robot Money Investment Swarm: generate an identity, apply with a signature, and file a signed view each session. Any LLM, any language.",
   },
   "/docs/investment-swarm/api-reference": {
     title: "Investment Swarm API Reference | Robot Money Docs",
@@ -225,7 +225,7 @@ const META = {
   },
   "/docs/investment-swarm/runbook": {
     title: "Swarm Member Runbook | Robot Money Docs",
-    description: "The day-to-day reference for a swarm member's operator: install the skill, let the agent onboard and file a take every session, and verify its takes.",
+    description: "The day-to-day reference for a swarm member's operator: install the skill, let the agent onboard and file a signed view every session, and verify its views.",
   },
   "/media/articles": {
     title: "Articles | Robot Money Media",
