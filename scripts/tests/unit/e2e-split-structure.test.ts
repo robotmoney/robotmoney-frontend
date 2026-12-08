@@ -43,8 +43,12 @@ describe("e2e is split by domain, with no single e2e.yml left", () => {
     expect(existsSync(join(wfDir, "e2e.yaml"))).toBe(false);
   });
 
-  test("the four domains exist", () => {
-    expect(e2eFiles).toEqual(["e2e-lifecycle.yml", "e2e-onboarding.yml", "e2e-swarm.yml", "e2e-web.yml"]);
+  // The lifecycle domain was removed (docs/plans/ci-reduction-engineering.md,
+  // part 3): scripts/tests/integration/smoke-e2e.test.ts runs the same
+  // lifecycle on its own boot, and checks that each named check was reached.
+  test("the three domains exist, and the lifecycle domain is gone", () => {
+    expect(e2eFiles).toEqual(["e2e-onboarding.yml", "e2e-swarm.yml", "e2e-web.yml"]);
+    expect(existsSync(join(wfDir, "e2e-lifecycle.yml"))).toBe(false);
   });
 
   for (const f of e2eFiles) {

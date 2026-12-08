@@ -14,10 +14,16 @@
 // is not the commit's tree. If a `<release>-rc.N` tag already points at the
 // commit, it records that tag and changes nothing. Otherwise it tags the next
 // free N (0 when none exists) and pushes it. It is no step of the run.
+// Before it tags, rc reads the commit's CI with the same check-run read as
+// preflight P.ci (./ci-status.ts): it refuses a red run, and refuses while any
+// run is pending, naming the runs. A commit with no run yet is judged by the
+// stage commit of the same tree, as P.ci does (issue 1568). P.ci stays the
+// backstop (docs/plans/ci-reduction-engineering.md, part 10).
 // final: if `<release>` exists it must point at the commit (anything else
 // refuses); otherwise it tags the commit and pushes it. C06-version-tag is a prod-only step
 // (`onlyFor: "prod"`): a stage run records it skipped and tags nothing.
 import { spawnSync } from "node:child_process";
+import { checkRuns as readCheckRuns, ciProblems } from "./ci-status.ts";
 import { originProblems } from "./go.ts";
 import { readJournal, runStatus, type RunJournal } from "./journal.ts";
 
@@ -47,7 +53,39 @@ export function rcStageProblems(journal: RunJournal | undefined, release: string
   return out;
 }
 
+/** The stage commit an rc may borrow CI from: its tree must be the rc commit's. */
+export interface StageCi {
+  readonly commit: string;
+  readonly sameTree: boolean;
+  /** Its check runs as `name\tstatus\tconclusion` lines; undefined when gh failed. */
+  readonly runs: readonly string[] | undefined;
+}
+
+/**
+ * PURE. Why the CI of the rc commit does not allow the tag; empty when it
+ * does. The commit's own runs decide when it has any: a red or pending run
+ * refuses. A commit with no run yet is judged by the stage commit of the same
+ * tree (issue 1568).
+ */
+export function rcCiProblems(commit: string, own: readonly string[] | undefined, stage: StageCi | undefined): string[] {
+  if (own === undefined) return [`gh could not read the check runs of ${commit.slice(0, 12)}`];
+  if (own.length > 0) return ciProblems(own).map((p) => `${commit.slice(0, 12)}: ${p}`);
+  const none = `${commit.slice(0, 12)} has no check run yet`;
+  if (stage === undefined || !SHA_RE.test(stage.commit) || stage.commit === commit) return [`${none}, and no other stage commit to read`];
+  if (!stage.sameTree) return [`${none}, and the stage commit ${stage.commit.slice(0, 12)} has another tree`];
+  if (stage.runs === undefined) return [`${none}; gh could not read the check runs of the stage commit ${stage.commit.slice(0, 12)}`];
+  return ciProblems(stage.runs).map((p) => `${none}; the stage commit ${stage.commit.slice(0, 12)}: ${p}`);
+}
+
 const git = (args: string[]) => spawnSync("git", args, { encoding: "utf8" });
+
+/** A commit's check runs, by the same read as preflight P.ci; undefined when gh fails. */
+function checkRuns(commit: string): Promise<string[] | undefined> {
+  return readCheckRuns((args) => {
+    const r = spawnSync("gh", args, { encoding: "utf8" });
+    return { code: r.status ?? 1, stdout: r.stdout ?? "" };
+  }, commit);
+}
 const lines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
 
 function flag(name: string): string | undefined {
@@ -64,7 +102,7 @@ function createAndPush(tag: string, commit: string): number {
   return 0;
 }
 
-function main(): number {
+async function main(): Promise<number> {
   const mode = process.argv[2];
   const release = flag("--release");
   const commit = flag("--commit");
@@ -83,8 +121,16 @@ function main(): number {
     const stageDir = flag("--stage-journal");
     if (!stageDir) { console.error("[tag] refusing: rc needs --stage-journal <the passed stage run's journal dir> (D70)"); return 2; }
     const tree = git(["rev-parse", `${commit}^{tree}`]).stdout.trim();
-    const stage = rcStageProblems(readJournal(stageDir), release, tree);
+    const journal = readJournal(stageDir);
+    const stage = rcStageProblems(journal, release, tree);
     if (stage.length > 0) { console.error(`[tag] refusing: ${stage.join("; ")}`); return 1; }
+    const own = await checkRuns(commit);
+    const sc = journal?.commit ?? "";
+    const stageCi = own !== undefined && own.length === 0 && SHA_RE.test(sc) && sc !== commit
+      ? { commit: sc, sameTree: git(["rev-parse", `${sc}^{tree}`]).stdout.trim() === tree, runs: await checkRuns(sc) }
+      : undefined;
+    const ci = rcCiProblems(commit, own, stageCi);
+    if (ci.length > 0) { console.error(`[tag] refusing: CI is not green: ${ci.join("; ")}`); return 1; }
     const at = rcTagsAt(release, lines(git(["tag", "--points-at", commit]).stdout));
     if (at.length > 0) { console.log(`[tag] ${at.join(", ")} already points at ${commit}; nothing to do`); return 0; }
     return createAndPush(nextRcTag(release, lines(git(["tag", "--list", `${release}-rc.*`]).stdout)), commit);
@@ -99,4 +145,4 @@ function main(): number {
   return createAndPush(release, commit);
 }
 
-if (import.meta.main) process.exitCode = main();
+if (import.meta.main) process.exitCode = await main();

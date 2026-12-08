@@ -62,3 +62,15 @@ export function onboardingSweepModels(env: Readonly<Record<string, string | unde
     .map((m) => m.trim())
     .filter(Boolean);
 }
+
+// `--check browser` (docs/plans/ci-reduction-engineering.md, part 2): the
+// Playwright specs that need a live api, and only those; web-client.yml runs
+// every other spec with no stack. Its JSON report is what e2e-web.yml's
+// suite-count pin reads, so an empty or short selection is red.
+export const BROWSER_REPORT = "playwright-report/e2e-web.json";
+
+/** PURE. The browser check's command over the live spec files; refuses an empty list. */
+export function browserCheckCommand(liveFiles: readonly string[]): string[] {
+  if (liveFiles.length === 0) throw new Error("no live spec selected: the browser check would run nothing");
+  return ["bun", "run", "test:browser", "--", ...liveFiles, "--reporter=line,json"];
+}

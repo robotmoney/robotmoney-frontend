@@ -59,6 +59,17 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
+# Cancel superseded runs (docs/plans/ci-reduction-engineering.md, parts 1 and
+# 10): a new push to a pull request, or to one qa/** branch, cancels that PR's
+# or that branch's older run of this workflow. A push to main or releases-*,
+# the nightly and a dispatch key their group by run id, so they never share a
+# group and are never cancelled: GitHub cancels a waiting run when a newer one
+# joins its group, even without cancel-in-progress. scripts/tests/unit/
+# ci-concurrency.test.ts holds this block.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qa/') && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qa/')) }}
+
 jobs:
   # ── change detection ───────────────────────────────────────────────────────
   changes:
@@ -111,35 +122,64 @@ jobs:
               # there alone must run the backend suite.
               - 'scripts/ops/**'
               - 'scripts/release/**'
+              # Same-tree reuse (part 8): the proof action and its decision.
+              - '.github/actions/tree-proof/**'
+              - 'scripts/ci/tree-proof.ts'
 
-  backend:
+  # ── sharded (docs/plans/ci-reduction-engineering.md, part 7) ──────────────
+  # The part 6 pattern: backend-setup runs the one-off steps once,
+  # backend-shard runs the suite in 4 shards balanced by
+  # backend/tests/.timings.json, and the fan-in keeps the check name `backend`,
+  # which the ruleset requires. It runs under always(), fails unless the setup
+  # and every shard passed, and holds every suite-count pin over the joined
+  # shard reports and logs.
+  # scripts/tests/unit/ci-shard-fan-in.test.ts holds this shape.
+  backend-setup:
     needs: [changes]
     # Deferred until ready-for-review: run on push (non-PR) and on non-draft PRs;
     # skip while the PR is still a draft. Path-gated ONLY on pull_request: a
     # push to main always runs regardless of needs.changes' output.
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.backend == 'true') }}
     runs-on: ubuntu-latest
+    # actions: read lists the tree proofs (.github/actions/tree-proof).
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v4
+      # Same-tree reuse (D65, its one exception; .github/actions/tree-proof):
+      # a hit ends this job green with a link to the run that passed this tree.
+      - id: proof
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: check
+          job: backend-setup
+          require: backend-shard-1 backend-shard-2 backend-shard-3 backend-shard-4 backend
       - uses: oven-sh/setup-bun@v2
+        if: steps.proof.outputs.hit != 'true'
         with:
           bun-version: "1.4.4"
           no-cache: true
       - name: Install root tooling
+        if: steps.proof.outputs.hit != 'true'
         run: bun install --frozen-lockfile
       - name: Install deps
+        if: steps.proof.outputs.hit != 'true'
         working-directory: backend
         run: bun install --frozen-lockfile
       # tests/csvb-api-archive-parity.test.ts runs csvb (packages/csvb) beside the
       # archive store, so csvb's own dependencies are installed too (issue 1477).
       - name: Install csvb deps
+        if: steps.proof.outputs.hit != 'true'
         working-directory: packages/csvb
         run: bun install --frozen-lockfile
       # The image copies packages/analyst-sdk before bun install. e2e builds it
       # only after merge, so build it here to catch a broken COPY on the PR.
       - name: Backend image builds (issue #1095)
+        if: steps.proof.outputs.hit != 'true'
         run: docker build -f backend/Dockerfile -t backend-ci:pr .
       - name: Typecheck backend
+        if: steps.proof.outputs.hit != 'true'
         working-directory: backend
         run: bun run typecheck
       # Spec §8.4's schema proofs (issue #1026 criterion 50) are ordinary files
@@ -154,6 +194,7 @@ jobs:
       # files ran — which no ignore pattern, glob or directory exclusion can get
       # past, however it is spelled.
       - name: Schema proofs exist (spec §8.4)
+        if: steps.proof.outputs.hit != 'true'
         working-directory: backend
         run: |
           for f in tests/schema-equivalence.test.ts tests/upgrade-from-release.test.ts tests/support/catalog-normalize.ts tests/fixtures/releases/v0.5.0/release.json; do
@@ -165,6 +206,7 @@ jobs:
       # steps make its absence or exclusion a red job rather than a green one,
       # the same way the schema proofs above are held.
       - name: Registry execution proof exists (spec §7.1)
+        if: steps.proof.outputs.hit != 'true'
         working-directory: backend
         run: |
           for f in tests/db-registry-execution.test.ts tests/registry-interface.cases.ts; do
@@ -173,12 +215,62 @@ jobs:
       # Issue 1404: the analyst SDK parity and frozen-vintage round-trip proofs
       # need the ephemeral Postgres below; their absence or exclusion is red.
       - name: Analyst SDK proofs exist (issue 1404)
+        if: steps.proof.outputs.hit != 'true'
         working-directory: backend
         run: |
           for f in tests/analyst-sdk-vintage-roundtrip.test.ts tests/analyst-sdk-public-archive-recording.test.ts tests/backtest-correlations-fidelity.test.ts tests/input-rule-parity.test.ts; do
             test -f "$f" || { echo "::error::$f is missing: an issue 1404 analyst SDK proof would stop running"; exit 1; }
           done
+      - name: Record this tree's proof
+        if: success() && steps.proof.outputs.hit != 'true'
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: record
+          job: backend-setup
+
+  backend-shard:
+    needs: [changes]
+    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.backend == 'true') }}
+    name: backend-shard-${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    # actions: read lists the tree proofs (.github/actions/tree-proof).
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      # Same-tree reuse (D65, its one exception; .github/actions/tree-proof):
+      # a hit ends this job green with a link to the run that passed this tree.
+      - id: proof
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: check
+          job: backend-shard-${{ matrix.shard }}
+          require: backend-setup backend-shard-1 backend-shard-2 backend-shard-3 backend-shard-4 backend
+      - uses: oven-sh/setup-bun@v2
+        if: steps.proof.outputs.hit != 'true'
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+      - name: Install root tooling
+        if: steps.proof.outputs.hit != 'true'
+        run: bun install --frozen-lockfile
+      - name: Install deps
+        if: steps.proof.outputs.hit != 'true'
+        working-directory: backend
+        run: bun install --frozen-lockfile
+      # tests/csvb-api-archive-parity.test.ts runs csvb (packages/csvb) beside the
+      # archive store, so csvb's own dependencies are installed too (issue 1477).
+      - name: Install csvb deps
+        if: steps.proof.outputs.hit != 'true'
+        working-directory: packages/csvb
+        run: bun install --frozen-lockfile
       - name: Run tests (ephemeral Postgres via Docker)
+        if: steps.proof.outputs.hit != 'true'
         working-directory: backend
         # tests/geckoterminal-resilience.test.ts and
         # tests/token-prices-resilience.test.ts are excluded here — they are
@@ -189,9 +281,74 @@ jobs:
         # Output is kept (pipefail is on in Actions' bash) for the next step.
         # Under Actions bun prefixes each file header with ##[group], (written `::group::` in the file bun emits, rendered `##[group]` in the Actions log), which the guards below accept.
         shell: bash
-        # The JUnit report feeds the issue 1421 guard step below.
-        run: bun test --timeout=30000 --path-ignore-patterns='tests/geckoterminal-resilience.test.ts' --path-ignore-patterns='tests/token-prices-resilience.test.ts' --reporter=junit --reporter-outfile="$RUNNER_TEMP/backend.junit.xml" 2>&1 | tee "$RUNNER_TEMP/backend-bun-test.log"
+        # The JUnit report and the log feed the fan-in's guard steps.
+        run: |
+          mkdir -p "$RUNNER_TEMP/backend-out"
+          bun test --shard=${{ matrix.shard }}/4 --timings=tests/.timings.json --timeout=30000 --path-ignore-patterns='tests/geckoterminal-resilience.test.ts' --path-ignore-patterns='tests/token-prices-resilience.test.ts' --reporter=junit --reporter-outfile="$RUNNER_TEMP/backend-out/backend.junit.xml" 2>&1 | tee "$RUNNER_TEMP/backend-out/backend-bun-test.log"
+      - name: Record this tree's proof
+        if: success() && steps.proof.outputs.hit != 'true'
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: record
+          job: backend-shard-${{ matrix.shard }}
+      - name: Upload this shard's report
+        if: steps.proof.outputs.hit != 'true' && (always())
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/backend-out
+          retention-days: 7
+          if-no-files-found: error
+
+  backend:
+    needs: [changes, backend-setup, backend-shard]
+    # always(): a failed shard must turn this check red, never skip it. The
+    # gate keeps a filtered-out PR skipped, as before the split.
+    if: ${{ always() && (github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.backend == 'true')) }}
+    runs-on: ubuntu-latest
+    # actions: read lists the tree proofs (.github/actions/tree-proof).
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: The one-off steps and every shard passed
+        run: |
+          setup='${{ needs.backend-setup.result }}'
+          shards='${{ needs.backend-shard.result }}'
+          if [ "$setup" != success ] || [ "$shards" != success ]; then
+            echo "::error::backend-setup is $setup and backend-shard is $shards: the backend suite did not pass"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      # Same-tree reuse (D65, its one exception; .github/actions/tree-proof):
+      # a hit ends this job green with a link to the run that passed this tree.
+      - id: proof
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: check
+          job: backend
+          require: backend-setup backend-shard-1 backend-shard-2 backend-shard-3 backend-shard-4
+      - uses: oven-sh/setup-bun@v2
+        if: steps.proof.outputs.hit != 'true'
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+      - name: Download every shard's report
+        if: steps.proof.outputs.hit != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: backend-shard-*
+          path: ${{ runner.temp }}/shards
+      # The console-line checks below read one log, the four shard logs joined.
+      - name: Join the shard logs
+        if: steps.proof.outputs.hit != 'true'
+        shell: bash
+        run: |
+          n=$(ls "$RUNNER_TEMP"/shards/*/backend-bun-test.log | wc -l)
+          [ "$n" -eq 4 ] || { echo "::error::expected 4 shard logs, found $n"; exit 1; }
+          cat "$RUNNER_TEMP"/shards/*/backend-bun-test.log > "$RUNNER_TEMP/backend-bun-test.log"
       - name: Schema proofs ran (spec §8.4)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           for f in tests/schema-equivalence.test.ts tests/upgrade-from-release.test.ts; do
@@ -199,6 +356,7 @@ jobs:
               || { echo "::error::$f did not run in the backend suite: a spec §8.4 schema proof is excluded"; exit 1; }
           done
       - name: Parity sweep proofs ran (issue 1375)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           for f in tests/analytics-parity-sql-equivalence.test.ts tests/analytics-parity-sweep-memory.test.ts tests/analytics-parity-sweep-dispatch.test.ts tests/api-parity-sweep-timeout.test.ts; do
@@ -206,6 +364,7 @@ jobs:
               || { echo "::error::$f did not run in the backend suite: an issue 1375 parity proof is excluded"; exit 1; }
           done
       - name: Boot and stop proofs ran (issue 1378)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           for f in tests/worker-boot-burst.test.ts tests/api-sigterm-drain.test.ts tests/queue.test.ts tests/worker-shutdown.test.ts tests/producer-catchup.test.ts tests/producer-liveness.test.ts tests/migration-history.test.ts; do
@@ -216,6 +375,7 @@ jobs:
       # against the seeded ephemeral Postgres, with the members chain step's
       # bound at 2,000,000 members (issue 1514). Absent or excluded is a red job.
       - name: Public analytics archive proofs ran (issue 1422)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           for f in tests/api/public-analytics-archives.test.ts tests/api/public-archive-members-scale.test.ts tests/api/public-analytics-limits.test.ts tests/api/public-analytics.test.ts tests/api/client-ip.test.ts tests/api/analytics-run-ledger.test.ts; do
@@ -224,6 +384,7 @@ jobs:
               || { echo "::error::$f did not run in the backend suite: an issue 1422 proof is excluded"; exit 1; }
           done
       - name: Analyst SDK proofs ran (issue 1404)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           for f in tests/analyst-sdk-vintage-roundtrip.test.ts tests/analyst-sdk-public-archive-recording.test.ts tests/backtest-correlations-fidelity.test.ts tests/input-rule-parity.test.ts; do
@@ -231,6 +392,7 @@ jobs:
               || { echo "::error::$f did not run in the backend suite: an issue 1404 analyst SDK proof is excluded"; exit 1; }
           done
       - name: Registry execution proof ran (spec §7.1)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: |
           grep -qE '^(::group::|##\[group\])?tests/db-registry-execution\.test\.ts:$' "$RUNNER_TEMP/backend-bun-test.log" \
@@ -240,9 +402,10 @@ jobs:
       # and none skipped. A renamed, excluded or unloadable file (the Postgres
       # preload throws when Docker is absent) is red here.
       - name: Series identity proofs ran (issue 1423)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/backend.junit.xml"
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
           tests/extras-key-map.test.ts:10
           tests/analytics-offline-replay.test.ts:3
           tests/analyst-sdk-golden-reference.test.ts:4
@@ -251,9 +414,10 @@ jobs:
       # behaviour cases and none skipped. A renamed, excluded or unloadable file
       # (the Postgres preload throws when Docker is absent) is red here.
       - name: Analytics parity and committed-input proofs ran (issue 1421)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/backend.junit.xml"
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
           tests/regime-fidelity.test.ts:7
           tests/backtest-correlations-fidelity.test.ts:7
           tests/regime-replay-published.test.ts:10
@@ -271,9 +435,10 @@ jobs:
       # failed reclaim that still lets seed run (1049). Absent, excluded or
       # skipped is red.
       - name: Frozen publication proofs ran (issue 1182)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/backend.junit.xml"
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
           tests/regime-frozen-publications.test.ts:13
           tests/swarm-brief-regime-door.test.ts:5
           tests/analytics-offline-replay.test.ts:5
@@ -291,9 +456,10 @@ jobs:
       # accepts the new kind with its row dates as natural keys; the endpoint
       # serves a methodology line only when asked. Absent, short or skipped is red.
       - name: Methodology v5 ledger proofs ran (issue 1753)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/backend.junit.xml"
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
           tests/regime-v5-ledger.test.ts:2
           tests/regime-v5-sdk-equivalence.test.ts:1
           tests/regime-beside-snapshots-migration.test.ts:4
@@ -307,9 +473,10 @@ jobs:
       # provider door refuses a v5 day; each tick logs the soak check's line.
       # Absent, short or skipped is red.
       - name: Served v5 line proofs ran (issue 1791)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/backend.junit.xml"
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
           tests/regime-v5-served.test.ts:11
           tests/producer-boundary.test.ts:9
           tests/report.test.ts:3
@@ -322,9 +489,10 @@ jobs:
       # artifact replays from the vintage; migration 0137 accepts the kind; the
       # route serves it with its cache headers. Absent, short or skipped is red.
       - name: Portfolio backtests proofs ran (issue 1767)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/backend.junit.xml"
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
           tests/portfolio-backtests-fixture.test.ts:7
           tests/portfolio-backtests-ledger.test.ts:2
           tests/portfolio-backtests-sdk-equivalence.test.ts:1
@@ -343,9 +511,10 @@ jobs:
       # Each minimum is the count measured on the branch that added it.
       # Absent, short or skipped is red.
       - name: Analytics engine proofs ran (issue 1765)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/backend.junit.xml"
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
           tests/regime-sdk-equivalence.test.ts:8
           tests/regime-v5-sdk-equivalence.test.ts:1
           tests/regime-replay-published.test.ts:10
@@ -362,9 +531,10 @@ jobs:
       # Issue 1436: csvb's API fill over HTTP matches a replica backup of the
       # same database, and the SDK's inputs agree (csvb-api-parity).
       - name: Format 1 writer parity proofs ran (issue 1477)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/backend.junit.xml"
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
           tests/csvb-api-archive-parity.test.ts:2
           tests/csvb-api-parity.test.ts:2
           tests/api/public-analytics-archives.test.ts:27
@@ -373,7 +543,14 @@ jobs:
       # until one correctly rounded raw / 10^decimals, proven against BigInt
       # rational arithmetic with every case run and none skipped.
       - name: Vault TVL fidelity proofs ran (issue 1498)
+        if: steps.proof.outputs.hit != 'true'
         shell: bash
         run: >-
-          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/backend.junit.xml"
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
           tests/projects-pipelines-fidelity.test.ts:14
+      - name: Record this tree's proof
+        if: success() && steps.proof.outputs.hit != 'true'
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: record
+          job: backend

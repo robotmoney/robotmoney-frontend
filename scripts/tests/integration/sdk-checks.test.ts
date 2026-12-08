@@ -17,8 +17,8 @@ import { REGIME_ARTIFACT_KIND } from "../../../packages/analyst-sdk/src/analyze/
 import { encodeCsvRow, parseCopyCsv, toObjects, type Row } from "../../../packages/analyst-sdk/src/archive/format1.ts";
 import { openBackupsDir } from "../../../packages/analyst-sdk/bin/backups-dir.ts";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { exportPackage } from "./support/analyst-sdk-export.ts";
-import { COMMIT, fakeNet, fakeServer, RECORDING, RUN_KEY } from "./support/fake-public-api.ts";
+import { exportPackage } from "../unit/support/analyst-sdk-export.ts";
+import { COMMIT, fakeNet, fakeServer, RECORDING, RUN_KEY } from "../unit/support/fake-public-api.ts";
 
 setDefaultTimeout(240_000);
 const repoRoot = join(import.meta.dir, "../../..");
