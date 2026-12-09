@@ -936,14 +936,11 @@ test("a reading with no composite percentile still leads with its composite leve
   await expect(page.locator("#brief")).not.toContainText(/\b\d{1,3}(st|nd|rd|th)\b/);
 });
 
-// #1823's two composite-dot tests read the old session page's Market context
-// (#reasoning .rr-context), which the RM-225 rebuild replaced with the briefing.
-// Held as fixme until David decides whether the briefing shows each panel's
-// level again; then they move to the briefing or go.
-// Issue 1785 (owner, 2026-12-01): a v5 reading cuts its label on composite_rank, so the composite's dot takes
-// the band its own level sits in: 0.52 is neutral grey, though the rank labels it risk-on. The tip keeps the
-// label. A panel's dot keeps its own label's colour.
-test.fixme("a v5 reading colours the composite dot by the band the composite sits in", async ({ page }) => {
+// Issue 1785 (owner, 2026-12-01): a v5 reading cuts its label on composite_rank, so its composite (0.52) can sit
+// beside a risk-on label. The briefing (RM-225) reads both as served: the composite's own level, the label the
+// rank sets, and each panel's own label. The old Market context's dots, and #1823's colour rule for them, went
+// with the rebuild.
+test("the briefing reads a v5 reading's composite level beside the label its rank sets, and each panel's own label", async ({ page }) => {
   const base = positionSession("2026-12-02", "robotmoney-vault", "Robot Money Vault");
   await mockSessionApi(page, {
     session: {
@@ -959,17 +956,14 @@ test.fixme("a v5 reading colours the composite dot by the band the composite sit
 
   await page.goto("/swarm/2026-12-02/robotmoney-vault");
 
-  const signal = page.locator("#reasoning .rr-context");
-  const dots = signal.locator(".sig__row .sig__dot");
-  await expect(dots).toHaveCount(4);
-  await expect(dots.nth(0)).toHaveCSS("background-color", "rgb(126, 136, 158)");
-  await expect(dots.nth(1)).toHaveCSS("background-color", "rgb(255, 122, 41)");
-  await expect(dots.nth(3)).toHaveCSS("background-color", "rgb(16, 185, 129)");
-  await expect(signal.locator(".sig__row.is-lead .sig__tip b")).toHaveText("Composite 0.520 · risk-on");
+  const dl = page.locator("#brief .rr-dl");
+  // The label is the row's button (a defined term) or its plain span, never the tip's text.
+  await expect(dl.locator("dt button, dt > span:not(.rm-tip)")).toHaveText(["Regime", "Composite", "Rank since 2018", "Macro", "On-chain", "Equity factor"]);
+  await expect(dl.locator("dd")).toHaveText(["Risk-on", "0.520", "0.910", "Risk-off", "Neutral", "Risk-on"]);
 });
 
-// An older reading, with no composite_rank, keeps the label's colour on the composite dot.
-test.fixme("a reading with no composite_rank colours the composite dot by its label", async ({ page }) => {
+// An older reading, with no composite_rank, reads its label and its composite, and no rank.
+test("the briefing reads a reading with no composite_rank as its label and composite alone", async ({ page }) => {
   const base = positionSession("2026-11-21", "robotmoney-vault", "Robot Money Vault");
   await mockSessionApi(page, {
     session: { ...base, regime_summary: { regime: "risk_off", composite: 0.52, macro_regime: "risk_off" } },
@@ -978,7 +972,9 @@ test.fixme("a reading with no composite_rank colours the composite dot by its la
 
   await page.goto("/swarm/2026-11-21/robotmoney-vault");
 
-  await expect(page.locator("#reasoning .rr-context .sig__row.is-lead .sig__dot")).toHaveCSS("background-color", "rgb(255, 122, 41)");
+  const dl = page.locator("#brief .rr-dl");
+  await expect(dl.locator("dt button, dt > span:not(.rm-tip)")).toHaveText(["Regime", "Composite", "Macro"]);
+  await expect(dl.locator("dd")).toHaveText(["Risk-off", "0.520", "Risk-off"]);
 });
 
 // Issue 1081. A session waits for its brief: this row was created on

@@ -179,7 +179,7 @@ const v = model.percentile;` } : a))).join()).toContain("reads the dial from val
   });
   test("red (PR 1705): a session brief or session page that reads the composite's percentile", () => {
     expect(pageProblems(served().map((a, i) => (i === 2 ? { ...a, text: `${a.text}\nconst x = b.compositePercentile;` } : a))).join()).toContain("index levels, not percentiles");
-    expect(pageProblems(served().map((a, i) => (i === 3 ? { ...a, text: a.text.replace("fmtNum(session.regimeSummary?.composite, 3)", "ordinal(session.regimeSummary.compositePercentile)") } : a))).join()).toContain("not its 3-year percentile");
+    expect(pageProblems(served().map((a, i) => (i === 3 ? { ...a, text: a.text.replace('x-part:brief="briefPart()"', 'x-text="ordinal(session.regimeSummary.compositePercentile)"') } : a))).join()).toContain("not its 3-year percentile");
   });
 });
 
