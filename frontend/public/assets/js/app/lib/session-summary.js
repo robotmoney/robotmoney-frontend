@@ -256,8 +256,8 @@ export function bookSleeveShares(framework, snapshot, date) {
 // recommendation and history rows all word it here.
 /** @param {number} moved @param {"book" | "target"} basis */
 export function weightsOutcomeLine(moved, basis) {
-  if (!moved) return basis === "book" ? "Holdings kept as they are" : "Target weights retained";
-  return `${moved} ${moved === 1 ? "sleeve moves" : "sleeves move"} from ${basis === "book" ? "the holdings" : "target"}`;
+  if (!moved) return basis === "book" ? "Holdings kept as they are" : "Weights retained";
+  return `${moved} ${moved === 1 ? "sleeve moves" : "sleeves move"} from ${basis === "book" ? "the holdings" : "the weights"}`;
 }
 
 export const sessionSummary = {

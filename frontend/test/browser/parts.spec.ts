@@ -18,7 +18,7 @@ const HARNESS = `
     { k: 'Latest session', v: 'Dec 7, 2026', href: '/swarm/sessions/s1' },
     { k: 'Judge advised', advice: { key: 'hold', label: 'Hold' } },
   ],
-  live: { phase: { cls: 'rm-sphase rm-sphase--open', label: 'collecting' }, facts: [{ k: '6/9 signed views filed' }, { k: 'Window closes in', v: '2h 50m', title: 'Dec 9, 12:52 UTC' }], href: '/swarm/sessions/s2' },
+  live: { phase: { cls: 'rm-sphase rm-sphase--open', label: 'collecting' }, facts: [{ n: '6/9', k: 'signed views filed' }, { k: 'Window closes in', v: '2h 50m', title: 'Dec 9, 12:52 UTC' }], href: '/swarm/sessions/s2' },
   long: 'One. '.repeat(400),
   ex: { drawer: true, ring: { svg: '', aria: 'Swarm recommendation', total: '100%', centre: 'Swarm recommendation' },
     cols: [{ label: 'Current weights', tip: 'The weights in force.' }, { label: 'Analyst recommendation', tip: 'Its weights.' }, { label: 'Swarm recommendation', tip: 'The mean.' }],
@@ -34,10 +34,12 @@ const HARNESS = `
       foot: { label: 'Swarm recommendation', weights: [{ key: 'cdy', text: '51.8%' }], sum: 'Risk-off assets 51.8%' } },
 }">
   <div class="sv__body sv__body--narrow rr">
-    <p id="a-update"><span x-part:advice="{ call: update }"></span></p>
-    <p id="a-pending"><span x-part:advice="{ call: { key: 'pending', label: 'Pending' }, end: true }"></span></p>
+    <p id="a-update"><span x-part:advice="{ call: update, tip: true }"></span></p>
+    <p id="a-plain"><span x-part:advice="{ call: update }"></span></p>
+    <p id="a-pending"><span x-part:advice="{ call: { key: 'pending', label: 'Pending' }, end: true, tip: true }"></span></p>
     <p id="a-none"><span x-part:advice="{ call: null }"></span></p>
-    <p id="s-analyst"><span x-part:stance="$parts.analystStance('cautious')"></span></p>
+    <p id="s-analyst"><span x-part:stance="$parts.analystStance('cautious', true)"></span></p>
+    <p id="s-plain"><span x-part:stance="$parts.analystStance('cautious')"></span></p>
     <div id="facts" class="rr-meta"><span x-part:facts="facts"></span></div>
     <div id="live"><div x-part:live="live"></div></div>
     <div id="said-text"><div x-part:said="{ title: $parts.inWords('Themis'), by: $parts.verbatim('Themis', 'judge'), text: long, lines: 3, more: 'Read the whole rationale' }"></div></div>
@@ -49,7 +51,11 @@ const HARNESS = `
     ] }"></div></div>
     <div id="views"><div x-part:views="viewsData"></div></div>
     <div id="ex"><div x-part:explorer="ex"></div></div>
-    <div id="call"><div x-part:call="{ judge: { name: 'Themis', href: '/swarm/members/themis' }, call: update, before: [{ text: 'Thinly supported.', cls: 'sn__thin' }], outcome: { k: 'Current weights', word: 'Updated' }, after: [{ text: 'Last weights change: Nov 4, 2026.', cls: 'sn__set' }], href: '/swarm/judgements/1' }"></div></div>
+    <div id="dec"><div x-part:decision="$parts.decision({ session: { date: 'Dec 8, 2026', href: '/swarm/sessions/s1' }, state: 'published', judge: { name: 'Themis', href: '/swarm/members/themis' }, call: update, stance: $parts.analystStance('cautious'), views: '6/9', weights: 'Updated', lastChange: { date: 'Nov 4, 2026', href: '/model-portfolio#history' }, notes: [{ text: 'Thinly supported.', cls: 'sn__thin' }], judgementHref: '/swarm/judgements/1' })"></div></div>
+    <div id="dec-live"><div x-part:decision="$parts.decision({ session: { date: 'Dec 9, 2026', href: '/swarm/sessions/s2', live: true }, state: 'collecting', views: '5/9', weights: 'Unchanged' })"></div></div>
+    <div id="dec-none"><div x-part:decision="$parts.decision({ state: 'published', call: null })"></div></div>
+    <div id="dec-held"><div x-part:decision="$parts.decision({ state: 'held', notes: [{ text: 'Too few views.' }] })"></div></div>
+    <div id="dec-closed"><div x-part:decision="$parts.decision({ state: 'closed', weights: 'Unchanged' })"></div></div>
   </div>
 </section>`;
 
@@ -61,13 +67,22 @@ async function harness(page: Page, width = 1280) {
   await expect(page.locator("#a-update .rr-advice-badge")).toBeVisible();
 }
 
-test("advice: Update, Pending and No judgement, each a badge that explains itself", async ({ page }) => {
+test("advice: Update, Pending and No judgement; plain under a label, explaining itself only when asked", async ({ page }) => {
   await harness(page);
   const up = page.locator("#a-update");
   await expect(up.locator(".rr-advice-badge")).toHaveText("Update");
   await expect(up.locator(".rr-advice-badge")).toHaveClass(/rr-advice-badge--update/);
+  // A decided advice is solid (David, 9 Dec 2026): Update a white plane,
+  // its dot the Beacon point; Hold a slate plane, its dot white. (A lost rule
+  // once left both colourless.)
+  await expect(up.locator(".rr-advice-badge")).toHaveCSS("background-color", "rgb(242, 244, 249)");
+  await expect(up.locator(".rr-advice-badge i")).toHaveCSS("background-color", "rgb(255, 122, 41)");
   await expect(up.locator("button")).toHaveAttribute("aria-label", "Update: what it means");
-  await expect(up.locator(".rm-tip__bub")).toHaveText("Update: adopt the swarm recommendation as the targets. Hold: keep the targets in force.");
+  // A badge that stands alone explains its own value, never both (9 Dec).
+  await expect(up.locator(".rm-tip__bub")).toHaveText("The judge advised adopting this session's swarm recommendation as the weights.");
+  // Plain by default: the label over it carries the tip (David, 9 Dec 2026).
+  await expect(page.locator("#a-plain .rr-advice-badge")).toHaveText("Update");
+  await expect(page.locator("#a-plain button, #a-plain .rm-tip__bub")).toHaveCount(0);
   await expect(page.locator("#a-pending .rr-advice-badge--pending")).toHaveText("Pending");
   await expect(page.locator("#a-pending .rm-tip")).toHaveClass(/rm-tip--end/);
   await expect(page.locator("#a-pending .rm-tip__bub")).toHaveText("The judge reads every signed view once the window closes, then advises Update or Hold.");
@@ -82,6 +97,8 @@ test("stance: an analyst's stance in its colour, explaining itself", async ({ pa
   await expect(s.locator(".sv__stance-badge")).toHaveText("cautious");
   await expect(s.locator(".rm-tip__bub")).toHaveText(/^The analyst's own read of the market: /);
   await expect(s.locator(".sv__stance-badge i")).toBeVisible();
+  await expect(page.locator("#s-plain .sv__stance-badge")).toHaveText("cautious");
+  await expect(page.locator("#s-plain button, #s-plain .rm-tip__bub")).toHaveCount(0);
 });
 
 test("facts: label and value pairs, with a tip, a dot, a link or a badge for the value", async ({ page }) => {
@@ -89,12 +106,15 @@ test("facts: label and value pairs, with a tip, a dot, a link or a badge for the
   const items = page.locator("#facts .rr-meta__i");
   await expect(items).toHaveText(["Signed views 6/9", /^Judges/, "Regime Risk-off", "Latest session Dec 7, 2026", /^Judge advised\s*Hold/]);
   // The items sit in the strip's own flex row, through the part's wrappers.
-  const tops = await items.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
-  expect(new Set(tops).size, "one row at 1280px").toBe(1);
+  // The strip centres its items, so one row is one centre line.
+  const mids = await items.evaluateAll((els) => els.map((e) => { const b = e.getBoundingClientRect(); return b.top + b.height / 2; }));
+  expect(Math.max(...mids) - Math.min(...mids), "one row at 1280px").toBeLessThan(1.5);
   await expect(items.nth(1).locator(".rm-tip__bub")).toHaveText("Every judge is asked.");
   await expect(items.nth(2).locator("i")).toHaveCSS("background-color", "rgb(255, 122, 41)");
   await expect(items.nth(3).locator("a")).toHaveAttribute("href", "/swarm/sessions/s1");
   await expect(items.nth(4).locator(".rr-advice-badge--hold")).toHaveText("Hold");
+  await expect(items.nth(4).locator(".rr-advice-badge--hold i")).toHaveCSS("background-color", "rgb(242, 244, 249)");
+  await expect(items.nth(4).locator(".rr-advice-badge--hold")).toHaveCSS("background-color", "rgb(46, 58, 78)");
 });
 
 test("live: the phase, each fact a cell with a hairline between, and the way to the session", async ({ page }) => {
@@ -105,6 +125,8 @@ test("live: the phase, each fact a cell with a hairline between, and the way to 
   await expect(cells).toHaveText(["6/9 signed views filed", "Window closes in 2h 50m"]);
   await expect(cells.nth(1)).toHaveCSS("border-left-style", "solid");
   await expect(cells.nth(1).locator("b")).toHaveAttribute("title", "Dec 9, 12:52 UTC");
+  // The count is bold, as the time is (David, 9 Dec 2026).
+  await expect(cells.nth(0).locator("b")).toHaveText("6/9");
   await expect(live.locator("a")).toHaveAttribute("href", "/swarm/sessions/s2");
 });
 
@@ -140,19 +162,39 @@ test("said: labelled rows of a passage, a list with the analysts named, and rend
   await expect(rows.nth(3).locator("b")).toHaveText("bold");
 });
 
-test("call: the judge linked, its advice, its notes, what became of the weights, and a small link to the judgement", async ({ page }) => {
+test("decision: one labelled row each, every label with its tip, the badges plain, notes and the way to the judgement", async ({ page }) => {
   await harness(page);
-  const call = page.locator("#call");
-  await expect(call.locator(".sn__judge-k")).toHaveText("Judge · Themis");
-  await expect(call.locator(".sn__judge-k a")).toHaveAttribute("href", "/swarm/members/themis");
-  await expect(call.locator(".rr-advice-badge--update")).toHaveText("Update");
-  await expect(call.locator(".sn__thin")).toHaveText("Thinly supported.");
-  await expect(call.locator(".sn__mp .rr-advice__k")).toHaveText("Current weights");
-  await expect(call.locator(".sn__mp .sn__lens")).toHaveText("Updated");
-  await expect(call.locator(".sn__set")).toHaveText("Last weights change: Nov 4, 2026.");
-  const link = call.locator("a.sma__judgement");
-  await expect(link).toHaveAttribute("href", "/swarm/judgements/1");
-  await expect(link).toHaveClass(/rr-meta__lnk/);
+  const d = page.locator("#dec");
+  const rows = d.locator(".rr-decide__dl > div");
+  await expect(rows.locator("dt button")).toHaveText(["Latest published session", "Judge", "Judge advised", "Swarm stance", "Signed views", "Current weights", "Last weights change"]);
+  await expect(rows.locator("dt .rm-tip__bub")).toHaveCount(7);
+  await expect(rows.nth(0).locator("dd a")).toHaveAttribute("href", "/swarm/sessions/s1");
+  await expect(rows.nth(1).locator("dd a")).toHaveAttribute("href", "/swarm/members/themis");
+  await expect(rows.nth(2).locator(".rr-advice-badge--update")).toHaveText("Update");
+  await expect(rows.nth(2).locator("dt .rm-tip__bub")).toHaveText(/^Update: adopt the swarm recommendation as the weights/);
+  await expect(rows.locator("dd .rm-tip__bub")).toHaveCount(0);
+  await expect(rows.nth(4).locator("dd")).toHaveText("6/9");
+  await expect(rows.nth(5).locator("dd")).toHaveText("Updated");
+  await expect(rows.nth(6).locator("dd a")).toHaveAttribute("href", "/model-portfolio#history");
+  await expect(d.locator(".sn__thin")).toHaveText("Thinly supported.");
+  await expect(d.locator("a.rr-decide__more")).toHaveAttribute("href", "/swarm/judgements/1");
+  // Every label on one line.
+  const tall = await rows.locator("dt button").evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().height > 30).length);
+  expect(tall).toBe(0);
+});
+
+test("decision: the states, collecting, no judgement, held and closed", async ({ page }) => {
+  await harness(page);
+  const live = page.locator("#dec-live .rr-decide__dl > div");
+  await expect(live.locator("dt button")).toHaveText(["Session in progress", "Judge advised", "Signed views"]);
+  await expect(live.nth(1).locator(".rr-advice-badge--pending")).toHaveText("Pending");
+  await expect(live.nth(1).locator("dt .rm-tip__bub")).toHaveText(/^The judge reads every signed view/);
+  await expect(page.locator("#dec-none .sbj__chip-none")).toHaveText("No judgement");
+  await expect(page.locator("#dec-held dd")).toHaveText("–");
+  await expect(page.locator("#dec-held .rr-note")).toHaveText("Too few views.");
+  const closed = page.locator("#dec-closed .rr-decide__dl > div");
+  await expect(closed.locator("dt button")).toHaveText(["Judge advised", "Current weights"]);
+  await expect(closed.nth(0).locator("dd")).toHaveText("Not published");
 });
 
 test("views: one row an analyst, the operator under the name, the signature in its own column, the swarm recommendation below", async ({ page }) => {
@@ -199,10 +241,22 @@ test("explorer: current weights, then each recommendation with its change beside
   await expect(x.locator("figcaption")).toHaveText(/^100%\s*Swarm recommendation$/);
   await row.hover();
   await expect(x.locator("figcaption")).toHaveText(/^45\.0%\s*Risk-off assets$/);
+  // A click opens what the sleeve holds as rows under it, inside the table,
+  // in the sleeve's colour (David, 9 Dec 2026): its name and its weight in
+  // the whole portfolio, nothing else. Shut, a sleeve draws no rows.
+  await expect(x.locator(".rr-x__group.is-open")).toHaveCount(0);
+  await expect(x.locator(".rr-x__sub")).toHaveCount(0);
   await row.locator(".rr-x__pick").click();
-  await expect(x.locator(".rr-x__drawer")).toHaveClass(/is-open/);
-  await expect(x.locator(".rr-x__assets tbody th")).toHaveText("Aave");
-  await expect(x.locator(".rr-x__assets thead th").last()).toHaveText(/^% of weights/);
+  await expect(row.locator(".rr-x__pick")).toHaveAttribute("aria-expanded", "true");
+  const sub = x.locator(".rr-x__group.is-open .rr-x__sub");
+  await expect(sub).toHaveCount(1);
+  await expect(sub.locator("th")).toHaveText(/^\s*Aave\s*$/);
+  await expect(sub.locator("td")).toHaveText(["20.0%", "", ""]);
+  await expect(sub.locator("th i")).toHaveCSS("background-color", "rgb(94, 179, 154)");
+  await expect(x.locator(".rr-x__drawer, .rr-x__assets")).toHaveCount(0);
+  // A sleeve with no holdings named says so, in a row of its own.
+  await x.locator(".rr-x__pick", { hasText: "Gold" }).click();
+  await expect(x.locator(".rr-x__group.is-open .rr-x__subnote")).toHaveText("The weights name no holdings for this sleeve.");
 });
 
 test("the parts file is never a page: /_parts renders not-found", async ({ page }) => {

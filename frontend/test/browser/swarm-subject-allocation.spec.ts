@@ -141,14 +141,18 @@ test("the lead: the latest swarm recommendation, the judge's call and every sign
 
   const head = page.locator(".sma__facts");
   await expect(head.locator(".rr-meta__i", { hasText: "Regime" }).locator("b")).toHaveText("Neutral");
-  // "Last weights change", as every page names it (9 Dec).
-  await expect(head.locator(".rr-meta__i", { hasText: "Last weights change" }).locator("a")).toHaveText("Nov 4, 2026");
+  // "Last weights change", as every page names it (9 Dec), in the panel
+  // beside the ring, linked to the weights' history; the strip does not
+  // repeat it.
+  await expect(page.locator('#latest .sma__call [data-k="Last weights change"] dd a')).toHaveText("Nov 4, 2026");
+  await expect(page.locator('#latest .sma__call [data-k="Last weights change"] dd a')).toHaveAttribute("href", "/model-portfolio#history");
+  await expect(head.locator(".rr-meta__i", { hasText: "Last weights change" })).toHaveCount(0);
   // Read off the second page of the list.
   await expect(head.locator(".rr-meta__i", { hasText: "First session" }).locator("b")).toHaveText("Oct 21, 2026");
   expect(FIRST).toBe("2026-10-21");
   await expect(page.locator(".sma__live")).toHaveCount(0);
   // The lede in the swarm's words and the targets' rule in its one sentence.
-  await expect(page.locator(".rr-head .rr-lede")).toHaveText("Every day, the swarm's analysts file signed views on the model portfolio and the judge advises Update or Hold. When an Update is applied, the swarm recommendation becomes the targets in force.");
+  await expect(page.locator(".rr-head .rr-lede")).toHaveText("Every day, the swarm's analysts file signed views on the model portfolio and the judge advises Update or Hold. When an Update is applied, the swarm recommendation becomes the weights in force.");
 
   const lead = page.locator("#latest");
   await expect(lead.locator("#latest-h")).toHaveText("Swarm recommendation");
@@ -199,14 +203,18 @@ test("the lead: the latest swarm recommendation, the judge's call and every sign
   await expect(pick).toHaveAttribute("aria-pressed", "false");
   await pick.blur();
 
+  // The decision part, as /swarm and the session page draw it (David, 9 Dec
+  // 2026): every label with its tip, the badges plain.
   const call = lead.locator(".sma__call");
-  await expect(call.locator(".rr-advice__k a")).toHaveText("Themis");
+  await expect(call.locator(".rr-decide__dl dt button")).toHaveText(["Latest published session", "Judge", "Judge advised", "Swarm stance", "Signed views", "Current weights", "Last weights change"]);
+  await expect(call.locator('[data-k="Judge"] dd a')).toHaveText("Themis");
   await expect(call.locator(".rr-advice-badge")).toHaveText("Hold");
+  await expect(call.locator("dd .rm-tip__bub")).toHaveCount(0);
+  await expect(call.locator('[data-k="Signed views"] dd')).toHaveText("3/5");
   // The first concern, verbatim.
   await expect(call.locator(".sn__saidbox .sn__said")).toHaveText("Thinly supported: only three analysts filed.");
-  await expect(call.locator(".sma__lean")).toHaveText(/3\/5 analysts filed$/);
-  await expect(call.locator(".sma__judgement")).toHaveAttribute("href", "/swarm/judgements/300");
-  await expect(call.locator(".sma__judgement")).toHaveText("Read the judgement");
+  await expect(call.locator(".rr-decide__more")).toHaveAttribute("href", "/swarm/judgements/300");
+  await expect(call.locator(".rr-decide__more")).toHaveText("Read the judgement");
 
   const table = lead.locator(".sma__views table");
   await expect(lead.locator(".sma__views .rr-subhead__h")).toHaveText("Analysts' signed views");
@@ -224,8 +232,9 @@ test("the lead: the latest swarm recommendation, the judge's call and every sign
   await expect(table.locator("tfoot tr td.q")).toHaveText([/^\d+\.\d%$/, /^\d+\.\d%$/, /^\d+\.\d%$/, /^\d+\.\d%$/]);
   await expect(lead.locator(".sma__views > .rr-note")).toHaveText("No view from Zyfai or ShodAI.");
 
-  // The stance badge explains itself, as the session page's does.
-  await expect(table.locator("tbody tr").first().locator(".rm-tip__bub")).toHaveText(/^The analyst's own read of the market: /);
+  // The stance badge is plain: its column's label explains it (9 Dec).
+  await expect(table.locator("tbody tr").first().locator("td .sv__stance-badge").first()).toBeVisible();
+  await expect(table.locator("tbody tr").first().locator("td").nth(0).locator(".rm-tip__bub")).toHaveCount(0);
 
   expect(errors).toEqual([]);
 });
@@ -241,7 +250,8 @@ test("a session with no judgement shows the no-judgement chip, and it explains i
   const chip = call.locator(".sv__stance-badge.sbj__chip-none");
   await expect(chip).toHaveText("No judgement");
   await expect(call.locator(".rr-advice-badge")).toHaveCount(0);
-  await expect(call.locator(".rm-tip__bub")).toHaveText("No judge filed a judgement for this session, so it carries no advice.");
+  // The label explains it.
+  await expect(call.locator('[data-k="Judge advised"] dt .rm-tip__bub')).toHaveText("No judge filed a judgement for this session, so it carries no advice.");
   expect(errors).toEqual([]);
 });
 
@@ -272,10 +282,12 @@ test("a session still collecting leads with the live strip and the mean so far a
   await expect(rows.nth(1).locator("th, td")).toHaveText(["Crypto", "7.0%", "6.5% −0.5%"]);
   await expect(rows.nth(2).locator("th, td")).toHaveText(["US equities", "29.0%", "28.5% −0.5%"]);
   await expect(rows.nth(3).locator("th, td")).toHaveText(["Gold", "14.0%", "14.0% –"]);
-  // The judge's call waits for the window.
-  await expect(lead.locator(".sma__call .rr-advice__l")).toHaveText(/^Judge\s*Pending$/i, { useInnerText: true });
+  // The judge's call waits for the window: the session in progress, Pending,
+  // the stance and views so far, the weights' last change.
+  await expect(lead.locator(".sma__call .rr-decide__dl dt button")).toHaveText(["Session in progress", "Judge advised", "Swarm stance", "Signed views", "Last weights change"]);
   // Pending is a badge, as Hold and Update are (David, 8 Dec 2026).
-  await expect(lead.locator(".sma__call .rr-advice__l").locator(".rr-advice-badge--pending")).toHaveText("Pending");
+  await expect(lead.locator('.sma__call [data-k="Judge advised"] .rr-advice-badge--pending')).toHaveText("Pending");
+  await expect(lead.locator('.sma__call [data-k="Signed views"] dd')).toHaveText("2/5");
   // The only advice badge while it collects is Pending: no Hold or Update yet.
   await expect(lead.locator(".sma__call .rr-advice-badge:not(.rr-advice-badge--pending)")).toHaveCount(0);
   // The strip's 2/5 says how many are still to file (David, 8 Dec): no second count here.
@@ -345,7 +357,7 @@ for (const width of [390, 360]) {
   });
 }
 
-test("every session pages twelve at a time, and a row opens its swarm recommendation against the session before", async ({ page }) => {
+test("every session pages twelve at a time, each day the way to its session", async ({ page }) => {
   await open(page);
   const all = page.locator(".sma__all");
   const rows = all.locator("tr.mpf__chgrow");
@@ -364,61 +376,16 @@ test("every session pages twelve at a time, and a row opens its swarm recommenda
   await expect(all.locator("thead")).not.toContainText("Largest change");
   await expect(rows.first().locator(".sma__regcell")).toHaveText(/^\s*(Risk-on|Neutral|Risk-off)\s*$/);
 
-  // Nothing open until asked: no card under the chart.
-  await expect(page.locator(".sma__chg, .sma__card")).toHaveCount(0);
-  const pick = rows.nth(1).locator(".mpf__rowpick");
-  await pick.click();
-  await expect(pick).toHaveAttribute("aria-expanded", "true");
-  const detail = all.locator(".sma__chg:not(.is-folding)");
-  await expect(detail).toHaveCount(1);
-  await expect(detail).toHaveAttribute("aria-label", "Session of Nov 28, 2026");
-  // The session before and this one as a table of signed changes (David,
-  // 8 Dec 2026): each sleeve's swarm recommendation before and after, and
-  // the change drawn as a strip on the table's one scale.
-  await expect(detail.locator(".rm-mix")).toHaveCount(0);
-  await expect(detail.locator("thead th")).toHaveText(["Sleeve", "Before", "After", "Change"]);
-  const chg = detail.locator("tbody tr");
-  await expect(chg.nth(0).locator("th, td")).toHaveText(["Risk-off assets", "54.0%", "52.0%", "−2.0%"]);
-  await expect(chg.nth(1).locator("th, td")).toHaveText(["Crypto", "5.0%", "5.0%", "–"]);
-  await expect(chg.nth(2).locator("th, td")).toHaveText(["US equities", "26.0%", "28.0%", "+2.0%"]);
-  await expect(chg.nth(3).locator("th, td")).toHaveText(["Gold", "15.0%", "15.0%", "–"]);
-  await expect(chg.nth(0).locator(".rm-dcell .alp__mv")).toHaveClass(/down/);
-  await expect(chg.nth(2).locator(".rm-dcell .alp__mv")).toHaveClass(/up/);
-  await expect(chg.nth(1).locator(".rm-dcell .alp__mv")).toHaveClass(/flat/);
-  // Each sleeve in its own hue, a declared series mark, in the published order.
-  const swatches = await chg.locator("th i[data-mark='series']").evaluateAll((els) => els.map((e) => getComputedStyle(e).backgroundColor));
-  const legend = await page.locator("#history .rr-area__legend:not(.mpf__advlegend) li").evaluateAll((els) => Object.fromEntries(els.map((e) => [e.textContent?.trim(), getComputedStyle(e.querySelector("i")!).backgroundColor])));
-  expect(swatches).toEqual(["Risk-off assets", "Crypto", "US equities", "Gold"].map((n) => legend[n]));
-  // The session page carries the rest: one link, no regime or view lines.
-  await expect(detail.locator(".rr-note")).toHaveCount(0);
-  await expect(detail.locator(".sma__detailfoot a")).toHaveText("See full session");
-  await expect(detail.locator(".sma__detailfoot a")).toHaveAttribute("href", `/swarm/sessions/${ROWS[1].id}`);
-  // A click anywhere on the row closes it again.
-  await rows.nth(1).locator("td").first().click();
-  await expect(pick).toHaveAttribute("aria-expanded", "false");
-  // It folds away, then is gone.
-  await expect(all.locator(".sma__chg")).toHaveCount(0);
-
+  // No row opens under itself (David, 9 Dec 2026): its day links to the
+  // session, which shows it in full.
+  await expect(page.locator(".sma__chg, .sma__card, .mpf__rowpick, .mpf__detailrow")).toHaveCount(0);
+  await expect(rows.nth(1).locator("th a")).toHaveAttribute("href", `/swarm/sessions/${ROWS[1].id}`);
   await all.getByRole("button", { name: "Show earlier" }).click();
   await expect(rows).toHaveCount(24);
-  // The one target change on record, under the row of the first session briefed with it.
   await all.getByRole("button", { name: "Show earlier" }).click();
-  await rows.filter({ hasText: "Nov 4, 2026" }).locator(".mpf__rowpick").click();
-  await expect(all.locator(".sma__chg:not(.is-folding) .mpf__chgnote")).toHaveText("Gold replaces Small Cap Tokens; targets 50 / 7 / 29 / 14 in force from Nov 4.");
-  // The closed sleeve and the new one, each moved in full; the side that does
-  // not carry the sleeve has no weight there ("–", as its row above prints it).
-  await expect(all.locator(".sma__chg:not(.is-folding) tbody tr", { hasText: "Small Cap Tokens" }).locator("td")).toHaveText([/^\d+\.\d%$/, "–", /^−\d+\.\d%$/]);
-  await expect(all.locator(".sma__chg:not(.is-folding) tbody tr", { hasText: "Gold" }).locator("td")).toHaveText(["–", "15.0%", "+15.0%"]);
+  // A sleeve a session does not carry has no weight there.
   await expect(rows.filter({ hasText: "Nov 3, 2026" }).locator("td.q").filter({ hasText: /^–$/ })).not.toHaveCount(0);
-  // The first session with weights has nothing before it: one mix, one column.
   await all.getByRole("button", { name: "Show earlier" }).click();
-  await rows.filter({ hasText: "Oct 21, 2026" }).locator(".mpf__rowpick").click();
-  const first = all.locator(".sma__chg:not(.is-folding)");
-  await expect(first).toHaveAttribute("aria-label", "Session of Oct 21, 2026");
-  await expect(first.locator("thead th")).toHaveText(["Sleeve", "Swarm recommendation"]);
-  await expect(first.locator("tbody tr")).toHaveText([/Risk-off assets\s*89\.0%/, /Small Cap Tokens\s*6\.0%/, /Crypto\s*2\.0%/, /US equities\s*3\.0%/]);
-  await expect(first.locator(".rm-dcell")).toHaveCount(0);
-  await expect(first.locator(".sma__detailfoot a")).toHaveText("See full session");
   const csv = all.locator('a[download="model-portfolio-sessions.csv"]');
   const href = String(await csv.getAttribute("href"));
   expect(href.startsWith("data:text/csv;charset=utf-8,")).toBe(true);
@@ -435,7 +402,7 @@ test("every session pages twelve at a time, and a row opens its swarm recommenda
 // are production's 5 and 6 Dec weights: rounded alone, 6 Dec read Crypto 4.9%
 // and a total of 100.1%, and its Change was the unrounded move rounded, so
 // 50.8% to 52.6% read +1.7% and 5.2% to 4.9% read -0.3%.
-test("a row's figures keep their total, and an opened row's Change is After minus Before as printed", async ({ page }) => {
+test("a row's figures keep their total, and the download's largest change is the printed one", async ({ page }) => {
   const w = (cdy: number, crypto: number, rwa: number, gold: number) => [
     { bucket: "conservative_defi_yield", weight: cdy }, { bucket: "hard_assets", weight: gold },
     { bucket: "protocol_tokens", weight: crypto }, { bucket: "real_world_assets", weight: rwa },
@@ -451,21 +418,9 @@ test("a row's figures keep their total, and an opened row's Change is After minu
   const row = all.locator("tr.mpf__chgrow").nth(1);
   await expect(row.locator("td.q")).toHaveText(["52.6%", "4.8%", "27.3%", "15.3%"]);
   await expect(all.locator("tr.mpf__chgrow").nth(2).locator("td.q")).toHaveText(["50.8%", "5.2%", "27.8%", "16.2%"]);
-  await row.locator(".mpf__rowpick").click();
-  const chg = all.locator(".sma__chg:not(.is-folding) tbody tr");
-  await expect(chg.nth(0).locator("th, td")).toHaveText(["Risk-off assets", "50.8%", "52.6%", "+1.8%"]);
-  await expect(chg.nth(1).locator("th, td")).toHaveText(["Crypto", "5.2%", "4.8%", "−0.4%"]);
-  await expect(chg.nth(2).locator("th, td")).toHaveText(["US equities", "27.8%", "27.3%", "−0.5%"]);
-  await expect(chg.nth(3).locator("th, td")).toHaveText(["Gold", "16.2%", "15.3%", "−0.9%"]);
-  // The strip is the printed Change on the table's scale (the largest, 1.8, rounds up to 2).
-  // The primary column is bold, as the targets table's.
-  await expect(chg.nth(0).locator("td b")).toHaveCSS("font-weight", "700");
-  // Every signed figure ends on one line down the column; no strip beside it.
-  const centres = await chg.locator(".rm-dcell .alp__mv").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right));
-  expect(Math.max(...centres) - Math.min(...centres)).toBeLessThanOrEqual(0.5);
-  // The download's largest change is the opened row's, from the same printed
-  // tenths: +1.8, where the served weights' own move rounds to 1.7. Its
-  // weight columns stay at served precision.
+  // The download's largest change is from the printed tenths: +1.8, where
+  // the served weights' own move rounds to 1.7. Its weight columns stay at
+  // served precision.
   const href = String(await all.locator('a[download="model-portfolio-sessions.csv"]').getAttribute("href"));
   const lines = decodeURIComponent(href.split(",").slice(1).join(",")).split("\n");
   // A quoted cell ("2 cautious, 1 constructive") holds its comma.
@@ -486,7 +441,7 @@ test("a row's figures keep their total, and an opened row's Change is After minu
   expect(line[head.indexOf("Risk-off assets (%)")]).toBe("52.57");
 });
 
-test("a chart mark opens its session in the table, by click and by arrow key", async ({ page }) => {
+test("a chart mark marks its session in the table, by click and by arrow key", async ({ page }) => {
   await open(page);
   const history = page.locator("#history");
   await expect(history.locator(".rm-chip")).toHaveText(["1M", "Since inception"]);
@@ -501,25 +456,27 @@ test("a chart mark opens its session in the table, by click and by arrow key", a
   // A date tab over each of the biggest moves, as /model-portfolio's changes.
   await expect(marks.first()).toHaveText(/^[A-Z][a-z]{2} \d{1,2}$/);
   await expect(history.locator(".mpf__advlane .mpf__adv")).not.toHaveCount(0);
-  const detail = page.locator(".sma__all .sma__chg:not(.is-folding)");
+  // A mark marks its session's row in the table (no row opens, 9 Dec 2026).
+  const on = page.locator(".sma__all tr.mpf__chgrow.is-on");
+  const day = async (m: import("@playwright/test").Locator) => String(await m.getAttribute("aria-label")).replace(/^Session of /, "");
 
   // Arrow keys on the plot step through the marks, newest first.
   await history.locator(".rr-area__plot").focus();
   await page.keyboard.press("ArrowLeft");
   await expect(marks.last()).toHaveAttribute("aria-pressed", "true");
-  await expect(detail).toHaveAttribute("aria-label", String(await marks.last().getAttribute("aria-label")));
+  await expect(on.locator("th")).toContainText(await day(marks.last()));
   await page.keyboard.press("ArrowLeft");
   await expect(marks.nth(n - 2)).toHaveAttribute("aria-pressed", "true");
-  await expect(detail).toHaveAttribute("aria-label", String(await marks.nth(n - 2).getAttribute("aria-label")));
+  await expect(on.locator("th")).toContainText(await day(marks.nth(n - 2)));
   await page.keyboard.press("Escape");
-  await expect(page.locator(".sma__all .sma__chg")).toHaveCount(0);
+  await expect(on).toHaveCount(0);
 
   // The same mark opens and closes it; the table pages on to an old session.
   await marks.first().click();
-  await expect(detail).toHaveAttribute("aria-label", String(await marks.first().getAttribute("aria-label")));
-  await expect(detail).toBeInViewport();
+  await expect(on.locator("th")).toContainText(await day(marks.first()));
+  await expect(on).toBeInViewport();
   await marks.first().click();
-  await expect(page.locator(".sma__all .sma__chg")).toHaveCount(0);
+  await expect(on).toHaveCount(0);
 
   // The closed sleeve's band; the target change is said under its row, not
   // under the chart (David, 4 Dec).
@@ -534,20 +491,15 @@ test("a chart mark opens its session in the table, by click and by arrow key", a
   await expect(history.locator(".sma__bracket")).toHaveCount(0);
 });
 
-test("on a phone the table opens each session, and nothing scrolls sideways", async ({ page }) => {
+test("on a phone each session is a link, and nothing scrolls sideways", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await open(page);
   await page.locator("#history .rm-chip", { hasText: "Since inception" }).click();
   // As /model-portfolio: the narrow chart keeps only the open row's tab.
   await expect(page.locator(".mpf__mark:visible")).toHaveCount(0);
+  // Each day is the way to its session; no row opens (9 Dec 2026).
   const row = page.locator(".sma__all tr.mpf__chgrow").first();
-  await row.locator(".mpf__rowpick").click();
-  const detail = page.locator(".sma__all .sma__chg:not(.is-folding)");
-  await expect(detail).toHaveAttribute("aria-label", "Session of Nov 29, 2026");
-  await expect(detail.locator("tbody tr")).toHaveCount(4);
-  // The change table fits its card: no scrolling inside it either.
-  const inner = await detail.locator(".rr-tablewrap").evaluate((e) => e.scrollWidth - e.clientWidth);
-  expect(inner).toBeLessThanOrEqual(1);
+  await expect(row.locator("th a")).toHaveText("Nov 29, 2026");
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBe(0);
 });

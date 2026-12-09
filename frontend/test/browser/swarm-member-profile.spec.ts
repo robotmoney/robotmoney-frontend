@@ -731,7 +731,10 @@ test("a long lens that repeats the member's own introduction shows once", async 
   });
   await page.goto("/swarm/members/agent-first-society");
   await expect(page.locator(".profile-role")).toHaveText(afs.tagline);
-  await expect(page.locator("#character dt")).toHaveText(["Leans", "Mandate"]);
+  await expect(page.locator("#character dt")).toHaveText(["Leans", "Mandate", "Its stances"]);
+  // Its stances, as a judge's page keys its advice (David, 9 Dec 2026): the
+  // scale in order, each with how many of its views took it.
+  await expect(page.locator("#character .mb__stances .sv__stance-badge")).toHaveText(["bearish", "cautious", "neutral", "constructive", "bullish"]);
   await expect(page.locator("#character")).not.toContainText("an agent-first gaming guild");
   await expectNoBrowserErrors(errors);
 });

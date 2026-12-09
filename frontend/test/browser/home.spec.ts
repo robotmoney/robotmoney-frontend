@@ -530,7 +530,8 @@ test("the optimizer reads under the regime: six splits of its share, by money or
   ]);
   await expect(block.locator(".hm-opt__row .hm-opt__ret")).toHaveText(["21.7%", "13.3%", "13.0%", "25.6%", "8.4%", "12.6%"]);
   // By money first; each asset in its sleeve's hue, a declared series mark.
-  await expect(block.locator(".hm-opt__cap .hm-k")).toHaveText("How each splits the risk-on share, Dec 1");
+  // No caption over the bars (David, 9 Dec 2026): the chips say which split.
+  await expect(block.locator(".hm-opt__cap")).toHaveCount(0);
   await expect(block.locator('.rm-chip[aria-pressed="true"]')).toHaveText("By money");
   const bar = block.locator(".hm-opt__bar").first();
   await expect(bar).toHaveAttribute("aria-label", "Equal weight, money: Crypto 33.3%, US equities 33.3%, Gold 33.3%");
@@ -541,10 +542,11 @@ test("the optimizer reads under the regime: six splits of its share, by money or
   // By risk: each asset's share of the split's volatility.
   await block.getByRole("button", { name: "By risk" }).click();
   await expect(block.locator('.rm-chip[aria-pressed="true"]')).toHaveText("By risk");
-  await expect(block.locator(".hm-opt__cap .hm-k")).toHaveText("Where each split's risk comes from, Dec 1");
   await expect(bar).toHaveAttribute("aria-label", "Equal weight, risk: Crypto 61.1%, US equities 12.3%, Gold 26.6%");
   await expect(block.locator(".hm-opt__note")).toHaveText("Each asset's share of the split's volatility, over the last year.");
   // The return column says what it is on hover.
+  await expect(block.locator(".hm-opt__head .rm-tip__btn")).toHaveText("12M backtest");
+  await expect(block.locator(".hm-opt__row .hm-opt__ret").first()).toHaveAttribute("aria-label", "21.7%, 12-month backtest");
   await block.locator(".hm-opt__head .rm-tip__btn").hover();
   await expect(block.locator(".hm-opt__head .rm-tip__bub")).toHaveText(
     "Hypothetical: each method's rules on prices since Jun 2018, at 0.1% a trade. Past results do not predict future ones.");
@@ -583,9 +585,9 @@ test("the market regime reads under the portfolio, and is fetched only as the se
   // holds after five readings below 0.33.
   await expect(block.locator(".hm-reg__since")).toHaveText(
     /^Since [A-Z][a-z]{2} \d{1,2}, 2026\. The composite of the macro, on-chain and equity factor panels runs from 0 to 1\.$/);
-  await expect(block.getByRole("link", { name: "See the market regime" })).toHaveAttribute("href", "/regime");
+  await expect(block.getByRole("link", { name: "See the regime" })).toHaveAttribute("href", "/regime");
 
-  await expect(block.locator(".hm-reg__cap .hm-k")).toHaveText("Composite, last 12 months");
+  await expect(block.locator(".hm-reg__cap .hm-k")).toHaveText("Last 12M");
   await expect(block.locator(".rr-area__y span")).toHaveText(["1.00", "0.67", "0.50", "0.33", "0.00"]);
   await expect(block.locator(".rr-area__x span").first()).toHaveText(/^[A-Z][a-z]{2}( '\d\d)?$/);
   await expect(block.locator(".rv__bands i").first()).toBeAttached();
@@ -629,7 +631,7 @@ test("a v5 answer with compositeRank: the dial and its number on the rank, the c
   await expect(block.locator(".hm-reg__now")).toHaveText("Risk-off");
   await expect(block.locator(".hm-reg__since")).toHaveText(
     /^Since [A-Z][a-z]{2} \d{1,2}, 2026\. The composite of the macro, on-chain and equity factor panels is lower than 69% of days since 2018\.$/);
-  await expect(block.locator(".hm-reg__cap .hm-k")).toHaveText("Composite, last 12 months");
+  await expect(block.locator(".hm-reg__cap .hm-k")).toHaveText("Last 12M");
   await expect(block.locator(".rr-area__y span")).toHaveText(["1.00", "0.50", "0.00"]);
   await expect(block.locator(".rv__bands i").first()).toBeAttached();
   // The chart's last dot sits on the composite (0.32 of the 0 to 1 axis), not on the rank (0.31).

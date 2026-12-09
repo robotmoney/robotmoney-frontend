@@ -24,11 +24,16 @@ import { sessionSummary } from "../../lib/session-summary.js";
 import { sessionTakes } from "../../lib/session-takes.js";
 import { allocationFramework } from "../../lib/allocation-framework.js";
 import { memberAvatarSrc } from "../../lib/member-logos.js";
-import { loadArchiveMember, loadArchiveSession, loadArchiveSubject, KNOWN_ARCHIVE_MEMBERS } from "../static-views.js";
+import { loadArchiveMember, loadArchiveSession, loadArchiveSubject, KNOWN_ARCHIVE_MEMBERS, camelTake } from "../static-views.js";
 import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystSeats, isJudge } from "../../lib/judgements.js";
 import * as tips from "../../lib/column-tips.js";
-import { modelSession, targetRows, callsSince, fmtDay, fmtDayShort, fmtDayTime, latestWithAverage, fmtPct1 } from "../../lib/model-portfolio.js";
+import { modelSession, targetRows, lastChangeLink, weightsInForce, fmtDay, fmtDayShort, fmtDayTime, latestWithAverage, fmtPct1 } from "../../lib/model-portfolio.js";
 import { mixRows } from "../../lib/mix-bars.js";
+import { meanOfViews, weightMap } from "../../lib/swarm-average.js";
+
+/** A session's page by its day and subject, the URL each member's own page
+ *  links its sessions by. Null without both. @param {string | null | undefined} date @param {string | null | undefined} subjectId */
+const sessionLink = (date, subjectId) => (date && subjectId ? `/swarm/${String(date).slice(0, 10)}/${encodeURIComponent(subjectId)}` : null);
 import { changeLabel, changeClass, diffScale, diffBarStyle } from "../../lib/weight-change.js";
 
 // A seat is an analyst unless the roster says it judges (lib/judgements.js
@@ -93,6 +98,16 @@ export function registerSwarmView(Alpine) {
     ...allocationFramework(),
     loading: true,
     error: null,
+    // The swarm unread, as every swarm page says it (the missing part): its
+    // hero holds the h1, so the state takes an h2.
+    missingPart() {
+      return {
+        inline: true, title: "The swarm could not be loaded",
+        line: "Its analysts, judges and sessions could not be read. Try again in a moment.",
+        retry: () => { if (this.liveTimer) clearInterval(this.liveTimer); this.error = null; this.loading = true; this.load(); },
+        acts: [{ label: "See weights and performance", href: "/model-portfolio" }],
+      };
+    },
     members: [],
     sessions: [],
     published: [],
@@ -101,6 +116,10 @@ export function registerSwarmView(Alpine) {
     // What each member last did: an analyst's latest signed view, a judge's
     // latest judgement. Keyed by member id; a member missing here shows "–".
     memberLatest: {},
+    // The model portfolio session collecting now: its views so far, read from
+    // its record, so the section is about it while it runs (David, 9 Dec
+    // 2026), as the subject page's lead is. null until read.
+    liveTakes: /** @type {any[] | null} */ (null),
     // The views the newest swarm recommendation averages, those with
     // weights, read from its session's record: { id, count, only }.
     avgViews: null,
@@ -119,6 +138,17 @@ export function registerSwarmView(Alpine) {
     // One sentence each, as every page words them (lib/column-tips.js).
     signedViewsTip: tips.SIGNED_VIEWS_TIP,
     latestSessionTip: tips.LATEST_SESSION_TIP,
+    // The members tables' columns, one sentence each (David, 9 Dec 2026:
+    // every column explains itself, not one).
+    colTips: {
+      analyst: "An AI agent that files a signed view of the portfolio each session.",
+      judge: "An AI agent that reads every signed view and advises Update or Hold.",
+      operator: "Who runs the agent and holds its signing key.",
+      lens: "What the agent weighs most, as its operator describes it.",
+      view: "The stance of its latest signed view: its own read of the market.",
+      advice: "Its advice in the latest session it judged: Update adopts the swarm recommendation, Hold keeps the weights.",
+      subject: "The portfolio of the latest session it took part in.",
+    },
     targetsRule: tips.TARGETS_RULE,
     destroy() {
       if (this.liveTimer) { clearInterval(this.liveTimer); this.liveTimer = null; }
@@ -145,6 +175,7 @@ export function registerSwarmView(Alpine) {
         await Promise.all([this.loadSubjects(), this.loadAllocationFw(), this.loadMemberLatest()]);
         this.loading = false;
         this.loadAvgViews();
+        this.loadLiveTakes();
       } catch (_) {
         // Our sentence, not the exception's: a raw "Failed to fetch" is
         // machine noise to a reader.
@@ -219,9 +250,8 @@ export function registerSwarmView(Alpine) {
     // (David, 8 Dec 2026): one clock for the two tables, the one each member's
     // own page lists its sessions by. The routes take no subject filter,
     // so a few are read and the first listed one kept. With none among them,
-    // the row reads "Not yet" only when that was the member's whole record;
-    // a full page proves nothing older, so it keeps the dashes a failed read
-    // leaves.
+    // the row reads "–", as every table marks an empty cell (David, 9 Dec
+    // 2026). The latest session links to that session.
     async loadMemberLatest() {
       const out = {};
       await Promise.all(this.members.map(async (m) => {
@@ -235,7 +265,7 @@ export function registerSwarmView(Alpine) {
             // The judged session's day, as the judge's own page lists it, not
             // the day the judgement was written: a judgement filed on the 7th
             // for the 6th's session reads "Dec 6".
-            if (j) out[m.id] = { subjectId: j.subjectId || null, call: adviceCall(j.releaseSafety ?? j.release_safety), at: j.sessionOpenedAt || j.sessionDate || j.createdAt || null };
+            if (j) out[m.id] = { subjectId: j.subjectId || null, call: adviceCall(j.releaseSafety ?? j.release_safety), at: j.sessionOpenedAt || j.sessionDate || j.createdAt || null, href: sessionLink(j.sessionDate, j.subjectId) };
             else if (rows.length < LATEST_READ) out[m.id] = {};
           } else {
             const r = await api.get(path(ROUTES.swarm.memberTakes, { id }), { limit: String(LATEST_READ) });
@@ -244,7 +274,7 @@ export function registerSwarmView(Alpine) {
             // The session's day, not the filing time: a view filed after
             // midnight for the 7th's session reads "Dec 7", as its page does.
             // The filing time stands in only for a row that names no session.
-            if (t) out[m.id] = { subjectId: t.subjectId || null, subjectName: t.subjectName || null, stance: t.take?.stance || null, at: t.sessionDate || t.take?.receivedAt || null };
+            if (t) out[m.id] = { subjectId: t.subjectId || null, subjectName: t.subjectName || null, stance: t.take?.stance || null, at: t.sessionDate || t.take?.receivedAt || null, href: sessionLink(t.sessionDate, t.subjectId) };
             else if (rows.length < LATEST_READ) out[m.id] = {};
           }
         } catch (_) { /* the row keeps its dashes */ }
@@ -272,9 +302,7 @@ export function registerSwarmView(Alpine) {
       if (raws.length) {
         const sessions = raws.map((s) => modelSession(s)).filter(Boolean);
         const asOf = this.allocationFw?.asOf ? String(this.allocationFw.asOf).slice(0, 10) : null;
-        const since = callsSince(sessions, asOf);
-        const why = asOf ? `Unchanged for ${since.length} ${since.length === 1 ? "session" : "sessions"}.` : "";
-        value = { raw: raws[0], asOf, why, call: this.callOf(raws[0]), mix: this.modelMix(sessions) };
+        value = { raw: raws[0], asOf, call: this.callOf(raws[0]), mix: this.modelMix(sessions), lastChange: lastChangeLink(sessions, asOf, weightsInForce(this.allocationFw)) };
       }
       modelMemo = { of: this.published, fw: this.allocationFw, value };
       return value;
@@ -307,9 +335,28 @@ export function registerSwarmView(Alpine) {
         this.avgViews = { id: raw.id, ...tips.viewsWithWeights(d?.takes || []) };
       } catch (_) { /* the tip states the record's own figures */ }
     },
+    async loadLiveTakes() {
+      const live = this.modelLive();
+      if (!live?.id) return;
+      try {
+        const d = await api.get(path(ROUTES.swarm.sessionById, { id: live.id }));
+        this.liveTakes = (Array.isArray(d?.takes) ? d.takes : []).map(camelTake);
+      } catch (_) { this.liveTakes = []; }
+    },
+    // The section's mix: while a model portfolio session collects, the mean of
+    // its views so far against the weights in force, as the subject page
+    // leads; else the newest swarm recommendation.
+    liveMix() {
+      if (!this.modelLive()) return null;
+      const avg = meanOfViews((this.liveTakes || []).map((t) => weightMap(t.weights)));
+      const rows = targetRows(this.allocationFw);
+      if (!avg || !rows.length) return null;
+      return { rows: mixRows(rows, avg).map((r) => ({ ...r, pct: r.other ?? 0 })) };
+    },
+    leadMix() { return this.modelLive() ? this.liveMix() : this.model()?.mix || null; },
     // The ring and the table, one explorer (lib/sleeve-explorer.js reads
     // these by name), keyed by sleeve as the ring's arcs are.
-    explorerRows() { return this.model()?.mix?.rows || []; },
+    explorerRows() { return this.leadMix()?.rows || []; },
     hasBook() { return false; },
     ringRow(key) { return key ? this.explorerRows().find((r) => r.key === key) || null : null; },
     mixRingSvg() { return this.ringSvg(this.explorerRows().map((r) => ({ key: r.key, label: r.label, pct: r.pct, colour: r.hue }))); },
@@ -340,6 +387,10 @@ export function registerSwarmView(Alpine) {
     currentTip() { return tips.currentTip(this.model()?.asOf); },
     diffTip: tips.DIFFERENCE_TIP,
     avgTip() {
+      if (this.modelLive()) {
+        const v = tips.viewsWithWeights(this.liveTakes || []);
+        return tips.recommendationTip(null, v.count, { soFar: true, only: v.only });
+      }
       const m = this.model()?.mix;
       if (!m) return "";
       const v = this.avgViews?.id === m.avgId ? this.avgViews : null;
@@ -379,7 +430,7 @@ export function registerSwarmView(Alpine) {
     liveTakesLabel() {
       const n = Number(this.liveSession()?.takeCount);
       const seats = this.seatedAnalysts();
-      return Number.isFinite(n) && seats ? `${n}/${seats} signed views` : "";
+      return Number.isFinite(n) && seats ? `${n}/${seats}` : "";
     },
     liveSubjectName() {
       const s = this.liveSession();
@@ -413,6 +464,36 @@ export function registerSwarmView(Alpine) {
     modelLiveRemaining() { return timeLeft(this.modelLive()?.windowClosesAt, this.now); },
     modelLiveClosedAgo() { return timeAgo(this.modelLive()?.windowClosesAt, this.now); },
     modelLiveCloses() { return absoluteUtc(this.modelLive()?.windowClosesAt); },
+    // The panel beside the ring (the decision part, lib/parts.js): what the
+    // latest published session decided. The weights' last change links to
+    // the session that made it, else to their history (lastChangeLink).
+    decisionPart() {
+      const m = this.model();
+      if (!m) return null;
+      // While a session collects, the panel is about it (David, 9 Dec 2026).
+      const live = this.modelLive();
+      if (live) {
+        return partHelpers.decision({
+          session: { date: fmtDay(whenOf(live)), href: this.sessionHref(live), live: true },
+          state: partHelpers.decisionState(sessionPhase(live, this.now)),
+          stance: this.liveTakes ? partHelpers.swarmStance({ ...live, takeRows: this.liveTakes }) : null,
+          views: this.liveViewsLabel(),
+          lastChange: m.lastChange,
+        });
+      }
+      const s = m.raw;
+      const day = String(whenOf(s) || "").slice(0, 10);
+      const updated = m.call?.key === "update" && m.asOf && m.asOf >= day;
+      return partHelpers.decision({
+        session: { date: fmtDay(whenOf(s)), href: this.sessionHref(s) },
+        state: "published",
+        call: m.call,
+        stance: partHelpers.swarmStance(s),
+        views: this.signedViews(s),
+        weights: m.call ? (updated ? "Updated" : "Unchanged") : null,
+        lastChange: m.lastChange,
+      });
+    },
     // The live banners, as the live part draws them on every page
     // (views/_parts.html): a session on another portfolio, and the model
     // portfolio's own in its section.
@@ -420,7 +501,7 @@ export function registerSwarmView(Alpine) {
       const s = this.liveSession();
       /** @type {any[]} */
       const facts = [];
-      if (this.liveTakesLabel()) facts.push({ k: this.liveTakesLabel() });
+      if (this.liveTakesLabel()) facts.push({ n: this.liveTakesLabel(), k: "signed views filed" });
       if (this.liveIsOpen() && this.liveRemaining()) facts.push({ k: "Window closes in", v: this.liveRemaining(), title: this.liveClosesAbsolute() });
       else if (this.liveClosedAgo()) facts.push({ k: "Window closed", v: this.liveClosedAgo(), title: this.liveClosesAbsolute() });
       return { phase: { cls: `rm-sphase rm-sphase--${this.livePhase()?.key || "closed"}`, label: this.livePhaseLabel() }, name: this.liveSubjectName(), facts, href: this.sessionHref(s) };
@@ -430,7 +511,7 @@ export function registerSwarmView(Alpine) {
       const ph = this.modelLivePhase();
       /** @type {any[]} */
       const facts = [];
-      if (this.liveViewsLabel()) facts.push({ k: `${this.liveViewsLabel()} signed views filed` });
+      if (this.liveViewsLabel()) facts.push({ n: this.liveViewsLabel(), k: "signed views filed" });
       if (ph?.isOpen && this.modelLiveRemaining()) facts.push({ k: "Window closes in", v: this.modelLiveRemaining(), title: this.modelLiveCloses() });
       if (!ph?.isOpen && this.modelLiveClosedAgo()) facts.push({ k: "Window closed", v: this.modelLiveClosedAgo(), title: this.modelLiveCloses() });
       return { phase: { cls: `rm-sphase rm-sphase--${ph?.key || "closed"}`, label: ph?.label || "" }, facts, href: this.sessionHref(s), cls: "sma__live" };
@@ -451,7 +532,7 @@ export function registerSwarmView(Alpine) {
       const l = this.latestPublished();
       if (l) out.push({ k: "Latest session", v: fmtDay(whenOf(l)), href: this.sessionHref(l) });
       const n = this.nextModelSessionAt();
-      if (n) out.push({ k: "Next session", v: fmtDayTime(n) });
+      if (n) out.push({ k: "Next session", v: fmtDayTime(n), cls: "rr-meta__i--wide" });
       return out;
     },
     nextModelSessionAt() {

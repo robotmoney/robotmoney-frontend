@@ -73,8 +73,8 @@
             <span class="rm-status__dot" aria-hidden="true"></span>
             <span x-text="stateChip().label"></span>
           </span>
-          <span class="rr-meta__i">Role <b x-text="roleName()"></b></span>
-          <span class="rr-meta__i as-id">Member ID <b class="as-id__v" x-text="status.id || id"></b>
+          <span class="rr-meta__i"><span>Role</span> <b x-text="roleName()"></b></span>
+          <span class="rr-meta__i as-id"><span>Member ID</span> <b class="as-id__v" x-text="status.id || id"></b>
             <button type="button" class="rr-copy" :data-copy="status.id || id" aria-label="Copy the member ID">
               <span data-copy-label>Copy</span>
             </button>
@@ -124,15 +124,15 @@
             <template x-if="record.length">
               <div>
                 <div class="rr-meta rr-meta--lead">
-                  <span class="rr-meta__i">Signed views <b x-text="recordCapped() ? `${recordStats().takes}+` : recordStats().takes"></b></span>
+                  <span class="rr-meta__i"><span>Signed views</span> <b x-text="recordCapped() ? `${recordStats().takes}+` : recordStats().takes"></b></span>
                   <template x-if="recordStats().verifiable">
-                    <span class="rr-meta__i">Signature verified <b x-text="`${recordStats().verified} of ${recordCapped() ? 'the latest ' : ''}${recordStats().verifiable}`"></b></span>
+                    <span class="rr-meta__i"><span>Signature verified</span> <b x-text="`${recordStats().verified} of ${recordCapped() ? 'the latest ' : ''}${recordStats().verifiable}`"></b></span>
                   </template>
-                  <span class="rr-meta__i">Last filed <b x-text="recordStats().lastFiled"></b></span>
+                  <span class="rr-meta__i"><span>Last filed</span> <b x-text="recordStats().lastFiled"></b></span>
                 </div>
                 <div class="rr-tablewrap">
                   <table class="rr-table rr-table--compact as-views rr-stack">
-                    <thead><tr><th scope="col">Session</th><th scope="col">Subject</th><th scope="col">Stance</th><th scope="col" class="q">Signature</th></tr></thead>
+                    <thead><tr><th scope="col">Session</th><th scope="col">Subject</th><th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Stance</button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.stance"></span></span></th><th scope="col" class="q">Signature</th></tr></thead>
                     <tbody>
                       <template x-for="v in recentViews()" :key="v.id">
                         <tr>

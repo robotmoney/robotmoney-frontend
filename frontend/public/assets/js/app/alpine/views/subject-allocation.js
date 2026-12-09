@@ -27,9 +27,7 @@ import { RANGES, rangeAdds, rangeStart } from "../../lib/timeframe.js";
 import { changeClass, changeLabel, diffBarStyle, diffScale, fmtPctTrim, weightDelta } from "../../lib/weight-change.js";
 import { timeLeft } from "../../lib/relative-time.js";
 import { weightMap, bucketKeys, biggestMoves, largestMove, weightlessRuns, recommendationTenths, meanOfViews } from "../../lib/swarm-average.js";
-import { dateTicks, fmtDayTime } from "../../lib/model-portfolio.js";
-import { watchFold } from "../../lib/fold.js";
-import { riskOnShare, regimeShare } from "../../lib/view-risk.js";
+import { dateTicks, fmtDayTime, lastChangeLink, modelSession } from "../../lib/model-portfolio.js";
 import * as tips from "../../lib/column-tips.js";
 
 const SUBJECT_ID = "robotmoney-allocation";
@@ -131,6 +129,15 @@ export function registerSubjectAllocation(Alpine) {
     ...sessionTakes(),
     loading: true,
     error: "",
+    missingPart() {
+      return {
+        crumbs: [{ label: "Swarm", href: "/swarm" }, { label: "Model portfolio" }],
+        title: "Model portfolio unavailable",
+        line: "Its sessions could not be loaded. Try again in a moment.",
+        retry: () => location.reload(),
+        acts: [{ label: "See weights and performance", href: "/model-portfolio" }, { label: "See the swarm", href: "/swarm" }],
+      };
+    },
     // The sessions list could not be read (or read empty): the page says so
     // and offers to try again, rather than standing anything else in for it.
     readError: false,
@@ -163,14 +170,12 @@ export function registerSubjectAllocation(Alpine) {
     // opens it; nothing is open at first, as /model-portfolio's changes).
     openId: /** @type {string | null} */ (null),
     // The session just closed, while it folds away (lib/fold.js).
-    folding: /** @type {string | null} */ (null),
     tableShown: TABLE_STEP,
     csvUrl: "",
     // The marks lane's width on screen, in px (0 until measured).
     marksW: 0,
 
     async init() {
-      watchFold(this, "openId");
       const routeAtEntry = location.pathname;
       await this.load();
       if (!this.error && location.pathname === routeAtEntry) document.title = "Model portfolio: Robot Money Investment Swarm";
@@ -401,21 +406,6 @@ export function registerSubjectAllocation(Alpine) {
       const l = this.lean({ ...row, takeRows: takes });
       return l ? cap(l.label) : "";
     },
-    // The swarm recommendation's share in risk-on assets (everything but the
-    // risk-off sleeve), against the share the regime on the session's day
-    // sets. It reads the session record (regimeSummary), not the brief, so it
-    // never says "briefed with": the two differ where the regime was restated
-    // (2 Dec, v5).
-    /** @param {any} row */
-    riskOnLine(row) {
-      // One definition of the share, every page (lib/view-risk.js).
-      const on = riskOnShare(row?.w);
-      if (on == null) return "";
-      const lead = `The swarm recommendation holds ${pct1(on)} in risk-on assets`;
-      const k = row.regimeSummary?.regime;
-      const sets = regimeShare(k);
-      return sets == null ? `${lead}.` : `${lead}; the regime on the session's day, ${this.regimeName(k)}, sets ${sets}%.`;
-    },
     // Each view's risk-on share and expected yearly swing were columns of
     // the views table until David's QA of 9 Dec 2026, which took them out.
     // The model portfolio's next session, as /swarm's strip states it: a
@@ -431,23 +421,37 @@ export function registerSubjectAllocation(Alpine) {
     // the closure when too few views were filed, else the judge, its advice,
     // its first concern in its words, how the swarm stood, and the way to
     // the judgement.
-    callPart() {
-      const r = this.latestRow;
-      if (this.liveRow) return { call: { key: "pending", label: "Pending" } };
+    // The panel beside the ring (the decision part, lib/parts.js), in each
+    // state: the session collecting or with the judge, held for too few
+    // views, or published with its advice and outcome.
+    decisionPart() {
+      const live = this.liveRow;
+      const r = live || this.latestRow;
       if (!r) return null;
-      if (this.isHeld(r, this.latestTakes)) {
-        return { muted: "No swarm recommendation", before: [{ text: `A session needs at least ${this.minViews(r)} signed views; the targets in force stay as they are.` }] };
+      const takes = live ? this.liveTakes : this.latestTakes;
+      const lastChange = this.targetsAsOf && this.targets ? lastChangeLink(this.published().map((x) => modelSession(x)), this.targetsAsOf, this.targets) : null;
+      const base = {
+        session: { date: fmtDay(r.when || r.date), href: this.sessionHref(r), live: !!live },
+        stance: partHelpers.swarmStance({ ...r, takeRows: takes }),
+        // The seats now while it collects, as the live banner counts them.
+        views: live ? (this.analystSeatsNow() ? `${takes.length}/${Math.max(this.analystSeatsNow(), takes.length)}` : String(takes.length)) : this.participation(r, takes).text,
+        lastChange,
+      };
+      if (live) return partHelpers.decision({ ...base, state: partHelpers.decisionState(this.phaseOf(live)), weights: "Unchanged" });
+      if (this.isHeld(r, takes)) {
+        return partHelpers.decision({ ...base, state: "held", notes: [{ text: `A session needs at least ${this.minViews(r)} signed views; the weights in force stay as they are.` }] });
       }
       const name = this.judgeName(r);
-      /** @type {any[]} */
-      const after = [{ text: [this.swarmLean(r, this.latestTakes), `${this.participation(r, this.latestTakes).text} analysts filed`].filter(Boolean).join(", "), cls: "sma__lean" }];
-      if (this.riskOnLine(r)) after.push({ text: this.riskOnLine(r) });
+      const call = this.advice(r);
+      const day = dayOf(r.when || r.date);
       const c = this.concerns(r);
-      return {
-        judge: name ? { name, href: this.judgeHref(r) } : null, call: this.advice(r),
+      return partHelpers.decision({
+        ...base, state: "published",
+        judge: name ? { name, href: this.judgeHref(r) } : null, call,
+        weights: call ? (call.key === "update" && this.targetsAsOf && this.targetsAsOf >= day ? "Updated" : "Unchanged") : null,
         said: c.length ? { title: partHelpers.inWords(name), by: partHelpers.verbatim(name, "judge"), text: c[0], cls: "sn__saidbox" } : null,
-        after, href: this.advice(r) ? this.judgementHref(r) : null,
-      };
+        judgementHref: call ? this.judgementHref(r) : null,
+      });
     },
     // The live banner, as the live part draws it on every page (views/_parts.html).
     liveBanner() {
@@ -456,7 +460,7 @@ export function registerSubjectAllocation(Alpine) {
       const seats = this.analystSeatsNow();
       const n = this.liveTakes.length;
       /** @type {any[]} */
-      const facts = [{ k: seats ? `${n}/${Math.max(seats, n)} signed views filed` : `${n} signed views filed` }];
+      const facts = [{ n: seats ? `${n}/${Math.max(seats, n)}` : String(n), k: "signed views filed" }];
       const left = this.windowLeft(r);
       if (left) facts.push({ k: "Window closes in", v: left, title: fmtInstant(r.windowClosesAt) });
       else if (r.windowClosesAt) facts.push({ k: "Window closed", v: fmtInstant(r.windowClosesAt) });
@@ -470,12 +474,11 @@ export function registerSubjectAllocation(Alpine) {
       const rs = this.latestRow?.regimeSummary;
       if (rs?.regime) out.push({ k: "Regime", dot: partHelpers.regimeColor(rs.regime), v: this.regimeName(rs.regime) });
       if (rs?.composite != null && Number.isFinite(Number(rs.composite))) out.push({ k: "Composite", v: Number(rs.composite).toFixed(3) });
-      if (this.targetsAsOf && this.targets) out.push({ k: "Last weights change", v: fmtDay(this.targetsAsOf), href: "/model-portfolio" });
       if (this.published().length) out.push({ k: "Sessions", v: String(this.published().length) });
       const first = this.firstSession();
       if (first) out.push({ k: "First session", v: fmtDay(first) });
       const next = this.nextSessionAt();
-      if (next) out.push({ k: "Next session", v: fmtDayTime(next) });
+      if (next) out.push({ k: "Next session", v: fmtDayTime(next), cls: "rr-meta__i--wide" });
       return out;
     },
     // The seated analysts who filed nothing, by name, each linked.
@@ -743,27 +746,6 @@ export function registerSubjectAllocation(Alpine) {
       const hold = d.filter((x) => x.kind === "hold").length;
       return `The judge's advice on ${d.length} sessions: Update on ${up}, Hold on ${hold}.`;
     },
-    // The one change in the targets on record, where it falls on the plot:
-    // the sleeves it swapped, read off the sessions either side of it, and
-    // the targets it set.
-    // The change in the targets on record, said once, under the row of the
-    // first session briefed with it (David, 4 Dec: not under the chart): the
-    // sleeves it swapped, read off the sessions either side of it, and the
-    // targets it set.
-    targetsChange() {
-      if (!this.targetsAsOf || !this.targets) return null;
-      const before = [...this.pts].reverse().find((p) => dayOf(p.when) < this.targetsAsOf);
-      const after = this.pts.find((p) => dayOf(p.when) >= this.targetsAsOf);
-      if (!after) return null;
-      let swap = "";
-      if (before) {
-        const gone = Object.keys(before.w).filter((k) => !(k in after.w));
-        const added = Object.keys(after.w).filter((k) => !(k in before.w));
-        if (gone.length === 1 && added.length === 1) swap = `${bucketLabel(added[0])} replaces ${bucketLabel(gone[0])}; `;
-      }
-      const text = `${swap}targets ${this.targetsLine()} in force from ${fmtShort(this.targetsAsOf)}.`;
-      return { id: after.id, text: text.charAt(0).toUpperCase() + text.slice(1) };
-    },
     // Stretches with no new weights, where the average holds.
     brackets() {
       const published = this.rows.filter((r) => r.state === "published").slice().reverse();
@@ -845,34 +827,6 @@ export function registerSubjectAllocation(Alpine) {
       } else if (ev.key === "Escape") {
         this.closeMove();
       }
-    },
-    // A session as it opens under its row: each sleeve's swarm recommendation
-    // in the session before and in this one, and the change, as a table with
-    // one strip scale (David, 8 Dec 2026: a comparison is a table of signed
-    // changes). The first session with weights is one mix: `prev` is null
-    // and each row carries this session's weight alone.
-    /** @param {any} p */
-    rowDetail(p) {
-      const i = this.pts.indexOf(p);
-      const prev = i > 0 ? this.pts[i - 1] : null;
-      const tc = this.targetsChange();
-      const base = { href: this.sessionHref(p), note: tc && tc.id === p.id ? tc.text : "", prev: null, scale: 0 };
-      if (!p.w) return { ...base, rows: [] };
-      /** @param {string} k */
-      const sleeve = (k) => ({ key: k, label: bucketLabel(k), hue: bucketHue(k) });
-      if (!prev) {
-        return { ...base, rows: bucketKeys([p.w]).filter((k) => (p.w[k] ?? 0) > 0).map((k) => ({ ...sleeve(k), was: null, now: p.w[k], d: null })) };
-      }
-      // The change is After minus Before as printed, both in tenths, the rule
-      // every comparison on the site keeps, and the strip is drawn from the
-      // same figure. A sleeve one session does not carry has no weight there
-      // ("–", as its row above prints it), and moves in full.
-      const rows = bucketKeys([prev.w, p.w]).map((k) => {
-        const was = k in prev.w ? prev.w[k] : null;
-        const now = k in p.w ? p.w[k] : null;
-        return { ...sleeve(k), was, now, d: weightDelta(tenth(now ?? 0), tenth(was ?? 0)) };
-      });
-      return { ...base, prev, rows, scale: diffScale(rows.map((r) => r.d)) };
     },
     // The analysts who filed of the seats active in the session, and that
     // share: "6/9", "67%". Dots by stance stop reading past a dozen.

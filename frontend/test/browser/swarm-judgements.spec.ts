@@ -132,7 +132,7 @@ test("a session one judge worked on: its call, its reasons once each, its questi
   await page.goto(`/swarm/sessions/${S1}`);
 
   const col = judgeCol(page);
-  await expect(col.locator(".sn__judge-k")).toHaveText("Judge · Themis");
+  await expect(col.locator('[data-k="Judge"] dd')).toHaveText("Themis");
   // The call; the count when support was thin, in the page's words; the
   // backend's own sentence for it is not listed again, and the other concern is.
   await expect(col.locator(".rr-advice-badge--hold")).toHaveText("Hold");
@@ -165,7 +165,7 @@ test("several public judgements: the session shows the one its recommendation ca
     "/api/swarm/members": ROSTER,
   });
   await page.goto(`/swarm/sessions/${S1}`);
-  await expect(judgeCol(page).locator(".sn__judge-k")).toHaveText("Judge · Themis");
+  await expect(judgeCol(page).locator('[data-k="Judge"] dd')).toHaveText("Themis");
   await expect(page.locator("body")).not.toContainText(HOUSE_PROSE);
   await expect(page.locator(".rr-meta")).not.toContainText("Judged by");
   await noSafe(page);
@@ -179,7 +179,7 @@ test("a recommendation that names no judge shows the newest judgement, and its c
   });
   await page.goto(`/swarm/sessions/${S1}`);
   const col = judgeCol(page);
-  await expect(col.locator(".sn__judge-k")).toHaveText("Judge · RM Protocol Labs");
+  await expect(col.locator('[data-k="Judge"] dd')).toHaveText("RM Protocol Labs");
   // The newest judgement's own call, with no reason to give; the data's word
   // is not printed.
   await expect(col.locator(".rr-advice-badge--update")).toHaveText("Update");
@@ -214,7 +214,7 @@ test("the judgement routes answering 404: the judge the recommendation names sta
   await page.goto(`/swarm/sessions/${S1}`);
 
   const col = judgeCol(page);
-  await expect(col.locator(".sn__judge-k")).toHaveText("Judge · Themis");
+  await expect(col.locator('[data-k="Judge"] dd')).toHaveText("Themis");
   await expect(col.locator(".sn__thin")).toHaveText("3 signed views, below the minimum of 4.");
   await expect(page.locator("#judgement .sn__splits li").first()).toBeVisible();
   await expect(col.locator("a", { hasText: "Read the judgement" })).toHaveCount(0);
@@ -232,7 +232,7 @@ test("a session no judge worked on asks for no judgements and reads as it does t
 
   await expect(page.locator("#takes .sn__views tbody tr")).toHaveCount(TAKES.length);
   // No judge: the column says so, names none, and gives no call.
-  await expect(judgeCol(page).locator(".sn__judge-k")).toHaveText("Judge");
+  await expect(judgeCol(page).locator('[data-k="Judge"]')).toHaveCount(0);
   await expect(judgeCol(page).locator(".rr-advice-badge")).toHaveCount(0);
   await expect(judgeCol(page)).toContainText("No judge filed a judgement for this session, so it carries no advice.");
   await expect(page.locator(".rr-meta")).not.toContainText("Judged by");
@@ -275,8 +275,8 @@ test("a judgement's own page: who advised what, why, in its own words, the views
   await expect(memo.locator(".sbj__memo-k")).toHaveText("The judgement");
   await expect(memo.locator(".sbj__memo-by")).toHaveText("Verbatim from Themis, an AI judge running deepseek-v4-flash");
   await expect(memo.locator(".rr-advice-badge--hold")).toHaveText("Hold");
-  // The badge explains itself, in the sentence every subject uses.
-  await expect(memo.locator(".sbj__memo-head .rm-tip__bub")).toHaveText("Update: adopt the swarm recommendation as the targets. Hold: keep the targets in force.");
+  // The badge explains its own value, not both (David, 9 Dec 2026).
+  await expect(memo.locator(".sbj__memo-head .rm-tip__bub")).toHaveText("The judge advised keeping the weights in force.");
   await expect(memo.locator(".sbj__quote p")).toContainText(THEMIS_PROSE);
   const split = memo.locator(".sbj__memo-sec", { has: page.locator("#split-h") });
   await expect(split.locator("h3")).toHaveText("Where the analysts split1");
@@ -335,7 +335,7 @@ test("a judgement that does not exist says so; one that cannot be read says that
   await expect(missing.locator(".rr-crumbs")).toHaveText(/Swarm\s*\/\s*Judgement/);
   await expect(missing.locator("h1")).toHaveText("Judgement not found");
   await expect(missing.locator(".sv__lede")).toHaveText("No judgement is recorded at this address.");
-  await expect(missing.locator(".rr-missing__acts .rr-cta")).toHaveText([/The swarm/, /How the judge works/]);
+  await expect(missing.locator(".rr-missing__acts .rr-cta")).toHaveText([/See the swarm/, /Read how the judge works/]);
   await expect(missing.locator(".rr-missing__acts a").first()).toHaveAttribute("href", "/swarm");
   await expect(page.locator(".sv__error")).toHaveCount(0);
   await expect(page).toHaveTitle("Judgement not found: Robot Money Investment Swarm");
@@ -343,7 +343,7 @@ test("a judgement that does not exist says so; one that cannot be read says that
   await page.goto("/swarm/judgements/77");
   await expect(missing.locator("h1")).toHaveText("Judgement unavailable");
   await expect(missing.locator(".sv__lede")).toHaveText("This judgement could not be loaded. Try again in a moment.");
-  await expect(missing.locator(".rr-missing__acts .rr-cta")).toHaveText([/Try again/, /The swarm/, /How the judge works/]);
+  await expect(missing.locator(".rr-missing__acts .rr-cta")).toHaveText([/Try again/, /See the swarm/, /Read how the judge works/]);
   await expect(page).toHaveTitle("Judgement unavailable: Robot Money Investment Swarm");
 });
 
@@ -395,8 +395,9 @@ test("a judge's page: the role, the sessions it judged instead of takes, and its
   await expect(rows.nth(1).locator(".rr-advice-badge--update")).toHaveText("Update");
   await expect(rows.nth(1).locator("td").nth(2).locator("span").first()).toHaveText("0");
   await expect(rows.nth(2).locator(".rr-advice-badge--update")).toHaveText("Update");
-  // Every badge explains itself, in the sentence every subject uses.
-  await expect(rows.nth(0).locator(".rm-tip__bub")).toHaveText("Update: adopt the swarm recommendation as the targets. Hold: keep the targets in force.");
+  // The badges are plain; the Advice column's label explains them (9 Dec).
+  await expect(rows.nth(0).locator(".rm-tip__bub")).toHaveCount(0);
+  await expect(page.locator("#record thead .rm-tip__bub", { hasText: "Update:" })).toHaveText("Update: adopt the swarm recommendation as the weights. Hold: keep the weights in force.");
   // How it judges: its lens, and what its advice means; no mandate, no "What it checks".
   await expect(page.locator("#judging dt")).toHaveText(["Lens", "Its advice", "How Hold is set"]);
   // A judge files no takes, so none are asked for.
@@ -470,8 +471,8 @@ test("an archived view is a view, not a signed view, in its lede and its count",
   });
   await page.goto("/swarm/takes/take-athena");
   await expect(page.locator(".rr-head .rr-when")).toHaveText("September 17, 2026 · 09:12 UTC");
-  await expect(page.locator("#landed dt", { hasText: /^Views$/ })).toHaveCount(1);
-  await expect(page.locator("#landed dt", { hasText: /^Signed views$/ })).toHaveCount(0);
+  await expect(page.locator("#landed dt button", { hasText: /^Views$/ })).toHaveCount(1);
+  await expect(page.locator("#landed dt button", { hasText: /^Signed views$/ })).toHaveCount(0);
 });
 
 // RM-225: a signed view names its session in its facts, and closes on where it
@@ -508,7 +509,7 @@ test("a signed view names its session, the swarm's view and the judge's advice, 
   const landed = page.locator("#landed");
   await expect(landed.locator("h2")).toHaveText("Against the swarm");
   await expect(landed.locator("dl > div", { hasText: "Swarm stance" }).locator(".sv__stance-badge")).toHaveText("constructive");
-  await expect(landed.locator("dl > div").filter({ has: page.locator("dt", { hasText: /^Signed views$/ }) }).locator("dd")).toHaveText("3/5");
+  await expect(landed.locator("dl > div").filter({ has: page.locator("dt button", { hasText: /^Signed views$/ }) }).locator("dd")).toHaveText("3/5");
   await expect(landed.locator(".rr-advice__k")).toHaveText("Judge · Themis");
   await expect(landed.locator(".rr-advice-badge--hold")).toHaveText("Hold");
   await expect(landed.locator("a", { hasText: "Read the judgement" })).toHaveAttribute("href", "/swarm/judgements/41");
@@ -544,7 +545,7 @@ test("/swarm: a judge sits with the judges, members are counted by role, and its
   // analysts seated: the judge is not a seat a view could fill.
   const model = page.locator("#model");
   await expect(model.locator(".rr-advice-badge")).toHaveText("Hold");
-  await expect(model.locator(".sw__facts > div", { hasText: /^\s*Signed views/ }).locator("dd")).toHaveText("4/5");
+  await expect(model.locator(".rr-decide__dl > div", { hasText: /^\s*Signed views/ }).locator("dd")).toHaveText("4/5");
   await noSafe(page);
 });
 
@@ -703,8 +704,8 @@ test("a signed view on the model portfolio: its weights against the targets in f
     const hue = await rows.nth(i).locator("th i").evaluate((e) => (e as HTMLElement).style.background);
     expect(await ring.locator(`circle[data-sleeve="${key}"]`).evaluate((e) => getComputedStyle(e).stroke)).toBe(hue);
   }
-  await expect(mix.locator(".tk__since")).toHaveText(/Since its last view on Nov 29: same weights; self-rated confidence 64% then, 62% now\./);
-  await expect(mix.locator(".tk__since a")).toHaveAttribute("href", `/swarm/takes/${TK_PREV}`);
+  // No "Since its last view" line under the table (taken out, 9 Dec 2026).
+  await expect(mix.locator(".tk__since")).toHaveCount(0);
   // The ring and the table are one explorer: a sleeve in focus recedes the
   // others and the ring's centre names it; hover opens nothing, a pin opens
   // what the targets hold there.
@@ -712,20 +713,20 @@ test("a signed view on the model portfolio: its weights against the targets in f
   await expect(ring.locator("circle.is-muted")).toHaveCount(3);
   await expect(mix.locator(".tk__weights tbody tr.is-dim")).toHaveCount(3);
   await expect(ring.locator("figcaption")).toHaveText(/^6\.0%\s*Crypto$/);
-  await expect(mix.locator(".rr-x__drawer")).not.toHaveClass(/is-open/);
+  await expect(mix.locator(".rr-x__group.is-open")).toHaveCount(0);
   await rows.nth(3).click();
   await expect(ring.locator("circle.is-muted")).toHaveCount(3);
   await expect(rows.nth(3).locator(".rr-x__pick")).toHaveAttribute("aria-expanded", "true");
-  await expect(mix.locator(".rr-x__drawer")).toHaveClass(/is-open/);
-  await expect(mix.locator(".rr-x__assets tbody tr")).toHaveText([/The gold price \(GLD\)\s*100\.0%\s*14\.0%/]);
+  // What the sleeve holds opens under its row, inside the table (David,
+  // 9 Dec 2026), its share of the current weights under that column.
+  await expect(mix.locator(".rr-x__group.is-open .rr-x__sub:not(.rr-x__subnote)")).toHaveText([/^\s*The gold price \(GLD\)\s*14\.0%\s*$/]);
   // The drawer names its basis, the targets in force, whatever mix the ring
   // draws, and the sleeve's note rides beside its name, as on /swarm: the
   // targets handed are still the live ones.
-  await expect(mix.locator(".rr-x__assets thead th")).toHaveText([/^Asset$/, /^% of sleeve$/, /^% of weights/]);
-  await expect(mix.locator(".rr-x__assets thead th").last().locator(".rm-tip__bub")).toHaveText("Share of the current weights.");
-  await expect(mix.locator(".rr-x__head .rm-tip__bub")).toHaveText(/gold/);
+  // No description of the sleeve, only what it holds (David, 9 Dec 2026).
+  await expect(mix.locator(".rr-x__group.is-open .rr-x__subnote")).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(mix.locator(".rr-x__drawer")).not.toHaveClass(/is-open/);
+  await expect(mix.locator(".rr-x__group.is-open")).toHaveCount(0);
   // The judge's advice on the session rides under the table, with the way to
   // the judgement; the separate table against the recommendation is gone.
   await expect(mix.locator(".tk__advice .rr-advice__k")).toHaveText("Judge · Themis");
@@ -742,13 +743,14 @@ test("a signed view on the model portfolio: its weights against the targets in f
   await expect(why.locator(".rr-said .tk__h")).toHaveText(["Regime", "Lens", "Rationale", "Subject"]);
   await expect(why).toContainText("Lift yield and gold; trim SPY.");
   await expect(why).toContainText("Macro at the 3rd percentile.");
-  await expect(page.locator("#mix .rr-sec__h")).toHaveText("Proposed weights");
+  await expect(page.locator("#mix .rr-sec__h")).toHaveText("Recommended weights");
   await expect(page.locator("#mix .rr-said")).toHaveCount(0);
   expect(await page.locator("#why, #mix").evaluateAll((els) => els.map((e) => e.id))).toEqual(["why", "mix"]);
   const read = page.locator("#read");
   await expect(read.locator(".rr-dl").first().locator("dd")).toHaveText(["Neutral", "0.336", "Risk-off", "Neutral", "Neutral"]);
-  // The day the targets were set, and nothing more (David, 8 Dec 2026).
-  await expect(read.locator(".rr-note").filter({ hasText: /^Set / })).toHaveText("Set Nov 4, 2026.");
+  // The day the weights were set, as the session page words it: the brief is
+  // one part on both pages (David, 9 Dec 2026).
+  await expect(read.locator(".rr-note").filter({ hasText: /^Last weights change/ })).toHaveText("Last weights change: Nov 4, 2026.");
   // No fold of its notes under the brief: they read with its view.
   await expect(read.locator(".tk__notes")).toHaveCount(0);
   await expect(read).not.toContainText("Macro at the 3rd percentile.");
@@ -839,12 +841,10 @@ test("a sleeve only the swarm recommendation holds opens its own breakdown on a 
   await expect(only.locator("td")).toHaveText(["–", "0.0%", "4.0%"]);
   await only.locator(".rr-x__pick").click();
   await expect(only.locator(".rr-x__pick")).toHaveAttribute("aria-expanded", "true");
-  await expect(mix.locator(".rr-x__drawer")).toHaveClass(/is-open/);
-  const panel = mix.locator(".rr-x__panel");
-  await expect(panel).toHaveCount(1);
-  await expect(panel).toHaveAttribute("id", "sleeve-agent_tokens");
-  await expect(panel.locator(".rr-note")).toHaveText("The weights name no holdings for this sleeve.");
-  await expect(panel.locator(".rr-x__assets")).toHaveCount(0);
+  const group = mix.locator(".rr-x__group.is-open");
+  await expect(group).toHaveCount(1);
+  await expect(group).toHaveAttribute("id", "sleeve-agent_tokens");
+  await expect(group.locator(".rr-x__subnote").last()).toHaveText("The weights name no holdings for this sleeve.");
 });
 
 // The composite's definition, by the session page's one rule
@@ -981,7 +981,7 @@ test("a signed view with plain section lines splits the same way, and its name e
   await expect(why).toContainText("Hold; add stables on dips.");
   await expect(why).toContainText("Risk-off on macro.");
   // The analyst's stance, not the swarm stance beside it.
-  await expect(page.locator("#landed dt", { hasText: "Minds by Animoca" })).toHaveText("Minds by Animoca Brands' stance");
+  await expect(page.locator("#landed dt button", { hasText: "Minds by Animoca" })).toHaveText("Minds by Animoca Brands' stance");
   await expect(page.locator(".rr-recnav a", { hasText: "track record" })).toHaveText("Minds by Animoca Brands' track record");
   await expect(page.locator("body")).not.toContainText("Brands's");
 });

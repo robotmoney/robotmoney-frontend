@@ -18,15 +18,10 @@
       <div class="sv__skel-h"></div>
       <div class="sv__skel-card"></div><div class="sv__skel-card"></div>
     </div>
-    <template x-if="error && !loading">
-      <div class="rr-head">
-        <p class="sv__error" x-text="error"></p>
-        <p class="rr-links"><template x-if="!notFound"><button type="button" class="rr-btn" @click="retry()">Try again</button></template><a class="rr-lnk" href="/swarm">See all sessions</a></p>
-      </div>
-    </template>
+    <template x-if="error && !loading"><div x-part:missing="missingPart()"></div></template>
 
     <template x-if="!loading && session">
-      <div>
+      <div class="rr-in">
         <nav class="rr-crumbs" aria-label="Breadcrumb">
           <a href="/swarm">Swarm</a><span aria-hidden="true">/</span>
           <a :href="subjectHref()" x-text="subjectTitle()"></a><span aria-hidden="true">/</span>
@@ -79,7 +74,7 @@
               <!-- The call: the judge and its advice, what became of the model
                    portfolio, and the way to the judgement. -->
               <div class="sma__call sn__call">
-                <div x-part:call="callPart()"></div>
+                <div x-part:decision="decisionPart()"></div>
               </div>
             </div>
           </template>
@@ -105,7 +100,7 @@
                 <div>
                   <p class="rr-k rr-sub sn__judge-k" x-text="judge()?.name ? `Judge · ${judge().name}` : 'Judge'"></p>
                   <template x-if="judgeCall()">
-                    <p class="sn__judge"><span x-part:advice="{ call: judgeCall() }"></span></p>
+                    <p class="sn__judge"><span x-part:advice="{ call: judgeCall(), tip: true }"></span></p>
                   </template>
                   <!-- With no targets beside it, the judge's column carries the
                        swarm's view: the stance tally, turnout and confidence. -->
@@ -333,84 +328,8 @@
 
         <section class="rr-sec" id="brief" aria-labelledby="brief-h">
           <div class="rr-sec__head"><h2 class="rr-sec__h" id="brief-h">What the analysts were handed</h2></div>
-          <div class="rr-split rr-split--rule" :class="briefingTargets() ? '' : 'rr-split--one'">
-            <div>
-              <p class="rr-k rr-sub">The regime</p>
-              <template x-if="regimeRead()">
-                <div>
-                  <dl class="rr-dl">
-                    <template x-if="regimeRead().regime"><div><dt>Regime</dt><dd x-text="regimeWord(regimeRead().regime)"></dd></div></template>
-                    <template x-if="regimeRead().composite != null"><div class="sn__comp"><dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Composite</button><span class="rm-tip__bub" role="tooltip" x-text="compositeDef()"></span></span></dt><dd x-text="fmtNum(regimeRead().composite, 3)"></dd></div></template>
-                    <template x-if="regimeRead().rank != null"><div><dt>Rank since 2018</dt><dd x-text="fmtNum(regimeRead().rank, 3)"></dd></div></template>
-                    <!-- The share of risk-on assets this regime sets (lib/view-risk.js). -->
-                    <template x-if="showWeightCols() && riskRegimeSets() != null"><div class="sn__sets"><dt>Risk-on share</dt><dd x-text="pctOf(riskRegimeSets())"></dd></div></template>
-                    <template x-for="p in regimeRead().panels" :key="p.label"><div><dt x-text="p.label"></dt><dd x-text="regimeWord(p.regime)"></dd></div></template>
-                  </dl>
-                  <p class="rr-note" x-text="regimeNote(regimeRead().rank)"></p>
-                  <a class="rr-lnk sn__more" href="/regime">See the regime</a>
-                </div>
-              </template>
-              <template x-if="!regimeRead()"><p class="rr-note">No regime reading was handed to this session.</p></template>
-            </div>
-            <!-- One element, the split's last child, so the rule draws. -->
-            <div x-show="briefingTargets()">
-              <template x-if="briefingTargets()">
-                <div>
-                  <p class="rr-k rr-sub" x-text="handedIsLive() ? 'The model portfolio in force' : 'The targets this session was handed'">The model portfolio in force</p>
-                  <dl class="rr-dl">
-                    <template x-for="r in briefingTargets().rows" :key="r.bucket">
-                      <div><dt><i class="sn__dot" data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="r.name"></span></dt><dd><span x-text="fmtW(r.target)"></span><template x-if="r.holds"><small class="sn__holds" x-text="` · ${r.holds}`"></small></template></dd></div>
-                    </template>
-                  </dl>
-                  <p class="rr-note" x-text="handedNote()"></p>
-                </div>
-              </template>
-            </div>
-          </div>
-
-          <!-- The rest of the brief, open and part of it (David, 9 Dec 2026:
-               what the analysts were handed that day is worth reading). The
-               instruction is long, so it opens to three lines. -->
-          <template x-if="briefRest().length">
-                  <dl class="hand sn__handed" id="session-handover" aria-label="What else the analysts were handed">
-                    <template x-for="part in briefRest()" :key="part.key">
-                      <div class="hand__row" :data-part="part.key">
-                        <dt x-text="part.label"></dt>
-                        <dd>
-                          <template x-if="part.quote">
-                            <div x-data="{ more: false, cut: false }" x-init="$nextTick(() => { cut = $refs.hq.scrollHeight > $refs.hq.clientHeight + 2; })">
-                              <p class="sn__handq" x-ref="hq" :class="more ? '' : 'is-clamped'" style="--rr-lines:3"><q x-text="part.quote"></q></p>
-                              <template x-if="cut"><button type="button" class="rr-more" :aria-expanded="more ? 'true' : 'false'" @click="more = !more"><span x-text="more ? 'Show less' : 'Read more'"></span></button></template>
-                            </div>
-                          </template>
-                          <template x-if="part.links">
-                            <ul class="hand__links">
-                              <template x-for="l in part.links" :key="l.key">
-                                <li>
-                                  <template x-if="l.href"><a class="rr-lnk" :href="l.href" x-text="l.text"></a></template>
-                                  <template x-if="!l.href"><span x-text="l.text"></span></template>
-                                </li>
-                              </template>
-                            </ul>
-                          </template>
-                          <template x-if="part.pills">
-                            <span class="hand__pills">
-                              <template x-for="p in part.pills" :key="p.key">
-                                <span class="hand__pill-wrap">
-                                  <template x-if="p.href"><a class="rr-lnk" :href="p.href" x-text="p.text"></a></template>
-                                  <template x-if="!p.href"><span class="hand__pill" x-text="p.text"></span></template>
-                                </span>
-                              </template>
-                            </span>
-                          </template>
-                          <template x-if="part.list">
-                            <ul><template x-for="n in part.list" :key="n.key"><li><q x-text="n.text"></q></li></template></ul>
-                          </template>
-                        </dd>
-                      </div>
-                    </template>
-                  </dl>
-          </template>
+          <!-- The brief, as the brief part draws it on every page (views/_parts.html). -->
+          <div x-part:brief="briefPart()"></div>
         </section>
 
         <!-- THE RECORD, as a view's and a judgement's pages close: the

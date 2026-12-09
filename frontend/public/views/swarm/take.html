@@ -17,22 +17,10 @@
     </div>
     <!-- No view here, or none could be read: the page keeps its frame, a real
          title, one line saying which, and the ways on. -->
-    <template x-if="error && !loading">
-      <article class="rr-missing">
-        <nav class="rr-crumbs" aria-label="Breadcrumb"><a href="/swarm">Swarm</a><span aria-hidden="true">/</span><span aria-current="page">Signed view</span></nav>
-        <header class="rr-head">
-          <h1 class="sv__detail-title" x-text="error"></h1>
-          <p class="sv__lede sv__lede--compact" x-text="notFound ? 'No signed view is recorded at this address.' : 'This signed view could not be loaded. Try again in a moment.'"></p>
-        </header>
-        <div class="rr-missing__acts">
-          <template x-if="!notFound"><button type="button" class="rr-cta" @click="location.reload()"><span>Try again</span><span aria-hidden="true">↻</span></button></template>
-          <a class="rr-cta" href="/swarm"><span>The swarm</span><span aria-hidden="true">→</span></a>
-        </div>
-      </article>
-    </template>
+    <template x-if="error && !loading"><div x-part:missing="missingPart()"></div></template>
 
     <template x-if="!loading && take">
-      <article>
+      <article class="rr-in">
         <nav class="rr-crumbs" aria-label="Breadcrumb">
           <a href="/swarm">Swarm</a><span aria-hidden="true">/</span>
           <template x-if="session">
@@ -67,7 +55,7 @@
              view's seal between its own facts and its session's. -->
         <div class="rr-meta">
           <span x-part:facts="leadFacts()"></span>
-          <span class="rr-meta__i">Signature
+          <span class="rr-meta__i"><span>Signature</span>
             <span class="sv__vfy rr-vfy" :class="{ 'sv__vfy--bad': !take.verified && !take.archival, 'sv__vfy--arch': take.archival }"
                   data-verified-badge :data-take-id="take.id" :data-verified-state="verifyLabel(take.verified, take.archival)"
                   tabindex="0" :aria-label="`${verifyLabel(take.verified, take.archival)}. ${verifyTip(take.verified, take.archival)}`">
@@ -128,13 +116,13 @@
               <div>
                 <dl class="rr-dl">
                   <template x-if="take.stance">
-                    <div><dt x-text="`${possessive(name())} stance`"></dt><dd><span x-part:stance="$parts.analystStance(take.stance)"></span></dd></div>
+                    <div><dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="`${possessive(name())} stance`"></button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.stance"></span></span></dt><dd><span x-part:stance="$parts.analystStance(take.stance)"></span></dd></div>
                   </template>
                   <template x-if="swarmLean()">
-                    <div><dt>Swarm stance</dt><dd><span x-part:stance="$parts.swarmStance(sessionRaw)"></span></dd></div>
+                    <div><dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="'Swarm stance'"></button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.swarmStance"></span></span></dt><dd><span x-part:stance="$parts.swarmStance(sessionRaw)"></span></dd></div>
                   </template>
                   <template x-if="signedViewsLine()">
-                    <div><dt x-text="viewsWord()">Signed views</dt><dd class="rr-mono" x-text="signedViewsLine()"></dd></div>
+                    <div><dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="viewsWord()"></button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.signedViews"></span></span></dt><dd class="rr-mono" x-text="signedViewsLine()"></dd></div>
                   </template>
                 </dl>
               </div>
@@ -142,9 +130,9 @@
                 <div class="rr-advice">
                   <p class="rr-advice__l"><span class="rr-advice__k" x-text="judgeLabel()"></span>
                     <template x-if="call()">
-                      <span x-part:advice="{ call: call() }"></span>
+                      <span x-part:advice="{ call: call(), tip: true }"></span>
                     </template>
-                    <template x-if="!call()"><span x-part:advice="{ call: null }"></span></template>
+                    <template x-if="!call()"><span x-part:advice="{ call: null, tip: true }"></span></template>
                   </p>
                 </div>
                 <template x-if="judgementLink()"><a class="rr-lnk" :href="judgementLink()">Read the judgement</a></template>
@@ -171,62 +159,26 @@
              no such section. -->
         <template x-if="hasWeights()">
           <section class="rr-sec" id="mix" aria-labelledby="mix-h">
-            <div class="rr-sec__head"><h2 class="rr-sec__h" id="mix-h">Proposed weights</h2></div>
+            <div class="rr-sec__head"><h2 class="rr-sec__h" id="mix-h">Recommended weights</h2></div>
             <div x-part:explorer="explorerPart()"></div>
                 <!-- The judge's advice on the session whose swarm recommendation
                      the table carries, and the way to the judgement. -->
                 <template x-if="published() && averageRows().length">
                   <p class="rr-advice__l tk__advice"><span class="rr-advice__k" x-text="judgeLabel()"></span>
-                    <span x-part:advice="{ call: call() }"></span>
+                    <span x-part:advice="{ call: call(), tip: true }"></span>
                     <template x-if="judgementLink()"><a class="rr-meta__lnk" :href="judgementLink()">Read the judgement</a></template>
                   </p>
                 </template>
-            <template x-if="briefed() && sinceLast()">
-              <p class="rr-note tk__since">Since its last view on <a class="rr-lnk" :href="sinceLast().href" x-text="sinceLast().day"></a>: <span x-text="[sinceLast().weights, sinceLast().conf].filter(Boolean).join('; ')"></span>.</p>
-            </template>
           </section>
         </template>
 
-        <!-- THE BRIEFING: the regime and, on the model portfolio, the targets
-             in force, as the session handed them to every analyst. The view's
-             own notes on them open below. -->
-        <template x-if="regimeRows().length || briefRows().length">
+        <!-- THE BRIEFING: the whole brief the session handed every analyst,
+             as the session page draws it (the brief part, David, 9 Dec 2026):
+             the regime, the weights handed and the rest of the brief. -->
+        <template x-if="briefShown()">
           <section class="rr-sec" id="read" aria-labelledby="read-h">
-            <div class="rr-sec__head">
-              <h2 class="rr-sec__h" id="read-h">The briefing</h2>
-              <template x-if="sessionHref()"><a class="rr-sec__aside" :href="`${sessionHref()}#brief`">The session's brief</a></template>
-            </div>
-            <template x-if="regimeRows().length || briefRows().length">
-              <div class="rr-split" :class="regimeRows().length && briefRows().length ? 'rr-split--rule' : 'rr-split--one tk__brief--one'">
-                <template x-if="regimeRows().length">
-                  <div>
-                    <p class="rr-k rr-sub">The regime</p>
-                    <dl class="rr-dl">
-                      <template x-for="r in regimeRows()" :key="r.k"><div>
-                        <template x-if="r.k !== 'Composite'"><dt x-text="r.k"></dt></template>
-                        <!-- The composite is defined here once, as on the session page. -->
-                        <template x-if="r.k === 'Composite'"><dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="r.k"></button><span class="rm-tip__bub" role="tooltip" x-text="compositeDef()"></span></span></dt></template>
-                        <dd x-text="r.v"></dd></div></template>
-                    </dl>
-                    <p class="rr-note" x-text="regimeNote()"></p>
-                    <a class="rr-lnk sn__more" href="/regime">See the regime</a>
-                  </div>
-                </template>
-                <template x-if="briefRows().length">
-                  <div>
-                    <p class="rr-k rr-sub" x-text="handedIsLive() ? 'The model portfolio in force' : 'The targets this session was handed'">The model portfolio in force</p>
-                    <dl class="rr-dl">
-                      <template x-for="r in briefRows()" :key="r.bucket">
-                        <div><dt><i class="tk__sw sn__dot" data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="r.name"></span></dt><dd><span x-text="fmtPct1(r.target)"></span><template x-if="r.holds"><small class="sn__holds" x-text="` · ${r.holds}`"></small></template></dd></div>
-                      </template>
-                    </dl>
-                    <template x-if="handedNote()">
-                      <p class="rr-note" x-text="handedNote()"></p>
-                    </template>
-                  </div>
-                </template>
-              </div>
-            </template>
+            <div class="rr-sec__head"><h2 class="rr-sec__h" id="read-h">The briefing</h2></div>
+            <div x-part:brief="briefPart()"></div>
           </section>
         </template>
 

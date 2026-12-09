@@ -763,7 +763,29 @@
   padding-left: calc(6px + 0.5rem); }
 .rm-sphase::before { content: ""; position: absolute; left: 0; top: 50%;
   width: 6px; height: 6px; margin-top: -3px; background: currentColor; }
-.rm-sphase--open, .rm-sphase--aggregating { color: var(--color-warm); }
+/* A session in progress, collecting or with the judge, wears one mark
+   (David, 9 Dec 2026, option B of the badge review): three 4px squares that
+   light one after another, in the chip's own soft tone, no hue. One box draws
+   all three, its left border, its middle (the content box) and its right
+   border, so each can light on its own beat with no gradient or shadow. The
+   judge's Pending badge wears the same mark (views.css). */
+.rm-sphase--open, .rm-sphase--aggregating { color: var(--color-text-soft); padding-left: calc(18px + 0.5625rem); }
+.rm-sphase--open::before, .rm-sphase--aggregating::before, .rm-steps {
+  box-sizing: border-box; width: 18px; height: 4px; margin-top: -2px; padding: 0 3px;
+  border-left: 4px solid; border-right: 4px solid; background-clip: content-box;
+  --rm-step-off: color-mix(in srgb, currentColor 22%, transparent);
+  border-color: var(--rm-step-off); background-color: var(--rm-step-off);
+  animation: rm-steps 1.2s linear infinite; }
+@keyframes rm-steps {
+  0%, 100% { border-left-color: var(--rm-step-off); background-color: var(--rm-step-off); border-right-color: var(--rm-step-off); }
+  16% { border-left-color: currentColor; background-color: var(--rm-step-off); border-right-color: var(--rm-step-off); }
+  33% { border-left-color: var(--rm-step-off); background-color: currentColor; border-right-color: var(--rm-step-off); }
+  50% { border-left-color: var(--rm-step-off); background-color: var(--rm-step-off); border-right-color: currentColor; }
+  66% { border-left-color: var(--rm-step-off); background-color: var(--rm-step-off); border-right-color: var(--rm-step-off); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rm-sphase--open::before, .rm-sphase--aggregating::before, .rm-steps { animation: none; border-color: currentColor; background-color: currentColor; }
+}
 
 /* A live state: a square beating slowly, so it cannot be read as the static
    verified mark (a member's Active, a vault's Live). Green, as a published
@@ -786,19 +808,11 @@
    grey read as inert beside the facts it leads on the session page. */
 .rm-sphase--published::before { background: var(--color-green); }
 
-/* COLLECTING is the only phase a visitor can still act on, and a static square
-   said exactly what `closed` said. The ring carries it: a square pulse leaving
-   the mark and fading, on a 1.6s heartbeat rather than a spinner's tempo.
-   Transform and opacity only — no glow, no blur, and no layout pass. */
-.rm-sphase--open::after { content: ""; position: absolute; left: 0; top: 50%;
-  width: 6px; height: 6px; margin-top: -3px; border: 1px solid currentColor;
-  animation: rm-collecting 1.6s ease-out infinite; }
+/* rm-collecting: a square pulse leaving a mark, kept for anything that
+   still draws one; the session phases now wear the three steps above. */
 @keyframes rm-collecting {
   0% { transform: scale(1); opacity: 0.85; }
   75%, 100% { transform: scale(2.6); opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .rm-sphase--open::after { animation: none; transform: scale(1.9); opacity: 0.32; }
 }
 
 /* ─── Semantic marks: one data type per channel ────────────────────────────

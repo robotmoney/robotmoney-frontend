@@ -70,7 +70,7 @@ describe("session.html take loops key on the member, not the take row id", () =>
   test("the parts key each row on the row's own key", () => {
     const views = parts.slice(parts.indexOf('data-part="views"'));
     expect(views).toMatch(/<template x-for="r in it\.rows" :key="r\.key">/);
-    const said = parts.slice(parts.indexOf('data-part="said"'), parts.indexOf('data-part="call"'));
+    const said = parts.slice(parts.indexOf('data-part="said"'), parts.indexOf('data-part="decision"'));
     expect(said).toMatch(/<template x-for="r in it\.rows" :key="r\.key \|\| r\.label">/);
   });
 

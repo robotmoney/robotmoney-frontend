@@ -14,10 +14,10 @@
       <div class="sv__skel-h"></div>
       <div class="sv__skel-card"></div><div class="sv__skel-card"></div>
     </div>
-    <template x-if="error"><div class="rr-head"><p class="sv__error" x-text="error"></p><p class="rr-links"><a class="rr-lnk" href="/swarm">Swarm</a></p></div></template>
+    <template x-if="error && !loading"><div x-part:missing="missingPart()"></div></template>
 
     <template x-if="!loading && !error">
-      <div>
+      <div class="rr-in">
         <nav class="rr-crumbs" aria-label="Breadcrumb">
           <a href="/swarm">Swarm</a><span aria-hidden="true">/</span>
           <span aria-current="page">Model portfolio</span>
@@ -26,7 +26,7 @@
           <h1 class="sv__detail-title">Model portfolio</h1>
           <!-- The rule for when the targets change is one sentence, wherever
                it is stated (lib/column-tips.js TARGETS_RULE). -->
-          <p class="sv__lede sv__lede--compact rr-lede">Every day, the swarm's analysts file signed views on the model portfolio and the judge advises Update or Hold. <span x-text="targetsRule">When an Update is applied, the swarm recommendation becomes the targets in force.</span></p>
+          <p class="sv__lede sv__lede--compact rr-lede">Every day, the swarm's analysts file signed views on the model portfolio and the judge advises Update or Hold. <span x-text="targetsRule">When an Update is applied, the swarm recommendation becomes the weights in force.</span></p>
         </header>
 
         <!-- The sessions could not be read: said so, with a way to try again.
@@ -77,7 +77,7 @@
                      centre names it. -->
                 <div x-part:explorer="explorerPart()"></div>
                 <!-- The judge's call, as the call part draws it on every page. -->
-                <div class="sma__call"><div x-part:call="callPart()"></div></div>
+                <div class="sma__call"><div x-part:decision="decisionPart()"></div></div>
               </div>
 
               <div class="rr-block sma__views">
@@ -173,12 +173,12 @@
                   <th scope="col"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button">Judge advised</button><span class="rm-tip__bub" role="tooltip" x-text="adviceTip(true)"></span></span></th>
                 </tr></thead>
                 <!-- One tbody a session: its row, and under it, opened by the row
-                     or a chart mark, the swarm recommendation against the session
-                     before (as /model-portfolio opens a target change). -->
+                     or a chart mark marks it; its day links to the session,
+                     which shows it in full (David, 9 Dec 2026: no row opens). -->
                 <template x-for="r in tableRows()" :key="r.id">
                   <tbody :class="openId === r.id ? 'is-open' : ''">
-                    <tr class="mpf__chgrow" :class="openId === r.id ? 'is-on' : ''" @click="rowClick($event, r)">
-                      <th scope="row"><button type="button" class="mpf__rowpick" :aria-expanded="openId === r.id ? 'true' : 'false'" :aria-controls="`sess-${r.id}`" @click="openRow(r)"><span class="mpf__chev" aria-hidden="true"></span><span x-text="fmtDay(r.when)"></span></button><template x-if="rowTimeIfTwice(r)"><small class="sma__time" x-text="rowTimeIfTwice(r)"></small></template><template x-if="rowState(r)"><small class="sma__time" x-text="rowState(r)"></small></template></th>
+                    <tr class="mpf__chgrow" :id="`sess-${r.id}`" :class="openId === r.id ? 'is-on' : ''" @click="rowClick($event, r)">
+                      <th scope="row"><a class="rr-lnk" :href="sessionHref(r)" x-text="fmtDay(r.when)"></a><template x-if="rowTimeIfTwice(r)"><small class="sma__time" x-text="rowTimeIfTwice(r)"></small></template><template x-if="rowState(r)"><small class="sma__time" x-text="rowState(r)"></small></template></th>
                       <td class="sma__nowrap sma__part"><span x-text="participation(r).text"></span><template x-if="participation(r).share"><small x-text="participation(r).share"></small></template></td>
                       <template x-for="c in tableCols()" :key="c.key"><td class="q" x-text="avgWeight(r, c.key)"></td></template>
                       <td class="sma__nowrap sma__regcell">
@@ -190,39 +190,6 @@
                         <template x-if="!advice(r)"><span class="sma__muted">–</span></template>
                       </td>
                     </tr>
-                    <template x-if="openId === r.id || folding === r.id">
-                      <tr class="mpf__detailrow"><td :colspan="tableCols().length + 4" :id="`sess-${r.id}`">
-                        <div class="mpf__chg sma__chg" :class="openId === r.id ? '' : 'is-folding'" :aria-hidden="openId === r.id ? null : 'true'" role="region" :aria-label="`Session of ${fmtDay(r.when)}`"><div class="mpf__chgin">
-                          <!-- Two mixes compared are a table of signed changes
-                               (David, 8 Dec 2026): each sleeve in the session
-                               before and in this one, and the change drawn as
-                               the strip, one scale for the table. The first
-                               session with weights is one mix, one column. -->
-                          <template x-if="rowDetail(r).rows.length">
-                            <div class="rr-tablewrap"><table class="rr-table rr-table--compact mpf__chgtab">
-                              <thead><tr>
-                                <th scope="col">Sleeve</th>
-                                <template x-if="rowDetail(r).prev"><th scope="col" class="q">Before</th></template>
-                                <th scope="col" class="q" x-text="rowDetail(r).prev ? 'After' : 'Swarm recommendation'"></th>
-                                <template x-if="rowDetail(r).prev"><th scope="col" class="q">Change</th></template>
-                              </tr></thead>
-                              <tbody>
-                                <template x-for="d in rowDetail(r).rows" :key="d.key">
-                                  <tr>
-                                    <th scope="row"><i data-mark="series" aria-hidden="true" :style="`background:${d.hue}`"></i><span x-text="d.label"></span></th>
-                                    <template x-if="rowDetail(r).prev"><td class="q" x-text="pct1(d.was)"></td></template>
-                                    <td class="q"><b x-text="pct1(d.now)"></b></td>
-                                    <template x-if="rowDetail(r).prev"><td class="q"><span class="rm-dcell"><span class="alp__mv" :class="changeClass(d.d)" x-text="changeLabel(d.d)"></span></span></td></template>
-                                  </tr>
-                                </template>
-                              </tbody>
-                            </table></div>
-                          </template>
-                          <template x-if="rowDetail(r).note"><p class="mpf__chgnote" x-text="rowDetail(r).note"></p></template>
-                          <p class="sma__detailfoot"><a class="rr-lnk" :href="rowDetail(r).href">See full session</a></p>
-                        </div></div>
-                      </td></tr>
-                    </template>
                   </tbody>
                 </template>
                 <template x-if="!published().length">

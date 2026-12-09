@@ -745,6 +745,17 @@ export function registerStaticViews(Alpine) {
     // A view with no record at this address, against one that could not be
     // read: the page keeps its frame and says which.
     notFound: false,
+    // Not here, or not readable, as every swarm page says it (the missing part).
+    missingPart() {
+      const nf = this.notFound;
+      return {
+        crumbs: [{ label: "Swarm", href: "/swarm" }, { label: "Signed view" }],
+        title: nf ? "Signed view not found" : "Signed view unavailable",
+        line: nf ? "No signed view is recorded at this address." : "This signed view could not be loaded. Try again in a moment.",
+        retry: nf ? null : () => location.reload(),
+        acts: [{ label: "See analysts and judges", href: "/swarm#members" }, { label: "See the swarm", href: "/swarm" }],
+      };
+    },
     take: null,
     memo: null,
     signer: null,
@@ -877,7 +888,7 @@ export function registerStaticViews(Alpine) {
     leadFacts() {
       /** @type {any[]} */
       const out = [];
-      if (this.take?.stance) out.push({ k: "Stance", stance: partHelpers.analystStance(this.take.stance) });
+      if (this.take?.stance) out.push({ k: "Stance", tip: partHelpers.tips.stance, stance: partHelpers.analystStance(this.take.stance) });
       if (Number.isFinite(Number(this.take?.confidence))) out.push({ k: "Self-rated confidence", tip: this.confidenceTip, v: this.fmtPct(this.take.confidence) });
       return out;
     },
@@ -970,7 +981,7 @@ export function registerStaticViews(Alpine) {
       const asOf = this.briefAsOf();
       // The day these targets were set; nothing about the page's own naming
       // (David, 8 Dec 2026).
-      return asOf ? `Set ${tkModel.fmtDay(asOf)}.` : "";
+      return asOf ? `Last weights change: ${tkModel.fmtDay(asOf)}.` : "";
     },
     // A sleeve's note describes today's sleeves: only over targets that are
     // still the live ones (lib/session-record.js sleeveNote).
@@ -1064,29 +1075,6 @@ export function registerStaticViews(Alpine) {
       const r = rows[i + (dir === "older" ? 1 : -1)];
       return r ? { href: `/swarm/takes/${encodeURIComponent(r.take.id)}`, day: tkModel.fmtDayShort(r.sessionDate || r.take.receivedAt), take: r.take } : null;
     },
-    // What moved since its previous view on this subject: the same weights or
-    // how many sleeves moved, and its self-rated confidence then and now.
-    sinceLast() {
-      const prev = this.neighbour("older");
-      if (!prev) return null;
-      const was = this.viewWeights(camelTake(prev.take));
-      const now = this.viewWeights();
-      let weights = "";
-      if (was && now) {
-        const keys = [...new Set([...Object.keys(was), ...Object.keys(now)])];
-        const moved = keys.filter((k) => Math.abs((was[k] ?? 0) - (now[k] ?? 0)) >= 0.05).length;
-        weights = moved ? `${moved} ${moved === 1 ? "sleeve" : "sleeves"} moved` : "same weights";
-      }
-      const c0 = Number(prev.take.confidence);
-      const c1 = Number(this.take?.confidence);
-      let conf = "";
-      if (Number.isFinite(c0) && Number.isFinite(c1)) {
-        conf = Math.round(c0 * 100) === Math.round(c1 * 100)
-          ? `self-rated confidence unchanged at ${this.fmtPct(c1)}`
-          : `self-rated confidence ${this.fmtPct(c0)} then, ${this.fmtPct(c1)} now`;
-      }
-      return { href: prev.href, day: prev.day, weights, conf };
-    },
 
     // ── how it reads: its words, section by section ──────────────────────
     // A signed view's body is markdown with bold section heads (REGIME, LENS,
@@ -1150,6 +1138,25 @@ export function registerStaticViews(Alpine) {
       const rank = raw == null || raw === "" || !Number.isFinite(Number(raw)) ? null : Number(raw);
       return compositeTip(factorIn({ v0: this.readingIsV0(this.session), rank, date: this.session?.date }));
     },
+    // The whole brief, as the brief part draws it on every page
+    // (views/_parts.html), the session page's to the line (David, 9 Dec 2026).
+    briefPart() {
+      const rows = this.regimeRows();
+      const handed = this.briefRows();
+      // The rest of the brief, read as the session page reads it
+      // (lib/session-brief.js); the weights are drawn beside the regime.
+      const rest = (sessionBrief().handoverParts.call(this) || []).filter((p) => !handed.length || p.key !== "targets");
+      return {
+        regime: rows.length ? { rows: rows.map((r) => (r.k === "Composite" ? { ...r, tip: this.compositeDef(), cls: "sn__comp" } : r)), note: this.regimeNote() } : null,
+        targets: handed.length ? {
+          title: this.handedIsLive() ? "The model portfolio in force" : "The weights this session was handed",
+          rows: handed.map((r) => ({ key: r.bucket, name: r.name, hue: r.hue, v: tkModel.fmtPct1(r.target), holds: r.holds })),
+          note: this.handedNote(),
+        } : null,
+        rest,
+      };
+    },
+    briefShown() { const b = this.briefPart(); return !!(b.regime || b.targets || b.rest.length); },
     regimeRows() {
       const r = this.regimeSource();
       const label = (k) => tkModel.REGIME_LABEL[String(k || "").toLowerCase()] || (k ? String(k) : "");
@@ -1275,6 +1282,16 @@ export function registerStaticViews(Alpine) {
     error: null,
     notFound: false,
     judgement: null,
+    missingPart() {
+      const nf = this.notFound;
+      return {
+        crumbs: [{ label: "Swarm", href: "/swarm" }, { label: "Judgement" }],
+        title: nf ? "Judgement not found" : "Judgement unavailable",
+        line: nf ? "No judgement is recorded at this address." : "This judgement could not be loaded. Try again in a moment.",
+        retry: nf ? null : () => location.reload(),
+        acts: [{ label: "See the swarm", href: "/swarm" }, { label: "Read how the judge works", href: "/docs/investment-swarm/how-it-works#the-judge" }],
+      };
+    },
     // Its session, for the takes a position links to, and its subject's name.
     session: null,
     sessionRaw: null,
@@ -1986,6 +2003,17 @@ export function registerStaticViews(Alpine) {
     // different markup.
     notFound: false,
     attemptedRef: null,
+    // A record that could not be read (a member not on the roster draws the
+    // roster in place instead).
+    missingPart() {
+      return {
+        crumbs: [{ label: "Swarm", href: "/swarm" }, { label: "Analysts and judges", href: "/swarm#members" }, { label: "Member" }],
+        title: "Member unavailable",
+        line: "This member's record could not be loaded. Try again in a moment.",
+        retry: () => location.reload(),
+        acts: [{ label: "See analysts and judges", href: "/swarm#members" }],
+      };
+    },
     members: [],
     // A judge's record: its public judgements, newest first. A judge files no
     // takes, so its page lists these where a member's lists takes.
@@ -2289,6 +2317,16 @@ export function registerStaticViews(Alpine) {
         conviction: conf.length ? this.fmtPct(conf.reduce((a, b) => a + b, 0) / conf.length) : "—",
       };
     },
+    // Its stances (David, 9 Dec 2026), as the judge's page keys its advice:
+    // the five on the scale, bearish to bullish, each with how many of its
+    // views took it. The protocol defines no stance beyond its word, so the
+    // key is this analyst's own use of the scale, not a gloss.
+    stanceKey() {
+      const all = this.allTakes();
+      const n = (/** @type {string} */ k) => all.filter((r) => String(r.take.stance || "").toLowerCase() === k).length;
+      return ["bearish", "cautious", "neutral", "constructive", "bullish"].map((k) => ({ key: k, count: n(k) }));
+    },
+    stanceKeyTotal() { return this.allTakes().filter((r) => r.take.stance).length; },
     // Takes in sessions that haven't published yet — the current, live activity.
     inProgressTakes() { return this.allTakes().filter((r) => r.phase !== "published"); },
     // The Views in progress section, unless its only row is the latest view
@@ -2684,6 +2722,16 @@ export function registerStaticViews(Alpine) {
     // A 404, as opposed to a load that failed: retrying cannot find a session
     // that does not exist, so the page offers no retry for it.
     notFound: false,
+    missingPart() {
+      const nf = this.notFound;
+      return {
+        crumbs: [{ label: "Swarm", href: "/swarm" }, { label: "Session" }],
+        title: nf ? "Session not found" : "Session unavailable",
+        line: nf ? "No session is recorded at this address." : "This session could not be loaded. Try again in a moment.",
+        retry: nf ? null : () => this.retry(),
+        acts: [{ label: "See recent sessions", href: "/swarm#history" }, { label: "See the swarm", href: "/swarm" }],
+      };
+    },
     // A failed load offers a retry instead of a dead end.
     retry() {
       this.error = null;

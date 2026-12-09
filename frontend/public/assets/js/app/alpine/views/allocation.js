@@ -32,7 +32,6 @@ import { DEFAULT_FLOW } from "../../lib/deposit/manifest.js";
 import { sessionSummary } from "../../lib/session-summary.js";
 import { shareChartSvg } from "../../lib/share-chart.js";
 import { changeClass, changeLabel, diffBarStyle, diffScale, fmtPctTrimBare } from "../../lib/weight-change.js";
-import { watchFold } from "../../lib/fold.js";
 import { ADVICE_TIP } from "../../lib/judgements.js";
 import * as tips from "../../lib/column-tips.js";
 import {
@@ -49,6 +48,8 @@ import {
   fmtPct1,
   historyModel,
   justChanged,
+  changeSession,
+  lastChangeLink,
   latestWithAverage,
   loadModelSessions,
   perfLines,
@@ -60,6 +61,7 @@ import {
   targetRecord,
   targetRows,
   toggleLine,
+  weightsInForce,
 } from "../../lib/model-portfolio.js";
 
 const SAVED_KEY = "rm.model-portfolio.v1";
@@ -167,8 +169,6 @@ export function registerAllocationView(Alpine) {
     range: "1m",
     perfRange: "all",
     selected: /** @type {number | null} */ (null),
-    // The change just closed, while it folds away (lib/fold.js).
-    folding: /** @type {number | null} */ (null),
     // The day under the pointer over the target history, or null. A day,
     // not a pixel: moving within one day changes nothing on screen.
     hoverDay: /** @type {string | null} */ (null),
@@ -179,7 +179,6 @@ export function registerAllocationView(Alpine) {
     targetsRule: tips.TARGETS_RULE,
 
     init() {
-      watchFold(this, "selected");
       this.load();
     },
 
@@ -249,11 +248,15 @@ export function registerAllocationView(Alpine) {
     stripFacts() {
       const l = this.latest();
       /** @type {any[]} */
-      const out = [{ k: "Last weights change", v: this.asOf() ? fmtDay(this.asOf()) : "–" }];
+      // Linked to the session whose Update made it, when one did (David,
+      // 9 Dec 2026); the history is on this page, so otherwise plain.
+      const lc = lastChangeLink(this.sessions, this.asOf(), weightsInForce(this.dto), null);
+      const out = [lc?.href ? { k: "Last weights change", v: lc.date, href: lc.href } : { k: "Last weights change", v: this.asOf() ? fmtDay(this.asOf()) : "–" }];
       out.push(l ? { k: "Latest session", v: fmtDay(l.date), href: l.href } : { k: "Latest session", v: "–" });
-      out.push(this.call() ? { k: "Judge advised", cls: "mpf__advice", advice: { key: this.call(), label: this.callLabel() } } : { k: "Judge advised", v: l ? "No judgement yet" : "–" });
+      out.push(this.call() ? { k: "Judge advised", tip: partHelpers.tips.advice, cls: "mpf__advice", advice: { key: this.call(), label: this.callLabel() } } : { k: "Judge advised", v: l ? "No judgement yet" : "–" });
       out.push(this.regime() ? { k: "Regime", dot: this.regimeDot(), v: this.regimeLabel(), href: "/regime" } : { k: "Regime", v: "–" });
-      if (this.composite()) out.push({ k: "Composite", v: this.composite() });
+      // Always there, "–" until read: a fact that arrives late moves the page.
+      out.push({ k: "Composite", v: this.composite() || "–" });
       out.push({ k: "Inception", v: this.inceptionLabel() });
       return out;
     },
@@ -283,11 +286,13 @@ export function registerAllocationView(Alpine) {
     explorerPart() {
       const loaded = this.sessionsLoaded;
       return {
-        mixCls: "mpf__mixpage", assetsCol: true,
+        // A click on a sleeve opens its holdings under it (David, 9 Dec 2026).
+        mixCls: "mpf__mixpage", assetsCol: true, drawer: true,
         ring: { svg: this.ringSvg(), aria: this.ringLabel(), total: fmtPct1(this.total()).replace(".0%", "%"), centre: "Current weights" },
         cols: [{ label: "Current weights", tip: this.targetTip() }, { label: "Swarm recommendation", tip: partHelpers.recTip(this.avgTip()) }],
         rows: this.compared().map((/** @type {any} */ r) => ({
           key: r.bucket, label: r.name, hue: r.hue, pctText: fmtPct1(r.target), holds: r.holds,
+          assets: (r.items || []).map((/** @type {any} */ it, /** @type {number} */ i) => ({ key: `${it.label}-${i}`, label: it.label, sleeve: fmtPct1(it.pct), whole: fmtPct1((r.target * it.pct) / 100) })),
           cells: [partHelpers.curCell(r.target), loaded ? partHelpers.recCell(r.avg, r.target, r.diff) : { v: "" }],
         })),
         foot: { label: "Total", cells: [{ v: fmtPct1(this.total()) }, { v: loaded ? fmtPct1(this.avgTotal()) : "" }] },
@@ -416,7 +421,7 @@ export function registerAllocationView(Alpine) {
       const m = this.model();
       if (!m) return "";
       const inRange = m.changes.map((c) => this.record()[c.i]);
-      const parts = [`Target weights in force, stacked to 100%, ${fmtDay(m.from)} to ${fmtDay(m.to)}.`];
+      const parts = [`Weights in force, stacked to 100%, ${fmtDay(m.from)} to ${fmtDay(m.to)}.`];
       for (const c of inRange) parts.push(`From ${fmtDay(c.date)}: ${this.weightsText(c.weights)}.`);
       if (m.changes.length) parts.push("Use the arrow keys to step through the changes.");
       return parts.join(" ");
@@ -434,8 +439,8 @@ export function registerAllocationView(Alpine) {
     changeRows,
     // One scale for an opened change's strips (lib/weight-change.js).
     changeScale(/** @type {any} */ c) { return diffScale(changeRows(c).map((r) => r.diff)); },
-    // A row of the Target changes table opens its change under it; a second
-    // click closes it. A click on the row's link goes where it points.
+    // A row of the changes table marks its change on the chart; a second
+    // click clears it. A click on the row's link goes where it points.
     selectChange(/** @type {number} */ i) { this.selected = this.selected === i ? null : i; },
     rowClick(/** @type {MouseEvent} */ e, /** @type {number} */ i) {
       if (/** @type {HTMLElement} */ (e.target).closest("a, button")) return;
@@ -483,7 +488,13 @@ export function registerAllocationView(Alpine) {
       const on = shown.some((c) => c.i === this.selected) ? this.selected : shown[shown.length - 1]?.i;
       return i === on ? 0 : -1;
     },
-    // The Target changes table: newest first.
+    // Where a change is shown in full: the session whose Update made it, else
+    // the first session briefed with those weights. None for weights no
+    // session has been handed yet.
+    changeHref(/** @type {any} */ c) {
+      return changeSession(this.sessions, c?.date, c?.weights)?.href ?? c?.session?.href ?? null;
+    },
+    // The changes table: newest first.
     tableBuckets() { return recordBuckets(this.record()); },
     tableRows() { return this.record().map((c, i) => ({ i, c })).reverse(); },
 

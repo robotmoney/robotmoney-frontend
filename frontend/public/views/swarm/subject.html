@@ -12,15 +12,10 @@
       <div class="sv__skel-h"></div>
       <div class="sv__skel-card"></div><div class="sv__skel-card"></div>
     </div>
-    <template x-if="!loading && error">
-      <div class="rr-head">
-        <p class="sv__error" x-text="error"></p>
-        <p class="rr-links"><button type="button" class="rr-more" @click="retry()"><span>Try again</span></button> <a class="rr-lnk" href="/swarm">Swarm</a></p>
-      </div>
-    </template>
+    <template x-if="!loading && error"><div x-part:missing="missingPart()"></div></template>
 
     <template x-if="!loading && !error && subject">
-      <div>
+      <div class="rr-in">
         <nav class="rr-crumbs" aria-label="Breadcrumb">
           <a href="/swarm">Swarm</a><span aria-hidden="true">/</span>
           <span aria-current="page" x-text="subject.name"></span>
@@ -87,10 +82,10 @@
                     <span :class="phaseClass(collecting)" x-text="phaseLabel(collecting)"></span>
                   </template>
                   <template x-if="!collecting && advice(latest())">
-                    <span x-part:advice="{ call: advice(latest()), end: true, lg: true }"></span>
+                    <span x-part:advice="{ call: advice(latest()), end: true, lg: true, tip: true }"></span>
                   </template>
                   <template x-if="!collecting && !advice(latest())">
-                    <span x-part:advice="{ call: null, end: true, lg: true }"></span>
+                    <span x-part:advice="{ call: null, end: true, lg: true, tip: true }"></span>
                   </template>
                 </header>
 
@@ -348,8 +343,10 @@
                   </tr></thead>
                   <template x-for="s in sessions" :key="s.id">
                     <tbody :class="openId === s.id ? 'is-open' : ''">
-                      <tr class="mpf__chgrow sbj__row" :class="openId === s.id ? 'is-on' : ''" @click="if (!$event.target.closest('a, button')) openRow(s, $event)">
-                        <th scope="row"><button type="button" class="mpf__rowpick" :aria-expanded="openId === s.id ? 'true' : 'false'" :aria-controls="`sess-${s.id}`" @click="openRow(s, $event)"><span class="mpf__chev" aria-hidden="true"></span><span x-text="fmtDay(whenOf(s))"></span></button></th>
+                      <tr class="sbj__row">
+                        <!-- Its day links to the session, which shows it in full
+                             (David, 9 Dec 2026: no row opens under itself). -->
+                        <th scope="row"><a class="rr-lnk" :href="sessionHref(s)" x-text="fmtDay(whenOf(s))"></a></th>
                         <td class="sma__part"><span x-text="participation(s, s.takeCount ?? stanceDots(s).n).text"></span><template x-if="participation(s, s.takeCount ?? stanceDots(s).n).share"><small x-text="participation(s, s.takeCount ?? stanceDots(s).n).share"></small></template></td>
                         <td class="sbj__leancell">
                           <template x-if="swarmView(s)"><span><span x-text="swarmView(s)"></span><small x-text="leanCount(s)"></small></span></template>
@@ -364,32 +361,6 @@
                           <template x-if="!advice(s)"><span class="rm-tip rm-tip--label rm-tip--end sbj__muted"><button class="rm-tip__btn rm-tip__btn--text" type="button">No judgement</button><span class="rm-tip__bub" role="tooltip" x-text="noJudgementTip()"></span></span></template>
                         </td>
                       </tr>
-                      <template x-if="openId === s.id || folding === s.id">
-                        <tr class="mpf__detailrow"><td colspan="5" :id="`sess-${s.id}`">
-                          <div class="mpf__chg sbj__chg" :class="openId === s.id ? '' : 'is-folding'" :aria-hidden="openId === s.id ? null : 'true'" role="region" :aria-label="`Session of ${fmtDay(whenOf(s))}`"><div class="mpf__chgin">
-                            <div class="sbj__chg-top">
-                              <div class="sbj__tally">
-                                <template x-if="stanceTally(s).length">
-                                  <span class="sbj__seat-dots" role="img" :aria-label="stanceTally(s).map((t) => `${t.n} ${t.key}`).join(', ')">
-                                    <template x-for="d in tallyDots(s)" :key="d.key"><i class="is-filed" :style="`background:${d.color}`"></i></template>
-                                  </span>
-                                </template>
-                                <template x-for="t in stanceTally(s)" :key="t.key"><span class="sbj__tally-i"><b x-text="t.n"></b><span x-text="t.key"></span></span></template>
-                                <template x-if="confOf(s)"><span class="sbj__tally-i sbj__tally-conf"><b x-text="confOf(s)"></b><span>mean self-rated confidence</span></span></template>
-                              </div>
-                              <a class="sbj__bar-lnk" :href="sessionHref(s)">See full session &rarr;</a>
-                            </div>
-                            <template x-if="recLead(s)"><p class="sbj__chg-lede" x-text="recLead(s)"></p></template>
-                            <template x-if="!recLead(s)"><p class="rr-note" x-text="advice(s) ? 'The judge recorded no reasoning.' : 'No judgement on this session.'"></p></template>
-                            <template x-if="openQuestions(s).length">
-                              <div>
-                                <p class="rr-k">Where the analysts split</p>
-                                <ul class="sbj__rec-list sbj__splits"><template x-for="(q, i) in openQuestions(s)" :key="i"><li x-text="q"></li></template></ul>
-                              </div>
-                            </template>
-                          </div></div>
-                        </td></tr>
-                      </template>
                     </tbody>
                   </template>
                 </table>

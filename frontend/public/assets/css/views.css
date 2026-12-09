@@ -536,7 +536,7 @@ a.rv__ind-name:hover .rv__ind-info { color: var(--color-text); }
 .stance--bullish { color: var(--color-accent); background: rgba(0,229,255,0.1); }
 .stance--constructive { color: var(--color-green); background: rgba(16,185,129,0.1); }
 .stance--neutral { color: var(--color-text-muted); background: rgba(255,255,255,0.05); }
-.stance--cautious { color: var(--color-warm); background: rgba(232,166,64,0.1); }
+.stance--cautious { color: #e3c341; background: rgba(227,195,65,0.1); }
 .stance--bearish { color: var(--color-warn); background: rgba(255,102,68,0.1); }
 
 /* swarm port: feed, member detail, session detail */
@@ -572,6 +572,11 @@ a.rv__ind-name:hover .rv__ind-info { color: var(--color-text); }
    its rows changed the width of the site. The modifier now means only "no
    hero above this, so start lower". */
 .sv__body--narrow { padding-top: 8rem; }
+/* A body that opens with a facts strip under the artwork (.rr-meta--art):
+   the strip sits on the artwork's rule; what shows before it loads keeps the
+   usual space. */
+.sv__body--art { padding-top: 0; }
+.sv__body--art > .sv__skel, .sv__body--art > .sv__error { margin-top: 3rem; }
 /* No measure cap. A capped paragraph in a full-width band leaves a hole on the
    right that reads as an unfinished layout rather than as a choice (cab327fe,
    on /allocation). --compact carried a second, tighter cap on top of this one,
@@ -1829,15 +1834,37 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
    quiet mono word beside what it copies, brighter on hover, reading
    "Copied" for two seconds. The label keeps the longer word's width so the
    row never moves (David, 5 Dec). Same look as the footer's and the docs'. */
-.rr-copy { display: inline-flex; align-items: center; border: 0; border-radius: 0; background: none; padding: 0.25rem 0; min-height: 0;
-  font-family: var(--font-mono); font-size: 0.6875rem; font-weight: 400; text-transform: uppercase; letter-spacing: 0.08em;
+.rr-copy { display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; flex: none;
+  border: 0; border-radius: 0; background: none; padding: 0; min-height: 0; vertical-align: middle;
   color: var(--color-text-muted); cursor: pointer; transition: color 160ms var(--ease-out-expo); }
+/* An icon, never the word (David, 9 Dec 2026): the tokenomics card's copy
+   glyph, a tick for two seconds once copied, so the state is not colour-only.
+   Drawn as a mask in the text colour. The word stays for assistive tech, and
+   the global handler (main.js) still swaps it to "Copied". */
+.rr-copy::before { content: ""; width: 14px; height: 14px; background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000'%3E%3Crect x='5.5' y='5.5' width='9' height='9'/%3E%3Cpath d='M11 3.5H2.5v8.5'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000'%3E%3Crect x='5.5' y='5.5' width='9' height='9'/%3E%3Cpath d='M11 3.5H2.5v8.5'/%3E%3C/svg%3E") center / contain no-repeat; }
+.rr-copy.is-copied::before { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5'%3E%3Cpath d='M2.5 8.5l4 4 7-9'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5'%3E%3Cpath d='M2.5 8.5l4 4 7-9'/%3E%3C/svg%3E"); }
+.rr-copy > span { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .rr-copy:hover, .rr-copy:focus-visible { color: var(--color-text); }
-.rr-copy.is-copied { color: var(--color-text-soft); }
-.rr-copy > span:last-child { min-width: 6ch; text-align: left; }
+.rr-copy.is-copied { color: var(--color-text); }
 .rr-meta__i i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
 /* The live mark stays square beside the round regime dot it would inherit. */
 .rr-meta__i .rm-pulse { width: 0.4rem; height: 0.4rem; border-radius: 0; }
+/* On a phone the strip is two columns, each fact its label over its value
+   (David, 9 Dec 2026): its height is set by how many facts it holds, not by
+   how long their values run, so nothing below moves when they arrive (CLS
+   0.18 on /model-portfolio before). A list (a referral code with its copy,
+   the absent analysts) takes the full row. */
+@media (max-width: 640px) {
+  .rr-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 0.875rem 1rem; }
+  .rr-meta__i { flex-wrap: wrap; align-items: center; row-gap: 0.25rem; min-width: 0; white-space: normal; }
+  .rr-meta__i > span:first-of-type { flex-basis: 100%; }
+  /* A fact led by its mark (a member's Active pulse) keeps the mark beside
+     its word. */
+  .rr-meta__i:has(> i:first-child) > span:first-of-type { flex-basis: auto; }
+  .rr-meta__i--list, .rr-meta__i--wide { grid-column: 1 / -1; }
+  .rr-meta__lnk { grid-column: 1 / -1; margin-left: 0; }
+}
 .rr-meta__lnk { position: relative; margin-left: auto; }
 /* A 13px (i) and a 21px link are too small to hit on a phone, and the tip is
    the only way to learn what a figure means: each gets an invisible tap area. */
@@ -1965,6 +1992,16 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
    row. It holds the body's height so the disclaimer and footer do not ride
    up under one line. */
 .rr-missing { min-height: 50vh; }
+.rr-missing--inline { min-height: 0; padding-block: 2rem 1rem; }
+/* Content arrives, it does not jump in (David, 9 Dec 2026): what replaces a
+   skeleton, or a page's missing state, fades up 4px. Opacity and transform
+   only, so nothing reflows. */
+/* `backwards`, never `both`: a transform animation still in effect after it
+   ends makes the element the containing block of every position: fixed
+   tooltip inside it, which then opens off screen. */
+.rr-in { animation: rr-in 280ms var(--ease-out-expo) backwards; }
+@keyframes rr-in { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { .rr-in { animation: none; } }
 .rr-missing .rr-head { padding-bottom: 0; }
 .rr-missing__acts { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 2.25rem; }
 .rr-missing__acts .rr-cta { display: inline-flex; min-width: 15rem; margin-top: 0; background: none; line-height: 1.5; cursor: pointer; text-decoration: none; }
@@ -2264,7 +2301,9 @@ a.sv__vfy { text-decoration: none; }
    ring's arcs recede around the sleeve in focus, and its centre names it. */
 .rr-ring circle[data-sleeve] { cursor: pointer; transition: opacity 240ms var(--ease-out-expo); }
 .rr-ring circle.is-muted { opacity: 0.26; }
-.rr-ring figcaption span { max-width: 7.5rem; }
+/* The centre's name sits inside the hole (David, 9 Dec 2026): two lines
+   rather than one that touches the ring ("Swarm / recommendation"). */
+.rr-ring figcaption span { max-width: 6.25rem; margin-inline: auto; }
 .rr-legend__row { width: 100%; display: grid; grid-template-columns: 0.5rem minmax(0, 1fr) auto auto; align-items: baseline; column-gap: 0.75rem;
   padding: 0.75rem 0.5rem; background: transparent; border: 1px solid transparent; border-bottom-color: var(--color-border);
   color: var(--color-text); font: inherit; font-size: 0.875rem; text-align: left; cursor: pointer;
@@ -2310,27 +2349,29 @@ a.sv__vfy { text-decoration: none; }
 .rr-legend__row.is-muted { opacity: 0.55; }
 .rr-legend__row.is-active { background: var(--color-surface); border-color: var(--color-border); opacity: 1; }
 .rr-legend__row:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
-/* The breakdown drawer: always mounted, its height on a 0fr/1fr grid row.
-   Opens in 300ms, closes at ~75% of that. */
-.rr-x__drawer { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 225ms var(--ease-out-expo); }
-.rr-x__drawer.is-open { grid-template-rows: 1fr; transition-duration: 300ms; }
-.rr-x__clip { overflow: hidden; min-height: 0; }
-/* Once open, the drawer stops clipping, so the (i) tip in the panel head can
-   open over the page. The clip is only there for the 0fr/1fr animation: it
-   comes off after the 300ms open and is back the instant the drawer closes. */
-@keyframes rr-unclip { to { overflow: visible; } }
-.rr-x__drawer.is-open .rr-x__clip { animation: rr-unclip 0s linear 300ms forwards; }
-.rr-x__panel { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--color-border);
-  opacity: 0; transition: opacity 200ms var(--ease-out-expo); }
-.rr-x__drawer.is-open .rr-x__panel { opacity: 1; }
-/* Between two sleeves: out in SWAP_MS (lib/sleeve-explorer.js), then in. */
-.rr-x[data-swap] .rr-x__drawer.is-open .rr-x__panel { opacity: 0; transition-duration: 80ms; }
-.rr-x__head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: 0.75rem; }
-.rr-x__head p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; margin: 0; font-size: 0.875rem; }
-.rr-x__head p i { width: 0.5rem; height: 0.5rem; align-self: center; }
-.rr-x__head p b { font-weight: 500; }
-/* The meta line, not the tip beside the name: a bubble wears its own skin. */
-.rr-x__head p > span:not(.rm-tip) { font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); }
+/* A sleeve's holdings, opened under its row inside the table (David, 9 Dec
+   2026): its name and its weight in the whole portfolio, in the sleeve's
+   colour. Each row grows from no height on a 0fr/1fr grid and fades in a
+   beat after the one above; closing folds them away together (lib/fold.js
+   keeps them drawn for it). The cells keep no padding of their own, so the
+   row's height is its content's. */
+.rr-x__sub > th, .rr-x__sub > td { padding-block: 0; border-top: 0; border-bottom: 0; font-size: 0.8125rem; font-weight: 400; color: var(--color-text-soft); }
+.rr-x__fold { display: grid; grid-template-rows: 1fr; }
+.rr-x__fold > div { overflow: hidden; min-height: 0; }
+.rr-x__fold > div > * { display: inline-block; padding-block: 0.5rem; }
+.rr-x__group.is-open .rr-x__fold { animation: rr-fold-in 320ms var(--ease-out-expo) both, rr-fade-in 260ms var(--ease-out-expo) calc(60ms + var(--i, 0) * 40ms) both; }
+.rr-x__group.is-folding .rr-x__fold { animation: rr-fold-out 240ms cubic-bezier(0.4, 0, 0.2, 1) both; }
+@keyframes rr-fold-in { from { grid-template-rows: 0fr; } to { grid-template-rows: 1fr; } }
+@keyframes rr-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes rr-fold-out { from { grid-template-rows: 1fr; opacity: 1; } to { grid-template-rows: 0fr; opacity: 0; } }
+.rr-x__group.is-open .rr-x__sub:last-child > * { border-bottom: 1px solid var(--color-border); }
+.rr-x__group.is-open > tr:first-child > *, .rr-x__group.is-folding > tr:first-child > * { border-bottom-color: transparent; }
+.rr-x__subname { display: inline-flex; align-items: baseline; gap: 0.5rem; padding-left: 1.25rem; }
+.rr-x__subname > i { width: 0.375rem; height: 0.375rem; align-self: center; }
+.rr-x__subnote .rr-x__fold > div { padding: 0.5rem 0 0.5rem 2rem; color: var(--color-text-muted); white-space: normal; }
+.rr-x__group { transition: background-color 240ms var(--ease-out-expo); }
+.rr-x__group.is-open { background: color-mix(in srgb, var(--color-surface) 55%, transparent); }
+@media (prefers-reduced-motion: reduce) { .rr-x__group.is-open .rr-x__fold, .rr-x__group.is-folding .rr-x__fold { animation: none; } .rr-x__group { transition: none; } }
 /* A session's action on a position. Direction by glyph first, colour second,
    the delta convention: adding reads green, trimming reads warn, a rotation
    and a hold stay neutral. Fixed width so the figures align down the legend. */
@@ -2340,12 +2381,8 @@ a.sv__vfy { text-decoration: none; }
 .rr-act[class*="is-add"], .rr-act[class*="is-buy"], .rr-act[class*="is-increase"], .rr-act[class*="is-accumulate"] { color: var(--color-green); }
 .rr-act[class*="is-trim"], .rr-act[class*="is-reduce"], .rr-act[class*="is-sell"], .rr-act[class*="is-exit"], .rr-act[class*="is-cut"] { color: var(--color-warn); }
 .rr-x__why { margin: 0; font-size: 0.875rem; line-height: 1.6; color: var(--color-text-soft); }
-.rr-x__assets { min-width: 0; }
-.rr-x__assets th, .rr-x__assets td { padding: 0.5625rem 0.5rem; font-size: 0.75rem; }
-.rr-x__assets tbody th { font-weight: 400; font-size: 0.75rem; }
-.rr-x__assets tbody th i { display: inline-block; width: 0.4375rem; height: 0.4375rem; margin-right: 0.5rem; }
 @media (prefers-reduced-motion: reduce) {
-  .rr-ring circle[data-sleeve], .rr-legend__row, .rr-x__drawer, .rr-x__panel { transition: none; }
+  .rr-ring circle[data-sleeve], .rr-legend__row { transition: none; }
 }
 .rr-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
@@ -2419,16 +2456,21 @@ a.sv__vfy { text-decoration: none; }
    - Hold is the full-contrast text colour: settled, the targets stay. Not
      grey, and never green: green would read as money, and a stance colour as
      a view (David, 30 Nov 2026, RM-224).
-   - Pending is the warm amber every session in progress wears, with its
-     pulsing mark and a dashed outline: still to come. */
-.rr-advice-badge--update { border-color: color-mix(in srgb, var(--color-beacon) 45%, transparent); color: var(--color-beacon); }
+   - Pending wears the in-progress mark every session in progress wears
+     (David, 9 Dec 2026, option B of the badge review): soft words, a dashed
+     outline and three squares lighting in turn (components.css .rm-steps),
+     no hue, so it never reads as Cautious or as a call. */
+/* A decided advice is SOLID (David, 9 Dec 2026), a stance and a pending
+   advice outlined: the fill, not only the colour, tells a call from a
+   reading. Update is the brightest plane, white, its Beacon dot the one
+   warm point (Beacon stays a point, never a fill); Hold a slate plane with
+   white words. */
+.rr-advice-badge--update { background: var(--color-text); border-color: var(--color-text); color: var(--color-void); font-weight: 500; }
 .rr-advice-badge--update i { background: var(--color-beacon); }
-.rr-advice-badge--hold { border-color: color-mix(in srgb, var(--color-text) 55%, transparent); color: var(--color-text); }
+.rr-advice-badge--hold { background: var(--color-border-light); border-color: var(--color-border-light); color: var(--color-text); font-weight: 500; }
 .rr-advice-badge--hold i { background: var(--color-text); }
-.rr-advice-badge--pending { border-style: dashed; border-color: color-mix(in srgb, var(--color-warm) 55%, transparent); color: var(--color-warm); }
-.rr-advice-badge--pending i { position: relative; background: var(--color-warm); }
-.rr-advice-badge--pending i::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--color-warm); border-radius: inherit; animation: rm-collecting 1.6s ease-out infinite; }
-@media (prefers-reduced-motion: reduce) { .rr-advice-badge--pending i::after { animation: none; transform: scale(1.9); opacity: 0.32; } }
+.rr-advice-badge--pending { border-style: dashed; border-color: var(--color-text-muted); color: var(--color-text-soft); }
+.rr-advice-badge--pending i, .sv__stance-badge i.rm-steps { border-radius: 0; width: 18px; height: 4px; margin-top: 0; }
 /* A record card's reason to hold, over the judge's own words. */
 .rr-advice__why { margin: 0 0 0.5rem; font-size: 0.875rem; color: var(--color-text); }
 .rr-advice .rr-list { margin-top: 0.5rem; }
@@ -2899,8 +2941,8 @@ a.sv__vfy { text-decoration: none; }
    /model-portfolio draws its targets, David 8 Dec), the judge's call beside
    them, then the signed views. */
 .sma__live { margin: 0 0 1.75rem; }
-.sma__lead { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 17rem); gap: 1.5rem 2.75rem; align-items: center; }
-.sma__call { padding-left: 2.75rem; border-left: 1px solid var(--color-border); }
+.sma__lead { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 20rem); gap: 1.5rem 2.5rem; align-items: center; }
+.sma__call { padding-left: 2.5rem; border-left: 1px solid var(--color-border); }
 .sma__call .rr-advice__l { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin: 0; }
 .sma__call .rr-note { margin-top: 0.75rem; }
 .sma__quote { margin: 0.875rem 0 0; font-size: 0.9375rem; line-height: 1.6; color: var(--color-text); }
@@ -3106,7 +3148,10 @@ a.sv__vfy { text-decoration: none; }
   border-bottom: 1px solid var(--color-border); background: var(--color-void); }
 .mpf .a2-hero__viz { position: absolute; inset: 0; z-index: 0; }
 /* The hero's own rule closes it; the strip under it draws no second line. */
-.mpf .a2-hero + .mpf__body .mpf__meta, .vlt .a2-hero + .vlt__body .vlt__meta { border-top: 0; padding-top: 1.125rem; }
+/* A facts strip right under a page's artwork takes the artwork's bottom rule
+   as its top, one line, never two (David, 9 Dec 2026): /model-portfolio, the
+   vault and /swarm sit the same. */
+.mpf .a2-hero + .mpf__body .mpf__meta, .vlt .a2-hero + .vlt__body .vlt__meta, .rr-meta--art { border-top: 0; padding-top: 1.125rem; }
 .mpf .a2-hero__viz svg { display: block; width: 100%; height: 100%; }
 .mpf .a2-hero__inner { position: relative; z-index: 2; width: 100%; max-width: 80rem; margin-inline: auto; padding: 7rem 1.5rem 2.5rem; box-sizing: border-box; }
 .mpf .a2-hero__title { margin: 0 0 1.25rem; }
@@ -3560,6 +3605,9 @@ a.sv__vfy { text-decoration: none; }
 /* ── Shared patterns (RM-225, the 30 Nov swarm handoff) ─────────────────────
    A badge that explains itself on hover: the tooltip's button, drawn as the
    badge and nothing else. */
+/* A badge sits the same with a tip or without (plain under a label): the
+   box the tip's wrapper gives it, so a strip's items keep one line. */
+.rr-badgetip { display: inline-flex; vertical-align: middle; line-height: 1; }
 .rr-badgebtn { width: auto; height: auto; display: inline-flex; padding: 0; border: 0; border-radius: 0; background: none; cursor: help; text-decoration: none; }
 
 
@@ -3567,25 +3615,31 @@ a.sv__vfy { text-decoration: none; }
 .sw__sub { font-family: var(--font-sans); font-size: 0.8125rem; letter-spacing: 0; text-transform: none; }
 .sw__asides { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; }
 .sw__blurb { display: block; margin-top: 0.25rem; font-size: 0.8125rem; font-weight: 400; color: var(--color-text-soft); }
-/* The model portfolio in one row (David, 8 Dec 2026: one heading, no
-   competing strips), laid out as its subject page's (.sma__lead): the
-   swarm recommendation against the targets, a ring and a table, then the
-   latest session's facts in one column, each key against its value. */
-.sw__call-h { margin: 0 0 0.375rem; font-size: 0.9375rem; line-height: 1.5; }
-.sw__facts > div { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; padding: 0.625rem 0; font-size: 0.875rem; }
-.sw__facts dd { text-align: right; }
-/* A badge keeps the table's height: the row's line height would add 7px. */
-.sw__facts .sv__stance-badge { line-height: 1; }
-/* Under the table (641 to 1120px, where .sma__lead stacks) the facts read
-   across, key over value, rather than a key and its value a page apart. */
+/* THE DECISION PANEL (views/_parts.html "decision"), beside a ring and its
+   table on /swarm, the subject page and the session page: one row a label
+   and its value, every label one line (David, 9 Dec 2026), the badges at the
+   table's row height. */
+.rr-decide__dl { margin: 0; }
+.rr-decide__dl > div { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0.75rem; min-height: 2.75rem; padding: 0.375rem 0; border-bottom: 1px solid var(--color-border); font-size: 0.875rem; }
+.rr-decide__dl dt { color: var(--color-text-soft); white-space: nowrap; }
+.rr-decide__dl dd { margin: 0; text-align: right; color: var(--color-text); }
+.rr-decide__dl .sv__stance-badge { line-height: 1; }
+.rr-decide__num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.rr-decide .rr-note { margin-top: 0.75rem; }
+.rr-decide .rr-said { margin-top: 1rem; }
+.rr-decide__more { display: inline-block; margin-top: 1.25rem; }
+/* Under the table (641 to 1120px, where .sma__lead stacks) the rows read
+   across, label over value, rather than a label and its value a page apart. */
 @media (min-width: 641px) and (max-width: 1120px) {
-  .sw__facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 1.5rem; }
-  .sw__facts > div { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0.375rem; padding: 0.25rem 0 0; border-bottom: 0; }
-  .sw__facts dd { text-align: left; }
+  .rr-decide__dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 0.75rem 1.5rem; }
+  .rr-decide__dl > div { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0.375rem; min-height: 0; padding: 0; border-bottom: 0; }
+  .rr-decide__dl dd { text-align: left; }
 }
-.sw__num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .sw__judges { margin-top: 2.25rem; }
 .sw__join { display: flex; align-items: center; }
+/* Join: the rule sits by the button, so the description keeps the width
+   (David, 9 Dec 2026), not half the page. */
+@media (min-width: 861px) { .sw__joinsplit { grid-template-columns: minmax(0, 1fr) auto; } }
 /* The advice sentence fits two lines (RM-225: widen before a third). */
 .sw .rm-tip__bub { width: min(24rem, 80vw); max-width: min(24rem, calc(100vw - 2rem)); }
 /* A name, an operator and a header stay on one line; the lens wraps. */
@@ -3742,6 +3796,12 @@ a.sv__vfy { text-decoration: none; }
 .mb__id { white-space: normal; overflow-wrap: anywhere; }
 .mb__advice { display: flex; flex-direction: column; gap: 0.5rem; }
 .mb__advice .rr-advice-badge { margin-right: 0.375rem; }
+/* An analyst's stances: the scale in order, its count beside each; one it
+   never took recedes (David, 9 Dec 2026). */
+.mb__stances > span:not(.rr-note) { display: flex; align-items: center; gap: 0.625rem; }
+.mb__stances .is-none { opacity: 0.45; }
+.mb__stance-n { font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-soft); }
+.mb__stances .rr-note { margin: 0.25rem 0 0; }
 @media (max-width: 640px) {
   .mb .mb__wide { display: none; }
   .mb .mb__table { min-width: 0; }

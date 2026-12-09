@@ -127,6 +127,16 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
     ...sessionTakes(),
     loading: true,
     error: "",
+    missingPart() {
+      const nf = !this.subject;
+      return {
+        crumbs: [{ label: "Swarm", href: "/swarm" }, { label: "Subject" }],
+        title: nf ? "Subject not found" : `${this.subject.name} unavailable`,
+        line: nf ? "No subject the swarm reviews is recorded at this address." : "Its sessions could not be loaded. Try again in a moment.",
+        retry: () => this.retry(),
+        acts: [{ label: "See the swarm", href: "/swarm" }],
+      };
+    },
     subject: /** @type {any} */ (null),
     // Genuine readings of the book, oldest first.
     snapshots: /** @type {any[]} */ ([]),

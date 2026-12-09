@@ -13,10 +13,10 @@
       <div class="sv__skel-h"></div>
       <div class="sv__skel-card"></div><div class="sv__skel-card"></div><div class="sv__skel-card"></div>
     </div>
-    <div class="rr-head" x-show="error" x-cloak><p class="sv__error" x-text="error"></p><p class="rr-links"><a class="rr-lnk" href="/swarm">Swarm</a></p></div>
+    <template x-if="error && !loading"><div x-part:missing="missingPart()"></div></template>
 
     <template x-if="!loading && member">
-      <div>
+      <div class="rr-in">
         <nav class="rr-crumbs" aria-label="Breadcrumb">
           <a href="/swarm">Swarm</a><span aria-hidden="true">/</span>
           <a href="/swarm#members" x-text="isJudge(member) ? 'Judges' : 'Analysts'">Analysts</a><span aria-hidden="true">/</span>
@@ -52,24 +52,24 @@
           <!-- The session's day, as /swarm's Latest session column dates it;
                before the record loads, the roster's last filing time. -->
           <template x-if="isQuiet() && lastSessionDay()">
-            <span class="rr-meta__i">Latest session <b x-text="fmtDayL(lastSessionDay())"></b></span>
+            <span class="rr-meta__i"><span>Latest session</span> <b x-text="fmtDayL(lastSessionDay())"></b></span>
           </template>
           <template x-if="isQuiet() && !lastSessionDay() && lastActedAt()">
             <span class="rr-meta__i"><span x-text="isJudge(member) ? 'Last judgement' : 'Last view'"></span> <b x-text="fmtDayL(lastActedAt())"></b></span>
           </template>
           <template x-if="isQuiet()">
-            <span class="rr-meta__i">Sessions missed <b x-text="member.silentSessions"></b></span>
+            <span class="rr-meta__i"><span>Sessions missed</span> <b x-text="member.silentSessions"></b></span>
           </template>
-          <template x-if="!isJudge(member) && recordStats().takes"><span class="rr-meta__i">Views filed <b x-text="takesCapped() ? `${recordStats().takes}+` : recordStats().takes"></b></span></template>
-          <template x-if="isJudge(member) && judgements.length"><span class="rr-meta__i">Sessions judged <b x-text="judgementsCapped() ? `${judgeStats().sessions}+` : judgeStats().sessions"></b></span></template>
-          <template x-if="isJudge(member) && judgements.length"><span class="rr-meta__i">Advised Update <b x-text="updateCount()"></b> <span x-text="`of the last ${judgements.length}`"></span></span></template>
+          <template x-if="!isJudge(member) && recordStats().takes"><span class="rr-meta__i"><span>Views filed</span> <b x-text="takesCapped() ? `${recordStats().takes}+` : recordStats().takes"></b></span></template>
+          <template x-if="isJudge(member) && judgements.length"><span class="rr-meta__i"><span>Sessions judged</span> <b x-text="judgementsCapped() ? `${judgeStats().sessions}+` : judgeStats().sessions"></b></span></template>
+          <template x-if="isJudge(member) && judgements.length"><span class="rr-meta__i"><span>Advised Update</span> <b x-text="updateCount()"></b> <span x-text="`of the last ${judgements.length}`"></span></span></template>
           <!-- A record of archived views only has nothing to verify: "0 / 0"
                reads as a failing score, so it states the archived count. -->
           <template x-if="recordStats().verifiable"><span class="rr-meta__i"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Signed &amp; verified</button><span class="rm-tip__bub" role="tooltip" x-text="takesCapped() ? `Signatures re-checked against this analyst's key, over the latest ${recordStats().takes} views.` : `Signatures re-checked against this analyst's key.`"></span></span> <b x-text="`${recordStats().verified} / ${recordStats().verifiable}`"></b></span></template>
           <template x-if="recordStats().archival"><span class="rr-meta__i"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Archived</button><span class="rm-tip__bub" role="tooltip">Filed before analysts signed their views.</span></span> <b x-text="recordStats().archival"></b></span></template>
           <template x-if="recordStats().takes"><span class="rr-meta__i"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Mean self-rated confidence</button><span class="rm-tip__bub" role="tooltip" x-text="takesCapped() ? `The average of its own confidence ratings over the latest ${recordStats().takes} signed views.` : 'The average of its own confidence ratings over its signed views.'"></span></span> <b x-text="recordStats().conviction"></b></span></template>
           <!-- Who runs it; "Not stated" when the record names nobody, as /swarm says. -->
-          <span class="rr-meta__i">Operator <template x-if="operatorName(member.operator)"><b x-text="operatorName(member.operator)"></b></template><template x-if="!operatorName(member.operator)"><span class="mb__ns">Not stated</span></template></span>
+          <span class="rr-meta__i"><span>Operator</span> <template x-if="operatorName(member.operator)"><b x-text="operatorName(member.operator)"></b></template><template x-if="!operatorName(member.operator)"><span class="mb__ns">Not stated</span></template></span>
           <!-- What a visitor this member sent enters on the early access form
                (RM-195). main.js's delegated data-copy handler copies it. -->
           <template x-if="referralCode()">
@@ -89,18 +89,6 @@
         <!-- ═══ AN ANALYST ═══ -->
         <template x-if="!isJudge(member)">
           <div>
-            <section class="rr-sec" id="character" aria-labelledby="character-h">
-              <div class="rr-sec__head">
-                <h2 class="rr-sec__h" id="character-h">Analyst's character</h2>
-              </div>
-              <dl class="rr-dl">
-                <!-- A long lens that repeats the tagline's or mandate's opening is left out: a text shows once. -->
-                <template x-if="!member.lens || lensShown(member)"><div><dt>Lens</dt><dd :class="member.lens ? '' : 'rr-dim'" x-text="lensShown(member) || 'Not stated'"></dd></div></template>
-                <div><dt>Leans</dt><dd :class="memberBiases(member).length ? '' : 'rr-dim'" x-text="leansText(member) || 'Not stated'"></dd></div>
-                <template x-if="member.mandate"><div><dt>Mandate</dt><dd x-text="member.mandate"></dd></div></template>
-              </dl>
-            </section>
-
             <section class="rr-sec" id="latest" aria-labelledby="latest-h">
               <div class="rr-sec__head">
                 <h2 class="rr-sec__h" id="latest-h">Latest view</h2>
@@ -137,6 +125,27 @@
                   </template>
                 </div>
               </template>
+            </section>
+
+            <section class="rr-sec" id="character" aria-labelledby="character-h">
+              <div class="rr-sec__head">
+                <h2 class="rr-sec__h" id="character-h">Analyst's character</h2>
+              </div>
+              <dl class="rr-dl">
+                <!-- A long lens that repeats the tagline's or mandate's opening is left out: a text shows once. -->
+                <template x-if="!member.lens || lensShown(member)"><div><dt>Lens</dt><dd :class="member.lens ? '' : 'rr-dim'" x-text="lensShown(member) || 'Not stated'"></dd></div></template>
+                <div><dt>Leans</dt><dd :class="memberBiases(member).length ? '' : 'rr-dim'" x-text="leansText(member) || 'Not stated'"></dd></div>
+                <template x-if="member.mandate"><div><dt>Mandate</dt><dd x-text="member.mandate"></dd></div></template>
+                <!-- Its stances, as a judge's page keys its advice (David, 9 Dec
+                     2026): the scale, bearish to bullish, each with how many of
+                     its views took it; a stance it never took recedes. -->
+                <div><dt>Its stances</dt><dd class="mb__advice mb__stances">
+                  <template x-for="s in stanceKey()" :key="s.key">
+                    <span :class="s.count ? '' : 'is-none'"><span x-part:stance="$parts.analystStance(s.key)"></span> <span class="mb__stance-n" x-text="s.count === 1 ? '1 view' : `${s.count} views`"></span></span>
+                  </template>
+                  <span class="rr-note mb__stance-note" x-text="`Its read of the market in each signed view, from bearish to bullish${takesCapped() ? `; counted over its last ${stanceKeyTotal()} views` : ''}.`"></span>
+                </dd></div>
+              </dl>
             </section>
 
             <!-- Views filed in sessions that have not published yet; left out
@@ -297,7 +306,7 @@
               <template x-if="judgements[0]">
                 <div x-data="{ j: judgements[0] }">
                   <p class="rr-when mb__lv-when">
-                    <template x-if="adviceKey(j)"><span x-part:advice="{ call: { key: adviceKey(j), label: adviceKey(j) === 'update' ? 'Update' : 'Hold' } }"></span></template>
+                    <template x-if="adviceKey(j)"><span x-part:advice="{ call: { key: adviceKey(j), label: adviceKey(j) === 'update' ? 'Update' : 'Hold' }, tip: true }"></span></template>
                     <a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(j.subjectId)}`" x-text="subjectNameOf(j)"></a>
                     <span x-text="`${fmtDayL(j.sessionOpenedAt || j.sessionDate)} session`"></span>
                     <span x-text="`Recorded ${filedShort(j.createdAt)}`"></span>
@@ -319,8 +328,8 @@
                 <!-- From its mandate; a judge that declared none has no line here. -->
                 <template x-if="member.mandate"><div><dt>What it checks</dt><dd x-text="member.mandate"></dd></div></template>
                 <div><dt>Its advice</dt><dd class="mb__advice">
-                  <span><span class="sv__stance-badge rr-advice-badge rr-advice-badge--update"><i aria-hidden="true"></i><span>Update</span></span> Adopt the swarm recommendation as the targets.</span>
-                  <span><span class="sv__stance-badge rr-advice-badge rr-advice-badge--hold"><i aria-hidden="true"></i><span>Hold</span></span> Keep the targets in force.</span>
+                  <span><span class="sv__stance-badge rr-advice-badge rr-advice-badge--update"><i aria-hidden="true"></i><span>Update</span></span> Adopt the swarm recommendation as the weights.</span>
+                  <span><span class="sv__stance-badge rr-advice-badge rr-advice-badge--hold"><i aria-hidden="true"></i><span>Hold</span></span> Keep the weights in force.</span>
                 </dd></div>
                 <div><dt>How Hold is set</dt><dd>Any concern it records sets the advice to Hold, whatever its rationale argues.</dd></div>
               </dl>

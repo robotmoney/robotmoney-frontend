@@ -161,7 +161,7 @@ test("a signed view with no brief to set its weights against draws them alone", 
   await expect(section.locator(".rr-ring circle[data-sleeve]")).toHaveCount(4);
   await expect(section.locator(".rr-ring figcaption")).toHaveText(/^100%\s*Athena$/);
   const weights = section.locator(".tk__weights");
-  await expect(weights.locator("thead th")).toHaveText([/^Sleeve$/, /^Athena weights/]);
+  await expect(weights.locator("thead th")).toHaveText([/^Sleeve$/, /^Analyst recommendation/]);
   await expect(weights.locator("thead th").nth(1).locator(".rm-tip__bub")).toHaveText("The weights Athena filed in this signed view.");
   const rows = weights.locator("tbody tr");
   await expect(rows.locator("th")).toHaveText(["Risk-off assets", "Small Cap Tokens", "Crypto", "US equities"]);

@@ -51,6 +51,8 @@ export function actionLabel(action) {
   return glyph + a;
 }
 
+import { watchFold } from "./fold.js";
+
 export function sleeveExplorer() {
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let intent;
@@ -65,6 +67,12 @@ export function sleeveExplorer() {
   return {
     /** @type {string | null} */
     pinned: null,
+    // The sleeve just closed, while its holdings fold away (lib/fold.js):
+    // its rows stay drawn for the fold, then go, so a shut table holds only
+    // its sleeves.
+    /** @type {string | null} */
+    folding: null,
+    init() { watchFold(this, "pinned"); },
     /** @type {string | null} */
     hovered: null,
     // The sleeve the panel last showed, kept through the closing animation.
@@ -93,7 +101,7 @@ export function sleeveExplorer() {
       if (host.hasBook && host.hasBook()) return "";
       const r = host.explorerRows().find((/** @type {any} */ x) => x.was != null);
       // RM-97: what is held now is Actual, as /allocation's Vaults table names it.
-      return r ? (r.basis === "book" ? "Actual" : "Target") : "";
+      return r ? (r.basis === "book" ? "Actual" : "Weight") : "";
     },
     // What the breakdown panel draws: the active sleeve, or the one it is
     // closing on.

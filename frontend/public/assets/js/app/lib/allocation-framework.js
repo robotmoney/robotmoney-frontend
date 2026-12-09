@@ -73,7 +73,7 @@ export function allocationFramework() {
     allocationTitle() {
       return this.allocationIsFromSession()
         ? "Latest swarm recommendation"
-        : "Target weights in force";
+        : "Weights in force";
     },
     allocationAsOf() {
       const d = this.allocationFw?.asOf;

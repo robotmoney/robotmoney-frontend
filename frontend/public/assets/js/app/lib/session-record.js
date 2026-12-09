@@ -15,7 +15,7 @@
 //   previous  the subject's published session before this one, read once.
 import { partHelpers } from "./parts.js";
 import { BUCKET_ORDER, bucketHue, bucketLabel, bucketRank, assetLabel, briefLabel } from "./session-summary.js";
-import { holdsLine, fmtDay, fmtDayShort, modelSession, targetRecord } from "./model-portfolio.js";
+import { holdsLine, fmtDay, fmtDayShort, modelSession, targetRecord, lastChangeLink } from "./model-portfolio.js";
 import { weightMap, turnover, recommendationTenths, meanOfViews } from "./swarm-average.js";
 import { mixRows } from "./mix-bars.js";
 import { weightDelta, changeLabel, changeClass, fmtPctTrim, diffScale, diffBarStyle } from "./weight-change.js";
@@ -639,6 +639,9 @@ export function sessionRecord() {
           const b = this.drawerBasis(r);
           return {
             key: r.key, label: r.label, hue: r.hue, pctText: this.pctOf(r.other ?? 0), note: this.sleeveNote(r.key), basisHead: b.head, basisTip: b.tip,
+            // Where its holdings' shares sit: a v0 sleeve the swarm split itself
+            // reads as a share of the recommendation, any other of the weights.
+            basisCol: r.split ? 1 : 0,
             assets: (r.assets || []).map((/** @type {any} */ a) => ({ key: a.key, label: a.label, colour: a.colour, sleeve: this.pctOf(a.ofSleeve), whole: this.pctOf(a.ofAllocation) })),
             cells: [partHelpers.curCell(r.target), partHelpers.recCell(r.other, r.target, r.d)],
           };
@@ -794,21 +797,6 @@ export function sessionRecord() {
       const at = self.session?.windowClosesAt;
       return at ? `Published with the judge's advice after the window closes, ${dayTime(at)}.` : "Published with the judge's advice once the window closes.";
     },
-    outcomeLead() {
-      const h = this.handed();
-      if (!h) return "";
-      // The ring and the table under it carry the weights, so the line carries
-      // only what they cannot: when the weights last changed (David, 9 Dec
-      // 2026, who also took out what moving to them would trade).
-      const set = h.asOf ? `Last weights change: ${fmtDay(h.asOf)}.` : "";
-      if (!this.isPublished()) return set;
-      const changed = this.changedSince();
-      if (changed) {
-        return [`This session was handed ${slashes(h.rows)}${h.asOf ? `, set ${fmtDay(h.asOf)}` : ""}.`, `The weights changed on ${fmtDay(changed)}.`]
-          .filter(Boolean).join(" ");
-      }
-      return set;
-    },
     // The judge's call on this session, Update or Hold; null without one.
     // The advice the page shows: the judgement it names, else the one the
     // recommendation carries.
@@ -903,8 +891,8 @@ export function sessionRecord() {
       const self = /** @type {any} */ (this);
       const asOf = self.allocationAsOf ? self.allocationAsOf() : null;
       return self.targetPostdatesSession && self.targetPostdatesSession() && asOf
-        ? `The targets published on ${fmtDay(asOf)} came after this session, so it is not measured against them.`
-        : "No targets were recorded for this session, so it is not measured against any.";
+        ? `The weights published on ${fmtDay(asOf)} came after this session, so it is not measured against them.`
+        : "No weights were recorded for this session, so it is not measured against any.";
     },
 
     // ── what moved since the previous session ────────────────────────────
@@ -1178,6 +1166,32 @@ export function sessionRecord() {
     // The briefing's second column: the targets on a weights subject, the book
     // on a portfolio review.
     briefingTargets() { return this.isWeightsSubject() ? this.handed() : null; },
+    // The brief, as the brief part draws it on every page (views/_parts.html):
+    // the regime reading, the weights handed, the rest of the brief.
+    briefPart() {
+      const self = /** @type {any} */ (this);
+      const r = this.regimeRead();
+      /** @type {any[]} */
+      const rows = [];
+      if (r) {
+        if (r.regime) rows.push({ k: "Regime", v: self.regimeWord(r.regime) });
+        if (r.composite != null) rows.push({ k: "Composite", v: self.fmtNum(r.composite, 3), tip: this.compositeDef(), cls: "sn__comp" });
+        if (r.rank != null) rows.push({ k: "Rank since 2018", v: self.fmtNum(r.rank, 3) });
+        // The share of risk-on assets this regime sets (lib/view-risk.js).
+        if (this.showWeightCols() && this.riskRegimeSets() != null) rows.push({ k: "Risk-on share", v: this.pctOf(this.riskRegimeSets()), cls: "sn__sets" });
+        for (const p of r.panels || []) rows.push({ k: p.label, v: self.regimeWord(p.regime) });
+      }
+      const t = this.briefingTargets();
+      return {
+        regime: r ? { rows, note: this.regimeNote(r.rank) } : null,
+        targets: t ? {
+          title: this.handedIsLive() ? "The model portfolio in force" : "The weights this session was handed",
+          rows: t.rows.map((/** @type {any} */ x) => ({ key: x.bucket, name: x.name, hue: x.hue, v: self.fmtW(x.target), holds: x.holds })),
+          note: this.handedNote(),
+        } : null,
+        rest: this.briefRest(),
+      };
+    },
     allSessionsLabel() {
       return /** @type {any} */ (this).isFramework() ? "All model portfolio sessions" : `All ${/** @type {any} */ (this).subjectTitle()} sessions`;
     },
@@ -1234,31 +1248,39 @@ export function sessionRecord() {
     // on every page (views/_parts.html). Published: the judge drawn, linked
     // to its page, its advice, its notes, what became of the weights, and the
     // way to the judgement. Before that: Pending, or the closure.
-    callPart() {
+    // The panel beside the ring (the decision part, lib/parts.js), in each
+    // state: collecting, with the judge, closed unpublished, or published
+    // with its advice and outcome. The page is the session, so the panel
+    // names no session of its own.
+    decisionPart() {
       const self = /** @type {any} */ (this);
-      if (this.isPublished()) {
-        const j = self.judge();
-        const by = self.session?.swarmRecommendation?.judge?.judged_by_member_id || self.session?.swarmRecommendation?.judge?.judged_by;
-        /** @type {any[]} */
-        const before = [];
-        if (self.judgeReasons().line) before.push({ text: self.judgeReasons().line, cls: "sn__thin" });
-        if (!self.judgeCall() && !j) before.push({ text: self.noJudgementLine() });
-        /** @type {any[]} */
-        const after = [];
-        if (this.outcomeLead()) after.push({ text: this.outcomeLead(), cls: "sn__set" });
-        if (self.noConcernLine()) after.push({ text: self.noConcernLine() });
-        return {
-          cls: "sn__judgecol", judge: j?.name ? { name: j.name, href: by ? self.memberHref(by) : null } : null, call: self.judgeCall(),
-          before, outcome: { k: this.outcomeKicker(), word: this.outcomeWord() }, after, href: j?.page || null,
-        };
+      const h = this.handed();
+      const changed = this.isPublished() ? this.changedSince() : null;
+      const at = changed || h?.asOf;
+      // Linked to the session whose Update made the change, when one did,
+      // else to the weights' history (lastChangeLink).
+      /** @type {Record<string, number>} */
+      const w = {};
+      if (changed) for (const st of self.allocation?.strategy || []) { const rank = bucketRank(st.label); w[rank < BUCKET_ORDER.length ? BUCKET_ORDER[rank] : st.label] = Number(st.targetPct); }
+      else for (const r of h?.rows || []) w[r.bucket] = r.target;
+      const lastChange = lastChangeLink(this.subjectList.map((/** @type {any} */ r) => modelSession(r)), at, w);
+      if (!this.isPublished()) {
+        const line = this.unpublishedLine();
+        return partHelpers.decision({ state: partHelpers.decisionState(this.phaseNow()), weights: "Unchanged", lastChange, notes: line ? [{ text: line }] : [], cls: "sn__judgecol" });
       }
-      const closed = this.phaseNow()?.key === "closed";
-      const before = this.unpublishedLine() ? [{ text: this.unpublishedLine() }] : [];
-      const after = this.outcomeLead() ? [{ text: this.outcomeLead(), cls: "sn__set" }] : [];
-      return {
-        call: { key: "pending", label: "Pending" }, muted: closed ? this.unpublishedWord() : null, before,
-        outcome: closed ? { k: this.outcomeKicker(), word: this.outcomeWord() } : null, after,
-      };
+      const j = self.judge();
+      const by = self.session?.swarmRecommendation?.judge?.judged_by_member_id || self.session?.swarmRecommendation?.judge?.judged_by;
+      /** @type {any[]} */
+      const notes = [];
+      if (self.judgeReasons().line) notes.push({ text: self.judgeReasons().line, cls: "sn__thin" });
+      if (!self.judgeCall() && !j) notes.push({ text: self.noJudgementLine() });
+      if (self.noConcernLine()) notes.push({ text: self.noConcernLine() });
+      return partHelpers.decision({
+        state: "published", cls: "sn__judgecol",
+        judge: j?.name ? { name: j.name, href: by ? self.memberHref(by) : null } : null,
+        call: self.judgeCall(), weights: this.outcomeWord(), lastChange, notes,
+        judgementHref: j?.page || null,
+      });
     },
     // The model's words, as the said part frames them on every page
     // (views/_parts.html): the judgement in brief, the analysts' words, the
@@ -1305,12 +1327,6 @@ export function sessionRecord() {
       if (this.judgeCall()?.key !== "update" || this.judgeReasons().concerns.length) return "";
       const n = (/** @type {any} */ (this).takes || []).length;
       return n === 1 ? "No concern was recorded about the one view." : `No concern was recorded about any of the ${numberWord(n)} views.`;
-    },
-    // What the outcome is about: the model portfolio, the vault, the targets.
-    outcomeKicker() {
-      const t = /** @type {any} */ (this).subject?.source?.type;
-      // "Current weights: Unchanged" (David, 9 Dec 2026).
-      return t === "framework" ? "Current weights" : t === "vault_tvl" ? "The vault" : "The targets";
     },
     // The views table draws a column per sleeve when the views carry weights
     // against targets the session was handed.

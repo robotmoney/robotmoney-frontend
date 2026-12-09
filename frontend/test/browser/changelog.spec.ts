@@ -124,9 +124,9 @@ test("the in-progress chip sits on the Next release heading, its only colour", a
     const doc = iframe.contentDocument!;
     const cs = (el: Element) => win.getComputedStyle(el as HTMLElement);
     const probe = doc.createElement("span");
-    probe.style.color = "var(--color-warm)";
+    probe.style.color = "var(--color-text-soft)";
     doc.body.appendChild(probe);
-    const warm = cs(probe).color;
+    const soft = cs(probe).color;
     probe.remove();
     const head = doc.querySelector('.cl__month-h[data-release="pending"]');
     const chip = head?.querySelector(".cl__next-chip");
@@ -137,9 +137,9 @@ test("the in-progress chip sits on the Next release heading, its only colour", a
     const hb = head.getBoundingClientRect();
     const cb = chip.getBoundingClientRect();
     return {
-      warm,
-      headColor: cs(head).color,
+      soft,
       chipColor: cs(chip).color,
+      headColor: cs(head).color,
       beforeW: parseFloat(before.width),
       beforeH: parseFloat(before.height),
       // The chip sits inside the heading's box, not under it on a desktop.
@@ -148,10 +148,12 @@ test("the in-progress chip sits on the Next release heading, its only colour", a
     };
   });
 
-  expect(styles.chipColor).toBe(styles.warm);
-  expect(styles.headColor).not.toBe(styles.warm);
-  expect(styles.beforeW).toBe(6);
-  expect(styles.beforeH).toBe(6);
+  // The in-progress mark every session in progress wears (David, 9 Dec
+  // 2026, option B): three 4px squares lighting in turn, in the chip's soft
+  // tone, no hue.
+  expect(styles.chipColor).toBe(styles.soft);
+  expect(styles.beforeW).toBe(18);
+  expect(styles.beforeH).toBe(4);
   expect(styles.inside).toBe(true);
   for (const shadow of styles.boxShadow) {
     expect(shadow === "none" || shadow === "").toBe(true);

@@ -37,7 +37,7 @@ export function targetsShareTip(handed) {
  * @param {string} [mix]
  */
 export function differenceTip(mix = "The swarm recommendation", opts = {}) {
-  return `${mix} minus ${opts.handed ? "the target this session was handed" : "the current target"}, sleeve by sleeve.`;
+  return `${mix} minus ${opts.handed ? "the weights this session was handed" : "the current weights"}, sleeve by sleeve.`;
 }
 export const DIFFERENCE_TIP = differenceTip();
 export const SO_FAR_DIFFERENCE_TIP = differenceTip("The mean so far");
@@ -97,7 +97,7 @@ export const LATEST_SESSION_TIP = "The day of the latest session it filed in: a 
 
 // When the targets change, in one sentence wherever the rule is stated: the
 // hub's steps, the subject page, /model-portfolio and the home page.
-export const TARGETS_RULE = "When an Update is applied, the swarm recommendation becomes the targets in force.";
+export const TARGETS_RULE = "When an Update is applied, the swarm recommendation becomes the weights in force.";
 
 /** Self-rated confidence. */
 export const CONFIDENCE_TIP = "How sure the analyst says it is, 0 to 100%. Its own rating, not a probability we measure.";

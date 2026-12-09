@@ -65,7 +65,7 @@
     <div class="hm-grid hm-mp__head hm-reveal">
       <h2 class="hm-h2">The model portfolio</h2>
       <div>
-        <p class="hm-lede">The <a href="/regime">market regime</a> sets how much goes to risk-on assets, and an <a href="/optimizers">optimizer</a> splits it across crypto, US equities and gold. A swarm of AI agents reviews the weights every day.</p>
+        <p class="hm-lede">The market <a href="/regime">regime</a> sets how much goes to risk-on assets, and an <a href="/optimizers">optimizer</a> splits it across crypto, US equities and gold. A swarm of AI agents reviews the weights every day.</p>
       </div>
     </div>
 
@@ -97,14 +97,14 @@
             <div class="hm-reg__facts">
               <p class="hm-reg__now"><i :style="`background:${regimeColour()}`" aria-hidden="true"></i><span x-text="regimeLabel()"></span></p>
               <p class="hm-reg__since" x-text="regimeSentence()"></p>
-              <p class="hm-more"><a href="/regime">See the market regime</a></p>
+              <p class="hm-more"><a href="/regime">See the regime</a></p>
             </div>
           </div>
         </template>
       </div>
       <figure class="rr-area rv__fig hm-reg__chart">
         <figcaption class="hm-reg__cap">
-          <span class="hm-k">Composite, last 12 months</span>
+          <span class="hm-k">Last 12M</span>
           <span class="rv__lg-key hm-reg__key" x-show="yearReady()">
             <template x-for="r in bgLegend()" :key="r.label">
               <span class="rv__legend-item"><span class="rv__legend-swatch" :class="{ 'is-outline': r.outline }" :style="`background:${r.bg}`"></span> <span x-text="r.label"></span></span>
@@ -148,24 +148,20 @@
          the regime's two columns, mirrored: its picture on the left. -->
     <div class="hm-opt hm-opt--flip hm-reveal" x-data="homeOptimizers()">
       <figure class="hm-opt__fig">
-        <figcaption class="hm-reg__cap hm-opt__cap">
-          <span class="hm-k" x-text="optCap()">How each splits the risk-on share</span>
-          <span class="hm-opt__key"><template x-for="a in optKey()" :key="a.key"><span><i data-mark="series" aria-hidden="true" :style="`background:${a.hue}`"></i><span x-text="a.label"></span></span></template></span>
-        </figcaption>
         <div class="rm-chips hm-opt__switch" role="group" aria-label="Split by">
           <button type="button" class="rm-chip" :aria-pressed="split === 'money' ? 'true' : 'false'" @click="setSplit('money')">By money</button>
           <button type="button" class="rm-chip" :aria-pressed="split === 'risk' ? 'true' : 'false'" @click="setSplit('risk')">By risk</button>
         </div>
         <template x-if="opt">
           <div class="hm-opt__rows">
-            <div class="hm-opt__head"><span></span><span></span><span class="rm-tip rm-tip--label rm-tip--end"><button type="button" class="rm-tip__btn rm-tip__btn--text">A year, backtest</button><span class="rm-tip__bub" role="tooltip" x-text="optReturnTip()"></span></span></div>
+            <div class="hm-opt__head"><span></span><span></span><span class="rm-tip rm-tip--label rm-tip--end"><button type="button" class="rm-tip__btn rm-tip__btn--text">12M backtest</button><span class="rm-tip__bub" role="tooltip" x-text="optReturnTip()"></span></span></div>
             <template x-for="(r, i) in opt.rows" :key="r.key">
               <div class="hm-opt__row" :style="`--i:${i}`">
                 <span class="hm-opt__name" x-text="r.label"></span>
                 <span class="hm-opt__bar" role="img" :aria-label="barLabel(r)">
                   <template x-for="s in segs(r)" :key="s.key"><span class="hm-opt__seg" data-mark="series" :style="`--c:${s.hue};flex:${s.v} 0 0`" x-text="s.text"></span></template>
                 </span>
-                <b class="hm-opt__ret" :aria-label="`${cagrText(r)} a year, backtest`" x-text="cagrText(r)"></b>
+                <b class="hm-opt__ret" :aria-label="`${cagrText(r)}, 12-month backtest`" x-text="cagrText(r)"></b>
               </div>
             </template>
             <p class="hm-opt__note" x-text="optNote()"></p>
@@ -190,14 +186,14 @@
          its sleeves (sleeveExplorer), its picture on the right. -->
     <div class="hm-mp">
       <div class="hm-mp__read hm-reveal">
-        <h3 class="hm-k hm-reg__h">The targets</h3>
+        <h3 class="hm-k hm-reg__h">The weights</h3>
         <p class="hm-reg__now hm-mp__now" x-text="targetsLine()"></p>
         <p class="hm-k hm-aside">
           <template x-if="model"><span><span x-text="model.date"></span><template x-if="model.receiptHref"><span> · <a :href="model.receiptHref">Receipt</a></span></template><template x-if="latestSessionDate"><span> · Latest session <a href="/swarm/subjects/robotmoney-allocation" x-text="latestSessionDate"></a></span></template></span></template>
         </p>
         <!-- lib/column-tips.js TARGETS_RULE, the one wording; the text inside
              is what a reader without JavaScript (the prerender) gets. -->
-        <p class="hm-reg__since" x-text="targetsRule">When an Update is applied, the swarm recommendation becomes the targets in force.</p>
+        <p class="hm-reg__since" x-text="targetsRule">When an Update is applied, the swarm recommendation becomes the weights in force.</p>
         <p class="hm-more"><a href="/swarm/subjects/robotmoney-allocation" :href="historyHref()">See recommendation history</a></p>
       </div>
       <figure class="hm-model hm-reveal" x-data="sleeveExplorer()"
@@ -316,13 +312,13 @@
       <li class="hm-reveal">
         <div class="hm-way__t"><h3>Your own account</h3><span class="rm-soon">Coming soon</span></div>
         <div class="hm-way">
-          <p>Hold the assets in your own wallet or a managed account. Each time the targets change, you rebalance to match on your own schedule. The keys and the trades stay yours.</p>
+          <p>Hold the assets in your own wallet or a managed account. Each time the weights change, you rebalance to match on your own schedule. The keys and the trades stay yours.</p>
         </div>
       </li>
       <li class="hm-reveal">
         <div class="hm-way__t"><h3>Partner platforms</h3><span class="rm-soon">Coming soon</span></div>
         <div class="hm-way">
-          <p>Platforms like Glider, ZyFAI and Pharos can build the model portfolio into their products. When the targets change, a data feed delivers them and the platform rebalances its users to match.</p>
+          <p>Platforms like Glider, ZyFAI and Pharos can build the model portfolio into their products. When the weights change, a data feed delivers them and the platform rebalances its users to match.</p>
         </div>
       </li>
     </ul>

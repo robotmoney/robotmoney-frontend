@@ -245,7 +245,7 @@ export function adviceOf(rs) {
 // itself: production does not adopt it yet (#1813), and the targets in force
 // are set by hand. Nor "rebalances": the swarm does not trade. The member
 // page's judge block splits it by badge (views/swarm/member.html).
-export const ADVICE_TIP = "Update: adopt the swarm recommendation as the targets. Hold: keep the targets in force.";
+export const ADVICE_TIP = "Update: adopt the swarm recommendation as the weights. Hold: keep the weights in force.";
 /** @type {Record<"hold" | "safe", { key: "hold" | "update", label: string }>} */
 export const ADVICE_CALLS = { hold: { key: "hold", label: "Hold" }, safe: { key: "update", label: "Update" } };
 // A session the judge filed nothing on reads "No judgement" (David, 4 Dec),

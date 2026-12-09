@@ -358,6 +358,41 @@ export function sameWeights(a, b) {
   return true;
 }
 
+// The session whose Update set the weights in force, when one did (David,
+// 9 Dec 2026: the weights' last change links to its session): the newest
+// session that advised Update, published on or before the change, whose swarm
+// recommendation is those weights to the tenth. Null when no session made the
+// change: the four sleeves were set on 4 Nov 2026 by hand, and that day's
+// session advised Hold.
+/** @param {(ModelSession | null)[]} sessions any order @param {string | null | undefined} asOf
+ *  @param {Record<string, number> | null | undefined} weights the weights in force, by sleeve */
+export function changeSession(sessions, asOf, weights) {
+  if (!asOf || !weights || !Object.keys(weights).length) return null;
+  const day = String(asOf).slice(0, 10);
+  return /** @type {ModelSession[]} */ (sessions.filter(Boolean))
+    .filter((s) => s.call === "update" && s.avg && s.date <= day && String(s.publishedAt ?? s.date).slice(0, 10) <= day && sameWeights(s.avg, weights))
+    .sort((a, b) => b.date.localeCompare(a.date))[0] ?? null;
+}
+
+// The weights' last change as a link: to the session that made it, else to
+// the weights' history (`fallback`, null for none).
+/** @param {(ModelSession | null)[]} sessions @param {string | null | undefined} asOf
+ *  @param {Record<string, number> | null | undefined} weights @param {string | null} [fallback] */
+export function lastChangeLink(sessions, asOf, weights, fallback = "/model-portfolio#history") {
+  if (!asOf) return null;
+  const s = changeSession(sessions, asOf, weights);
+  return { date: fmtDay(asOf), href: s?.href ?? fallback };
+}
+
+// The weights in force by sleeve, from the framework DTO.
+/** @param {any} dto */
+export function weightsInForce(dto) {
+  /** @type {Record<string, number>} */
+  const out = {};
+  for (const r of targetRows(dto)) out[r.bucket] = r.target;
+  return out;
+}
+
 // The applied targets over time, oldest first. Each distinct set of weights
 // the sessions were briefed with (referenceAllocation), in session order, is a
 // change: a set that returns after another counts again; a session with no
