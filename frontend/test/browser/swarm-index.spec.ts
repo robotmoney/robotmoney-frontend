@@ -199,10 +199,11 @@ test("a session's regimeSummary reaches the screen on the session page", async (
   const regime = page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Regime/ });
   await expect(regime).toHaveCount(1);
   await expect(regime.locator("b")).toHaveText("Risk-on");
-  // The composite rides beside it, from the same summary: its level, as on the
-  // regime page, and never its percentile (RM-211).
-  const composite = page.locator(".rr-meta .rr-meta__i", { hasText: "Composite" });
-  await expect(composite.locator("b")).toHaveText("0.420");
+  // The composite is the briefing's, from the same summary: its level, as on
+  // the regime page, and never its percentile (RM-211). The strip states the
+  // regime alone (8 Dec).
+  const composite = page.locator("#brief .sn__comp");
+  await expect(composite.locator("dd")).toHaveText("0.420");
   await expect(composite).not.toContainText("percentile");
 });
 

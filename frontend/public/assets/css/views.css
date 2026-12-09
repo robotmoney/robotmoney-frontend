@@ -3790,7 +3790,60 @@ a.sv__vfy { text-decoration: none; }
 .sn__muted { color: var(--color-text-muted); }
 .sn__mix, .sn__nodata { margin-top: 2.5rem; }
 .sn__gap { margin-top: 2rem; }
-.sn__moves b { font-family: var(--font-mono); font-weight: 500; }
+.sn__moves { display: grid; margin: 0.5rem 0 0; padding: 0; list-style: none; }
+/* Why it moved: a row a sleeve, its swatch and name, the signed change in
+   the Difference column's figures, then who moved it (RM-225, 8 Dec). */
+.sn__moves li { display: grid; grid-template-columns: 11rem 4.5rem minmax(0, 1fr); align-items: baseline; gap: 0.25rem 1.25rem;
+  padding: 0.625rem 0; border-top: 1px solid var(--color-border); font-size: 0.875rem; line-height: 1.55; color: var(--color-text-soft); }
+.sn__moves li:last-child { border-bottom: 1px solid var(--color-border); }
+.sn__mv-k { color: var(--color-text); white-space: nowrap; }
+.sn__mv-k .sn__dot { display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.5rem; vertical-align: 0.05em; }
+.sn__mv-d { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .sn__moves li { grid-template-columns: minmax(0, 1fr) auto; }
+  .sn__mv-t { grid-column: 1 / -1; }
+}
+/* The swarm recommendation's lead, as the model portfolio's page draws it
+   (.sma__lead): the ring and table, the judge's call beside them. */
+.sn__top { margin-top: 0.5rem; }
+.sn__top .sn__mix, .sn__top .sn__nodata { margin-top: 0; }
+.sn__call .rr-advice__l + .rr-advice__l, .sn__call .sn__mp { margin-top: 1rem; }
+/* The model portfolio's word lands late (it waits on the subject's list):
+   its line keeps the height the word will take, so nothing moves. */
+.sn__call .sn__lens { min-width: 0; }
+.sn__call .sn__mp { min-height: calc(0.875rem * 1.6); }
+.sn__call .sma__judgement { margin-top: 1.25rem; }
+/* On a phone the lead table fits as the model portfolio's page's does: a
+   sleeve's name and the headings wrap, figures never break. */
+@media (max-width: 640px) {
+  .sn__top .mpf__targets { min-width: 0; }
+  .sn__top .mpf__targets th, .sn__top .mpf__targets td { padding-inline: 0.3125rem; }
+  .sn__top .mpf__targets thead th, .sn__top .rr-table.mpf__targets tbody th { white-space: normal; }
+  .sn__top .mpf__targets thead .rm-tip--label { display: inline; white-space: normal; }
+  .sn__top .mpf__targets thead .rm-tip__btn--text { white-space: normal; text-align: inherit; }
+  /* Five columns, one more than the model portfolio's page: a step smaller. */
+  .sn__top .mpf__targets td, .sn__top .mpf__targets tbody th { font-size: 0.8125rem; }
+  .sn__top .mpf__targets thead th { font-size: 0.625rem; }
+  /* Since keeps its reserved width, so nothing moves when it lands; the
+     table scrolls in its own box if it must (8 Dec). */
+  .sn__top .mpf__targets td:not(.sn__since) .alp__mv { min-width: 0; }
+}
+/* The operator under the analyst's name, as a member's meta reads. */
+.sn__op { display: block; margin-top: 0.125rem; padding-left: 2rem; font-size: 0.75rem; color: var(--color-text-muted); white-space: nowrap; }
+/* The judgement in its frame: the first part has no rule over it, and an
+   analyst it named reads in the page's voice, not the judge's. */
+.rr-said .sn__jparts > .tk__part-sec:first-of-type { padding-top: 0; border-top: 0; }
+.rr-said .sn__jparts > .tk__part-sec ~ .tk__part-sec { margin-top: 1.25rem; }
+.rr .rr-said .sn__concerns, .rr .rr-said .sn__splits { display: grid; gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
+.sn__named { display: block; margin-top: 0.375rem; font-style: normal; font-size: 0.8125rem; color: var(--color-text-muted); }
+.sn__wordlist .rr-more { align-self: flex-start; }
+/* Eleven columns fit the column: a header wraps to two lines rather than
+   push the way to each view out of sight. */
+.sn__views thead th { white-space: normal; vertical-align: bottom; }
+.sn__views thead .rm-tip--label { display: inline; white-space: normal; }
+.sn__views thead .rm-tip__btn--text { white-space: normal; text-align: inherit; }
+.sn__views thead th.q { min-width: 4.5rem; }
+.sn__id { font-family: var(--font-mono); font-size: 0.8125rem; color: var(--color-text-soft); word-break: break-all; }
 /* The outcome word holds its line and its width while it is undecided: an
    empty inline block keeps the line box, so the word lands without moving
    the line under it. */
@@ -3810,7 +3863,6 @@ a.sv__vfy { text-decoration: none; }
 .sn__quote > small.rr-k { color: var(--color-text-muted); }
 .sn__notable { margin-top: 1rem; font-size: 0.875rem; color: var(--color-text-soft); }
 .sn__rest { margin-top: 2.25rem; }
-.sn__foot { margin-top: 1.5rem; }
 @media (max-width: 699px) {
   .sn .rm-tip__bub { width: auto; max-width: none; }
   /* A seal's line on a phone hangs from the screen's edges, as every tip does
@@ -3846,8 +3898,6 @@ a.sv__vfy { text-decoration: none; }
 .rr-said .rr-prose:last-child, .rr-said .sv__take-body:last-child { margin-bottom: 0; }
 .rr-said__head + .sn__said, .rr-said__head + div > .sn__lead { margin-top: 0; }
 .sn__saidbox { margin-top: 1rem; padding: 1.25rem; }
-.sn__saidq { margin-top: 2rem; }
-.sn__saidq .sn__qpair:first-of-type { margin-top: 0; padding-top: 0; border-top: 0; }
 .mb__said { margin-top: 1.5rem; }
 /* An analyst's words read as a quote, as the judge's do (David, 8 Dec 2026):
    italic, and each part of the view a row, its head a mono label in a narrow
@@ -4013,53 +4063,6 @@ a.sv__vfy { text-decoration: none; }
 /* A column only wide screens carry stays out of the flowed rows too. */
 @media (max-width: 640px) { .mb .mb__table tbody .mb__wide { display: none; } }
 
-/* ── Risk against the recommendation (RM-225, 2 Dec) ─────────────────────────
-   Each signed view as a round dot (a reading) on two tracks: its risk-on share
-   against the share the regime sets, and its expected yearly swing. Charts
-   no longer wear cyan or grey (David, 4 Dec): a view is an emerald series
-   dot, the swarm average a line in the text colour, the regime's share a
-   dashed rule. A dot in focus takes a light ring and holds; the rest recede
-   on the explorer's 240ms. */
-.sn__risk { margin: 2.5rem 0 0; }
-.sn__risk-row { display: grid; grid-template-columns: 12rem minmax(0, 1fr); align-items: center; gap: 0.5rem 1rem; margin-top: 1.5rem; }
-.sn__risk-plot { min-width: 0; }
-.sn__risk-k { white-space: nowrap; }
-.sn__risk-track { position: relative; height: 2rem; border-bottom: 1px solid var(--color-border); }
-.sn__risk-dot { position: absolute; top: 50%; width: 12px; height: 12px; margin: 0; padding: 0; border: 1px solid var(--color-void);
-  border-radius: 50%; background: var(--color-green); transform: translate(-50%, -50%); cursor: pointer;
-  transition: opacity 240ms var(--ease-out-expo), border-color 240ms var(--ease-out-expo); }
-.sn__risk-dot::before { content: ""; position: absolute; inset: -4px; }
-.sn__risk-dot.is-active { border: 2px solid var(--color-text); z-index: 2; }
-.sn__risk-dot.is-muted { opacity: 0.3; }
-.sn__risk-dot:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-.sn__risk-avg { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--color-text); transform: translateX(-1px); z-index: 1; pointer-events: none; }
-.sn__risk-ref { position: absolute; top: -0.25rem; bottom: 0; border-left: 1px dashed var(--color-text-muted); pointer-events: none; }
-.sn__risk-ref > span { position: absolute; bottom: 100%; left: 0.375rem; font-family: var(--font-mono); font-size: 0.625rem;
-  letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-text-muted); white-space: nowrap; }
-/* Past the middle of the track the label hangs left of its line (the class is
-   set in session.html), so a regime that sets 95% keeps its figure inside
-   the column. */
-.sn__risk-ref--end > span { left: auto; right: 0.375rem; }
-.sn__risk-axis { display: flex; justify-content: space-between; gap: 0.5rem; margin-top: 0.375rem; font-family: var(--font-mono);
-  font-size: 0.6875rem; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
-.sn__risk-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.5rem 2rem; margin-top: 1rem; }
-.sn__risk-read { min-height: 1.5rem; font-size: 0.9375rem; color: var(--color-text); font-variant-numeric: tabular-nums; }
-.sn__risk-key { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin: 0; font-size: 0.8125rem; color: var(--color-text-muted); }
-.sn__risk-key > span { display: inline-flex; align-items: center; gap: 0.5rem; }
-.sn__risk-key-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--color-green); }
-.sn__risk-key-avg { width: 2px; height: 0.875rem; background: var(--color-text); }
-.sn__risk-key-ref { width: 0; height: 0.875rem; border-left: 1px dashed var(--color-text-muted); }
-@media (max-width: 640px) {
-  .sn__risk-row { grid-template-columns: minmax(0, 1fr); gap: 0.375rem; }
-  /* The row's label stacks over its track here, so the regime's label takes
-     a line of its own between them instead of printing over "Risk-on share". */
-  .sn__risk-plot:has(> .sn__risk-track > .sn__risk-ref) { padding-top: 1.25rem; }
-}
-/* The swing's row while the covariance loads (session.html): its track as a
-   flat bar the height of a dot, breathing as the page's skeletons do. */
-.sn__risk-row--wait .sn__risk-track::before { content: ""; position: absolute; inset: calc(50% - 6px) 0 auto; height: 12px;
-  background: var(--color-surface); animation: sv-skel 1.8s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .sn__risk-dot { transition: none; } .sn__risk-row--wait .sn__risk-track::before { animation: none; } }
 /* The signed view's third part: its risk under its weights, then its
    Allocation lines (RM-225, 2 Dec). */
 .tk__risk { margin-top: 1.5rem; }

@@ -119,7 +119,9 @@ const noSafe = async (page: Page) => {
 
 // The judge on a session page (RM-225): the outcome's second column, with its
 // call, its reasons as recorded and the way to its judgement.
-const judgeCol = (page: Page) => page.locator("#outcome .rr-split").first().locator(":scope > div").last();
+// The judge's call beside the swarm recommendation, as the model portfolio's
+// page sets it (8 Dec); a portfolio review's runs the full width.
+const judgeCol = (page: Page) => page.locator("#outcome .sn__judgecol").first();
 
 test("a session one judge worked on: its call, its reasons once each, its questions, named once, and never absent", async ({ page }) => {
   await stub(page, {
@@ -130,17 +132,17 @@ test("a session one judge worked on: its call, its reasons once each, its questi
   await page.goto(`/swarm/sessions/${S1}`);
 
   const col = judgeCol(page);
-  await expect(col.locator(".rr-k").first()).toHaveText("Judge · Themis");
+  await expect(col.locator(".sn__judge-k")).toHaveText("Judge · Themis");
   // The call; the count when support was thin, in the page's words; the
   // backend's own sentence for it is not listed again, and the other concern is.
   await expect(col.locator(".rr-advice-badge--hold")).toHaveText("Hold");
-  await expect(col.locator(".rr-prose").first()).toHaveText("3 signed views, below the minimum of 4.");
-  await expect(col.locator(".sn__lead")).toHaveText("One more concern:");
-  await expect(col.locator(".sn__concerns li")).toHaveText(["The takes do not address the brief's liquidity question."]);
+  await expect(col.locator(".sn__thin")).toHaveText("3 signed views, below the minimum of 4.");
+  // Its concerns are its words, in the judgement's own frame below the views.
+  await expect(page.locator("#judgement .rr-said .sn__concerns li")).toHaveText(["The takes do not address the brief's liquidity question."]);
   await expect(col.locator("a", { hasText: "Read the judgement" })).toHaveAttribute("href", "/swarm/judgements/41");
-  // Its question and what would settle it, in its own words, where the views
-  // are counted; the rationale is the judgement page's.
-  await expect(page.locator("#views .sn__q .rr-prose").first()).toHaveText(DISAGREEMENT.topic);
+  // Its question, in its own words, in the same frame; what would settle it
+  // and the rationale are the judgement page's.
+  await expect(page.locator("#judgement .sn__splits li > span").first()).toHaveText(DISAGREEMENT.topic);
   await expect(page.locator("body")).not.toContainText("none argues for moving the target");
 
   // The outcome names the judge, so the facts row does not say it again.
@@ -160,7 +162,7 @@ test("several public judgements: the session shows the one its recommendation ca
     "/api/swarm/members": ROSTER,
   });
   await page.goto(`/swarm/sessions/${S1}`);
-  await expect(judgeCol(page).locator(".rr-k").first()).toHaveText("Judge · Themis");
+  await expect(judgeCol(page).locator(".sn__judge-k")).toHaveText("Judge · Themis");
   await expect(page.locator("body")).not.toContainText(HOUSE_PROSE);
   await expect(page.locator(".rr-meta")).not.toContainText("Judged by");
   await noSafe(page);
@@ -174,11 +176,11 @@ test("a recommendation that names no judge shows the newest judgement, and its c
   });
   await page.goto(`/swarm/sessions/${S1}`);
   const col = judgeCol(page);
-  await expect(col.locator(".rr-k").first()).toHaveText("Judge · RM Protocol Labs");
+  await expect(col.locator(".sn__judge-k")).toHaveText("Judge · RM Protocol Labs");
   // The newest judgement's own call, with no reason to give; the data's word
   // is not printed.
   await expect(col.locator(".rr-advice-badge--update")).toHaveText("Update");
-  await expect(col.locator(".sn__concerns")).toHaveCount(0);
+  await expect(page.locator("#judgement .sn__concerns")).toHaveCount(0);
   await noSafe(page);
 });
 
@@ -196,7 +198,7 @@ test("a session that published no weights shows the judge's call and reasons, an
   await page.goto(`/swarm/sessions/${S1}`);
   const col = judgeCol(page);
   await expect(col.locator(".rr-advice-badge--hold")).toHaveText("Hold");
-  await expect(col.locator(".rr-prose").first()).toHaveText("3 signed views, below the minimum of 4.");
+  await expect(col.locator(".sn__thin")).toHaveText("3 signed views, below the minimum of 4.");
   await expect(page.locator("#outcome .rm-nodata .rr-empty__t")).toHaveText("This session published no swarm recommendation.");
   await noSafe(page);
 });
@@ -209,9 +211,9 @@ test("the judgement routes answering 404: the judge the recommendation names sta
   await page.goto(`/swarm/sessions/${S1}`);
 
   const col = judgeCol(page);
-  await expect(col.locator(".rr-k").first()).toHaveText("Judge · Themis");
-  await expect(col.locator(".rr-prose").first()).toHaveText("3 signed views, below the minimum of 4.");
-  await expect(page.locator("#views .sn__q").first()).toBeVisible();
+  await expect(col.locator(".sn__judge-k")).toHaveText("Judge · Themis");
+  await expect(col.locator(".sn__thin")).toHaveText("3 signed views, below the minimum of 4.");
+  await expect(page.locator("#judgement .sn__splits li").first()).toBeVisible();
   await expect(col.locator("a", { hasText: "Read the judgement" })).toHaveCount(0);
   await expect(page.locator('a[href^="/swarm/judgements/"]')).toHaveCount(0);
   await noSafe(page);
@@ -227,7 +229,7 @@ test("a session no judge worked on asks for no judgements and reads as it does t
 
   await expect(page.locator("#takes .sn__views tbody tr")).toHaveCount(TAKES.length);
   // No judge: the column says so, names none, and gives no call.
-  await expect(judgeCol(page).locator(".rr-k").first()).toHaveText("Judge");
+  await expect(judgeCol(page).locator(".sn__judge-k")).toHaveText("Judge");
   await expect(judgeCol(page).locator(".rr-advice-badge")).toHaveCount(0);
   await expect(judgeCol(page)).toContainText("No judge filed a judgement for this session, so it carries no advice.");
   await expect(page.locator(".rr-meta")).not.toContainText("Judged by");
@@ -899,7 +901,16 @@ for (const width of [390, 360]) {
 
 // A seal's line opens whole wherever the seal sits: from the Signature row at
 // every width (it opened 52 to 132px past the window's left edge), and from
-// the facts strip pinned across a phone's screen.
+// the facts strip pinned across a phone's screen. The page scrolls smoothly:
+// Shift+Tab starts a scroll up to the control before the seal, and a Tab
+// pressed while it runs lands on a seal still on screen, so nothing scrolls
+// back and the seal rides out of the window under its open bubble. Each key
+// waits for the page to come to rest.
+const settled = (page: Page) => page.evaluate(() => new Promise<void>((done) => {
+  let y = scrollY, still = 0;
+  const tick = () => { if (scrollY === y) { if (++still > 4) return done(); } else { still = 0; y = scrollY; } requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+}));
 for (const width of [1440, 1024, 768, 390, 360]) {
   test(`a signed view's seals open their line whole at ${width}px, by keyboard and by hover`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -909,8 +920,11 @@ for (const width of [1440, 1024, 768, 390, 360]) {
       await seal.scrollIntoViewIfNeeded();
       await seal.focus();
       await page.keyboard.press("Shift+Tab");
+      await settled(page);
       await page.keyboard.press("Tab");
+      await settled(page);
       await expect(seal).toBeFocused();
+      await expect(seal).toBeInViewport({ ratio: 1 });
       await expectWholeBubble(seal.locator(".sv__vfy-tip"));
       await seal.blur();
       await seal.hover();

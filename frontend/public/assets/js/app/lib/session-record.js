@@ -415,6 +415,15 @@ export function sessionRecord() {
       const line = parts.join(" · ");
       return line ? line[0].toUpperCase() + line.slice(1) : "";
     },
+    // One line of what this is, as a view's and a judgement's pages head
+    // theirs: "Session on the model portfolio · opened 12:52 UTC · published
+    // Dec 8, 13:07 UTC" (RM-225, 8 Dec).
+    lede() {
+      const self = /** @type {any} */ (this);
+      const on = self.subject?.source?.type === "framework" ? "the model portfolio" : (self.subjectTitle?.() || "");
+      const when = this.whenLine();
+      return [on ? `Session on ${on}` : "Session", when ? when[0].toLowerCase() + when.slice(1) : ""].filter(Boolean).join(" · ");
+    },
     // "6 of 9": views filed, of the analysts seated for it. An open window
     // counts against the analysts seated now.
     viewsFiled() {
@@ -552,13 +561,16 @@ export function sessionRecord() {
     // The views table's footer, a cell per column its head draws: the swarm
     // recommendation on each sleeve the targets handed carry.
     footRows() {
-      const avg = this.avgMap() || {};
+      const avg = this.shownMix() || {};
       return (this.handed()?.rows || []).map((r) => ({ key: r.bucket, v: r.bucket in avg ? avg[r.bucket] : null }));
     },
-    // The footer shows (and with it the recommendation's Would trade): a
-    // published session's views carry weights against targets it was handed.
+    // The footer shows (and with it the recommendation's Would trade and
+    // risk): the views carry weights against targets the session was handed,
+    // and the swarm recommendation is published, or the mean so far stands
+    // in for it while the window is open (as the model portfolio's page has it).
     tradeInFooter() {
-      return this.isPublished() && this.showWeightCols() && this.hasWeights() && (/** @type {any} */ (this).takes || []).length > 0;
+      if (!this.showWeightCols() || !(/** @type {any} */ (this).takes || []).length) return false;
+      return this.isPublished() ? this.hasWeights() : !!this.soFarMap();
     },
     // The drawer's last column by row: a v0 sleeve's figures are the swarm's
     // own split of its recommendation; any other, the targets this session
@@ -823,7 +835,8 @@ export function sessionRecord() {
     // Only with something to show: a heading over nothing reads as a failure.
     hasAgreement() {
       const self = /** @type {any} */ (this);
-      return this.isPublished() && (this.agreement().length > 0 || this.judgeQuestions().length > 0
+      // The judge's questions are the judgement's, in its own section.
+      return this.isPublished() && (this.agreement().length > 0
         || self.consensusItems().length > 0 || self.disagreements().length > 0 || self.showSynthesis());
     },
     // The swarm recommendation alone, when the session has no targets to measure it
@@ -982,6 +995,11 @@ export function sessionRecord() {
       const self = /** @type {any} */ (this);
       return self.regimeRead()?.regime || self.session?.regimeSummary?.regime || null;
     },
+    // One view's risk-on share and expected yearly swing, for its row.
+    riskOf(/** @type {any} */ t) {
+      const id = t?.memberId || t?.id;
+      return this.riskRows().find((r) => r.key === id) || { riskOn: null, swing: null };
+    },
     riskRows() {
       const self = /** @type {any} */ (this);
       const reg = this.briefedRegime();
@@ -1038,7 +1056,7 @@ export function sessionRecord() {
     },
     avgTrade() {
       const h = this.handed();
-      const avg = this.avgMap();
+      const avg = this.shownMix();
       return h && avg ? turnover(Object.fromEntries(h.rows.map((r) => [r.bucket, r.target])), avg) : null;
     },
     // The view's mark, seeded as every other mark on the site is.
@@ -1058,7 +1076,9 @@ export function sessionRecord() {
       const keys = this.isWeightsSubject() ? ["ALLOCATION"] : ["SUBJECT", "YOUR PORTFOLIO", "PORTFOLIO"];
       return (self.takes || [])
         .map((/** @type {any} */ t) => ({ t, key: `w-${t.memberId || t.id}`, name: t.memberName || t.memberId, ...quoteLine(t.body, keys) }))
-        .filter((/** @type {{ line: string }} */ x) => x.line);
+        .filter((/** @type {{ line: string }} */ x) => x.line)
+        // The view page heads the ALLOCATION section "Rationale"; so does this.
+        .map((/** @type {any} */ x) => (/^allocation$/i.test(String(x.part || "")) ? { ...x, part: "Rationale" } : x));
     },
     // Ours, among the views, and the seated analysts who filed none.
     ownNames() {
@@ -1237,7 +1257,9 @@ export function sessionRecord() {
     // The views table draws a column per sleeve when the views carry weights
     // against targets the session was handed.
     showWeightCols() { return this.isWeightsSubject() && !!this.handed() && this.viewList().length > 0; },
-    viewColCount() { return 5 + (this.showWeightCols() ? (this.handed()?.rows.length || 0) + 1 : 0); },
+    // Analyst, stance, confidence and the way to the view; with weights, a
+    // column a sleeve, Would trade, Risk-on share and Expected yearly swing.
+    viewColCount() { return 4 + (this.showWeightCols() ? (this.handed()?.rows.length || 0) + 3 : 0); },
     // ", " between names, " or " before the last, "." after it.
     orSep(/** @type {number} */ i, /** @type {number} */ n) { return i === n - 1 ? "." : i === n - 2 ? " or " : ", "; },
     andSep(/** @type {number} */ i, /** @type {number} */ n) { return i === n - 1 ? "." : i === n - 2 ? " and " : ", "; },

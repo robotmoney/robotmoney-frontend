@@ -649,8 +649,8 @@ export const helpers = {
       return "Archived from the pre-launch record, filed before members signed their views.";
     }
     return ok
-      ? "Signed on the member's own machine with a key only they hold, and the signature checks out against their public key."
-      : "This signed view's signature did not check out against the member's public key.";
+      ? "Signed on the analyst's own machine with a key only they hold, and the signature checks out against their public key."
+      : "This signed view's signature did not check out against the analyst's public key.";
   },
   // Inner glyph of the badge: a check for verified, a cross for a failed
   // check, a horizontal bar for archived — a state that is neither a pass nor

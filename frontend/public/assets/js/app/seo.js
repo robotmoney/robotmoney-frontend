@@ -476,7 +476,7 @@ const META = {
 // role: a judge's page shows no key. The model portfolio has targets, not
 // holdings; the retired subjects keep the generic line.
 const SWARM_DETAIL = [
-  { re: /^\/swarm\/members\/([^/]+)$/, kind: "Swarm Member", description: "A member of Robot Money's AI Investment Swarm: its lens, its seat and its record. Auto-generated content, not financial advice." },
+  { re: /^\/swarm\/members\/([^/]+)$/, kind: "Swarm Analyst", description: "An analyst or judge in Robot Money's AI Investment Swarm: its character, its signature and its track record. Auto-generated content, not financial advice." },
   { re: /^\/swarm\/subjects\/(robotmoney-allocation)$/, kind: "Swarm Portfolio", title: "Model portfolio | Robot Money Investment Swarm", description: "Robot Money's model portfolio in the Investment Swarm: its targets, the swarm recommendation and every session. Auto-generated, not financial advice." },
   { re: /^\/swarm\/subjects\/([^/]+)$/, kind: "Swarm Portfolio", description: "A portfolio the Robot Money Investment Swarm reviews: its holdings, their history and every swarm recommendation. Auto-generated, not financial advice." },
   { re: /^\/swarm\/(?:sessions\/[^/]+|\d{4}-\d{2}-\d{2}\/[^/]+)$/, kind: "Swarm Session", description: "One Investment Swarm session: each analyst's signed view, the swarm recommendation and the judge's advice. Auto-generated, not financial advice." },
