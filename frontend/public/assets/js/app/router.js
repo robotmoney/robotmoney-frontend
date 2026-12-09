@@ -244,6 +244,9 @@ function settleOnFragment() {
   const mutated = new MutationObserver(hold);
   resized.observe(view);
   mutated.observe(view, { childList: true, subtree: true });
+  // An entrance animation (.rr-in rises 4px) moves the target without
+  // resizing or mutating anything: measured mid-rise, it lands 4px short.
+  view.addEventListener("animationend", hold);
   const intents = ["wheel", "touchstart", "pointerdown", "keydown"];
   const handOff = () => stopSettling();
   intents.forEach((t) => window.addEventListener(t, handOff, { passive: true, capture: true }));
@@ -251,6 +254,7 @@ function settleOnFragment() {
   settling = () => {
     resized.disconnect();
     mutated.disconnect();
+    view.removeEventListener("animationend", hold);
     intents.forEach((t) => window.removeEventListener(t, handOff, { capture: true }));
     clearTimeout(timer);
   };

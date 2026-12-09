@@ -124,7 +124,7 @@ export const partHelpers = {
   /** The spread part's model (after the deck's slide 12): each view's
    *  risk-on share against the current weights' share, sorted from most risk
    *  to least, on an axis padded to the nearest 5 points around them all.
-   *  @param {{ ref: number, rec?: number | null, rows: { key: string, v: number }[] & any[] }} o */
+   *  @param {{ ref: number, rec?: number | null, rows: { key: string, name: string, v: number }[] }} o */
   spread(o) {
     const vals = [o.ref, ...(o.rec != null ? [o.rec] : []), ...o.rows.map((r) => r.v)];
     let lo = Math.floor((Math.min(...vals) - 2) / 5) * 5;
@@ -179,6 +179,12 @@ export const partHelpers = {
       tip: !tip ? "" : lean.stance ? SWARM_VIEW_TIP : "No single stance led: the signed views split between two or more.",
     };
   },
+  /** A session's state for the decision panel, from its phase
+   *  (lib/session-phase.js). @param {{ key?: string } | null | undefined} phase */
+  decisionState(phase) {
+    const k = phase?.key;
+    return k === "open" || k === "scheduled" ? "collecting" : k === "aggregating" ? "judging" : k === "closed" ? "closed" : "published";
+  },
   /** The panel beside a ring and its table (the decision part): what a
    *  session decided, or where it stands, in labelled rows, every label with
    *  its tip and every page in the same order. One builder, so the states
@@ -192,15 +198,9 @@ export const partHelpers = {
    *            judge?: { name: string, href: string | null } | null,
    *            call?: { key: string, label: string } | null,
    *            stance?: any, views?: string, weights?: string | null,
-   *            lastChange?: { date: string, href: string } | null,
+   *            lastChange?: { date: string, href: string | null } | null,
    *            notes?: { text: string, cls?: string }[], said?: any,
    *            judgementHref?: string | null, cls?: string }} o */
-  /** A session's state for the decision panel, from its phase
-   *  (lib/session-phase.js). @param {{ key?: string } | null | undefined} phase */
-  decisionState(phase) {
-    const k = phase?.key;
-    return k === "open" || k === "scheduled" ? "collecting" : k === "aggregating" ? "judging" : k === "closed" ? "closed" : "published";
-  },
   decision(o) {
     const t = partHelpers.tips;
     const pending = o.state === "collecting" || o.state === "judging";

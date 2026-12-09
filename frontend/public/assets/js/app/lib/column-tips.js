@@ -35,6 +35,7 @@ export function targetsShareTip(handed) {
  * recommendation unless a page sets an analyst's weight or the mean so far
  * against the targets.
  * @param {string} [mix]
+ * @param {{ handed?: boolean }} [opts]
  */
 export function differenceTip(mix = "The swarm recommendation", opts = {}) {
   return `${mix} minus ${opts.handed ? "the weights this session was handed" : "the current weights"}, sleeve by sleeve.`;

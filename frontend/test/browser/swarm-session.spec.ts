@@ -1119,7 +1119,7 @@ async function mockPair(page: Page, opts: { cur?: unknown; prev?: unknown; gate?
       if (opts.rationale) (session.swarmRecommendation as { rationale: string }).rationale = opts.rationale;
       if (opts.v0) {
         const { quorum: _q, stances: _s, release_safety: _r, judge: _j, ...rest } = session.swarmRecommendation as Record<string, unknown>;
-        session.swarmRecommendation = { ...rest, disagreements: [], within_bucket_weights: { conservative_defi_yield: { aave: 0.4, morpho: 0.6 } } } as typeof session.swarmRecommendation;
+        session.swarmRecommendation = { ...rest, disagreements: [], within_bucket_weights: { conservative_defi_yield: { aave: 0.4, morpho: 0.6 } } } as unknown as typeof session.swarmRecommendation;
       }
       return route.fulfill(json({ session, takes: [
         view("a", nm("a", "Ana"), "cautious", 0.6, w3(0.6, 0.1, 0.3)), view("b", nm("b", "Bo"), "cautious", 0.7, w3(0.6, 0.05, 0.35)), view("c", nm("c", "Cy"), "neutral", 0.5, w3(0.6, 0.15, 0.25)),
@@ -1390,7 +1390,8 @@ test("Apart names the farthest dissent first and groups the analysts who hold th
   await page.goto(`/swarm/sessions/${CUR}`);
   await expect(cmpRow(page, "Risk-off assets")).toBeVisible();
   const rows = await page.evaluate(async () => {
-    const m = await import("/assets/js/app/lib/session-record.js");
+    const lib = "/assets/js/app/lib/session-record.js";
+    const m = await import(lib);
     const handed = [{ bucket: "real_world_assets", name: "US equities", hue: "", target: 29, items: [], holds: "" }];
     const v = (name: string, w: number) => ({ name, w: { real_world_assets: w } });
     return m.agreementRows(handed, [v("Ana", 23), v("Bo", 24), v("Cy", 23.5), v("Athena", 29), v("Woon", 29), v("DualMint", 35)]);

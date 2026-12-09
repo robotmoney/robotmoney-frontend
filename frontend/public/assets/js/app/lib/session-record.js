@@ -519,6 +519,7 @@ export function sessionRecord() {
     isWeightsSubject() { return /** @type {any} */ (this).weightsSubject(); },
     // The targets the session was handed: its brief's, else the targets the
     // page measured the old ring against (the published framework), dated.
+    /** @returns {{ asOf?: any, rows: { bucket: string, name: string, hue: string, target: number, items: any[], holds: string }[] } | null} */
     handed() {
       const self = /** @type {any} */ (this);
       const fromBrief = handedTargets(self.brief);
@@ -844,6 +845,7 @@ export function sessionRecord() {
     },
 
     // ── where they agree ─────────────────────────────────────────────────
+    /** @returns {View[]} */
     viewList() {
       const self = /** @type {any} */ (this);
       return (self.takes || [])
@@ -989,7 +991,7 @@ export function sessionRecord() {
     // the footer once it stands.
     viewsTable() {
       const self = /** @type {any} */ (this);
-      const cols = this.showWeightCols() ? this.handed().rows.map((/** @type {any} */ r) => ({ key: r.bucket, label: r.name, hue: r.hue })) : [];
+      const cols = this.showWeightCols() ? (this.handed()?.rows || []).map((/** @type {any} */ r) => ({ key: r.bucket, label: r.name, hue: r.hue })) : [];
       const rows = (self.takes || []).map((/** @type {any} */ t) => {
         const v = this.viewRowOf(t);
         const m = self.memberById(t.memberId);
@@ -1002,12 +1004,12 @@ export function sessionRecord() {
         };
       });
       const foot = this.tradeInFooter()
-        ? { label: this.recName(), weights: this.footRows().map((r) => ({ key: r.key, v: r.v, text: self.pctOf(r.v) })) }
+        ? { label: this.recName(), weights: this.footRows().map((/** @type {any} */ r) => ({ key: r.key, v: r.v, text: self.pctOf(r.v) })) }
         : null;
       // The weights the session was handed head the bars (the deck's slide
       // 10): the reference every row moved from.
       const ref = cols.length
-        ? { label: "Current weights", tip: this.currentTip(), weights: this.handed().rows.map((/** @type {any} */ r) => ({ key: r.bucket, v: r.target, text: self.pctOf(r.target) })) }
+        ? { label: "Current weights", tip: this.currentTip(), weights: (this.handed()?.rows || []).map((/** @type {any} */ r) => ({ key: r.bucket, v: r.target, text: self.pctOf(r.target) })) }
         : null;
       return { cols, ref, rows, foot, empty: self.noViewsText() };
     },

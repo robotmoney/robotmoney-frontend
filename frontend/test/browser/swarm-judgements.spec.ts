@@ -620,7 +620,7 @@ const VIEW_WEIGHTS = [
   { bucket: "real_world_assets", weight: 0.2 }, { bucket: "hard_assets", weight: 0.2 },
 ];
 const viewSession = () => {
-  const s = judgedSession(S1, THEMIS_BLOCK);
+  const s: any = judgedSession(S1, THEMIS_BLOCK);
   s.date = "2026-11-30";
   s.swarmRecommendation = {
     ...s.swarmRecommendation,
@@ -934,7 +934,8 @@ for (const width of [1440, 1024, 768, 390, 360]) {
 }
 
 test("a signed view replaced by a later revision says so; a signature that does not check out says that", async ({ page }) => {
-  await stub(page, viewRoutes({ ...viewReceipt({ verified: false }), supersededBy: { id: "later-one", revision: 2 } }));
+  const superseded = { ...viewReceipt({ verified: false }), supersededBy: { id: "later-one", revision: 2 } };
+  await stub(page, viewRoutes(superseded));
   await page.goto(`/swarm/takes/${TK}`);
   await expect(page.locator(".tk__superseded")).toHaveText("A later revision replaced this view. Read the current one");
   await expect(page.locator(".tk__superseded a")).toHaveAttribute("href", "/swarm/takes/later-one");
