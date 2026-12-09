@@ -997,15 +997,48 @@ export function sessionRecord() {
           key: v.key, name: v.name, href: self.memberHref(t.memberId),
           mark: self.memberMark(t.memberKeyFingerprint || t.memberId, v.name, 24, m?.avatar?.path, m?.handle),
           operator: v.operator, operatorStated: v.operatorStated, stance: v.stance, confidence: v.confidence,
-          weights: cols.length ? v.weights.map((/** @type {any} */ w) => ({ key: w.key, text: self.pctOf(w.v) })) : [],
-          sum: cols.length ? this.weightsLine(v.weights) : "",
+          weights: cols.length ? v.weights.map((/** @type {any} */ w) => ({ key: w.key, v: w.v, text: self.pctOf(w.v) })) : [],
           seal: partHelpers.seal(t, self, v.href || null), view: v.href ? { href: v.href } : null,
         };
       });
       const foot = this.tradeInFooter()
-        ? { label: this.recName(), weights: this.footRows().map((r) => ({ key: r.key, text: self.pctOf(r.v) })), sum: this.weightsLine(this.footRows()) }
+        ? { label: this.recName(), weights: this.footRows().map((r) => ({ key: r.key, v: r.v, text: self.pctOf(r.v) })) }
         : null;
-      return { cols, rows, foot, empty: self.noViewsText() };
+      // The weights the session was handed head the bars (the deck's slide
+      // 10): the reference every row moved from.
+      const ref = cols.length
+        ? { label: "Current weights", tip: this.currentTip(), weights: this.handed().rows.map((/** @type {any} */ r) => ({ key: r.bucket, v: r.target, text: self.pctOf(r.target) })) }
+        : null;
+      return { cols, ref, rows, foot, empty: self.noViewsText() };
+    },
+    // Where they agree and differ, as the spread part draws it (the deck's
+    // slide 12, David, 9 Dec 2026): each view's share in risk-on assets,
+    // everything but the risk-off sleeve, against the current weights', the
+    // swarm recommendation's once published, and the view's reason in its
+    // own words. Null without weights to set against the targets handed.
+    spreadPart() {
+      const self = /** @type {any} */ (this);
+      const h = this.handed();
+      if (!h || !this.isWeightsSubject() || !this.showWeightCols()) return null;
+      const off = BUCKET_ORDER[0];
+      /** @param {Record<string, number>} w */
+      const on = (w) => Math.round((Object.values(w).reduce((a, b) => a + (Number(b) || 0), 0) - (Number(w[off]) || 0)) * 10) / 10;
+      const ref = on(Object.fromEntries(h.rows.map((r) => [r.bucket, r.target])));
+      const avg = this.isPublished() ? this.avgMap() : null;
+      /** @type {Record<string, string>} */
+      const said = Object.fromEntries(self.inTheirWords().map((/** @type {any} */ x) => [x.key, x.line]));
+      const rows = (self.takes || []).map((/** @type {any} */ t) => {
+        const w = weightMap(t.weights);
+        if (!w || !Object.keys(w).length) return null;
+        const v = this.viewRowOf(t);
+        return { key: v.key, name: v.name, href: self.memberHref(t.memberId), mark: this.viewMark(t), operator: v.operator, operatorStated: v.operatorStated,
+          v: on(w), quote: said[`w-${t.memberId || t.id}`] || "" };
+      }).filter(Boolean);
+      if (!rows.length) return null;
+      const others = h.rows.filter((r) => r.bucket !== off).map((r) => r.name);
+      const offName = h.rows.find((r) => r.bucket === off)?.name || bucketLabel(off);
+      const tip = `Every sleeve but ${offName}: ${others.length > 1 ? `${others.slice(0, -1).join(", ")} and ${others[others.length - 1]}` : others[0] || ""}.`;
+      return { ...partHelpers.spread({ ref, rec: avg ? on(avg) : null, rows }), tip, refLabel: "Current weights", recLabel: this.recName() };
     },
     viewRowOf(/** @type {any} */ t) {
       const self = /** @type {any} */ (this);
@@ -1287,7 +1320,7 @@ export function sessionRecord() {
     // judgement whole.
     gistSaid() {
       const self = /** @type {any} */ (this);
-      return { title: "The judgement in brief", by: `First sentence, verbatim from ${self.judge()?.name || "the judge"}, an AI judge`, text: this.judgeGist(), lines: 3, cls: "sn__gist" };
+      return { title: "The judgement in brief", by: `First sentence, verbatim from ${self.judge()?.name || "the judge"}, an AI judge`, text: this.judgeGist(), lines: 99, cls: "sn__gist" };
     },
     wordsSaid() {
       const self = /** @type {any} */ (this);
@@ -1296,31 +1329,26 @@ export function sessionRecord() {
         rows: self.inTheirWords().map((/** @type {any} */ w) => ({ key: w.key, who: { name: w.name, href: self.memberHref(w.t.memberId), mark: self.viewMark(w.t) }, kicker: w.part, text: w.line })),
       };
     },
-    judgeSaid() {
+    // The whole judgement: its rationale, its concerns and where it saw the
+    // analysts split. Opened from the judgement in brief (David, 9 Dec 2026),
+    // the rationale whole, since the reader asked for all of it.
+    judgeSaid(whole = false) {
       const self = /** @type {any} */ (this);
       const name = self.judge()?.name || "the judge";
       /** @type {any[]} */
       const rows = [];
-      if (this.judgeRationale()) rows.push({ key: "rationale", label: "Rationale", text: this.judgeRationale(), more: "Read the whole rationale" });
+      if (this.judgeRationale()) rows.push(whole ? { key: "rationale", label: "Rationale", text: this.judgeRationale(), lines: 99 } : { key: "rationale", label: "Rationale", text: this.judgeRationale(), more: "Read the whole rationale" });
       const concerns = self.judgeReasons().concerns;
       if (concerns.length) rows.push({ key: "concerns", label: "Concerns", listCls: "sn__concerns", list: concerns.map((/** @type {string} */ c) => ({ text: c })) });
       const qs = self.judgeQuestions();
       if (qs.length) rows.push({ key: "splits", label: "Where the analysts split", listCls: "sn__splits", list: qs.map((/** @type {any} */ q) => ({ text: q.topic, named: self.namedViews(q) })) });
-      return { title: partHelpers.inWords(name), by: partHelpers.verbatim(name, "judge"), rows, cls: "sn__judgewords" };
+      return { title: partHelpers.inWords(name), by: partHelpers.verbatim(name, "judge"), rows, cls: whole ? "sn__judgewords sn__gist rr-in" : "sn__judgewords" };
     },
     judgeGist() {
       const text = this.judgeRationale();
       if (!text) return "";
       const m = text.match(/^(.+?[.!?])(\s+(?=[A-Z"“'(])|$)/);
       return (m ? m[1] : text).trim();
-    },
-    // A view's weights as one line, for a phone: "Risk-off assets 54.0% ·
-    // Crypto 6.0%".
-    weightsLine(/** @type {{ key: string, v: number | null }[]} */ ws) {
-      const rows = this.handed()?.rows || [];
-      // Each sleeve and its weight hold together on one line; the line wraps between them.
-      const parts = (ws || []).map((w) => `${rows.find((r) => r.bucket === w.key)?.name || bucketLabel(w.key)} ${pct(w.v)}`);
-      return parts.map((p) => p.replace(/ /g, "\u00a0")).join(" · ");
     },
     // An Update with nothing against it says so, beside the way to the judgement.
     noConcernLine() {

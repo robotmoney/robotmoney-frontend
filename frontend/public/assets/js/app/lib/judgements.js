@@ -236,8 +236,8 @@ export function adviceOf(rs) {
 // 2026-09-21). Update: the recommendation should become the target. Hold: the
 // target stays as it is. Either way the recommendation is published. The data
 // says "hold" or "safe"; "safe" is never printed, since on a money page it
-// reads as a safety claim about the vault. Hold is grey (nothing happens),
-// Update wears Beacon (it asks for action): .rr-advice-badge, 30 Nov 2026.
+// reads as a safety claim about the vault. Update is a cyan field, Hold a
+// dim white one (.rr-advice-badge, C1, David, 9 Dec 2026).
 // Swapping a word is this table.
 // What the call means, in one wording on every subject and every page: the
 // model portfolio, the vault, a treasury or a wallet (David, 30 Nov 2026,

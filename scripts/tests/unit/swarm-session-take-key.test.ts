@@ -62,9 +62,11 @@ describe("session.html take loops key on the member, not the take row id", () =>
   const record = readFileSync(SESSION_RECORD, "utf8");
   const keys = takeLoopKeys(html);
 
-  test("the session draws its views and their words through the shared parts", () => {
+  // Their words are each view's own page (David, 9 Dec 2026); the spread
+  // quotes each view's reason beside its risk.
+  test("the session draws its views and where they differ through the shared parts", () => {
     expect(html).toContain('x-part:views="viewsTable()"');
-    expect(html).toContain('x-part:said="wordsSaid()"');
+    expect(html).toContain('x-part:spread="spreadPart()"');
   });
 
   test("the parts key each row on the row's own key", () => {
@@ -75,7 +77,7 @@ describe("session.html take loops key on the member, not the take row id", () =>
   });
 
   test("the session's builders key every view on the member FIRST", () => {
-    // viewsTable() takes its key from viewRowOf(); wordsSaid() from inTheirWords().
+    // viewsTable() and spreadPart() take their key from viewRowOf(); the quotes from inTheirWords().
     expect(record).toMatch(/key: t\.memberId \|\| t\.id,/);
     expect(record).toContain("key: `w-${t.memberId || t.id}`");
     expect(record).not.toMatch(/key: t\.id \|\| t\.memberId/);

@@ -287,7 +287,8 @@ test("target history steps between the changes the briefs record, with the judge
     const cs = getComputedStyle(e); const r = e.getBoundingClientRect();
     return { bg: cs.backgroundColor, w: r.width, radius: cs.borderRadius };
   });
-  expect(dot.bg).toBe("rgb(255, 122, 41)");
+  // Update's point is the advice chip's dot (C1, 9 Dec 2026): orange is loss.
+  expect(dot.bg).toBe("rgb(0, 229, 255)");
   expect(dot.w).toBeLessThanOrEqual(12);
   expect(dot.radius).toBe("50%");
   await expect(hist.locator(".rr-area__legend .rm-tip")).toHaveCount(0);

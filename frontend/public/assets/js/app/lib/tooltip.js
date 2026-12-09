@@ -201,7 +201,7 @@ export function placeSeal(seal) {
 }
 
 // A table whose heading row a phone keeps for screen readers only (a 1px
-// clipped thead: the stacked rows of views.css) still holds its header tips,
+// clipped thead or header row: the stacked rows of views.css) still holds its header tips,
 // and Tab landed on each one: a control nobody could see, whose bubble the
 // clip hid too. While its thead is clipped a tip's button leaves the Tab
 // order; a screen reader still reads it as the column's name, and the
@@ -211,12 +211,13 @@ const UNTAB = "data-rm-untab";
 function untabHiddenHeads() {
   /** @type {Map<Element, boolean>} */
   const clipped = new Map();
+  /** @param {Element | null} el */
+  const isClipped = (el) => { if (!el) return false; const cs = getComputedStyle(el); return cs.position === "absolute" && cs.clip !== "auto"; };
   document.querySelectorAll("thead .rm-tip__btn").forEach((btn) => {
-    const head = /** @type {Element} */ (btn.closest("thead"));
-    if (!clipped.has(head)) {
-      const cs = getComputedStyle(head);
-      clipped.set(head, cs.position === "absolute" && cs.clip !== "auto");
-    }
+    // The clip may be the head's or one row's: the views table keeps its
+    // current weights row on a phone and clips only the column names.
+    const head = /** @type {Element} */ (btn.closest("tr") || btn.closest("thead"));
+    if (!clipped.has(head)) clipped.set(head, isClipped(head) || isClipped(head.closest("thead")));
     if (clipped.get(head)) {
       if (!btn.hasAttribute(UNTAB)) { btn.setAttribute(UNTAB, ""); btn.setAttribute("tabindex", "-1"); }
     } else if (btn.hasAttribute(UNTAB)) {

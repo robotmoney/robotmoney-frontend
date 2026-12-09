@@ -220,16 +220,21 @@ test("the lead: the latest swarm recommendation, the judge's call and every sign
   await expect(lead.locator(".sma__views .rr-subhead__h")).toHaveText("Analysts' signed views");
   // The session page's names and tips for the same columns (8 Dec). No
   // risk-on share or yearly swing columns (David, 9 Dec).
-  await expect(table.locator("thead th")).toHaveText(["Analyst", /^Stance/, /^Self-rated confidence/, "Risk-off assets", "Crypto", "US equities", "Gold", /^Signature/, "View"]);
-  await expect(table.locator("thead th").nth(1).locator(".rm-tip__bub")).toHaveText(/^The analyst's own read of the market: /);
-  await expect(table.locator("thead th").nth(2).locator(".rm-tip__bub")).toHaveText("How sure the analyst says it is, 0 to 100%. Its own rating, not a probability we measure.");
+  // The deck's slide 10 (David, 9 Dec 2026): the weights one bar a view.
+  const heads = table.locator("thead tr").first().locator("th");
+  await expect(heads).toHaveText(["Analyst", /^Signed weights/, /^Stance/, /^Self-rated confidence/, /^Signature/, "View"]);
+  await expect(heads.nth(2).locator(".rm-tip__bub")).toHaveText(/^The analyst's own read of the market: /);
+  await expect(heads.nth(3).locator(".rm-tip__bub")).toHaveText("How sure the analyst says it is, 0 to 100%. Its own rating, not a probability we measure.");
+  // The current weights head the bars, as the explorer above names them.
+  await expect(table.locator("thead .sn__ref th button")).toHaveText("Current weights");
   await expect(table.locator("tbody tr")).toHaveCount(3);
-  await expect(table.locator("tbody tr").first().locator("td.q")).toHaveText(["60%", "46.0%", "8.0%", "20.0%", "26.0%", "Read full view"]);
+  await expect(table.locator("tbody tr").first().locator("td.q")).toHaveText(["60%", "Read full view"]);
+  await expect(table.locator("tbody tr").first().locator(".rr-wbar")).toHaveAttribute("aria-label", "Risk-off assets 46.0%, Crypto 8.0%, US equities 20.0%, Gold 26.0%");
   await expect(table.locator("tbody tr").first().locator("td.q a")).toHaveAttribute("aria-label", "Read Athena's signed view, session of Nov 29, 2026");
   // One footer row: the swarm recommendation (David, 4 Dec: no targets row).
   await expect(table.locator("tfoot tr")).toHaveCount(1);
   await expect(table.locator("tfoot tr th")).toHaveText("Swarm recommendation");
-  await expect(table.locator("tfoot tr td.q")).toHaveText([/^\d+\.\d%$/, /^\d+\.\d%$/, /^\d+\.\d%$/, /^\d+\.\d%$/]);
+  await expect(table.locator("tfoot .rr-wbar__s b")).toHaveText([/^\d+\.\d%$/, /^\d+\.\d%$/, /^\d+\.\d%$/, /^\d+\.\d%$/]);
   await expect(lead.locator(".sma__views > .rr-note")).toHaveText("No view from Zyfai or ShodAI.");
 
   // The stance badge is plain: its column's label explains it (9 Dec).
@@ -298,7 +303,7 @@ test("a session still collecting leads with the live strip and the mean so far a
   await expect(lead.locator(".sma__views tfoot tr")).toHaveCount(1);
   // The running mean is the swarm recommendation, collecting or not (9 Dec).
   await expect(lead.locator(".sma__views tfoot tr th")).toHaveText("Swarm recommendation");
-  await expect(lead.locator(".sma__views tfoot tr td.q").first()).toHaveText("51.0%");
+  await expect(lead.locator(".sma__views tfoot .rr-wbar__s b").first()).toHaveText("51.0%");
   expect(errors).toEqual([]);
 });
 

@@ -98,16 +98,20 @@ export function registerApplyForm(Alpine) {
     // best-effort like the seat count: an applicant deciding whether to take a
     // seat should be able to see the swarm working while they read.
     liveSessions: [],
+    // False until the sessions answer: the strip's slot is held until then,
+    // so the prompt below never jumps when it lands.
+    liveLoaded: false,
     now: Date.now(),
     liveTimer: null,
     destroy() {
       if (this.liveTimer) { clearInterval(this.liveTimer); this.liveTimer = null; }
     },
     async init() {
+      // Both reads at once: the strip no longer waits on the seat count.
+      this.loadLiveSession();
       try {
         this.seats = seatsFrom(await api.get(ROUTES.swarm.members));
       } catch { /* seat info is best-effort; never block the page on it */ }
-      this.loadLiveSession();
       this.liveTimer = setInterval(() => { this.now = Date.now(); }, 30000);
       await this.recoverApplication();
     },
@@ -116,6 +120,7 @@ export function registerApplyForm(Alpine) {
         const d = await api.get(`${ROUTES.swarm.sessions}?limit=20`);
         this.liveSessions = (d?.sessions || []).filter((s) => isListedSubject(s.subjectId));
       } catch { this.liveSessions = []; }
+      this.liveLoaded = true;
     },
     // Derivation is shared with /swarm and the session page (lib/session-phase.js)
     // so the same row cannot read one phase here and another there.

@@ -110,13 +110,15 @@ export async function expectWholeBubble(bub: Locator) {
 }
 
 // A header tip inside a table head a phone keeps for screen readers only (a
-// 1px clipped thead) is out of the Tab order, and one in a head on show is
+// 1px clipped thead or header row) is out of the Tab order, and one in a head on show is
 // in it (lib/tooltip.js). Polled: the library syncs once a frame after a
 // render or a resize.
 export async function expectNoHiddenTabStops(page: Page) {
   await expect.poll(() => page.evaluate(() => [...document.querySelectorAll("thead .rm-tip__btn")].map((b) => {
-    const cs = getComputedStyle(b.closest("thead")!);
-    const clipped = cs.position === "absolute" && cs.clip !== "auto";
+    // The clip may be the head's or its row's (the views table keeps its
+    // current weights row on a phone and clips only the column names).
+    const isClipped = (el: Element | null) => { if (!el) return false; const cs = getComputedStyle(el); return cs.position === "absolute" && cs.clip !== "auto"; };
+    const clipped = isClipped(b.closest("tr")) || isClipped(b.closest("thead"));
     return clipped === ((b as HTMLElement).tabIndex === -1) ? null : `${b.textContent!.trim()} (${clipped ? "hidden head, still a Tab stop" : "shown head, out of the Tab order"})`;
   }).filter(Boolean)), { message: "no header tip is a Tab stop in a head nobody can see" }).toEqual([]);
 }

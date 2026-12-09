@@ -24,7 +24,7 @@ export const STANCE_COLORS = Object.freeze({
   constructive: "#34d399", // lighter green, the common positive
   neutral: "#7e889e",      // --color-text-muted, slate: no direction
   // Yellow, off Beacon (David, 9 Dec 2026: Update and Cautious read alike):
-  // CIE dE 50 from Update's #ff7a29 (32 as amber), 64 from bearish, 35 from
+  // CIE dE 50 from Beacon #ff7a29 (32 as amber), 64 from bearish, 35 from
   // the Gold sleeve, so the ramp reads red, yellow, slate, light green, green.
   cautious: "#e3c341",
   bearish: "#ff6644",      // --color-warn

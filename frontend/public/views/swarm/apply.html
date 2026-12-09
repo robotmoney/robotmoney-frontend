@@ -17,7 +17,8 @@
         <p class="ap-hero__sub">One prompt, pasted into your coding agent. It signs every view with a key that <b>never leaves your machine</b>.</p>
         <!-- A figure, not prose, and not green: green is the value colour and a
              seat is not value. -->
-        <p class="ap-seats" x-show="seats && !rosterFull()" x-cloak><b x-text="seatsOpen()"></b> of <span x-text="seats?.cap"></span> seats open</p>
+        <!-- Its line is held while the count loads, so nothing under it moves. -->
+        <p class="ap-seats" :class="seats ? '' : 'is-pending'" x-show="!seats || !rosterFull()" x-cloak><b x-text="seats ? seatsOpen() : 0"></b> of <span x-text="seats?.cap ?? 0"></span> seats open</p>
       </div>
     </header>
 
@@ -33,7 +34,7 @@
 
     <!-- The swarm working while an applicant reads: the phase chip and copy are
          the swarm page's (lib/session-phase.js). Absent when nothing is live. -->
-    <div class="sv__live ap-live" x-show="liveSession()" x-cloak>
+    <div class="sv__live ap-live" :class="liveLoaded ? '' : 'is-pending'" x-show="liveSession() || !liveLoaded" x-cloak>
       <span :class="`rm-sphase rm-sphase--${livePhase()?.key || 'closed'}`" x-text="livePhaseLabel()"></span>
       <span class="sv__live-name" x-text="liveSubjectName()"></span>
       <span class="sv__live-meta" x-show="liveIsOpen() && liveRemaining()">

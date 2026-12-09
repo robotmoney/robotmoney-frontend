@@ -2450,24 +2450,21 @@ a.sv__vfy { text-decoration: none; }
 .rr-advice__l { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin: 0; font-size: 0.875rem; line-height: 1.6; color: var(--color-text); }
 .rr-advice__k { font-size: 0.75rem; color: var(--color-text-muted); }
 /* The judge's call, in the stance badge's shape (.sv__stance-badge), three
-   states, one palette, brand tokens only (David, 8 Dec 2026; grey Hold read
-   as broken beside the stance badges):
-   - Update keeps Beacon, the brand's point for attention: the targets change.
-   - Hold is the full-contrast text colour: settled, the targets stay. Not
-     grey, and never green: green would read as money, and a stance colour as
-     a view (David, 30 Nov 2026, RM-224).
+   states, brand tokens only:
+   - A decided advice is a quiet tinted field (C1, David, 9 Dec 2026), a
+     stance and a pending advice outlined: the fill tells a call from a
+     reading. Update in the house's cyan, Hold a dim white field. Never
+     orange (loss) and never green (money).
    - Pending wears the in-progress mark every session in progress wears
-     (David, 9 Dec 2026, option B of the badge review): soft words, a dashed
-     outline and three squares lighting in turn (components.css .rm-steps),
-     no hue, so it never reads as Cautious or as a call. */
-/* A decided advice is SOLID (David, 9 Dec 2026), a stance and a pending
-   advice outlined: the fill, not only the colour, tells a call from a
-   reading. Update is the brightest plane, white, its Beacon dot the one
-   warm point (Beacon stays a point, never a fill); Hold a slate plane with
-   white words. */
-.rr-advice-badge--update { background: var(--color-text); border-color: var(--color-text); color: var(--color-void); font-weight: 500; }
-.rr-advice-badge--update i { background: var(--color-beacon); }
-.rr-advice-badge--hold { background: var(--color-border-light); border-color: var(--color-border-light); color: var(--color-text); font-weight: 500; }
+     (option B of the badge review): soft words, a dashed outline and three
+     squares lighting in turn (components.css .rm-steps), no hue, so it never
+     reads as Cautious or as a call. */
+/* C1, Tint (David, 9 Dec 2026): a decided advice is a quiet field. Update
+   in the house's cyan, its words a light cyan; Hold a dim white field. Orange
+   stays the colour of loss, so Update never wears it. */
+.rr-advice-badge--update { background: #05252c; /* the accent at 13% over the void */ border-color: transparent; color: #7df0ff; font-weight: 500; }
+.rr-advice-badge--update i { background: var(--color-accent); }
+.rr-advice-badge--hold { background: #1e2024; /* the text at 10% over the void */ border-color: transparent; color: var(--color-text); font-weight: 500; }
 .rr-advice-badge--hold i { background: var(--color-text); }
 .rr-advice-badge--pending { border-style: dashed; border-color: var(--color-text-muted); color: var(--color-text-soft); }
 .rr-advice-badge--pending i, .sv__stance-badge i.rm-steps { border-radius: 0; width: 18px; height: 4px; margin-top: 0; }
@@ -2976,7 +2973,7 @@ a.sv__vfy { text-decoration: none; }
 .sma .rr-table i[data-mark], .sma .rr-table th i[data-mark] { display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.5rem; vertical-align: 0.05em; }
 .sma .rr-table .q { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sma .rr-table tfoot th, .sma .rr-table tfoot td { font-weight: 500; color: var(--color-text); border-top: 1px solid var(--color-border-light); }
-.sma .rr-vfy .sv__vfy-label { text-transform: none; }
+.sma .rr-vfy:not(.sn__vfy) .sv__vfy-label { text-transform: none; }
 /* The scroll box holds its table's positioned marks, so a phone does not scroll sideways. */
 .sma .rr-tablewrap { position: relative; }
 /* Wider bubbles on a desktop; a phone's are pinned across the screen (components.css). */
@@ -3248,7 +3245,9 @@ a.sv__vfy { text-decoration: none; }
 .mpf__advlane { position: relative; grid-row: 1; grid-column: 2; border-bottom: 1px solid var(--color-border); cursor: crosshair; }
 .mpf__adv { position: absolute; top: 50%; box-sizing: border-box; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%;
   background: var(--color-text-muted); transition: transform 160ms var(--ease-out-expo); }
-.mpf__adv.is-update { background: var(--color-beacon); }
+/* Update's point is the advice chip's dot (C1, David, 9 Dec 2026): orange
+   is the colour of loss, never of advice. */
+.mpf__adv.is-update { background: var(--color-accent); }
 .mpf__adv.is-none { background: transparent; border: 1px solid var(--color-text-muted); }
 .mpf__adv.is-on { transform: scale(1.8); }
 .rr-area__legend .mpf__adv, .mpf__tipadv .mpf__adv { position: static; margin: 0; flex: none; }
@@ -3687,6 +3686,10 @@ a.sv__vfy { text-decoration: none; }
 .ap-resume__line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.75rem; margin: 0.5rem 0 0; font-size: 1rem; color: var(--color-text); }
 .ap-resume .rr-note { margin: 0.5rem 0 0; }
 .ap .ap-live { margin: 2rem 0 0; }
+/* Held while their reads are in flight: the slot, not the words. */
+.ap-seats.is-pending, .ap-live.is-pending { visibility: hidden; }
+.ap-live.is-pending { min-height: 3.25rem; }
+@media (max-width: 640px) { .ap-live.is-pending { min-height: 7.1875rem; } }
 /* The prompt, and the waitlist when every seat is taken: one surface each. */
 .ap2-prompt, .ap-full { margin-top: 2.5rem; padding: 1.75rem 2rem 2rem; background: var(--color-surface); border: 1px solid var(--color-border-light); }
 .ap2-prompt__h { margin: 0 0 0.5rem; font-family: var(--font-sans); font-weight: 500; font-size: 1.75rem; line-height: 1.2; color: var(--color-text); }
@@ -3920,7 +3923,6 @@ a.sv__vfy { text-decoration: none; }
 /* Over the agreement table: what its weights are counted from. */
 .sn__counted { margin: 0 0 0.75rem; }
 .sn__tally { margin: 0 0 1.25rem; }
-.sn__agree td, .sn__agree th { vertical-align: top; }
 .sn__q { margin-top: 2rem; }
 .sn__words { margin-top: 2.25rem; }
 .sn__wordlist { margin: 0.5rem 0 0; padding: 0; list-style: none; }
@@ -3942,6 +3944,7 @@ a.sv__vfy { text-decoration: none; }
 .sn__said.is-clamped, .sn__handq.is-clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--rr-lines, 4); overflow: hidden; }
 /* The judgement in brief, under the swarm recommendation (9 Dec). */
 .sn__gist { margin-top: 2rem; }
+.sn__whole { margin-top: 0.75rem; }
 .sn__gist .sn__said { margin-top: 0; }
 @media (max-width: 699px) {
   .sn .rm-tip__bub { width: auto; max-width: none; }
@@ -4094,33 +4097,24 @@ a.sv__vfy { text-decoration: none; }
 .sn__acts { margin-top: 1.25rem; }
 /* Each judge's question opens under a rule; its answer sits beside it, unruled. */
 .sn__qpair { padding-top: 1.5rem; border-top: 1px solid var(--color-border); }
-/* The analysts' weights as one line under the name, on a phone only. */
-.sn__sum { display: none; }
 @media (max-width: 640px) {
   .sn .rr-split--one > :last-child { border-top: 0; padding-top: 0; }
-  /* The analysts' table stacks: name, stance and the way in on one line, its weights under them. */
+  /* The analysts' table stacks: name, stance and the way in on one line, its bar under them. */
   .sn__views { min-width: 0; }
-  .sn__views thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  .sn__views tbody tr, .sn__views tfoot tr { display: grid; align-items: center;
+  .sn__views thead tr:first-child, .sn__views thead tr:first-child > th { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); }
+  .sn__views tbody tr, .sn__views tfoot tr, .sn__views tr.sn__ref { display: grid; align-items: center;
     gap: 0.375rem 0.75rem; padding: 0.625rem 0; border-bottom: 1px solid var(--color-border); }
-  .sn__views tbody th, .sn__views tbody td, .sn__views tfoot th, .sn__views tfoot td { padding: 0; border: 0; }
-  .sn__views .sn__w, .sn__views tfoot td:empty:not(.sn__sum) { display: none; }
-  .sn__views .sn__sum { display: block; grid-area: sum; font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-soft); }
+  .sn__views tbody th, .sn__views tbody td, .sn__views tfoot th, .sn__views tfoot td, .sn__views .sn__ref th, .sn__views .sn__ref td { padding: 0; border: 0; }
+  .sn__views tfoot td:empty, .sn__views .sn__ref td:empty { display: none; }
   .sn__views td.rr-table__empty { grid-column: 1 / -1; }
+  .sn__views tfoot tr { padding-inline: 0.5rem; }
   /* A long name wraps inside its own cell with its seal after it, so neither
      runs under the stance; the stance's tap area stops at its own edge, or it
      took the seal's pointer. */
   .sn__views tbody th .sn__name { display: flex; min-width: 0; white-space: normal; }
   .sn__views tbody th .sn__name > .rr-lnk { min-width: 0; overflow-wrap: anywhere; }
   .sn__views .sn__st .rm-tip__btn::before { left: 0; }
-  /* The agreement table stacks too, each figure under its own label. */
-  .sn__agree .rr-table { min-width: 0; }
-  .sn__agree thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  .sn__agree tbody tr { display: block; padding: 0.625rem 0; border-bottom: 1px solid var(--color-border); }
-  .sn__agree tbody th, .sn__agree tbody td, .sn__agree tbody td.q { display: block; padding: 0.125rem 0; border: 0; text-align: left; white-space: normal; }
-  .sn__agree tbody tr:last-child, .sn__views tbody tr:last-child:not(:has(+ tr)) { border-bottom: 0; }
-  .sn__agree tbody td::before { content: attr(data-label); margin-right: 0.5rem; font-family: var(--font-mono); font-size: 0.6875rem;
-    letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-text-muted); }
+  .sn__views tbody tr:last-child:not(:has(+ tr)) { border-bottom: 0; }
 }
 /* RM-225 review, signed view and judgement. */
 /* The pager's ends are as wide as their words, at each end of the row. */
@@ -4174,9 +4168,10 @@ a.sv__vfy { text-decoration: none; }
 @media (max-width: 640px) {
   /* A phone row: the analyst and the seal, then the stance and the way in,
      then its weights, so a long name keeps the width. */
-  .sn__views tbody tr { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "who sig" "st read" "sum sum"; }
-  .sn__views tfoot tr { grid-template-columns: minmax(0, 1fr); grid-template-areas: "who" "sum"; }
-  .sn__views tbody th, .sn__views tfoot th { grid-area: who; }
+  .sn__views tbody tr { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "who sig" "st read" "mix mix"; }
+  .sn__views tfoot tr, .sn__views tr.sn__ref { grid-template-columns: minmax(0, 1fr); grid-template-areas: "who" "mix"; }
+  .sn__views tbody th, .sn__views tfoot th, .sn__views .sn__ref th { grid-area: who; }
+  .sn__views .sn__mixcell { grid-area: mix; }
   .sn__views .sn__st { grid-area: st; justify-self: start; }
   .sn__views .sn__sig { grid-area: sig; align-self: start; padding-top: 0.125rem; }
   .sn__views .sn__read { grid-area: read; }
@@ -4186,3 +4181,73 @@ a.sv__vfy { text-decoration: none; }
    weight first, its change against the current weights after it, smaller. */
 .rr-x__cell { display: inline-flex; align-items: baseline; justify-content: flex-end; gap: 0.5rem; white-space: nowrap; }
 .rr-x__d { display: inline-block; min-width: 5ch; text-align: right; font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+
+/* ── The views as mixes (David, 9 Dec 2026, the deck's slide 10) ─────────
+   A row's signed weights as one bar, a segment a sleeve in its categorical
+   hue, under the current weights (a dashed row) and over the swarm
+   recommendation (a faint Pool field, the mean of the rows). A segment
+   under the pointer names itself; the rest recede. */
+.sn__views .sn__mixcell { width: 100%; min-width: 15rem; }
+.sn__views .sn__mixhead { min-width: 15rem; }
+.rr-wbar { display: flex; gap: 1px; height: 1.5rem; width: 100%; }
+.rr-wbar__s { position: relative; display: grid; place-items: center; align-self: stretch; flex: 1 1 0; min-width: 2px;
+  container-type: inline-size; font: 500 0.6875rem/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--color-void);
+  white-space: nowrap; transition: opacity 160ms ease-out; }
+.rr-wbar__s > b { font-weight: 500; }
+@container (max-width: 2.875rem) { .rr-wbar__s > b { visibility: hidden; } }
+.rr-wbar:hover .rr-wbar__s:not(:hover) { opacity: 0.4; }
+.rr-wbar__s:hover::after { content: attr(data-tip); position: absolute; z-index: 6; bottom: calc(100% + 0.375rem); left: 50%;
+  transform: translateX(-50%); padding: 0.3125rem 0.5rem; background: var(--color-surface-light); border: 1px solid var(--color-border-light);
+  color: var(--color-text); font: 400 0.75rem/1.2 var(--font-mono); white-space: nowrap; pointer-events: none; }
+.rr-wbar__s:first-of-type:hover::after { left: 0; transform: none; }
+.rr-wbar__s:last-of-type:hover::after { left: auto; right: 0; transform: none; }
+.sn__views .sn__ref th, .sn__views .sn__ref td { background: transparent; border-bottom: 1px dashed var(--color-border-light); font-family: var(--font-sans);
+  text-transform: none; letter-spacing: 0; font-size: 0.875rem; color: var(--color-text-soft); vertical-align: middle; }
+.sn__views tfoot th, .sn__views tfoot td { background: rgba(16, 185, 129, 0.07); }
+.rr-wbar__key { display: flex; flex-wrap: wrap; gap: 0.375rem 1.25rem; margin: 0.75rem 0 0; font-size: 0.8125rem; color: var(--color-text-soft); }
+.rr-wbar__key > span { display: inline-flex; align-items: center; }
+@media (prefers-reduced-motion: reduce) { .rr-wbar__s { transition: none; } }
+
+/* ── The spread (David, 9 Dec 2026, the deck's slide 12) ──────────────────
+   A row an analyst: its risk-on share a filled round dot (a reading) against
+   the current weights' hollow one, grey for more risk and green for less, the
+   swarm recommendation a dashed line through every row, the reason after. */
+.rr-spread { --sp-who: minmax(0, 13rem); --sp-why: minmax(0, 1fr); }
+.rr-spread__head, .rr-spread__row { display: grid; grid-template-columns: var(--sp-who) minmax(0, 1.1fr) var(--sp-why); gap: 1.25rem; align-items: center; }
+.rr-spread__head { padding: 0 0 0.5rem; font: 400 0.6875rem/1.3 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-text-muted);
+  border-bottom: 1px solid var(--color-border); }
+.rr-spread__head .rm-tip__btn--text { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; }
+.rr-spread__scale { display: flex; justify-content: space-between; gap: 0.5rem; }
+.rr-spread__scale > span:first-child, .rr-spread__scale > span:last-child { color: var(--color-text-muted); font-variant-numeric: tabular-nums; text-transform: none; }
+.rr-spread__rows { list-style: none; margin: 0; padding: 0; }
+.rr-spread__row { padding: 0.75rem 0; border-bottom: 1px solid var(--color-border); }
+.rr-spread__row:last-child { border-bottom: 0; }
+.rr-spread__who { min-width: 0; }
+.rr-spread__who .sn__name { display: flex; min-width: 0; white-space: normal; }
+.rr-spread__track { position: relative; display: block; height: 1.75rem; margin-inline: 0.5rem; }
+.rr-spread__track > * { position: absolute; }
+.rr-spread__ax { left: 0; right: 0; top: 50%; height: 1px; background: var(--color-border-light); }
+.rr-spread__rec { top: -0.75rem; bottom: -0.75rem; width: 0; border-left: 1px dashed var(--color-text-soft); }
+.rr-spread__line { top: calc(50% - 1.5px); height: 3px; background: var(--sp-c, var(--color-text)); }
+.rr-spread__ref { top: 50%; width: 0.6875rem; height: 0.6875rem; border-radius: 50%; transform: translate(-50%, -50%);
+  border: 1.5px solid var(--color-text); background: var(--color-void); }
+.rr-spread__dot { top: 50%; width: 0.75rem; height: 0.75rem; border-radius: 50%; transform: translate(-50%, -50%); background: var(--sp-c, var(--color-text)); }
+.rr-spread__val { top: 50%; transform: translate(0.875rem, -50%); font: 500 0.75rem/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--sp-c, var(--color-text)); white-space: nowrap; }
+.rr-spread__val.is-left { transform: translate(calc(-100% - 0.875rem), -50%); }
+.rr-spread__row[data-dir="more"] { --sp-c: var(--color-text-muted); }
+.rr-spread__row[data-dir="less"] { --sp-c: var(--color-green); }
+.rr-spread__why { margin: 0; font-size: 0.875rem; line-height: 1.45; color: var(--color-text-soft);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.rr-spread__key { display: flex; flex-wrap: wrap; gap: 0.375rem 1.25rem; margin: 0.75rem 0 0; font-size: 0.8125rem; color: var(--color-text-soft); }
+.rr-spread__key > span { display: inline-flex; align-items: center; gap: 0.5rem; }
+.rr-spread__k { display: inline-block; width: 0.625rem; height: 0.625rem; border-radius: 50%; }
+.rr-spread__k--ref { border: 1.5px solid var(--color-text); }
+.rr-spread__k--more { background: var(--color-text-muted); }
+.rr-spread__k--less { background: var(--color-green); }
+.rr-spread__k--rec { width: 0; height: 0.875rem; border-radius: 0; border-left: 1px dashed var(--color-text-soft); }
+@media (max-width: 760px) {
+  .rr-spread__head { display: none; }
+  .rr-spread__row { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
+  .rr-spread__why { -webkit-line-clamp: 3; line-clamp: 3; }
+  .rr-spread__rec { top: -0.25rem; bottom: -0.25rem; }
+}

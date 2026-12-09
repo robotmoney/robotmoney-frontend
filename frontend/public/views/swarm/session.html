@@ -154,17 +154,26 @@
                2026): the first sentence of the judge's rationale, its verdict,
                verbatim in the frame every model's words take. The whole of it
                is the judgement section's, further down. -->
-          <template x-if="isPublished() && judgeGist()">
-            <div x-part:said="gistSaid()"></div>
+          <!-- The judgement in brief opens into the whole of it, in place
+               (David, 9 Dec 2026): its rationale, its concerns and where it
+               saw the analysts split. The page has no second judgement block. -->
+          <template x-if="isPublished() && (judgeRationale() || judgeReasons().concerns.length || judgeQuestions().length)">
+            <div class="sn__judgement" x-data="{ whole: false }">
+              <template x-if="judgeGist() && !whole"><div x-part:said="gistSaid()"></div></template>
+              <!-- With no rationale there is no brief to open from: the
+                   judgement shows whole, its concerns and its splits. -->
+              <template x-if="whole || !judgeGist()"><div x-part:said="judgeSaid(true)"></div></template>
+              <template x-if="judgeGist()"><button type="button" class="rr-more sn__whole" :aria-expanded="whole ? 'true' : 'false'" @click="whole = !whole"><span x-text="whole ? 'Show the judgement in brief' : 'Read the whole judgement'"></span></button></template>
+            </div>
           </template>
         </section>
 
-        <!-- HOW THE SWARM GOT THERE (David, 9 Dec 2026, option A): the result
-             above, then what made it, then what the analysts were handed. Its
-             three parts: the analysts' views, where they agree and differ, and
-             the judgement. -->
+        <!-- SWARM OVERVIEW (David, 9 Dec 2026): the result above, then what
+             made it: the analysts' signed views and where they agree and
+             differ. Their words are each view's own page; the judgement opens
+             from its brief above. -->
         <section class="rr-sec" id="how" aria-labelledby="how-h">
-          <div class="rr-sec__head"><h2 class="rr-sec__h" id="how-h">How the swarm got there</h2></div>
+          <div class="rr-sec__head"><h2 class="rr-sec__h" id="how-h">Swarm overview</h2></div>
 
         <!-- THE ANALYSTS' VIEWS, one row each, each a way to its signed view. -->
         <div class="rr-block sv__takes-section" id="takes" aria-labelledby="takes-h">
@@ -174,10 +183,6 @@
           <div x-part:views="viewsTable()"></div>
 
 
-          <template x-if="inTheirWords().length">
-            <!-- Their words, verbatim, in the frame every model's words take. -->
-            <div x-part:said="wordsSaid()"></div>
-          </template>
 
           <template x-if="viewsNote() || absentRefs().length">
             <p class="rr-note">
@@ -189,8 +194,8 @@
           </template>
         </div>
 
-        <!-- WHERE THEY AGREE, counted from the views: the tally, each sleeve's
-             range and who stood apart. The judge's questions are the
+        <!-- WHERE THEY AGREE, counted from the views: the tally, then each
+             view's risk against the current weights and its reason. The judge's questions are the
              judgement's. A v0 session's members wrote their own. -->
         <template x-if="hasAgreement()">
           <div class="rr-block" id="views" aria-labelledby="views-h">
@@ -211,31 +216,11 @@
             <template x-if="agreement().length && countedAside()">
               <p class="rr-note sn__counted" x-text="countedAside()"></p>
             </template>
-            <template x-if="agreement().length">
-              <div class="rr-tablewrap rr-tablewrap--tips sn__agree">
-                <table class="rr-table rr-table--compact">
-                  <thead>
-                    <tr>
-                      <th scope="col">Sleeve</th>
-                      <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Current weights</button><span class="rm-tip__bub" role="tooltip" x-text="currentTip()"></span></span></th>
-                      <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Range</button><span class="rm-tip__bub" role="tooltip" x-text="rangeTip()"></span></span></th>
-                      <th scope="col">Most views</th>
-                      <th scope="col">Apart</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <template x-for="a in agreement()" :key="a.key">
-                      <tr>
-                        <th scope="row"><i class="sn__dot" data-mark="series" :style="`background:${a.hue}`" aria-hidden="true"></i><span x-text="a.name"></span></th>
-                        <td class="q" data-label="Current" x-text="fmtW(a.target)"></td>
-                        <td class="q" data-label="Range" x-text="a.range"></td>
-                        <td class="rr-table__text" data-label="Most views" x-text="a.most"></td>
-                        <td class="rr-table__text" data-label="Apart" x-text="a.apart"></td>
-                      </tr>
-                    </template>
-                  </tbody>
-                </table>
-              </div>
+            <!-- Each view's share in risk-on assets against the current
+                 weights', and why, in its words (the spread part, the deck's
+                 slide 12, David, 9 Dec 2026). -->
+            <template x-if="spreadPart()">
+              <div class="sn__spread" x-part:spread="spreadPart()"></div>
             </template>
             <!-- A v0 session's own discussion, written by its members. -->
             <template x-if="showSynthesis()">
@@ -277,18 +262,6 @@
           </div>
         </template>
 
-        <!-- THE JUDGEMENT, in the judge's own words, in the frame every model's
-             words take (.rr-said, as a view's page sets an analyst's): its whole
-             rationale whatever it advised (9 Dec), its concerns, and where it saw the
-             analysts split, each analyst it named a way to their view. What
-             would settle a split stays on the judgement's page (30 Nov). -->
-        <template x-if="isPublished() && (judgeRationale() || judgeReasons().concerns.length || judgeQuestions().length)">
-          <div class="rr-block" id="judgement" aria-labelledby="judgement-h">
-            <div class="rr-subhead"><h3 class="rr-subhead__h" id="judgement-h">The judgement</h3>
-              <template x-if="judge()?.page"><a class="rr-sec__aside" :href="judge().page">Read the judgement</a></template></div>
-            <div x-part:said="judgeSaid()"></div>
-          </div>
-        </template>
         </section>
 
 

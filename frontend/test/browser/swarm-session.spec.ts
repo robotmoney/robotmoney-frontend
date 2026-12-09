@@ -754,7 +754,7 @@ test("a live aggregate reached by id draws the record from its own brief and pri
   await expect(outcome(page).locator(".rm-nodata .rr-empty__t")).toHaveText("This session published no swarm recommendation.");
   await expect(page.locator("body")).not.toContainText("hardcoded");
   // No discussion: every line of it restates a figure the record draws.
-  await expect(page.locator(".rr-sec__h")).toHaveText(["Swarm recommendation", "How the swarm got there", "What the analysts were handed", "Record"]);
+  await expect(page.locator(".rr-sec__h")).toHaveText(["Swarm recommendation", "Swarm overview", "What the analysts were handed", "Record"]);
   await expect(page.locator("body")).not.toContainText("Stance split");
   await expect(page.locator(".rr-meta")).not.toContainText("Disagreements");
   // A framework holds no book.
@@ -1180,13 +1180,17 @@ test("the outcome against the targets handed, the judgement in brief, and the ju
   await expect(gist.locator(".sbj__memo-k")).toHaveText("The judgement in brief");
   await expect(gist.locator(".sbj__memo-by")).toHaveText("First sentence, verbatim from Themis, an AI judge");
   await expect(gist.locator(".sn__said")).toHaveText("Hold release: the views agree on direction, not on size.");
-  await expect(page.locator("#judgement .sn__said")).toHaveText("Hold release: the views agree on direction, not on size. Bo stands apart on equities.");
+  // The whole judgement opens in place from its brief (David, 9 Dec 2026),
+  // and the page has no second judgement block.
+  await expect(page.locator("#judgement")).toHaveCount(0);
+  await page.locator(".sn__judgement .sn__whole").click();
+  await expect(page.locator(".sn__judgement .sn__said").first()).toHaveText("Hold release: the views agree on direction, not on size. Bo stands apart on equities.");
 
   // The judge's call and its concerns, each once, as recorded.
   await expect(outcome(page).locator(".rr-advice-badge")).toHaveText("Hold");
   // Quoted in the judgement's own section, in the frame every model's words
   // take: the judge's words, not the site's.
-  const said = page.locator("#judgement .rr-said");
+  const said = page.locator(".sn__judgement .rr-said");
   // The whole rationale first, whatever the judge advised (9 Dec), then its concerns.
   await expect(said.locator(".tk__h").first()).toHaveText("Rationale");
   await expect(said.locator(".tk__h").nth(1)).toHaveText("Concerns");
@@ -1209,7 +1213,7 @@ test("the swarm recommendation prints in tenths keeping its total, and its diffe
   await expect(cmpRow(page, "US equities").locator("td")).toHaveText(["40.0%", "42.6% +2.6%"]);
   await expect(outcome(page).locator(".sn__mix figcaption b")).toHaveText("100%");
   // The views table's footer is the same recommendation, the same tenths.
-  await expect(viewsTable(page).locator("tfoot tr td.sn__w")).toHaveText(["52.6%", "4.8%", "42.6%"]);
+  await expect(viewsTable(page).locator("tfoot .rr-wbar__s b")).toHaveText(["52.6%", "4.8%", "42.6%"]);
 });
 
 // At a tablet's widths a wide table scrolls in its own box, which the page
@@ -1222,13 +1226,14 @@ for (const width of [768, 1024, 1180]) {
     await mockPair(page, { wide: true });
     await page.goto(`/swarm/sessions/${CUR}`);
     await expect(viewsTable(page).locator("tbody tr")).toHaveCount(3);
-    // Analyst, stance, confidence, three sleeves, Signature, the view, and
-    // the phone's stacked line (9 Dec: the seal its own column).
-    await expect(viewsTable(page).locator("thead th")).toHaveCount(10);
+    // Analyst, the weights as one bar, stance, confidence, Signature and the
+    // view (9 Dec: the deck's slide 10), then the current weights' row.
+    await expect(viewsTable(page).locator("thead tr").first().locator("th")).toHaveCount(6);
+    await expect(viewsTable(page).locator("thead .sn__ref")).toHaveCount(1);
     const wide = await viewsTable(page).evaluate((t) => t.getBoundingClientRect().width - t.parentElement!.clientWidth);
-    // Wider than its box at 768 and 1024; with the risk columns out (9 Dec)
-    // it fits at 1180.
-    if (width < 1180) expect(wide, "the views table is wider than its box").toBeGreaterThan(0);
+    // Wider than its box at 768; with the weights one bar (9 Dec) it fits
+    // from 1024.
+    if (width < 1024) expect(wide, "the views table is wider than its box").toBeGreaterThan(0);
     else expect(wide, "the views table fits its box").toBeLessThanOrEqual(0);
     for (const wrap of await page.locator(".sn .rr-tablewrap:visible").all()) await expectReachable(wrap);
     const doc = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
@@ -1429,20 +1434,26 @@ test("the composite's definition follows the reading: a v0 one has equity factor
   await expect(tip()).toHaveText("The mean of the macro and on-chain indices, 0 to 1.");
 });
 
-test("where the views agree: each sleeve's range, what most did, who stood apart, and the judge's question", async ({ page }) => {
+test("where the views agree: each view's share in risk-on assets against the current weights', and the judge's question", async ({ page }) => {
   await mockPair(page);
   await page.goto(`/swarm/sessions/${CUR}`);
 
-  const rows = page.locator("#views .sn__agree tbody tr");
-  await expect(rows.filter({ hasText: "Risk-off assets" }).locator("td")).toHaveText(["50.0%", "60.0%", "All three lift it to 60.0%", "None"]);
-  // No majority: each side, and a side of one by name.
-  await expect(rows.filter({ hasText: "Crypto" }).locator("td")).toHaveText(["10.0%", "5.0% to 15.0%", "Ana holds it at 10.0%; Bo cuts it to 5.0%; Cy lifts it to 15.0%", "None"]);
-  await expect(rows.filter({ hasText: "US equities" }).locator("td")).toHaveText(["40.0%", "25.0% to 35.0%", "All three cut it below 40.0%", "None"]);
+  // The deck's slide 12 (David, 9 Dec 2026): a row a view, its risk-on share
+  // (every sleeve but risk-off) against the current weights' 50%.
+  const rows = page.locator("#views .rr-spread__row");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.locator(".rr-spread__val")).toHaveText(["40%", "40%", "40%"]);
+  for (const dir of await rows.evaluateAll((els) => els.map((e) => e.getAttribute("data-dir")))) expect(dir).toBe("less");
+  await expect(rows.first().locator(".rr-spread__track")).toHaveAttribute("aria-label", /: 40% in risk-on assets, less than the current weights' 50%$/);
+  await expect(page.locator("#views .rr-spread__key")).toContainText("Current weights, 50%");
+  await expect(page.locator("#views .rr-spread__head .rm-tip__bub")).toHaveText("Every sleeve but Risk-off assets: Crypto and US equities.");
   // The judge's question is the judgement's, in its own frame: the frame marks
   // its words as the judge's. What would settle it stays on the judgement's
   // page, as there (30 Nov).
   await expect(page.locator("#views .rr-said")).toHaveCount(0);
-  const said = page.locator("#judgement .rr-said");
+  // With no rationale there is no brief: the judgement shows whole.
+  await expect(page.locator(".sn__judgement .sn__whole")).toHaveCount(0);
+  const said = page.locator(".sn__judgement .rr-said");
   await expect(said.locator(".sbj__memo-by")).toHaveText(/^Verbatim from .+, an AI judge$/);
   await expect(said.locator(".sn__splits li > span").first()).toHaveText("Equity sizing");
   await expect(said).not.toContainText("The next factor reading.");
@@ -1461,19 +1472,25 @@ test("each analyst's view in a row: operator, stance, weights, its seal and its 
   // The stance badge is plain; the Stance column's label explains it (9 Dec).
   await expect(ana.locator(".sn__st .rm-tip__bub")).toHaveCount(0);
   await expect(viewsTable(page).locator("thead th", { hasText: "Stance" }).locator(".rm-tip__bub")).toHaveText("The analyst's own read of the market: bearish, cautious, neutral, constructive or bullish.");
-  await expect(ana.locator("td.sn__w")).toHaveText(["60.0%", "10.0%", "30.0%"]);
+  // The deck's slide 10 (David, 9 Dec 2026): the weights as one bar, a
+  // segment a sleeve, under the current weights and over the recommendation.
+  await expect(ana.locator(".rr-wbar__s b")).toHaveText(["60.0%", "10.0%", "30.0%"]);
+  await expect(viewsTable(page).locator("thead .sn__ref .rr-wbar__s b")).toHaveText(["50.0%", "10.0%", "40.0%"]);
+  await expect(viewsTable(page).locator("thead .sn__ref th button")).toHaveText("Current weights");
   await expect(ana.locator("td.sn__read")).toHaveText("Read full view");
   await expect(ana.locator("[data-verified-badge]")).toHaveAttribute("data-verified-state", "verified");
   // A roster record that names no operator reads "Not stated", as /swarm and
   // the member page say it, dimmed (RM-225, 8 Dec).
   await expect(viewRow(page, "Cy").locator("th .sn__op")).toHaveText("Not stated");
   await expect(viewRow(page, "Cy").locator("th .sn__op")).toHaveClass(/rr-dim/);
-  await expect(viewsTable(page).locator("tfoot td.q")).toHaveText(["60.0%", "10.0%", "30.0%"]);
-  // On a phone the weights read as one line under the name (no Would trade, 9 Dec).
-  await expect(ana.locator("td.sn__sum")).toHaveText(/^Risk-off\u00a0assets\u00a060\.0% · Crypto\u00a010\.0% · US\u00a0equities\u00a030\.0%$/);
+  await expect(viewsTable(page).locator("tfoot .rr-wbar__s b")).toHaveText(["60.0%", "10.0%", "30.0%"]);
+  // Every weight is the bar's words and its segment's tip.
+  await expect(ana.locator(".rr-wbar")).toHaveAttribute("aria-label", "Risk-off assets 60.0%, Crypto 10.0%, US equities 30.0%");
+  await expect(ana.locator(".rr-wbar__s").nth(1)).toHaveAttribute("data-tip", "Crypto 10.0%");
   // Only the stance tooltip lists all five stances.
-  await expect(viewsTable(page).locator("thead .rm-tip__bub").first()).toHaveText("The analyst's own read of the market: bearish, cautious, neutral, constructive or bullish.");
-  await expect(page.locator("#takes .sn__words .tk__part-sec").first()).toContainText("Ana line one.");
+  await expect(viewsTable(page).locator("thead .rm-tip__bub").filter({ hasText: /bullish/ })).toHaveCount(1);
+  // Their words are each view's own page, not this one (David, 9 Dec 2026).
+  await expect(page.locator("#takes .sn__words")).toHaveCount(0);
   await expect(page.locator("#takes .rr-note")).toHaveText("One of three views came from RM Protocol Labs' own analysts: Ana.");
 });
 

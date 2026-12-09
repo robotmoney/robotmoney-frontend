@@ -86,6 +86,7 @@ export const partHelpers = {
     latestSession: "The newest session whose outcome is published.",
     closed: "The window closed and no outcome was published, so the session carries no advice.",
     liveSession: "The session collecting signed views now. Its outcome is published once the judge advises.",
+    signedWeights: "The weights each analyst signed for the model portfolio's sleeves, one bar a view.",
     signature: "Each view is signed on its analyst's own machine. The mark says whether the signature checks out against the analyst's public key.",
   },
   /** A view's seal, as the views table draws it, from the page's own
@@ -95,6 +96,49 @@ export const partHelpers = {
     const ok = !!t?.verified;
     const arch = !!t?.archival;
     return { state: h.verifyLabel(ok, arch), tip: h.verifyTip(ok, arch), path: h.verifyPath(ok, arch), bad: !ok && !arch, arch, takeId: t?.id, href };
+  },
+  /** A mix as one bar (the views part, after the deck's slide 10): a
+   *  segment a sleeve in its hue, in the published order. Its weight prints
+   *  inside only where the segment is wide enough (views.css, a container
+   *  query), so no figure is ever cut; every weight stays in the segment's tip
+   *  and the bar's label (mixLabel).
+   *  @param {{ key: string, label: string, hue: string }[]} cols
+   *  @param {{ key: string, v?: number | null, text: string }[] | null | undefined} weights */
+  mix(cols, weights) {
+    /** @type {Record<string, any>} */
+    const by = Object.fromEntries((weights || []).map((w) => [w.key, w]));
+    return (cols || []).map((c) => {
+      const w = by[c.key];
+      const v = Number(w?.v);
+      if (!Number.isFinite(v) || v <= 0) return null;
+      const text = String(w?.text ?? "");
+      return { key: c.key, hue: c.hue, v, label: text, tip: `${c.label} ${text}` };
+    }).filter(Boolean);
+  },
+  /** The bar's words: every sleeve and its weight. @param {{ key: string, label: string }[]} cols @param {{ key: string, text: string }[] | null | undefined} weights */
+  mixLabel(cols, weights) {
+    /** @type {Record<string, any>} */
+    const by = Object.fromEntries((weights || []).map((w) => [w.key, w]));
+    return (cols || []).map((c) => `${c.label} ${by[c.key]?.text ?? "–"}`).join(", ");
+  },
+  /** The spread part's model (after the deck's slide 12): each view's
+   *  risk-on share against the current weights' share, sorted from most risk
+   *  to least, on an axis padded to the nearest 5 points around them all.
+   *  @param {{ ref: number, rec?: number | null, rows: { key: string, v: number }[] & any[] }} o */
+  spread(o) {
+    const vals = [o.ref, ...(o.rec != null ? [o.rec] : []), ...o.rows.map((r) => r.v)];
+    let lo = Math.floor((Math.min(...vals) - 2) / 5) * 5;
+    let hi = Math.ceil((Math.max(...vals) + 2) / 5) * 5;
+    lo = Math.max(0, lo); hi = Math.min(100, hi);
+    const x = (/** @type {number} */ v) => ((v - lo) / (hi - lo || 1)) * 100;
+    const fmt = (/** @type {number} */ v) => `${Math.round(v * 10) / 10}%`;
+    const rows = o.rows.slice().sort((a, b) => b.v - a.v).map((r) => {
+      const d = r.v - o.ref;
+      const dir = d > 0.05 ? "more" : d < -0.05 ? "less" : "same";
+      return { ...r, dir, x: x(r.v), l: Math.min(x(r.v), x(o.ref)), w: Math.abs(x(r.v) - x(o.ref)), text: fmt(r.v),
+        aria: `${r.name}: ${fmt(r.v)} in risk-on assets${dir === "same" ? ", as the current weights" : `, ${dir} than the current weights' ${fmt(o.ref)}`}` };
+    });
+    return { lo: fmt(lo), hi: fmt(hi), ref: { x: x(o.ref), text: fmt(o.ref) }, rec: o.rec != null ? { x: x(o.rec), text: fmt(o.rec) } : null, rows };
   },
   /** A regime's dot colour, the one regime palette. @param {string | null | undefined} regime */
   regimeColor(regime) {

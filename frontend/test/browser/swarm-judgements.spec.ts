@@ -137,15 +137,17 @@ test("a session one judge worked on: its call, its reasons once each, its questi
   // backend's own sentence for it is not listed again, and the other concern is.
   await expect(col.locator(".rr-advice-badge--hold")).toHaveText("Hold");
   await expect(col.locator(".sn__thin")).toHaveText("3 signed views, below the minimum of 4.");
-  // Its concerns are its words, in the judgement's own frame below the views.
-  await expect(page.locator("#judgement .rr-said .sn__concerns li")).toHaveText(["The takes do not address the brief's liquidity question."]);
+  // Its concerns are its words, in the judgement's own frame: the whole
+  // judgement opens from its brief (David, 9 Dec 2026).
+  await page.locator(".sn__judgement .sn__whole").click();
+  await expect(page.locator(".sn__judgement .rr-said .sn__concerns li")).toHaveText(["The takes do not address the brief's liquidity question."]);
   await expect(col.locator("a", { hasText: "Read the judgement" })).toHaveAttribute("href", "/swarm/judgements/41");
   // Small, as a link beside figures is (David, 9 Dec 2026).
   await expect(col.locator("a", { hasText: "Read the judgement" })).toHaveClass(/rr-meta__lnk/);
   // Its question, in its own words, in the same frame; what would settle it
   // is the judgement page's. Its rationale is here whatever it advised, and
   // its first sentence leads as the judgement in brief (David, 9 Dec 2026).
-  await expect(page.locator("#judgement .sn__splits li > span").first()).toHaveText(DISAGREEMENT.topic);
+  await expect(page.locator(".sn__judgement .sn__splits li > span").first()).toHaveText(DISAGREEMENT.topic);
   await expect(page.locator("#outcome .sn__gist .sn__said")).toHaveText(THEMIS_PROSE);
 
   // The outcome names the judge, so the facts row does not say it again.
@@ -183,7 +185,7 @@ test("a recommendation that names no judge shows the newest judgement, and its c
   // The newest judgement's own call, with no reason to give; the data's word
   // is not printed.
   await expect(col.locator(".rr-advice-badge--update")).toHaveText("Update");
-  await expect(page.locator("#judgement .sn__concerns")).toHaveCount(0);
+  await expect(page.locator(".sn__judgement .sn__concerns")).toHaveCount(0);
   await noSafe(page);
 });
 
@@ -216,7 +218,8 @@ test("the judgement routes answering 404: the judge the recommendation names sta
   const col = judgeCol(page);
   await expect(col.locator('[data-k="Judge"] dd')).toHaveText("Themis");
   await expect(col.locator(".sn__thin")).toHaveText("3 signed views, below the minimum of 4.");
-  await expect(page.locator("#judgement .sn__splits li").first()).toBeVisible();
+  await page.locator(".sn__judgement .sn__whole").click();
+  await expect(page.locator(".sn__judgement .sn__splits li").first()).toBeVisible();
   await expect(col.locator("a", { hasText: "Read the judgement" })).toHaveCount(0);
   await expect(page.locator('a[href^="/swarm/judgements/"]')).toHaveCount(0);
   await noSafe(page);
