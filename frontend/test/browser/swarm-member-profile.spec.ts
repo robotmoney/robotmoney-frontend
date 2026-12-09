@@ -598,14 +598,14 @@ test("a latest view with weights draws them against the targets in force, explor
   await expect(ring.locator("circle[data-sleeve]").first()).toHaveAttribute("data-mark", "series");
   const rows = latest.locator(".mb__mixtable tbody tr");
   await expect(rows).toHaveCount(4);
-  await expect(latest.locator(".mb__mixtable thead th")).toHaveText([/^Sleeve$/, /^Current weights/, /^Athena weights/, /^Difference/]);
+  await expect(latest.locator(".mb__mixtable thead th")).toHaveText([/^Sleeve$/, /^Current weights/, /^Analyst recommendation/]);
   await expect(latest.locator(".mb__mixtable thead th").nth(2).locator(".rm-tip__bub")).toHaveText("The weights Athena filed in its latest signed view.");
   // Current is the targets in force now, worded as the swarm page words it.
-  await expect(latest.locator(".mb__mixtable thead th").nth(1).locator(".rm-tip__bub")).toHaveText("The target weights in force, set Nov 4, 2026.");
-  await expect(rows.nth(0).locator("td")).toHaveText(["50.0%", "54.0%", "+4.0%"]);
-  await expect(rows.nth(1).locator("td")).toHaveText(["7.0%", "5.0%", "−2.0%"]);
-  await expect(rows.nth(0).locator(".rm-dcell .alp__mv")).toHaveClass(/\bup\b/);
-  await expect(rows.nth(1).locator(".rm-dcell .alp__mv")).toHaveClass(/\bdown\b/);
+  await expect(latest.locator(".mb__mixtable thead th").nth(1).locator(".rm-tip__bub")).toHaveText("The weights in force, set Nov 4, 2026.");
+  await expect(rows.nth(0).locator("td")).toHaveText(["50.0%", "54.0% +4.0%"]);
+  await expect(rows.nth(1).locator("td")).toHaveText(["7.0%", "5.0% −2.0%"]);
+  await expect(rows.nth(0).locator(".rr-x__d")).toHaveClass(/\bup\b/);
+  await expect(rows.nth(1).locator(".rr-x__d")).toHaveClass(/\bdown\b/);
   // The Allocation lines are not quoted when the weights say it.
   await expect(latest).not.toContainText("Keep the defensive tilt");
   // A sleeve in focus recedes the others on the ring and in the table, and the

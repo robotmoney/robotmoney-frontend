@@ -46,29 +46,47 @@ function takeLoopKeys(html: string): string[] {
   return keys;
 }
 
+// Since the shared parts (RM-225, 9 Dec 2026) the session page draws its
+// views through the views part and their words through the said part
+// (frontend/public/views/_parts.html). The loop then lives in the part and
+// keys on each row's `key`, and the session's builders set that key from the
+// member first (lib/session-record.js). The same guarantee, read where the
+// code now is: a part that keyed on anything but `r.key`, or a builder that
+// put the row id first, would draw one card per revision again.
+const PARTS = join(root, "frontend/public/views/_parts.html");
+const SESSION_RECORD = join(root, "frontend/public/assets/js/app/lib/session-record.js");
+
 describe("session.html take loops key on the member, not the take row id", () => {
   const html = readFileSync(SESSION_VIEW, "utf8");
+  const parts = readFileSync(PARTS, "utf8");
+  const record = readFileSync(SESSION_RECORD, "utf8");
   const keys = takeLoopKeys(html);
 
-  test("the loops this test is about still exist", () => {
-    // Guards the selector itself: a rename that made `takeLoopKeys` return []
-    // would otherwise make every assertion below vacuously green.
-    // One loop since RM-121: the stance/confidence index table was folded
-    // into the vote chart, and the take cards are the only per-take loop.
-    expect(keys.length).toBeGreaterThanOrEqual(1);
+  test("the session draws its views and their words through the shared parts", () => {
+    expect(html).toContain('x-part:views="viewsTable()"');
+    expect(html).toContain('x-part:said="wordsSaid()"');
   });
 
-  test("every take loop keys on memberId FIRST", () => {
+  test("the parts key each row on the row's own key", () => {
+    const views = parts.slice(parts.indexOf('data-part="views"'));
+    expect(views).toMatch(/<template x-for="r in it\.rows" :key="r\.key">/);
+    const said = parts.slice(parts.indexOf('data-part="said"'), parts.indexOf('data-part="call"'));
+    expect(said).toMatch(/<template x-for="r in it\.rows" :key="r\.key \|\| r\.label">/);
+  });
+
+  test("the session's builders key every view on the member FIRST", () => {
+    // viewsTable() takes its key from viewRowOf(); wordsSaid() from inTheirWords().
+    expect(record).toMatch(/key: t\.memberId \|\| t\.id,/);
+    expect(record).toContain("key: `w-${t.memberId || t.id}`");
+    expect(record).not.toMatch(/key: t\.id \|\| t\.memberId/);
+  });
+
+  test("any take loop left in the page itself keys on memberId FIRST", () => {
+    // `t.memberId || t.id` is the shipped form: the member id is what the
+    // loop has exactly one of, and the row-id fallback covers the shipped
+    // static archive payloads, whose takes carry no id at all.
     for (const key of keys) {
-      // `t.memberId || t.id` is the shipped form: the member id is what the
-      // loop has exactly one of, and the row-id fallback covers the shipped
-      // static archive payloads, whose takes carry no id at all.
       expect(key).toMatch(/^t\.memberId\b/);
-    }
-  });
-
-  test("no take loop keys on the row id first — the form that renders one card per revision", () => {
-    for (const key of keys) {
       expect(key).not.toMatch(/^t\.id\b/);
     }
   });

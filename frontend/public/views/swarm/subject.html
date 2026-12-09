@@ -51,26 +51,8 @@
         <!-- The page's facts (David, 4 Dec): who runs the portfolio, what it
              is worth at its last reading and when that was, and the regime
              the latest session was read in. The session itself leads below. -->
-        <div class="rr-meta">
-          <template x-if="operatorDisplay()">
-            <span class="rr-meta__i">Operator <b x-text="operatorDisplay()"></b></span>
-          </template>
-          <template x-if="holdingsShown()">
-            <span class="rr-meta__i"><span x-text="valueWord()"></span> <b x-text="fmtUsd(pricedTotal())"></b></span>
-          </template>
-          <template x-if="holdingsState() === 'current'">
-            <span class="rr-meta__i">As of <b x-text="fmtDay(lastReading()?.date)"></b></span>
-          </template>
-          <template x-if="holdingsState() === 'stale'">
-            <span class="rr-meta__i">Last read <b x-text="lastReadLabel()"></b></span>
-          </template>
-          <template x-if="!holdingsShown()">
-            <span class="rr-meta__i"><span x-text="valueWord()"></span> <b>No reading yet</b></span>
-          </template>
-          <template x-if="regimeOf(latest())">
-            <span class="rr-meta__i">Regime <i aria-hidden="true" class="sbj__regdot" :style="`background:${regimeColor(latest().regimeSummary.regime)}`"></i><b x-text="regimeOf(latest())"></b></span>
-          </template>
-        </div>
+        <!-- The strip, as every page's (views/_parts.html facts). -->
+        <div class="rr-meta"><span x-part:facts="stripFacts()"></span></div>
 
         <!-- SWARM RECOMMENDATION, first (David, 4 Dec). On a portfolio the
              analysts file a stance and prose, never weights, so what the swarm
@@ -105,13 +87,10 @@
                     <span :class="phaseClass(collecting)" x-text="phaseLabel(collecting)"></span>
                   </template>
                   <template x-if="!collecting && advice(latest())">
-                    <span class="rm-tip rm-tip--label rm-tip--end">
-                      <button class="rm-tip__btn sbj__badgebtn" type="button" :aria-label="`${advice(latest()).label}: what it means`"><span class="sv__stance-badge rr-advice-badge sbj__memo-chip" :class="`rr-advice-badge--${advice(latest()).key}`"><i aria-hidden="true"></i><span x-text="advice(latest()).label"></span></span></button>
-                      <span class="rm-tip__bub" role="tooltip" x-text="adviceTip(advice(latest()))"></span>
-                    </span>
+                    <span x-part:advice="{ call: advice(latest()), end: true, lg: true }"></span>
                   </template>
                   <template x-if="!collecting && !advice(latest())">
-                    <span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn sbj__badgebtn" type="button"><span class="sv__stance-badge sbj__memo-chip sbj__chip-none">No judgement</span></button><span class="rm-tip__bub" role="tooltip" x-text="noJudgementTip()"></span></span>
+                    <span x-part:advice="{ call: null, end: true, lg: true }"></span>
                   </template>
                 </header>
 
@@ -381,7 +360,7 @@
                           <template x-if="!regimeOf(s)"><span class="sbj__muted">–</span></template>
                         </td>
                         <td>
-                          <template x-if="advice(s)"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${advice(s).key}`"><i aria-hidden="true"></i><span x-text="advice(s).label"></span></span></template>
+                          <template x-if="advice(s)"><span x-part:advice="{ call: advice(s), end: true }"></span></template>
                           <template x-if="!advice(s)"><span class="rm-tip rm-tip--label rm-tip--end sbj__muted"><button class="rm-tip__btn rm-tip__btn--text" type="button">No judgement</button><span class="rm-tip__bub" role="tooltip" x-text="noJudgementTip()"></span></span></template>
                         </td>
                       </tr>

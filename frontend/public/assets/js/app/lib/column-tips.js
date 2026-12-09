@@ -21,13 +21,13 @@ export const possessive = (name) => (/s$/i.test(String(name)) ? `${name}'` : `${
 // read as today's, two lines above "The targets in force changed on Nov 4".
 /** @param {unknown} [asOf] the day they were set @param {{ handed?: boolean }} [opts] */
 export function currentTip(asOf, opts = {}) {
-  const what = opts.handed ? "The target weights this session was handed" : "The target weights in force";
+  const what = opts.handed ? "The weights this session was handed" : "The weights in force";
   return asOf ? `${what}, set ${fmtDay(asOf)}.` : `${what}.`;
 }
 // A drawer's "% of targets": the same targets, in the same verb.
 /** @param {boolean} [handed] */
 export function targetsShareTip(handed) {
-  return handed ? "Share of the targets this session was handed." : "Share of the targets in force.";
+  return handed ? "Share of the weights this session was handed." : "Share of the current weights.";
 }
 
 /**

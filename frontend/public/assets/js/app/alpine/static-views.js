@@ -4,6 +4,8 @@
 // before that it was never typechecked, so this pragma preserves the status
 // quo rather than weakening existing coverage. JSDoc-typing this file is a
 // worthwhile follow-up, not a drive-by.
+import { recommendationTenths, weightMap } from "../lib/swarm-average.js";
+import { partHelpers } from "../lib/parts.js";
 import { api, ROUTES, path } from "../lib/api.js";
 import { archiveHasSnapshot, loadArchiveBrief } from "../lib/swarm-archive.js";
 import { assetDot, subjectDot, resolveTokenColors } from "./views/shared.js";
@@ -56,7 +58,6 @@ import * as tkJudge from "../lib/judgements.js";
 import * as tkSubj from "../lib/allocation-subject.js";
 import * as tkCard from "../lib/take-card.js";
 import * as tkVS from "../lib/view-sections.js";
-import * as tkRisk from "../lib/view-risk.js";
 // One definition per column, on every page (RM-225).
 import * as tkTips from "../lib/column-tips.js";
 
@@ -64,6 +65,10 @@ import * as tkTips from "../lib/column-tips.js";
 // one possessive, with the site's straight apostrophe (lib/column-tips.js).
 /** @param {unknown} name */
 const tkOf = (name) => tkTips.possessive(String(name || ""));
+// "December 7, 2026", in UTC: the day a session, view or judgement page heads
+// its time with (David, 9 Dec 2026, as the live site's session page did).
+/** @param {number} t */
+const longDayUtc = (t) => new Date(t).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 
 // Sentiment scale on the Beam/Pool/Beacon covenant: conviction reads as the
 // green mass (bullish deepest → constructive lighter), neutral as slate, and
@@ -867,21 +872,29 @@ export function registerStaticViews(Alpine) {
     // model portfolio alone the crumbs and the line above already name it.
     multiSubject() { return tkSubj.LISTED_SUBJECT_IDS.length > 1; },
     sessionDay() { return this.session ? tkModel.fmtDay(sessionWhen(this.session)) : ""; },
+    // The strip, as the facts part draws it (views/_parts.html): the view's
+    // own facts, its seal (written in the page), then its session's.
+    leadFacts() {
+      /** @type {any[]} */
+      const out = [];
+      if (this.take?.stance) out.push({ k: "Stance", stance: partHelpers.analystStance(this.take.stance) });
+      if (Number.isFinite(Number(this.take?.confidence))) out.push({ k: "Self-rated confidence", tip: this.confidenceTip, v: this.fmtPct(this.take.confidence) });
+      return out;
+    },
+    tailFacts() {
+      /** @type {any[]} */
+      const out = [];
+      if (this.session && this.subjectHref() && this.multiSubject()) out.push({ k: "Subject", v: this.subjectName(), href: this.subjectHref() });
+      if (this.session) out.push({ k: "Session", v: this.sessionDay(), href: this.sessionHref() });
+      if (this.operator()) out.push({ k: "Operator", v: this.operator() });
+      return out;
+    },
     phase() { return this.session ? sessionPhase(this.session, this.now) : null; },
-    // "Signed view on the model portfolio · filed 12:53 UTC": the session's
-    // day is the facts strip's ("Session Nov 25, 2026") and is not said
-    // twice; the filing day is named only when it is not the session's.
+    // "December 7, 2026 · 12:53 UTC": when it was filed, as the session's
+    // page heads itself (David, 9 Dec 2026), and a revision past the first.
     lede() {
-      const at = this.take?.receivedAt;
-      const t = Date.parse(at);
-      const hhmm = Number.isFinite(t) ? `${new Date(t).toISOString().slice(11, 16)} UTC` : "";
-      const filedDay = Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : "";
-      const sessionDay = this.session ? String(sessionWhen(this.session) || "").slice(0, 10) : "";
-      const filed = hhmm ? `filed ${filedDay && filedDay !== sessionDay ? `${tkModel.fmtDayShort(filedDay)}, ` : ""}${hhmm}` : "";
-      // A view archived from the pre-launch record was never signed (v0).
-      const kind = this.take?.archival ? "View" : "Signed view";
-      const parts = [this.session ? `${kind} on ${this.isModel() ? "the model portfolio" : this.subjectName()}` : kind];
-      if (filed) parts.push(filed);
+      const t = Date.parse(this.take?.receivedAt);
+      const parts = Number.isFinite(t) ? [longDayUtc(t), `${new Date(t).toISOString().slice(11, 16)} UTC`] : [];
       if ((this.take?.revision || 1) > 1) parts.push(`revision ${this.take.revision}`);
       return parts.join(" · ");
     },
@@ -1008,6 +1021,35 @@ export function registerStaticViews(Alpine) {
     mixRingSvg() { return this.ringSvg(this.ringRows().map((r) => ({ key: r.key, label: r.label, pct: r.pct, colour: r.hue }))); },
     mixRingLabel() { return `${this.viewLabel()}: ${this.ringRows().filter((r) => r.pct > 0).map((r) => `${r.label} ${tkModel.fmtPct1(r.pct)}`).join(", ")}`; },
     ringTotal() { return tkModel.fmtPct1(this.ringRows().reduce((s, r) => s + r.pct, 0)).replace(".0%", "%"); },
+    // The explorer, as the explorer part draws it on every page
+    // (views/_parts.html, David 9 Dec 2026): the current weights, this
+    // analyst's recommendation and the swarm's, each with its change against
+    // the current weights, and what each sleeve holds.
+    explorerPart() {
+      const avg = this.averageRows().length > 0;
+      // A view briefed with no weights is set against nothing: its own
+      // recommendation (and the swarm's) alone, no Current column.
+      const briefed = this.briefed();
+      /** @type {any[]} */
+      const cols = briefed ? [{ label: "Current weights", tip: this.currentTip() }] : [];
+      cols.push({ label: "Analyst recommendation", tip: briefed ? partHelpers.recTip(this.weightsTip()) : this.weightsTip() });
+      if (avg) cols.push({ label: "Swarm recommendation", tip: briefed ? partHelpers.recTip(this.avgTip()) : this.avgTip() });
+      return {
+        mixCls: "tk__mix", tableCls: "tk__weights", drawer: briefed,
+        ring: { svg: this.mixRingSvg(), aria: this.mixRingLabel(), total: this.ringTotal(), centre: this.name() },
+        cols,
+        rows: this.weightRows().map((/** @type {any} */ r) => {
+          /** @type {any[]} */
+          const cells = briefed ? [partHelpers.curCell(r.target), partHelpers.recCell(r.other, r.target, r.d)] : [partHelpers.recCell(r.other, null)];
+          if (avg) cells.push(partHelpers.recCell(r.avg, briefed ? r.target : null));
+          return {
+            key: r.key, label: r.label, hue: r.hue, pctText: this.fmtPct1(r.other ?? 0), note: this.sleeveNote(r.key), basisTip: this.drawerTip(),
+            assets: (r.assets || []).map((/** @type {any} */ a) => ({ key: a.key, label: a.label, colour: a.colour, sleeve: this.fmtPct1(a.ofSleeve), whole: this.fmtPct1(a.ofAllocation) })),
+            cells,
+          };
+        }),
+      };
+    },
 
     // ── its other views on this subject ──────────────────────────────────
     sameSubjectViews() {
@@ -1083,17 +1125,17 @@ export function registerStaticViews(Alpine) {
     // head "Rationale", David's word for them.
     readsParts() { return this.reasoning().map((s) => (s.key === "ALLOCATION" ? { ...s, head: "Rationale" } : s)); },
     readsHeads() { const r = this.readsParts(); return r.length > 1 || (r.length === 1 && !!r[0].head); },
-    // Its risk, worked out from its weights (lib/view-risk.js): the risk-on
-    // share against the share the regime it was briefed with sets, and the
-    // expected yearly swing. The covariance is read only for a view with weights.
-    /** @type {any} */
-    riskModel: null,
-    riskOnTip: tkTips.RISK_ON_TIP,
-    swingTip: tkTips.SWING_TIP,
-    async loadRisk() { if (!this.riskModel) this.riskModel = await tkRisk.loadRiskModel(); },
-    briefedRegime() { return this.regimeSource()?.regime || this.session?.regimeSummary?.regime || this.sessionRaw?.regimeSummary?.regime || null; },
-    viewRisk() { return tkRisk.viewRisk(this.viewWeights(), this.briefedRegime(), this.riskModel); },
-    avgRisk() { const a = this.swarmAverage(); return a ? tkRisk.viewRisk(a, this.briefedRegime(), this.riskModel) : null; },
+    // Its words, as the said part frames every model's (views/_parts.html):
+    // each part of the view, then a memo it hosted with us when that says more.
+    takeSaid() {
+      const heads = this.readsHeads();
+      /** @type {any[]} */
+      const rows = this.readsParts().map((/** @type {any} */ x) => ({ key: `p${x.i}`, label: heads && x.head ? x.head : null, html: this.linkified(x.text) }));
+      if (this.memo && !this.memoIsEcho()) rows.push({ key: "memo", label: this.memo?.title || "Memo", html: this.linkified(this.memo?.body || "") });
+      return { title: partHelpers.inWords(this.name()), by: this.saidBy(), rows };
+    },
+    // A view's risk-on share and expected yearly swing were shown here until
+    // David's QA of 9 Dec 2026, which took them out of every page.
     pct1(v) { return v == null ? "–" : `${Number(v).toFixed(1)}%`; },
 
     // ── the brief ────────────────────────────────────────────────────────
@@ -1310,13 +1352,11 @@ export function registerStaticViews(Alpine) {
     // ── the page's own reading of the record (RM-225) ─────────────────────
     sessionDay() { return tkModel.fmtDay(this.judgement?.sessionOpenedAt || this.judgement?.sessionDate); },
     recordedDayTime() { return this.judgement?.createdAt ? tkModel.fmtDayTime(this.judgement.createdAt) : ""; },
-    // "Judgement on the model portfolio · recorded Dec 7, 12:53 UTC", as a
-    // signed view's lede reads; the advice is never the headline (David, 8 Dec).
+    // "December 8, 2026 · 12:53 UTC": when it was recorded, as the session's
+    // page heads itself (David, 9 Dec 2026); the advice is never the headline.
     lede() {
-      const on = this.judgement?.subjectId === tkSubj.ALLOCATION_SUBJECT_ID ? "the model portfolio" : this.subjectTitle();
       const at = Date.parse(this.judgement?.createdAt);
-      const when = Number.isFinite(at) ? `recorded ${tkModel.fmtDayShort(new Date(at).toISOString().slice(0, 10))}, ${new Date(at).toISOString().slice(11, 16)} UTC` : "";
-      return [`Judgement on ${on}`, when].filter(Boolean).join(" · ");
+      return Number.isFinite(at) ? `${longDayUtc(at)} · ${new Date(at).toISOString().slice(11, 16)} UTC` : "";
     },
     // Says a model wrote what follows, and which one.
     byline() {
@@ -1347,6 +1387,15 @@ export function registerStaticViews(Alpine) {
         return "No concern recorded";
       }
       return `${words[n] ?? n} ${n === 1 ? "concern" : "concerns"}`;
+    },
+    // The strip, as the facts part draws it on every page (views/_parts.html).
+    stripFacts() {
+      /** @type {any[]} */
+      const out = [{ k: "Session", v: this.sessionDay(), href: this.sessionHref() }];
+      const n = this.viewsRead();
+      if (n) out.push({ k: "Views read", v: String(n) });
+      if (this.modelUnchanged()) out.push({ k: "Current weights", v: "Unchanged" });
+      return out;
     },
     // How many signed views it read: the count it recorded, else the session's.
     viewsRead() {
@@ -2181,6 +2230,17 @@ export function registerStaticViews(Alpine) {
     },
     nextPhase() { return this.nextSession ? sessionPhase(this.nextSession, Date.now()) : null; },
     nextLeft() { return timeLeft(this.nextSession?.windowClosesAt, Date.now()); },
+    // The judge's next session, as the live part draws it (views/_parts.html).
+    nextBanner() {
+      const n = this.nextSession;
+      if (!n) return null;
+      const ph = this.nextPhase();
+      /** @type {any[]} */
+      const facts = [{ k: `${this.fmtDayL(n.sessionDate || n.date || String(n.openedAt || "").slice(0, 10))} session` }];
+      if (ph?.isOpen && this.nextLeft()) facts.push({ k: "Judged when the window closes, in", v: this.nextLeft() });
+      if (!ph?.isOpen) facts.push({ k: "Being judged" });
+      return { phase: { cls: `rm-sphase rm-sphase--${ph?.key || "closed"}`, label: ph?.label || "" }, facts, href: `/swarm/sessions/${n.id}`, cls: "sma__live mb__next" };
+    },
     adviceKey(j) { return adviceCall(j?.releaseSafety)?.key || ""; },
     // A seat silent past the threshold (issue 1269). A callout, never an
     // action: the member stays seated. Null while it is answering on time.
@@ -2459,6 +2519,32 @@ export function registerStaticViews(Alpine) {
         ? mbMixRows(mbTargetRows(this.allocationFw), this.latestWeights()).map((r) => ({ ...r, pct: r.other ?? 0 }))
         : [];
     },
+    // The swarm recommendation of the latest view's session, in the tenths
+    // every page prints it in, when that session published one.
+    latestSwarm() {
+      const rec = this.latestRow()?.session?.swarmRecommendation;
+      return rec ? recommendationTenths(weightMap(rec.weights)) : null;
+    },
+    // The explorer, as the explorer part draws it on every page
+    // (views/_parts.html, David 9 Dec 2026): the current weights, this
+    // analyst's latest recommendation and the swarm's for that session.
+    explorerPart() {
+      const avg = this.latestSwarm();
+      /** @type {any[]} */
+      const cols = [{ label: "Current weights", tip: this.currentTip() }, { label: "Analyst recommendation", tip: partHelpers.recTip(this.weightsTip()) }];
+      if (avg) cols.push({ label: "Swarm recommendation", tip: partHelpers.recTip("The swarm recommendation of the session this view was filed in.") });
+      return {
+        mixCls: "mb__mix", tableCls: "mb__mixtable",
+        ring: { svg: this.mixRingSvg(), aria: this.mixRingLabel(), total: this.ringTotal(), centre: this.member?.name || "Analyst" },
+        cols,
+        rows: this.explorerRows().map((/** @type {any} */ r) => {
+          /** @type {any[]} */
+          const cells = [partHelpers.curCell(r.target), partHelpers.recCell(r.other, r.target, r.d)];
+          if (avg) cells.push(partHelpers.recCell(avg[r.key] ?? 0, r.target));
+          return { key: r.key, label: r.label, hue: r.hue, pctText: mbFmtPct1(r.pct), cells };
+        }),
+      };
+    },
     mixRingSvg() { return sessionSummary.ringSvg(this.explorerRows().map((r) => ({ key: r.key, label: r.label, pct: r.pct, colour: r.hue }))); },
     mixRingLabel() { return `${this.possessive(this.member?.name)} view: ${this.explorerRows().filter((r) => r.pct > 0).map((r) => `${r.label} ${mbFmtPct1(r.pct)}`).join(", ")}`; },
     ringTotal() { return mbFmtPct1(this.explorerRows().reduce((s, r) => s + r.pct, 0)).replace(".0%", "%"); },
@@ -2629,10 +2715,6 @@ export function registerStaticViews(Alpine) {
     windowAt() { return absoluteUtc(this.session?.windowClosesAt); },
     async init() {
       if (!this.clock) this.clock = setInterval(() => { this.now = Date.now(); }, 30 * 1000);
-      // The covariance the risk figure's swing needs, asked for beside the
-      // session rather than after it renders, so the swing is usually drawn
-      // in the first paint (lib/view-risk.js reads it once per page load).
-      tkRisk.loadRiskModel();
       const routeAtEntry = location.pathname;
       // TWO addressing forms reach this view:
       //   /swarm/sessions/<uuid>  — one exact session, the only form that can

@@ -18,38 +18,21 @@
     <div class="a2-hero__viz" x-data="meshHero()" aria-hidden="true"></div>
     <div class="a2-hero__inner">
       <h1 class="a2-hero__title">Model Portfolio</h1>
-      <p class="a2-hero__lede">Target weights for four sleeves. The <a href="/regime">regime</a> sets how much is in risk-on assets, an <a href="/optimizers">optimizer</a> splits it, and a swarm of AI analysts reviews the weights every day.</p>
+      <p class="a2-hero__lede">Weights for four sleeves. The <a href="/regime">regime</a> sets how much is in risk-on assets, an <a href="/optimizers">optimizer</a> splits it, and a swarm of AI analysts reviews the weights every day.</p>
     </div>
   </header>
 
   <div class="mpf__body rr">
     <div id="allocation">
-      <div class="rr-meta mpf__meta">
-        <span class="rr-meta__i">Targets set <b x-text="asOf() ? fmtDay(asOf()) : '–'">–</b></span>
-        <span class="rr-meta__i">Latest session
-          <template x-if="latest()"><a class="rr-lnk" :href="latest().href" x-text="fmtDay(latest().date)"></a></template>
-          <template x-if="!latest()"><b>–</b></template>
-        </span>
-        <span class="rr-meta__i mpf__advice">Judge advised
-          <template x-if="call()">
-            <span class="rm-tip rm-tip--label"><button type="button" class="rm-tip__btn rm-tip__btn--text mpf__badgebtn"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${call()}`"><i aria-hidden="true"></i><span x-text="callLabel()"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="callTip()"></span></span>
-          </template>
-          <template x-if="!call()"><b x-text="latest() ? 'No judgement yet' : '–'">–</b></template>
-        </span>
-        <span class="rr-meta__i">Regime
-          <template x-if="regimeDot()"><i aria-hidden="true" :style="`background:${regimeDot()}`"></i></template>
-          <template x-if="regime()"><a class="rr-lnk" href="/regime" x-text="regimeLabel()"></a></template>
-          <template x-if="!regime()"><b>–</b></template>
-        </span>
-        <span class="rr-meta__i">Inception <b x-text="inceptionLabel()">–</b></span>
-      </div>
+      <!-- The strip, as every page's (views/_parts.html facts). -->
+      <div class="rr-meta mpf__meta"><span x-part:facts="stripFacts()"></span></div>
 
       <template x-if="stale">
         <p class="mpf__status mpf__status--row" role="status"><span x-text="staleText()"></span><button type="button" class="rr-btn mpf__btn" @click="load()" :disabled="retrying">Try again</button></p>
       </template>
 
       <section class="rr-sec" id="targets" aria-labelledby="targets-h">
-        <div class="rr-sec__head"><h2 class="rr-sec__h" id="targets-h">Target weights</h2></div>
+        <div class="rr-sec__head"><h2 class="rr-sec__h" id="targets-h">Current weights</h2></div>
 
         <template x-if="loading && !ready()">
           <div class="sv__skel mpf__skel" aria-hidden="true">
@@ -82,46 +65,14 @@
                  and legend (lib/sleeve-explorer.js): a sleeve under the pointer,
                  on the ring or in the table, holds its colour while the rest
                  recede, and the ring's centre names it. -->
-            <div class="mpf__mix" x-data="sleeveExplorer()" @pointerleave="leave()" @keydown.escape.window="close()">
-              <figure class="rr-ring mpf__ring" :class="{ 'is-hot': active() }"
-                      @pointerover="overRing($event)" @pointerout="cancelIntent()" @click="clickRing($event)">
-                <span class="sv__wdonut-host" role="img" :aria-label="ringLabel()" x-html="ringSvg()" x-effect="active(); $nextTick(() => syncArcs($el))"></span>
-                <figcaption><b x-text="activeRow() ? fmtPct1(activeRow().pct) : `${fmtPct1(total()).replace('.0%', '%')}`"></b><span x-text="activeRow() ? activeRow().label : 'Targets'"></span></figcaption>
-              </figure>
-              <div>
-                <div class="rr-tablewrap rr-tablewrap--tips"><table class="rr-table mpf__targets">
-                  <thead><tr>
-                    <th scope="col">Sleeve</th>
-                    <th scope="col" class="rm-wide">Assets</th>
-                    <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button type="button" class="rm-tip__btn rm-tip__btn--text">Current</button><span class="rm-tip__bub" role="tooltip" x-text="targetTip()"></span></span></th>
-                    <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button type="button" class="rm-tip__btn rm-tip__btn--text">Swarm recommendation</button><span class="rm-tip__bub" role="tooltip" x-text="avgTip()"></span></span></th>
-                    <th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button type="button" class="rm-tip__btn rm-tip__btn--text">Difference</button><span class="rm-tip__bub" role="tooltip" x-text="diffTip()"></span></span></th>
-                  </tr></thead>
-                  <tbody>
-                    <template x-for="r in compared()" :key="r.bucket">
-                      <tr :class="{ 'is-hot': active() === r.bucket, 'is-dim': active() && active() !== r.bucket }"
-                          @pointerenter="preview(r.bucket, $event)" @pointerleave="cancelIntent()" @click="toggle(r.bucket)">
-                        <!-- The keyboard's way in, as on the member page: focus names the sleeve in the ring, Enter keeps it, Escape lets it go. -->
-                        <th scope="row"><button type="button" class="rr-x__pick" :data-sleeve-btn="r.bucket" :aria-pressed="pinned === r.bucket ? 'true' : 'false'" @focus="preview(r.bucket)" @blur="leave()"><span class="mpf__sleeve"><i data-mark="series" aria-hidden="true" :style="`background:${r.hue}`"></i><span x-text="r.name"></span></span></button><small class="mpf__holds-sm" x-text="r.holds"></small></th>
-                        <td class="mpf__holds rm-wide" x-text="r.holds"></td>
-                        <td class="q"><b x-text="fmtPct1(r.target)"></b></td>
-                        <td class="q" x-text="sessionsLoaded ? fmtPct1(r.avg) : ''"></td>
-                        <td class="q"><span class="rm-dcell" x-show="sessionsLoaded"><span class="alp__mv" :class="changeClass(r.diff)" x-text="changeLabel(r.diff)"></span></span></td>
-                      </tr>
-                    </template>
-                  </tbody>
-                  <tfoot><tr><th scope="row">Total</th><td class="rm-wide"></td><td class="q" x-text="fmtPct1(total())"></td><td class="q" x-text="sessionsLoaded ? fmtPct1(avgTotal()) : ''"></td><td></td></tr></tfoot>
-                </table></div>
-                <p class="mpf__more"><a class="rr-lnk" :href="subjectHref">All sessions</a></p>
-              </div>
-            </div>
+            <div x-part:explorer="explorerPart()"></div>
           </div>
         </template>
       </section>
     </div>
 
     <section class="rr-sec" id="history" aria-labelledby="history-h">
-      <div class="rr-sec__head"><h2 class="rr-sec__h" id="history-h">Target history</h2>
+      <div class="rr-sec__head"><h2 class="rr-sec__h" id="history-h">Weight history</h2>
         <div class="rm-chips" role="group" aria-label="Time range" x-show="chips().length > 1">
           <template x-for="c in chips()" :key="c.key"><button type="button" class="rm-chip" :aria-pressed="rangeKey() === c.key ? 'true' : 'false'" @click="setRange(c.key)" x-text="c.label"></button></template>
         </div>
@@ -237,7 +188,7 @@
               <template x-for="c in perfChips()" :key="c.key"><button type="button" class="rm-chip" :aria-pressed="perfRangeKey() === c.key ? 'true' : 'false'" @click="perfRange = c.key" x-text="c.label"></button></template>
             </div>
           </figcaption>
-          <div class="rr-empty rr-empty--chart rm-nodata mpf__perfempty"><p class="rm-nodata__h">No data yet</p><p class="rr-empty__t" x-text="asOf() ? `Targets in force since ${fmtDay(asOf())}` : 'No record of the targets in force'"></p></div>
+          <div class="rr-empty rr-empty--chart rm-nodata mpf__perfempty"><p class="rm-nodata__h">No data yet</p><p class="rr-empty__t" x-text="asOf() ? `Weights in force since ${fmtDay(asOf())}` : 'No record of the weights in force'"></p></div>
           <ul class="mpf__lg" role="group" aria-label="Lines shown">
             <template x-for="l in lines" :key="l.key">
               <li><button type="button" class="mpf__lgbtn" :aria-pressed="l.on ? 'true' : 'false'" :aria-disabled="lineDisabled(l) ? 'true' : null" :data-line="l.key" @click="flip(l.key)"><i aria-hidden="true" :style="lineSwatch(l.key)"></i><span x-text="l.label"></span></button></li>
@@ -258,7 +209,7 @@
           </tbody></table></div>
         </div>
       </div>
-      <div class="mpf__backtest"><span><span class="rr-k mpf__inlinek">Backtest, hypothetical</span>Six optimizers, backtested since 2018.</span><a class="rr-lnk" href="/optimizers">Optimizers</a></div>
+      <div class="mpf__backtest"><span><span class="rr-k mpf__inlinek">Backtest, hypothetical</span>Six optimizers, backtested since 2018.</span><a class="rr-lnk" href="/optimizers">See the optimizers</a></div>
     </section>
 
     <section class="rr-sec" id="use" aria-labelledby="use-h">
@@ -272,9 +223,9 @@
     <section class="rr-sec" id="how" aria-labelledby="how-h">
       <div class="rr-sec__head"><h2 class="rr-sec__h" id="how-h">How the weights are set</h2></div>
       <ol class="mpf__steps">
-        <li><span class="rr-k">Step 1</span><h3>The regime sets the risk-on share</h3><p>Thirty indicators in three panels give one regime a day. <span x-text="sharesLine()"></span></p><a class="rr-lnk" href="/regime">Regime</a></li>
-        <li><span class="rr-k">Step 2</span><h3>An optimizer splits it</h3><p>Crypto, US equities and gold, reset on the first trading day of each month.</p><a class="rr-lnk" href="/optimizers">Optimizers</a></li>
-        <li><span class="rr-k">Step 3</span><h3>The swarm recommends, the judge advises</h3><p>Analysts file signed views; the mean of their weights is the swarm recommendation. <span x-text="targetsRule">When an Update is applied, the swarm recommendation becomes the targets in force.</span></p><a class="rr-lnk" :href="subjectHref">Sessions</a></li>
+        <li><span class="rr-k">Step 1</span><h3>The regime sets the risk-on share</h3><p>Thirty indicators in three panels give one regime a day. <span x-text="sharesLine()"></span></p><a class="rr-lnk" href="/regime">See the regime</a></li>
+        <li><span class="rr-k">Step 2</span><h3>An optimizer splits it</h3><p>Crypto, US equities and gold, reset on the first trading day of each month.</p><a class="rr-lnk" href="/optimizers">See the optimizers</a></li>
+        <li><span class="rr-k">Step 3</span><h3>The swarm recommends, the judge advises</h3><p>Analysts file signed views; the mean of their weights is the swarm recommendation. <span x-text="targetsRule">When an Update is applied, the swarm recommendation becomes the targets in force.</span></p><a class="rr-lnk" :href="subjectHref">See the sessions</a></li>
       </ol>
     </section>
 

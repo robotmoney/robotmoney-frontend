@@ -1,6 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { expectNoHiddenTabStops, expectReachable, expectWholeBubble } from "./navigation.ts";
 
 // Issue #498 — browser coverage for the session-page data defects the v0
@@ -264,31 +262,30 @@ test("a weights session is measured against the targets in force, sleeve by slee
   // The day is the title; the eyebrow and the crumbs name the subject.
   await expect(page.locator(".sv__detail-title")).toHaveText("Aug 3, 2026");
   await expect(outcome(page).locator(".sn__mp .sn__lens")).toHaveText("Unchanged");
-  // The line says when the targets were set. What moving would trade is the
-  // views table's "Would trade" footer, said once (8 Dec); these views carry
-  // no weights, so the table has no footer and the line keeps the figure.
-  await expect(outcome(page).locator(".sn__set")).toHaveText("Targets set Jun 2, 2026. Moving to the swarm recommendation would trade 2.0% of the portfolio.");
+  // The line says when the weights last changed, and nothing of what moving
+  // would trade (David, 9 Dec 2026).
+  await expect(outcome(page).locator(".sn__set")).toHaveText("Last weights change: Jun 2, 2026.");
   await expect(viewsTable(page).locator("tfoot")).toHaveCount(0);
 
   // Each sleeve under the site's own name (RM-224), never the slug humanised.
   const risk = cmpRow(page, "Risk-off assets");
-  await expect(risk.locator("td")).toHaveText(["95.0%", "97.0%", "+2.0%"]);
+  await expect(risk.locator("td")).toHaveText(["95.0%", "97.0% +2.0%"]);
   await expect(risk.locator(".alp__mv")).toHaveClass(/\bup\b/);
-  await expect(cmpRow(page, "Directional Crypto").locator("td")).toHaveText(["5.0%", "3.0%", "−2.0%"]);
+  await expect(cmpRow(page, "Directional Crypto").locator("td")).toHaveText(["5.0%", "3.0% −2.0%"]);
   await expect(outcome(page)).not.toContainText("Conservative Defi Yield");
 
   // The ring is the recommendation, its centre naming it; a sleeve at 0% draws
   // no arc. Each arc wears its row's hue. The stacked bars are retired, and
   // nothing says "Not applied": the outcome line says whether it was.
   const mix = outcome(page).locator(".sn__mix");
-  await expect(mix.locator(".rr-ring figcaption")).toHaveText(/^100%\s*Recommendation$/);
+  await expect(mix.locator(".rr-ring figcaption")).toHaveText(/^100%\s*Swarm recommendation$/);
   await expect(mix.locator(".rr-ring circle[data-sleeve]")).toHaveCount(2);
   const hue = await risk.locator("th i").evaluate((e) => (e as HTMLElement).style.background);
   const arc = await mix.locator('.rr-ring circle[data-sleeve="conservative_defi_yield"]').evaluate((e) => getComputedStyle(e).stroke);
   expect(arc).toBe(hue);
   // The Difference is drawn: green up, --color-warn down, on one scale.
-  await expect(risk.locator(".rm-dcell .alp__mv")).toHaveClass(/\bup\b/);
-  await expect(cmpRow(page, "Directional Crypto").locator(".rm-dcell .alp__mv")).toHaveClass(/\bdown\b/);
+  await expect(risk.locator(".rr-x__d")).toHaveClass(/\bup\b/);
+  await expect(cmpRow(page, "Directional Crypto").locator(".rr-x__d")).toHaveClass(/\bdown\b/);
   await expect(outcome(page).locator(".rm-mix")).toHaveCount(0);
   await expect(outcome(page)).not.toContainText("Not applied");
 });
@@ -301,7 +298,7 @@ test("a weights session that matches its targets shows no difference", async ({ 
   await page.goto("/swarm/2026-06-05/robotmoney-allocation");
 
   // The Difference column says it, sleeve by sleeve; the line adds no sentence.
-  await expect(outcome(page).locator(".sn__set")).toHaveText("Targets set Jun 2, 2026.");
+  await expect(outcome(page).locator(".sn__set")).toHaveText("Last weights change: Jun 2, 2026.");
   await expect(outcome(page).locator(".sn__cmp .alp__mv.up, .sn__cmp .alp__mv.down")).toHaveCount(0);
 });
 
@@ -330,8 +327,8 @@ test("a live bucket_weights session published as an array reads the same as the 
   });
   await page.goto("/swarm/2026-08-03/robotmoney-allocation");
 
-  await expect(cmpRow(page, "Risk-off assets").locator("td")).toHaveText(["95.0%", "97.0%", "+2.0%"]);
-  await expect(cmpRow(page, "Directional Crypto").locator("td")).toHaveText(["5.0%", "3.0%", "−2.0%"]);
+  await expect(cmpRow(page, "Risk-off assets").locator("td")).toHaveText(["95.0%", "97.0% +2.0%"]);
+  await expect(cmpRow(page, "Directional Crypto").locator("td")).toHaveText(["5.0%", "3.0% −2.0%"]);
 });
 
 // DEFECT 4. The published framework is one current row with no history: a
@@ -349,7 +346,7 @@ test("a session that predates the published targets shows its average and is not
   await expect(outcome(page).locator(".alp__mv")).toHaveCount(0);
   const only = outcome(page).locator(".sn__avgonly");
   // One mix: the recommendation as a ring beside its table, no comparison.
-  await expect(only.locator(".rr-ring figcaption")).toHaveText(/^100%\s*Recommendation$/);
+  await expect(only.locator(".rr-ring figcaption")).toHaveText(/^100%\s*Swarm recommendation$/);
   await expect(only.locator(".rr-ring circle[data-sleeve]")).toHaveCount(2);
   await expect(only.locator(".rm-dbar")).toHaveCount(0);
   await expect(only.locator("thead th")).toHaveText([/^Sleeve$/, /^Swarm recommendation/]);
@@ -376,9 +373,9 @@ test("a session dated after the published targets names the day they were set", 
 
   // Targets against the swarm recommendation read Current, Swarm recommendation,
   // Difference, as /model-portfolio's do (David, 4 Dec).
-  await expect(outcome(page).locator(".sn__cmp thead th")).toHaveText([/^Sleeve$/, /^Current/, /^Swarm recommendation/, /^Difference/]);
-  await expect(outcome(page).locator(".sn__cmp thead .rm-tip__bub").first()).toHaveText("The target weights in force, set Jun 2, 2026.");
-  await expect(page.locator("#brief .rr-note").last()).toContainText("Set Jun 2, 2026.");
+  await expect(outcome(page).locator(".sn__cmp thead th")).toHaveText([/^Sleeve$/, /^Current/, /^Swarm recommendation/]);
+  await expect(outcome(page).locator(".sn__cmp thead .rm-tip__bub").first()).toHaveText("The weights in force, set Jun 2, 2026.");
+  await expect(page.locator("#brief .rr-note").last()).toContainText("Last weights change: Jun 2, 2026.");
 });
 
 // The targets the session's OWN brief handed it win over today's framework,
@@ -404,10 +401,10 @@ test("the targets the session's own brief handed it win over today's framework",
   });
   await page.goto("/swarm/2026-08-03/robotmoney-allocation");
 
-  await expect(cmpRow(page, "Risk-off assets").locator("td")).toHaveText(["90.0%", "95.0%", "+5.0%"]);
-  await expect(cmpRow(page, "Small Cap Tokens").locator("td")).toHaveText(["10.0%", "5.0%", "−5.0%"]);
+  await expect(cmpRow(page, "Risk-off assets").locator("td")).toHaveText(["90.0%", "95.0% +5.0%"]);
+  await expect(cmpRow(page, "Small Cap Tokens").locator("td")).toHaveText(["10.0%", "5.0% −5.0%"]);
   // An undated brief is not dated by the framework's day.
-  await expect(outcome(page).locator(".sn__cmp thead .rm-tip__bub").first()).toHaveText("The target weights in force.");
+  await expect(outcome(page).locator(".sn__cmp thead .rm-tip__bub").first()).toHaveText("The weights in force.");
 });
 
 // A sleeve published with no weight has none: it is not a move to zero.
@@ -422,7 +419,7 @@ test("a sleeve published with no weight is not drawn as a move to zero", async (
   await page.goto("/swarm/2026-08-03/robotmoney-allocation");
 
   const small = cmpRow(page, "Small Cap Tokens");
-  await expect(small.locator("td")).toHaveText(["5.0%", "–", "–"]);
+  await expect(small.locator("td")).toHaveText(["5.0%", "– –"]);
   await expect(small).not.toContainText("−5.0%");
 });
 
@@ -461,10 +458,9 @@ test("an archival view is labelled archived and never described as a failed sign
   expect(label).not.toContain("did not check out");
   await expect(badge).toHaveClass(/sv__vfy--arch/);
   await expect(badge).not.toHaveClass(/sv__vfy--bad/);
-  // The views together: archived, in the facts row.
-  const seal = page.locator(".rr-meta .sn__seal");
-  await expect(seal).toHaveClass(/sv__vfy--arch/);
-  await expect(seal.locator(".sv__vfy-label")).toHaveText("archived");
+  // Each view's seal is in its row; the facts row holds label and value
+  // pairs only (David, 9 Dec 2026).
+  await expect(page.locator(".rr-meta .sn__seal")).toHaveCount(0);
 });
 
 test("a live submission whose signature failed gets the failed-check wording", async ({ page }) => {
@@ -475,8 +471,7 @@ test("a live submission whose signature failed gets the failed-check wording", a
   await expect(badge).toHaveAttribute("data-verified-state", "unverified");
   expect(await badge.getAttribute("aria-label")).toContain("did not check out");
   await expect(badge).toHaveClass(/sv__vfy--bad/);
-  await expect(page.locator(".rr-meta .sn__seal .sv__vfy-label")).toHaveText("0 of 1 verified");
-  await expect(page.locator(".rr-meta .sn__seal")).toHaveClass(/sv__vfy--bad/);
+  await expect(page.locator(".rr-meta .sn__seal")).toHaveCount(0);
 });
 
 // The session page never probes for a consensus receipt: no route says whether
@@ -504,7 +499,9 @@ test("an open session states its views filed of the analysts seated and when its
   await mockSessionApi(page, { session, allocation: ALLOCATION });
   await page.goto("/swarm/2026-06-26/robotmoney-allocation");
 
-  await expect(page.locator(".rr-meta > .rm-sphase")).toHaveText("collecting");
+  // The state sits by the title, out of the facts row (9 Dec).
+  await expect(page.locator(".rr-head .rm-named .rm-sphase")).toHaveText("collecting");
+  await expect(page.locator(".rr-meta .rm-sphase")).toHaveCount(0);
   // The fixture's views are archived ones, never signed: the strip counts
   // them as views (L6).
   await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Views/ }).locator("b")).toHaveText("3/3");
@@ -546,20 +543,19 @@ test("an open session draws the mean of the views filed so far as its ring, agai
   // The judge's call waits on the window: the Pending badge, and when it lands.
   await expect(outcome(page).locator(".sn__call .rr-advice-badge--pending")).toHaveText(/pending/i);
   await expect(outcome(page).locator(".sn__call")).toContainText("Published with the judge's advice after the window closes");
-  await expect(outcome(page).locator(".sn__set")).toHaveText("Targets set Jun 2, 2026.");
+  await expect(outcome(page).locator(".sn__set")).toHaveText("Last weights change: Jun 2, 2026.");
   const mix = outcome(page).locator(".sn__mix");
-  await expect(mix.locator(".rr-ring figcaption")).toHaveText(/^100%\s*So far$/);
-  await expect(mix.locator(".rr-ring .sv__wdonut-host")).toHaveAttribute("aria-label", "Swarm recommendation so far: Risk-off assets 93.0%, Directional Crypto 7.0%");
-  await expect(outcome(page).locator(".sn__cmp thead th")).toHaveText([/^Sleeve$/, /^Current/, /^So far/, /^Difference/]);
+  await expect(mix.locator(".rr-ring figcaption")).toHaveText(/^100%\s*Swarm recommendation$/);
+  await expect(mix.locator(".rr-ring .sv__wdonut-host")).toHaveAttribute("aria-label", "Swarm recommendation: Risk-off assets 93.0%, Directional Crypto 7.0%");
+  await expect(outcome(page).locator(".sn__cmp thead th")).toHaveText([/^Sleeve$/, /^Current/, /^Swarm recommendation/]);
   await expect(outcome(page).locator(".sn__cmp thead .rm-tip__bub").nth(1)).toHaveText("So far, the mean of the two signed views' weights, sleeve by sleeve. Each view counts the same.");
-  await expect(cmpRow(page, "Risk-off assets").locator("td")).toHaveText(["95.0%", "93.0%", "−2.0%"]);
-  await expect(cmpRow(page, "Directional Crypto").locator("td")).toHaveText(["5.0%", "7.0%", "+2.0%"]);
+  await expect(cmpRow(page, "Risk-off assets").locator("td")).toHaveText(["95.0%", "93.0% −2.0%"]);
+  await expect(cmpRow(page, "Directional Crypto").locator("td")).toHaveText(["5.0%", "7.0% +2.0%"]);
   await expect(outcome(page).locator(".rm-mix")).toHaveCount(0);
-  // The running mean is "So far" in the views table's footer too, with its
-  // risk-on share, as the model portfolio's page sets it (8 Dec).
+  // The running mean is the swarm recommendation in the views table's footer
+  // too, with no "so far" (David, 9 Dec: the strip says it still collects).
   const foot = viewsTable(page).locator("tfoot tr");
-  await expect(foot.locator("th")).toHaveText("So far");
-  await expect(foot.locator("td.q.sn__wide").nth(1)).toHaveText("7.0%");
+  await expect(foot.locator("th")).toHaveText("Swarm recommendation");
 });
 
 // The seats with no view yet are counted once, in the header's "Signed views
@@ -723,10 +719,11 @@ test("a live aggregate reached by id draws the record from its own brief and pri
   await expect(composite).not.toContainText("percentile");
   // A plain definition, no provenance clause: a ranked reading averages all three panels.
   await expect(composite.locator(".rm-tip__bub")).toHaveText("The mean of the macro, on-chain and equity factor indices, 0 to 1.");
-  // The strip states the regime alone; the composite and its rank are the briefing's (8 Dec).
-  await expect(page.locator(".rr-meta")).not.toContainText("Composite");
+  // The strip states the composite beside the regime (David, 9 Dec); its rank is the briefing's.
+  await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^Composite/ }).locator("b")).toHaveText("0.604");
+  await expect(page.locator(".rr-meta")).not.toContainText("Rank");
   await expect(page.locator(".rr-meta")).not.toContainText("Rank since 2018");
-  const regimeFact = page.locator(".rr-meta > .rr-meta__i").filter({ hasText: /^\s*Regime/ });
+  const regimeFact = page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Regime/ });
   await expect(regimeFact.locator("b")).toHaveText("Risk-on");
   // Which reading it is, as the Composite says what it averages.
   await expect(regimeFact.locator(".rm-tip__bub")).toHaveText("The regime in the session's brief.");
@@ -757,14 +754,15 @@ test("a live aggregate reached by id draws the record from its own brief and pri
   await expect(outcome(page).locator(".rm-nodata .rr-empty__t")).toHaveText("This session published no swarm recommendation.");
   await expect(page.locator("body")).not.toContainText("hardcoded");
   // No discussion: every line of it restates a figure the record draws.
-  await expect(page.locator(".rr-sec__h")).toHaveText(["Swarm recommendation", "The analysts' views", "The briefing", "Record"]);
+  await expect(page.locator(".rr-sec__h")).toHaveText(["Swarm recommendation", "How the swarm got there", "What the analysts were handed", "Record"]);
   await expect(page.locator("body")).not.toContainText("Stance split");
   await expect(page.locator(".rr-meta")).not.toContainText("Disagreements");
   // A framework holds no book.
   await expect(page.locator("#brief .rr-positions")).toHaveCount(0);
 
   // What else it was handed, with the recent session named and linked.
-  await page.locator("#brief").getByRole("button", { name: /What else the analysts were handed/ }).click();
+  // Open by default and part of the briefing (David, 9 Dec 2026): no button to press.
+  await expect(page.locator("#brief .rr-disc__btn")).toHaveCount(0);
   const hand = page.locator("#session-handover");
   await expect(hand.locator('[data-part="regime"]')).toHaveCount(0);
   const recent = hand.locator('[data-part="recent"] a.rr-lnk');
@@ -798,7 +796,7 @@ test("the briefing reads the session's day as the regime page serves it, over th
 
   await page.goto(`/swarm/sessions/${LIVE_ID}`);
 
-  const regimeFact = page.locator(".rr-meta > .rr-meta__i").filter({ hasText: /^\s*Regime/ });
+  const regimeFact = page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Regime/ });
   await expect(regimeFact.locator("b")).toHaveText("Risk-off");
   await expect(regimeFact.locator(".rm-tip__bub")).toHaveText("The regime for this day, as the regime page reads it.");
   const regime = page.locator("#brief .rr-dl").first();
@@ -815,11 +813,11 @@ test("an archived allocation session measures its outcome against the targets it
 
   await expect(page.locator(".sv__error")).toBeHidden();
   // The targets in the session's own brief, so they cannot postdate it.
-  await expect(cmpRow(page, "Small Cap Tokens").locator("td")).toHaveText(["5.0%", "3.0%", "−2.0%"]);
-  await expect(cmpRow(page, "US equities").locator("td")).toHaveText(["0.0%", "2.0%", "+2.0%"]);
+  await expect(cmpRow(page, "Small Cap Tokens").locator("td")).toHaveText(["5.0%", "3.0% −2.0%"]);
+  await expect(cmpRow(page, "US equities").locator("td")).toHaveText(["0.0%", "2.0% +2.0%"]);
   // With no targets in force to read (every API read fails), they are the
   // targets this session was handed, never claimed as today's.
-  await expect(outcome(page).locator(".sn__cmp thead .rm-tip__bub").first()).toHaveText("The target weights this session was handed, set Jun 2, 2026.");
+  await expect(outcome(page).locator(".sn__cmp thead .rm-tip__bub").first()).toHaveText("The weights this session was handed, set Jun 2, 2026.");
 
   // The tally and mean confidence, where the views are counted.
   const tally = page.locator("#views .sn__tally");
@@ -860,19 +858,23 @@ test("a session page opens on its date and phase, then leads with the outcome", 
   await expect(page.locator(".sv__error")).toBeHidden();
   await expect(page.locator(".rr-crumbs a").nth(1)).toHaveAttribute("href", "/swarm/subjects/woon");
   await expect(page.locator(".sv__detail-title")).toHaveText("Jun 25, 2026");
-  await expect(page.locator(".rr-meta > .rm-sphase:first-child")).toHaveText("published");
+  // Published: no state chip, by the title or in the facts row (9 Dec).
+  await expect(page.locator(".rm-sphase")).toHaveCount(0);
   const order = await page.locator(".rr-sec").evaluateAll((secs) => secs.map((s) => s.id));
   expect(order[0]).toBe("outcome");
   // The book is its own section: the brief carried no holdings. The record
   // closes the page, as a view's and a judgement's do (8 Dec).
-  expect(order[1]).toBe("takes");
+  // Option A (David, 9 Dec 2026): the result, how the swarm got there (the
+  // views, where they agree, the judgement), then what it was handed.
+  expect(order[1]).toBe("how");
   expect(order.slice(-3)).toEqual(["holdings", "brief", "record"]);
 
   // The actions Woon's members wrote, each with its own call.
   await expect(outcome(page).locator(".sr__act")).not.toHaveCount(0);
   // The book, and its notable lines without the ones the brief prints as operator notes.
   await expect(page.locator("#holdings .rr-positions tbody tr")).not.toHaveCount(0);
-  await page.locator("#brief").getByRole("button", { name: /What else the analysts were handed/ }).click();
+  // Open by default and part of the briefing (David, 9 Dec 2026): no button to press.
+  await expect(page.locator("#brief .rr-disc__btn")).toHaveCount(0);
   const notes = await page.locator('#session-handover .hand__row[data-part="notes"] li').allTextContents();
   const notable = await page.locator("#holdings .sn__notable li").allTextContents();
   expect(notes.length).toBeGreaterThan(0);
@@ -997,10 +999,10 @@ test("a session created on one day and opened on another is shown on the day it 
 
   await expect(page.locator(".rr-crumbs [aria-current='page']")).toHaveText("Oct 1, 2026");
   const when = page.locator("time").first();
-  // The day is the title, the time it opened the line under it; when the
-  // window closed is the facts row's, said once.
+  // The day is the title, and the line under it the day in full and the
+  // time it opened, as the live site has it (David, 9 Dec 2026).
   await expect(page.locator(".sv__detail-title")).toHaveText("Oct 1, 2026");
-  await expect(when).toHaveText(/ · opened 02:11 UTC$/);
+  await expect(when).toHaveText("October 1, 2026 · 02:11 UTC");
   await expect(when).toHaveAttribute("datetime", "2026-10-01T02:11:10.439Z");
   await expect(page).toHaveTitle(/Oct 1, 2026/);
   await expect(page.locator(".rr-crumbs")).not.toContainText("Sep 28");
@@ -1096,7 +1098,7 @@ const served = (asOf: string, cdy: number, crypto: number, rwa: number) => ({ as
 ] });
 async function mockPair(page: Page, opts: { cur?: unknown; prev?: unknown; gate?: Promise<void>; alone?: boolean; listWeights?: boolean; wide?: boolean;
   gap?: "null" | "unknown"; next?: boolean; allocation?: unknown; v0?: boolean; date?: string; seen?: string[]; regime?: string; names?: Record<string, string>;
-  listGate?: Promise<void>; prevArchived?: boolean } = {}) {
+  listGate?: Promise<void>; prevArchived?: boolean; rationale?: string } = {}) {
   const nm = (id: string, name: string) => opts.names?.[id] ?? name;
   const curDate = opts.date ?? "2026-11-30";
   await page.route("**/api/**", async (route) => {
@@ -1110,6 +1112,7 @@ async function mockPair(page: Page, opts: { cur?: unknown; prev?: unknown; gate?
         ] }));
       }
       const session = weightSession(CUR, curDate, opts.cur ?? w3(0.6, 0.1, 0.3));
+      if (opts.rationale) (session.swarmRecommendation as { rationale: string }).rationale = opts.rationale;
       if (opts.v0) {
         const { quorum: _q, stances: _s, release_safety: _r, judge: _j, ...rest } = session.swarmRecommendation as Record<string, unknown>;
         session.swarmRecommendation = { ...rest, disagreements: [], within_bucket_weights: { conservative_defi_yield: { aave: 0.4, morpho: 0.6 } } } as typeof session.swarmRecommendation;
@@ -1154,28 +1157,35 @@ async function mockPair(page: Page, opts: { cur?: unknown; prev?: unknown; gate?
   });
 }
 
-test("the outcome against the targets handed, what moved since the previous session, and the judge's reasons once each", async ({ page }) => {
-  await mockPair(page);
+test("the outcome against the targets handed, the judgement in brief, and the judge's reasons once each", async ({ page }) => {
+  await mockPair(page, { rationale: "Hold release: the views agree on direction, not on size. Bo stands apart on equities." });
   await page.goto(`/swarm/sessions/${CUR}`);
 
-  await expect(outcome(page).locator(".sn__set")).toHaveText("Targets set Nov 4, 2026.");
-  await expect(viewsTable(page).locator("tfoot td.q.sn__wide").first()).toHaveText("10.0%");
-  await expect(cmpRow(page, "Risk-off assets").locator("td")).toHaveText(["50.0%", "60.0%", "+10.0%", "+10.0%"]);
-  await expect(outcome(page).locator(".sn__cmp thead th").last()).toContainText("Since Nov 29");
+  // The weights' last change, and no Since column, Would trade or "Why it
+  // moved" (David, 9 Dec 2026).
+  await expect(outcome(page).locator(".sn__set")).toHaveText("Last weights change: Nov 4, 2026.");
+  await expect(outcome(page).locator(".sn__mp .rr-advice__k")).toHaveText("Current weights");
+  await expect(cmpRow(page, "Risk-off assets").locator("td")).toHaveText(["50.0%", "60.0% +10.0%"]);
+  await expect(outcome(page).locator(".sn__cmp thead th")).toHaveCount(3);
+  await expect(page.locator(".sn__moves")).toHaveCount(0);
+  await expect(viewsTable(page).locator("thead th").filter({ hasText: "Would trade" })).toHaveCount(0);
 
-  // Why it moved: through the analysts who filed both times.
-  const moves = outcome(page).locator(".sn__moves li");
-  await expect(moves.first().locator(".sn__mv-k")).toHaveText("Risk-off assets");
-  await expect(moves.first().locator(".sn__mv-d")).toHaveText("+10.0%");
-  await expect(moves.first().locator(".sn__mv-t")).toHaveText("Cy lifts it from 40.0% to 60.0% and Ana from 50.0% to 60.0%.");
-  await expect(outcome(page).locator(".sn__moves ~ .rr-note")).toHaveText("Bo filed the same weights as on Nov 29. The same three analysts filed both times.");
+  // The judgement in brief: the rationale's first sentence, verbatim, framed
+  // as the judge's; the whole of it in the judgement section.
+  const gist = outcome(page).locator(".sn__gist");
+  await expect(gist.locator(".sbj__memo-k")).toHaveText("The judgement in brief");
+  await expect(gist.locator(".sbj__memo-by")).toHaveText("First sentence, verbatim from Themis, an AI judge");
+  await expect(gist.locator(".sn__said")).toHaveText("Hold release: the views agree on direction, not on size.");
+  await expect(page.locator("#judgement .sn__said")).toHaveText("Hold release: the views agree on direction, not on size. Bo stands apart on equities.");
 
   // The judge's call and its concerns, each once, as recorded.
   await expect(outcome(page).locator(".rr-advice-badge")).toHaveText("Hold");
   // Quoted in the judgement's own section, in the frame every model's words
   // take: the judge's words, not the site's.
   const said = page.locator("#judgement .rr-said");
-  await expect(said.locator(".tk__h").first()).toHaveText("Concerns");
+  // The whole rationale first, whatever the judge advised (9 Dec), then its concerns.
+  await expect(said.locator(".tk__h").first()).toHaveText("Rationale");
+  await expect(said.locator(".tk__h").nth(1)).toHaveText("Concerns");
   await expect(said.locator(".sn__concerns li")).toHaveText(["Thin on equity reasoning.", "One view cites figures not in the brief."]);
   await expect(outcome(page).locator(".rm-tip__bub").filter({ hasText: "Hold: keep the targets in force" })).toHaveCount(1);
 });
@@ -1184,71 +1194,20 @@ test("the outcome against the targets handed, what moved since the previous sess
 // 8 Dec 2026): each sleeve to a tenth, the tenths keeping the total, as /swarm
 // and /model-portfolio print it. 52.571 / 4.857 / 42.571 rounded alone read
 // 52.6 / 4.9 / 42.6, a total of 100.1%; kept to the total, Crypto is 4.8%.
-// The Difference and the Since column are of the printed tenths.
+// The Difference is of the printed tenths.
 test("the swarm recommendation prints in tenths keeping its total, and its differences are of those tenths", async ({ page }) => {
   await mockPair(page, { cur: w3(0.52571429, 0.04857143, 0.42571428), prev: w3(0.50833333, 0.05166667, 0.44) });
   await page.goto(`/swarm/sessions/${CUR}`);
-  await expect(outcome(page).locator(".sn__cmp thead th").last()).toContainText("Since Nov 29");
-  await expect(cmpRow(page, "Risk-off assets").locator("td")).toHaveText(["50.0%", "52.6%", "+2.6%", "+1.8%"]);
-  await expect(cmpRow(page, "Crypto").locator("td")).toHaveText(["10.0%", "4.8%", "−5.2%", "−0.4%"]);
-  await expect(cmpRow(page, "US equities").locator("td")).toHaveText(["40.0%", "42.6%", "+2.6%", "−1.4%"]);
+  await expect(cmpRow(page, "Risk-off assets").locator("td")).toHaveText(["50.0%", "52.6% +2.6%"]);
+  await expect(cmpRow(page, "Crypto").locator("td")).toHaveText(["10.0%", "4.8% −5.2%"]);
+  await expect(cmpRow(page, "US equities").locator("td")).toHaveText(["40.0%", "42.6% +2.6%"]);
   await expect(outcome(page).locator(".sn__mix figcaption b")).toHaveText("100%");
   // The views table's footer is the same recommendation, the same tenths.
   await expect(viewsTable(page).locator("tfoot tr td.sn__w")).toHaveText(["52.6%", "4.8%", "42.6%"]);
 });
 
-// The "Since" column is held open while the session before loads, its cells
-// blank (never "–", which reads as no change), so the table never reflows
-// when it lands (the CLS reservation pattern); it goes only once there is
-// known to be no session before.
-test("the Since column is reserved while the session before loads, and every column keeps its place when it lands", async ({ page }) => {
-  let release = () => {};
-  const gate = new Promise<void>((r) => { release = r; });
-  await mockPair(page, { gate });
-  await page.goto(`/swarm/sessions/${CUR}`);
-  const heads = outcome(page).locator(".sn__cmp thead th");
-  await expect(heads).toHaveCount(5);
-  await expect(heads.last().locator(".rm-tip__btn")).toHaveText(/^Since( Nov 29)?$/);
-  await expect(cmpRow(page, "Risk-off assets").locator("td")).toHaveText(["50.0%", "60.0%", "+10.0%", /^(|\+10\.0%)$/]);
-  expect(await outcome(page).locator(".sn__cmp tbody td.sn__since").allInnerTexts()).not.toContain("–");
-  const lefts = () => heads.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().left));
-  const before = await lefts();
-  release();
-  await expect(cmpRow(page, "Risk-off assets").locator("td")).toHaveText(["50.0%", "60.0%", "+10.0%", "+10.0%"]);
-  await expect(heads.last()).toContainText("Since Nov 29");
-  const after = await lefts();
-  after.forEach((x, i) => expect(Math.abs(x - before[i])).toBeLessThanOrEqual(0.5));
-});
-
-// No column drops on a phone (David, 8 Dec): "Since" stays, the headings
-// wrap, and a table that still does not fit scrolls inside its own box, never
-// the page. The reserved column still holds every column in place.
-for (const width of [390, 360]) {
-  test(`the outcome keeps its Since column at ${width}px and scrolls in its own box`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 844 });
-    let release = () => {};
-    const gate = new Promise<void>((r) => { release = r; });
-    await mockPair(page, { gate });
-    await page.goto(`/swarm/sessions/${CUR}`);
-    const heads = outcome(page).locator(".sn__cmp thead th");
-    await expect(heads).toHaveCount(5);
-    await expect(cmpRow(page, "Risk-off assets").locator("td")).toHaveText(["50.0%", "60.0%", "+10.0%", ""]);
-    await expectReachable(outcome(page).locator(".sn__cmp"));
-    const lefts = () => heads.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().left));
-    const before = await lefts();
-    release();
-    await expect(heads.last()).toContainText("Since Nov 29");
-    await expect(cmpRow(page, "Risk-off assets").locator("td")).toHaveText(["50.0%", "60.0%", "+10.0%", "+10.0%"]);
-    const after = await lefts();
-    after.forEach((x, i) => expect(Math.abs(x - before[i])).toBeLessThanOrEqual(0.5));
-    await expectReachable(outcome(page).locator(".sn__cmp"));
-    const doc = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
-    expect(doc.sw, "the page never scrolls sideways").toBeLessThanOrEqual(doc.cw);
-  });
-}
-
 // At a tablet's widths a wide table scrolls in its own box, which the page
-// clipped before (David, 8 Dec: Would trade and View past the edge at 768),
+// clipped before (David, 8 Dec: the last columns past the edge at 768),
 // and a tip in its head opens whole, fixed to the window, by hover and by
 // the keyboard.
 for (const width of [768, 1024, 1180]) {
@@ -1257,17 +1216,19 @@ for (const width of [768, 1024, 1180]) {
     await mockPair(page, { wide: true });
     await page.goto(`/swarm/sessions/${CUR}`);
     await expect(viewsTable(page).locator("tbody tr")).toHaveCount(3);
-    // Analyst, stance, confidence, three sleeves, Would trade, Risk-on share,
-    // Expected yearly swing, the view, and the phone's stacked line (8 Dec).
-    await expect(viewsTable(page).locator("thead th")).toHaveCount(12);
-    await expect(outcome(page).locator(".sn__cmp thead th").last()).toContainText("Since Nov 29");
+    // Analyst, stance, confidence, three sleeves, Signature, the view, and
+    // the phone's stacked line (9 Dec: the seal its own column).
+    await expect(viewsTable(page).locator("thead th")).toHaveCount(10);
     const wide = await viewsTable(page).evaluate((t) => t.getBoundingClientRect().width - t.parentElement!.clientWidth);
-    expect(wide, "the views table is wider than its box").toBeGreaterThan(0);
+    // Wider than its box at 768 and 1024; with the risk columns out (9 Dec)
+    // it fits at 1180.
+    if (width < 1180) expect(wide, "the views table is wider than its box").toBeGreaterThan(0);
+    else expect(wide, "the views table fits its box").toBeLessThanOrEqual(0);
     for (const wrap of await page.locator(".sn .rr-tablewrap:visible").all()) await expectReachable(wrap);
     const doc = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
     expect(doc.sw, "the page never scrolls sideways").toBeLessThanOrEqual(doc.cw);
     // The right-most tip, the one a scrolling box would slice first.
-    const trade = viewsTable(page).locator("thead .rm-tip").filter({ hasText: "Would trade" });
+    const trade = viewsTable(page).locator("thead .rm-tip").filter({ hasText: "Self-rated confidence" });
     await trade.locator("button").hover();
     await expectWholeBubble(trade.locator(".rm-tip__bub"));
     await page.mouse.move(0, 0);
@@ -1277,55 +1238,6 @@ for (const width of [768, 1024, 1180]) {
     await expectWholeBubble(trade.locator(".rm-tip__bub"));
   });
 }
-
-// While the session before's record loads, the outcome table already has
-// every row (a sleeve the previous recommendation held and this one closed
-// is built from the list, which carries that recommendation), and "Why it
-// moved" holds no frame: it mounts once, with its lines, when the record
-// lands, and nothing above it moves (RM-225 round 4: the skeleton dropped
-// 220px on Aug 3 and a late row pushed Nov 4's table down 51px).
-const AGENT_PREV = [{ bucket: "conservative_defi_yield", weight: 0.45 }, { bucket: "agent_tokens", weight: 0.05 }, { bucket: "protocol_tokens", weight: 0.1 }, { bucket: "real_world_assets", weight: 0.4 }];
-for (const [label, prev, rows, lines] of [["", undefined, 3, 2], [", with a sleeve it closed", AGENT_PREV, 4, 3]] as const) {
-  test(`the outcome holds its frame while the session before loads${label}, and why it moved mounts once with its lines`, async ({ page }) => {
-    let release = () => {};
-    const gate = new Promise<void>((r) => { release = r; });
-    await page.addInitScript(() => {
-      const w = window as unknown as { __moves: string[] };
-      w.__moves = [];
-      new MutationObserver(() => {
-        const on = document.querySelector("#outcome .sn__gap") ? "on" : "off";
-        if (w.__moves[w.__moves.length - 1] !== on) w.__moves.push(on);
-      }).observe(document, { subtree: true, childList: true });
-    });
-    await mockPair(page, { gate, listWeights: true, prev });
-    await page.goto(`/swarm/sessions/${CUR}`);
-    const body = outcome(page).locator(".sn__cmp tbody tr");
-    await expect(body).toHaveCount(rows);
-    await expect(outcome(page).locator(".sn__cmp thead th").last()).toContainText("Since Nov 29");
-    if (prev) await expect(cmpRow(page, "Small Cap Tokens").locator("td")).toHaveText(["–", "–", "–", "−5.0%"]);
-    // Nothing stands in for the lines: no skeleton, no head.
-    await expect(outcome(page).locator(".sn__gap")).toHaveCount(0);
-    await expect(outcome(page).locator(".sn__moves-wait")).toHaveCount(0);
-    const tops = () => body.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().top));
-    const before = await tops();
-    release();
-    await expect(outcome(page).locator(".sn__moves li")).toHaveCount(lines);
-    await expect(outcome(page).locator(".sn__gap")).toHaveText("Why it moved since Nov 29");
-    await expect(body).toHaveCount(rows);
-    const after = await tops();
-    after.forEach((y, i) => expect(Math.abs(y - before[i]), "no row moved").toBeLessThanOrEqual(0.5));
-    await page.waitForTimeout(300);
-    expect(await page.evaluate(() => (window as unknown as { __moves: string[] }).__moves), "mounted once, never dropped").toEqual(["off", "on"]);
-  });
-}
-
-test("a session with no session before drops the reserved Since column once that is known", async ({ page }) => {
-  await mockPair(page, { alone: true });
-  await page.goto(`/swarm/sessions/${CUR}`);
-  await expect(cmpRow(page, "Risk-off assets").locator("td")).toHaveText(["50.0%", "60.0%", "+10.0%"]);
-  await expect(outcome(page).locator(".sn__cmp thead th")).toHaveCount(4);
-  await expect(outcome(page).locator(".sn__cmp thead")).not.toContainText("Since");
-});
 
 // ── RM-225, 8 Dec: the outcome is the session's own ────────────────────────
 // No served record names the session a target change came from (#1786), so
@@ -1337,14 +1249,14 @@ test("the outcome reads Updated only when this session's swarm recommendation be
   await mockPair(page, { allocation: served("2026-11-30", 60, 10, 30) });
   await page.goto(`/swarm/sessions/${CUR}`);
   await expect(outcome(page).locator(".sn__mp .sn__lens")).toHaveText("Updated");
-  await expect(outcome(page).locator(".sn__set")).toHaveText("This session was handed 50 / 10 / 40, set Nov 4, 2026. The targets in force changed on Nov 30, 2026.");
+  await expect(outcome(page).locator(".sn__set")).toHaveText("This session was handed 50 / 10 / 40, set Nov 4, 2026. The weights changed on Nov 30, 2026.");
   await expect(outcome(page)).not.toContainText("Changed on");
 });
 
 test("a later change in the targets this session did not make leaves it Unchanged, said in the line under it", async ({ page }) => {
   await mockPair(page, { allocation: served("2026-12-02", 55, 10, 35) });
   await page.goto(`/swarm/sessions/${CUR}`);
-  await expect(outcome(page).locator(".sn__set")).toHaveText("This session was handed 50 / 10 / 40, set Nov 4, 2026. The targets in force changed on Dec 2, 2026.");
+  await expect(outcome(page).locator(".sn__set")).toHaveText("This session was handed 50 / 10 / 40, set Nov 4, 2026. The weights changed on Dec 2, 2026.");
   await expect(outcome(page).locator(".sn__mp .sn__lens")).toHaveText("Unchanged");
   await expect(outcome(page)).not.toContainText("Changed on");
 
@@ -1353,7 +1265,7 @@ test("a later change in the targets this session did not make leaves it Unchange
   await page.unrouteAll({ behavior: "ignoreErrors" });
   await mockPair(page, { allocation: served("2026-12-03", 60, 10, 30), next: true });
   await page.goto(`/swarm/sessions/${CUR}`);
-  await expect(outcome(page).locator(".sn__set")).toHaveText("This session was handed 50 / 10 / 40, set Nov 4, 2026. The targets in force changed on Dec 3, 2026.");
+  await expect(outcome(page).locator(".sn__set")).toHaveText("This session was handed 50 / 10 / 40, set Nov 4, 2026. The weights changed on Dec 3, 2026.");
   await expect(page.locator(".rr-recnav")).toContainText("Dec 1, 2026");
   await expect(outcome(page).locator(".sn__mp .sn__lens")).toHaveText("Unchanged");
 });
@@ -1426,19 +1338,6 @@ test("a session past its window and never published reads Closed and promises no
   await expect(outcome(page)).not.toContainText("Published with the judge's advice");
 });
 
-// When the session before published no view with weights (Aug 3, a v0
-// archived record), nobody filed both times to say why a sleeve moved: each
-// line is the sleeve and its move, and the note says why in one sentence.
-test("a session before with no view with weights: each line is the move alone, and the note says why", async ({ page }) => {
-  await mockPair(page, { prevArchived: true, listWeights: true });
-  await page.goto(`/swarm/sessions/${CUR}`);
-  await expect(outcome(page).locator(".sn__moves .sn__mv-k")).toHaveText(["Risk-off assets", "US equities"]);
-  await expect(outcome(page).locator(".sn__moves .sn__mv-d")).toHaveText(["+10.0%", "−10.0%"]);
-  await expect(outcome(page).locator(".sn__moves .sn__mv-t")).toHaveText(["", ""]);
-  await expect(outcome(page).locator(".sn__moves ~ .rr-note")).toHaveText("No view on Nov 29 carries weights: its recommendation comes from the archived record. This one is the mean of three views' weights.");
-  await expect(outcome(page)).not.toContainText("who filed did");
-});
-
 // A sleeve's note in its drawer describes today's sleeves: over targets no
 // longer in force it would contradict the rows under it (C18), and the
 // targets are the ones the session was handed (C9).
@@ -1446,19 +1345,19 @@ test("a session handed targets no longer in force names them so, and its drawer 
   await mockPair(page);
   await page.goto(`/swarm/sessions/${CUR}`);
   const mix = outcome(page).locator(".sn__mix");
-  await expect(mix.locator(".sn__cmp thead .rm-tip__bub").first()).toHaveText("The target weights in force, set Nov 4, 2026.");
+  await expect(mix.locator(".sn__cmp thead .rm-tip__bub").first()).toHaveText("The weights in force, set Nov 4, 2026.");
   await cmpRow(page, "Crypto").locator(".rr-x__pick").click();
   await expect(mix.locator(".rr-x__head .rm-tip")).toHaveCount(1);
-  await expect(mix.locator(".rr-x__assets thead th").last().locator(".rm-tip__bub")).toHaveText("Share of the targets in force.");
+  await expect(mix.locator(".rr-x__assets thead th").last().locator(".rm-tip__bub")).toHaveText("Share of the current weights.");
 
   await page.unrouteAll({ behavior: "ignoreErrors" });
   await mockPair(page, { allocation: served("2026-12-02", 55, 10, 35) });
   await page.goto(`/swarm/sessions/${CUR}`);
-  await expect(mix.locator(".sn__cmp thead .rm-tip__bub").first()).toHaveText("The target weights this session was handed, set Nov 4, 2026.");
+  await expect(mix.locator(".sn__cmp thead .rm-tip__bub").first()).toHaveText("The weights this session was handed, set Nov 4, 2026.");
   await cmpRow(page, "Crypto").locator(".rr-x__pick").click();
   await expect(mix.locator(".rr-x__panel .rr-x__head b")).toHaveText("Crypto");
   await expect(mix.locator(".rr-x__head .rm-tip")).toHaveCount(0);
-  await expect(mix.locator(".rr-x__assets thead th").last().locator(".rm-tip__bub")).toHaveText("Share of the targets this session was handed.");
+  await expect(mix.locator(".rr-x__assets thead th").last().locator(".rm-tip__bub")).toHaveText("Share of the weights this session was handed.");
 });
 
 // The line under the targets handed names the sleeves the brief handed, in
@@ -1488,75 +1387,6 @@ test("Apart names the farthest dissent first and groups the analysts who hold th
   expect(rows[0].apart).toBe("DualMint lifts it to 35.0%; Athena and Woon hold it at 29.0%");
 });
 
-// Would trade is the views table's: on a phone its cell is hidden, so the
-// stacked line under each row says it, the swarm recommendation's included.
-test("on a phone the swarm recommendation keeps what it would trade, in its stacked line", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await mockPair(page);
-  await page.goto(`/swarm/sessions/${CUR}`);
-  const foot = viewsTable(page).locator("tfoot tr");
-  for (const cell of await foot.locator("td.q.sn__wide").all()) await expect(cell).toBeHidden();
-  await expect(foot.locator("td.sn__sum")).toBeVisible();
-  // The stacked line keeps what the hidden cells say: Would trade, then the
-  // risk-on share and the swing (8 Dec).
-  await expect(foot.locator("td.sn__sum")).toHaveText(/^Risk-off\u00a0assets\u00a060\.0% · Crypto\u00a010\.0% · US\u00a0equities\u00a030\.0% · Would\u00a0trade\u00a010\.0% · Risk-on\u00a0\d+\.\d% · Swing\u00a0\d+\.\d%$/);
-  await expect(viewRow(page, "Bo").locator("td.sn__sum")).toBeVisible();
-  await expect(viewRow(page, "Bo").locator("td.sn__sum")).toHaveText(/ · Would\u00a0trade\u00a010\.0% · Risk-on/);
-  // Said once: with the footer there, the outcome's line leaves it to the table.
-  await expect(outcome(page).locator(".sn__set")).toHaveText("Targets set Nov 4, 2026.");
-});
-
-// "Since" is measured from the nearest earlier published session that set
-// weights, as the subject page's opened row walks back: a session between
-// that published none is passed over, and the column the page reserved never
-// drops. Two sessions on one day are told apart by the time it convened.
-test("Since walks back to the nearest earlier session with weights, its time named when two share a day", async ({ page }) => {
-  const seen: string[] = [];
-  await mockPair(page, { gap: "null", listWeights: true, seen });
-  await page.goto(`/swarm/sessions/${CUR}`);
-  const heads = outcome(page).locator(".sn__cmp thead th");
-  await expect(heads).toHaveCount(5);
-  await expect(heads.last()).toContainText("Since Nov 29, 12:52 UTC");
-  await expect(cmpRow(page, "Risk-off assets").locator("td")).toHaveText(["50.0%", "60.0%", "+10.0%", "+10.0%"]);
-  await expect(outcome(page).locator(".sn__gap")).toHaveText("Why it moved since Nov 29, 12:52 UTC");
-  await expect(outcome(page).locator(".sn__moves ~ .rr-note")).toHaveText("Bo filed the same weights as on Nov 29, 12:52 UTC. The same three analysts filed both times.");
-  // The list says the session between set no weights: its record is never read.
-  expect(seen).not.toContain(`/api/swarm/sessions/${MID}`);
-});
-
-test("a session between that the list says nothing of is read, passed over, and the Since column stays", async ({ page }) => {
-  const seen: string[] = [];
-  await mockPair(page, { gap: "unknown", seen });
-  await page.goto(`/swarm/sessions/${CUR}`);
-  const heads = outcome(page).locator(".sn__cmp thead th");
-  await expect(heads.last()).toContainText("Since Nov 29, 12:52 UTC");
-  await expect(heads).toHaveCount(5);
-  await expect(cmpRow(page, "US equities").locator("td")).toHaveText(["40.0%", "30.0%", "−10.0%", "−10.0%"]);
-  expect(seen).toContain(`/api/swarm/sessions/${MID}`);
-});
-
-// A sleeve the previous recommendation held and this one does not (Small Cap
-// Tokens on 4 Nov) keeps a row, so the Since column nets to zero: "–" where
-// it has no weight, and its move in full.
-test("a sleeve the previous recommendation held and this one closed keeps a row, so Since nets to zero", async ({ page }) => {
-  const prev = [{ bucket: "conservative_defi_yield", weight: 0.45 }, { bucket: "agent_tokens", weight: 0.05 }, { bucket: "protocol_tokens", weight: 0.1 }, { bucket: "real_world_assets", weight: 0.4 }];
-  await mockPair(page, { prev });
-  await page.goto(`/swarm/sessions/${CUR}`);
-  const closed = cmpRow(page, "Small Cap Tokens");
-  await expect(closed.locator("td")).toHaveText(["–", "–", "–", "−5.0%"]);
-  await expect(closed.locator(".sn__since .alp__mv")).toHaveClass(/\bdown\b/);
-  await expect(cmpRow(page, "Risk-off assets").locator("td")).toHaveText(["50.0%", "60.0%", "+10.0%", "+15.0%"]);
-  const since = (await outcome(page).locator(".sn__cmp tbody td.sn__since").allInnerTexts()).map((t) => (t === "–" ? 0 : Number(t.replace("−", "-").replace("%", ""))));
-  expect(Math.round(since.reduce((a, b) => a + b, 0) * 10) / 10, "the Since column nets to zero").toBe(0);
-  // Nothing on the ring, nothing to break down.
-  await expect(outcome(page).locator('.rr-ring circle[data-sleeve="agent_tokens"]')).toHaveCount(0);
-  await closed.locator(".rr-x__pick").click();
-  await expect(outcome(page).locator(".rr-x__panel .rr-note")).toHaveText("The targets name no holdings for this sleeve.");
-  // Its move is said where the others are.
-  const gone = outcome(page).locator(".sn__moves li").filter({ hasText: "Small Cap Tokens" });
-  await expect(gone.locator(".sn__mv-d")).toHaveText("−5.0%");
-});
-
 // The drawer's last column says what its figures are a share of, row by row:
 // on a v0 session a sleeve the swarm split itself reads as a share of the
 // swarm recommendation; any other, of the targets the session was handed.
@@ -1572,8 +1402,8 @@ test("a v0 session's drawer names its basis by row: the swarm's own split, or th
   await page.keyboard.press("Escape");
   await cmpRow(page, "Crypto").click();
   await expect(mix.locator(".rr-x__panel .rr-x__head b")).toHaveText("Crypto");
-  await expect(head).toHaveText([/^Asset$/, /^% of sleeve$/, /^% of targets/]);
-  await expect(head.last().locator(".rm-tip__bub")).toHaveText("Share of the targets in force.");
+  await expect(head).toHaveText([/^Asset$/, /^% of sleeve$/, /^% of weights/]);
+  await expect(head.last().locator(".rm-tip__bub")).toHaveText("Share of the current weights.");
   await expect(mix.locator(".rr-x__assets tbody tr")).toHaveText([/^\s*BTC\s*100\.0%\s*10\.0%\s*$/]);
 });
 
@@ -1613,7 +1443,7 @@ test("where the views agree: each sleeve's range, what most did, who stood apart
   await expect(said.locator(".sn__named").first()).toHaveText(/^\s*Named:\s*Ana\.\s*$/);
 });
 
-test("each analyst's view in a row: operator, stance, weights, what it would trade, its seal and its words", async ({ page }) => {
+test("each analyst's view in a row: operator, stance, weights, its seal and its words", async ({ page }) => {
   await mockPair(page);
   await page.goto(`/swarm/sessions/${CUR}`);
 
@@ -1624,43 +1454,29 @@ test("each analyst's view in a row: operator, stance, weights, what it would tra
   // An analyst's stance explains itself on hover.
   await expect(ana.locator(".sn__st .rm-tip__bub")).toHaveText("The analyst's own read of the market: bearish, cautious, neutral, constructive or bullish.");
   await expect(ana.locator("td.sn__w")).toHaveText(["60.0%", "10.0%", "30.0%"]);
-  // Would trade, after the confidence (the first wide cell).
-  await expect(ana.locator("td.sn__wide").nth(1)).toHaveText("10.0%");
   await expect(ana.locator("td.sn__read")).toHaveText("Read full view");
   await expect(ana.locator("[data-verified-badge]")).toHaveAttribute("data-verified-state", "verified");
   // A roster record that names no operator reads "Not stated", as /swarm and
   // the member page say it, dimmed (RM-225, 8 Dec).
   await expect(viewRow(page, "Cy").locator("th .sn__op")).toHaveText("Not stated");
   await expect(viewRow(page, "Cy").locator("th .sn__op")).toHaveClass(/rr-dim/);
-  await expect(viewsTable(page).locator("tfoot td.q")).toHaveText(["60.0%", "10.0%", "30.0%", "10.0%", /^\d+\.\d%$/, /^\d+\.\d%$/]);
-  // On a phone the weights read as one line under the name, with its risk.
-  await expect(ana.locator("td.sn__sum")).toHaveText(/^Risk-off\u00a0assets\u00a060\.0% · Crypto\u00a010\.0% · US\u00a0equities\u00a030\.0% · Would\u00a0trade\u00a010\.0% · Risk-on\u00a040\.0% · Swing\u00a0\d+\.\d%$/);
+  await expect(viewsTable(page).locator("tfoot td.q")).toHaveText(["60.0%", "10.0%", "30.0%"]);
+  // On a phone the weights read as one line under the name (no Would trade, 9 Dec).
+  await expect(ana.locator("td.sn__sum")).toHaveText(/^Risk-off\u00a0assets\u00a060\.0% · Crypto\u00a010\.0% · US\u00a0equities\u00a030\.0%$/);
   // Only the stance tooltip lists all five stances.
   await expect(viewsTable(page).locator("thead .rm-tip__bub").first()).toHaveText("The analyst's own read of the market: bearish, cautious, neutral, constructive or bullish.");
-  await expect(page.locator("#takes .sn__wordlist li").first()).toContainText("Ana line one.");
+  await expect(page.locator("#takes .sn__words .tk__part-sec").first()).toContainText("Ana line one.");
   await expect(page.locator("#takes .rr-note")).toHaveText("One of three views came from RM Protocol Labs' own analysts: Ana.");
 });
 
-// Each view's risk-on share and expected yearly swing, in its row, as the
-// model portfolio's page sets them (David, 8 Dec: the dot plot gave way to
-// the columns), worked out from its weights and the covariance /optimizers
-// publishes (the committed data file, while the route 404s).
-test("each view's risk-on share and yearly swing in its row, the swarm recommendation's in the footer", async ({ page }) => {
+// No view's risk-on share or expected yearly swing in the views table
+// (David, 9 Dec 2026: the columns came out).
+test("the views table carries no risk-on share or yearly swing columns", async ({ page }) => {
   await mockPair(page);
   await page.goto(`/swarm/sessions/${CUR}`);
-
-  await expect(page.locator("#takes .sn__risk")).toHaveCount(0);
   const heads = viewsTable(page).locator("thead th");
-  await expect(heads.filter({ hasText: "Risk-on share" })).toHaveCount(1);
-  await expect(heads.filter({ hasText: "Expected yearly swing" })).toHaveCount(1);
-  // Ana files 60 / 10 / 30: 40% risk-on, and the swing of 10% crypto and 30%
-  // US equities on the published covariance.
-  const data = JSON.parse(readFileSync(join(__dirname, "..", "..", "public", "data", "optimizers.json"), "utf8"));
-  const c = data.covariance_1y;
-  const swing = Math.round(Math.sqrt(0.1 * 0.1 * c[0][0] + 0.3 * 0.3 * c[1][1] + 2 * 0.1 * 0.3 * c[0][1]) * 1000) / 10;
-  const wide = viewRow(page, "Ana").locator("td.sn__wide");
-  await expect(wide).toHaveText([/%$/, "10.0%", "40.0%", `${swing.toFixed(1)}%`]);
-  await expect(viewsTable(page).locator("tfoot td.sn__wide").nth(1)).toHaveText(/^\d+\.\d%$/);
+  await expect(heads.filter({ hasText: "Risk-on share" })).toHaveCount(0);
+  await expect(heads.filter({ hasText: "Expected yearly swing" })).toHaveCount(0);
 });
 
 // The share of risk-on assets the regime sets is the briefing's, beside the
@@ -1674,24 +1490,11 @@ for (const [regime, set] of [["risk_on", "95.0%"], ["risk_off", "5.0%"], ["neutr
   });
 }
 
-// The swing holds its place while the covariance loads: a dash in its cells,
-// never a figure from nothing, then the figure.
-test("the yearly swing reads a dash while the covariance loads, then its figure", async ({ page }) => {
-  let release!: () => void;
-  const gate = new Promise<void>((r) => { release = r; });
-  await page.route("**/data/optimizers.json", async (route) => { await gate; await route.continue(); });
-  await mockPair(page);
-  await page.goto(`/swarm/sessions/${CUR}`);
-  const swingCell = viewRow(page, "Ana").locator("td.sn__wide").nth(3);
-  await expect(swingCell).toHaveText("–");
-  release();
-  await expect(swingCell).toHaveText(/^\d+\.\d%$/);
-});
-
-// On a phone a long name wraps inside its cell with its seal after it: the
-// seal sat on the stance badge and the badge's tap area took its pointer.
+// On a phone a row is two lines (David, 9 Dec 2026): the analyst with its
+// seal, then its stance with the way in. A long name keeps the width beside
+// the seal, and the seal is clear of everything and takes its own pointer.
 for (const width of [390, 360]) {
-  test(`a long analyst name wraps beside its stance at ${width}px, its seal clear and reachable`, async ({ page }) => {
+  test(`a long analyst name keeps its line beside its seal at ${width}px, the stance under it`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await mockPair(page, { names: { b: "Minds by Animoca Brands", c: "Agent First Society" } });
     await page.goto(`/swarm/sessions/${CUR}`);
@@ -1704,10 +1507,10 @@ for (const width of [390, 360]) {
         const n = tr.querySelector("th a.rr-lnk")!.getBoundingClientRect();
         const b = tr.querySelector(".sn__st .sv__stance-badge")!.getBoundingClientRect();
         const at = document.elementFromPoint(s.left + s.width / 2, s.top + s.height / 2);
-        return { sealR: s.right, nameR: n.right, badgeL: b.left, onTop: !!at && tr.querySelector(".sn__vfy")!.contains(at) };
+        return { sealL: s.left, nameR: n.right, nameB: n.bottom, badgeT: b.top, onTop: !!at && tr.querySelector(".sn__vfy")!.contains(at) };
       });
-      expect(r.nameR, `${name}: the name ends before its stance`).toBeLessThanOrEqual(r.badgeL);
-      expect(r.sealR, `${name}: the seal ends before its stance`).toBeLessThanOrEqual(r.badgeL);
+      expect(r.nameR, `${name}: the name ends before its seal`).toBeLessThanOrEqual(r.sealL);
+      expect(r.badgeT, `${name}: the stance sits under the name`).toBeGreaterThanOrEqual(r.nameB);
       expect(r.onTop, `${name}: the seal takes the pointer`).toBe(true);
       await seal.hover();
       await expectWholeBubble(seal.locator(".sv__vfy-tip"));
@@ -1758,7 +1561,7 @@ test("the ring and the table are one explorer: a sleeve in focus recedes the oth
 
   const mix = outcome(page).locator(".sn__mix");
   const ring = mix.locator(".rr-ring");
-  await expect(ring.locator("figcaption")).toHaveText(/^100%\s*Recommendation$/);
+  await expect(ring.locator("figcaption")).toHaveText(/^100%\s*Swarm recommendation$/);
   const row = mix.locator(".sn__cmp tbody tr").filter({ hasText: "Risk-off assets" });
   const key = row.locator(".rr-x__pick");
   // Hovering a row recedes the other sleeves, in the ring and the table, and
@@ -1776,10 +1579,10 @@ test("the ring and the table are one explorer: a sleeve in focus recedes the oth
   await expect(mix.locator(".rr-x__panel .rr-x__head b")).toHaveText("Risk-off assets");
   await expect(mix.locator(".rr-x__assets tbody th span")).toHaveText(["Aave", "Morpho"]);
   // Its figures are shares of the targets this session was handed, whatever the ring draws, and the header says so.
-  await expect(mix.locator(".rr-x__assets thead th")).toHaveText([/^Asset$/, /^% of sleeve$/, /^% of targets/]);
-  await expect(mix.locator(".rr-x__assets thead th").last().locator(".rm-tip__bub")).toHaveText("Share of the targets in force.");
+  await expect(mix.locator(".rr-x__assets thead th")).toHaveText([/^Asset$/, /^% of sleeve$/, /^% of weights/]);
+  await expect(mix.locator(".rr-x__assets thead th").last().locator(".rm-tip__bub")).toHaveText("Share of the current weights.");
   // The row above the breakdown carries its figures, so the breakdown does not repeat them.
-  await expect(row.locator("td")).toHaveText(["50.0%", "60.0%", "+10.0%", "+10.0%"]);
+  await expect(row.locator("td")).toHaveText(["50.0%", "60.0% +10.0%"]);
   await expect(mix.locator(".rr-x__panel")).not.toContainText("60.0%");
   await page.keyboard.press("Escape");
   await expect(mix.locator(".rr-x__drawer")).not.toHaveClass(/is-open/);

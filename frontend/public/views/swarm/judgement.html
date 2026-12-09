@@ -54,15 +54,11 @@
               <h1 class="sv__detail-title"><template x-if="judgeHref()"><a class="tk__name" :href="judgeHref()" x-text="judgeName()"></a></template><template x-if="!judgeHref()"><span x-text="judgeName()"></span></template></h1>
               <span class="rm-role">Judge</span>
             </div>
-            <p class="sv__lede sv__lede--compact" x-text="lede()"></p>
+            <p class="rr-when" x-text="lede()"></p>
           </div>
         </header>
 
-        <div class="rr-meta">
-          <span class="rr-meta__i">Session <a class="rr-lnk" :href="sessionHref()" x-text="sessionDay()"></a></span>
-          <template x-if="viewsRead()"><span class="rr-meta__i">Views read <b x-text="viewsRead()"></b></span></template>
-          <template x-if="modelUnchanged()"><span class="rr-meta__i">Model portfolio <b>Unchanged</b></span></template>
-        </div>
+        <div class="rr-meta"><span x-part:facts="stripFacts()"></span></div>
 
         <!-- THE MEMO, as the subject page's (David picked it, 5 Dec): the
              advice, then everything the judge wrote, under a byline that says
@@ -75,7 +71,7 @@
                 <p class="sbj__memo-by" x-text="byline()"></p>
               </div>
               <template x-if="call()">
-                <span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`Advice ${call().label}: what it means`"><span class="sv__stance-badge rr-advice-badge sbj__memo-chip" :class="`rr-advice-badge--${call().key}`"><i aria-hidden="true"></i><span x-text="call().label"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="adviceTip"></span></span>
+                <span x-part:advice="{ call: call(), end: true, lg: true }"></span>
               </template>
             </header>
 

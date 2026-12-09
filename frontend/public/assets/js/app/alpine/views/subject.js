@@ -5,6 +5,7 @@
 //
 // robotmoney-allocation is not drawn here: it has its own view
 // (views/subject-allocation.js).
+import { partHelpers } from "../../lib/parts.js";
 import { sessionWhen } from "../../lib/session-when.js";
 import { api, ROUTES, path } from "../../lib/api.js";
 import { assetDot } from "./shared.js";
@@ -761,6 +762,22 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
       }
     },
     latest() { return this.sessions[0] || null; },
+    // The strip, as the facts part draws it on every page (views/_parts.html).
+    stripFacts() {
+      const self = /** @type {any} */ (this);
+      /** @type {any[]} */
+      const out = [];
+      if (self.operatorDisplay()) out.push({ k: "Operator", v: self.operatorDisplay() });
+      const state = self.holdingsState();
+      out.push({ k: self.valueWord(), v: self.holdingsShown() ? self.fmtUsd(self.pricedTotal()) : "No reading yet" });
+      if (state === "current") out.push({ k: "As of", v: self.fmtDay(self.lastReading()?.date) });
+      if (state === "stale") out.push({ k: "Last read", v: self.lastReadLabel() });
+      const l = this.latest();
+      const reg = self.regimeOf(l);
+      if (reg) out.push({ k: "Regime", dot: partHelpers.regimeColor(l.regimeSummary.regime), v: reg });
+      if (reg && l?.regimeSummary?.composite != null) out.push({ k: "Composite", v: Number(l.regimeSummary.composite).toFixed(3) });
+      return out;
+    },
     rec(/** @type {any} */ s) { return s?.swarmRecommendation || null; },
     rsOf(/** @type {any} */ s) { return this.rec(s)?.release_safety || this.rec(s)?.releaseSafety || null; },
     // Update or Hold, or null when the judge filed no judgement.

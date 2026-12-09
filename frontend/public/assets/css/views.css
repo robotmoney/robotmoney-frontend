@@ -867,6 +867,15 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
 .sv__live-meta { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.04em;
   color: var(--color-text-muted); }
 .sv__live-meta b { color: var(--color-text-soft); font-weight: 500; }
+/* Two facts, two cells (David, 9 Dec 2026): "6/9 signed views filed" and
+   "Window closes in 3h" ran together as one broken phrase. A hairline sets
+   each fact after the first apart; on a phone they stack, one a line, and
+   the rule goes so no wrapped line opens on it. */
+.sv__live-meta ~ .sv__live-meta { border-left: 1px solid var(--color-border); padding-left: 0.8rem; }
+@media (max-width: 559px) {
+  .sv__live-meta { flex: 1 0 100%; }
+  .sv__live-meta ~ .sv__live-meta { border-left: 0; padding-left: 0; }
+}
 /* Tabular so the line does not reflow as the figure ticks down. */
 .sv__live-n { font-family: var(--font-mono); font-variant-numeric: tabular-nums;
   white-space: nowrap; }
@@ -3863,6 +3872,17 @@ a.sv__vfy { text-decoration: none; }
 .sn__quote > small.rr-k { color: var(--color-text-muted); }
 .sn__notable { margin-top: 1rem; font-size: 0.875rem; color: var(--color-text-soft); }
 .sn__rest { margin-top: 2.25rem; }
+/* The rest of the brief, open under the regime and the weights (9 Dec): the
+   same rows as before, set on the section's column with a rule above. */
+.rr .sn__handed { margin-top: 2rem; padding: 0; border-top: 1px solid var(--color-border); }
+.sn__handq { margin: 0; }
+/* The session's clamped quotes (the judge's words, each view's, the brief's
+   instruction) hold to --rr-lines until "Read more"; no rule applied before,
+   so they ran their full length (9 Dec). */
+.sn__said.is-clamped, .sn__handq.is-clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--rr-lines, 4); overflow: hidden; }
+/* The judgement in brief, under the swarm recommendation (9 Dec). */
+.sn__gist { margin-top: 2rem; }
+.sn__gist .sn__said { margin-top: 0; }
 @media (max-width: 699px) {
   .sn .rm-tip__bub { width: auto; max-width: none; }
   /* A seal's line on a phone hangs from the screen's edges, as every tip does
@@ -3930,7 +3950,7 @@ a.sv__vfy { text-decoration: none; }
   .sn__q .rr-views-t tr > :last-child { padding-right: 0; }
 }
 /* The session's tables and quotes draw a member's mark at 24px, as the board does. */
-.sn .sn__name .sv__avatar { width: 1.5rem; height: 1.5rem; flex: none; }
+.sn__name .sv__avatar { width: 1.5rem; height: 1.5rem; flex: none; }
 .sn__wordlist .sn__name { padding-top: 0.125rem; }
 /* A table box clips what is positioned inside it (a member's mark), as on the subject pages. */
 .sn .rr-tablewrap { position: relative; }
@@ -4021,11 +4041,11 @@ a.sv__vfy { text-decoration: none; }
   /* The analysts' table stacks: name, stance and the way in on one line, its weights under them. */
   .sn__views { min-width: 0; }
   .sn__views thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  .sn__views tbody tr, .sn__views tfoot tr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center;
+  .sn__views tbody tr, .sn__views tfoot tr { display: grid; align-items: center;
     gap: 0.375rem 0.75rem; padding: 0.625rem 0; border-bottom: 1px solid var(--color-border); }
   .sn__views tbody th, .sn__views tbody td, .sn__views tfoot th, .sn__views tfoot td { padding: 0; border: 0; }
   .sn__views .sn__w, .sn__views tfoot td:empty:not(.sn__sum) { display: none; }
-  .sn__views .sn__sum { display: block; grid-column: 1 / -1; font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-soft); }
+  .sn__views .sn__sum { display: block; grid-area: sum; font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-soft); }
   .sn__views td.rr-table__empty { grid-column: 1 / -1; }
   /* A long name wraps inside its own cell with its seal after it, so neither
      runs under the stance; the stance's tap area stops at its own edge, or it
@@ -4071,3 +4091,38 @@ a.sv__vfy { text-decoration: none; }
    The label and the figure each keep one line. */
 .tk__risk .rr-meta__i { flex-wrap: wrap; row-gap: 0.25rem; white-space: normal; }
 .tk__risk .rr-meta__i > .rm-tip, .tk__risk .rr-meta__i > b { white-space: nowrap; }
+
+/* Shared parts (lib/parts.js, views/_parts.html): the host and a list root
+   add no box of their own, so a part sits in its parent's flex, grid or
+   table as if written there. */
+.rr-part, .rr-part__list { display: contents; }
+/* The said part's rows (views/_parts.html): a list in a row, a kicker over a
+   passage, and who said it as the row's label, in their name, not caps. */
+.rr .rr-said .sn__list { display: grid; gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
+.rr-said .sn__kicker { display: block; margin: 0 0 0.25rem; font-style: normal; }
+.rr-said .tk__part-sec > .tk__h.sn__name { margin-top: 0; font-family: var(--font-sans); font-size: 0.875rem; letter-spacing: 0; text-transform: none; white-space: normal; align-self: start; }
+/* A part with no label (a view filed as one passage) takes the whole width. */
+.rr-said .tk__part-sec.is-solo > .sv__take-body { grid-column: 1 / -1; }
+/* The views table's Signature column (9 Dec): the seal's mark and its word.
+   On a phone the row is name, stance, the mark, the way in; the word goes. */
+.sn__views .sn__sig { white-space: nowrap; }
+.sn__views .sn__sig .sn__vfy { margin-left: 0; display: inline-flex; align-items: center; gap: 0.375rem; }
+/* Its line opens from the seal's right edge: from the left it ran past the
+   table and gave the box room to scroll into. */
+.sn__views .sn__sig .sn__vfy .sv__vfy-tip { left: auto; right: 0; }
+.sn__views .sn__sig .sn__vfy .sv__vfy-label { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
+@media (max-width: 640px) {
+  /* A phone row: the analyst and the seal, then the stance and the way in,
+     then its weights, so a long name keeps the width. */
+  .sn__views tbody tr { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "who sig" "st read" "sum sum"; }
+  .sn__views tfoot tr { grid-template-columns: minmax(0, 1fr); grid-template-areas: "who" "sum"; }
+  .sn__views tbody th, .sn__views tfoot th { grid-area: who; }
+  .sn__views .sn__st { grid-area: st; justify-self: start; }
+  .sn__views .sn__sig { grid-area: sig; align-self: start; padding-top: 0.125rem; }
+  .sn__views .sn__read { grid-area: read; }
+  .sn__views tfoot td.sn__sig, .sn__views tfoot td.sn__read { display: none; }
+}
+/* The explorer's change beside a recommendation's weight (9 Dec): the
+   weight first, its change against the current weights after it, smaller. */
+.rr-x__cell { display: inline-flex; align-items: baseline; justify-content: flex-end; gap: 0.5rem; white-space: nowrap; }
+.rr-x__d { display: inline-block; min-width: 5ch; text-align: right; font-size: 0.8125rem; font-variant-numeric: tabular-nums; }

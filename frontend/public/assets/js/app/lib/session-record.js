@@ -13,6 +13,7 @@
 //   views     takes[]: stance, confidence, weights, body, verified.
 //   advice    swarmRecommendation.release_safety ("safe" reads Update).
 //   previous  the subject's published session before this one, read once.
+import { partHelpers } from "./parts.js";
 import { BUCKET_ORDER, bucketHue, bucketLabel, bucketRank, assetLabel, briefLabel } from "./session-summary.js";
 import { holdsLine, fmtDay, fmtDayShort, modelSession, targetRecord } from "./model-portfolio.js";
 import { weightMap, turnover, recommendationTenths, meanOfViews } from "./swarm-average.js";
@@ -22,7 +23,7 @@ import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, adviceOf, analystAbsent, anal
 import { SWARM_VIEW_TIP, ANALYST_STANCE_TIP } from "./stance.js";
 import { operatorName, isHouseOperator, HOUSE_OPERATOR } from "./operator.js";
 import { quoteOf } from "./view-sections.js";
-import { viewRisk, loadRiskModel, swingCovered } from "./view-risk.js";
+import { regimeShare } from "./view-risk.js";
 import { sessionPhase } from "./session-phase.js";
 import { factorIn } from "./session-brief.js";
 import { timeLeft } from "./relative-time.js";
@@ -401,28 +402,58 @@ export function sessionRecord() {
     },
     phaseNow() { const s = /** @type {any} */ (this).session; return s ? sessionPhase(s, /** @type {any} */ (this).now) : null; },
     isPublished() { return /** @type {any} */ (this).session?.state === "published"; },
-    // "25 Nov 2026 · opened 12:52 UTC · published 26 Nov, 13:07 UTC".
-    whenLine() {
+    // The line under the title, as the live site's session page has it
+    // (David, 9 Dec 2026): the day it opened in full and the time, "December 7,
+    // 2026 · 12:52 UTC". When it published is the record's to say.
+    whenShort() {
       const self = /** @type {any} */ (this);
       const s = self.session;
       if (!s) return "";
-      // The day itself is the title (the day it opened, issue 1081, else the
-      // day it published, else its date), so this line carries only the times.
-      const parts = [];
-      if (s.openedAt && self.source === "api") parts.push(`opened ${clockTime(s.openedAt)}`);
-      // The window's close is the facts row's, stated once there.
-      if (s.publishedAt) parts.push(`published ${dayTime(s.publishedAt)}`);
-      const line = parts.join(" · ");
-      return line ? line[0].toUpperCase() + line.slice(1) : "";
+      const at = s.openedAt || s.publishedAt || s.date;
+      const t = Date.parse(String(at || ""));
+      const day = Number.isFinite(t) ? new Date(t).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }) : "";
+      return [day, self.sessionTime?.() || ""].filter(Boolean).join(" · ");
     },
-    // One line of what this is, as a view's and a judgement's pages head
-    // theirs: "Session on the model portfolio · opened 12:52 UTC · published
-    // Dec 8, 13:07 UTC" (RM-225, 8 Dec).
-    lede() {
+    // Judges, as the strip counts them (David, 9 Dec 2026). No judge is
+    // assigned: every seated judge is asked, each may answer once before the
+    // deadline, and one on-time answer is drawn at random to be the session's
+    // judgement (docs/architecture/investment-swarm.md §9.7, D71). Published:
+    // the answers drawn from, of the judges seated ("1/3"); before the draw,
+    // the judges seated. Nothing when the record holds no draw.
+    // The facts strip, as the facts part draws it (views/_parts.html):
+    // views filed, the window while it is open, judges, and the reading the
+    // session was handed (its brief; the session's own record only when no
+    // brief was served, never the two mixed), the regime with its composite
+    // (David, 9 Dec 2026). The rank stays the briefing's.
+    stripFacts() {
       const self = /** @type {any} */ (this);
-      const on = self.subject?.source?.type === "framework" ? "the model portfolio" : (self.subjectTitle?.() || "");
-      const when = this.whenLine();
-      return [on ? `Session on ${on}` : "Session", when ? when[0].toLowerCase() + when.slice(1) : ""].filter(Boolean).join(" · ");
+      /** @type {any[]} */
+      const out = [{ k: this.viewsWord(), v: this.viewsFiled() }];
+      const w = this.windowFact();
+      if (w && !this.isPublished()) out.push({ k: w.k, v: w.v, title: w.title || null });
+      const j = this.judgesFact();
+      if (j) out.push({ k: "Judges", tip: this.judgesTip(), v: j });
+      const r = self.regimeRead();
+      if (r?.regime) out.push({ k: "Regime", tip: this.regimeTip(), dot: partHelpers.regimeColor(r.regime), v: this.regimeWord(r.regime) });
+      if (r?.composite != null) out.push({ k: "Composite", tip: this.compositeDef(), v: self.fmtNum(r.composite, 3) });
+      return out;
+    },
+    judgesSeated() {
+      const self = /** @type {any} */ (this);
+      return (self.members || []).filter((/** @type {any} */ m) => isJudge(m) && (m.status ?? "active") === "active").length;
+    },
+    judgesFact() {
+      const self = /** @type {any} */ (this);
+      const seated = this.judgesSeated();
+      if (!this.isPublished()) return seated ? String(seated) : "";
+      const drawn = self.session?.swarmRecommendation?.judge?.draw?.candidate_member_ids;
+      if (!Array.isArray(drawn)) return "";
+      return `${drawn.length}/${Math.max(seated, drawn.length)}`;
+    },
+    judgesTip() {
+      return this.isPublished()
+        ? "Judges that answered before the deadline, of the judges seated. Every judge is asked; one answer is drawn at random to be the session's judgement."
+        : "Every seated judge is asked to judge the session. One answer sent before the deadline is drawn at random to be its judgement.";
     },
     // "6 of 9": views filed, of the analysts seated for it. An open window
     // counts against the analysts seated now.
@@ -564,8 +595,8 @@ export function sessionRecord() {
       const avg = this.shownMix() || {};
       return (this.handed()?.rows || []).map((r) => ({ key: r.bucket, v: r.bucket in avg ? avg[r.bucket] : null }));
     },
-    // The footer shows (and with it the recommendation's Would trade and
-    // risk): the views carry weights against targets the session was handed,
+    // The footer shows (the swarm recommendation's weights, a cell a sleeve):
+    // the views carry weights against targets the session was handed,
     // and the swarm recommendation is published, or the mean so far stands
     // in for it while the window is open (as the model portfolio's page has it).
     tradeInFooter() {
@@ -578,7 +609,7 @@ export function sessionRecord() {
     drawerBasis(/** @type {any} */ row) {
       return row?.split
         ? { head: "% of recommendation", tip: "Share of the swarm recommendation." }
-        : { head: "% of targets", tip: tips.targetsShareTip(!this.handedIsLive()) };
+        : { head: "% of weights", tip: tips.targetsShareTip(!this.handedIsLive()) };
     },
     hasBook() { return false; },
     /** @param {number | null | undefined} v */
@@ -595,6 +626,25 @@ export function sessionRecord() {
         sinceWait: !prev,
       }));
     },
+    // The explorer, as the explorer part draws it on every page
+    // (views/_parts.html): the session's swarm recommendation against the
+    // weights it was handed, and what each sleeve holds.
+    explorerPart() {
+      const self = /** @type {any} */ (this);
+      return {
+        mixCls: "sn__mix", drawer: true,
+        ring: { svg: this.mixRingSvg(), aria: this.mixRingLabel(), total: this.ringTotal(), centre: "Swarm recommendation" },
+        cols: [{ label: "Current weights", tip: this.currentTip() }, { label: "Swarm recommendation", tip: partHelpers.recTip(this.isPublished() ? self.avgTip() : this.soFarTip()) }],
+        rows: this.explorerRows().map((/** @type {any} */ r) => {
+          const b = this.drawerBasis(r);
+          return {
+            key: r.key, label: r.label, hue: r.hue, pctText: this.pctOf(r.other ?? 0), note: this.sleeveNote(r.key), basisHead: b.head, basisTip: b.tip,
+            assets: (r.assets || []).map((/** @type {any} */ a) => ({ key: a.key, label: a.label, colour: a.colour, sleeve: this.pctOf(a.ofSleeve), whole: this.pctOf(a.ofAllocation) })),
+            cells: [partHelpers.curCell(r.target), partHelpers.recCell(r.other, r.target, r.d)],
+          };
+        }),
+      };
+    },
     // One scale for the Difference column's strips (lib/weight-change.js).
     diffScaleOf() { return diffScale(this.outcomeRows().map((r) => r.d)); },
     diffBarStyle,
@@ -609,15 +659,15 @@ export function sessionRecord() {
     ringRow(key) { return key ? this.ringRows().find((r) => r.key === key) || null : null; },
     mixRingSvg() { return /** @type {any} */ (this).ringSvg(this.ringRows().map((r) => ({ key: r.key, label: r.label, pct: r.pct, colour: r.hue }))); },
     mixRingLabel() {
-      const what = this.isPublished() ? "Swarm recommendation" : "Swarm recommendation so far";
+      const what = "Swarm recommendation";
       return `${what}: ${this.ringRows().filter((r) => r.pct > 0).map((r) => `${r.label} ${pct(r.pct)}`).join(", ")}`;
     },
     // The centre at rest: the ring's whole, and which mix it is.
     ringTotal() { return pct(this.ringRows().reduce((s, r) => s + r.pct, 0)).replace(".0%", "%"); },
-    ringCentre() { return this.isPublished() ? "Recommendation" : "So far"; },
-    // The running mean's name: "So far" while the session collects, in the
-    // ring, the lead table and the risk figure alike.
-    recName() { return this.isPublished() ? "Swarm recommendation" : "So far"; },
+    ringCentre() { return "Recommendation"; },
+    // The running mean's name, collecting or published (David, 9 Dec 2026:
+    // no "so far"; the live strip says the session is still collecting).
+    recName() { return "Swarm recommendation"; },
     // The column a collecting session's table sets against the targets.
     soFarTip() {
       const vw = this.viewList();
@@ -744,29 +794,20 @@ export function sessionRecord() {
       const at = self.session?.windowClosesAt;
       return at ? `Published with the judge's advice after the window closes, ${dayTime(at)}.` : "Published with the judge's advice once the window closes.";
     },
-    // What moving from the targets handed to the swarm recommendation would
-    // trade, said here only when the views table has no footer to carry it.
-    // Nothing to trade is the Difference column's to say, flat on every row.
-    tradeLine() {
-      if (!this.isPublished() || this.tradeInFooter()) return "";
-      const share = this.avgTrade();
-      return share == null || share < 0.05 ? "" : `Moving to the swarm recommendation would trade ${pct(share)} of the portfolio.`;
-    },
     outcomeLead() {
       const h = this.handed();
       if (!h) return "";
       // The ring and the table under it carry the weights, so the line carries
-      // only what they cannot: when the targets were set. What moving would
-      // trade is the views table's "Would trade" footer, said once; with no
-      // footer, here (tradeLine).
-      const set = h.asOf ? `Targets set ${fmtDay(h.asOf)}.` : "";
+      // only what they cannot: when the weights last changed (David, 9 Dec
+      // 2026, who also took out what moving to them would trade).
+      const set = h.asOf ? `Last weights change: ${fmtDay(h.asOf)}.` : "";
       if (!this.isPublished()) return set;
       const changed = this.changedSince();
       if (changed) {
-        return [`This session was handed ${slashes(h.rows)}${h.asOf ? `, set ${fmtDay(h.asOf)}` : ""}.`, this.tradeLine(), `The targets in force changed on ${fmtDay(changed)}.`]
+        return [`This session was handed ${slashes(h.rows)}${h.asOf ? `, set ${fmtDay(h.asOf)}` : ""}.`, `The weights changed on ${fmtDay(changed)}.`]
           .filter(Boolean).join(" ");
       }
-      return [set, this.tradeLine()].filter(Boolean).join(" ");
+      return set;
     },
     // The judge's call on this session, Update or Hold; null without one.
     // The advice the page shows: the judgement it names, else the one the
@@ -846,6 +887,17 @@ export function sessionRecord() {
       if (!avg || this.handed()) return [];
       return Object.keys(avg).sort((a, b) => bucketRank(a) - bucketRank(b))
         .map((key) => ({ key, label: bucketLabel(key), hue: bucketHue(key), other: avg[key] }));
+    },
+    // The recommendation alone, as the explorer part draws it: one column,
+    // and the line saying why nothing stands beside it.
+    avgOnlyPart() {
+      const self = /** @type {any} */ (this);
+      return {
+        mixCls: "sn__mix",
+        ring: { svg: this.mixRingSvg(), aria: this.mixRingLabel(), total: this.ringTotal(), centre: "Swarm recommendation" },
+        cols: [{ label: "Swarm recommendation", tip: self.avgTip() }], note: this.avgOnlyNote(),
+        rows: this.avgOnlyRows().map((r) => ({ key: r.key, label: r.label, hue: r.hue, pctText: this.pctOf(r.other), cells: [{ v: this.pctOf(r.other), strong: true }] })),
+      };
     },
     avgOnlyNote() {
       const self = /** @type {any} */ (this);
@@ -943,6 +995,30 @@ export function sessionRecord() {
 
     // One view's row: keyed by the template on the member (issue #573), so a
     // revision never adds a second row for the same member.
+    // The analysts' signed views, as the views part draws them on every page
+    // (views/_parts.html): a column a sleeve when the views carry weights
+    // against targets the session was handed, the swarm recommendation as
+    // the footer once it stands.
+    viewsTable() {
+      const self = /** @type {any} */ (this);
+      const cols = this.showWeightCols() ? this.handed().rows.map((/** @type {any} */ r) => ({ key: r.bucket, label: r.name, hue: r.hue })) : [];
+      const rows = (self.takes || []).map((/** @type {any} */ t) => {
+        const v = this.viewRowOf(t);
+        const m = self.memberById(t.memberId);
+        return {
+          key: v.key, name: v.name, href: self.memberHref(t.memberId),
+          mark: self.memberMark(t.memberKeyFingerprint || t.memberId, v.name, 24, m?.avatar?.path, m?.handle),
+          operator: v.operator, operatorStated: v.operatorStated, stance: v.stance, confidence: v.confidence,
+          weights: cols.length ? v.weights.map((/** @type {any} */ w) => ({ key: w.key, text: self.pctOf(w.v) })) : [],
+          sum: cols.length ? this.weightsLine(v.weights) : "",
+          seal: partHelpers.seal(t, self, v.href || null), view: v.href ? { href: v.href } : null,
+        };
+      });
+      const foot = this.tradeInFooter()
+        ? { label: this.recName(), weights: this.footRows().map((r) => ({ key: r.key, text: self.pctOf(r.v) })), sum: this.weightsLine(this.footRows()) }
+        : null;
+      return { cols, rows, foot, empty: self.noViewsText() };
+    },
     viewRowOf(/** @type {any} */ t) {
       const self = /** @type {any} */ (this);
       const h = this.handed();
@@ -966,94 +1042,15 @@ export function sessionRecord() {
         };
       }
     },
-    // ── risk against the recommendation (RM-225, 2 Dec) ─────────────────
-    // Each signed view's risk-on share, against the share the regime it was
-    // briefed with sets, and its expected yearly swing, worked out from its
-    // weights (lib/view-risk.js). The covariance is read only here.
-    /** @type {{ assets: string[], cov: number[][], asof: string | null } | null} */
-    riskModel: null,
-    // Settled once the covariance has loaded or failed to.
-    riskModelDone: false,
-    /** @type {string | null} */
-    riskFocus: null,
-    riskOnTip: tips.RISK_ON_TIP,
-    swingTip: tips.SWING_TIP,
-    async loadRisk() {
-      const self = /** @type {any} */ (this);
-      if (!self.riskModel) self.riskModel = await loadRiskModel();
-      self.riskModelDone = true;
-    },
-    // The swing's row holds its place from the first paint while the
-    // covariance loads, whenever the line it is drawn against will have a
-    // swing (lib/view-risk.js swingCovered): it mounted 0.2s late and pushed
-    // the briefing and everything under it down by 108 to 186px.
-    riskSwingPending() {
-      const self = /** @type {any} */ (this);
-      return !self.riskModel && !self.riskModelDone && swingCovered(this.shownMix());
-    },
+    // ── the regime's risk-on share (RM-225) ────────────────────────────
+    // The share of risk-on assets the regime this session was briefed with
+    // sets, in the briefing. Each view's own share and expected yearly swing
+    // were columns until David's QA of 9 Dec 2026, which took them out.
     briefedRegime() {
       const self = /** @type {any} */ (this);
       return self.regimeRead()?.regime || self.session?.regimeSummary?.regime || null;
     },
-    // One view's risk-on share and expected yearly swing, for its row.
-    riskOf(/** @type {any} */ t) {
-      const id = t?.memberId || t?.id;
-      return this.riskRows().find((r) => r.key === id) || { riskOn: null, swing: null };
-    },
-    riskRows() {
-      const self = /** @type {any} */ (this);
-      const reg = this.briefedRegime();
-      return this.viewList().map((v) => ({ key: v.id, name: v.name, ...viewRisk(v.w, reg, self.riskModel) }));
-    },
-    // The line the views are set against: the swarm recommendation, or the
-    // mean so far while the session collects, as the ring and the lead table
-    // draw it (shownMix), so the "So far" in the key has a line to name.
-    riskAvg() {
-      const self = /** @type {any} */ (this);
-      return viewRisk(this.shownMix(), this.briefedRegime(), self.riskModel);
-    },
-    riskRegimeSets() { return this.riskAvg().regimeSets; },
-    // The swing axis: to the next 5% past the widest swing, 10% at least.
-    riskScale() {
-      const all = [...this.riskRows().map((r) => r.swing), this.riskAvg().swing].filter((v) => v != null);
-      return Math.max(10, Math.ceil((Math.max(0, ...all) + 0.5) / 5) * 5);
-    },
-    riskAt(/** @type {number | null} */ swing) { return swing == null ? 0 : Math.min(100, (swing / this.riskScale()) * 100); },
-    // Dots that would touch step into lanes above and below the track, so no
-    // view hides another: 3.5% apart at least, a 12px dot on a phone's track.
-    // { key: vertical offset in px } for one track.
-    riskLanes(/** @type {"riskOn" | "swing"} */ field) {
-      const pos = this.riskRows().filter((r) => r[field] != null)
-        .map((r) => ({ key: r.key, x: field === "swing" ? this.riskAt(r.swing) : Number(r.riskOn) }))
-        .sort((a, b) => a.x - b.x);
-      const OFFSETS = [0, -14, 14, -28, 28, -42, 42];
-      /** @type {number[]} */
-      const ends = [];
-      /** @type {Record<string, number>} */
-      const out = {};
-      for (const p of pos) {
-        let lane = ends.findIndex((end) => p.x - end >= 3.5);
-        if (lane < 0) { lane = ends.length; ends.push(p.x); } else ends[lane] = p.x;
-        out[p.key] = OFFSETS[Math.min(lane, OFFSETS.length - 1)];
-      }
-      return out;
-    },
-    // The track's height: its dots' lanes, and room for the regime's label.
-    riskTrackH(/** @type {"riskOn" | "swing"} */ field) {
-      const lanes = Object.values(this.riskLanes(field)).map((v) => Math.abs(v));
-      return 32 + 2 * Math.max(0, ...lanes);
-    },
-
-    riskReadout() {
-      const rows = this.riskRows();
-      const self = /** @type {any} */ (this);
-      const f = rows.find((r) => r.key === self.riskFocus);
-      const r = f || this.riskAvg();
-      const parts = [f ? f.name : this.recName()];
-      if (r.riskOn != null) parts.push(`${this.pctOf(r.riskOn)} risk-on`);
-      if (r.swing != null) parts.push(`${this.pctOf(r.swing)} expected yearly swing`);
-      return parts.join(" · ");
-    },
+    riskRegimeSets() { return regimeShare(this.briefedRegime()); },
     avgTrade() {
       const h = this.handed();
       const avg = this.shownMix();
@@ -1165,7 +1162,7 @@ export function sessionRecord() {
       if (!h) return "";
       // The day these targets were set, and nothing about the page's own
       // naming (David, 8 Dec 2026: the sleeve-name aside narrated the site).
-      return h.asOf ? `Set ${fmtDay(h.asOf)}.` : "";
+      return h.asOf ? `Last weights change: ${fmtDay(h.asOf)}.` : "";
     },
     // A sleeve's note in its drawer describes today's sleeves, so it shows
     // only when the targets handed are the live ones: on a Jun 2 session it
@@ -1225,22 +1222,82 @@ export function sessionRecord() {
     },
     noViewsText() { return this.phaseNow()?.isOpen ? "No signed views filed yet" : "No signed views were filed."; },
     // On an Update, the judge's reasoning in its own first sentence.
-    updateQuote() {
+    // The judge's own words, whatever it advised: the whole rationale for
+    // the judgement section, and its first sentence, the judge's verdict, as
+    // the short version under the swarm recommendation (David, 9 Dec 2026:
+    // in place of "Why it moved"). Verbatim, never a paraphrase.
+    judgeRationale() {
       const self = /** @type {any} */ (this);
-      if (this.judgeCall()?.key !== "update") return "";
-      const text = String(self.judge()?.rationale || "").replace(/\s+/g, " ").trim();
+      return String(self.judge()?.rationale || "").replace(/\s+/g, " ").trim();
+    },
+    // The judge's call beside the recommendation, as the call part draws it
+    // on every page (views/_parts.html). Published: the judge drawn, linked
+    // to its page, its advice, its notes, what became of the weights, and the
+    // way to the judgement. Before that: Pending, or the closure.
+    callPart() {
+      const self = /** @type {any} */ (this);
+      if (this.isPublished()) {
+        const j = self.judge();
+        const by = self.session?.swarmRecommendation?.judge?.judged_by_member_id || self.session?.swarmRecommendation?.judge?.judged_by;
+        /** @type {any[]} */
+        const before = [];
+        if (self.judgeReasons().line) before.push({ text: self.judgeReasons().line, cls: "sn__thin" });
+        if (!self.judgeCall() && !j) before.push({ text: self.noJudgementLine() });
+        /** @type {any[]} */
+        const after = [];
+        if (this.outcomeLead()) after.push({ text: this.outcomeLead(), cls: "sn__set" });
+        if (self.noConcernLine()) after.push({ text: self.noConcernLine() });
+        return {
+          cls: "sn__judgecol", judge: j?.name ? { name: j.name, href: by ? self.memberHref(by) : null } : null, call: self.judgeCall(),
+          before, outcome: { k: this.outcomeKicker(), word: this.outcomeWord() }, after, href: j?.page || null,
+        };
+      }
+      const closed = this.phaseNow()?.key === "closed";
+      const before = this.unpublishedLine() ? [{ text: this.unpublishedLine() }] : [];
+      const after = this.outcomeLead() ? [{ text: this.outcomeLead(), cls: "sn__set" }] : [];
+      return {
+        call: { key: "pending", label: "Pending" }, muted: closed ? this.unpublishedWord() : null, before,
+        outcome: closed ? { k: this.outcomeKicker(), word: this.outcomeWord() } : null, after,
+      };
+    },
+    // The model's words, as the said part frames them on every page
+    // (views/_parts.html): the judgement in brief, the analysts' words, the
+    // judgement whole.
+    gistSaid() {
+      const self = /** @type {any} */ (this);
+      return { title: "The judgement in brief", by: `First sentence, verbatim from ${self.judge()?.name || "the judge"}, an AI judge`, text: this.judgeGist(), lines: 3, cls: "sn__gist" };
+    },
+    wordsSaid() {
+      const self = /** @type {any} */ (this);
+      return {
+        title: self.wordsHead(), by: "Verbatim from each analyst, as signed", cls: "sn__words",
+        rows: self.inTheirWords().map((/** @type {any} */ w) => ({ key: w.key, who: { name: w.name, href: self.memberHref(w.t.memberId), mark: self.viewMark(w.t) }, kicker: w.part, text: w.line })),
+      };
+    },
+    judgeSaid() {
+      const self = /** @type {any} */ (this);
+      const name = self.judge()?.name || "the judge";
+      /** @type {any[]} */
+      const rows = [];
+      if (this.judgeRationale()) rows.push({ key: "rationale", label: "Rationale", text: this.judgeRationale(), more: "Read the whole rationale" });
+      const concerns = self.judgeReasons().concerns;
+      if (concerns.length) rows.push({ key: "concerns", label: "Concerns", listCls: "sn__concerns", list: concerns.map((/** @type {string} */ c) => ({ text: c })) });
+      const qs = self.judgeQuestions();
+      if (qs.length) rows.push({ key: "splits", label: "Where the analysts split", listCls: "sn__splits", list: qs.map((/** @type {any} */ q) => ({ text: q.topic, named: self.namedViews(q) })) });
+      return { title: partHelpers.inWords(name), by: partHelpers.verbatim(name, "judge"), rows, cls: "sn__judgewords" };
+    },
+    judgeGist() {
+      const text = this.judgeRationale();
       if (!text) return "";
-      const m = text.match(/^(.+?[.!?])(\s|$)/);
+      const m = text.match(/^(.+?[.!?])(\s+(?=[A-Z"“'(])|$)/);
       return (m ? m[1] : text).trim();
     },
-    // A view's weights as one line, for a phone, with what moving to them
-    // would trade, the column a phone hides: "Risk-off assets 54.0% ·
-    // Crypto 6.0% · Would trade 4.0%".
-    weightsLine(/** @type {{ key: string, v: number | null }[]} */ ws, /** @type {number | null | undefined} */ trade) {
+    // A view's weights as one line, for a phone: "Risk-off assets 54.0% ·
+    // Crypto 6.0%".
+    weightsLine(/** @type {{ key: string, v: number | null }[]} */ ws) {
       const rows = this.handed()?.rows || [];
       // Each sleeve and its weight hold together on one line; the line wraps between them.
       const parts = (ws || []).map((w) => `${rows.find((r) => r.bucket === w.key)?.name || bucketLabel(w.key)} ${pct(w.v)}`);
-      if (trade != null) parts.push(`Would trade ${pct(trade)}`);
       return parts.map((p) => p.replace(/ /g, "\u00a0")).join(" · ");
     },
     // An Update with nothing against it says so, beside the way to the judgement.
@@ -1252,14 +1309,15 @@ export function sessionRecord() {
     // What the outcome is about: the model portfolio, the vault, the targets.
     outcomeKicker() {
       const t = /** @type {any} */ (this).subject?.source?.type;
-      return t === "framework" ? "The model portfolio" : t === "vault_tvl" ? "The vault" : "The targets";
+      // "Current weights: Unchanged" (David, 9 Dec 2026).
+      return t === "framework" ? "Current weights" : t === "vault_tvl" ? "The vault" : "The targets";
     },
     // The views table draws a column per sleeve when the views carry weights
     // against targets the session was handed.
     showWeightCols() { return this.isWeightsSubject() && !!this.handed() && this.viewList().length > 0; },
     // Analyst, stance, confidence and the way to the view; with weights, a
     // column a sleeve, Would trade, Risk-on share and Expected yearly swing.
-    viewColCount() { return 4 + (this.showWeightCols() ? (this.handed()?.rows.length || 0) + 3 : 0); },
+    viewColCount() { return 4 + (this.showWeightCols() ? (this.handed()?.rows.length || 0) : 0); },
     // ", " between names, " or " before the last, "." after it.
     orSep(/** @type {number} */ i, /** @type {number} */ n) { return i === n - 1 ? "." : i === n - 2 ? " or " : ", "; },
     andSep(/** @type {number} */ i, /** @type {number} */ n) { return i === n - 1 ? "." : i === n - 2 ? " and " : ", "; },

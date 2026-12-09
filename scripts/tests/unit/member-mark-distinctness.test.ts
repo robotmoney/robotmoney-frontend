@@ -222,25 +222,31 @@ describe("the roster collisions that shipped under the low-byte extraction (#560
 // `keyFingerprint || id` — identical today, since no projection carries a
 // fingerprint, and silently divergent on the day one does.
 describe("every memberMark() call site seeds it the same way", () => {
+  // Since the shared parts (RM-225, 9 Dec 2026) the analysts' signed views
+  // table and their words are drawn from views/_parts.html, and the mark is
+  // seeded where the page builds their rows: the session's in
+  // lib/session-record.js, the model portfolio's in subject-allocation.js.
   const SITES = [
     "frontend/public/views/swarm.html",
     "frontend/public/views/swarm/member.html",
-    "frontend/public/views/swarm/session.html",
+    "frontend/public/assets/js/app/lib/session-record.js",
+    "frontend/public/assets/js/app/alpine/views/subject-allocation.js",
   ];
 
-  test("all three templates pass a `<keyFingerprint> || <id>` seed, never a bare id", () => {
+  test("every call site passes a `<keyFingerprint> || <id>` seed, never a bare id", () => {
     const calls: Array<{ file: string; seed: string }> = [];
     for (const rel of SITES) {
       const src = readFileSync(join(REPO_ROOT, rel), "utf8");
       for (const m of src.matchAll(/memberMark\(\s*([^,]+?)\s*,/g)) calls.push({ file: rel, seed: m[1] });
     }
-    // Canary: if the templates stop calling memberMark(), or the regex stops
-    // matching them, the filter below would pass over an empty list. Four call
-    // sites, not one per file: member.html gained a second (#687's not-found
-    // roster, the same markup the /swarm directory's Members panel uses), and
-    // /swarm has two since RM-225: one Members table for analysts, one for judges.
-    expect(calls.length, "no memberMark() call sites found in the swarm templates").toBe(5);
-    expect(new Set(calls.map((c) => c.file)).size).toBe(3);
+    // Canary: if the sites stop calling memberMark(), or the regex stops
+    // matching them, the filter below would pass over an empty list. Seven
+    // call sites: two on /swarm (one Members table for analysts, one for
+    // judges), two on member.html (its own mark and #687's not-found roster),
+    // two in the session's builders (the views table and their words) and one
+    // in the model portfolio's views table.
+    expect(calls.length, "no memberMark() call sites found in the swarm pages").toBe(7);
+    expect(new Set(calls.map((c) => c.file)).size).toBe(4);
 
     const bare = calls.filter(({ seed }) => !/KeyFingerprint\s*\|\|\s*\S/i.test(seed));
     expect(

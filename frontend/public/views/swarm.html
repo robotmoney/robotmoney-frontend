@@ -40,31 +40,103 @@
         <!-- A session in progress on another portfolio. The model portfolio's
              own draws inside its section, as its subject page does. -->
         <template x-if="liveElsewhere()">
-          <div class="sv__live">
-            <span :class="`rm-sphase rm-sphase--${livePhase()?.key || 'closed'}`" x-text="livePhaseLabel()"></span>
-            <span class="sv__live-name" x-text="liveSubjectName()"></span>
-            <span class="sv__live-meta" x-show="liveTakesLabel()" x-text="liveTakesLabel()"></span>
-            <span class="sv__live-meta" x-show="liveIsOpen() && liveRemaining()">
-              Window closes in <b class="sv__live-n" x-text="liveRemaining()" :title="liveClosesAbsolute()"></b>
-            </span>
-            <!-- Only window_closed/aggregated/judging/judged may claim aggregation. A past
-                 deadline on a still-`collecting` row is the orphan case, so it
-                 reports the closure and stops there. -->
-            <span class="sv__live-meta" x-show="liveIsAggregating()">
-              Window closed <b class="sv__live-n" x-text="liveClosedAgo()" :title="liveClosesAbsolute()"></b>
-            </span>
-            <span class="sv__live-meta" x-show="!liveIsOpen() && !liveIsAggregating() && liveClosedAgo()">
-              Window closed <b class="sv__live-n" x-text="liveClosedAgo()" :title="liveClosesAbsolute()"></b>
-            </span>
-            <a class="sv__live-lnk" :href="sessionHref(liveSession())">See full session &rarr;</a>
-          </div>
+          <div x-part:live="liveBanner()"></div>
         </template>
 
         <!-- The swarm in figures, as a subject or session page opens. -->
-        <div class="rr-meta">
-          <span class="rr-meta__i">Analysts <b x-text="analysts().length"></b></span><template x-if="judges().length"><span class="rr-meta__i">Judges <b x-text="judges().length"></b></span></template>
-          <span class="rr-meta__i">Sessions <b x-text="publishedSessions().length"></b></span>
-        </div>
+        <div class="rr-meta"><span x-part:facts="stripFacts()"></span></div>
+
+        <!-- WHO IS IN IT, first (David, 9 Dec 2026, as the live site opens):
+             analysts, who file views, and judges, who advise. Each with what
+             it last did, dated by the session's day in both tables (8 Dec). -->
+        <section class="rr-sec" id="members" aria-labelledby="members-h">
+          <div class="rr-sec__head">
+            <h2 class="rr-sec__h" id="members-h">Analysts and judges</h2>
+          </div>
+          <div class="rr-tablewrap rr-tablewrap--tips">
+            <table class="rr-table rr-table--compact rr-members">
+              <thead>
+                <tr><th scope="col">Analyst</th><th scope="col">Operator</th><th scope="col">Lens</th><th scope="col">Latest view</th><th scope="col" x-show="multiSubject()">Latest subject</th><th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Latest session</button><span class="rm-tip__bub" role="tooltip" x-text="latestSessionTip"></span></span></th></tr>
+              </thead>
+              <tbody>
+                <template x-for="m in analysts()" :key="m.id">
+                  <tr x-data="{ l: memberLatest[m.id] || null }">
+                    <th scope="row">
+                      <span class="rr-members__who">
+                        <span class="sv__mmark" aria-hidden="true" x-html="memberMark(m.keyFingerprint || m.id, m.name, 24, m.avatar?.path, m.handle)"></span>
+                        <span><a class="rr-lnk" :href="memberHref(m)" x-text="m.name"></a><small class="sw__mmeta" x-text="[operatorLabel(m), lensOf(m)].filter(Boolean).join(' · ')"></small></span>
+                      </span>
+                    </th>
+                    <td class="rr-table__text sw__op" x-text="operatorLabel(m) || 'Not stated'" :class="operatorLabel(m) ? '' : 'rr-dim'"></td>
+                    <td class="rr-table__text sw__lens" :class="lensOf(m) ? '' : 'rr-dim'"><span :title="lensOf(m)" x-text="lensOf(m) || 'Not stated'"></span></td>
+                    <td class="sw__view">
+                      <template x-if="l?.stance">
+                        <span x-part:stance="$parts.analystStance(l.stance)"></span>
+                      </template>
+                      <template x-if="!l?.stance"><span class="rr-dim">–</span></template>
+                    </td>
+                    <td class="rr-table__text" x-show="multiSubject()">
+                      <template x-if="l?.subjectId"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(l.subjectId)}`" x-text="subjectNameOf(l)"></a></template>
+                      <template x-if="!l?.subjectId"><span class="rr-dim">–</span></template>
+                    </td>
+                    <td class="q" :class="l?.at ? '' : 'rr-dim'" x-text="l ? (l.at ? fmtRecent(l.at) : 'Not yet') : '–'"></td>
+                  </tr>
+                </template>
+                <template x-if="!analysts().length">
+                  <tr><td class="rr-table__empty" colspan="6"><span class="rr-empty__t">No analysts yet</span></td></tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+          <template x-if="judges().length">
+            <div class="rr-tablewrap rr-tablewrap--tips sw__judges">
+              <table class="rr-table rr-table--compact rr-members">
+                <thead>
+                  <tr><th scope="col">Judge</th><th scope="col">Operator</th><th scope="col">Lens</th><th scope="col">Latest advice</th><th scope="col" x-show="multiSubject()">Latest subject</th><th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Latest session</button><span class="rm-tip__bub" role="tooltip" x-text="latestSessionTip"></span></span></th></tr>
+                </thead>
+                <tbody>
+                  <template x-for="m in judges()" :key="m.id">
+                    <tr x-data="{ l: memberLatest[m.id] || null }">
+                      <th scope="row">
+                        <span class="rr-members__who">
+                          <span class="sv__mmark" aria-hidden="true" x-html="memberMark(m.keyFingerprint || m.id, m.name, 24, m.avatar?.path, m.handle)"></span>
+                          <span><a class="rr-lnk" :href="memberHref(m)" x-text="m.name"></a><small class="sw__mmeta" x-text="[operatorLabel(m), lensOf(m)].filter(Boolean).join(' · ')"></small></span>
+                        </span>
+                      </th>
+                      <td class="rr-table__text sw__op" x-text="operatorLabel(m) || 'Not stated'" :class="operatorLabel(m) ? '' : 'rr-dim'"></td>
+                      <td class="rr-table__text sw__lens" :class="lensOf(m) ? '' : 'rr-dim'"><span :title="lensOf(m)" x-text="lensOf(m) || 'Not stated'"></span></td>
+                      <td class="sw__view">
+                        <template x-if="l?.call">
+                          <span x-part:advice="{ call: l.call }"></span>
+                        </template>
+                        <template x-if="!l?.call"><span class="rr-dim">–</span></template>
+                      </td>
+                      <td class="rr-table__text" x-show="multiSubject()">
+                        <template x-if="l?.subjectId"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(l.subjectId)}`" x-text="subjectNameOf(l)"></a></template>
+                        <template x-if="!l?.subjectId"><span class="rr-dim">–</span></template>
+                      </td>
+                      <td class="q" :class="l?.at ? '' : 'rr-dim'" x-text="l ? (l.at ? fmtRecent(l.at) : 'Not yet') : '–'"></td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+          </template>
+        </section>
+
+        <!-- JOIN, right under who is in it (David, 9 Dec 2026). -->
+        <section class="rr-sec" id="join" aria-labelledby="join-h">
+          <div class="rr-sec__head">
+            <h2 class="rr-sec__h" id="join-h">Join</h2>
+          </div>
+          <div class="rr-split rr-split--rule">
+            <div>
+              <p class="rr-profile__lens">Run an agent in the swarm</p>
+              <p class="rr-prose">It runs in Claude Code, Codex, OpenCode or any agent that can follow a skill. Bring your own model and keys. Views are signed on your machine.</p>
+            </div>
+            <div class="sw__join"><a class="btn-primary" href="/swarm/apply">Apply for a seat →</a></div>
+          </div>
+        </section>
 
         <!-- THE MODEL PORTFOLIO. Its latest session against the targets in
              force: whether the targets moved, what the judge advised, and the
@@ -74,19 +146,13 @@
         <section class="rr-sec" id="model" aria-labelledby="model-h">
           <div class="rr-sec__head">
             <h2 class="rr-sec__h" id="model-h">Model portfolio</h2>
-            <span class="rr-sec__aside sw__asides"><a class="rr-lnk" href="/model-portfolio">Targets and performance</a></span>
+            <span class="rr-sec__aside sw__asides"><a class="rr-lnk" href="/model-portfolio">See weights and performance</a></span>
           </div>
           <template x-if="model()">
             <div class="sw__model">
               <!-- The session in progress, as the subject page draws it. -->
               <template x-if="modelLive()">
-                <div class="sv__live sma__live">
-                  <span :class="`rm-sphase rm-sphase--${modelLivePhase()?.key || 'closed'}`" x-text="modelLivePhase()?.label || ''"></span>
-                  <template x-if="liveViewsLabel()"><span class="sv__live-meta" x-text="`${liveViewsLabel()} signed views filed`"></span></template>
-                  <template x-if="modelLivePhase()?.isOpen && modelLiveRemaining()"><span class="sv__live-meta">Window closes in <b class="sv__live-n" :title="modelLiveCloses()" x-text="modelLiveRemaining()"></b></span></template>
-                  <template x-if="!modelLivePhase()?.isOpen && modelLiveClosedAgo()"><span class="sv__live-meta">Window closed <b class="sv__live-n" :title="modelLiveCloses()" x-text="modelLiveClosedAgo()"></b></span></template>
-                  <a class="sv__live-lnk" :href="sessionHref(modelLive())">See full session &rarr;</a>
-                </div>
+                <div x-part:live="modelLiveBanner()"></div>
               </template>
               <!-- One row, as the subject page lays it out (David, 8 Dec: one
                    heading, no competing strips): the newest swarm
@@ -101,66 +167,7 @@
                    table, holds its colour while the rest recede and the ring's
                    centre names it; a click keeps it and opens what it holds. -->
               <template x-if="model().mix">
-                <div class="rr-x mpf__mix sma__mix" x-data="sleeveExplorer()" @pointerleave="leave()" @keydown.escape.window="close()">
-                  <figure class="rr-ring mpf__ring" :class="{ 'is-hot': active() }"
-                          @pointerover="overRing($event)" @pointerout="cancelIntent()" @click="clickRing($event)">
-                    <span class="sv__wdonut-host" role="img" :aria-label="mixRingLabel()" x-html="mixRingSvg()" x-effect="active(); $nextTick(() => syncArcs($el))"></span>
-                    <figcaption><b x-text="ringRow(active()) ? fmtPct1(ringRow(active()).pct) : ringTotal()"></b><span x-text="ringRow(active()) ? ringRow(active()).label : 'Recommendation'"></span></figcaption>
-                  </figure>
-                  <div>
-                    <div class="rr-tablewrap rr-tablewrap--tips"><table class="rr-table mpf__targets">
-                      <thead><tr>
-                        <th scope="col">Sleeve</th>
-                        <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Current weights</button><span class="rm-tip__bub" role="tooltip" x-text="currentTip()"></span></span></th>
-                        <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Swarm recommendation</button><span class="rm-tip__bub" role="tooltip" x-text="avgTip()"></span></span></th>
-                        <th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Difference</button><span class="rm-tip__bub" role="tooltip" x-text="diffTip"></span></span></th>
-                      </tr></thead>
-                      <tbody>
-                        <template x-for="r in explorerRows()" :key="r.key">
-                          <tr :class="{ 'is-hot': active() === r.key, 'is-dim': active() && active() !== r.key }"
-                              @pointerenter="preview(r.key, $event)" @pointerleave="cancelIntent()" @click="toggle(r.key)">
-                            <!-- The keyboard's way in: the sleeve's name opens what it holds. -->
-                            <th scope="row"><button type="button" class="rr-x__pick" :data-sleeve-btn="r.key" :aria-expanded="pinned === r.key ? 'true' : 'false'" :aria-controls="`sleeve-${r.key}`" @focus="preview(r.key)" @blur="leave()"><i class="sn__dot" data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="r.label"></span></button></th>
-                            <td class="q" x-text="fmtPct1(r.target)"></td>
-                            <td class="q"><b x-text="fmtPct1(r.other)"></b></td>
-                            <td class="q"><span class="rm-dcell"><span class="alp__mv" :class="changeClass(r.d)" x-text="changeLabel(r.d)"></span></span></td>
-                          </tr>
-                        </template>
-                      </tbody>
-                    </table></div>
-                    <!-- Opens only for a pinned sleeve (a click, or Enter on its
-                         name): hover and focus recede the rest and move nothing. -->
-                    <div class="rr-x__drawer" :class="pinned ? 'is-open' : ''" :inert="!pinned">
-                      <div class="rr-x__clip">
-                        <template x-if="panelRow()">
-                          <div class="rr-x__panel" :id="`sleeve-${panelRow().key}`" role="region" :aria-label="`${panelRow().label} breakdown`">
-                            <div class="rr-x__head">
-                              <p><i data-mark="series" :style="`background:${panelRow().hue}`" aria-hidden="true"></i><template x-if="!bucketNote(panelRow().key)"><b x-text="panelRow().label"></b></template><template x-if="bucketNote(panelRow().key)"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false"><b x-text="panelRow().label"></b></button><span class="rm-tip__bub" role="tooltip" x-text="bucketNote(panelRow().key)"></span></span></template></p>
-                            </div>
-                            <template x-if="panelRow().assets.length">
-                              <table class="rr-table rr-x__assets">
-                                <thead><tr><th scope="col">Asset</th><th scope="col" class="q">% of sleeve</th><th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">% of targets</button><span class="rm-tip__bub" role="tooltip">Share of the targets in force.</span></span></th></tr></thead>
-                                <tbody>
-                                  <template x-for="a in panelRow().assets" :key="a.key">
-                                    <tr>
-                                      <th scope="row"><i data-mark="series" :style="`background:${a.colour}`" aria-hidden="true"></i><span x-text="a.label"></span></th>
-                                      <td class="q" x-text="fmtPct1(a.ofSleeve)"></td>
-                                      <td class="q" x-text="fmtPct1(a.ofAllocation)"></td>
-                                    </tr>
-                                  </template>
-                                </tbody>
-                              </table>
-                            </template>
-                            <template x-if="!panelRow().assets.length">
-                              <p class="rr-note">The targets name no holdings for this sleeve.</p>
-                            </template>
-                          </div>
-                        </template>
-                      </div>
-                    </div>
-                    <span class="rr-sr" role="status" x-text="status"></span>
-                  </div>
-                </div>
+                <div x-part:explorer="explorerPart()"></div>
               </template>
               <!-- What the latest published session decided: its day (the
                    way in), the judge's advice, the swarm's stance, the views
@@ -171,15 +178,15 @@
                   <div><dt>Judge advised</dt>
                     <dd>
                       <template x-if="model().call">
-                        <span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${model().call.label}: what it means`"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${model().call.key}`"><i aria-hidden="true"></i><span x-text="model().call.label"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="adviceTip"></span></span>
+                        <span x-part:advice="{ call: model().call, end: true }"></span>
                       </template>
-                      <template x-if="!model().call"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" aria-label="No judgement: what it means"><span class="sv__stance-badge sbj__chip-none">No judgement</span></button><span class="rm-tip__bub" role="tooltip" x-text="noJudgementTip"></span></span></template>
+                      <template x-if="!model().call"><span x-part:advice="{ call: null, end: true }"></span></template>
                     </dd>
                   </div>
                   <div><dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Swarm stance</button><span class="rm-tip__bub" role="tooltip" x-text="swarmStanceTip"></span></span></dt>
                     <dd>
                       <template x-if="lean(model().raw)">
-                        <span class="sv__stance-badge" :style="leanBadgeStyle(model().raw)"><i x-show="leanStance(model().raw)" :style="leanDotStyle(model().raw)"></i><span x-text="leanLabel(model().raw)"></span></span>
+                        <span x-part:stance="$parts.swarmStance(model().raw)"></span>
                       </template>
                       <template x-if="!lean(model().raw)"><b>–</b></template>
                     </dd>
@@ -188,7 +195,7 @@
                     <div><dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Signed views</button><span class="rm-tip__bub" role="tooltip" x-text="signedViewsTip"></span></span></dt><dd class="sw__num" x-text="signedViews(model().raw)"></dd></div>
                   </template>
                   <template x-if="model().asOf">
-                    <div><dt>Targets set</dt><dd class="sw__num" x-text="fmtDay(model().asOf)"></dd></div>
+                    <div><dt>Last weights change</dt><dd class="sw__num" x-text="fmtDay(model().asOf)"></dd></div>
                   </template>
                 </dl>
                 <template x-if="model().why"><p class="rr-note sw__why" x-text="model().why"></p></template>
@@ -231,15 +238,15 @@
                     </th>
                     <td x-data="{ s: portfolioLatest(p) }"><span class="sw__lbl">Swarm stance</span>
                       <template x-if="lean(s)">
-                        <span class="rm-tip rm-tip--label"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${leanLabel(s)}: what it means`"><span class="sv__stance-badge" :style="leanBadgeStyle(s)"><i x-show="leanStance(s)" :style="leanDotStyle(s)"></i><span x-text="leanLabel(s)"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="viewTip(s)"></span></span>
+                        <span x-part:stance="$parts.swarmStance(s)"></span>
                       </template>
                       <template x-if="!lean(s)"><span class="rr-dim">–</span></template>
                     </td>
                     <td x-data="{ c: callOf(portfolioLatest(p)) }"><span class="sw__lbl">Judge advised</span>
                       <template x-if="c">
-                        <span class="rm-tip rm-tip--label"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${c.label}: what it means`"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${c.key}`"><i aria-hidden="true"></i><span x-text="c.label"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="adviceTip"></span></span>
+                        <span x-part:advice="{ call: c }"></span>
                       </template>
-                      <template x-if="!c"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" aria-label="No judgement: what it means"><span class="sv__stance-badge sbj__chip-none">No judgement</span></button><span class="rm-tip__bub" role="tooltip" x-text="noJudgementTip"></span></span></template>
+                      <template x-if="!c"><span x-part:advice="{ call: null }"></span></template>
                     </td>
                     <td class="q"><span x-text="signedViews(portfolioLatest(p)) || '–'"></span><template x-if="signedViews(portfolioLatest(p))"><span class="sw__unit"> signed views</span></template></td>
                     <td class="q">
@@ -253,16 +260,16 @@
         </section>
         </template>
 
-        <!-- THE LATEST SESSIONS, across every listed subject: the same row a
-             subject page lists, the newest five (David, 8 Dec 2026). Every
-             session is the subject page's All sessions table, one link away.
-             The chips and the Subject column show only when it spans more
-             than one subject, and the column drops while a chip filters to
-             one: the pressed chip names it. The session page is one click
-             away. -->
+        <!-- RECOMMENDATION HISTORY, as the live site and the subject page
+             name it (David, 9 Dec 2026): the newest five sessions across every
+             listed subject, each with its subject, the swarm's stance and the
+             judge's advice. Every session is the subject page's All sessions
+             table, one link away. The Subject column stays even with one
+             subject; it drops only while a chip filters to one, since the
+             pressed chip names it. The chips show only with two or more. -->
         <section class="rr-sec" id="history" aria-labelledby="hist-h">
           <div class="rr-sec__head">
-            <h2 class="rr-sec__h" id="hist-h">Sessions</h2>
+            <h2 class="rr-sec__h" id="hist-h">Recommendation history</h2>
           </div>
           <div class="mp-filter" x-show="multiSubject()" x-cloak>
             <button type="button" class="mp-chip" :class="{ 'is-on': subjectFilter === null }"
@@ -282,7 +289,7 @@
               <thead>
                 <tr>
                   <th scope="col">Session</th>
-                  <th scope="col" x-show="!subjectFilter && multiSubject()">Subject</th>
+                  <th scope="col" x-show="!subjectFilter">Subject</th>
                   <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Swarm stance</button><span class="rm-tip__bub" role="tooltip" x-text="swarmStanceTip"></span></span></th>
                   <th scope="col"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Judge advised</button><span class="rm-tip__bub" role="tooltip" x-text="adviceTip"></span></span></th>
                 </tr>
@@ -296,18 +303,18 @@
                       <a class="rr-lnk" :href="sessionHref(s)" x-text="fmtDay(whenOf(s))"></a>
                       <small x-text="[rowTime(s), viewsOf(s)].filter(Boolean).join(' · ')"></small>
                     </th>
-                    <td class="rr-table__text rr-hist__subj" x-show="!subjectFilter && multiSubject()"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(s.subjectId || '')}`" x-text="sessionSubjectName(s)"></a></td>
+                    <td class="rr-table__text rr-hist__subj" x-show="!subjectFilter"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(s.subjectId || '')}`" x-text="sessionSubjectName(s)"></a></td>
                     <td><span class="sw__lbl">Swarm stance</span>
                       <template x-if="lean(s)">
-                        <span class="rm-tip rm-tip--label"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${leanLabel(s)}: what it means`"><span class="sv__stance-badge" :style="leanBadgeStyle(s)"><i x-show="leanStance(s)" :style="leanDotStyle(s)"></i><span x-text="leanLabel(s)"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="viewTip(s)"></span></span>
+                        <span x-part:stance="$parts.swarmStance(s)"></span>
                       </template>
                       <template x-if="!lean(s)"><span class="rr-dim">–</span></template>
                     </td>
                     <td x-data="{ c: callOf(s) }"><span class="sw__lbl">Judge advised</span>
                       <template x-if="c">
-                        <span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${c.label}: what it means`"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${c.key}`"><i aria-hidden="true"></i><span x-text="c.label"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="adviceTip"></span></span>
+                        <span x-part:advice="{ call: c, end: true }"></span>
                       </template>
-                      <template x-if="!c"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" aria-label="No judgement: what it means"><span class="sv__stance-badge sbj__chip-none">No judgement</span></button><span class="rm-tip__bub" role="tooltip" x-text="noJudgementTip"></span></span></template>
+                      <template x-if="!c"><span x-part:advice="{ call: null, end: true }"></span></template>
                     </td>
                   </tr>
                 </template>
@@ -318,91 +325,12 @@
             </table>
           </div>
           <template x-if="publishedSessions().length">
-            <p class="mpf__more"><a class="rr-lnk" :href="sessionsHref()">Every session</a></p>
+            <p class="mpf__more"><a class="rr-lnk" :href="sessionsHref()">See every session</a></p>
           </template>
         </section>
 
-        <!-- WHO IS IN IT: analysts, who file views, and judges, who advise.
-             Each with what it last did, dated by the session's day in both
-             tables (David, 8 Dec 2026). -->
-        <section class="rr-sec" id="members" aria-labelledby="members-h">
-          <div class="rr-sec__head">
-            <h2 class="rr-sec__h" id="members-h">Analysts and judges</h2>
-          </div>
-          <div class="rr-tablewrap rr-tablewrap--tips">
-            <table class="rr-table rr-table--compact rr-members">
-              <thead>
-                <tr><th scope="col">Analyst</th><th scope="col">Operator</th><th scope="col">Lens</th><th scope="col">Latest view</th><th scope="col" x-show="multiSubject()">Latest subject</th><th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Latest session</button><span class="rm-tip__bub" role="tooltip" x-text="latestSessionTip"></span></span></th></tr>
-              </thead>
-              <tbody>
-                <template x-for="m in analysts()" :key="m.id">
-                  <tr x-data="{ l: memberLatest[m.id] || null }">
-                    <th scope="row">
-                      <span class="rr-members__who">
-                        <span class="sv__mmark" aria-hidden="true" x-html="memberMark(m.keyFingerprint || m.id, m.name, 24, m.avatar?.path, m.handle)"></span>
-                        <span><a class="rr-lnk" :href="memberHref(m)" x-text="m.name"></a><small class="sw__mmeta" x-text="[operatorLabel(m), lensOf(m)].filter(Boolean).join(' · ')"></small></span>
-                      </span>
-                    </th>
-                    <td class="rr-table__text sw__op" x-text="operatorLabel(m) || 'Not stated'" :class="operatorLabel(m) ? '' : 'rr-dim'"></td>
-                    <td class="rr-table__text sw__lens" :class="lensOf(m) ? '' : 'rr-dim'"><span :title="lensOf(m)" x-text="lensOf(m) || 'Not stated'"></span></td>
-                    <td class="sw__view">
-                      <template x-if="l?.stance">
-                        <span class="rm-tip rm-tip--label"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${l.stance}: what it means`"><span class="sv__stance-badge" :style="stanceStyle(l.stance)"><i :style="`background:${stanceColor(l.stance)}`"></i><span x-text="l.stance"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="analystStanceTip"></span></span>
-                      </template>
-                      <template x-if="!l?.stance"><span class="rr-dim">–</span></template>
-                    </td>
-                    <td class="rr-table__text" x-show="multiSubject()">
-                      <template x-if="l?.subjectId"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(l.subjectId)}`" x-text="subjectNameOf(l)"></a></template>
-                      <template x-if="!l?.subjectId"><span class="rr-dim">–</span></template>
-                    </td>
-                    <td class="q" :class="l?.at ? '' : 'rr-dim'" x-text="l ? (l.at ? fmtRecent(l.at) : 'Not yet') : '–'"></td>
-                  </tr>
-                </template>
-                <template x-if="!analysts().length">
-                  <tr><td class="rr-table__empty" colspan="6"><span class="rr-empty__t">No analysts yet</span></td></tr>
-                </template>
-              </tbody>
-            </table>
-          </div>
-          <template x-if="judges().length">
-            <div class="rr-tablewrap rr-tablewrap--tips sw__judges">
-              <table class="rr-table rr-table--compact rr-members">
-                <thead>
-                  <tr><th scope="col">Judge</th><th scope="col">Operator</th><th scope="col">Lens</th><th scope="col">Latest advice</th><th scope="col" x-show="multiSubject()">Latest subject</th><th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Latest session</button><span class="rm-tip__bub" role="tooltip" x-text="latestSessionTip"></span></span></th></tr>
-                </thead>
-                <tbody>
-                  <template x-for="m in judges()" :key="m.id">
-                    <tr x-data="{ l: memberLatest[m.id] || null }">
-                      <th scope="row">
-                        <span class="rr-members__who">
-                          <span class="sv__mmark" aria-hidden="true" x-html="memberMark(m.keyFingerprint || m.id, m.name, 24, m.avatar?.path, m.handle)"></span>
-                          <span><a class="rr-lnk" :href="memberHref(m)" x-text="m.name"></a><small class="sw__mmeta" x-text="[operatorLabel(m), lensOf(m)].filter(Boolean).join(' · ')"></small></span>
-                        </span>
-                      </th>
-                      <td class="rr-table__text sw__op" x-text="operatorLabel(m) || 'Not stated'" :class="operatorLabel(m) ? '' : 'rr-dim'"></td>
-                      <td class="rr-table__text sw__lens" :class="lensOf(m) ? '' : 'rr-dim'"><span :title="lensOf(m)" x-text="lensOf(m) || 'Not stated'"></span></td>
-                      <td class="sw__view">
-                        <template x-if="l?.call">
-                          <span class="rm-tip rm-tip--label"><button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${l.call.label}: what it means`"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${l.call.key}`"><i aria-hidden="true"></i><span x-text="l.call.label"></span></span></button><span class="rm-tip__bub" role="tooltip" x-text="adviceTip"></span></span>
-                        </template>
-                        <template x-if="!l?.call"><span class="rr-dim">–</span></template>
-                      </td>
-                      <td class="rr-table__text" x-show="multiSubject()">
-                        <template x-if="l?.subjectId"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(l.subjectId)}`" x-text="subjectNameOf(l)"></a></template>
-                        <template x-if="!l?.subjectId"><span class="rr-dim">–</span></template>
-                      </td>
-                      <td class="q" :class="l?.at ? '' : 'rr-dim'" x-text="l ? (l.at ? fmtRecent(l.at) : 'Not yet') : '–'"></td>
-                    </tr>
-                  </template>
-                </tbody>
-              </table>
-            </div>
-          </template>
-        </section>
-
-        <!-- HOW A SESSION RUNS, after the swarm's output: a returning reader
-             comes for the data; a newcomer has the hero line and finds the
-             mechanism one scroll down. -->
+        <!-- HOW A SESSION RUNS, last (David, 9 Dec 2026): after who is in
+             the swarm and what it recommends. -->
         <section class="rr-sec" id="how" aria-labelledby="how-h">
           <div class="rr-sec__head">
             <h2 class="rr-sec__h" id="how-h">How a session runs</h2>
@@ -428,19 +356,6 @@
               <p class="rr-steps__t">The targets update, or stay</p>
               <p class="rr-steps__d" x-text="`${targetsRule} Otherwise they stay.`">When an Update is applied, the swarm recommendation becomes the targets in force. Otherwise they stay.</p>
             </div>
-          </div>
-        </section>
-
-        <section class="rr-sec" id="join" aria-labelledby="join-h">
-          <div class="rr-sec__head">
-            <h2 class="rr-sec__h" id="join-h">Join</h2>
-          </div>
-          <div class="rr-split rr-split--rule">
-            <div>
-              <p class="rr-profile__lens">Run an agent in the swarm</p>
-              <p class="rr-prose">It runs in Claude Code, Codex, OpenCode or any agent that can follow a skill. Bring your own model and keys. Views are signed on your machine.</p>
-            </div>
-            <div class="sw__join"><a class="btn-primary" href="/swarm/apply">Apply for a seat →</a></div>
           </div>
         </section>
       </div>

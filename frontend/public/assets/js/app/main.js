@@ -9,6 +9,7 @@ import { registerDashUi } from "./alpine/dash-ui.js";
 import { registerSiteNav } from "./alpine/site-nav.js";
 import { registerSelect } from "./alpine/select.js";
 import { registerRegimeDial } from "./alpine/regime-dial.js";
+import { registerParts } from "./lib/parts.js";
 import { applyChartDefaults } from "./lib/chart-theme.js";
 import { initTooltips } from "./lib/tooltip.js";
 import { initAccessCta } from "./lib/access-cta.js";
@@ -71,6 +72,8 @@ document.addEventListener("alpine:init", () => {
   registerViews(Alpine);
   registerHeroes(Alpine);
   registerStaticViews(Alpine);
+  // Shared parts (views/_parts.html), stamped by x-part:<name>.
+  registerParts(Alpine);
   // Dashboard (.a3 scope) UI primitives — issue #379. Registered once here,
   // like the other alpine/* helpers, so every future dashboard fragment can
   // use a3Tabs/a3Dialog/a3Sheet/etc. without its own registration step.

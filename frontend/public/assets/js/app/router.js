@@ -10,6 +10,7 @@ import { isProduction, isPrivilegedRoute } from "./analytics-policy.js";
 import { LEGACY_VAULTS, NOT_FOUND_VIEW, RETIRED_SKILL_DOCS, routeMetaFor, viewFor } from "./routes.js";
 import { applyRouteMeta } from "./seo.js";
 import { isCurrentLink, navSectionFor } from "./lib/site-nav.js";
+import { loadParts } from "./lib/parts.js";
 
 const viewEl = () => document.getElementById("view");
 
@@ -117,7 +118,9 @@ async function render(pathname) {
   const meta = routeMetaFor(pathname);
   let html;
   try {
-    html = await fetchView(primary, controller.signal);
+    // The shared parts (lib/parts.js) are read once, beside the first view,
+    // so a part is in hand whenever Alpine walks a view that uses it.
+    [html] = await Promise.all([fetchView(primary, controller.signal), loadParts()]);
   } catch (error) {
     if (error?.name === "AbortError") return;
     html = await fetchView(NOT_FOUND_VIEW, controller.signal);

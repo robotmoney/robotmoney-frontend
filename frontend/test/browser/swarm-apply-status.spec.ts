@@ -164,8 +164,8 @@ test("status, a judge's seat: three steps, no views list, never green", async ({
   await expect(page.locator(".as-meta")).toContainText("Role Judge");
   await expect(chip(page)).toHaveText("seated");
   await expect(page.locator("#views")).toHaveCount(0);
-  // Its record is its judgements: the member page, as an analyst's views link to it.
-  await expect(page.locator("#progress a", { hasText: "member page" })).toHaveAttribute("href", `/swarm/members/${ID}`);
+  // Its record is its judgements: its page, as an analyst's views link to it.
+  await expect(page.locator("#progress a", { hasText: "its page" })).toHaveAttribute("href", `/swarm/members/${ID}`);
 });
 
 test("status, no such application: the frame says so and offers the way to apply", async ({ page }) => {

@@ -1,5 +1,6 @@
 // @ts-nocheck — buildless browser JS predating the root tsconfig's checkJs
 // coverage; issue #358 is the first thing to import this module from a
+import { partHelpers } from "../../lib/parts.js";
 import { sessionPhase, isLiveState } from "../../lib/session-phase.js";
 import { timeAgo, timeLeft, absoluteUtc } from "../../lib/relative-time.js";
 import { stanceColor, stanceStyle, SWARM_VIEW_TIP, ANALYST_STANCE_TIP } from "../../lib/stance.js";
@@ -315,6 +316,21 @@ export function registerSwarmView(Alpine) {
     mixRingLabel() { return `Swarm recommendation: ${this.explorerRows().filter((r) => r.pct > 0).map((r) => `${r.label} ${fmtPct1(r.pct)}`).join(", ")}`; },
     // The centre at rest: the ring's whole.
     ringTotal() { return fmtPct1(this.explorerRows().reduce((s, r) => s + r.pct, 0)).replace(".0%", "%"); },
+    // The explorer, as the explorer part draws it on every page
+    // (views/_parts.html): the newest swarm recommendation against the
+    // current weights, and what each sleeve holds.
+    explorerPart() {
+      return {
+        mixCls: "sma__mix", drawer: true,
+        ring: { svg: this.mixRingSvg(), aria: this.mixRingLabel(), total: this.ringTotal(), centre: "Swarm recommendation" },
+        cols: [{ label: "Current weights", tip: this.currentTip() }, { label: "Swarm recommendation", tip: partHelpers.recTip(this.avgTip()) }],
+        rows: this.explorerRows().map((/** @type {any} */ r) => ({
+          key: r.key, label: r.label, hue: r.hue, pctText: fmtPct1(r.pct), note: this.bucketNote(r.key),
+          assets: (r.assets || []).map((/** @type {any} */ a) => ({ key: a.key, label: a.label, colour: a.colour, sleeve: fmtPct1(a.ofSleeve), whole: fmtPct1(a.ofAllocation) })),
+          cells: [partHelpers.curCell(r.target), partHelpers.recCell(r.other, r.target, r.d)],
+        })),
+      };
+    },
     // One scale for the Difference column's strips (lib/weight-change.js).
     diffScaleOf() { return diffScale(this.explorerRows().map((r) => r.d)); },
     diffBarStyle,
@@ -397,6 +413,53 @@ export function registerSwarmView(Alpine) {
     modelLiveRemaining() { return timeLeft(this.modelLive()?.windowClosesAt, this.now); },
     modelLiveClosedAgo() { return timeAgo(this.modelLive()?.windowClosesAt, this.now); },
     modelLiveCloses() { return absoluteUtc(this.modelLive()?.windowClosesAt); },
+    // The live banners, as the live part draws them on every page
+    // (views/_parts.html): a session on another portfolio, and the model
+    // portfolio's own in its section.
+    liveBanner() {
+      const s = this.liveSession();
+      /** @type {any[]} */
+      const facts = [];
+      if (this.liveTakesLabel()) facts.push({ k: this.liveTakesLabel() });
+      if (this.liveIsOpen() && this.liveRemaining()) facts.push({ k: "Window closes in", v: this.liveRemaining(), title: this.liveClosesAbsolute() });
+      else if (this.liveClosedAgo()) facts.push({ k: "Window closed", v: this.liveClosedAgo(), title: this.liveClosesAbsolute() });
+      return { phase: { cls: `rm-sphase rm-sphase--${this.livePhase()?.key || "closed"}`, label: this.livePhaseLabel() }, name: this.liveSubjectName(), facts, href: this.sessionHref(s) };
+    },
+    modelLiveBanner() {
+      const s = this.modelLive();
+      const ph = this.modelLivePhase();
+      /** @type {any[]} */
+      const facts = [];
+      if (this.liveViewsLabel()) facts.push({ k: `${this.liveViewsLabel()} signed views filed` });
+      if (ph?.isOpen && this.modelLiveRemaining()) facts.push({ k: "Window closes in", v: this.modelLiveRemaining(), title: this.modelLiveCloses() });
+      if (!ph?.isOpen && this.modelLiveClosedAgo()) facts.push({ k: "Window closed", v: this.modelLiveClosedAgo(), title: this.modelLiveCloses() });
+      return { phase: { cls: `rm-sphase rm-sphase--${ph?.key || "closed"}`, label: ph?.label || "" }, facts, href: this.sessionHref(s), cls: "sma__live" };
+    },
+    // The strip's two dates (David, 9 Dec 2026). The latest published
+    // session, and the model portfolio's next one. The sessions route's
+    // nextSessionAt is the next session of ANY subject, so it is not used
+    // (#1831 serves the model portfolio's own). A model portfolio session
+    // opens as the one before it closes, so the next opens when the one
+    // collecting now closes; with none collecting, no date is shown.
+    latestPublished() { return this.publishedSessions()[0] || null; },
+    // The strip, as the facts part draws it on every page (views/_parts.html).
+    stripFacts() {
+      /** @type {any[]} */
+      const out = [{ k: "Analysts", v: String(this.analysts().length) }];
+      if (this.judges().length) out.push({ k: "Judges", v: String(this.judges().length) });
+      out.push({ k: "Sessions", v: String(this.publishedSessions().length) });
+      const l = this.latestPublished();
+      if (l) out.push({ k: "Latest session", v: fmtDay(whenOf(l)), href: this.sessionHref(l) });
+      const n = this.nextModelSessionAt();
+      if (n) out.push({ k: "Next session", v: fmtDayTime(n) });
+      return out;
+    },
+    nextModelSessionAt() {
+      const at = this.modelLive()?.windowClosesAt;
+      const t = at ? Date.parse(at) : NaN;
+      return Number.isFinite(t) && t > this.now ? at : null;
+    },
+    fmtDayTime(v) { return fmtDayTime(v); },
     // Derivation lives in lib/session-phase.js so this page and the session
     // page cannot answer it differently about the same row.
     modelLivePhase() {
@@ -500,9 +563,9 @@ export function registerSwarmView(Alpine) {
       for (const p of this.portfolios()) rows.push({ id: p.id, name: p.name, count: p.count });
       return rows;
     },
-    // The Subject column and the chips only when the history spans more than
-    // one subject: with the Model Portfolio alone they would repeat its name
-    // on every row.
+    // The chips only when the history spans more than one subject. The
+    // Subject column shows whatever it spans (David, 9 Dec 2026: explicit on
+    // the table even with the Model Portfolio alone).
     multiSubject() { return this.sessionFilters().length > 1; },
     filterBy(id) { this.subjectFilter = this.subjectFilter === id ? null : id; },
     visibleSessions() {

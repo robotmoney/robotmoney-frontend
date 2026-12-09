@@ -298,5 +298,7 @@ export function viewFor(pathname) {
     return `${VIEW_DIR}/swarm/session.html`;
   }
   const clean = pathname.replace(/\/+$/, "");
+  // views/_parts.html holds the shared parts (lib/parts.js), never a page.
+  if (clean === "/_parts") return NOT_FOUND_VIEW;
   return `${VIEW_DIR}${clean}.html`;
 }

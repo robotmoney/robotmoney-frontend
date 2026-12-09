@@ -178,19 +178,19 @@ test("the targets table sets the swarm recommendation against the targets in for
   await stub(page);
   await open(page);
   const rows = page.locator(".mpf__targets tbody tr");
-  await expect(rows.locator("th .mpf__sleeve")).toHaveText(["Risk-off assets", "Crypto", "US equities", "Gold"]);
+  await expect(rows.locator("th .rr-x__pick")).toHaveText(["Risk-off assets", "Crypto", "US equities", "Gold"]);
   await expect(rows.locator("td.mpf__holds")).toHaveText([
     "USDC lent on Aave, Morpho, Compound, Sky", "BTC and ETH, half each", "S&P 500", "The gold price (GLD)",
   ]);
   const col = (i: number) => rows.locator(`td:nth-of-type(${i})`);
   await expect(col(2)).toHaveText(["50.0%", "7.0%", "29.0%", "14.0%"]);
-  await expect(col(3)).toHaveText(["54.3%", "5.0%", "23.0%", "17.7%"]);
-  await expect(col(4)).toHaveText(["+4.3%", "−2.0%", "−6.0%", "+3.7%"]);
+  // The recommendation's change against the current weights beside it (9 Dec).
+  await expect(col(3)).toHaveText(["54.3% +4.3%", "5.0% −2.0%", "23.0% −6.0%", "17.7% +3.7%"]);
   // A sleeve's name holds one line beside what it holds.
-  const heights = await rows.locator("th .mpf__sleeve").evaluateAll((els) => els.map((e) => e.getClientRects().length));
+  const heights = await rows.locator("th .rr-x__pick").evaluateAll((els) => els.map((e) => e.getClientRects().length));
   expect(heights).toEqual([1, 1, 1, 1]);
   await expect(page.locator(".mpf__targets tfoot")).toContainText("100.0%");
-  await expect(page.locator(".mpf__targets thead th")).toHaveText(["Sleeve", "Assets", /^Current/, /^Swarm recommendation/, /^Difference/]);
+  await expect(page.locator(".mpf__targets thead th")).toHaveText(["Sleeve", "Assets", /^Current/, /^Swarm recommendation/]);
 
   // Each sleeve wears its own hue, square: an identity, not a reading.
   const swatches = await rows.locator("th i").evaluateAll((els) => els.map((e) => {
@@ -202,10 +202,10 @@ test("the targets table sets the swarm recommendation against the targets in for
   for (const s of swatches) { expect(s.w).toBeGreaterThan(5); expect(s.radius).toBe("0px"); }
 
   // The definitions are the header words' own tips, two lines at most.
-  const tip = page.locator(".mpf__targets thead .rm-tip").filter({ hasText: "Difference" });
+  const tip = page.locator(".mpf__targets thead .rm-tip").filter({ hasText: "Current weights" });
   await tip.locator(".rm-tip__btn").hover();
   // One sentence per column, as every page words it (lib/column-tips.js).
-  await expect(tip.locator(".rm-tip__bub")).toHaveText("The swarm recommendation minus the current target, sleeve by sleeve.");
+  await expect(tip.locator(".rm-tip__bub")).toHaveText(/^The weights in force/);
   await expect(page.locator(".mpf__targets thead .rm-tip__bub").nth(1)).toHaveText(
     "The mean of the six signed views' weights from the session of Nov 29, 2026, sleeve by sleeve. Each view counts the same.");
 
@@ -216,17 +216,17 @@ test("the targets table sets the swarm recommendation against the targets in for
   // centre naming it (David, 4 Dec).
   const ring = page.locator(".mpf__ring");
   await expect(ring.locator('circle[data-mark="series"]').first()).toHaveCSS("animation-name", "mpf-arc");
-  await expect(ring.locator("figcaption")).toHaveText(/100%\s*Targets/);
+  await expect(ring.locator("figcaption")).toHaveText(/100%\s*Current weights/);
   await rows.nth(2).hover();
   await expect(ring).toHaveClass(/is-hot/);
   await expect(ring.locator("figcaption")).toHaveText(/29\.0%\s*US equities/);
   await expect(ring.locator("circle.is-muted")).toHaveCount(3);
   await expect(rows.nth(0)).toHaveClass(/is-dim/);
   await page.mouse.move(0, 0);
-  await expect(ring.locator("figcaption")).toHaveText(/100%\s*Targets/);
+  await expect(ring.locator("figcaption")).toHaveText(/100%\s*Current weights/);
   await expect(ring.locator("circle.is-muted")).toHaveCount(0);
 
-  await expect(page.locator("#targets .mpf__more a")).toHaveText("All sessions");
+  await expect(page.locator("#targets .mpf__more a")).toHaveText("See all sessions");
   await expect(page.locator("#targets .mpf__more a")).toHaveAttribute("href", "/swarm/subjects/robotmoney-allocation");
   await expect(page.locator("#targets")).not.toContainText("none was applied");
 });
@@ -234,7 +234,7 @@ test("the targets table sets the swarm recommendation against the targets in for
 test("the facts strip reads the latest session, its advice and its regime", async ({ page }) => {
   await stub(page);
   await open(page);
-  await expect(fact(page, "Targets set").locator("b")).toHaveText("Nov 4, 2026");
+  await expect(fact(page, "Last weights change").locator("b")).toHaveText("Nov 4, 2026");
   // The strip carries the date; the section heads do not repeat it.
   await expect(page.locator("#targets .rr-sec__aside, #performance .rr-sec__aside")).toHaveCount(0);
   await expect(fact(page, "Latest session").locator("a")).toHaveText("Nov 29, 2026");
@@ -404,7 +404,7 @@ test("performance keeps its frame with no series, and its line rules hold", asyn
   await open(page);
   const perf = page.locator("#performance");
   await expect(perf.locator(".rm-nodata .rm-nodata__h")).toHaveText("No data yet");
-  await expect(perf.locator(".rm-nodata .rr-empty__t")).toHaveText("Targets in force since Nov 4, 2026");
+  await expect(perf.locator(".rm-nodata .rr-empty__t")).toHaveText("Weights in force since Nov 4, 2026");
   const frame = await perf.locator(".rm-nodata").boundingBox();
   expect(frame!.height).toBeGreaterThan(250);
   await expect(perf.locator("tbody td")).toHaveText(Array(12).fill("–"));
@@ -537,8 +537,8 @@ test("how the weights are set: the regime, an optimizer, then the swarm and the 
     "The regime sets the risk-on share", "An optimizer splits it", "The swarm recommends, the judge advises",
   ]);
   await expect(how).toContainText("first trading day of each month");
-  await expect(how.locator('a[href="/regime"]')).toHaveText("Regime");
-  await expect(how.locator('a[href="/optimizers"]')).toHaveText("Optimizers");
+  await expect(how.locator('a[href="/regime"]')).toHaveText("See the regime");
+  await expect(how.locator('a[href="/optimizers"]')).toHaveText("See the optimizers");
   await expect(page.locator(".a2-hero__lede")).toContainText("an optimizer splits it");
   // No step narrates a signer: the model portfolio's targets move on Update (#1813).
   await expect(how).not.toContainText("signers");
@@ -658,7 +658,7 @@ test("at 360px the targets table fits its column, every heading and figure whole
   expect(fit.tw, "the table fits its box").toBeLessThanOrEqual(fit.cw + 0.5);
   expect(fit.sw, "nothing to scroll").toBeLessThanOrEqual(fit.cw);
   await expectReachable(wrap);
-  await expect(page.locator(".mpf__targets thead th:visible")).toHaveText(["Sleeve", /^Current/, /^Swarm recommendation/, /^Difference/]);
+  await expect(page.locator(".mpf__targets thead th:visible")).toHaveText(["Sleeve", /^Current/, /^Swarm recommendation/]);
   // The last column's figures end inside the box, their "%" with them.
   const ends = await page.locator(".mpf__targets tbody td:last-child .alp__mv").evaluateAll((els, right) => els.map((e) => e.getBoundingClientRect().right <= (right as number) + 0.5),
     await wrap.evaluate((el) => el.getBoundingClientRect().right));
@@ -693,5 +693,5 @@ test("the keyboard reaches each sleeve: focus names it in the ring, Enter keeps 
   await expect(caption).toHaveText(named[2]);
   await page.keyboard.press("Escape");
   await expect(picks.nth(2)).toHaveAttribute("aria-pressed", "false");
-  await expect(caption).toHaveText(/100%\s*Targets/);
+  await expect(caption).toHaveText(/100%\s*Current weights/);
 });

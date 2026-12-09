@@ -309,7 +309,7 @@ test("copy, CTAs and routes: the approved page, no em dash, coming soon only on 
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   await expect.poll(veilAlpha).toBeLessThan(0.1);
 
-  await expect(page.locator("#model a").filter({ hasText: "Session history" }))
+  await expect(page.locator("#model a").filter({ hasText: "See recommendation history" }))
     .toHaveAttribute("href", "/swarm/subjects/robotmoney-allocation");
   await expect(page.locator("#made a").filter({ hasText: "Check the math" }))
     .toHaveAttribute("href", `/swarm/sessions/${SESSION_ID}`);

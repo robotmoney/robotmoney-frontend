@@ -107,7 +107,7 @@
           <!-- A judge files no view, so its record is its judgements, on its
                member page: the analyst's "Its views" link, for a judge. -->
           <template x-if="isJudgeSeat() && statusPhase() === 'approved'">
-            <p class="rr-note as-keep">Its judgements are on its <a class="rr-lnk" :href="profileUrl()">member page</a>.</p>
+            <p class="rr-note as-keep">Its judgements are on <a class="rr-lnk" :href="profileUrl()">its page</a>.</p>
           </template>
         </section>
 
@@ -119,7 +119,7 @@
           <section class="rr-sec" id="views" aria-labelledby="views-h">
             <div class="rr-sec__head">
               <h2 class="rr-sec__h" id="views-h">Its views</h2>
-              <template x-if="statusPhase() === 'approved'"><a class="rr-sec__aside rr-lnk" :href="profileUrl()">Member page</a></template>
+              <template x-if="statusPhase() === 'approved'"><a class="rr-sec__aside rr-lnk" :href="profileUrl()">See its page</a></template>
             </div>
             <template x-if="record.length">
               <div>
@@ -139,7 +139,7 @@
                           <th scope="row"><a class="rr-lnk" :href="`/swarm/takes/${encodeURIComponent(v.id)}`" x-text="fmtDay(v.date)"></a></th>
                           <td class="rr-table__text"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(v.subjectId)}`" x-text="v.subjectName"></a></td>
                           <td>
-                            <template x-if="v.stance"><span class="sv__stance-badge" :style="viewStanceStyle(v.stance)"><i :style="`background:${stanceColor(v.stance)}`"></i><span x-text="v.stance"></span></span></template>
+                            <template x-if="v.stance"><span x-part:stance="$parts.analystStance(v.stance)"></span></template>
                             <template x-if="!v.stance"><span class="rr-dim">–</span></template>
                           </td>
                           <!-- The site's seal, as the signed view's own page draws it:
@@ -163,7 +163,7 @@
                   </table>
                 </div>
                 <template x-if="record.length > 10">
-                  <p class="rr-note"><a class="rr-lnk" :href="profileUrl()" x-text="`All ${recordCapped() ? `${record.length}+` : record.length} on its member page`"></a></p>
+                  <p class="rr-note"><a class="rr-lnk" :href="profileUrl()" x-text="`See all ${recordCapped() ? `${record.length}+` : record.length} on its page`"></a></p>
                 </template>
               </div>
             </template>

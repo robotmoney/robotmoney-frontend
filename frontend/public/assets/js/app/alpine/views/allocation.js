@@ -24,6 +24,7 @@
 //
 // Performance has no served series yet: its frame, chips and line toggles
 // are live, and the chart and tables state that there is no data.
+import { partHelpers } from "../../lib/parts.js";
 import { api, ROUTES, path } from "../../lib/api.js";
 import { ALLOCATION_SUBJECT_ID } from "../../lib/allocation-subject.js";
 import { PALETTE } from "../../lib/chart-theme.js";
@@ -90,7 +91,11 @@ const REGIME_WAIT_MS = 6000;
 async function readRegime() {
   const read = api.get(ROUTES.dashboards.regimeSnapshots, { range: 1 }).catch(() => null);
   const wait = new Promise((done) => setTimeout(() => done(null), REGIME_WAIT_MS));
-  return regimeReading(await Promise.race([read, wait]));
+  const snap = await Promise.race([read, wait]);
+  const r = regimeReading(snap);
+  // The composite beside the regime, wherever the regime is stated (David, 9 Dec 2026).
+  const c = Number(/** @type {any} */ (snap)?.latest?.composite);
+  return r ? { ...r, composite: snap?.latest?.composite != null && Number.isFinite(c) ? c : null } : null;
 }
 
 // The served regime for each day from `from` to today (v5 only, as above),
@@ -143,7 +148,7 @@ export function registerAllocationView(Alpine) {
     sessions: /** @type {any[]} */ ([]),
     // Today's regime from the regime API (v5), else null and the latest
     // session's is used.
-    market: /** @type {{ state: string, date: string } | null} */ (null),
+    market: /** @type {{ state: string, date: string, composite: number | null } | null} */ (null),
     // The served regime by day back to the first target change, for the
     // Target changes table; null until read.
     regimeDays: /** @type {[string, string][] | null} */ (null),
@@ -239,6 +244,19 @@ export function registerAllocationView(Alpine) {
     regime() { return this.market?.state ?? this.latest()?.regime ?? null; },
     regimeLabel() { return REGIME_LABEL[this.regime() ?? ""] ?? "–"; },
     regimeDot() { return regimeHue(this.regime()); },
+    composite() { const c = /** @type {any} */ (this.market)?.composite; return c == null ? "" : Number(c).toFixed(3); },
+    // The strip, as the facts part draws it on every page (views/_parts.html).
+    stripFacts() {
+      const l = this.latest();
+      /** @type {any[]} */
+      const out = [{ k: "Last weights change", v: this.asOf() ? fmtDay(this.asOf()) : "–" }];
+      out.push(l ? { k: "Latest session", v: fmtDay(l.date), href: l.href } : { k: "Latest session", v: "–" });
+      out.push(this.call() ? { k: "Judge advised", cls: "mpf__advice", advice: { key: this.call(), label: this.callLabel() } } : { k: "Judge advised", v: l ? "No judgement yet" : "–" });
+      out.push(this.regime() ? { k: "Regime", dot: this.regimeDot(), v: this.regimeLabel(), href: "/regime" } : { k: "Regime", v: "–" });
+      if (this.composite()) out.push({ k: "Composite", v: this.composite() });
+      out.push({ k: "Inception", v: this.inceptionLabel() });
+      return out;
+    },
 
     // The regime served for a day: that day's, else the latest before it.
     regimeOn(/** @type {string} */ date) {
@@ -258,7 +276,24 @@ export function registerAllocationView(Alpine) {
     explorerSvg() { return this.ringSvg(); },
     explorerCenter() { return { value: "", label: "" }; },
     ringSvg() { return sessionSummary.ringSvg(this.rows().map((r) => ({ key: r.bucket, label: r.name, pct: r.target, colour: r.hue }))); },
-    ringLabel() { return `Target weights: ${this.rows().map((r) => `${r.name} ${fmtPctTrimBare(r.target)}%`).join(", ")}`; },
+    ringLabel() { return `Current weights: ${this.rows().map((r) => `${r.name} ${fmtPctTrimBare(r.target)}%`).join(", ")}`; },
+    // The explorer, as the explorer part draws it on every page
+    // (views/_parts.html, David 9 Dec 2026): the current weights, what each
+    // sleeve holds, and the swarm recommendation with its change against them.
+    explorerPart() {
+      const loaded = this.sessionsLoaded;
+      return {
+        mixCls: "mpf__mixpage", assetsCol: true,
+        ring: { svg: this.ringSvg(), aria: this.ringLabel(), total: fmtPct1(this.total()).replace(".0%", "%"), centre: "Current weights" },
+        cols: [{ label: "Current weights", tip: this.targetTip() }, { label: "Swarm recommendation", tip: partHelpers.recTip(this.avgTip()) }],
+        rows: this.compared().map((/** @type {any} */ r) => ({
+          key: r.bucket, label: r.name, hue: r.hue, pctText: fmtPct1(r.target), holds: r.holds,
+          cells: [partHelpers.curCell(r.target), loaded ? partHelpers.recCell(r.avg, r.target, r.diff) : { v: "" }],
+        })),
+        foot: { label: "Total", cells: [{ v: fmtPct1(this.total()) }, { v: loaded ? fmtPct1(this.avgTotal()) : "" }] },
+        link: this.subjectHref ? { href: this.subjectHref, label: "See all sessions" } : null,
+      };
+    },
     total() { return this.rows().reduce((s, r) => s + r.target, 0); },
     avgTotal() {
       const rows = this.compared();

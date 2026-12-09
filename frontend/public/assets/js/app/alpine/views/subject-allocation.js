@@ -15,6 +15,7 @@
 //     were set, the one target change on record.
 // With no API (the preview's fixtures, a checkout with no backend) the
 // sessions come from the shipped static archive instead.
+import { partHelpers } from "../../lib/parts.js";
 import { api, ROUTES, path } from "../../lib/api.js";
 import { helpers, camelSession, camelTake, loadArchiveSession, takeHref } from "../static-views.js";
 import { sessionSummary, bucketHue, bucketLabel, bucketRank, isRetiredBucket, BUCKET_ORDER } from "../../lib/session-summary.js";
@@ -26,9 +27,9 @@ import { RANGES, rangeAdds, rangeStart } from "../../lib/timeframe.js";
 import { changeClass, changeLabel, diffBarStyle, diffScale, fmtPctTrim, weightDelta } from "../../lib/weight-change.js";
 import { timeLeft } from "../../lib/relative-time.js";
 import { weightMap, bucketKeys, biggestMoves, largestMove, weightlessRuns, recommendationTenths, meanOfViews } from "../../lib/swarm-average.js";
-import { dateTicks } from "../../lib/model-portfolio.js";
+import { dateTicks, fmtDayTime } from "../../lib/model-portfolio.js";
 import { watchFold } from "../../lib/fold.js";
-import { riskOnShare, regimeShare, viewRisk, loadRiskModel } from "../../lib/view-risk.js";
+import { riskOnShare, regimeShare } from "../../lib/view-risk.js";
 import * as tips from "../../lib/column-tips.js";
 
 const SUBJECT_ID = "robotmoney-allocation";
@@ -415,19 +416,67 @@ export function registerSubjectAllocation(Alpine) {
       const sets = regimeShare(k);
       return sets == null ? `${lead}.` : `${lead}; the regime on the session's day, ${this.regimeName(k)}, sets ${sets}%.`;
     },
-    // Each view's risk, the swarm recommendation's and the targets' (RM-225, 2 Dec):
-    // the risk-on share and the expected yearly swing, from the weights and
-    // the covariance /optimizers publishes. The covariance is read only once
-    // a views table is on the page.
-    /** @type {any} */
-    riskModel: null,
-    riskOnTip: tips.RISK_ON_TIP,
-    swingTip: tips.SWING_TIP,
-    async loadRisk() { if (!this.riskModel) this.riskModel = await loadRiskModel(); },
-    /** @param {unknown} w @param {any} row @param {"riskOn" | "swing"} field */
-    riskCell(w, row, field) {
-      const r = viewRisk(w, row?.regimeSummary?.regime, this.riskModel);
-      return r[field] == null ? NONE : pct1(r[field]);
+    // Each view's risk-on share and expected yearly swing were columns of
+    // the views table until David's QA of 9 Dec 2026, which took them out.
+    // The model portfolio's next session, as /swarm's strip states it: a
+    // session opens as the one before it closes, so the next opens when the
+    // one collecting closes. None collecting, no date.
+    nextSessionAt() {
+      const at = this.liveRow?.windowClosesAt;
+      return at && Date.parse(at) > Date.now() ? at : null;
+    },
+    fmtDayTime(v) { return fmtDayTime(v); },
+    // The judge's call beside the recommendation, as the call part draws it
+    // on every page (views/_parts.html): Pending while the session collects,
+    // the closure when too few views were filed, else the judge, its advice,
+    // its first concern in its words, how the swarm stood, and the way to
+    // the judgement.
+    callPart() {
+      const r = this.latestRow;
+      if (this.liveRow) return { call: { key: "pending", label: "Pending" } };
+      if (!r) return null;
+      if (this.isHeld(r, this.latestTakes)) {
+        return { muted: "No swarm recommendation", before: [{ text: `A session needs at least ${this.minViews(r)} signed views; the targets in force stay as they are.` }] };
+      }
+      const name = this.judgeName(r);
+      /** @type {any[]} */
+      const after = [{ text: [this.swarmLean(r, this.latestTakes), `${this.participation(r, this.latestTakes).text} analysts filed`].filter(Boolean).join(", "), cls: "sma__lean" }];
+      if (this.riskOnLine(r)) after.push({ text: this.riskOnLine(r) });
+      const c = this.concerns(r);
+      return {
+        judge: name ? { name, href: this.judgeHref(r) } : null, call: this.advice(r),
+        said: c.length ? { title: partHelpers.inWords(name), by: partHelpers.verbatim(name, "judge"), text: c[0], cls: "sn__saidbox" } : null,
+        after, href: this.advice(r) ? this.judgementHref(r) : null,
+      };
+    },
+    // The live banner, as the live part draws it on every page (views/_parts.html).
+    liveBanner() {
+      const r = this.liveRow;
+      if (!r) return null;
+      const seats = this.analystSeatsNow();
+      const n = this.liveTakes.length;
+      /** @type {any[]} */
+      const facts = [{ k: seats ? `${n}/${Math.max(seats, n)} signed views filed` : `${n} signed views filed` }];
+      const left = this.windowLeft(r);
+      if (left) facts.push({ k: "Window closes in", v: left, title: fmtInstant(r.windowClosesAt) });
+      else if (r.windowClosesAt) facts.push({ k: "Window closed", v: fmtInstant(r.windowClosesAt) });
+      return { phase: { cls: this.phaseClass(r), label: this.phaseLabel(r) }, facts, href: this.sessionHref(r), cls: "sma__live" };
+    },
+    // The strip, as the facts part draws it on every page (views/_parts.html):
+    // the regime with its composite, the weights' last change, the sessions.
+    stripFacts() {
+      /** @type {any[]} */
+      const out = [];
+      const rs = this.latestRow?.regimeSummary;
+      if (rs?.regime) out.push({ k: "Regime", dot: partHelpers.regimeColor(rs.regime), v: this.regimeName(rs.regime) });
+      if (rs?.composite != null && Number.isFinite(Number(rs.composite))) out.push({ k: "Composite", v: Number(rs.composite).toFixed(3) });
+      if (this.targetsAsOf && this.targets) out.push({ k: "Last weights change", v: fmtDay(this.targetsAsOf), href: "/model-portfolio" });
+      if (this.published().length) out.push({ k: "Sessions", v: String(this.published().length) });
+      const first = this.firstSession();
+      if (first) out.push({ k: "First session", v: fmtDay(first) });
+      const next = this.nextSessionAt();
+      if (next) out.push({ k: "Next session", v: fmtDayTime(next) });
+      return out;
     },
     // The seated analysts who filed nothing, by name, each linked.
     /** @param {any} row */
@@ -483,6 +532,29 @@ export function registerSubjectAllocation(Alpine) {
       return meanOfViews(this.liveTakes.map((t) => weightMap(t.weights)));
     },
     /** @param {string} key */
+    // The analysts' signed views, as the views part draws them on every page
+    // (views/_parts.html), the session page's table to the column.
+    viewsTable() {
+      const cols = this.viewCols(this.leadRow(), this.leadTakes()).map((/** @type {any} */ c) => ({ key: c.key, label: c.label, hue: c.hue }));
+      const line = (/** @type {(k: string) => string} */ at) => cols.map((c) => `${c.label} ${at(c.key)}`.replace(/ /g, "\u00a0")).join(" · ");
+      const rows = this.leadTakes().map((/** @type {any} */ t) => {
+        const name = t.memberName || t.memberHandle || t.memberId;
+        const m = this.roster.find((/** @type {any} */ x) => x?.id === t.memberId || x?.handle === t.memberHandle);
+        const op = helpers.operatorName(m?.operator);
+        const href = this.takeHref(t);
+        return {
+          key: t.id, name, href: this.memberHref(t),
+          mark: helpers.memberMark(t.memberKeyFingerprint || t.memberId, name, 24, m?.avatar?.path, m?.handle),
+          operator: op || (m ? "Not stated" : "–"), operatorStated: !!op,
+          stance: String(t.stance || "").toLowerCase(), confidence: helpers.fmtPct(t.confidence),
+          weights: cols.map((c) => ({ key: c.key, text: this.takeWeight(t, c.key) })), sum: line((k) => this.takeWeight(t, k)),
+          seal: partHelpers.seal(t, helpers, href || null), view: href ? { href, aria: this.viewLabel(t, this.leadRow()) } : null,
+        };
+      });
+      const foot = this.leadW() ? { label: "Swarm recommendation", weights: cols.map((c) => ({ key: c.key, text: this.leadWeight(c.key) })), sum: line((k) => this.leadWeight(k)) } : null;
+      const failed = this.liveRow ? this.liveTakesFailed : this.latestTakesFailed;
+      return { cols, rows, foot, empty: failed ? "The signed views could not be read just now" : (this.liveRow ? "No signed views yet" : "No signed views on the record") };
+    },
     leadWeight(key) { const w = this.leadW(); return w && key in w ? pct1(w[key]) : NONE; },
     // The lead's ring and table, one explorer (lib/sleeve-explorer.js reads
     // explorerRows by name, keyed by sleeve as the ring's arcs are): a row
@@ -509,6 +581,24 @@ export function registerSubjectAllocation(Alpine) {
         };
       });
     },
+    // The explorer, as the explorer part draws it on every page
+    // (views/_parts.html): the swarm recommendation against the current
+    // weights; with no view with weights filed yet, the current weights alone.
+    explorerPart() {
+      const rows = this.explorerRows();
+      const rec = !this.noViewYet();
+      /** @type {any[]} */
+      const cols = [{ label: "Current weights", tip: this.currentTip() }];
+      if (rec) cols.push({ label: "Swarm recommendation", tip: partHelpers.recTip(this.leadTip()) });
+      return {
+        mixCls: "sma__mix", ring: { svg: this.leadRingSvg(), aria: this.leadRingLabel(), total: this.leadTotal(), centre: "Swarm recommendation" },
+        cols, note: this.noViewYet() && rows.length ? "No view with weights is filed yet." : "",
+        rows: rows.map((r) => ({
+          key: r.key, label: r.label, hue: r.hue, pctText: pct1(r.other ?? 0),
+          cells: rec ? [partHelpers.curCell(r.target), partHelpers.recCell(r.other, r.target, r.d)] : [partHelpers.curCell(r.target)],
+        })),
+      };
+    },
     // One scale for the Difference column's strips (lib/weight-change.js).
     diffScaleOf() { return diffScale(this.explorerRows().map((r) => r.d)); },
     leadRingSvg() {
@@ -516,7 +606,7 @@ export function registerSubjectAllocation(Alpine) {
     },
     leadRingLabel() {
       const w = this.leadW();
-      const what = this.liveRow ? "Swarm recommendation so far" : "Swarm recommendation";
+      const what = "Swarm recommendation";
       return w ? `${what}: ${bucketKeys([w]).map((k) => `${bucketLabel(k)} ${pct1(w[k])}`).join(", ")}` : `${what}: none yet`;
     },
     // The ring's centre at rest: its whole, or a blank before any weights.
