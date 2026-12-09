@@ -72,13 +72,17 @@ async function main() {
   // `portfolios()`, which folds a framework subject into the vault it targets
   // so the page says 3 portfolios rather than 4 subjects. Signed takes + memo
   // links render on the session DETAIL page, checked below.
+  // RM-225 rebuilt it: analysts and judges by role, and each session's
+  // stance and the judge's advice drawn by the shared parts (views/_parts.html).
   await checkView("/views/swarm.html", [
     "x-data=\"swarmView()\"",
-    "x-for=\"m in members\"",   // members table
-    "portfolios()",             // what they review
-    "publishedSessions()",      // browsable sessions list
-    "rr-hist",                  // recommendation history table, one row per session
-    "stanceColor(",             // per-take stance dots on each session
+    "x-for=\"m in analysts()\"", // analysts table
+    "x-for=\"m in judges()\"",   // judges table
+    "portfolios()",               // what they review
+    "publishedSessions()",        // browsable sessions list
+    "rr-hist",                    // recommendation history table, one row per session
+    "x-part:stance=",             // the swarm's stance on each session
+    "x-part:advice=",             // the judge's advice on each session
   ]);
   await checkView("/views/regime.html", [
     "x-data=\"regimeView()\"",
@@ -125,20 +129,25 @@ async function main() {
     "x-data=\"memberProfile()\"",
     "profile-name",  // e2e hook (spa.spec.ts asserts member name)
   ]);
-  // Session detail renders the members' signed takes + memo links and the
-  // vote chart, one dot per member (spa.spec.ts asserts #takes .rr-vote__dot;
-  // it replaced the submissions table in RM-121).
-  // The reference-faithful member-opinion cards (issue #75) must survive: one
-  // sv__take card per member with a role/lens line and a stance-confidence
-  // badge — the surface spa.spec.ts asserts against for live smoke sessions.
+  // Session detail (RM-225): one row per analyst who filed, in the shared views
+  // part, under #takes (spa.spec.ts asserts #takes .sn__views tbody tr); where
+  // they agree and differ in the spread part; the briefing in the brief part.
   await checkView("/views/swarm/session.html", [
     "x-data=\"swarmSessionDetail()\"",
-    "x-for=\"t in takes\"",  // renders the members' signed takes
-    "sv__take",              // member-opinion card (issue #75 render surface)
-    "sv__stance-badge",      // stance · confidence badge
-    "sv__take-lens",         // member role/lens line
-    "sv__memo-link",         // memoUrl rendering
-    "rr-vote__dot",          // one vote dot per member (e2e hook)
+    "id=\"takes\"",                     // the analysts' views section
+    "x-part:views=\"viewsTable()\"",    // one row per analyst who filed
+    "x-part:spread=\"spreadPart()\"",   // where they agree and differ
+    "x-part:brief=\"briefPart()\"",     // what the analysts were handed
+  ]);
+  // The shared parts those pages stamp: a views row carries the analyst's
+  // stance badge and the seal that links its receipt (swarm-receipts.spec.ts).
+  // A file, not a route's fragment (e2e-route-rename-guard.test.ts), so read locally.
+  checkLocalViewFile("_parts.html", [
+    "data-part=\"views\"",
+    "sn__views",
+    "sv__stance-badge",
+    "data-verified-badge",
+    "data-part=\"spread\"",
   ]);
 
   // Router patterns and globally registered factories keep dynamic fragments

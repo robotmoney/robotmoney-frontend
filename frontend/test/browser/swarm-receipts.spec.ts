@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { isListedSubject } from "../../public/assets/js/app/lib/allocation-subject.js";
 
 // The badge (frontend/public/views/swarm/{session,member,take}.html) is a
 // drawn mark, a one-word label, and an explanatory line shown on hover/focus.
@@ -43,7 +44,9 @@ test("public swarm take shows an exact verified badge on the session view, membe
     // considers `state === "published"` sessions) so the take we assert on the
     // session view is guaranteed to also surface on the member view below.
     // (state === "published" is now also enforced server-side above.)
-    (candidate: any) => String(candidate.date) >= "2026-07-01" && candidate.state === "published",
+    // A listed subject (the Model Portfolio): member pages show only those
+    // since 7 Dec (RM-225), so a Woon take would never reach the member view.
+    (candidate: any) => String(candidate.date) >= "2026-07-01" && candidate.state === "published" && isListedSubject(candidate.subjectId),
   )) {
     // By the session's own id: the scheduler opens a subject's next epoch the
     // moment the last one settles, so `date/subject` resolves to that day's
@@ -66,14 +69,14 @@ test("public swarm take shows an exact verified badge on the session view, membe
   const sessionBadge = page.locator(`[data-verified-badge][data-take-id="${take.id}"]`);
   await expectPositiveBadge(sessionBadge);
 
-  // 2. Public member view: the same take's badge and permalink must also render
-  // the exact positive state (issue #207 Behaviour: "On the public session AND
-  // member views each take shows a verified badge"). The permalink is the seal.
+  // 2. Public member view (RM-225): the take is a row of the analyst's record,
+  // linked to its receipt, and only an unverified one is marked ("not
+  // verified"), so a verified take's row carries no such mark.
   await page.goto(`/swarm/members/${encodeURIComponent(take.memberId)}`);
-  const memberBadge = page.locator(`.rr-take [data-verified-badge][data-take-id="${take.id}"]`);
-  await expectPositiveBadge(memberBadge);
-  await expect(memberBadge).toBeVisible();
-  await expect(memberBadge).toHaveAttribute("href", `/swarm/takes/${take.id}`);
+  const memberLink = page.locator(`#record a[href="/swarm/takes/${take.id}"]`);
+  await expect(memberLink).toBeVisible();
+  const memberRow = page.locator("#record tbody tr").filter({ has: memberLink });
+  await expect(memberRow.locator(".mb__unv")).toHaveCount(0);
 
   // 3. Per-take permalink: following the seal from the session view lands on a
   // real rendered page (not raw JSON), exact positive badge text, no negative

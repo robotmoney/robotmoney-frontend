@@ -117,7 +117,9 @@ test("renders allocation and dynamic swarm routes through Alpine", async ({ page
 
   const woon = await resolveSeededSession(page, "woon");
   await page.goto(`/swarm/sessions/${woon.id}`);
-  await expect(page.locator(".session-title")).toHaveText("Woon Treasury");
+  // RM-225: the session is titled by its day; the subject is named in the crumbs.
+  await expect(page.locator(".session-title")).not.toHaveText("");
+  await expect(page.locator(".rr-crumbs a").nth(1)).toHaveText("Woon Treasury");
   // One row per analyst who filed (RM-225's views table), keyed on the member
   // (issue #573), so a revision never adds a second row for the same member.
   const takesSection = page.locator("#takes");
@@ -144,7 +146,7 @@ test("renders allocation and dynamic swarm routes through Alpine", async ({ page
 // is shoved down when the fragment lands: measured CLS 0.53 on /skills, against
 // Google's 0.1 "good" threshold. These assert the mechanism rather than the
 // score, because a score needs a real network profile to be meaningful.
-test("an empty #view reserves a viewport of height, and stops doing so once routed", async ({ page }) => {
+test("#view reserves a viewport of height, empty and routed alike", async ({ page }) => {
   await page.goto("/");
 
   const reserved = await page.evaluate(() => {
@@ -162,8 +164,10 @@ test("an empty #view reserves a viewport of height, and stops doing so once rout
   expect(reserved).not.toBeNull();
   // Empty: at least a viewport tall, so the footer starts below the fold.
   expect(reserved!.empty).toBeGreaterThanOrEqual(reserved!.viewport);
-  // Routed: the reservation is gone, so a short route is not padded to 100vh.
-  expect(reserved!.filled).toBeLessThan(reserved!.viewport);
+  // Routed: still a screen (design-system.css, David 9 Dec 2026), so the
+  // footer waits below the fold while a short route's data lands and never
+  // jumps when it does (CLS 0.34 on a signed view before).
+  expect(reserved!.filled).toBeGreaterThanOrEqual(reserved!.viewport);
 });
 
 // The retired deposit skill's docs move to early access (RM-190), query kept
