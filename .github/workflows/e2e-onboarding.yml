@@ -1,8 +1,8 @@
-# e2e, domain 4 of 4: ONBOARDING, the real-inference admission eval (Stage 7,
+# e2e, domain 3 of 3: ONBOARDING, the real-inference admission eval (Stage 7,
 # docs/plans/onboarding-ic-workflow.md §11 R8, issue #289). A member-agent
 # container, driven by a live model, reads the onboarding skill, registers
 # through the REST API, and must reach the active roster on a freshly booted
-# LIVE stack. See e2e-lifecycle.yml for how the four e2e-*.yml domains divide
+# LIVE stack. See e2e-swarm.yml for how the three e2e-*.yml domains divide
 # the old e2e.yml, and for the CI taxonomy class and draft deferral that apply
 # here too.
 #
@@ -100,6 +100,17 @@ on:
         description: "Run the §11 R8 real-inference onboarding eval (spends real model tokens)."
         type: boolean
         default: false
+
+# Cancel superseded runs (docs/plans/ci-reduction-engineering.md, part 1): a new
+# push to a pull request cancels that PR's older run of this workflow. A push,
+# the nightly and a dispatch key their group by run id, so they never share a
+# group and are never cancelled. A `labeled` event adds the label's name to its
+# key, so adding an unrelated label never cancels a running real-inference
+# eval, and a push never cancels the eval its `real-eval` label started.
+# scripts/tests/unit/ci-concurrency.test.ts holds this block.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}{1}', github.event.pull_request.number, github.event.action == 'labeled' && format('-label-{0}', github.event.label.name) || '') || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qa/') && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qa/')) }}
 
 jobs:
   # ── change detection ───────────────────────────────────────────────────────

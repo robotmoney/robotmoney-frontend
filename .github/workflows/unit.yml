@@ -35,11 +35,33 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
+# Cancel superseded runs (docs/plans/ci-reduction-engineering.md, parts 1 and
+# 10): a new push to a pull request, or to one qa/** branch, cancels that PR's
+# or that branch's older run of this workflow. A push to main or releases-*,
+# the nightly and a dispatch key their group by run id, so they never share a
+# group and are never cancelled: GitHub cancels a waiting run when a newer one
+# joins its group, even without cancel-in-progress. scripts/tests/unit/
+# ci-concurrency.test.ts holds this block.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qa/') && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qa/')) }}
+
 jobs:
   unit:
     runs-on: ubuntu-latest
+    # actions: read lists the tree proofs (.github/actions/tree-proof).
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v4
+      # Same-tree reuse (D65, its one exception; .github/actions/tree-proof):
+      # a hit ends this job green with a link to the run that passed this tree.
+      - id: proof
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: check
+          job: unit
       # AC (issue #819): the tier's own "no Docker" claim is ENFORCED here, not
       # merely asserted in the header above and trusted to hold as the test set
       # grows. GitHub's ubuntu-latest images ship a real Docker daemon and CLI,
@@ -49,6 +71,7 @@ jobs:
       # before any test step runs means such a test fails LOUDLY ("docker:
       # command not found") instead of depending on nobody making that mistake.
       - name: Make Docker unreachable (this tier's own claim, enforced not trusted)
+        if: steps.proof.outputs.hit != 'true'
         run: |
           set -euo pipefail
           docker_bin="$(command -v docker || true)"
@@ -61,6 +84,7 @@ jobs:
             exit 1
           fi
       - uses: oven-sh/setup-bun@v2
+        if: steps.proof.outputs.hit != 'true'
         with:
           bun-version: "1.4.4"
           no-cache: true
@@ -69,19 +93,23 @@ jobs:
       # Node.js (its bin is `#!/usr/bin/env node`), which `setup-bun` does not
       # provide. Provision node so the guard exercises the real spec load path.
       - uses: actions/setup-node@v4
+        if: steps.proof.outputs.hit != 'true'
         with:
           node-version: "20"
       - name: Install root tooling
+        if: steps.proof.outputs.hit != 'true'
         run: bun install --frozen-lockfile
       # Installed BEFORE test steps: scripts/tests/ may import backend types
       # that need backend's own node_modules resolvable.
       - name: Install deps
+        if: steps.proof.outputs.hit != 'true'
         working-directory: backend
         run: bun install --frozen-lockfile
       # backend/tests/csvb-api-archive-parity.test.ts imports packages/csvb, so
       # the backend typecheck (backend-tests-typechecked.test.ts) needs csvb's
       # own dependencies resolvable too (issue 1477).
       - name: Install csvb deps
+        if: steps.proof.outputs.hit != 'true'
         working-directory: packages/csvb
         run: bun install --frozen-lockfile
       # Typecheck only. `bun run test` (the run-everything alias, `bun test
@@ -90,6 +118,7 @@ jobs:
       # own header excludes, which is why a Docker test could redden this gate.
       # `test:unit` below is the only selector this job runs.
       - name: Check root scripts
+        if: steps.proof.outputs.hit != 'true'
         run: bun run typecheck
       # The unit class must hold on a bare checkout — no Docker, no network.
       # The greps are the "exit 0 is not tested" evidence: bun's own summary must
@@ -97,12 +126,20 @@ jobs:
       # collected nothing cannot be mistaken for a green. ANSI codes are stripped
       # first because bun colours its summary even when stdout is a pipe.
       - name: Unit cost class (scripts/tests/unit)
+        if: steps.proof.outputs.hit != 'true'
         run: |
           set -o pipefail
           bun run test:unit -- --reporter=junit --reporter-outfile=/tmp/test-unit.junit.xml 2>&1 | tee /tmp/test-unit.log
           sed -E 's/\x1b\[[0-9;]*m//g' /tmp/test-unit.log > /tmp/test-unit.plain
           grep -qE '^ *[1-9][0-9]* pass$' /tmp/test-unit.plain
           grep -qE '^ *0 fail$' /tmp/test-unit.plain
+      # The unit tier finishes in under 5 minutes (docs/plans/ci-reduction-engineering.md,
+      # part 4): the run stays under 180 s and no file over 20 s. A slow test
+      # goes red the day it lands and is named here; move it to
+      # scripts/tests/integration or make it fast.
+      - name: Unit time budget (180 s total, 20 s per file)
+        if: steps.proof.outputs.hit != 'true'
+        run: bun scripts/checks/assert-junit-budget.ts /tmp/test-unit.junit.xml --total 180 --per-file 20
       # Test plan (issue #819): prove it from this job's OWN output, not
       # merely from the selector's directory scoping — a scripts/tests/
       # integration file must never actually execute inside test:unit.
@@ -126,6 +163,7 @@ jobs:
       # reporter-flag/version drift or a crashed reporter silently exits 0
       # here, having verified nothing at all.
       - name: No integration-tier file executed here (checked against the JUnit report)
+        if: steps.proof.outputs.hit != 'true'
         run: |
           if [ ! -s /tmp/test-unit.junit.xml ]; then
             echo "no JUnit report was produced by test:unit (missing or empty /tmp/test-unit.junit.xml) — cannot verify the tier boundary" >&2
@@ -141,6 +179,7 @@ jobs:
       # Issue 1421: the SDK purity/import-graph test and the JUnit guard's own
       # test ran with their full case counts, nothing skipped.
       - name: Purity and suite-guard tests ran (issue 1421)
+        if: steps.proof.outputs.hit != 'true'
         run: >-
           bun scripts/checks/assert-junit-suites.ts /tmp/test-unit.junit.xml
           scripts/tests/unit/analyst-sdk-purity.test.ts:71
@@ -148,39 +187,47 @@ jobs:
       # Issue 1498: each byte-for-byte replay sentence says that payloads
       # published before D78 replay up to rounding.
       - name: D78 replay wording test ran (issue 1498)
+        if: steps.proof.outputs.hit != 'true'
         run: >-
           bun scripts/checks/assert-junit-suites.ts /tmp/test-unit.junit.xml
           scripts/tests/unit/d78-replay-wording.test.ts:7
       - name: Analyst SDK release runner tests ran (issue 1550)
+        if: steps.proof.outputs.hit != 'true'
         run: >-
           bun scripts/checks/assert-junit-suites.ts /tmp/test-unit.junit.xml
           scripts/tests/unit/sdk-release.test.ts:42
       - name: Web content release tests ran (issue 1561)
+        if: steps.proof.outputs.hit != 'true'
         run: >-
           bun scripts/checks/assert-junit-suites.ts /tmp/test-unit.junit.xml
           scripts/tests/unit/web-release.test.ts:31
           scripts/tests/unit/check-web-tag.test.ts:9
           scripts/tests/unit/web-content-paths.test.ts:3
       - name: Web bundle pack, sign and verify tests ran (issue 1626)
+        if: steps.proof.outputs.hit != 'true'
         run: >-
           bun scripts/checks/assert-junit-suites.ts /tmp/test-unit.junit.xml
           scripts/tests/unit/web-bundle.test.ts:14
       - name: Immutable website-server config and log class tests ran (issue 1627)
+        if: steps.proof.outputs.hit != 'true'
         run: >-
           bun scripts/checks/assert-junit-suites.ts /tmp/test-unit.junit.xml
           scripts/tests/unit/smoke-compose-config.test.ts:12
           scripts/tests/unit/gate-log-inventory.test.ts:19
       - name: Web image swap tests ran (issue 1628)
+        if: steps.proof.outputs.hit != 'true'
         run: >-
           bun scripts/checks/assert-junit-suites.ts /tmp/test-unit.junit.xml
           scripts/tests/unit/smoke-web.test.ts:47
       - name: Platform boot and first-rollout tests ran (issue 1632)
+        if: steps.proof.outputs.hit != 'true'
         run: >-
           bun scripts/checks/assert-junit-suites.ts /tmp/test-unit.junit.xml
           scripts/tests/unit/stack-rolling.test.ts:17
           scripts/tests/unit/smoke-web.test.ts:47
           scripts/tests/unit/smoke-compose-config.test.ts:13
       - name: Breaking cutover tests ran (issue 1501)
+        if: steps.proof.outputs.hit != 'true'
         run: >-
           bun scripts/checks/assert-junit-suites.ts /tmp/test-unit.junit.xml
           scripts/tests/unit/release-runbook.test.ts:42
@@ -191,26 +238,35 @@ jobs:
       # preparation seam (D59), the SDK's purity and its node/ fs edge, the
       # README's commands, the SDK release checks, and the analytics docs
       # guard. Each minimum is the count measured on the branch that added it.
+      # The README's commands and the SDK release checks run in integration.yml
+      # since they spawn installs and processes (ci-reduction part 4).
       - name: Analytics engine guards ran (issue 1765)
+        if: steps.proof.outputs.hit != 'true'
         run: >-
           bun scripts/checks/assert-junit-suites.ts /tmp/test-unit.junit.xml
           scripts/tests/unit/analyst-sdk-one-row-builder.test.ts:22
           scripts/tests/unit/regime-seam-guard.test.ts:14
           scripts/tests/unit/analyst-sdk-purity.test.ts:71
-          scripts/tests/unit/analyst-sdk-readme-commands.test.ts:22
-          scripts/tests/unit/sdk-checks.test.ts:32
           scripts/tests/unit/check-docs-analytics.test.ts:12
       # Issue 1783: a kitchen-sink release that ships its own signed site bundle
       # (web: release). The platform-bundle suite drives build's version rule,
       # tag, check and publish against fakes.
       - name: Platform release site bundle tests ran (issue 1783)
+        if: steps.proof.outputs.hit != 'true'
         run: >-
           bun scripts/checks/assert-junit-suites.ts /tmp/test-unit.junit.xml
           scripts/tests/unit/platform-bundle.test.ts:23
           scripts/tests/unit/release-runbooks-doc.test.ts:8
       - name: Empty test selection is red
+        if: steps.proof.outputs.hit != 'true'
         run: |
           if bun test scripts/tests/__no_such_dir__ >/dev/null 2>&1; then
             echo "bun test over an empty selection exited 0 — 0 tests collected must never be green" >&2
             exit 1
           fi
+      - name: Record this tree's proof
+        if: success() && steps.proof.outputs.hit != 'true'
+        uses: ./.github/actions/tree-proof
+        with:
+          mode: record
+          job: unit

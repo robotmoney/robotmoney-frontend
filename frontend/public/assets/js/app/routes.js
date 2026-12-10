@@ -258,7 +258,7 @@ export function viewFor(pathname) {
     return `${VIEW_DIR}/swarm/member.html`;
   }
   // The model portfolio's own swarm page (RM-224): about the swarm, with
-  // the swarm average session by session. Every other subject reads the
+  // the swarm recommendation session by session. Every other subject reads the
   // generic page below.
   if (/^\/swarm\/subjects\/robotmoney-allocation\/?$/.test(pathname)) {
     return `${VIEW_DIR}/swarm/subject-allocation.html`;
@@ -298,5 +298,7 @@ export function viewFor(pathname) {
     return `${VIEW_DIR}/swarm/session.html`;
   }
   const clean = pathname.replace(/\/+$/, "");
+  // views/_parts.html holds the shared parts (lib/parts.js), never a page.
+  if (clean === "/_parts") return NOT_FOUND_VIEW;
   return `${VIEW_DIR}${clean}.html`;
 }

@@ -20,6 +20,11 @@ body {
   overflow-x: hidden;
 }
 
+/* The view holds at least a screen, so the footer waits below the fold
+   while a page loads, and never jumps when its content lands (CLS: 0.34 on
+   a signed view before, David, 9 Dec 2026). */
+#view { min-height: 100svh; }
+
 ::selection {
   background: var(--color-accent);
   color: var(--color-void);

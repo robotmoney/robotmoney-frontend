@@ -11,6 +11,8 @@
 import { bucketHue, bucketLabel } from "./session-summary.js";
 import { citeTitle, isKnownPage } from "../seo.js";
 import { compositeBand } from "./chart-theme.js";
+import { subjectLabel } from "./allocation-subject.js";
+import { api, ROUTES } from "./api.js";
 
 // `helpers` belongs to the SURFACE, not to this module: regimeColor and
 // regimeLabel are spread into both factories that spread this one, and so are
@@ -72,6 +74,42 @@ export function normalizeRegime(raw) {
 // and on-chain only. A session's regime record does not say which.
 export const FACTOR_IN_FROM = "2026-11-21";
 
+// Whether a session's reading averages equity factor into its composite, one
+// rule for the session and the take pages: a v0 reading always did, a ranked
+// (v5) reading always does, and otherwise the session's date decides.
+/** @param {{ v0?: boolean, rank?: number | null, date?: unknown }} [reading] */
+export function factorIn({ v0 = false, rank = null, date = "" } = {}) {
+  return Boolean(v0) || (rank !== null && rank !== undefined) || String(date || "").slice(0, 10) >= FACTOR_IN_FROM;
+}
+
+// The day's regime as the regime page serves it (David, 8 Dec 2026). A
+// session's brief and its record each kept the method of their day (Dec 2's
+// brief read Neutral on v4; its record and /regime read Risk-off), and the
+// served history was restated once on v5 (#1792), so the session and take
+// pages read the day from the series /regime draws. null when that series
+// has no row for the day, or does not answer within `waitMs`: the page then
+// falls back to the session's own reading. `since` is the earliest day the
+// read must reach back to, when the day itself is not known yet.
+/** @type {Map<number, Promise<any>>} */
+const servedAsks = new Map();
+/** @param {unknown} day @param {{ since?: unknown, waitMs?: number }} [opts] */
+export async function servedRegimeOn(day, { since = day, waitMs = 2500 } = {}) {
+  const d = String(day || "").slice(0, 10);
+  const from = String(since || d).slice(0, 10);
+  const ok = (/** @type {string} */ s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+  if (!ok(d) || !ok(from)) return null;
+  const days = Math.ceil((Date.now() - Date.parse(`${from}T00:00:00Z`)) / 86400000);
+  const range = Math.min(3650, Math.max(2, days + 2));
+  let ask = servedAsks.get(range);
+  if (!ask) {
+    ask = api.get(ROUTES.dashboards.regimeSnapshots, { range: String(range) }).catch(() => null);
+    servedAsks.set(range, ask);
+  }
+  const snap = await Promise.race([ask, new Promise((r) => setTimeout(() => r(null), waitMs))]);
+  const rows = Array.isArray(snap?.history) ? snap.history : [];
+  return rows.find((/** @type {any} */ r) => String(r?.date || "").slice(0, 10) === d && (r.regime || r.composite != null)) || null;
+}
+
 export function sessionBrief() {
   return {
     /** @type {any} */
@@ -79,7 +117,7 @@ export function sessionBrief() {
     backdropDate: "",
     // True when this reading's composite averages equity factor too. A
     // snapshot says so in its own `panels`; a session's record does not, so
-    // its date decides (FACTOR_IN_FROM), and a v0 archive reading always did.
+    // factorIn() decides: v0, a rank, or the date (FACTOR_IN_FROM).
     backdropFactorIn: false,
 
     /** @param {any} summary @param {{date?: string, v0?: boolean, panels?: string[] | null}} opts */
@@ -88,7 +126,7 @@ export function sessionBrief() {
       this.backdropDate = opts.date || "";
       this.backdropFactorIn = Array.isArray(opts.panels) && opts.panels.length
         ? opts.panels.includes("factor")
-        : Boolean(opts.v0) || String(opts.date || "").slice(0, 10) >= FACTOR_IN_FROM;
+        : factorIn({ v0: opts.v0, rank: this.backdrop?.compositeRank ?? null, date: opts.date });
       return this.backdrop;
     },
 
@@ -169,7 +207,10 @@ export function sessionBrief() {
           .map((x, i) => ({ key: `${key}-${i}`, text: x.text, href: x.href && isKnownPage(x.href) ? x.href : "" }));
       const day = (/** @type {unknown} */ v) => {
         const d = new Date(`${String(v || "").slice(0, 10)}T00:00:00Z`);
-        return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+        // "Nov 28", the site's one date form, month first (David, 4 Dec).
+        // Spelled here, not by a locale, so every page writes it alike.
+        const mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        return Number.isNaN(d.getTime()) ? "" : `${mon[d.getUTCMonth()]} ${d.getUTCDate()}`;
       };
       const human = (/** @type {unknown} */ k) => {
         const t = String(k || "").replace(/[_-]+/g, " ").trim();
@@ -232,7 +273,9 @@ export function sessionBrief() {
           const d = day(x?.date);
           const date = String(x?.date || "").slice(0, 10);
           const href = d && (sid || own) ? `/swarm/${date}/${encodeURIComponent(sid || own)}` : "";
-          return { text: sid ? `${d} · ${names[sid] || sid}` : d, href };
+          // A ref to this session's own subject is its date alone; another
+          // subject's names it.
+          return { text: sid && sid !== own ? `${d} · ${subjectLabel(sid, names[sid])}` : d, href };
         }).filter((r) => {
           const k = `${r.text}|${r.href}`;
           if (seen.has(k)) return false;
@@ -247,7 +290,7 @@ export function sessionBrief() {
       const schema = b.takeSchema && typeof b.takeSchema === "object" ? Object.keys(b.takeSchema) : [];
       if (schema.length) {
         /** @type {Record<string, string>} */
-        const said = { body: "written take", stance: "stance", confidence: "confidence", weights: "target weights" };
+        const said = { body: "written view", stance: "stance", confidence: "confidence", weights: "target weights", cites: "cites" };
         // An optional field is asked for as optional: every live schema marks
         // weights optional, on subjects whose sessions publish none.
         const optional = (/** @type {string} */ k) => Boolean(b.takeSchema[k] && typeof b.takeSchema[k] === "object" && b.takeSchema[k].optional);

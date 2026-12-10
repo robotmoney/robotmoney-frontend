@@ -90,7 +90,7 @@ describe("the advice", () => {
       release: "hold", thinly_supported: true, take_count: 2, min_takes: 3,
       concerns: ["Thinly supported: 2 takes submitted, below the minimum of 3 for this session.", "The brief went unaddressed."],
     });
-    expect(advice).toEqual({ line: "Advises: Hold · 2 takes, below the minimum of 3", reason: "2 takes, below the minimum of 3", concerns: ["The brief went unaddressed."] });
+    expect(advice).toEqual({ line: "Advises: Hold · 2 signed views, below the minimum of 3", reason: "2 signed views, below the minimum of 3", concerns: ["The brief went unaddressed."] });
   });
 
   test("one concern goes in the line; several are listed under it", () => {

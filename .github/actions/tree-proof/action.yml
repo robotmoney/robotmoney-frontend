@@ -1,0 +1,63 @@
+name: tree-proof
+description: >-
+  Same-tree reuse (docs/plans/ci-reduction-engineering.md, part 8; D65, its one
+  exception). `check` sets hit=true only when an earlier green run of this
+  repository already passed this job, and every job it requires, on the
+  identical git tree (HEAD^{tree}). The nightly and every dispatch never reuse.
+  `record` uploads this job's proof, and runs last, only on a full green run.
+  The decision is scripts/ci/tree-proof.ts; the caller must actions/checkout
+  first and give the job `actions: read`. Every step after `check` carries
+  `if: steps.proof.outputs.hit != 'true'`, so a hit concludes success, never
+  skipped (scripts/tests/unit/ci-tree-proof-wiring.test.ts).
+
+inputs:
+  mode:
+    description: "check | record"
+    required: true
+  job:
+    description: "This job's proof name, unique within the workflow (a shard names its shard)."
+    required: true
+  require:
+    description: "Space-separated other jobs whose proofs must also exist for a hit (a sharded workflow names every job in it)."
+    required: false
+    default: ""
+
+outputs:
+  hit:
+    description: "'true' when this job reuses an earlier green result for the same tree."
+    value: ${{ steps.check.outputs.hit }}
+  source:
+    description: "The run whose green result is reused, on a hit."
+    value: ${{ steps.check.outputs.source }}
+
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: "1.4.4"
+        no-cache: true
+    - id: check
+      if: inputs.mode == 'check'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PROOF_JOB: ${{ inputs.job }}
+        PROOF_REQUIRE: ${{ inputs.require }}
+      run: bun scripts/ci/tree-proof.ts check
+    - id: record
+      if: inputs.mode == 'record'
+      shell: bash
+      env:
+        PROOF_JOB: ${{ inputs.job }}
+      run: bun scripts/ci/tree-proof.ts record
+    # Retention is the repository maximum (90 days). An expired proof means a
+    # full run, which is safe.
+    - if: inputs.mode == 'record'
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.record.outputs.name }}
+        path: ${{ steps.record.outputs.dir }}
+        retention-days: 90
+        overwrite: true
+        if-no-files-found: error

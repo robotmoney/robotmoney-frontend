@@ -3754,6 +3754,15 @@ suite. The unit tier and `repo-guards` still run on every PR (they are cheap).
 - `dorny/paths-filter` moves from v3.0.2 to v4.0.3 (every workflow, one pin):
   `predicate-quantifier` first ships after v3.0.2.
 
+**Amended 2026-12-02 (docs/plans/ci-reduction-engineering.md, parts 5 and 8).**
+A push, the nightly and a dispatch are never filtered. A push to `main`,
+`releases-*` or `qa/**` may still pass a job by reuse: a job whose identical
+git tree already passed in a green run of this repository ends green with a
+link to that run (D65, its one exception). The nightly and every dispatch never
+reuse, so every suite still runs in full every night (D26). The stack workflows
+list `backend/` positively, every entry but `backend/tests/`, which no service
+runs; a backend test change runs the `backend` job alone.
+
 **Alternatives rejected.** A `skip-e2e` label (depends on memory, hides risk).
 Running e2e only after merge (backend and money-path PRs would lose their
 pre-merge bar). A single orchestrator workflow with one filter job (the
@@ -5493,15 +5502,24 @@ the axis or alignment primitives for regime inputs. Seam internals are pinned by
 > Earlier decisions and the code review notes name `e2e.yml`. That is the
 > workflow this decision replaces, so read those as the four workflows below.
 
-**Decision.** There is no `e2e.yml`. Four workflows replace it, and each is its own
+**Decision.** There is no `e2e.yml`. Three workflows replace it, and each is its own
 check with its own live stack:
 
 | Workflow | Domain | What it runs (`scripts/smoke-ci-checks.ts --check …`) |
 |---|---|---|
-| `e2e-lifecycle.yml` | the stack runs itself | `scripts/smoke-e2e.ts --attached --keep`: the scheduler, the participants, one turnover |
 | `e2e-swarm.yml` | the swarm publishes | `swarm-session`, `starter-agent`, `live-smoke`, `verify-live` |
-| `e2e-web.yml` | the web client on a live api | `frontend` (core surfaces), `browser` (the Playwright specs) |
+| `e2e-web.yml` | the web client on a live api | `frontend` (core surfaces), `browser` (the Playwright specs that need a live api) |
 | `e2e-onboarding.yml` | admission by a live model | `onboarding` (the §11 R8 real-inference sweep), opt-in |
+
+**Amended 2026-12-02 (docs/plans/ci-reduction-engineering.md, parts 2 and 3).** A
+fourth domain, `e2e-lifecycle.yml`, ran `scripts/smoke-e2e.ts --attached --keep`
+(the scheduler, the participants, one turnover). It is removed:
+`scripts/tests/integration/smoke-e2e.test.ts` runs the same script on its own boot
+and checks that each named check was reached, and every path the lifecycle filter
+listed selects `integration`. `e2e-web`'s `browser` check runs only the specs that
+need a live api (`liveSpecs()` in `scripts/web-client/static-specs.ts`); every other
+spec runs only in `web-client.yml`. `P.ci` still finds an `e2e-*` run (`e2e-swarm`,
+`e2e-web`).
 
 The setup and the teardown are shared, not copied: `.github/actions/e2e-setup`
 (toolchain, host deps, the unattended `bun smoke --local blank --migrate --seed`
@@ -5779,6 +5797,23 @@ caching around it.
 **Enforcement.** `scripts/tests/unit/ci-no-cache.test.ts`,
 `scripts/tests/unit/e2e-onboarding-eval-pr-cost.test.ts` and
 `scripts/tests/unit/member-agent-dockerfile-retries.test.ts`.
+
+**Amended 2026-12-02 (owner rule; docs/plans/ci-reduction-engineering.md,
+part 8): one exception, a green result for the identical tree.** A job whose
+git tree (`git rev-parse HEAD^{tree}`) already passed may end green with a link
+to that run instead of running again. The proof is an artifact the job uploads
+last, only on success, named for the workflow, the job and the tree. It counts
+only when its run concluded success and that run's head repository is this
+repository; a sharded job needs every proof in its workflow. Nothing is reused
+by a path subset or an input hash: any changed file, docs and CI files
+included, is a new tree and a full run. The nightly, every dispatch,
+`contract`, `docs-lint` and the other fresh-only workflows never reuse. A reused
+job concludes success, never skipped. A shard timings file
+(`.timings.json`) is committed input, not a cache. Enforcement:
+`.github/actions/tree-proof`, `scripts/ci/tree-proof.ts`,
+`scripts/tests/unit/tree-proof.test.ts`,
+`scripts/tests/unit/ci-tree-proof-wiring.test.ts` and
+`scripts/tests/unit/ci-no-cache.test.ts`.
 
 ---
 

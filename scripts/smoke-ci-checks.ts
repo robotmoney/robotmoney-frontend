@@ -9,7 +9,7 @@
 // The checks (scripts/lib/smoke-ci-check-select.ts): `swarm-session` (two live
 // sessions, the cross-role denials), `starter-agent` (with its two
 // missing-credential guards), `frontend` (the core-surface checks), `browser`
-// (the Playwright specs), `live-smoke` (the live steady-state assertions),
+// (the Playwright specs that need a live api), `live-smoke` (the live steady-state assertions),
 // `verify-live` (the product invariants, tier readonly), and `onboarding` (the
 // real-inference admission sweep, §11 R8). With no `--check` every one runs in
 // that order, `onboarding` only when ONBOARDING_REAL_EVAL=1. Every check exits
@@ -27,7 +27,8 @@ import { hostBackendUrl, instanceComposeEnv } from "./stack/config.ts";
 import { buildSmokeLifecycleComposeEnv } from "./lib/smoke-lifecycle-env.ts";
 import { instanceFlag, readStackState, selectExistingInstance, stateRoot } from "./lib/smoke-state.ts";
 import { OPERATOR_TOKEN_FILE_ENV } from "./lib/operator-token.ts";
-import { onboardingSweepModels, selectChecks, type CheckName } from "./lib/smoke-ci-check-select.ts";
+import { BROWSER_REPORT, browserCheckCommand, onboardingSweepModels, selectChecks, type CheckName } from "./lib/smoke-ci-check-select.ts";
+import { liveSpecFiles } from "./web-client/static-specs.ts";
 import {
   admissionRecord,
   ADMISSION_RECORD_FILE,
@@ -109,9 +110,13 @@ async function frontend(): Promise<void> {
   await run(["bun", "run", "scripts/smoke-frontend-check.ts"], childEnv({ BACKEND_URL: backendUrl }), "frontend checks");
 }
 
+// Only the specs that need a live api (docs/plans/ci-reduction-engineering.md,
+// part 2). web-client.yml runs every other spec with no stack. The JSON report
+// feeds e2e-web.yml's suite-count pin, so an empty selection is red.
 async function browser(): Promise<void> {
-  console.log("[ci-checks] running browser checks…");
-  await run(["bun", "run", "test:browser"], childEnv({ BACKEND_URL: backendUrl, ...operatorTokenEnv }), "browser checks");
+  const cmd = browserCheckCommand(liveSpecFiles());
+  console.log(`[ci-checks] running browser checks: ${cmd.join(" ")}`);
+  await run(cmd, childEnv({ BACKEND_URL: backendUrl, ...operatorTokenEnv, PLAYWRIGHT_JSON_OUTPUT_FILE: join(repoRoot, BROWSER_REPORT) }), "browser checks");
 }
 
 async function liveSmoke(): Promise<void> {

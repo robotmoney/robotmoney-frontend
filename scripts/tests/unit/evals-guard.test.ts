@@ -152,7 +152,7 @@ describe("real-inference evals stay OFF the per-PR trigger", () => {
 
   // ── negative controls: the assertion above must be able to FAIL ───────────
   test("FIRES when an eval target is wired into a per-PR e2e workflow", () => {
-    const e2e = readFileSync(join(wfDir, "e2e-lifecycle.yml"), "utf8").replace("bun --no-env-file scripts/smoke-e2e.ts --attached --keep", "bun run eval");
+    const e2e = readFileSync(join(wfDir, "e2e-swarm.yml"), "utf8").replace("bun --no-env-file scripts/smoke-ci-checks.ts --check verify-live", "bun run eval");
     const offenders = evalRunsUnderPullRequest(e2e);
     expect(offenders).toHaveLength(1);
     expect(offenders[0]).toContain("bun run eval");

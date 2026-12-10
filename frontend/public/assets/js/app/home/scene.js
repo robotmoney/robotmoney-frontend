@@ -30,10 +30,13 @@ export function createMonument({ canvasRender, fg, still = null, img, quiet, mem
     fg.width = Math.round(W * dpr); fg.height = Math.round(H * dpr);
     render?.resize(W, H);
     // The still sits exactly where the lit plate will, so the hand-over is
-    // invisible.
+    // invisible. Its box stays the stage's (inset 0, object-fit: cover, the
+    // same scale coverFit takes) and only the picture moves inside it, so
+    // placing it is no layout shift (it measured CLS 0.30 on a phone when its
+    // box moved, 9 Dec 2026).
     if (still) {
       const f = coverFit(W, H, narrow);
-      Object.assign(still.style, { left: `${f.ox}px`, top: `${f.oy}px`, width: `${f.dw}px`, height: `${f.dh}px` });
+      still.style.objectPosition = `${Math.round(f.ox)}px ${Math.round(f.oy)}px`;
     }
   }
 

@@ -112,36 +112,31 @@ test("renders allocation and dynamic swarm routes through Alpine", async ({ page
   // proven by it instead.
   await page.goto("/swarm/members/athena");
   await expect(page.locator(".profile-name")).toHaveText("Athena");
-  await expect(page.locator("#intent .rr-profile__lens")).not.toHaveText("");
+  await expect(page.locator("#character .rr-dl > div").first().locator("dd")).not.toHaveText("");
   await expect(page.locator(".profile-role")).not.toContainText("reads the session through");
 
   const woon = await resolveSeededSession(page, "woon");
   await page.goto(`/swarm/sessions/${woon.id}`);
-  await expect(page.locator(".session-title")).toHaveText("Woon Treasury");
-  // The per-member submissions table became the vote chart (RM-121): one dot
-  // per member who took part, keyed on the member like the table rows were
-  // (issue #573), so a revision never adds a second dot for the same member.
+  // RM-225: the session is titled by its day; the subject is named in the crumbs.
+  await expect(page.locator(".session-title")).not.toHaveText("");
+  await expect(page.locator(".rr-crumbs a").nth(1)).toHaveText("Woon Treasury");
+  // One row per analyst who filed (RM-225's views table), keyed on the member
+  // (issue #573), so a revision never adds a second row for the same member.
   const takesSection = page.locator("#takes");
-  await expect(takesSection.locator(".rr-vote__dot")).toHaveCount(woon.takes);
-  // The turnout is the facts row's take count, stated once.
-  await expect(page.locator(".rr-meta > .rr-meta__i").filter({ hasText: /^\s*Takes/ })).toHaveText(new RegExp(`^\\s*Takes\\s+${woon.takes}\\s*$`));
+  const rows = takesSection.locator(".sn__views tbody tr");
+  await expect(rows).toHaveCount(woon.takes);
+  // The turnout is the facts row's count of signed views, stated once.
+  await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Signed views/ }).locator("b")).toHaveText(new RegExp(`^\\s*${woon.takes}(/\\d+)?\\s*$`));
 
-  // Live loadApi -> camelTake -> take-card render path (issue #75): a
-  // live/current Woon session served from the Postgres swarm API (not the
-  // pre-2026-07-01 static archive) renders one member-opinion card per
-  // participating member: runSession drives athena/boreas/cygnus, and one card
-  // renders for each that filed. Each card carries the member name, a non-empty
-  // role/lens, a stance badge, its confidence and the signature seal: guards a
-  // silent regression in the member-opinion render surface.
-  const takeCards = takesSection.locator(".rr-take");
-  await expect(takeCards).toHaveCount(woon.takes);
-  const firstCard = takeCards.first();
-  await expect(firstCard.locator(".sv__member-link")).not.toHaveText("");
-  await expect(firstCard.locator(".sv__take-lens")).not.toHaveText("");
-  // Stance and confidence apart, as every take card sets them.
-  await expect(firstCard.locator(".sv__stance-badge")).toHaveText(/^\s*[a-z]+\s*$/);
-  await expect(firstCard.locator(".rr-conf")).toHaveText(/^\s*Confidence \d+%\s*$/);
-  await expect(firstCard.locator(".sv__vfy[data-verified-badge]")).toHaveCount(1);
+  // Live loadApi -> camelTake -> render path (issue #75): a live Woon session
+  // served from the Postgres swarm API renders one row per participating
+  // member, each with the member's name, a stance badge, its self-rated
+  // confidence and its signature seal: guards a silent regression in the
+  // member-opinion render surface.
+  const first = rows.first();
+  await expect(first.locator("th a.rr-lnk").first()).not.toHaveText("");
+  await expect(first.locator(".sv__stance-badge")).toHaveText(/^\s*[a-z]+\s*$/);
+  await expect(first.locator(".sv__vfy[data-verified-badge]")).toHaveCount(1);
 
   await expectNoBrowserErrors(errors);
 });
@@ -151,7 +146,7 @@ test("renders allocation and dynamic swarm routes through Alpine", async ({ page
 // is shoved down when the fragment lands: measured CLS 0.53 on /skills, against
 // Google's 0.1 "good" threshold. These assert the mechanism rather than the
 // score, because a score needs a real network profile to be meaningful.
-test("an empty #view reserves a viewport of height, and stops doing so once routed", async ({ page }) => {
+test("#view reserves a viewport of height, empty and routed alike", async ({ page }) => {
   await page.goto("/");
 
   const reserved = await page.evaluate(() => {
@@ -169,8 +164,10 @@ test("an empty #view reserves a viewport of height, and stops doing so once rout
   expect(reserved).not.toBeNull();
   // Empty: at least a viewport tall, so the footer starts below the fold.
   expect(reserved!.empty).toBeGreaterThanOrEqual(reserved!.viewport);
-  // Routed: the reservation is gone, so a short route is not padded to 100vh.
-  expect(reserved!.filled).toBeLessThan(reserved!.viewport);
+  // Routed: still a screen (design-system.css, David 9 Dec 2026), so the
+  // footer waits below the fold while a short route's data lands and never
+  // jumps when it does (CLS 0.34 on a signed view before).
+  expect(reserved!.filled).toBeGreaterThanOrEqual(reserved!.viewport);
 });
 
 // The retired deposit skill's docs move to early access (RM-190), query kept

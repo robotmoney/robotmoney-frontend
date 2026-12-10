@@ -84,7 +84,7 @@ test("/changelog is a shipped-work log, not a roadmap", async ({ page }) => {
 
   await expect(frame.locator("h1.cl__h1")).toHaveText("Changelog");
   await expect(frame.getByRole("heading", { name: /roadmap/i })).toHaveCount(0);
-  await expect(frame.locator(".cl__entry")).toHaveCount(51);
+  await expect(frame.locator(".cl__entry")).toHaveCount(52);
   // What is coming is the Next release block, not a callout of its own.
   await expect(frame.locator(".cl__now")).toHaveCount(0);
   // The changelog is under Docs; the nav's button is Deposit (David, 4 Dec, RM-224).
@@ -124,9 +124,9 @@ test("the in-progress chip sits on the Next release heading, its only colour", a
     const doc = iframe.contentDocument!;
     const cs = (el: Element) => win.getComputedStyle(el as HTMLElement);
     const probe = doc.createElement("span");
-    probe.style.color = "var(--color-warm)";
+    probe.style.color = "var(--color-text-soft)";
     doc.body.appendChild(probe);
-    const warm = cs(probe).color;
+    const soft = cs(probe).color;
     probe.remove();
     const head = doc.querySelector('.cl__month-h[data-release="pending"]');
     const chip = head?.querySelector(".cl__next-chip");
@@ -137,9 +137,9 @@ test("the in-progress chip sits on the Next release heading, its only colour", a
     const hb = head.getBoundingClientRect();
     const cb = chip.getBoundingClientRect();
     return {
-      warm,
-      headColor: cs(head).color,
+      soft,
       chipColor: cs(chip).color,
+      headColor: cs(head).color,
       beforeW: parseFloat(before.width),
       beforeH: parseFloat(before.height),
       // The chip sits inside the heading's box, not under it on a desktop.
@@ -148,10 +148,12 @@ test("the in-progress chip sits on the Next release heading, its only colour", a
     };
   });
 
-  expect(styles.chipColor).toBe(styles.warm);
-  expect(styles.headColor).not.toBe(styles.warm);
-  expect(styles.beforeW).toBe(6);
-  expect(styles.beforeH).toBe(6);
+  // The in-progress mark every session in progress wears (David, 9 Dec
+  // 2026, option B): three 4px squares lighting in turn, in the chip's soft
+  // tone, no hue.
+  expect(styles.chipColor).toBe(styles.soft);
+  expect(styles.beforeW).toBe(18);
+  expect(styles.beforeH).toBe(4);
   expect(styles.inside).toBe(true);
   for (const shadow of styles.boxShadow) {
     expect(shadow === "none" || shadow === "").toBe(true);
@@ -163,7 +165,7 @@ test("the tag filter hides entries that do not carry the tag", async ({ page }) 
 
   // In the page, not the nav: the nav has a Swarm button of its own (RM-124).
   const swarm = frame.locator("#view").getByRole("button", { name: "Swarm", exact: true });
-  await expect(frame.locator(".cl__count")).toHaveText("51 releases");
+  await expect(frame.locator(".cl__count")).toHaveText("52 releases");
   await swarm.click();
   await expect(swarm).toHaveAttribute("aria-pressed", "true");
   await expect(frame.locator(".cl__count")).toHaveText(/\d+ releases in Swarm/);
@@ -180,7 +182,7 @@ test("the tag filter hides entries that do not carry the tag", async ({ page }) 
 
   await swarm.click();
   await expect(swarm).toHaveAttribute("aria-pressed", "false");
-  await expect(frame.locator(".cl__count")).toHaveText("51 releases");
+  await expect(frame.locator(".cl__count")).toHaveText("52 releases");
 });
 
 // Merged work that is not in production yet sits in one block on top of the
@@ -304,7 +306,7 @@ test("the tag filter counts pending entries with the rest", async ({ page }) => 
     expect(seen.headings).toBe(0);
     await expect(frame.locator(".cl__count")).toHaveText(`${seen.tagged} releases in ${name}`);
     await button.click();
-    await expect(frame.locator(".cl__count")).toHaveText("51 releases");
+    await expect(frame.locator(".cl__count")).toHaveText("52 releases");
   }
 });
 

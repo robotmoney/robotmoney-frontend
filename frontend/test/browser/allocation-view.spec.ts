@@ -1,7 +1,7 @@
 // Render spec for /model-portfolio (RM-224): the page about the TARGETS.
 //
 // It reads the allocation DTO (the targets in force and their asOf) and the
-// allocation subject's published sessions (the swarm average, the judge's
+// allocation subject's published sessions (the swarm recommendation, the judge's
 // calls, the regime), and nothing else: the house book (wallet-balances /
 // wallet-sleeves, RM-103) is asserted absent as a REQUEST, and the vaults
 // moved to /vault. Every API read is stubbed here; the session archive index
@@ -10,7 +10,7 @@
 // Assertions are on the RENDERED page: text and computed styles.
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
-import { navigate } from "./navigation.ts";
+import { expectReachable, navigate } from "./navigation.ts";
 
 // lib/chart-theme.js CATEGORICAL, as the browser reports it, written out so a
 // silent palette edit shows up here as a failing render.
@@ -112,8 +112,18 @@ async function stub(page: Page, { dto, rows }: { dto?: unknown | null; rows?: un
   const json = (payload: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(payload) });
   await page.route("**/api/dashboards/allocation", (route) =>
     (dto === null ? route.fulfill({ status: 503, body: "down" }) : route.fulfill(json(dto ?? framework()))));
-  await page.route("**/api/swarm/sessions**", (route) =>
-    (rows === null ? route.fulfill({ status: 503, body: "down" }) : route.fulfill(json({ sessions: rows ?? sessions(), nextCursor: null }))));
+  await page.route("**/api/swarm/sessions**", (route) => {
+    if (rows === null) return route.fulfill({ status: 503, body: "down" });
+    // A session's record, for the views its recommendation counts: six with
+    // weights and one without, which the count leaves out (RM-225 round 4).
+    const id = new URL(route.request().url()).pathname.split("/api/swarm/sessions/")[1];
+    if (id) {
+      const takes = [...Array.from({ length: 6 }, (_, i) => ({ id: `t${i}`, memberId: `m${i}`, memberName: `Analyst ${i}`, weights: [{ bucket: "conservative_defi_yield", weight: 0.5 }] })),
+        { id: "t6", memberId: "m6", memberName: "Analyst 6", weights: null }];
+      return route.fulfill(json({ session: (rows ?? sessions()).find((s) => (s as { id?: string }).id === id) ?? null, takes }));
+    }
+    return route.fulfill(json({ sessions: rows ?? sessions(), nextCursor: null }));
+  });
   // The regime feed too, or the page reads the live stack's: an answer that
   // names no methodology is not used, so the latest session's regime stands.
   // A test that serves a v5 regime routes it after this, and its route wins.
@@ -140,7 +150,7 @@ async function open(page: Page) {
   await expect(page.locator(".mpf__targets tbody tr").first()).toBeVisible();
 }
 
-const fact = (page: Page, label: string) => page.locator(".mpf__meta .rr-meta__i").filter({ hasText: label });
+const fact =(page: Page, label: string) => page.locator(".mpf__meta .rr-meta__i").filter({ hasText: label });
 
 test("the page reads the targets and the sessions, never the house book (RM-103)", async ({ page }) => {
   const errors = failOnBrowserErrors(page);
@@ -164,23 +174,23 @@ test("the page reads the targets and the sessions, never the house book (RM-103)
   expect(errors).toEqual([]);
 });
 
-test("the targets table sets the swarm average against the targets in force", async ({ page }) => {
+test("the targets table sets the swarm recommendation against the targets in force", async ({ page }) => {
   await stub(page);
   await open(page);
   const rows = page.locator(".mpf__targets tbody tr");
-  await expect(rows.locator("th > span")).toHaveText(["Risk-off assets", "Crypto", "US equities", "Gold"]);
+  await expect(rows.locator("th .rr-x__pick")).toHaveText(["Risk-off assets", "Crypto", "US equities", "Gold"]);
   await expect(rows.locator("td.mpf__holds")).toHaveText([
     "USDC lent on Aave, Morpho, Compound, Sky", "BTC and ETH, half each", "S&P 500", "The gold price (GLD)",
   ]);
   const col = (i: number) => rows.locator(`td:nth-of-type(${i})`);
   await expect(col(2)).toHaveText(["50.0%", "7.0%", "29.0%", "14.0%"]);
-  await expect(col(3)).toHaveText(["54.3%", "5.0%", "23.0%", "17.7%"]);
-  await expect(col(4)).toHaveText(["+4.3%", "−2.0%", "−6.0%", "+3.7%"]);
+  // The recommendation's change against the current weights beside it (9 Dec).
+  await expect(col(3)).toHaveText(["54.3% +4.3%", "5.0% −2.0%", "23.0% −6.0%", "17.7% +3.7%"]);
   // A sleeve's name holds one line beside what it holds.
-  const heights = await rows.locator("th > span").evaluateAll((els) => els.map((e) => e.getClientRects().length));
+  const heights = await rows.locator("th .rr-x__pick").evaluateAll((els) => els.map((e) => e.getClientRects().length));
   expect(heights).toEqual([1, 1, 1, 1]);
   await expect(page.locator(".mpf__targets tfoot")).toContainText("100.0%");
-  await expect(page.locator(".mpf__targets thead th")).toHaveText(["Sleeve", "Assets", /^Current/, /^Swarm average/, /^Difference/]);
+  await expect(page.locator(".mpf__targets thead th")).toHaveText(["Sleeve", "Assets", /^Current/, /^Swarm recommendation/]);
 
   // Each sleeve wears its own hue, square: an identity, not a reading.
   const swatches = await rows.locator("th i").evaluateAll((els) => els.map((e) => {
@@ -192,11 +202,12 @@ test("the targets table sets the swarm average against the targets in force", as
   for (const s of swatches) { expect(s.w).toBeGreaterThan(5); expect(s.radius).toBe("0px"); }
 
   // The definitions are the header words' own tips, two lines at most.
-  const tip = page.locator(".mpf__targets thead .rm-tip").filter({ hasText: "Difference" });
+  const tip = page.locator(".mpf__targets thead .rm-tip").filter({ hasText: "Current weights" });
   await tip.locator(".rm-tip__btn").hover();
-  await expect(tip.locator(".rm-tip__bub")).toHaveText("Swarm average minus current target: 50.0% to 54.3% is +4.3%.");
+  // One sentence per column, as every page words it (lib/column-tips.js).
+  await expect(tip.locator(".rm-tip__bub")).toHaveText(/^The weights in force/);
   await expect(page.locator(".mpf__targets thead .rm-tip__bub").nth(1)).toHaveText(
-    "From the session of Nov 29, 2026: the mean of the weights the 6 analysts filed.");
+    "The mean of the six signed views' weights from the session of Nov 29, 2026, sleeve by sleeve. Each view counts the same.");
 
   // Under the table only the way to every session: the facts strip and the
   // history already carry the advice, so no sentence narrates it (David, 2 Dec).
@@ -205,17 +216,17 @@ test("the targets table sets the swarm average against the targets in force", as
   // centre naming it (David, 4 Dec).
   const ring = page.locator(".mpf__ring");
   await expect(ring.locator('circle[data-mark="series"]').first()).toHaveCSS("animation-name", "mpf-arc");
-  await expect(ring.locator("figcaption")).toHaveText(/100%\s*Targets/);
+  await expect(ring.locator("figcaption")).toHaveText(/100%\s*Current weights/);
   await rows.nth(2).hover();
   await expect(ring).toHaveClass(/is-hot/);
   await expect(ring.locator("figcaption")).toHaveText(/29\.0%\s*US equities/);
   await expect(ring.locator("circle.is-muted")).toHaveCount(3);
   await expect(rows.nth(0)).toHaveClass(/is-dim/);
   await page.mouse.move(0, 0);
-  await expect(ring.locator("figcaption")).toHaveText(/100%\s*Targets/);
+  await expect(ring.locator("figcaption")).toHaveText(/100%\s*Current weights/);
   await expect(ring.locator("circle.is-muted")).toHaveCount(0);
 
-  await expect(page.locator("#targets .mpf__more a")).toHaveText("All sessions");
+  await expect(page.locator("#targets .mpf__more a")).toHaveText("See all sessions");
   await expect(page.locator("#targets .mpf__more a")).toHaveAttribute("href", "/swarm/subjects/robotmoney-allocation");
   await expect(page.locator("#targets")).not.toContainText("none was applied");
 });
@@ -223,14 +234,14 @@ test("the targets table sets the swarm average against the targets in force", as
 test("the facts strip reads the latest session, its advice and its regime", async ({ page }) => {
   await stub(page);
   await open(page);
-  await expect(fact(page, "In force since").locator("b")).toHaveText("Nov 4, 2026");
+  await expect(fact(page, "Last weights change").locator("b")).toHaveText("Nov 4, 2026");
   // The strip carries the date; the section heads do not repeat it.
   await expect(page.locator("#targets .rr-sec__aside, #performance .rr-sec__aside")).toHaveCount(0);
   await expect(fact(page, "Latest session").locator("a")).toHaveText("Nov 29, 2026");
   const badge = fact(page, "Judge advised").locator(".rr-advice-badge");
   await expect(badge).toHaveText("Hold");
   await badge.hover();
-  await expect(fact(page, "Judge advised").locator(".rm-tip__bub")).toHaveText("The judge advised keeping the current targets.");
+  await expect(fact(page, "Judge advised").locator(".rm-tip__bub")).toHaveText("Update: adopt the swarm recommendation as the weights. Hold: keep the weights in force.");
   await expect(fact(page, "Regime").locator("a")).toHaveText("Neutral");
   // A reading is a round dot.
   const dot = await fact(page, "Regime").locator("i").evaluate((e) => [getComputedStyle(e).borderRadius, e.getBoundingClientRect().width]);
@@ -276,45 +287,29 @@ test("target history steps between the changes the briefs record, with the judge
     const cs = getComputedStyle(e); const r = e.getBoundingClientRect();
     return { bg: cs.backgroundColor, w: r.width, radius: cs.borderRadius };
   });
-  expect(dot.bg).toBe("rgb(255, 122, 41)");
+  // Update's point is the advice chip's dot (C1, 9 Dec 2026): orange is loss.
+  expect(dot.bg).toBe("rgb(0, 229, 255)");
   expect(dot.w).toBeLessThanOrEqual(12);
   expect(dot.radius).toBe("50%");
   await expect(hist.locator(".rr-area__legend .rm-tip")).toHaveCount(0);
 
-  // Each change is a date tab with a rule through the bands. Nothing is open
-  // at first: Target changes leads, and a row opens its change under it as
-  // the swarm pages compare weights: the targets before and after as the
-  // same bar twice, then each sleeve's change (David, 4 Dec). No buttons: the
-  // row opens and closes it.
+  // Each change is a date tab with a rule through the bands. No change opens
+  // under its row (David, 9 Dec 2026): a tab or a row marks the change, and
+  // the row's day links to the session that shows it in full.
   const marks = hist.locator(".mpf__mark");
   await expect(marks).toHaveText(["Jun 2", "Nov 4"]);
   await expect(hist.locator('.mpf__mark[aria-pressed="true"]')).toHaveCount(0);
-  const card = page.locator(".mpf__chg:not(.is-folding)");
-  await expect(card).toHaveCount(0);
-  const row = (d: string) => hist.locator(".mpf__changes .mpf__rowpick", { hasText: d });
-  await row("Nov 4, 2026").click();
-  await expect(row("Nov 4, 2026")).toHaveAttribute("aria-expanded", "true");
-  await expect(hist.locator(".mpf__changes tbody.is-open .mpf__detailrow .mpf__chg")).toHaveCount(1);
+  await expect(page.locator(".mpf__chg, .mpf__detailrow, .mpf__rowpick")).toHaveCount(0);
+  const nov4 = hist.locator(".mpf__changes tr.mpf__chgrow").filter({ hasText: "Nov 4, 2026" });
+  await expect(nov4.locator("td.q")).toHaveText(["50.0%", "–", "7.0%", "29.0%", "14.0%"]);
+  await expect(nov4.locator("th a")).toHaveAttribute("href", /^\/swarm\//);
+  await nov4.locator("td").first().click();
+  await expect(nov4).toHaveClass(/is-on/);
   await expect(marks.nth(1)).toHaveAttribute("aria-pressed", "true");
   await expect(hist.locator(".mpf__rule.is-on")).toHaveCount(1);
-  // After solid and first; Before under it at the comparison's 40% (David, 4 Dec).
-  await expect(card.locator(".rm-mix__k")).toHaveText(["After", "Before"]);
-  await expect(card.locator(".rm-mix__bar").nth(0)).toHaveAttribute("aria-label", "After: Risk-off assets 50.0%, Crypto 7.0%, US equities 29.0%, Gold 14.0%");
-  await expect(card.locator(".rm-mix__bar").nth(1)).toHaveAttribute("aria-label", "Before: Risk-off assets 95.0%, Small Cap Tokens 5.0%");
-  await expect(card.locator(".rm-mix__row").nth(1)).toHaveClass(/rm-mix__row--cmp/);
-  await expect(card.locator(".rm-mix__bar").nth(0).locator(".rm-mix__seg")).toHaveText(["50.0%", "7.0%", "29.0%", "14.0%"]);
-  // Each sleeve's weight before and after, then its change.
-  await expect(card.locator(".mpf__chgfigs > span")).toHaveText([
-    /Risk-off assets\s*95\.0% → 50\.0%\s*−45\.0%/, /Small Cap Tokens\s*5\.0% → 0\.0%\s*−5\.0%/, /Crypto\s*0\.0% → 7\.0%\s*\+7\.0%/,
-    /US equities\s*0\.0% → 29\.0%\s*\+29\.0%/, /Gold\s*0\.0% → 14\.0%\s*\+14\.0%/,
-  ]);
-  await expect(card.locator("button")).toHaveCount(0);
-  // Each segment is the sleeve's own hue, a declared series mark.
-  const segs = await card.locator(".rm-mix__bar").nth(0).locator(".rm-mix__seg").evaluateAll((els) => els.map((e) => getComputedStyle(e).backgroundColor));
-  expect(segs).toEqual(SLEEVE_RGB);
-  // A second click closes it.
-  await row("Nov 4, 2026").click();
-  await expect(card).toHaveCount(0);
+  // A second click lets it go.
+  await nov4.locator("td").first().click();
+  await expect(nov4).not.toHaveClass(/is-on/);
 
   // The readout under the pointer: the day, the targets in force, the advice.
   const plot = hist.locator(".rr-area__plot");
@@ -325,28 +320,26 @@ test("target history steps between the changes the briefs record, with the judge
   await page.mouse.move(0, 0);
   await expect(hist.locator(".mpf__tip")).toHaveCount(0);
 
-  // Arrow keys on the plot open the latest change, then step; the first one
-  // was set, not changed: one bar, each sleeve's weight.
+  // Arrow keys on the plot mark the latest change, then step: the row they
+  // mark is the change's (none opens under it, David, 9 Dec 2026).
+  const on = hist.locator(".mpf__changes tr.mpf__chgrow.is-on");
   await plot.focus();
   await page.keyboard.press("ArrowLeft");
-  await expect(card).toHaveAttribute("aria-label", "Targets changed Nov 4, 2026");
+  await expect(on).toContainText("Nov 4, 2026");
   await page.keyboard.press("ArrowLeft");
-  await expect(card).toHaveAttribute("aria-label", "Targets set Jun 2, 2026");
-  await expect(card.locator(".rm-mix__k")).toHaveText(["Targets"]);
-  await expect(card.locator(".mpf__chgfigs > span")).toHaveText([/Risk-off assets\s*95\.0%/, /Small Cap Tokens\s*5\.0%/]);
+  await expect(on).toContainText("Jun 2, 2026");
   await page.keyboard.press("ArrowRight");
-  await expect(card).toHaveAttribute("aria-label", "Targets changed Nov 4, 2026");
-  // Escape closes it.
+  await expect(on).toContainText("Nov 4, 2026");
+  // Escape lets it go.
   await page.keyboard.press("Escape");
-  await expect(card).toHaveCount(0);
-  // A date tab opens its change in the table.
+  await expect(on).toHaveCount(0);
+  // A date tab marks its change in the table.
   await marks.nth(0).click();
-  await expect(card).toHaveAttribute("aria-label", "Targets set Jun 2, 2026");
-  await expect(row("Jun 2, 2026")).toHaveAttribute("aria-expanded", "true");
-  await expect(hist.locator(".mpf__changes tbody tr.is-on")).toHaveCount(1);
+  await expect(on).toHaveCount(1);
+  await expect(on).toContainText("Jun 2, 2026");
   await plot.focus();
   await page.keyboard.press("Escape");
-  await expect(card).toHaveCount(0);
+  await expect(on).toHaveCount(0);
 
   // A range opens on the targets in force at its start.
   await hist.locator(".rm-chip", { hasText: "1M" }).click();
@@ -375,7 +368,7 @@ test("performance keeps its frame with no series, and its line rules hold", asyn
   await open(page);
   const perf = page.locator("#performance");
   await expect(perf.locator(".rm-nodata .rm-nodata__h")).toHaveText("No data yet");
-  await expect(perf.locator(".rm-nodata .rr-empty__t")).toHaveText("Targets in force since Nov 4, 2026");
+  await expect(perf.locator(".rm-nodata .rr-empty__t")).toHaveText("Weights in force since Nov 4, 2026");
   const frame = await perf.locator(".rm-nodata").boundingBox();
   expect(frame!.height).toBeGreaterThan(250);
   await expect(perf.locator("tbody td")).toHaveText(Array(12).fill("–"));
@@ -402,8 +395,11 @@ test("with no v5 regime served, the latest session's regime is read; targets new
   });
   await stub(page, { rows });
   await open(page);
-  await expect(page.locator(".mpf__changed .mpf__status")).toHaveText("The targets changed on Nov 4, 2026.");
+  await expect(page.locator(".mpf__changed .mpf__status")).toHaveText("The weights changed on Nov 4, 2026.");
   await expect(page.locator(".mpf__changed tbody tr").first()).toHaveText(/Risk-off assets\s*95\.0%\s*50\.0%\s*−45\.0%/);
+  // The Change column draws the signed strip, as every comparison table does.
+  await expect(page.locator(".mpf__changed thead th")).toHaveText(["Sleeve", "Before", "After", "Change"]);
+  await expect(page.locator(".mpf__changed tbody tr").first().locator(".rm-dcell .alp__mv")).toHaveClass(/\bdown\b/);
   await expect(page.locator(".mpf__meta .rr-meta__i").filter({ hasText: "Regime" })).toContainText("Risk-off");
   // No sentence above the table restates the regime (David, 2 Dec).
   await expect(page.locator("#targets")).not.toContainText("sets 5% in risk-on assets");
@@ -474,7 +470,7 @@ test("the sessions down: history and changes say so, never a partial record", as
   await expect(hist.locator(".rm-nodata")).toContainText("The target history could not be loaded");
   await expect(hist.locator(".rm-nodata .rr-btn")).toHaveText("Try again");
   await expect(hist.locator(".mpf__mark")).toHaveCount(0);
-  await expect(hist.locator(".mpf__changes tbody tr")).toHaveText(["The target changes could not be loaded"]);
+  await expect(hist.locator(".mpf__changes tbody tr")).toHaveText(["The changes could not be loaded"]);
   await expect(page.locator("section.mpf")).not.toContainText("First targets");
   await expect(fact(page, "Inception").locator("b")).toHaveText("–");
 });
@@ -491,10 +487,10 @@ test("arrow keys on a marker move the selection and the focus together", async (
   await page.keyboard.press("ArrowLeft");
   await expect(marks.nth(0)).toBeFocused();
   await expect(marks.nth(0)).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(".mpf__chg:not(.is-folding)")).toHaveAttribute("aria-label", "Targets set Jun 2, 2026");
+  await expect(page.locator(".mpf__changes tr.mpf__chgrow.is-on")).toContainText("Jun 2, 2026");
   await page.keyboard.press("ArrowRight");
   await expect(marks.nth(1)).toBeFocused();
-  await expect(page.locator(".mpf__chg:not(.is-folding)")).toHaveAttribute("aria-label", "Targets changed Nov 4, 2026");
+  await expect(page.locator(".mpf__changes tr.mpf__chgrow.is-on")).toContainText("Nov 4, 2026");
 });
 
 test("how the weights are set: the regime, an optimizer, then the swarm and the judge", async ({ page }) => {
@@ -502,11 +498,11 @@ test("how the weights are set: the regime, an optimizer, then the swarm and the 
   await open(page);
   const how = page.locator("#how");
   await expect(how.locator("h3")).toHaveText([
-    "The regime sets the risk-on share", "An optimizer splits it", "The swarm recommends, the judge decides",
+    "The regime sets the risk-on share", "An optimizer splits it", "The swarm recommends, the judge advises",
   ]);
   await expect(how).toContainText("first trading day of each month");
-  await expect(how.locator('a[href="/regime"]')).toHaveText("Regime");
-  await expect(how.locator('a[href="/optimizers"]')).toHaveText("Optimizers");
+  await expect(how.locator('a[href="/regime"]')).toHaveText("See the regime");
+  await expect(how.locator('a[href="/optimizers"]')).toHaveText("See the optimizers");
   await expect(page.locator(".a2-hero__lede")).toContainText("an optimizer splits it");
   // No step narrates a signer: the model portfolio's targets move on Update (#1813).
   await expect(how).not.toContainText("signers");
@@ -592,18 +588,68 @@ test("on a phone what a sleeve holds folds under its name, a change opens from i
   await open(page);
   await expect(page.locator(".mpf__targets td.mpf__holds").first()).toBeHidden();
   await expect(page.locator(".mpf__targets .mpf__holds-sm").first()).toBeVisible();
-  // No stepping buttons: the table is the way in. It keeps the date and the
-  // largest change; the opened change's bars carry the weights, and its
-  // first session folds into it.
+  // No stepping buttons and no change opened under a row (David, 9 Dec
+  // 2026): the table fits its column.
   await expect(page.locator(".mpf__step")).toHaveCount(0);
   await expect(page.locator("#history .mpf__changes thead th:visible")).toHaveText(["In force from", /^Regime/]);
-  await expect(page.locator(".mpf__chg:not(.is-folding)")).toHaveCount(0);
-  await page.locator(".mpf__changes .mpf__rowpick").first().click();
-  const chg = page.locator(".mpf__chg:not(.is-folding)");
-  await expect(chg).toHaveCount(1);
-  const tableOverflow = await page.locator("#history .rr-tablewrap").evaluate((e) => e.scrollWidth - e.clientWidth);
+  const tableOverflow = await page.locator("#history .mpf__block > .rr-tablewrap").evaluate((e) => e.scrollWidth - e.clientWidth);
   expect(tableOverflow).toBeLessThanOrEqual(1);
+  for (const wrap of await page.locator(".mpf .rr-tablewrap:visible").all()) await expectReachable(wrap);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(1);
   expect(errors).toEqual([]);
+});
+
+// The swarm pages' phone rules, carried to the reference: at 360 its table
+// fits the 312px column, where it ran 8px past it and cut "Difference" and
+// the last column's "%".
+test("at 360px the targets table fits its column, every heading and figure whole", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await stub(page);
+  await open(page);
+  const wrap = page.locator("#targets .rr-tablewrap");
+  const fit = await wrap.evaluate((el) => ({ tw: el.querySelector("table")!.getBoundingClientRect().width, cw: el.clientWidth, sw: el.scrollWidth }));
+  expect(fit.tw, "the table fits its box").toBeLessThanOrEqual(fit.cw + 0.5);
+  expect(fit.sw, "nothing to scroll").toBeLessThanOrEqual(fit.cw);
+  await expectReachable(wrap);
+  await expect(page.locator(".mpf__targets thead th:visible")).toHaveText(["Sleeve", /^Current/, /^Swarm recommendation/]);
+  // The last column's figures end inside the box, their "%" with them.
+  const ends = await page.locator(".mpf__targets tbody td:last-child .alp__mv").evaluateAll((els, right) => els.map((e) => e.getBoundingClientRect().right <= (right as number) + 0.5),
+    await wrap.evaluate((el) => el.getBoundingClientRect().right));
+  expect(ends).toEqual([true, true, true, true]);
+});
+
+// The table is the keyboard's way into the ring, as on the member page: Tab
+// visits each sleeve, focus names it in the ring's centre, Enter keeps it and
+// Escape lets it go.
+test("the keyboard reaches each sleeve: focus names it in the ring, Enter keeps it, Escape lets it go", async ({ page }) => {
+  await stub(page);
+  await open(page);
+  const rows = page.locator(".mpf__targets tbody tr");
+  const picks = rows.locator("th .rr-x__pick");
+  await expect(picks).toHaveCount(4);
+  await expect(picks.first()).toHaveAttribute("type", "button");
+  const caption = page.locator(".mpf__ring figcaption");
+  await page.locator(".mpf__targets thead .rm-tip__btn").last().focus();
+  const named = [/50\.0%\s*Risk-off assets/, /7\.0%\s*Crypto/, /29\.0%\s*US equities/, /14\.0%\s*Gold/];
+  for (const [i, name] of named.entries()) {
+    await page.keyboard.press("Tab");
+    await expect(picks.nth(i)).toBeFocused();
+    await expect(caption).toHaveText(name);
+    await expect(rows.nth(i)).toHaveClass(/is-hot/);
+  }
+  await page.keyboard.press("Shift+Tab");
+  await expect(picks.nth(2)).toBeFocused();
+  await expect(caption).toHaveText(named[2]);
+  // Enter opens what the sleeve holds, under its row, in its colour (David,
+  // 9 Dec 2026), as every explorer does; Escape closes it.
+  await page.keyboard.press("Enter");
+  await expect(picks.nth(2)).toHaveAttribute("aria-expanded", "true");
+  await expect(picks.nth(0)).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".mpf__targets .rr-x__group.is-open .rr-x__sub")).toHaveText([/^\s*S&P 500\s*29\.0%/]);
+  await expect(caption).toHaveText(named[2]);
+  await page.keyboard.press("Escape");
+  await expect(picks.nth(2)).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".mpf__targets .rr-x__group.is-open")).toHaveCount(0);
+  await expect(caption).toHaveText(/100%\s*Current weights/);
 });

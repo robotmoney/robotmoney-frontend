@@ -12,15 +12,10 @@
       <div class="sv__skel-h"></div>
       <div class="sv__skel-card"></div><div class="sv__skel-card"></div>
     </div>
-    <template x-if="!loading && error">
-      <div class="rr-head">
-        <p class="sv__error" x-text="error"></p>
-        <p class="rr-links"><button type="button" class="rr-more" @click="retry()"><span>Try again</span></button> <a class="rr-lnk" href="/swarm">Swarm</a></p>
-      </div>
-    </template>
+    <template x-if="!loading && error"><div x-part:missing="missingPart()"></div></template>
 
     <template x-if="!loading && !error && subject">
-      <div>
+      <div class="rr-in">
         <nav class="rr-crumbs" aria-label="Breadcrumb">
           <a href="/swarm">Swarm</a><span aria-hidden="true">/</span>
           <span aria-current="page" x-text="subject.name"></span>
@@ -51,26 +46,8 @@
         <!-- The page's facts (David, 4 Dec): who runs the portfolio, what it
              is worth at its last reading and when that was, and the regime
              the latest session was read in. The session itself leads below. -->
-        <div class="rr-meta">
-          <template x-if="operatorDisplay()">
-            <span class="rr-meta__i">Operator <b x-text="operatorDisplay()"></b></span>
-          </template>
-          <template x-if="holdingsShown()">
-            <span class="rr-meta__i"><span x-text="valueWord()"></span> <b x-text="fmtUsd(pricedTotal())"></b></span>
-          </template>
-          <template x-if="holdingsState() === 'current'">
-            <span class="rr-meta__i">As of <b x-text="fmtDay(lastReading()?.date)"></b></span>
-          </template>
-          <template x-if="holdingsState() === 'stale'">
-            <span class="rr-meta__i">Last read <b x-text="lastReadLabel()"></b></span>
-          </template>
-          <template x-if="!holdingsShown()">
-            <span class="rr-meta__i"><span x-text="valueWord()"></span> <b>No reading yet</b></span>
-          </template>
-          <template x-if="regimeOf(latest())">
-            <span class="rr-meta__i">Regime <i aria-hidden="true" class="sbj__regdot" :style="`background:${regimeColor(latest().regimeSummary.regime)}`"></i><b x-text="regimeOf(latest())"></b></span>
-          </template>
-        </div>
+        <!-- The strip, as every page's (views/_parts.html facts). -->
+        <div class="rr-meta"><span x-part:facts="stripFacts()"></span></div>
 
         <!-- SWARM RECOMMENDATION, first (David, 4 Dec). On a portfolio the
              analysts file a stance and prose, never weights, so what the swarm
@@ -105,13 +82,10 @@
                     <span :class="phaseClass(collecting)" x-text="phaseLabel(collecting)"></span>
                   </template>
                   <template x-if="!collecting && advice(latest())">
-                    <span class="rm-tip rm-tip--label rm-tip--end">
-                      <button class="rm-tip__btn sbj__badgebtn" type="button" :aria-label="`${advice(latest()).label}: what it means`"><span class="sv__stance-badge rr-advice-badge sbj__memo-chip" :class="`rr-advice-badge--${advice(latest()).key}`"><i aria-hidden="true"></i><span x-text="advice(latest()).label"></span></span></button>
-                      <span class="rm-tip__bub" role="tooltip" x-text="adviceTip(advice(latest()))"></span>
-                    </span>
+                    <span x-part:advice="{ call: advice(latest()), end: true, lg: true, tip: true }"></span>
                   </template>
                   <template x-if="!collecting && !advice(latest())">
-                    <span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn sbj__badgebtn" type="button"><span class="sv__stance-badge sbj__memo-chip sbj__chip-none">No judgement</span></button><span class="rm-tip__bub" role="tooltip" x-text="noJudgementTip()"></span></span>
+                    <span x-part:advice="{ call: null, end: true, lg: true, tip: true }"></span>
                   </template>
                 </header>
 
@@ -157,7 +131,7 @@
                   </div>
                 </template>
 
-                <p class="sbj__advice"><span class="rm-tip"><button class="rm-tip__btn" type="button" aria-label="About advice only">i</button><span class="rm-tip__bub" role="tooltip">The swarm reviews the portfolio and recommends. It does not trade.</span></span><span class="sbj__advice-t" x-text="`Advice only. ${adviceOnly()}`"></span></p>
+                <p class="sbj__advice"><span class="sbj__advice-t"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Recommendation only.</button><span class="rm-tip__bub" role="tooltip">The swarm reviews the portfolio and recommends. It does not trade.</span></span> <span x-text="adviceOnly()"></span></span></p>
               </article>
 
               <aside class="sbj__roster" aria-labelledby="roster-h">
@@ -171,7 +145,7 @@
                 <template x-if="rosterTally().items.length">
                   <p class="sbj__roster-tally">
                     <template x-for="t in rosterTally().items" :key="t.key"><span class="sbj__tally-i"><b x-text="t.n"></b><span x-text="t.key"></span></span></template>
-                    <template x-if="rosterTally().conf"><span class="sbj__tally-i sbj__tally-conf"><b x-text="rosterTally().conf"></b><span>mean confidence</span></span></template>
+                    <template x-if="rosterTally().conf"><span class="sbj__tally-i sbj__tally-conf"><b x-text="rosterTally().conf"></b><span>mean self-rated confidence</span></span></template>
                   </p>
                 </template>
                 <template x-if="rosterRows().length">
@@ -179,10 +153,10 @@
                     <template x-for="r in rosterRows()" :key="r.key">
                       <li :class="r.filed ? '' : 'is-open'">
                         <i class="sbj__seat-dot" aria-hidden="true" :style="r.filed ? `background:${r.color}` : ''"></i>
-                        <span class="sbj__seat-who"><a class="sbj__seat-name" :href="r.href" x-text="r.name"></a><span class="sbj__seat-meta" x-text="r.meta"></span></span>
+                        <span class="sbj__seat-who"><template x-if="r.href"><a class="sbj__seat-name" :href="r.href" x-text="r.name"></a></template><template x-if="!r.href"><span class="sbj__seat-name" x-text="r.name"></span></template><template x-if="r.meta"><span class="sbj__seat-meta" x-text="r.meta"></span></template></span>
                         <span class="sbj__seat-end">
-                          <span class="sbj__seat-conf" x-text="r.filed ? r.conf : '–'"></span>
-                          <template x-if="r.read"><a class="sbj__seat-read" :href="r.read" :aria-label="r.readLabel">Read</a></template>
+                          <span class="sbj__seat-conf" x-text="r.conf"></span>
+                          <template x-if="r.read"><a class="sbj__seat-read" :href="r.read" :aria-label="r.readLabel">Read full view</a></template>
                         </span>
                       </li>
                     </template>
@@ -362,15 +336,17 @@
                   <colgroup><col class="sbj__c-day"><col class="sbj__c-part"><col class="sbj__c-lean"><col class="sbj__c-reg"><col class="sbj__c-adv"></colgroup>
                   <thead><tr>
                     <th scope="col">Session</th>
-                    <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Signed views</button><span class="rm-tip__bub" role="tooltip">The analysts who filed a signed view, of the seats active in the session, and that share.</span></span></th>
+                    <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Signed views</button><span class="rm-tip__bub" role="tooltip" x-text="signedViewsTip"></span></span></th>
                     <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Swarm stance</button><span class="rm-tip__bub" role="tooltip">The stance most analysts filed, and how many of those who filed. Split when two stances tie.</span></span></th>
                     <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Regime</button><span class="rm-tip__bub" role="tooltip">The market regime the session was briefed with.</span></span></th>
                     <th scope="col"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button">Judge advised</button><span class="rm-tip__bub" role="tooltip" x-text="adviceHeadTip()"></span></span></th>
                   </tr></thead>
                   <template x-for="s in sessions" :key="s.id">
                     <tbody :class="openId === s.id ? 'is-open' : ''">
-                      <tr class="mpf__chgrow sbj__row" :class="openId === s.id ? 'is-on' : ''" @click="if (!$event.target.closest('a, button')) openRow(s, $event)">
-                        <th scope="row"><button type="button" class="mpf__rowpick" :aria-expanded="openId === s.id ? 'true' : 'false'" :aria-controls="`sess-${s.id}`" @click="openRow(s, $event)"><span class="mpf__chev" aria-hidden="true"></span><span x-text="fmtDay(whenOf(s))"></span></button></th>
+                      <tr class="sbj__row">
+                        <!-- Its day links to the session, which shows it in full
+                             (David, 9 Dec 2026: no row opens under itself). -->
+                        <th scope="row"><a class="rr-lnk" :href="sessionHref(s)" x-text="fmtDay(whenOf(s))"></a></th>
                         <td class="sma__part"><span x-text="participation(s, s.takeCount ?? stanceDots(s).n).text"></span><template x-if="participation(s, s.takeCount ?? stanceDots(s).n).share"><small x-text="participation(s, s.takeCount ?? stanceDots(s).n).share"></small></template></td>
                         <td class="sbj__leancell">
                           <template x-if="swarmView(s)"><span><span x-text="swarmView(s)"></span><small x-text="leanCount(s)"></small></span></template>
@@ -381,36 +357,10 @@
                           <template x-if="!regimeOf(s)"><span class="sbj__muted">–</span></template>
                         </td>
                         <td>
-                          <template x-if="advice(s)"><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${advice(s).key}`"><i aria-hidden="true"></i><span x-text="advice(s).label"></span></span></template>
+                          <template x-if="advice(s)"><span x-part:advice="{ call: advice(s), end: true }"></span></template>
                           <template x-if="!advice(s)"><span class="rm-tip rm-tip--label rm-tip--end sbj__muted"><button class="rm-tip__btn rm-tip__btn--text" type="button">No judgement</button><span class="rm-tip__bub" role="tooltip" x-text="noJudgementTip()"></span></span></template>
                         </td>
                       </tr>
-                      <template x-if="openId === s.id || folding === s.id">
-                        <tr class="mpf__detailrow"><td colspan="5" :id="`sess-${s.id}`">
-                          <div class="mpf__chg sbj__chg" :class="openId === s.id ? '' : 'is-folding'" :aria-hidden="openId === s.id ? null : 'true'" role="region" :aria-label="`Session of ${fmtDay(whenOf(s))}`"><div class="mpf__chgin">
-                            <div class="sbj__chg-top">
-                              <div class="sbj__tally">
-                                <template x-if="stanceTally(s).length">
-                                  <span class="sbj__seat-dots" role="img" :aria-label="stanceTally(s).map((t) => `${t.n} ${t.key}`).join(', ')">
-                                    <template x-for="d in tallyDots(s)" :key="d.key"><i class="is-filed" :style="`background:${d.color}`"></i></template>
-                                  </span>
-                                </template>
-                                <template x-for="t in stanceTally(s)" :key="t.key"><span class="sbj__tally-i"><b x-text="t.n"></b><span x-text="t.key"></span></span></template>
-                                <template x-if="confOf(s)"><span class="sbj__tally-i sbj__tally-conf"><b x-text="confOf(s)"></b><span>mean confidence</span></span></template>
-                              </div>
-                              <a class="sbj__bar-lnk" :href="sessionHref(s)">See full session &rarr;</a>
-                            </div>
-                            <template x-if="recLead(s)"><p class="sbj__chg-lede" x-text="recLead(s)"></p></template>
-                            <template x-if="!recLead(s)"><p class="rr-note" x-text="advice(s) ? 'The judge recorded no reasoning.' : 'No judgement on this session.'"></p></template>
-                            <template x-if="openQuestions(s).length">
-                              <div>
-                                <p class="rr-k">Where the analysts split</p>
-                                <ul class="sbj__rec-list sbj__splits"><template x-for="(q, i) in openQuestions(s)" :key="i"><li x-text="q"></li></template></ul>
-                              </div>
-                            </template>
-                          </div></div>
-                        </td></tr>
-                      </template>
                     </tbody>
                   </template>
                 </table>
@@ -464,7 +414,6 @@
                           </td>
                           <td class="q">
                             <button type="button" class="rr-copy sbj__copy" :class="copied === w.address ? 'is-copied' : ''" :aria-label="`Copy the address of ${w.label.toLowerCase()}`" @click="copy(w.address)">
-                              <svg class="rr-copy__i" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5.5" y="5.5" width="8.5" height="8.5" stroke="currentColor" stroke-width="1.2"></rect><path d="M10.5 3.5V2H2v8.5h1.5" stroke="currentColor" stroke-width="1.2"></path></svg>
                               <span x-text="copied === w.address ? 'Copied' : 'Copy'"></span>
                             </button>
                           </td>

@@ -383,10 +383,6 @@
 @media (max-width: 1240px) { .hm-opt { grid-template-columns: minmax(0, 1fr); } }
 .hm-opt__now { margin-top: 0.75rem; }
 .hm-opt__fig { margin: 0; }
-.hm-opt__cap { margin-left: 0; }
-.hm-opt__key { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; font-family: var(--font-mono); font-size: 0.6875rem; color: var(--color-text-soft); }
-.hm-opt__key > span { display: inline-flex; align-items: center; gap: 0.4rem; }
-.hm-opt__key i { display: inline-block; width: 0.5rem; height: 0.5rem; }
 .hm-opt__switch { margin: 0 0 1rem; }
 .hm-opt__rows { display: grid; gap: 0.5rem; }
 .hm-opt__head, .hm-opt__row { display: grid; grid-template-columns: 11rem minmax(0, 1fr) 5rem; align-items: center; gap: 1rem; }

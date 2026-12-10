@@ -243,7 +243,7 @@ console.log(JSON.stringify({ resolved, imported, listed }));
 // through an `export *` passes, and a word found only in a comment of the
 // entry fails, which a search of the entry's text could not tell apart.
 // Imports from ./bin/ are left out. The README test runs every block
-// (scripts/tests/unit/analyst-sdk-readme-commands.test.ts), which checks the
+// (scripts/tests/integration/analyst-sdk-readme-commands.test.ts), which checks the
 // value names of the other entries.
 const README_ENTRY_SPECS = new Set(["./src/index.ts", NAME]);
 // The specifier a type-only name is checked under: the package name a client writes.

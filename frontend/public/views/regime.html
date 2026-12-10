@@ -361,7 +361,7 @@
                    v5's own rules, so it is labelled hypothetical, as /optimizers is. -->
               <p class="rr-note" data-testid="regime-backtest-hypothetical">Hypothetical backtest, not live results. Each label trades at the close of the day that set it, which no real strategy could do.</p>
               <div class="rr-meta rv__bt-facts">
-                <span class="rr-meta__i">Cost <b>10 bps per rebalance</b></span>
+                <span class="rr-meta__i"><span>Cost</span> <b>10 bps per rebalance</b></span>
                 <span class="rr-meta__i"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">In-sample</button><span class="rm-tip__bub" role="tooltip">Before Feb 2024. A date split, not a true holdout: the indicators and settings were chosen later, with this whole period in view.</span></span> <b x-text="`${btWindow(bt.key).start} to ${btWindow(bt.key).inEnd}`"></b></span>
                 <span class="rr-meta__i"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button">Out-of-sample</button><span class="rm-tip__bub" role="tooltip">From Feb 2024. The method was built after this too, so it is a softer test than a true holdout.</span></span> <b x-text="`${btWindow(bt.key).outStart} to ${btWindow(bt.key).end}`"></b></span>
               </div>

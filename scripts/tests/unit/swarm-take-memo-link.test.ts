@@ -18,13 +18,14 @@ test("only an http(s) address is linked", () => {
   }
 });
 
-test("both take-card templates render the memo link through memoHref", () => {
+// Since RM-225 a member's memo shows on its signed view's own page: the
+// session and member pages list each view in a row that links there, and
+// render no view body or memo of their own.
+test("the signed view renders the memo link through memoHref, and no page binds the raw field", () => {
   const root = new URL("../../../frontend/public/views/swarm/", import.meta.url);
-  const session = readFileSync(new URL("session.html", root), "utf8");
-  const member = readFileSync(new URL("member.html", root), "utf8");
-  expect(session).toContain(':href="memoHref(t.memoUrl)"');
-  // The in-progress card and the track-record card.
-  expect(member.split(':href="memoHref(row.take.memoUrl)"').length - 1).toBe(2);
-  // Never the raw field straight into href.
-  for (const html of [session, member]) expect(html).not.toMatch(/:href="(t|row\.take)\.memoUrl"/);
+  const read = (f: string) => readFileSync(new URL(f, root), "utf8");
+  const take = read("take.html");
+  expect(take).toContain(':href="memoHref(take.memoUrl)"');
+  // Never the raw field straight into href, on any page that holds a view.
+  for (const html of [take, read("session.html"), read("member.html")]) expect(html).not.toMatch(/:href="[^"]*\.memoUrl"/);
 });

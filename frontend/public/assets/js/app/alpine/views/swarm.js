@@ -1,8 +1,9 @@
 // @ts-nocheck — buildless browser JS predating the root tsconfig's checkJs
 // coverage; issue #358 is the first thing to import this module from a
+import { partHelpers } from "../../lib/parts.js";
 import { sessionPhase, isLiveState } from "../../lib/session-phase.js";
 import { timeAgo, timeLeft, absoluteUtc } from "../../lib/relative-time.js";
-import { stanceColor, stanceClass, stanceStyle } from "../../lib/stance.js";
+import { stanceColor, stanceStyle, SWARM_VIEW_TIP, ANALYST_STANCE_TIP } from "../../lib/stance.js";
 import { operatorName } from "../../lib/operator.js";
 import { sessionWhen as whenOf } from "../../lib/session-when.js";
 // typechecked .ts file (scripts/tests/unit/swarm-synthesis-preview.test.ts),
@@ -13,36 +14,27 @@ import { sessionWhen as whenOf } from "../../lib/session-when.js";
 // coverage as a drive-by; JSDoc-typing this file is a worthwhile follow-up.
 //
 // Alpine factory for the /swarm directory view. Moved verbatim from the
-// monolithic views.js (finding 025), then reworked for RM-100: three
-// portfolios instead of four subjects, real session counts, and a member
-// register.
+// monolithic views.js (finding 025), reworked for RM-100, and rebuilt for
+// RM-225 (the 30 Nov swarm handoff): the model portfolio against the targets
+// in force, the portfolio reviews, the history, and the members by role.
 import { api, ROUTES, path } from "../../lib/api.js";
-import { loadArchiveBrief } from "../../lib/swarm-archive.js";
 import { memberAvatarMarkup } from "../../lib/member-mark.js";
-import { ALLOCATION_SUBJECT_ID } from "../../lib/allocation-subject.js";
+import { ALLOCATION_SUBJECT_ID, isListedSubject, subjectLabel } from "../../lib/allocation-subject.js";
 import { sessionSummary } from "../../lib/session-summary.js";
 import { sessionTakes } from "../../lib/session-takes.js";
 import { allocationFramework } from "../../lib/allocation-framework.js";
 import { memberAvatarSrc } from "../../lib/member-logos.js";
-import { helpers, loadArchiveMember, loadArchiveSession, loadArchiveSubject, KNOWN_ARCHIVE_MEMBERS,
-  referenceWeights, targetsInForce, withinBucketsFor, explorerAssets, normKeyOf, camelTake } from "../static-views.js";
-import * as weightChange from "../../lib/weight-change.js";
-import { analystCount, isJudge, roleLabel } from "../../lib/judgements.js";
+import { loadArchiveMember, loadArchiveSession, loadArchiveSubject, KNOWN_ARCHIVE_MEMBERS, camelTake } from "../static-views.js";
+import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystSeats, isJudge } from "../../lib/judgements.js";
+import * as tips from "../../lib/column-tips.js";
+import { modelSession, targetRows, lastChangeLink, weightsInForce, fmtDay, fmtDayShort, fmtDayTime, latestWithAverage, fmtPct1 } from "../../lib/model-portfolio.js";
+import { mixRows } from "../../lib/mix-bars.js";
+import { meanOfViews, weightMap } from "../../lib/swarm-average.js";
 
-// What the shared take card (lib/take-card.js) reads off its host: the
-// signature seal's wording and mark, the receipt link, and the take body's
-// markdown. Taken from static-views' helpers rather than copied, so the seal
-// says the same thing on /swarm as on a session and a member's page.
-const takeCardHost = {
-  verifyState: helpers.verifyState,
-  verifyLabel: helpers.verifyLabel,
-  verifyTip: helpers.verifyTip,
-  verifyPath: helpers.verifyPath,
-  takeHref: helpers.takeHref,
-  escapeHtml: helpers.escapeHtml,
-  inlineMarks: helpers.inlineMarks,
-  linkified: helpers.linkified,
-};
+/** A session's page by its day and subject, the URL each member's own page
+ *  links its sessions by. Null without both. @param {string | null | undefined} date @param {string | null | undefined} subjectId */
+const sessionLink = (date, subjectId) => (date && subjectId ? `/swarm/${String(date).slice(0, 10)}/${encodeURIComponent(subjectId)}` : null);
+import { changeLabel, changeClass, diffScale, diffBarStyle } from "../../lib/weight-change.js";
 
 // A seat is an analyst unless the roster says it judges (lib/judgements.js
 // roleLabel). The projection emits `role` since #1017 ("member" | "judge"); a
@@ -71,7 +63,12 @@ const LIVE_TICK_MS = 30 * 1000;
 
 const SESSION_PAGE_SIZE = 100;
 const MAX_SESSION_PAGES = 12;
-const SESSIONS_SHOWN_STEP = 20;
+// The Sessions table shows the newest few; every session is the subject
+// page's All sessions table (David, 8 Dec 2026), one link away.
+const SESSIONS_SHOWN = 5;
+// A member's newest few records, for its latest one on a listed subject: four
+// subjects convene daily, so 20 reach back about five days.
+const LATEST_READ = 20;
 
 // Short row copy, keyed on the served name so an admin rename drops the
 // override in one line. The API blurbs reprint the 95/5/0/0 weights, the
@@ -90,30 +87,69 @@ const rowBlurb = (p) => ROW_BLURBS[String(p?.name || "").trim()] || p?.thesisBlu
 
 export function registerSwarmView(Alpine) {
   // ── Investment Swarm ──────────────────────────────────────────────────
-  Alpine.data("swarmView", () => ({
+  Alpine.data("swarmView", () => {
+  // The model block's figures, computed once per load rather than on every
+  // binding that reads them: kept outside Alpine's reactive state, so a hover
+  // on the ring or the table never recomputes them.
+  let modelMemo = { of: null, fw: null, value: null };
+  return {
     ...sessionSummary,
     ...sessionTakes(),
-    ...takeCardHost,
     ...allocationFramework(),
     loading: true,
     error: null,
+    // The swarm unread, as every swarm page says it (the missing part): its
+    // hero holds the h1, so the state takes an h2.
+    missingPart() {
+      return {
+        inline: true, title: "The swarm could not be loaded",
+        line: "Its analysts, judges and sessions could not be read. Try again in a moment.",
+        retry: () => { if (this.liveTimer) clearInterval(this.liveTimer); this.error = null; this.loading = true; this.load(); },
+        acts: [{ label: "See weights and performance", href: "/model-portfolio" }],
+      };
+    },
     members: [],
     sessions: [],
+    published: [],
     subjectCache: {},
-    rosterCap: null,
-    seatsAvailable: null,
     sessionsTruncated: false,
-    shown: SESSIONS_SHOWN_STEP,
-    // Read by the live strip so the countdown re-renders without a reload. The
-    // SPA swaps views without unloading the document, so the interval has to be
-    // cleared on teardown or it outlives the page (same destroy() contract the
-    // apply-status view uses).
+    // What each member last did: an analyst's latest signed view, a judge's
+    // latest judgement. Keyed by member id; a member missing here shows "–".
+    memberLatest: {},
+    // The model portfolio session collecting now: its views so far, read from
+    // its record, so the section is about it while it runs (David, 9 Dec
+    // 2026), as the subject page's lead is. null until read.
+    liveTakes: /** @type {any[] | null} */ (null),
+    // The views the newest swarm recommendation averages, those with
+    // weights, read from its session's record: { id, count, only }.
+    avgViews: null,
+    // Read by the live row so its phase re-reads without a reload. The SPA
+    // swaps views without unloading the document, so the interval has to be
+    // cleared on teardown or it outlives the page (same destroy() contract
+    // the apply-status view uses).
     now: Date.now(),
     liveTimer: null,
-    liveTakes: null,
-    // The published allocation: four sleeves and the weight each is held to.
-    // Guarded, and the panel degrades by omission — it keeps its claim and
-    // drops its register rather than printing a dash where a weight would be.
+    // The words every badge and header on the page explains itself with.
+    adviceTip: ADVICE_TIP,
+    noJudgementTip: NO_JUDGEMENT_TIP,
+    // "Swarm stance": the session's most common stance among the signed views.
+    swarmStanceTip: SWARM_VIEW_TIP,
+    analystStanceTip: ANALYST_STANCE_TIP,
+    // One sentence each, as every page words them (lib/column-tips.js).
+    signedViewsTip: tips.SIGNED_VIEWS_TIP,
+    latestSessionTip: tips.LATEST_SESSION_TIP,
+    // The members tables' columns, one sentence each (David, 9 Dec 2026:
+    // every column explains itself, not one).
+    colTips: {
+      analyst: "An AI agent that files a signed view of the portfolio each session.",
+      judge: "An AI agent that reads every signed view and advises Update or Hold.",
+      operator: "Who runs the agent and holds its signing key.",
+      lens: "What the agent weighs most, as its operator describes it.",
+      view: "The stance of its latest signed view: its own read of the market.",
+      advice: "Its advice in the latest session it judged: Update adopts the swarm recommendation, Hold keeps the weights.",
+      subject: "The portfolio of the latest session it took part in.",
+    },
+    targetsRule: tips.TARGETS_RULE,
     destroy() {
       if (this.liveTimer) { clearInterval(this.liveTimer); this.liveTimer = null; }
     },
@@ -128,21 +164,18 @@ export function registerSwarmView(Alpine) {
           this.loadAllSessions().catch(() => this.archiveSessions()),
         ]);
         this.members = memberData.members || [];
-        this.rosterCap = memberData.rosterCap ?? null;
-        this.seatsAvailable = memberData.seatsAvailable ?? null;
-        this.sessions = sessionData;
-        // Subject records carry the operator, the thesis blurb, and the field
-        // this whole regrouping turns on: `source.type`. `subjectCache` has
-        // existed since the port and was never written to, which is why the
-        // panel has always shown a raw id where an operator belongs.
-        // Subjects first: the portfolio rows need their names and source.type,
-        // and loadAllocation() asks portfolios() which of them is the vault.
-        await this.loadSubjects();
-        // The last two are independent of each other, and were awaited one
-        // after the other for no reason: two round trips of dead time before
-        // the page could paint.
-        await Promise.all([this.loadLiveTakes(), this.loadAllocation()]);
+        // Only the subjects the site lists (lib/allocation-subject.js): the
+        // retired ones still convene and keep their URLs, but no list here
+        // shows them, so every figure below counts the listed ones alone.
+        this.sessions = sessionData.filter((s) => isListedSubject(s.subjectId));
+        this.published = this.sessions.filter((s) => s.state === "published")
+          .sort((a, b) => String(whenOf(b)).localeCompare(String(whenOf(a))));
+        // Subject records carry each portfolio's name, operator, wallets and
+        // `source.type`, which tells the model portfolio from the books.
+        await Promise.all([this.loadSubjects(), this.loadAllocationFw(), this.loadMemberLatest()]);
         this.loading = false;
+        this.loadAvgViews();
+        this.loadLiveTakes();
       } catch (_) {
         // Our sentence, not the exception's: a raw "Failed to fetch" is
         // machine noise to a reader.
@@ -151,8 +184,7 @@ export function registerSwarmView(Alpine) {
       }
     },
     // Walk `nextCursor` to exhaustion. Without this the counts below are
-    // first-page artifacts: the panel implied 4 or 5 sessions per subject where
-    // the real figures are 50 to 102.
+    // first-page artifacts.
     async loadAllSessions() {
       const rows = [];
       let cursor = null;
@@ -161,7 +193,6 @@ export function registerSwarmView(Alpine) {
         if (cursor) query.cursor = cursor;
         const res = await api.get(ROUTES.swarm.sessions, query);
         rows.push(...(res.sessions || []));
-        if (res.nextSessionAt !== undefined) this.nextSessionAt = res.nextSessionAt;
         cursor = res.nextCursor || null;
         if (!cursor) return rows;
       }
@@ -173,12 +204,11 @@ export function registerSwarmView(Alpine) {
     // ── the shipped archive, when there is no API ─────────────────────────
     async archiveMembers() {
       const members = await Promise.all(KNOWN_ARCHIVE_MEMBERS.map((id) => loadArchiveMember(id).catch(() => null)));
-      return { members: members.filter(Boolean), rosterCap: null, seatsAvailable: null };
+      return { members: members.filter(Boolean) };
     },
-    // Every archived session, published, newest first, each carrying its takes
-    // as `takeRows` so a card's takes open without asking an API that is not
-    // there. The composite `${date}-${subjectId}` id is what sessionHref()
-    // turns back into the dated address.
+    // Every archived session, published, newest first. The composite
+    // `${date}-${subjectId}` id is what sessionHref() turns back into the
+    // dated address.
     async archiveSessions() {
       const index = await fetch("/data/swarm/sessions/index.json").then((r) => (r.ok ? r.json() : { sessions: [] }));
       const rows = await Promise.all((index.sessions || []).map(async (e) => {
@@ -214,256 +244,167 @@ export function registerSwarmView(Alpine) {
       ids.forEach((id, i) => { if (rows[i]) cache[id] = rows[i]; });
       this.subjectCache = cache;
     },
-    // One extra request, and only when something is live. The sessions LIST
-    // carries no take count and its swarmRecommendation is null until
-    // aggregation writes it, so the count has to come from the detail route.
-    // Failure is silent: the strip drops the count and keeps the countdown.
+    // One small read per member: an analyst's newest signed view (in-progress
+    // sessions included, as its own page lists them), a judge's newest public
+    // judgement, each on a listed subject, both dated by the session's day
+    // (David, 8 Dec 2026): one clock for the two tables, the one each member's
+    // own page lists its sessions by. The routes take no subject filter,
+    // so a few are read and the first listed one kept. With none among them,
+    // the row reads "–", as every table marks an empty cell (David, 9 Dec
+    // 2026). The latest session links to that session.
+    async loadMemberLatest() {
+      const out = {};
+      await Promise.all(this.members.map(async (m) => {
+        const id = m.handle || m.id;
+        if (!id) return;
+        try {
+          if (isJudge(m)) {
+            const r = await api.get(path(ROUTES.swarm.memberJudgements, { id }), { limit: String(LATEST_READ) });
+            const rows = r?.judgements || [];
+            const j = rows.find((x) => isListedSubject(x.subjectId));
+            // The judged session's day, as the judge's own page lists it, not
+            // the day the judgement was written: a judgement filed on the 7th
+            // for the 6th's session reads "Dec 6".
+            if (j) out[m.id] = { subjectId: j.subjectId || null, call: adviceCall(j.releaseSafety ?? j.release_safety), at: j.sessionOpenedAt || j.sessionDate || j.createdAt || null, href: sessionLink(j.sessionDate, j.subjectId) };
+            else if (rows.length < LATEST_READ) out[m.id] = {};
+          } else {
+            const r = await api.get(path(ROUTES.swarm.memberTakes, { id }), { limit: String(LATEST_READ) });
+            const rows = r?.takes || [];
+            const t = rows.find((x) => isListedSubject(x.subjectId));
+            // The session's day, not the filing time: a view filed after
+            // midnight for the 7th's session reads "Dec 7", as its page does.
+            // The filing time stands in only for a row that names no session.
+            if (t) out[m.id] = { subjectId: t.subjectId || null, subjectName: t.subjectName || null, stance: t.take?.stance || null, at: t.sessionDate || t.take?.receivedAt || null, href: sessionLink(t.sessionDate, t.subjectId) };
+            else if (rows.length < LATEST_READ) out[m.id] = {};
+          }
+        } catch (_) { /* the row keeps its dashes */ }
+      }));
+      this.memberLatest = out;
+    },
+
+    // ── the facts row ────────────────────────────────────────────────────
+    // "9 analysts, 3 judges" beside the member count.
+    roleCounts() {
+      const judges = this.judges().length;
+      if (!judges) return "";
+      const a = this.analysts().length;
+      return `${a} ${a === 1 ? "analyst" : "analysts"}, ${judges} ${judges === 1 ? "judge" : "judges"}`;
+    },
+
+    // ── the model portfolio ──────────────────────────────────────────────
+    // Its latest published session against the targets in force
+    // (lib/model-portfolio.js, the helpers /model-portfolio reads), so the two
+    // pages cannot state the same targets two ways.
+    model() {
+      if (modelMemo.of === this.published && modelMemo.fw === this.allocationFw) return modelMemo.value;
+      const raws = this.publishedSessions().filter((s) => s.subjectId === ALLOCATION_SUBJECT_ID);
+      let value = null;
+      if (raws.length) {
+        const sessions = raws.map((s) => modelSession(s)).filter(Boolean);
+        const asOf = this.allocationFw?.asOf ? String(this.allocationFw.asOf).slice(0, 10) : null;
+        value = { raw: raws[0], asOf, call: this.callOf(raws[0]), mix: this.modelMix(sessions), lastChange: lastChangeLink(sessions, asOf, weightsInForce(this.allocationFw)) };
+      }
+      modelMemo = { of: this.published, fw: this.allocationFw, value };
+      return value;
+    },
+    // The targets in force and the newest swarm recommendation, one row per
+    // sleeve in the published order (lib/mix-bars.js), for the ring and the
+    // table. Each row's `pct` is the ring's: the recommendation.
+    modelMix(sessions) {
+      const rows = targetRows(this.allocationFw);
+      const avgS = latestWithAverage(sessions);
+      if (!rows.length || !avgS?.avg) return null;
+      return {
+        rows: mixRows(rows, avgS.avg).map((r) => ({ ...r, pct: r.other ?? 0 })),
+        avgDate: avgS.date,
+        avgId: avgS.id,
+      };
+    },
+    // The views the recommendation averages, counted from its session's
+    // record (the archive's rows carry their takes): the quorum counts every
+    // view filed, with weights or not.
+    async loadAvgViews() {
+      const m = this.model()?.mix;
+      const raw = m ? this.published.find((s) => s.id === m.avgId) : null;
+      if (!raw) return;
+      if (Array.isArray(raw.takeRows)) { this.avgViews = { id: raw.id, ...tips.viewsWithWeights(raw.takeRows) }; return; }
+      // An archive row's id is a composite key, not a session's.
+      if (!raw.id || String(raw.id) === `${raw.date}-${raw.subjectId}`) return;
+      try {
+        const d = await api.get(path(ROUTES.swarm.sessionById, { id: raw.id }));
+        this.avgViews = { id: raw.id, ...tips.viewsWithWeights(d?.takes || []) };
+      } catch (_) { /* the tip states the record's own figures */ }
+    },
     async loadLiveTakes() {
-      const s = this.liveSession();
-      if (!s?.id) { this.liveTakes = null; return; }
+      const live = this.modelLive();
+      if (!live?.id) return;
       try {
-        const d = await api.get(path(ROUTES.swarm.sessionById, { id: s.id }));
-        this.liveTakes = Array.isArray(d?.takes) ? d.takes.length : null;
-      } catch (_) { this.liveTakes = null; }
+        const d = await api.get(path(ROUTES.swarm.sessionById, { id: live.id }));
+        this.liveTakes = (Array.isArray(d?.takes) ? d.takes : []).map(camelTake);
+      } catch (_) { this.liveTakes = []; }
     },
-    // One request. The panel states a policy, and the policy is this route.
-    // It also used to fetch the bucket manifest and the vault's snapshots, to
-    // derive a CURRENT column beside the target; both went with the panel's
-    // move out of the vault's row. Measuring one contract's holdings against
-    // the policy is the conflation this section now exists to undo.
-    async loadAllocation() {
-      await this.loadAllocationFw();
-      // The brief the latest allocation session opened with: the only honest
-      // source of the target its recommendation is measured against, and of
-      // the asset names inside each sleeve.
-      const s = this.allocShown();
-      if (s) [this.allocBrief, this.allocTakeRows] = await Promise.all([this.briefFor(s), this.takeRowsFor(s)]);
+    // The section's mix: while a model portfolio session collects, the mean of
+    // its views so far against the weights in force, as the subject page
+    // leads; else the newest swarm recommendation.
+    liveMix() {
+      if (!this.modelLive()) return null;
+      const avg = meanOfViews((this.liveTakes || []).map((t) => weightMap(t.weights)));
+      const rows = targetRows(this.allocationFw);
+      if (!avg || !rows.length) return null;
+      return { rows: mixRows(rows, avg).map((r) => ({ ...r, pct: r.other ?? 0 })) };
     },
-    // The shown session's takes, for the tally under its rationale. The
-    // sessions list carries none and its recommendation no stance counts, so
-    // this reads the detail route, as the subject page does for the same line.
-    // An archived row already has them; a failed read leaves the tally out.
-    async takeRowsFor(s) {
-      if (Array.isArray(s?.takeRows) && s.takeRows.length) return s.takeRows;
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(s?.id || ""))) return [];
-      try {
-        const d = await api.get(path(ROUTES.swarm.sessionById, { id: s.id }));
-        return (d?.takes || []).map(camelTake);
-      } catch (_) { return []; }
-    },
-    async briefFor(s) {
-      if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(s?.id || ""))) {
-        const b = await api.get(ROUTES.swarm.brief, { session: s.id }).catch(() => null);
-        if (b && !b.error) return b;
-      }
-      return loadArchiveBrief(s.date, s.subjectId);
-    },
-
-    // ── the research record's pieces (RM-121) ────────────────────────────
-    // /swarm reads like the subject and session pages: a row of facts, the
-    // flagship allocation's latest recommendation as the explorable ring, the
-    // portfolios and the recommendation history as tables.
-    nextSessionAt: null,
-    allocBrief: null,
-    allocTakeRows: [],
-    facts() {
-      const published = this.publishedSessions();
-      const latest = published.reduce((acc, s) => (!acc || String(whenOf(s)) > String(acc) ? whenOf(s) : acc), null);
-      // Members who file takes: a judge sits on the roster and files none.
-      const rows = [
-        { k: "Members", v: String(analystCount(this.members)) },
-        { k: "Subjects", v: String(this.sessionFilters().length) },
-        { k: "Sessions", v: String(published.length) },
-      ];
-      if (latest) rows.push({ k: "Latest session", v: this.formatDate(latest) });
-      // Dated as "Latest session" is, with the hour it convenes.
-      if (this.nextSessionAt) {
-        const at = absoluteUtc(this.nextSessionAt);
-        if (at) rows.push({ k: "Next session", v: `${this.formatDate(this.nextSessionAt)} ${at.slice(11)}` });
-      }
-      return rows;
-    },
-    // The newest published session on the allocation subject.
-    allocLatest() {
-      const id = this.allocationSubject()?.id || ALLOCATION_SUBJECT_ID;
-      return this.publishedSessions().filter((s) => s.subjectId === id)[0] || null;
-    },
-    // The session the flagship draws: the newest that published weights. A
-    // newer one that published none left the target where it was, so the
-    // ring keeps the weights that stand; allocHeldBy() names the newer one.
-    allocShown() {
-      const id = this.allocationSubject()?.id || ALLOCATION_SUBJECT_ID;
-      return this.publishedSessions().find((s) => s.subjectId === id && this.mixOf(s).length) || this.allocLatest();
-    },
-    // The shown session with its takes on it, the record the tally reads.
-    allocRecord() {
-      const s = this.allocShown();
-      return s && this.allocTakeRows.length ? { ...s, takeRows: this.allocTakeRows } : s;
-    },
-    allocHeldBy() {
-      const latest = this.allocLatest();
-      return latest && latest !== this.allocShown() ? latest : null;
-    },
-    // The target the latest allocation session is measured against: the one
-    // its brief handed over, else the published target when it was already in
-    // force that day, as the session page reads it.
-    allocReference() {
-      const s = this.allocShown();
-      return referenceWeights(this.allocBrief) || (s?.referenceAllocation ? referenceWeights({ allocation: s.referenceAllocation }) : null)
-        || targetsInForce(this.allocationFw, s?.date);
-    },
-    // The explorer (lib/sleeve-explorer.js) reads these, as it does on the
-    // subject and session pages.
+    leadMix() { return this.modelLive() ? this.liveMix() : this.model()?.mix || null; },
+    // The ring and the table, one explorer (lib/sleeve-explorer.js reads
+    // these by name), keyed by sleeve as the ring's arcs are.
+    explorerRows() { return this.leadMix()?.rows || []; },
     hasBook() { return false; },
-    explorerSource() { return this.allocShown(); },
-    explorerSvg() { return this.weightDonutSvg(this.allocShown()); },
-    // At rest the centre names the ring and nothing more: a recommended mix
-    // is the whole allocation by definition, so "100%" says nothing.
-    explorerCenter() { return { value: "", label: "Recommended" }; },
-    explorerLabel() {
-      return this.explorerRows().filter((r) => r.pct > 0).map((r) => `${r.label} ${this.fmtPctTrim(r.pct)}`).join(", ");
+    ringRow(key) { return key ? this.explorerRows().find((r) => r.key === key) || null : null; },
+    mixRingSvg() { return this.ringSvg(this.explorerRows().map((r) => ({ key: r.key, label: r.label, pct: r.pct, colour: r.hue }))); },
+    mixRingLabel() { return `Swarm recommendation: ${this.explorerRows().filter((r) => r.pct > 0).map((r) => `${r.label} ${fmtPct1(r.pct)}`).join(", ")}`; },
+    // The centre at rest: the ring's whole.
+    ringTotal() { return fmtPct1(this.explorerRows().reduce((s, r) => s + r.pct, 0)).replace(".0%", "%"); },
+    // The explorer, as the explorer part draws it on every page
+    // (views/_parts.html): the newest swarm recommendation against the
+    // current weights, and what each sleeve holds.
+    explorerPart() {
+      return {
+        mixCls: "sma__mix", drawer: true,
+        ring: { svg: this.mixRingSvg(), aria: this.mixRingLabel(), total: this.ringTotal(), centre: "Swarm recommendation" },
+        cols: [{ label: "Current weights", tip: this.currentTip() }, { label: "Swarm recommendation", tip: partHelpers.recTip(this.avgTip()) }],
+        rows: this.explorerRows().map((/** @type {any} */ r) => ({
+          key: r.key, label: r.label, hue: r.hue, pctText: fmtPct1(r.pct), note: this.bucketNote(r.key),
+          assets: (r.assets || []).map((/** @type {any} */ a) => ({ key: a.key, label: a.label, colour: a.colour, sleeve: fmtPct1(a.ofSleeve), whole: fmtPct1(a.ofAllocation) })),
+          cells: [partHelpers.curCell(r.target), partHelpers.recCell(r.other, r.target, r.d)],
+        })),
+      };
     },
-    explorerRows() {
-      const s = this.allocShown();
-      const rows = this.sessionWeights(s) || [];
-      const ref = this.allocReference();
-      const sleeveWeight = new Map(rows.map((r) => [normKeyOf(r.key), r.pct / 100]));
-      const within = new Map(withinBucketsFor(s?.swarmRecommendation, this.allocBrief, null, sleeveWeight).map((w) => [normKeyOf(w.bucket), w]));
-      return rows.map((r) => {
-        const was = ref ? (ref[r.key] ?? null) : null;
-        return {
-          key: r.key, label: r.label, hue: r.colour, pct: r.pct,
-          meta: "", action: "", rationale: "",
-          d: ref ? weightChange.weightDelta(r.pct, was) : null, was, basis: "target",
-          assets: explorerAssets(within.get(normKeyOf(r.label)) || within.get(normKeyOf(r.key)), r.pct),
-        };
-      });
-    },
-    // Only what the legend cannot show, as on the subject and session pages:
-    // that no sleeve moved. A count of moves is the legend's rows that carry one.
-    allocOutcome() {
-      if (!this.allocReference()) return "";
-      return this.explorerRows().some((r) => r.d != null && r.d !== 0) ? "" : "Target weights retained";
-    },
-    fmtPctTrim(v) { return weightChange.fmtPctTrim(v); },
-    changeLabel(d) { return weightChange.changeLabel(d); },
-    changeClass(d) { return weightChange.changeClass(d); },
-    // A portfolio's newest published session, its own and not a folded one.
-    portfolioLatest(p) {
-      return this.publishedSessions().find((s) => s.subjectId === p.id)
-        || this.publishedSessions().find((s) => this.parentFor(s.subjectId) === p.id) || null;
-    },
-    // A weights recommendation as its four figures, in the published order.
-    mixOf(s) { return this.sessionWeights(s) || []; },
-    // A weights row's moves against the target ITS OWN session was handed
-    // (the list carries it once #991 lands), else the published target when it
-    // was already in force that day. None without either.
-    movesOf(s) {
-      const ref = this.referenceOf(s);
-      if (!ref) return [];
-      return this.mixOf(s)
-        .map((r) => ({ key: r.key, label: r.label, d: weightChange.weightDelta(r.pct, ref[r.key] ?? null) }))
-        .filter((m) => m.d != null && m.d !== 0);
-    },
-    /** @param {any} s */
-    referenceOf(s) {
-      return (s?.referenceAllocation ? referenceWeights({ allocation: s.referenceAllocation }) : null) || targetsInForce(this.allocationFw, s?.date);
-    },
-    // A history row's verdict, in one word: did the session change anything.
-    // What changed, and by how much, is its session page's to say; listing
-    // every sleeve or position here made a column of mixed figures and chips.
-    // Rebalance when a weights session moved a sleeve against the target it
-    // was handed, or a portfolio session changed a position; Hold when it
-    // moved nothing. Otherwise the row names the gap, quietly.
-    /** @param {any} s */
-    verdictOf(s) {
-      const rec = this.recommendation(s);
-      if (!rec) return { label: "No recommendation published", quiet: true };
-      if (rec.kind === "weights") {
-        if (!this.referenceOf(s)) return { label: "No target recorded", quiet: true };
-        return { label: this.movesOf(s).length ? "Rebalance" : "Hold", quiet: false };
+    // One scale for the Difference column's strips (lib/weight-change.js).
+    diffScaleOf() { return diffScale(this.explorerRows().map((r) => r.d)); },
+    diffBarStyle,
+    // The column definitions, each a header's tooltip, as every page words
+    // them (lib/column-tips.js). The recommendation names its session: the
+    // newest one that published weights, which need not be the latest.
+    currentTip() { return tips.currentTip(this.model()?.asOf); },
+    diffTip: tips.DIFFERENCE_TIP,
+    avgTip() {
+      if (this.modelLive()) {
+        const v = tips.viewsWithWeights(this.liveTakes || []);
+        return tips.recommendationTip(null, v.count, { soFar: true, only: v.only });
       }
-      if (this.rowActions(s).length) return { label: "Rebalance", quiet: false };
-      if (this.rowHeld(s).length) return { label: "Hold", quiet: false };
-      return { label: "No actions", quiet: true };
+      const m = this.model()?.mix;
+      if (!m) return "";
+      const v = this.avgViews?.id === m.avgId ? this.avgViews : null;
+      return tips.recommendationTip(m.avgDate, v ? v.count : null, { only: v?.only });
     },
-    takesOf(s) {
-      const n = this.takesCount(s);
-      return n ? `${n} ${n === 1 ? "take" : "takes"}` : "";
-    },
+    // A stance badge explains itself: a split is named as one.
+    viewTip(s) { return this.leanStance(s) ? SWARM_VIEW_TIP : "No single stance led: the signed views split between two or more."; },
+    changeLabel(d) { return changeLabel(d); },
+    changeClass(d) { return changeClass(d); },
+    fmtPct1(v) { return fmtPct1(v); },
 
-    // ── the published allocation ─────────────────────────────────────────
-    // The four sleeves and the weight each is held to. Each sleeve wears its
-    // own hue (bucketHue), the same colour here as on every other page.
-    //
-    // This block used to argue that figures beat a bar, because at 95/5/0/0 a
-    // bar draws one long block beside two segments too thin to see. That is
-    // true of a STACKED bar and only of one. Each sleeve now gets its own
-    // full-width track on a shared 0-to-100 scale, where 5% is a short bar
-    // rather than a sliver and 0% is an empty track.
-    //
-    // The CURRENT and DRIFT columns that stood here are gone. Kept alive, a
-    // book that crossed their 99.5% coverage test would have silently sprouted
-    // columns measuring a contract against a policy, inside the block built to
-    // separate the two.
-    // ── the allocation's own sessions ────────────────────────────────────
-    // The framework subject is not a portfolio row, but its sessions are in
-    // the feed. The panel count reads the same published set the list does.
-    allocationSubject() {
-      return Object.values(this.subjectCache).find((s) => s?.source?.type === "framework") || null;
-    },
-    allocationSessions() {
-      const subj = this.allocationSubject();
-      if (!subj?.id) return [];
-      return this.publishedSessions().filter((s) => s.subjectId === subj.id);
-    },
-    // Omitted rather than zeroed. With no allocation subject, or one that has
-    // never published, there is no count to state and nowhere to link: never
-    // "0 sessions", never a link to /swarm/subjects/undefined.
-    allocationMeta() {
-      const rows = this.allocationSessions();
-      if (!rows.length) return "";
-      const latest = rows.reduce((acc, s) => (String(whenOf(s)) > String(acc) ? whenOf(s) : acc), whenOf(rows[0]));
-      const noun = rows.length === 1 ? "session" : "sessions";
-      return `${rows.length} ${noun} · latest ${this.formatDate(latest)}`;
-    },
-    // The allocation's decision log lives in the product section, not the
-    // swarm's (RM-115). It pointed at /allocation/history for one commit;
-    // that page is not built yet, so the sessions live where the swarm keeps
-    // them, on the subject's own profile.
-    //
-    // Unconditional, where the older form returned "" without a subject or
-    // without sessions. That guard existed to avoid linking to
-    // /swarm/subjects/undefined, and the id is a fixed slug rather than
-    // something this view has to resolve.
-    allocationHref() {
-      return `/swarm/subjects/${ALLOCATION_SUBJECT_ID}`;
-    },
-    // Sessions this page lists: every published session, including the
-    // allocation subject's. They used to be dropped here and only reachable
-    // from the panel link, which hid half the swarm's work behind a filter
-    // the reader could not see. The chips below separate allocation from
-    // the books; the feed itself does not.
-    // Newest first by when each session OPENED, across every subject. The API pages by (date, generated_at), both the row's
-    // creation, so a session that waited for its brief sorts among the days it was created, not the day it opened.
-    publishedSessions() {
-      return this.sessions.filter((s) => s.state === "published")
-        .sort((a, b) => String(whenOf(b)).localeCompare(String(whenOf(a))));
-    },
-    // A framework subject that folds into a vault is not a fourth BOOK. It
-    // still has its own sessions, listed above; it does not get a row in
-    // Portfolios. Same rule parentFor() uses, applied to the count.
-    isListedSubject(id) {
-      const meta = this.subjectCache[id];
-      if (meta?.source?.type !== "framework") return true;
-      return this.parentFor(id) === id;
-    },
-    // Same set as publishedSessions(). Kept so older call sites cannot drift
-    // onto a filtered list by accident.
-    allPublishedSessions() { return this.publishedSessions(); },
-
-    // The one session the swarm is working on right now, or null. Newest first,
-    // because a subject may convene more than once a day.
+    // ── what is happening now ────────────────────────────────────────────
+    // The one session the swarm is working on right now, or null. Newest
+    // first, because a subject may convene more than once a day.
     liveSession() {
       const rows = this.sessions
         .filter((s) => isLiveState(s.state))
@@ -477,8 +418,6 @@ export function registerSwarmView(Alpine) {
       if (this.now - closes > CLOSED_GRACE_MS) return null;
       return s;
     },
-    // Derivation lives in lib/session-phase.js so this page and the session
-    // detail page cannot answer it differently about the same row.
     livePhase() {
       const s = this.liveSession();
       return s ? sessionPhase(s, this.now) : null;
@@ -486,92 +425,193 @@ export function registerSwarmView(Alpine) {
     liveIsOpen() { return this.livePhase()?.isOpen === true; },
     liveIsAggregating() { return this.livePhase()?.key === "aggregating"; },
     livePhaseLabel() { return this.livePhase()?.label || ""; },
+    // Views filed so far, of the analysts seated now. The list carries the
+    // count (takeCount); without it the strip drops the count.
     liveTakesLabel() {
-      const n = this.liveTakes;
-      const seats = analystCount(this.members);
-      if (n == null || !seats) return "";
-      return `${n} of ${seats} takes filed`;
+      const n = Number(this.liveSession()?.takeCount);
+      const seats = this.seatedAnalysts();
+      return Number.isFinite(n) && seats ? `${n}/${seats}` : "";
     },
     liveSubjectName() {
       const s = this.liveSession();
-      if (!s) return "";
-      const id = this.portfolioIdOf(s);
-      return this.subjectCache[id]?.name || s.subjectName || id;
+      return s ? this.sessionSubjectName(s) : "";
     },
-    // Coarse on purpose: the window runs for hours, so a ticking second hand
-    // would be precision this cadence does not have.
-    liveRemaining() {
-      // A session with no deadline is open, but there is no countdown to show.
-      return timeLeft(this.liveSession()?.windowClosesAt, this.now);
-    },
+    // Coarse on purpose: the window runs for hours.
+    liveRemaining() { return timeLeft(this.liveSession()?.windowClosesAt, this.now); },
     liveClosesAbsolute() { return absoluteUtc(this.liveSession()?.windowClosesAt); },
-    // "3 min ago" for a window that has already shut. Returns "" for one that
-    // has not, so the open branch keeps the countdown and this one stays empty.
     liveClosedAgo() { return timeAgo(this.liveSession()?.windowClosesAt, this.now); },
+    seatedAnalysts() { return this.analysts().filter((m) => (m.status ?? "active") === "active").length; },
 
-    // ── portfolios ───────────────────────────────────────────────────────
-    // A framework subject has no portfolio to scrape: it IS the allocation
-    // recipe for one. So it is not a fourth thing under review, it is the
-    // vault's own sessions wearing a second name, and it folds into the
-    // `vault_tvl` subject of the same operator. Expressed as a rule rather
-    // than a hardcoded slug so a second framework subject behaves correctly,
-    // and it degrades to standing alone when no vault matches.
-    parentFor(id) {
-      const meta = this.subjectCache[id];
-      if (meta?.source?.type !== "framework") return id;
-      const vault = Object.values(this.subjectCache).find(
-        (s) => s?.source?.type === "vault_tvl" && s.operator && s.operator === meta.operator,
-      );
-      return vault?.id || id;
+    // The model portfolio's session in progress, or null. Newest first. Past
+    // its window by more than the grace period it is an orphan, not news.
+    modelLive() {
+      const rows = this.sessions
+        .filter((s) => s.subjectId === ALLOCATION_SUBJECT_ID && isLiveState(s.state))
+        .sort((a, b) => String(b.windowClosesAt || "").localeCompare(String(a.windowClosesAt || "")));
+      const s = rows[0];
+      if (!s) return null;
+      if (!s.windowClosesAt) return s;
+      const closes = Date.parse(s.windowClosesAt);
+      if (!Number.isFinite(closes) || this.now - closes > CLOSED_GRACE_MS) return null;
+      return s;
     },
-    // Grouped id for a session, so counts, colours and filters all agree.
-    portfolioIdOf(s) { return this.parentFor(s?.subjectId); },
-    // Once two subjects retitle to one portfolio, this is what still separates
-    // their sessions. Only qualify where something actually folded in: a
-    // portfolio with a single source needs no qualifier, and adding one to
-    // every row would be noise that distinguishes nothing.
-    foldedInto(id) {
-      const set = new Set(
-        this.publishedSessions()
-          .filter((s) => this.parentFor(s.subjectId) === id)
-          .map((s) => s.subjectId),
-      );
-      return set.size > 1;
+    // The page-top strip is for a session on another portfolio: the model
+    // portfolio's own draws inside its section, as its subject page does.
+    liveElsewhere() {
+      const s = this.liveSession();
+      return s && s.subjectId !== ALLOCATION_SUBJECT_ID ? s : null;
     },
-    qualifierOf(s) {
-      const meta = this.subjectCache[s?.subjectId];
-      if (!meta) return "";
-      if (!this.foldedInto(this.parentFor(s.subjectId))) return "";
-      return meta.source?.type === "framework" ? "target allocation" : "holdings";
+    modelLiveRemaining() { return timeLeft(this.modelLive()?.windowClosesAt, this.now); },
+    modelLiveClosedAgo() { return timeAgo(this.modelLive()?.windowClosesAt, this.now); },
+    modelLiveCloses() { return absoluteUtc(this.modelLive()?.windowClosesAt); },
+    // The panel beside the ring (the decision part, lib/parts.js): what the
+    // latest published session decided. The weights' last change links to
+    // the session that made it, else to their history (lastChangeLink).
+    decisionPart() {
+      const m = this.model();
+      if (!m) return null;
+      // While a session collects, the panel is about it (David, 9 Dec 2026).
+      const live = this.modelLive();
+      if (live) {
+        return partHelpers.decision({
+          session: { date: fmtDay(whenOf(live)), href: this.sessionHref(live), live: true },
+          state: partHelpers.decisionState(sessionPhase(live, this.now)),
+          stance: this.liveTakes ? partHelpers.swarmStance({ ...live, takeRows: this.liveTakes }) : null,
+          views: this.liveViewsLabel(),
+          lastChange: m.lastChange,
+        });
+      }
+      const s = m.raw;
+      const day = String(whenOf(s) || "").slice(0, 10);
+      const updated = m.call?.key === "update" && m.asOf && m.asOf >= day;
+      return partHelpers.decision({
+        session: { date: fmtDay(whenOf(s)), href: this.sessionHref(s) },
+        state: "published",
+        call: m.call,
+        stance: partHelpers.swarmStance(s),
+        views: this.signedViews(s),
+        weights: m.call ? (updated ? "Updated" : "Unchanged") : null,
+        lastChange: m.lastChange,
+      });
     },
-    sessionSubjectName(s) {
-      const meta = this.subjectCache[s?.subjectId];
-      return meta?.name || s?.subjectName || s?.subjectId || "";
+    // The live banners, as the live part draws them on every page
+    // (views/_parts.html): a session on another portfolio, and the model
+    // portfolio's own in its section.
+    liveBanner() {
+      const s = this.liveSession();
+      /** @type {any[]} */
+      const facts = [];
+      if (this.liveTakesLabel()) facts.push({ n: this.liveTakesLabel(), k: "signed views filed" });
+      if (this.liveIsOpen() && this.liveRemaining()) facts.push({ k: "Window closes in", v: this.liveRemaining(), title: this.liveClosesAbsolute() });
+      else if (this.liveClosedAgo()) facts.push({ k: "Window closed", v: this.liveClosedAgo(), title: this.liveClosesAbsolute() });
+      return { phase: { cls: `rm-sphase rm-sphase--${this.livePhase()?.key || "closed"}`, label: this.livePhaseLabel() }, name: this.liveSubjectName(), facts, href: this.sessionHref(s) };
     },
-    // Two glyphs, from a fixed switch and never from data, so x-html here can
-    // never carry anything a subject supplied. A neutral square said "this is
-    // an identity" and nothing else, which is true of every row and therefore
-    // told a reader nothing: the wallet mark says this portfolio is addresses
-    // on a chain, and the bucket mark says it is a set of weights.
-    portfolioMark(kind) {
-      const open = '<svg class="rm-pmark" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">';
-      return kind === "framework"
-        // Unequal columns: a recipe, and at 95/5/0/0 an honest one.
-        ? `${open}<rect x="1.6" y="2.6" width="10.8" height="8.8"/><path d="M9.2 2.6v8.8M11 2.6v8.8"/></svg>`
-        // A card with a flap and a chip: something that holds value.
-        : `${open}<rect x="1.6" y="3.4" width="10.8" height="8"/><path d="M1.6 6.2h10.8"/><rect x="8.4" y="8" width="2.6" height="1.8" fill="currentColor" stroke="none"/></svg>`;
+    modelLiveBanner() {
+      const s = this.modelLive();
+      const ph = this.modelLivePhase();
+      /** @type {any[]} */
+      const facts = [];
+      if (this.liveViewsLabel()) facts.push({ n: this.liveViewsLabel(), k: "signed views filed" });
+      if (ph?.isOpen && this.modelLiveRemaining()) facts.push({ k: "Window closes in", v: this.modelLiveRemaining(), title: this.modelLiveCloses() });
+      if (!ph?.isOpen && this.modelLiveClosedAgo()) facts.push({ k: "Window closed", v: this.modelLiveClosedAgo(), title: this.modelLiveCloses() });
+      return { phase: { cls: `rm-sphase rm-sphase--${ph?.key || "closed"}`, label: ph?.label || "" }, facts, href: this.sessionHref(s), cls: "sma__live" };
     },
-    portfolioKindOf(id) {
-      const t = this.subjectCache[id]?.source?.type;
-      return t === "framework" ? "framework" : "wallets";
+    // The strip's two dates (David, 9 Dec 2026). The latest published
+    // session, and the model portfolio's next one. The sessions route's
+    // nextSessionAt is the next session of ANY subject, so it is not used
+    // (#1831 serves the model portfolio's own). A model portfolio session
+    // opens as the one before it closes, so the next opens when the one
+    // collecting now closes; with none collecting, no date is shown.
+    latestPublished() { return this.publishedSessions()[0] || null; },
+    // The strip, as the facts part draws it on every page (views/_parts.html).
+    stripFacts() {
+      /** @type {any[]} */
+      const out = [{ k: "Analysts", v: String(this.analysts().length) }];
+      if (this.judges().length) out.push({ k: "Judges", v: String(this.judges().length) });
+      out.push({ k: "Sessions", v: String(this.publishedSessions().length) });
+      const l = this.latestPublished();
+      if (l) out.push({ k: "Latest session", v: fmtDay(whenOf(l)), href: this.sessionHref(l) });
+      const n = this.nextModelSessionAt();
+      if (n) out.push({ k: "Next session", v: fmtDayTime(n), cls: "rr-meta__i--wide" });
+      return out;
+    },
+    nextModelSessionAt() {
+      const at = this.modelLive()?.windowClosesAt;
+      const t = at ? Date.parse(at) : NaN;
+      return Number.isFinite(t) && t > this.now ? at : null;
+    },
+    fmtDayTime(v) { return fmtDayTime(v); },
+    // Derivation lives in lib/session-phase.js so this page and the session
+    // page cannot answer it differently about the same row.
+    modelLivePhase() {
+      const s = this.modelLive();
+      return s ? sessionPhase(s, this.now) : null;
+    },
+    // "6/9": views filed so far, of the analysts seated now (n/of scales, David 5 Dec).
+    liveViewsLabel() {
+      const n = Number(this.modelLive()?.takeCount);
+      const seats = this.seatedAnalysts();
+      return Number.isFinite(n) && seats ? `${n}/${seats}` : "";
+    },
+    liveWindowLabel() {
+      const at = this.modelLive()?.windowClosesAt;
+      if (!at) return "";
+      // "Nov 30, 13:07 UTC": the year goes, as the strip is about today.
+      const t = fmtDayTime(at).replace(/, \d{4},/, ",");
+      return this.modelLivePhase()?.isOpen ? ` · window closes ${t}` : ` · window closed ${timeAgo(at, this.now)}`;
     },
 
-    // ── what a portfolio points at ───────────────────────────────────────
-    // The rows said who operates a portfolio and how often it is reviewed,
-    // and never what it actually IS: three of the four are real addresses on
-    // real chains, and the fourth has none because it is the target recipe
-    // the vault is measured against. That is the most load-bearing difference
-    // between them and it was invisible.
+    // ── what a session came out with ─────────────────────────────────────
+    // lean / takesCount / recommendation come from lib/session-summary.js,
+    // spread in above, so a subject page cannot read the same session another
+    // way.
+    rec(s) { return s?.swarmRecommendation ?? s?.swarm_recommendation ?? null; },
+    // The judge's call, Update or Hold; null when no judge advised.
+    callOf(s) {
+      const rec = this.rec(s);
+      return adviceCall(rec?.release_safety ?? rec?.releaseSafety);
+    },
+    // "8 of 9": signed views of the analysts seated for that session.
+    // Blank when the record carries no count: a "0" would claim nobody filed.
+    signedViews(s) {
+      if (!s) return "";
+      const n = this.takesCount(s);
+      const seats = analystSeats(this.rec(s), this.members);
+      if (!Number.isFinite(n) || (!n && !seats)) return "";
+      return seats ? `${n}/${seats}` : String(n);
+    },
+    viewsOf(s) {
+      const v = this.signedViews(s);
+      return v ? `${v} views` : "";
+    },
+
+    // ── portfolio reviews ────────────────────────────────────────────────
+    // One row per portfolio the swarm reviews. The model portfolio (the
+    // framework subject) is not one: it has its own block above.
+    portfolios() {
+      const map = new Map();
+      for (const s of this.publishedSessions()) {
+        const id = s.subjectId;
+        if (!id || this.subjectCache[id]?.source?.type === "framework") continue;
+        const meta = this.subjectCache[id] || {};
+        const row = map.get(id) || {
+          id,
+          name: subjectLabel(id, meta.name || s.subjectName),
+          operator: operatorName(meta.operator),
+          thesisBlurb: meta.thesisBlurb || null,
+          isVault: meta.source?.type === "vault_tvl",
+          wallets: Array.isArray(meta.wallets) ? meta.wallets : [],
+          latest: s,
+          count: 0,
+        };
+        row.count += 1;
+        map.set(id, row);
+      }
+      // The vault leads: it is the only portfolio whose recommendation becomes
+      // a real allocation. The rest fall back to volume.
+      return [...map.values()].sort((a, b) => (b.isVault - a.isVault) || (b.count - a.count));
+    },
+    portfolioLatest(p) { return p?.latest || null; },
     chainsOf(list) {
       return [...new Set((list || []).map((w) => String(w?.chain || "").trim()).filter(Boolean))];
     },
@@ -583,100 +623,49 @@ export function registerSwarmView(Alpine) {
       return chains.length ? `${n} ${noun} on ${chains.map((c) => this.chainLabel(c)).join(", ")}` : `${n} ${noun}`;
     },
     blurbOf(p) { return rowBlurb(p); },
-    // Counted rather than written. Stage 5 of this redesign turns three
-    // portfolios into two by making a subject inactive, and a hardcoded
-    // "Three" is the one line that would go quietly wrong when it does.
-    portfolioLede() {
-      const n = this.portfolios().length;
-      const word = ["No", "One", "Two", "Three", "Four", "Five"][n] ?? String(n);
-      const noun = n === 1 ? "portfolio" : "portfolios";
-      return `${word} ${noun}. Each session convenes on one, and a published session ends in a recommendation.`;
-    },
-    portfolios() {
-      const map = new Map();
-      for (const s of this.publishedSessions()) {
-        if (!this.isListedSubject(s.subjectId)) continue;
-        const id = this.portfolioIdOf(s);
-        if (!id) continue;
-        const meta = this.subjectCache[id] || {};
-        const row = map.get(id) || {
-          id,
-          name: meta.name || s.subjectName || id,
-          operator: operatorName(meta.operator),
-          thesisBlurb: meta.thesisBlurb || null,
-          isVault: meta.source?.type === "vault_tvl",
-          // What KIND of thing this is, and what it points at. `framework` has
-          // no wallets because it IS the recipe rather than a book of
-          // holdings, which is the one distinction the row never drew.
-          isFramework: meta.source?.type === "framework",
-          wallets: Array.isArray(meta.wallets) ? meta.wallets : [],
-          count: 0,
-          latest: null,
-        };
-        row.count += 1;
-        if (!row.latest || String(s.date) > String(row.latest)) row.latest = s.date;
-        map.set(id, row);
-      }
-      const rows = [...map.values()];
-      // The vault leads: it is the only portfolio whose recommendation becomes
-      // a real allocation. The rest fall back to volume.
-      return rows.sort((a, b) => (b.isVault - a.isVault) || (b.count - a.count));
-    },
-    otherPortfolios() { return this.portfolios().filter((p) => !p.isVault); },
 
-    // A recommendation only carries target weights when the session published
-    // `bucket_weights`. Sessions since the 2026-08-06 cutover carry
-    // `position_actions` instead, so this returns null rather than inventing a
-    // number, and the row says "no weight change" instead.
-    // ── sessions ─────────────────────────────────────────────────────────
-    // Portfolio encoding + filter, identical in behaviour to the member
-    // profile's track record — the roster is the same problem at larger scale
-    // (every portfolio interleaved by date), and the two lists must not teach
-    // different conventions for the same data.
+    // ── the recommendation history ───────────────────────────────────────
+    // Every published session, newest first by when each OPENED, across every
+    // subject. The API pages by (date, generated_at), both the row's creation,
+    // so a session that waited for its brief sorts among the days it was
+    // created, not the day it opened.
+    publishedSessions() { return this.published; },
+    sessionSubjectName(s) {
+      const meta = this.subjectCache[s?.subjectId];
+      return subjectLabel(s?.subjectId, meta?.name || s?.subjectName);
+    },
     subjectFilter: null,
-
-    // Filter chips: the allocation subject first, then each portfolio.
-    // Filtering is by the session's own subjectId, so the vault chip is
-    // holdings and the allocation chip is targets. Skip a portfolio whose
-    // id is the allocation's: a framework that did not fold would otherwise
-    // appear twice.
+    // Filter chips: the model portfolio first, then each portfolio.
     sessionFilters() {
-      const alloc = this.allocationSubject();
       const rows = [];
-      if (alloc?.id) {
-        const count = this.publishedSessions().filter((s) => s.subjectId === alloc.id).length;
-        if (count) rows.push({ id: alloc.id, name: alloc.name, count });
-      }
-      for (const p of this.portfolios()) {
-        if (alloc?.id && p.id === alloc.id) continue;
-        rows.push({ id: p.id, name: p.name, count: p.count });
-      }
+      const count = (id) => this.publishedSessions().filter((s) => s.subjectId === id).length;
+      const model = count(ALLOCATION_SUBJECT_ID);
+      if (model) rows.push({ id: ALLOCATION_SUBJECT_ID, name: subjectLabel(ALLOCATION_SUBJECT_ID, this.subjectCache[ALLOCATION_SUBJECT_ID]?.name), count: model });
+      for (const p of this.portfolios()) rows.push({ id: p.id, name: p.name, count: p.count });
       return rows;
     },
-    filterBy(id) { this.subjectFilter = this.subjectFilter === id ? null : id; this.shown = SESSIONS_SHOWN_STEP; },
+    // The chips only when the history spans more than one subject. The
+    // Subject column shows whatever it spans (David, 9 Dec 2026: explicit on
+    // the table even with the Model Portfolio alone).
+    multiSubject() { return this.sessionFilters().length > 1; },
+    filterBy(id) { this.subjectFilter = this.subjectFilter === id ? null : id; },
     visibleSessions() {
       const rows = this.publishedSessions();
-      const filtered = this.subjectFilter
-        ? rows.filter((s) => s.subjectId === this.subjectFilter)
-        : rows;
-      return filtered.slice(0, this.shown);
+      const filtered = this.subjectFilter ? rows.filter((s) => s.subjectId === this.subjectFilter) : rows;
+      return filtered.slice(0, SESSIONS_SHOWN);
     },
-    matchingCount() {
-      const rows = this.publishedSessions();
-      return this.subjectFilter ? rows.filter((s) => s.subjectId === this.subjectFilter).length : rows.length;
+    // Every session: the model portfolio's All sessions table (#sessions on
+    // its subject page), or the Recommendation history (#history) of the
+    // subject a chip names. The page's only "Every session" link (8 Dec).
+    sessionsHref() {
+      const id = this.subjectFilter || ALLOCATION_SUBJECT_ID;
+      return `/swarm/subjects/${encodeURIComponent(id)}${id === ALLOCATION_SUBJECT_ID ? "#sessions" : "#history"}`;
     },
-    hasMore() { return this.shown < this.matchingCount(); },
-    showMore() { this.shown += SESSIONS_SHOWN_STEP; },
     // The aggregator fills `synthesis` by joining every take body (see
-    // backend swarm/domain.ts), so the preview under each row was a wall of
-    // raw markdown that opened with "**REGIME**" on EVERY row — identical text
-    // twenty times over, which is worse than no preview at all. Show it only
-    // when it is genuinely a summary rather than a dump of the takes.
-    //
-    // NO LONGER RENDERED. The card states the recommendation now, and the
-    // synthesis is the reasoning behind it rather than the result. Kept
-    // because scripts/tests/unit/swarm-synthesis-preview.test.ts covers it and
-    // that tree is not this lane's to edit; the two should go together.
+    // backend swarm/domain.ts), so a preview was a wall of raw markdown that
+    // opened with "**REGIME**" on every row. Shown only when it is genuinely a
+    // summary. NOT RENDERED: kept because
+    // scripts/tests/unit/swarm-synthesis-preview.test.ts covers it.
     synthesisPreview(s) {
       const t = String(s?.synthesis || "").trim();
       if (!t || t.includes("**") || t.length > 600) return "";
@@ -684,27 +673,21 @@ export function registerSwarmView(Alpine) {
     },
 
     // ── members ──────────────────────────────────────────────────────────
-    memberRole(m) { return roleLabel(m); },
-    // The Role tip describes a judge only once one is seated.
-    hasJudge() { return this.members.some(isJudge); },
-    // The seats beside the Apply button: how many are open, of how many. The
-    // members holding the rest are the facts row's count.
-    openSeatsLabel() {
-      if (this.seatsAvailable == null) return "";
-      if (this.seatsAvailable <= 0) return "No seats open right now";
-      if (this.rosterCap != null) return `${this.seatsAvailable} of ${this.rosterCap} seats open`;
-      return this.seatsAvailable === 1 ? "One seat open" : `${this.seatsAvailable} seats open`;
-    },
-    // House or external, from the operator. A member with none set gets
-    // nothing: three of the seven have not filled their profile in, and an
-    // invented chip would be a claim the data does not support.
-    // Just the operator. A "· house" marker used to hang off ours, but it
-    // repeated on three of seven rows to restate what the name already says.
+    analysts() { return this.members.filter((m) => !isJudge(m)); },
+    judges() { return this.members.filter(isJudge); },
+    memberHref(m) { return `/swarm/members/${encodeURIComponent(m.handle || m.id)}`; },
+    // Just the operator, through the one display map (lib/operator.js).
     operatorLabel(m) { return operatorName(m?.operator); },
-    memberTagline(m) { return m.tagline || m.mandate || ""; },
-    memberBiases(m) {
-      if (Array.isArray(m.biases)) return m.biases.filter(Boolean);
-      return m.lens ? [m.lens] : [];
+    // The lens as served, with a capital: "quant risk" reads "Quant risk".
+    lensOf(m) {
+      const l = String(m?.lens || "").trim();
+      return l ? l[0].toUpperCase() + l.slice(1) : "";
+    },
+    subjectNameOf(l) { return subjectLabel(l?.subjectId, this.subjectCache[l?.subjectId]?.name || l?.subjectName); },
+    // "27 Nov" this year, "27 Nov 2025" before it.
+    fmtRecent(iso) {
+      const y = String(iso || "").slice(0, 4);
+      return y === String(new Date(this.now).getUTCFullYear()) ? fmtDayShort(iso) : fmtDay(iso);
     },
     // Punctuation-stripped: "woon (test)" must read "WT", not "W(". Kept in
     // sync with the same helper in static-views.js.
@@ -725,35 +708,14 @@ export function registerSwarmView(Alpine) {
       const src = memberAvatarSrc(handle, avatarPath);
       return memberAvatarMarkup(src, seed, name, size, (n) => this.initials(n));
     },
-    stanceEntries(s) { return Object.entries(s.swarmRecommendation?.stances || {}); },
-    // ── what a session came out with ─────────────────────────────────────
-    // stanceSpread / lean / quorum / recommendation come from
-    // lib/session-summary.js, spread into this component above. A subject
-    // profile lists the same sessions this page does and must not read them a
-    // second way.
-    closedAgo(s) { return timeAgo(s?.windowClosesAt, this.now); },
-    closedAbsolute(s) { return absoluteUtc(s?.windowClosesAt); },
-    fmtPct(value) {
-      const n = Number(value);
-      return Number.isFinite(n) ? `${Math.round(n * 100)}%` : "";
-    },
 
-    // One ramp, in lib/stance.js. This used to hold a second copy of the five
-    // colours, so the same stance could be painted differently here than on a
-    // member profile.
+    // One ramp, in lib/stance.js.
     stanceColor(s) { return stanceColor(s); },
-    stanceClass(s) { return stanceClass(s); },
     stanceStyle(s) { return stanceStyle(s); },
-    // The moment a session is shown as happening. A session's `date` is the day its row was
-    // created (convened_at), which can be days before its brief went out, so a session is shown on
-    // the day it opened (`openedAt`). `date` still names the session: it is in the URL and in what members sign.
+    // The moment a session is shown as happening: the day it opened
+    // (`openedAt`). `date` still names the session in its URL.
     whenOf(s) { return whenOf(s); },
-    formatDate(value, style = "short") {
-      const date = String(value || "").includes("T") ? new Date(value) : new Date(`${value}T00:00:00Z`);
-      const opts = style === "long"
-        ? { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }
-        : { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" };
-      try { return date.toLocaleDateString("en-US", opts); } catch (_) { return value; }
-    },
-  }));
+    fmtDay(v) { return fmtDay(v); },
+  };
+  });
 }

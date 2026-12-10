@@ -24,20 +24,25 @@ async function stub(page: Page, routes: Record<string, unknown>): Promise<void> 
 const emptyRow = (page: Page, section: string) => page.locator(`${section} .rr-table__empty`);
 const emptyRing = (page: Page, section: string) => page.locator(`${section} .rr-ring--empty figcaption`);
 
-test("the swarm with no members and no session keeps every table and the ring, each saying what is missing", async ({ page }) => {
+test("the swarm with no members and no session keeps every table and the model frame, each saying what is missing", async ({ page }) => {
   await stub(page, {
     "/api/swarm/members": { members: [], rosterCap: 10, seatsFilled: 0, seatsAvailable: 10 },
     "/api/swarm/sessions": { sessions: [], nextCursor: null, nextSessionAt: null },
   });
   await page.goto("/swarm");
 
-  await expect(emptyRow(page, "#members")).toHaveText("No members yet");
-  await expect(emptyRing(page, "#allocation")).toHaveText("No recommendation yet");
-  await expect(emptyRow(page, "#portfolios")).toHaveText("No portfolio reviewed yet");
+  await expect(emptyRow(page, "#members")).toHaveText("No analysts yet");
+  // The model portfolio keeps its frame and states the fact (.rm-nodata).
+  await expect(page.locator("#model .rm-nodata__h")).toHaveText("No data yet");
+  await expect(page.locator("#model .rr-empty__t")).toHaveText("The model portfolio has no published session yet.");
   await expect(emptyRow(page, "#history")).toHaveText("No session published yet");
   // The heads stay, so a reader sees what each table will hold.
-  await expect(page.locator("#portfolios thead th")).toHaveCount(4);
   await expect(page.locator("#history thead th").first()).toHaveText("Session");
+  // With nothing published there is no "Every session" to go to.
+  await expect(page.locator("#history .mpf__more")).toHaveCount(0);
+  // The books section is for portfolios besides the model one; with the
+  // Model Portfolio the only subject listed (7 Dec) it stands down.
+  await expect(page.locator("#portfolios")).toHaveCount(0);
 });
 
 test("a subject with no session and no book keeps its rings, its chart frame and its history, each saying what is missing", async ({ page }) => {
@@ -83,7 +88,7 @@ test("a book read once draws the chart's frame, saying a line needs another read
   await expect(page.locator("#holdings .rr-area .rr-area__head")).toContainText("Over time");
 });
 
-test("a session whose window just opened keeps the recommendation ring and the takes' frame", async ({ page }) => {
+test("a session whose window just opened keeps the outcome and the views table's frame", async ({ page }) => {
   const closes = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString();
   await stub(page, {
     "/api/swarm/sessions/2026-09-19/empty-co": {
@@ -94,10 +99,13 @@ test("a session whose window just opened keeps the recommendation ring and the t
   });
   await page.goto("/swarm/2026-09-19/empty-co");
 
-  await expect(emptyRing(page, "#recommendation")).toHaveText("Not published yet");
-  await expect(page.locator("#takes .rm-nodata__h")).toHaveText("No data yet");
-  await expect(page.locator("#takes .rr-empty__t")).toHaveText("No takes filed yet");
-  await expect(page.locator(".rr-meta").first()).toContainText("Takes 0 of 1");
+  await expect(page.locator("#outcome .rr-profile__lens")).toHaveText("Not published yet");
+  // The views table keeps its head and says what is missing; the header
+  // counts the seats (never naming them: #1802).
+  await expect(page.locator("#takes .sn__views thead th").first()).toHaveText("Analyst");
+  await expect(page.locator("#takes .rr-table__empty .rr-empty__t")).toHaveText("No signed views filed yet");
+  await expect(page.locator("#takes .rr-table__empty")).toHaveText("No signed views filed yet");
+  await expect(page.locator(".rr-meta").first()).toContainText("Signed views 0/1");
 });
 
 test("a member with no take keeps the track record's frame", async ({ page }) => {
@@ -107,5 +115,9 @@ test("a member with no take keeps the track record's frame", async ({ page }) =>
   });
   await page.goto("/swarm/members/newbie");
 
-  await expect(page.locator("#record .rr-empty__t")).toHaveText("No takes filed yet");
+  await expect(page.locator("#record .rr-empty__t")).toHaveText("No views yet");
+  // The latest view keeps its frame and says why it is empty (.rm-nodata).
+  // One line, short (David, 8 Dec 2026).
+  await expect(page.locator("#latest .rm-nodata__h")).toHaveText("No views yet");
+  await expect(page.locator("#latest .rr-empty__t")).toHaveCount(0);
 });

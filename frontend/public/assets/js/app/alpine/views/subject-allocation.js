@@ -1,7 +1,7 @@
 // /swarm/subjects/robotmoney-allocation: the model portfolio as the swarm
 // reviews it (RM-224, board SubjectModelFinal, approved 30 Nov 2026). The
 // page is about the swarm: the latest session with each analyst's signed
-// weights and the judge's concerns as recorded, the swarm average session by
+// weights and the judge's concerns as recorded, the swarm recommendation session by
 // session, and every session. No performance; the targets and their record
 // live on /model-portfolio.
 //
@@ -15,20 +15,20 @@
 //     were set, the one target change on record.
 // With no API (the preview's fixtures, a checkout with no backend) the
 // sessions come from the shipped static archive instead.
+import { partHelpers } from "../../lib/parts.js";
 import { api, ROUTES, path } from "../../lib/api.js";
 import { helpers, camelSession, camelTake, loadArchiveSession, takeHref } from "../static-views.js";
 import { sessionSummary, bucketHue, bucketLabel, bucketRank, isRetiredBucket, BUCKET_ORDER } from "../../lib/session-summary.js";
 import { sessionTakes } from "../../lib/session-takes.js";
-import { stanceColor } from "../../lib/stance.js";
-import { adviceCall, analystAbsent, analystSeats, isJudge, judgeHref, judgeName, loadRoster } from "../../lib/judgements.js";
+import { stanceColor, ANALYST_STANCE_TIP } from "../../lib/stance.js";
+import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystAbsent, analystSeats, isJudge, judgeHref, judgeName, loadRoster } from "../../lib/judgements.js";
 import { shareChartSvg, shareChartXs, nearestReading } from "../../lib/share-chart.js";
 import { RANGES, rangeAdds, rangeStart } from "../../lib/timeframe.js";
-import { changeClass, changeLabel, fmtPctTrim } from "../../lib/weight-change.js";
+import { changeClass, changeLabel, diffBarStyle, diffScale, fmtPctTrim, weightDelta } from "../../lib/weight-change.js";
 import { timeLeft } from "../../lib/relative-time.js";
-import { weightMap, bucketKeys, biggestMoves, sleeveMoves, largestMove, widestSpread, weightlessRuns } from "../../lib/swarm-average.js";
-import { REGIME_RISK_ON, dateTicks } from "../../lib/model-portfolio.js";
-import { barLabel, segClass, segLabel } from "../../lib/mix-bars.js";
-import { watchFold } from "../../lib/fold.js";
+import { weightMap, bucketKeys, biggestMoves, largestMove, weightlessRuns, recommendationTenths, meanOfViews } from "../../lib/swarm-average.js";
+import { dateTicks, fmtDayTime, lastChangeLink, modelSession } from "../../lib/model-portfolio.js";
+import * as tips from "../../lib/column-tips.js";
 
 const SUBJECT_ID = "robotmoney-allocation";
 // The list's own ceiling per page; a runaway cursor stops here.
@@ -47,15 +47,11 @@ let marksRO = null;
 const RUN_MIN = 3;
 // Rows the sessions table shows at first, and adds per "Show earlier".
 const TABLE_STEP = 12;
-// A session publishes no swarm average below this many signed views; the
+// A session publishes no swarm recommendation below this many signed views; the
 // judge's record names the figure when it has one (min_takes).
 const MIN_VIEWS = 3;
 // Bullish first, as the record pages order a stance tally in a row.
 const STANCES = ["bullish", "constructive", "neutral", "cautious", "bearish"];
-const NUM_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
-
-/** @param {number} n */
-const words = (n) => NUM_WORDS[n] ?? String(n);
 // A stance's place bullish to bearish; one this page does not know goes last.
 /** @param {string} s */
 const stanceRank = (s) => (STANCES.includes(s) ? STANCES.indexOf(s) : STANCES.length);
@@ -92,20 +88,20 @@ const pct1 = (pct) => (pct == null || !Number.isFinite(pct) ? NONE : `${pct.toFi
 /** A change rounded to the tenth of a point the page prints. @param {number} d */
 const tenth = (d) => Math.round(d * 10) / 10;
 
-const STANCE_TIP = "the analyst's own call on the model portfolio, one of five from bearish to bullish.";
-const ADVICE_TIP = {
-  hold: "The judge advises keeping the targets in force. The swarm average stays on the record as advice.",
-  update: "The judge advises adopting this swarm average as the targets. They move only once it is applied.",
-};
-
 /** A sessions-list or detail row as the page reads it. @param {any} raw */
 function rowOf(raw) {
   const s = camelSession(raw);
   const rec = s?.swarmRecommendation || null;
+  const served = rec?.type === "bucket_weights" ? weightMap(rec.weights) : null;
   return {
     ...s,
     takeCount: Number.isFinite(raw?.takeCount) ? raw.takeCount : null,
-    w: rec?.type === "bucket_weights" ? weightMap(rec.weights) : null,
+    // The swarm recommendation as every page prints it: tenths keeping the
+    // total (recommendationTenths), so the lead, the rows, an opened row and
+    // the chart's readout agree with /swarm and the session page.
+    w: recommendationTenths(served),
+    // As served, for the download alone: the CSV is the data, at two decimals.
+    wServed: served,
     when: helpers.whenOf(s),
   };
 }
@@ -133,6 +129,15 @@ export function registerSubjectAllocation(Alpine) {
     ...sessionTakes(),
     loading: true,
     error: "",
+    missingPart() {
+      return {
+        crumbs: [{ label: "Swarm", href: "/swarm" }, { label: "Model portfolio" }],
+        title: "Model portfolio unavailable",
+        line: "Its sessions could not be loaded. Try again in a moment.",
+        retry: () => location.reload(),
+        acts: [{ label: "See weights and performance", href: "/model-portfolio" }, { label: "See the swarm", href: "/swarm" }],
+      };
+    },
     // The sessions list could not be read (or read empty): the page says so
     // and offers to try again, rather than standing anything else in for it.
     readError: false,
@@ -165,14 +170,12 @@ export function registerSubjectAllocation(Alpine) {
     // opens it; nothing is open at first, as /model-portfolio's changes).
     openId: /** @type {string | null} */ (null),
     // The session just closed, while it folds away (lib/fold.js).
-    folding: /** @type {string | null} */ (null),
     tableShown: TABLE_STEP,
     csvUrl: "",
     // The marks lane's width on screen, in px (0 until measured).
     marksW: 0,
 
     async init() {
-      watchFold(this, "openId");
       const routeAtEntry = location.pathname;
       await this.load();
       if (!this.error && location.pathname === routeAtEntry) document.title = "Model portfolio: Robot Money Investment Swarm";
@@ -305,22 +308,22 @@ export function registerSubjectAllocation(Alpine) {
     },
 
     // ── shared formatting ───────────────────────────────────────────────
-    fmtDay, fmtShort, fmtInstant, pct1, changeClass, barLabel, segClass, segLabel,
-    /** @param {number} d */
-    changeText(d) { return changeLabel(tenth(d)); },
-    pctTrim(/** @type {number} */ v) { return fmtPctTrim(v); },
-    bucketLabel(/** @type {string} */ k) { return bucketLabel(k); },
-    bucketHue(/** @type {string} */ k) { return bucketHue(k); },
+    fmtDay, fmtShort, fmtInstant, pct1, changeClass, changeLabel, diffBarStyle,
     stanceColor(/** @type {string} */ s) { return stanceColor(s); },
-    stanceTip(/** @type {string} */ s) { return `${cap(String(s || "neutral"))}: ${STANCE_TIP}`; },
-    adviceTip(/** @type {any} */ call) { return call ? ADVICE_TIP[call.key] || "" : ""; },
-    noJudgementTip() { return "The judge filed no judgement for this session, so it carries no advice."; },
+    // The session page's stance and confidence tips, word for word.
+    analystStanceTip: ANALYST_STANCE_TIP,
+    confidenceTip: tips.CONFIDENCE_TIP,
+    adviceTip(/** @type {any} */ call) { return call ? ADVICE_TIP : ""; },
+    noJudgementTip() { return NO_JUDGEMENT_TIP; },
+    // One sentence each, as every page words them (lib/column-tips.js).
+    signedViewsTip: tips.SIGNED_VIEWS_SHARE_TIP,
+    targetsRule: tips.TARGETS_RULE,
     regimeName(/** @type {string} */ r) { return r ? cap(this.regimeLabel(r)) : ""; },
     takeHref(/** @type {any} */ t) { return takeHref(t); },
-    // "View Athena's signed view, session of 29 Nov 2026": each View link
+    // "Read Athena's signed view, session of Nov 29, 2026": each Read link
     // names whose view and which session.
     viewLabel(/** @type {any} */ t, /** @type {any} */ row) {
-      return `View ${t?.memberName || t?.memberHandle || "the analyst"}'s signed view, session of ${fmtDay(row?.when)}`;
+      return `Read ${t?.memberName || t?.memberHandle || "the analyst"}'s signed view, session of ${fmtDay(row?.when)}`;
     },
     memberHref(/** @type {any} */ t) {
       const ref = t?.memberHandle || t?.memberId || t?.handle || t?.id;
@@ -328,8 +331,6 @@ export function registerSubjectAllocation(Alpine) {
     },
     // "50 / 7 / 29 / 14", in the order the targets are published.
     targetsLine() { return this.targetOrder.map((k) => fmtPctTrim(this.targets?.[k]).replace(/%$/, "")).join(" / "); },
-    // "four", from the targets in force.
-    sleeveCount() { return this.targetOrder.length ? words(this.targetOrder.length) : ""; },
     // The targets a session was measured against, when they were already in
     // force on its day: the one target change on record is the dashboard's.
     /** @param {any} row */
@@ -373,13 +374,6 @@ export function registerSubjectAllocation(Alpine) {
       if (Number.isFinite(row?.takeCount)) return row.takeCount;
       return this.voteTotal(row);
     },
-    // "6/9": out of the seats a view could fill, judges left out.
-    /** @param {any} row @param {any[]} [takes] */
-    viewsText(row, takes) {
-      const n = this.viewCount(row, takes);
-      const seats = analystSeats(this.rec(row), this.roster);
-      return seats != null ? `${n}/${Math.max(seats, n)}` : String(n);
-    },
     // The seats a view could fill, for a session with no record of them yet:
     // the roster's analysts.
     analystSeatsNow() { return this.roster.filter((m) => !isJudge(m) && (m.status ?? "active") === "active").length; },
@@ -406,56 +400,86 @@ export function registerSubjectAllocation(Alpine) {
       const vals = (takes || []).map((t) => Number(t.confidence)).filter(Number.isFinite);
       return vals.length ? `${Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 100)}%` : "";
     },
-    // Signatures: how many of the views check out against their member's key.
-    /** @param {any[]} takes */
-    verifyFacts(takes) {
-      if (!takes.length) return null;
-      const archived = takes.filter((t) => t.archival).length;
-      if (archived === takes.length) return { state: "archived", label: "archived", tip: this.verifyTip(false, true), ok: false, archival: true };
-      const ok = takes.filter((t) => t.verified === true).length;
-      const all = ok === takes.length;
-      return {
-        state: all ? "verified" : "unverified",
-        label: `${ok} of ${takes.length} verified`,
-        tip: this.verifyTip(all, false),
-        ok: all,
-        archival: false,
-      };
-    },
-    // The lean of the room, as the swarm view's one word.
+    // The lean of the room, the swarm stance, in one word.
     /** @param {any} row @param {any[]} takes */
     swarmLean(row, takes) {
       const l = this.lean({ ...row, takeRows: takes });
       return l ? cap(l.label) : "";
     },
-    // The swarm average's share in risk-on assets (everything but the risk-off
-    // sleeve), against the share the regime it was briefed with sets.
-    /** @param {any} row */
-    riskOnLine(row) {
-      if (!row?.w) return "";
-      const off = row.w[BUCKET_ORDER[0]];
-      const total = Object.values(row.w).reduce((/** @type {number} */ t, /** @type {any} */ v) => t + (Number(v) || 0), 0);
-      if (off == null || !total) return "";
-      const lead = `The swarm average holds ${pct1(total - off)} in risk-on assets`;
-      const k = row.regimeSummary?.regime;
-      const sets = k ? REGIME_RISK_ON[/** @type {keyof typeof REGIME_RISK_ON} */ (k)] : undefined;
-      return sets == null ? `${lead}.` : `${lead}; the regime it was briefed with, ${this.regimeName(k)}, sets ${sets}%.`;
+    // Each view's risk-on share and expected yearly swing were columns of
+    // the views table until David's QA of 9 Dec 2026, which took them out.
+    // The model portfolio's next session, as /swarm's strip states it: a
+    // session opens as the one before it closes, so the next opens when the
+    // one collecting closes. None collecting, no date.
+    nextSessionAt() {
+      const at = this.liveRow?.windowClosesAt;
+      return at && Date.parse(at) > Date.now() ? at : null;
     },
-    // Where the signed views spread widest, in one sentence.
-    /** @param {any} row @param {any[]} takes */
-    disagreement(row, takes) {
-      const views = takes.map((t) => weightMap(t.weights)).filter(Boolean);
-      if (views.length < 2) return "";
-      const s = widestSpread(views, this.targetsFor(row));
-      if (!s) return "The views agree within a percentage point on every sleeve.";
-      const label = bucketLabel(s.key);
-      const runs = `the ${words(s.n)} views run from ${fmtPctTrim(s.min)} to ${fmtPctTrim(s.max)}`;
-      const against = s.target == null ? "" : `, against a target of ${fmtPctTrim(s.target)}`;
-      const lead = s.side === "both" ? `Whether to cut or add to ${label}`
-        : s.side === "below" ? `How far to cut ${label}`
-          : s.side === "above" ? `How far to add to ${label}`
-            : `How much to hold in ${label}`;
-      return `${lead}: ${runs}${against}.`;
+    fmtDayTime(v) { return fmtDayTime(v); },
+    // The judge's call beside the recommendation, as the call part draws it
+    // on every page (views/_parts.html): Pending while the session collects,
+    // the closure when too few views were filed, else the judge, its advice,
+    // its first concern in its words, how the swarm stood, and the way to
+    // the judgement.
+    // The panel beside the ring (the decision part, lib/parts.js), in each
+    // state: the session collecting or with the judge, held for too few
+    // views, or published with its advice and outcome.
+    decisionPart() {
+      const live = this.liveRow;
+      const r = live || this.latestRow;
+      if (!r) return null;
+      const takes = live ? this.liveTakes : this.latestTakes;
+      const lastChange = this.targetsAsOf && this.targets ? lastChangeLink(this.published().map((x) => modelSession(x)), this.targetsAsOf, this.targets) : null;
+      const base = {
+        session: { date: fmtDay(r.when || r.date), href: this.sessionHref(r), live: !!live },
+        stance: partHelpers.swarmStance({ ...r, takeRows: takes }),
+        // The seats now while it collects, as the live banner counts them.
+        views: live ? (this.analystSeatsNow() ? `${takes.length}/${Math.max(this.analystSeatsNow(), takes.length)}` : String(takes.length)) : this.participation(r, takes).text,
+        lastChange,
+      };
+      if (live) return partHelpers.decision({ ...base, state: partHelpers.decisionState(this.phaseOf(live)), weights: "Unchanged" });
+      if (this.isHeld(r, takes)) {
+        return partHelpers.decision({ ...base, state: "held", notes: [{ text: `A session needs at least ${this.minViews(r)} signed views; the weights in force stay as they are.` }] });
+      }
+      const name = this.judgeName(r);
+      const call = this.advice(r);
+      const day = dayOf(r.when || r.date);
+      const c = this.concerns(r);
+      return partHelpers.decision({
+        ...base, state: "published",
+        judge: name ? { name, href: this.judgeHref(r) } : null, call,
+        weights: call ? (call.key === "update" && this.targetsAsOf && this.targetsAsOf >= day ? "Updated" : "Unchanged") : null,
+        said: c.length ? { title: partHelpers.inWords(name), by: partHelpers.verbatim(name, "judge"), text: c[0], cls: "sn__saidbox" } : null,
+        judgementHref: call ? this.judgementHref(r) : null,
+      });
+    },
+    // The live banner, as the live part draws it on every page (views/_parts.html).
+    liveBanner() {
+      const r = this.liveRow;
+      if (!r) return null;
+      const seats = this.analystSeatsNow();
+      const n = this.liveTakes.length;
+      /** @type {any[]} */
+      const facts = [{ n: seats ? `${n}/${Math.max(seats, n)}` : String(n), k: "signed views filed" }];
+      const left = this.windowLeft(r);
+      if (left) facts.push({ k: "Window closes in", v: left, title: fmtInstant(r.windowClosesAt) });
+      else if (r.windowClosesAt) facts.push({ k: "Window closed", v: fmtInstant(r.windowClosesAt) });
+      return { phase: { cls: this.phaseClass(r), label: this.phaseLabel(r) }, facts, href: this.sessionHref(r), cls: "sma__live" };
+    },
+    // The strip, as the facts part draws it on every page (views/_parts.html):
+    // the regime with its composite, the weights' last change, the sessions.
+    stripFacts() {
+      /** @type {any[]} */
+      const out = [];
+      const rs = this.latestRow?.regimeSummary;
+      if (rs?.regime) out.push({ k: "Regime", dot: partHelpers.regimeColor(rs.regime), v: this.regimeName(rs.regime) });
+      if (rs?.composite != null && Number.isFinite(Number(rs.composite))) out.push({ k: "Composite", v: Number(rs.composite).toFixed(3) });
+      if (this.published().length) out.push({ k: "Sessions", v: String(this.published().length) });
+      const first = this.firstSession();
+      if (first) out.push({ k: "First session", v: fmtDay(first) });
+      const next = this.nextSessionAt();
+      if (next) out.push({ k: "Next session", v: fmtDayTime(next), cls: "rr-meta__i--wide" });
+      return out;
     },
     // The seated analysts who filed nothing, by name, each linked.
     /** @param {any} row */
@@ -465,14 +489,7 @@ export function registerSubjectAllocation(Alpine) {
         return { id, name: m?.name || "", href: `/swarm/members/${encodeURIComponent(m?.handle || id)}` };
       }).filter((a) => a.name);
     },
-    // Analysts yet to file in a session still collecting.
-    stillToFile() {
-      const filed = new Set(this.liveTakes.flatMap((t) => [t.memberId, t.memberHandle]).filter(Boolean));
-      return this.roster
-        .filter((m) => !isJudge(m) && (m.status ?? "active") === "active" && !filed.has(m.id) && !filed.has(m.handle))
-        .map((m) => ({ id: m.id, name: m.name || m.handle || m.id, href: `/swarm/members/${encodeURIComponent(m.handle || m.id)}` }));
-    },
-    // A session held for too few views: published, and no swarm average.
+    // A session held for too few views: published, and no swarm recommendation.
     /** @param {any} row @param {any[]} takes */
     isHeld(row, takes) {
       if (!row || row.w) return false;
@@ -511,34 +528,112 @@ export function registerSubjectAllocation(Alpine) {
     // published: one section, never two "latest".
     leadRow() { return this.liveRow || this.latestRow; },
     leadTakes() { return this.liveRow ? this.liveTakes : this.latestTakes; },
-    // Its weights: the swarm average once published; while collecting, the
+    // Its weights: the swarm recommendation once published; while collecting, the
     // mean of the views filed so far (a sleeve a view leaves out counts 0).
     leadW() {
       if (!this.liveRow) return this.latestRow?.w || null;
-      const views = this.liveTakes.map((t) => weightMap(t.weights)).filter(Boolean);
-      if (!views.length) return null;
-      const keys = bucketKeys(views);
-      return Object.fromEntries(keys.map((k) => [k, views.reduce((sum, w) => sum + (w[k] ?? 0), 0) / views.length]));
+      return meanOfViews(this.liveTakes.map((t) => weightMap(t.weights)));
     },
     /** @param {string} key */
-    leadWeight(key) { const w = this.leadW(); return w && key in w ? pct1(w[key]) : NONE; },
-    leadLegend() {
-      const w = this.leadW();
-      if (!w) return [];
-      return bucketKeys([w]).map((k) => ({ key: k, label: bucketLabel(k), hue: bucketHue(k), pct: pct1(w[k]) }));
+    // The analysts' signed views, as the views part draws them on every page
+    // (views/_parts.html), the session page's table to the column.
+    viewsTable() {
+      const cols = this.viewCols(this.leadRow(), this.leadTakes()).map((/** @type {any} */ c) => ({ key: c.key, label: c.label, hue: c.hue }));
+      const rows = this.leadTakes().map((/** @type {any} */ t) => {
+        const name = t.memberName || t.memberHandle || t.memberId;
+        const m = this.roster.find((/** @type {any} */ x) => x?.id === t.memberId || x?.handle === t.memberHandle);
+        const op = helpers.operatorName(m?.operator);
+        const href = this.takeHref(t);
+        return {
+          key: t.id, name, href: this.memberHref(t),
+          mark: helpers.memberMark(t.memberKeyFingerprint || t.memberId, name, 24, m?.avatar?.path, m?.handle),
+          operator: op || (m ? "Not stated" : "–"), operatorStated: !!op,
+          stance: String(t.stance || "").toLowerCase(), confidence: helpers.fmtPct(t.confidence),
+          weights: cols.map((c) => { const w = weightMap(t.weights); return { key: c.key, v: w && c.key in w ? w[c.key] : null, text: this.takeWeight(t, c.key) }; }),
+          seal: partHelpers.seal(t, helpers, href || null), view: href ? { href, aria: this.viewLabel(t, this.leadRow()) } : null,
+        };
+      });
+      const lw = this.leadW();
+      const foot = lw ? { label: "Swarm recommendation", weights: cols.map((c) => ({ key: c.key, v: c.key in lw ? lw[c.key] : null, text: this.leadWeight(c.key) })) } : null;
+      // The weights in force head the bars (the deck's slide 10), the
+      // reference every row moved from, as the explorer above names them: the targets in force.
+      const t = this.targets;
+      const ref = t && cols.length ? { label: "Current weights", tip: this.currentTip(), weights: cols.map((c) => ({ key: c.key, v: t[c.key] ?? null, text: t[c.key] != null ? pct1(t[c.key]) : NONE })) } : null;
+      const failed = this.liveRow ? this.liveTakesFailed : this.latestTakesFailed;
+      return { cols, ref, rows, foot, empty: failed ? "The signed views could not be read just now" : (this.liveRow ? "No signed views yet" : "No signed views on the record") };
     },
-    leadRingSvg() {
+    leadWeight(key) { const w = this.leadW(); return w && key in w ? pct1(w[key]) : NONE; },
+    // The lead's ring and table, one explorer (lib/sleeve-explorer.js reads
+    // explorerRows by name, keyed by sleeve as the ring's arcs are): a row
+    // a sleeve the targets in force or the recommendation carries, in the
+    // published order. `other` is the recommendation (the ring's `pct`),
+    // `target` the target in force, `d` the one minus the other. A sleeve
+    // the recommendation leaves out has no weight there, never a move to
+    // zero the swarm did not make; with no targets read, nothing to set it
+    // against. Before any view has weights, the targets alone keep the frame.
+    explorerRows() {
       const w = this.leadW();
-      return w ? sessionSummary.ringSvg(bucketKeys([w]).map((k) => ({ key: k, label: bucketLabel(k), pct: w[k], colour: bucketHue(k) }))) : sessionSummary.ringSvg([]);
+      const t = this.targets;
+      return bucketKeys([t, w]).map((key) => {
+        const other = w && key in w ? w[key] : null;
+        const target = t ? t[key] ?? 0 : null;
+        return {
+          key,
+          label: bucketLabel(key),
+          hue: bucketHue(key),
+          pct: other ?? 0,
+          target,
+          other,
+          d: other == null || target == null ? null : weightDelta(tenth(other), tenth(target)),
+        };
+      });
+    },
+    // The explorer, as the explorer part draws it on every page
+    // (views/_parts.html): the swarm recommendation against the current
+    // weights; with no view with weights filed yet, the current weights alone.
+    explorerPart() {
+      const rows = this.explorerRows();
+      const rec = !this.noViewYet();
+      /** @type {any[]} */
+      const cols = [{ label: "Current weights", tip: this.currentTip() }];
+      if (rec) cols.push({ label: "Swarm recommendation", tip: partHelpers.recTip(this.leadTip()) });
+      return {
+        mixCls: "sma__mix", ring: { svg: this.leadRingSvg(), aria: this.leadRingLabel(), total: this.leadTotal(), centre: "Swarm recommendation" },
+        cols, note: this.noViewYet() && rows.length ? "No view with weights is filed yet." : "",
+        rows: rows.map((r) => ({
+          key: r.key, label: r.label, hue: r.hue, pctText: pct1(r.other ?? 0),
+          cells: rec ? [partHelpers.curCell(r.target), partHelpers.recCell(r.other, r.target, r.d)] : [partHelpers.curCell(r.target)],
+        })),
+      };
+    },
+    // One scale for the Difference column's strips (lib/weight-change.js).
+    diffScaleOf() { return diffScale(this.explorerRows().map((r) => r.d)); },
+    leadRingSvg() {
+      return sessionSummary.ringSvg(this.explorerRows().map((r) => ({ key: r.key, label: r.label, pct: r.pct, colour: r.hue })));
     },
     leadRingLabel() {
       const w = this.leadW();
-      const what = this.liveRow ? "Average of the signed views so far" : "Swarm average";
+      const what = "Swarm recommendation";
       return w ? `${what}: ${bucketKeys([w]).map((k) => `${bucketLabel(k)} ${pct1(w[k])}`).join(", ")}` : `${what}: none yet`;
     },
-    leadRingValue() {
-      if (this.liveRow) { const n = this.liveTakes.length, seats = this.analystSeatsNow(); return seats ? `${n}/${Math.max(seats, n)}` : String(n); }
-      return this.latestRow ? fmtShort(this.latestRow.when) : "";
+    // The ring's centre at rest: its whole, or a blank before any weights.
+    leadTotal() {
+      const w = this.leadW();
+      return w ? pct1(Object.values(w).reduce((s, v) => s + v, 0)).replace(".0%", "%") : NONE;
+    },
+    // The columns' definitions, each a header's tooltip.
+    currentTip() { return tips.currentTip(this.targets ? this.targetsAsOf : null); },
+    diffTip() { return this.liveRow ? tips.SO_FAR_DIFFERENCE_TIP : tips.DIFFERENCE_TIP; },
+    // A session open with no view with weights filed: nothing to average,
+    // so the lead keeps the targets and says so in one line.
+    noViewYet() { return !!this.liveRow && !this.leadW(); },
+    // Counted from the views with weights, published or so far, never the
+    // quorum (which counts every view filed); none counted while the
+    // published session's views have not been read.
+    leadTip() {
+      const v = tips.viewsWithWeights(this.leadTakes());
+      const read = this.liveRow || this.latestTakes.length > 0;
+      return tips.recommendationTip(null, read ? v.count : null, { soFar: !!this.liveRow, only: v.only });
     },
 
     // ── the history chart ───────────────────────────────────────────────
@@ -618,7 +713,7 @@ export function registerSubjectAllocation(Alpine) {
       if (s.length < 2) return "";
       const last = s[s.length - 1];
       const mix = this.bands().map((b) => `${b.label} ${pct1(last.w[b.key] ?? 0)}`).join(", ");
-      return `Each sleeve's weight in the swarm average, session by session, stacked to 100%, ${fmtDay(s[0].when)} to ${fmtDay(last.when)}. Latest session: ${mix}. Use the arrow keys to step through the sessions where it moved most.`;
+      return `Each sleeve's weight in the swarm recommendation, session by session, stacked to 100%, ${fmtDay(s[0].when)} to ${fmtDay(last.when)}. Latest session: ${mix}. Use the arrow keys to step through the sessions where it moved most.`;
     },
     // /model-portfolio's date axis: weekly over two months or less, else monthly.
     xTicks() {
@@ -655,27 +750,6 @@ export function registerSubjectAllocation(Alpine) {
       const hold = d.filter((x) => x.kind === "hold").length;
       return `The judge's advice on ${d.length} sessions: Update on ${up}, Hold on ${hold}.`;
     },
-    // The one change in the targets on record, where it falls on the plot:
-    // the sleeves it swapped, read off the sessions either side of it, and
-    // the targets it set.
-    // The change in the targets on record, said once, under the row of the
-    // first session briefed with it (David, 4 Dec: not under the chart): the
-    // sleeves it swapped, read off the sessions either side of it, and the
-    // targets it set.
-    targetsChange() {
-      if (!this.targetsAsOf || !this.targets) return null;
-      const before = [...this.pts].reverse().find((p) => dayOf(p.when) < this.targetsAsOf);
-      const after = this.pts.find((p) => dayOf(p.when) >= this.targetsAsOf);
-      if (!after) return null;
-      let swap = "";
-      if (before) {
-        const gone = Object.keys(before.w).filter((k) => !(k in after.w));
-        const added = Object.keys(after.w).filter((k) => !(k in before.w));
-        if (gone.length === 1 && added.length === 1) swap = `${bucketLabel(added[0])} replaces ${bucketLabel(gone[0])}; `;
-      }
-      const text = `${swap}targets ${this.targetsLine()} in force from ${fmtShort(this.targetsAsOf)}.`;
-      return { id: after.id, text: text.charAt(0).toUpperCase() + text.slice(1) };
-    },
     // Stretches with no new weights, where the average holds.
     brackets() {
       const published = this.rows.filter((r) => r.state === "published").slice().reverse();
@@ -694,7 +768,7 @@ export function registerSubjectAllocation(Alpine) {
     hasLane() { return this.brackets().length > 0; },
 
     // ── the biggest moves ───────────────────────────────────────────────
-    // The sessions where the swarm average moved most, within the timeframe:
+    // The sessions where the swarm recommendation moved most, within the timeframe:
     // the share of the portfolio that would trade to go from the session
     // before to this one (half the sum of the sleeve-by-sleeve differences).
     markIdx() {
@@ -758,28 +832,6 @@ export function registerSubjectAllocation(Alpine) {
         this.closeMove();
       }
     },
-    // A session as it opens under its row: the session before and this one
-    // as the same bar twice, each sleeve's change, its regime and its view.
-    /** @param {any} p */
-    rowDetail(p) {
-      const i = this.pts.indexOf(p);
-      const prev = i > 0 ? this.pts[i - 1] : null;
-      const tc = this.targetsChange();
-      const base = { href: this.sessionHref(p), note: tc && tc.id === p.id ? tc.text : "" };
-      if (!p.w) return { ...base, bars: [], rows: [] };
-      const keys = bucketKeys(prev ? [prev.w, p.w] : [p.w]);
-      /** @param {Record<string, number>} w */
-      const bar = (w) => keys.filter((k) => (w[k] ?? 0) > 0).map((k) => ({ key: k, label: bucketLabel(k), hue: bucketHue(k), pct: tenth(w[k]) }));
-      if (!prev) return { ...base, bars: [{ k: "Average", rows: bar(p.w), cmp: false }], rows: [] };
-      const moved = new Map(sleeveMoves(prev.w, p.w).map((m) => [m.key, m]));
-      return {
-        ...base,
-        // The session's result solid and first; the session before under it
-        // at the comparison's 40% fill, as /model-portfolio's After and Before.
-        bars: [{ k: "After", rows: bar(p.w), cmp: false }, { k: "Before", rows: bar(prev.w), cmp: true }],
-        rows: keys.map((k) => ({ key: k, label: bucketLabel(k), hue: bucketHue(k), was: pct1(prev.w[k] ?? 0), now: pct1(p.w[k] ?? 0), d: tenth(moved.get(k)?.d ?? 0) })),
-      };
-    },
     // The analysts who filed of the seats active in the session, and that
     // share: "6/9", "67%". Dots by stance stop reading past a dozen.
     /** @param {any} row @param {any[]} [takes] */
@@ -805,6 +857,9 @@ export function registerSubjectAllocation(Alpine) {
       const i = this.pts.indexOf(row);
       return i > 0 ? this.pts[i - 1] : null;
     },
+    // The sleeve that moved most since the session before, from the printed
+    // tenths, so the download agrees with the Change its opened row prints
+    // (rowDetail). The weight columns stay at served precision.
     /** @param {any} row */
     largest(row) {
       if (!row.w) return null;
@@ -830,7 +885,7 @@ export function registerSubjectAllocation(Alpine) {
     buildCsv() {
       const rows = this.published();
       if (!rows.length) return "";
-      const keys = bucketKeys(rows.map((r) => r.w));
+      const keys = bucketKeys(rows.map((r) => r.wServed));
       const q = (/** @type {unknown} */ v) => {
         const s = String(v ?? "");
         return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -840,7 +895,7 @@ export function registerSubjectAllocation(Alpine) {
         const l = this.largest(r);
         return [
           dayOf(r.when), r.id, this.viewCount(r), this.dotsText(this.stanceDots(r)),
-          ...keys.map((k) => (r.w && k in r.w ? r.w[k].toFixed(2) : "")),
+          ...keys.map((k) => (r.wServed && k in r.wServed ? r.wServed[k].toFixed(2) : "")),
           l ? l.label : "", l ? l.d.toFixed(1) : "", this.advice(r)?.label || "",
         ].map(q).join(",");
       });

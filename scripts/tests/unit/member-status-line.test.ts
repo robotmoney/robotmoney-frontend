@@ -44,10 +44,12 @@ describe("memberStatusLine", () => {
 
   test("the member page and the admin member list render it", () => {
     const member = readFileSync(join(repoRoot, "frontend/public/views/swarm/member.html"), "utf8");
-    expect(member).toContain('class="docs-callout docs-callout--note"');
+    // RM-225: the facts row reads Quiet, and a note under it says since when,
+    // that the seat stays active, and links the check (memberStatusCallout).
     expect(member).toContain('data-testid="member-status-line"');
-    expect(member).toContain('x-if="statusCallout(member)"');
-    expect(member).toContain('x-text="statusCallout(member).label"');
+    expect(member).toContain('x-if="isQuiet()"');
+    expect(member).toContain(':href="quietHelp().href"');
+    expect(member).toContain('x-text="quietHelp().link"');
     expect(member).not.toContain('rr-meta__i" data-testid="member-status-line"');
     const adminList = readFileSync(join(repoRoot, "frontend/public/views/admin/swarm.html"), "utf8");
     expect(adminList).toContain('x-text="memberStatusLine(m)" data-testid="member-status-line"');

@@ -43,6 +43,7 @@
 // take it for one. The cutover starts within 60 minutes with
 // `--after-preflight <dir>` and carries the preflight steps' records instead of
 // running them again (./run.ts); production's cutover refuses without one.
+import { checkRuns as readCheckRuns, ciProblems, REQUIRED_CI } from "./ci-status.ts";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { originProblems, type ResolvedGo } from "./go.ts";
@@ -63,25 +64,9 @@ export interface PreflightCheck {
   readonly detail: string;
 }
 
-/** The CI workflows the go needs green (runbook R0). `e2e` covers every `e2e-*` workflow. */
-export const REQUIRED_CI = Object.freeze(["e2e", "unit", "backend", "integration", "contract", "web-client", "repo-guards", "docs-lint"]);
-
-const CI_OK = new Set(["success", "skipped", "neutral"]);
-
-/** PURE. Every reason the check runs (`name\tstatus\tconclusion` lines) are not a green CI. */
-export function ciProblems(lines: readonly string[]): string[] {
-  const runs = lines.map((l) => l.split("\t")).filter((p) => p[0]).map(([name, status, conclusion]) => ({ name: name!, status: status ?? "", conclusion: conclusion ?? "" }));
-  if (runs.length === 0) return ["no check run on the commit: CI never ran there"];
-  const out: string[] = [];
-  for (const r of REQUIRED_CI) {
-    if (!runs.some((x) => x.name === r || x.name.startsWith(`${r}-`))) out.push(`no ${r} check run`);
-  }
-  for (const x of runs) {
-    if (x.status !== "completed") out.push(`${x.name} is ${x.status}`);
-    else if (!CI_OK.has(x.conclusion)) out.push(`${x.name} concluded ${x.conclusion}`);
-  }
-  return [...new Set(out)];
-}
+// REQUIRED_CI and ciProblems live in ./ci-status.ts, shared with `tag.ts rc`
+// (docs/plans/ci-reduction-engineering.md, part 10).
+export { ciProblems, REQUIRED_CI } from "./ci-status.ts";
 
 /** The steps a preflight runs: the preflight phase's. PURE. */
 export function preflightSteps(steps: readonly StepTemplate[]): StepTemplate[] {
@@ -205,8 +190,7 @@ export function controlChangedPaths(deps: Pick<RunnerDeps, "collect">): ChangedP
 
 /** The commit's check runs as `name\tstatus\tconclusion` lines; undefined when gh fails. */
 async function checkRuns(deps: Pick<RunnerDeps, "collect">, commit: string): Promise<string[] | undefined> {
-  const r = await deps.collect(CONTROL_HOST, inRepo(`gh api ${shellQuote(`repos/{owner}/{repo}/commits/${commit}/check-runs?per_page=100`)} --paginate --jq '.check_runs[] | "\\(.name)\\t\\(.status)\\t\\(.conclusion)"'`));
-  return r.code === 0 ? lines(r.stdout) : undefined;
+  return readCheckRuns((args) => deps.collect(CONTROL_HOST, inRepo(`gh ${args.map(shellQuote).join(" ")}`)), commit);
 }
 
 /** `git rev-parse <commit>^{tree}` in the control checkout; undefined when git fails. */

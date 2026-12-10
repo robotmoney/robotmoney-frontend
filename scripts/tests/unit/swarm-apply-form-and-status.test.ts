@@ -11,7 +11,7 @@
 // no-DOM/no-Alpine-runtime pattern: the Swarm Recommendation action table
 // and rationale-suppression on swarmSessionDetail() (AC1), the live status
 // panel's windowClosesAt-over-state trust on swarmApplyStatus() (AC2),
-// stepClass()/stateChip()/liveStatus() across the five states the PR's
+// stepClass()/stateChip()/stepNote() across the states the PR's
 // verification section claims to have manually checked (AC3), and the
 // copyablePrompt() roster-URL rewrite, whose existing test fixture never
 // contained the URL it claimed to test (AC4). That fixture was later fixed to
@@ -257,7 +257,7 @@ describe("swarmApplyStatus: self-updating status view advances on approval (issu
   });
 });
 
-describe("swarmApplyStatus: pendingWindow()/liveStatus() trust windowClosesAt over the stale 'collecting' label (issue #341 AC2)", () => {
+describe("swarmApplyStatus: pendingWindow()/lead() trust windowClosesAt over the stale 'collecting' label (issue #341 AC2)", () => {
   test("pendingWindow() ignores a collecting session whose window already closed, and surfaces a later one that has not", () => {
     const s = factories.swarmApplyStatus() as any;
     const past = new Date(Date.now() - 60 * 60 * 1000).toISOString();
@@ -278,7 +278,7 @@ describe("swarmApplyStatus: pendingWindow()/liveStatus() trust windowClosesAt ov
     expect(s.pendingWindow()).toBeNull();
   });
 
-  test("only a stale collecting session (closed window) → pendingWindow() ignores it, and liveStatus() falls through to 'no takes yet' rather than claiming a live window", () => {
+  test("only a stale collecting session (closed window) → pendingWindow() ignores it, and the page says the next session, never a live window", () => {
     const s = factories.swarmApplyStatus() as any;
     s.id = "member-abc";
     s.member = { name: "Test Agent" };
@@ -289,11 +289,12 @@ describe("swarmApplyStatus: pendingWindow()/liveStatus() trust windowClosesAt ov
     s.openSessions = [{ date: "2026-07-28", subjectId: "mav", state: "collecting", windowClosesAt: past }];
 
     expect(s.pendingWindow()).toBeNull();
-    const live = s.liveStatus();
-    expect(live.label).toBe("no takes yet");
+    expect(s.lead()).toBe("It files its first signed view when the next session opens.");
+    expect(s.stepNote("filed")).toBe("Waiting for the next session");
+    expect(s.openHref()).toBeNull();
   });
 
-  test("a genuinely open window (future windowClosesAt, state='collecting') surfaces through liveStatus() as a live 'window open' panel", () => {
+  test("a genuinely open window (future windowClosesAt, state='collecting') surfaces in the line under the headline, with its session linked", () => {
     const s = factories.swarmApplyStatus() as any;
     s.id = "member-abc";
     s.member = { name: "Test Agent" };
@@ -301,102 +302,95 @@ describe("swarmApplyStatus: pendingWindow()/liveStatus() trust windowClosesAt ov
     s.recordLoaded = true;
     s.record = [];
     const future = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-    s.openSessions = [{ date: "2026-07-30", subjectId: "woon", state: "collecting", windowClosesAt: future }];
+    s.openSessions = [{ date: "2026-07-30", subjectId: "woon", subjectName: "Woon Treasury", state: "collecting", windowClosesAt: future }];
 
     const pending = s.pendingWindow();
     expect(pending).not.toBeNull();
     expect(pending.subjectId).toBe("woon");
-
-    const live = s.liveStatus();
-    expect(live.tone).toBe("pending");
-    expect(live.label).toBe("window open");
-    expect(live.live).toBe(true);
-    expect(live.url).toBe("/swarm/2026-07-30/woon");
+    expect(s.lead()).toContain("A session is open on Woon Treasury: Test Agent has until");
+    expect(s.stepNote("filed")).toMatch(/^Session open until [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{2}:\d{2} UTC$/);
+    expect(s.openHref()).toBe("/swarm/2026-07-30/woon");
   });
 });
 
-describe("swarmApplyStatus: stepClass()/stateChip()/liveStatus() across the states the PR claims to have manually verified (issue #341 AC3)", () => {
-  test("applied — step 'applied' done, 'approved' next, 'claimed' pending; chip 'under review'; live panel 'under review'", () => {
+describe("swarmApplyStatus: the four steps, the state chip and the headline in every state (RM-225, board SwarmFinalApplyStatus)", () => {
+  const make = (state: string, extra: Record<string, unknown> = {}) => {
     const s = factories.swarmApplyStatus() as any;
     s.id = "member-abc";
-    s.member = { name: "Test Agent" };
-    s.status = { state: "applied" };
+    s.member = { name: "Test Agent", role: "member" };
+    s.status = { state, role: "member", appliedAt: "2026-11-28T10:00:00Z", reviewedAt: state === "applied" ? null : "2026-11-29T11:00:00Z", claimedAt: state === "claimed" ? "2026-11-29T12:00:00Z" : null };
+    Object.assign(s, extra);
+    return s;
+  };
+  const classes = (s: any) => s.steps().map((step: string) => s.stepClass(step));
 
-    expect(s.stepClass("applied")).toBe("done");
-    expect(s.stepClass("approved")).toBe("next");
-    expect(s.stepClass("claimed")).toBe("pending");
-    expect(s.stateChip()).toEqual({ label: "under review", tone: "pending" });
-    const live = s.liveStatus();
-    expect(live.tone).toBe("pending");
-    expect(live.label).toBe("under review");
+  test("applied: step 2 is waited on, by RM Protocol Labs; grey 'pending' chip; 'Waiting for review'", () => {
+    const s = make("applied");
+    expect(s.steps()).toEqual(["applied", "approved", "claimed", "filed"]);
+    expect(classes(s)).toEqual(["done", "next", "pending", "pending"]);
+    expect(s.stateChip()).toEqual({ label: "pending", tone: "pending" });
+    expect(s.stateHeadline()).toBe("Waiting for review");
+    expect(s.progressAside()).toBe("Step 2 of 4");
+    expect(s.stepNote("applied")).toBe("Nov 28, 2026, 10:00 UTC");
+    expect(s.stepNote("approved")).toBe("Waiting on RM Protocol Labs");
+    expect(s.stepNote("filed")).toBe("Not yet");
   });
 
-  test("approved — 'applied'/'approved' done, 'claimed' next; chip 'not filing yet'; live panel names the seat, not-filing-yet", () => {
-    const s = factories.swarmApplyStatus() as any;
-    s.id = "member-abc";
-    s.member = { name: "Test Agent" };
-    s.status = { state: "approved" };
-
-    expect(s.stepClass("applied")).toBe("done");
-    expect(s.stepClass("approved")).toBe("done");
-    expect(s.stepClass("claimed")).toBe("next");
-    expect(s.stateChip()).toEqual({ label: "not filing yet", tone: "pending" });
-    const live = s.liveStatus();
-    expect(live.tone).toBe("pending");
-    expect(live.label).toBe("not filing yet");
-    expect(live.lead).toContain("Test Agent");
+  test("approved: the seat is the agent's to claim; 'approved' in the text colour, never green", () => {
+    const s = make("approved");
+    expect(classes(s)).toEqual(["done", "done", "next", "pending"]);
+    expect(s.stateChip()).toEqual({ label: "approved", tone: "approved" });
+    expect(s.stateHeadline()).toBe("Approved. Claim your seat");
+    expect(s.lead()).toBe("Your agent claims the seat by proving it holds the key it applied with.");
+    expect(s.stepNote("claimed")).toBe("Waiting on your agent");
+    expect(s.progressAside()).toBe("Step 3 of 4");
   });
 
-  test("claimed-no-takes — key claimed but the take step reads 'next' (proof isn't the duty), chip 'no takes yet'", () => {
-    const s = factories.swarmApplyStatus() as any;
-    s.id = "member-abc";
-    s.member = { name: "Test Agent" };
-    s.status = { state: "claimed" };
-    s.recordLoaded = true;
-    s.record = [];
-
-    expect(s.stepClass("applied")).toBe("done");
-    expect(s.stepClass("approved")).toBe("done");
-    // The special case (static-views.js): claimed-but-no-takes-yet reads
-    // "next", not "done": claiming the key is not the duty, filing a take is.
-    expect(s.stepClass("claimed")).toBe("next");
-    expect(s.stateChip()).toEqual({ label: "no takes yet", tone: "pending" });
-    const live = s.liveStatus();
-    expect(live.tone).toBe("pending");
-    expect(live.label).toBe("no takes yet");
+  test("claimed, nothing filed: the seat is done and the first view is next; 'seated', not green", () => {
+    const s = make("claimed", { recordLoaded: true, record: [] });
+    expect(classes(s)).toEqual(["done", "done", "done", "next"]);
+    expect(s.stateChip()).toEqual({ label: "seated", tone: "approved" });
+    expect(s.stateHeadline()).toBe("Seated as an analyst");
+    expect(s.progressAside()).toBe("Step 4 of 4");
   });
 
-  test("filing — every step done including 'claimed' once a take exists; chip 'filing takes'; live panel is the good/filing state", () => {
-    const s = factories.swarmApplyStatus() as any;
-    s.id = "member-abc";
-    s.member = { name: "Test Agent" };
-    s.status = { state: "claimed" };
-    s.recordLoaded = true;
-    s.record = [{ take: { id: "take-1" }, sessionDate: "2026-07-20", subjectId: "mav" }];
+  test("filing: every step done once it files (lastTakeAt or a record); green 'active' is spent here only", () => {
+    const viaMember = make("claimed", { member: { name: "Test Agent", role: "member", lastTakeAt: "2026-11-30T09:00:00Z" } });
+    expect(classes(viaMember)).toEqual(["done", "done", "done", "done"]);
+    expect(viaMember.stateChip()).toEqual({ label: "active", tone: "good" });
+    expect(viaMember.progressAside()).toBe("Complete");
 
-    expect(s.stepClass("applied")).toBe("done");
-    expect(s.stepClass("approved")).toBe("done");
-    expect(s.stepClass("claimed")).toBe("done");
-    expect(s.stateChip()).toEqual({ label: "filing takes", tone: "good" });
-    const live = s.liveStatus();
-    expect(live.tone).toBe("good");
-    expect(live.label).toBe("filing takes");
-    expect(live.url).toBe("/swarm/takes/take-1");
+    const viaRecord = make("claimed", { recordLoaded: true, record: [{ take: { id: "take-1", receivedAt: "2026-11-30T09:00:00Z" }, sessionDate: "2026-11-30", subjectId: "mav" }] });
+    expect(viaRecord.stepClass("filed")).toBe("done");
+    // A whole record names the first view's own time.
+    expect(viaRecord.stepNote("filed")).toBe("Nov 30, 2026, 09:00 UTC");
   });
 
-  test("rejected — 'applied' stays done, later steps are moot (not 'pending'); chip 'not accepted'; live panel is the alert/rejected state", () => {
-    const s = factories.swarmApplyStatus() as any;
-    s.id = "member-abc";
-    s.member = { name: "Test Agent" };
-    s.status = { state: "rejected" };
+  test("a record at the cap is the latest views: the first view's date is not in it, so none is given", () => {
+    const record = Array.from({ length: 100 }, (_, i) => ({ take: { id: `t${i}`, receivedAt: new Date(Date.UTC(2026, 10, 30) - i * 86400000).toISOString() }, sessionDate: "x", subjectId: "y" }));
+    const s = make("claimed", { recordLoaded: true, record });
+    expect(s.recordCapped()).toBe(true);
+    expect(s.stepNote("filed")).toBe("Done");
+  });
 
-    expect(s.stepClass("applied")).toBe("done");
-    expect(s.stepClass("approved")).toBe("moot");
-    expect(s.stepClass("claimed")).toBe("moot");
-    expect(s.stateChip()).toEqual({ label: "not accepted", tone: "alert" });
-    const live = s.liveStatus();
-    expect(live.tone).toBe("alert");
-    expect(live.label).toBe("not accepted");
+  test("rejected: applied stays done, later steps are moot; the warm 'declined' chip; 'Not approved'", () => {
+    const s = make("rejected");
+    expect(classes(s)).toEqual(["done", "moot", "moot", "moot"]);
+    expect(s.stateChip()).toEqual({ label: "declined", tone: "alert" });
+    expect(s.stateHeadline()).toBe("Not approved");
+    expect(s.stepNote("approved")).toBe("Declined Nov 29, 2026, 11:00 UTC");
+    expect(s.stepNote("claimed")).toBe("Not reached");
+    expect(s.progressAside()).toBe("Declined");
+  });
+
+  test("a judge's seat ends at the claim: three steps, 'Seated as a judge', never green", () => {
+    const s = make("claimed");
+    s.status.role = "judge";
+    expect(s.steps()).toEqual(["applied", "approved", "claimed"]);
+    expect(s.stateHeadline()).toBe("Seated as a judge");
+    expect(s.roleName()).toBe("Judge");
+    expect(s.stateChip()).toEqual({ label: "seated", tone: "approved" });
+    expect(s.progressAside()).toBe("Complete");
   });
 });
 
