@@ -38,18 +38,17 @@
         <!-- Hidden, not removed, when the vaults could not be read, so it
              stays the head's sibling; the error takes its place. -->
         <div class="rr-meta" x-show="!error">
-          <span class="rr-meta__i">Network <b x-text="networkLabel()"></b></span>
+          <span class="rr-meta__i"><span>Network</span> <b x-text="networkLabel()"></b></span>
           <template x-if="dataLabel()"><span class="rr-meta__i" data-vault-label x-text="dataLabel()"></span></template>
           <!-- Live pulses, as a member's Active does; a vault not deployed yet
                wears the pill. -->
-          <span class="rr-meta__i">Status
-            <template x-if="status() === 'Live'"><b class="rm-live"><i class="rm-pulse" aria-hidden="true"></i>Live</b></template>
+          <span class="rr-meta__i"><span>Status</span> <template x-if="status() === 'Live'"><b class="rm-live"><i class="rm-pulse" aria-hidden="true"></i>Live</b></template>
             <template x-if="status() === 'Coming soon'"><span class="rm-soon">Coming soon</span></template>
             <template x-if="status() !== 'Live' && status() !== 'Coming soon'"><b x-text="status()"></b></template>
           </span>
-          <span class="rr-meta__i">Deposit asset <b><a class="rr-lnk" :href="depositAssetHref()" target="_blank" rel="noopener noreferrer">USDC</a></b></span>
-          <template x-if="isLive() && sharePrice()"><span class="rr-meta__i">Share price <b x-text="sharePrice()"></b></span></template>
-          <span class="rr-meta__i">As of <b x-text="readLabel()"></b></span>
+          <span class="rr-meta__i"><span>Deposit asset</span> <b><a class="rr-lnk" :href="depositAssetHref()" target="_blank" rel="noopener noreferrer">USDC</a></b></span>
+          <template x-if="isLive() && sharePrice()"><span class="rr-meta__i"><span>Share price</span> <b x-text="sharePrice()"></b></span></template>
+          <span class="rr-meta__i"><span>As of</span> <b x-text="readLabel()"></b></span>
           <!-- The vault's own contract: linked where the network has an
                explorer, the address where it has none, and said when the vault
                is not deployed. The nav's Contracts link lands here. -->

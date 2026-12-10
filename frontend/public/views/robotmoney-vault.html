@@ -32,7 +32,7 @@
         <p class="vlt__pilot" data-vault-pilot>
           <span class="vlt__pilot-k"><i aria-hidden="true"></i>Pilot</span>
           <span class="vlt__pilot-t" x-text="pilotLine()"></span>
-          <a class="vlt__pilot-lnk" href="#facts">Limits and fees</a>
+          <a class="vlt__pilot-lnk" href="#facts">See limits and fees</a>
         </p>
       </template>
       <h1 class="a2-hero__title">Robot Money Vault</h1>
@@ -45,13 +45,12 @@
     <p class="rm-visually-hidden" role="status" x-text="flow === 'loading' ? 'Loading the vault' : ''"></p>
 
     <div class="rr-meta vlt__meta" data-vault-meta>
-      <span class="rr-meta__i">Status
-        <template x-if="stopped()"><span class="rm-sphase rm-sphase--open" x-text="status()"></span></template>
+      <span class="rr-meta__i"><span>Status</span> <template x-if="stopped()"><span class="rm-sphase rm-sphase--open" x-text="status()"></span></template>
         <template x-if="!stopped()"><b x-text="status()">–</b></template>
       </span>
-      <span class="rr-meta__i">Share price <b x-text="meta('price')">–</b></span>
-      <span class="rr-meta__i">Net assets <b x-text="meta('nav')">–</b></span>
-      <span class="rr-meta__i">Remaining capacity <b x-text="meta('room')">–</b></span>
+      <span class="rr-meta__i"><span>Share price</span> <b x-text="meta('price')">–</b></span>
+      <span class="rr-meta__i"><span>Net assets</span> <b x-text="meta('nav')">–</b></span>
+      <span class="rr-meta__i"><span>Remaining capacity</span> <b x-text="meta('room')">–</b></span>
     </div>
     <p class="vlt__updated" x-show="updated()" x-text="updated()"></p>
     <!-- The flow feature switched off is a state of the site, not a failure:

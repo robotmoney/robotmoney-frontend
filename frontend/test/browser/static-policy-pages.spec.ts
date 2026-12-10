@@ -13,19 +13,19 @@ test.beforeEach(async ({ page }) => {
   await mockVendorScripts(page);
 });
 
-test("/terms renders the Terms of Service page and links back home", async ({ page }) => {
+test("/terms renders the Terms of Service page", async ({ page }) => {
   await page.goto("/");
   await navigate(page, "/terms");
-  await expect(page.locator("h1.tos__h1")).toContainText("Terms of");
-  await expect(page.locator("a.tos__back-link")).toHaveAttribute("href", "/");
+  await expect(page.locator("h1.tos__h1")).toHaveText("Terms of Service");
+  await expect(page.locator(".tos a.rr-lnk[href='/privacy']")).toBeVisible();
   await expect(page).toHaveTitle("Terms of Service | Robot Money");
 });
 
-test("/privacy renders the Privacy Policy page and links back home", async ({ page }) => {
+test("/privacy renders the Privacy Policy page", async ({ page }) => {
   await page.goto("/");
   await navigate(page, "/privacy");
-  await expect(page.locator("h1.pp__h1")).toContainText("Privacy");
-  await expect(page.locator("a.pp__back-link")).toHaveAttribute("href", "/");
+  await expect(page.locator("h1.pp__h1")).toHaveText("Privacy Policy");
+  await expect(page.locator(".pp a.rr-lnk[href='/terms']")).toBeVisible();
   await expect(page).toHaveTitle("Privacy Policy | Robot Money");
 });
 

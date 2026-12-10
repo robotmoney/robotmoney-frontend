@@ -1,11 +1,12 @@
 import { expect, test } from "@playwright/test";
+import { isListedSubject } from "../../public/assets/js/app/lib/allocation-subject.js";
 
 // The badge (frontend/public/views/swarm/{session,member,take}.html) is a
 // drawn mark, a one-word label, and an explanatory line shown on hover/focus.
-// On the session and member views it sits in the shared take card (.rr-take)
-// as the signature seal, and the seal is itself the link to the take's
-// rendered receipt: it replaced the separate "Verification receipt" link, so
-// the permalink assertions below target the seal's href.
+// On the member view it sits in the shared take card (.rr-take), and on the
+// session view beside the analyst's name in its row (.sn__views); either way
+// the seal is itself the link to the take's rendered receipt, so the permalink
+// assertions below target the seal's href.
 //
 // Its text is therefore NOT a safe discriminator, and the original hazard this
 // file guards against got worse rather than better: the old pair was
@@ -40,11 +41,12 @@ test("public swarm take shows an exact verified badge on the session view, membe
   let selected: { session: any; take: any } | null = null;
   for (const session of sessions.filter(
     // Match the member-profile view's own eligibility filter (recentTakes() only
-    // considers `state === "published"` sessions) so the take we assert on the
-    // session view is guaranteed to also surface on the member view below.
+    // considers `state === "published"` sessions).
     // (state === "published" is now also enforced server-side above.)
+    // A listed subject (the Model Portfolio) first, when there is one: member
+    // pages show only those since 7 Dec (RM-225). The smoke stack seeds Woon.
     (candidate: any) => String(candidate.date) >= "2026-07-01" && candidate.state === "published",
-  )) {
+  ).sort((a: any, b: any) => Number(isListedSubject(b.subjectId)) - Number(isListedSubject(a.subjectId)))) {
     // By the session's own id: the scheduler opens a subject's next epoch the
     // moment the last one settles, so `date/subject` resolves to that day's
     // LATEST session, which is the open epoch with no takes.
@@ -66,20 +68,26 @@ test("public swarm take shows an exact verified badge on the session view, membe
   const sessionBadge = page.locator(`[data-verified-badge][data-take-id="${take.id}"]`);
   await expectPositiveBadge(sessionBadge);
 
-  // 2. Public member view: the same take's badge and permalink must also render
-  // the exact positive state (issue #207 Behaviour: "On the public session AND
-  // member views each take shows a verified badge"). The permalink is the seal.
+  // 2. Public member view (RM-225): a Model Portfolio take is a row of the
+  // analyst's record, linked to its receipt, and only an unverified one is
+  // marked ("not verified"). Any other subject's take is not listed there.
   await page.goto(`/swarm/members/${encodeURIComponent(take.memberId)}`);
-  const memberBadge = page.locator(`.rr-take [data-verified-badge][data-take-id="${take.id}"]`);
-  await expectPositiveBadge(memberBadge);
-  await expect(memberBadge).toBeVisible();
-  await expect(memberBadge).toHaveAttribute("href", `/swarm/takes/${take.id}`);
+  await expect(page.locator("#record")).toBeVisible();
+  const memberLink = page.locator(`#record a[href="/swarm/takes/${take.id}"]`);
+  if (isListedSubject(session.subjectId)) {
+    await expect(memberLink).toBeVisible();
+    const memberRow = page.locator("#record tbody tr").filter({ has: memberLink });
+    await expect(memberRow.locator(".mb__unv")).toHaveCount(0);
+  } else {
+    await expect(memberLink).toHaveCount(0);
+  }
 
   // 3. Per-take permalink: following the seal from the session view lands on a
   // real rendered page (not raw JSON), exact positive badge text, no negative
   // class.
   await page.goto(`/swarm/sessions/${encodeURIComponent(session.id)}`);
-  const permalink = page.locator(`.rr-take a[data-verified-badge][data-take-id="${take.id}"][href="/swarm/takes/${take.id}"]`);
+  // On the session page the seal sits beside the analyst's name in its row (RM-225).
+  const permalink = page.locator(`.sn__views a[data-verified-badge][data-take-id="${take.id}"][href="/swarm/takes/${take.id}"]`);
   await expect(permalink).toBeVisible();
   await permalink.click();
   await expect(page).toHaveURL(new RegExp(`/swarm/takes/${take.id}$`));
@@ -131,10 +139,12 @@ test("public session view renders an unverified/tampered take as NOT verified", 
   await expectNegativeBadge(badge);
 });
 
-// A take's proposed weights are drawn once, on its receipt, as the ring the
-// subject and session pages draw. The take card on a member or session page
-// leaves them out: the take's own text already states them.
-test("a take's receipt draws its proposed weights as a ring", async ({ page }) => {
+// A signed view's proposed weights are drawn on its own page (David, 8 Dec
+// 2026: one mix is a ring beside its table). With no brief to set them
+// against, as here where no session could be read, the view's weights still
+// show, alone: the ring, and the table with no Current or Difference column,
+// each sleeve named with its weight.
+test("a signed view with no brief to set its weights against draws them alone", async ({ page }) => {
   const takeId = "0d4f3a8e-5b8f-4c1e-9d1a-6f2b3c4d5e6f";
   const take = {
     id: takeId, memberId: "athena", memberName: "Athena", stance: "cautious", confidence: 0.74, verified: true, revision: 1,
@@ -154,9 +164,13 @@ test("a take's receipt draws its proposed weights as a ring", async ({ page }) =
   });
 
   await page.goto(`/swarm/takes/${takeId}`);
-  const section = page.locator("#take");
-  await expect(section.locator(".rr-ring svg [data-sleeve]")).toHaveCount(4);
-  await expect(section.locator(".rr-legend__row")).toHaveCount(4);
-  await section.locator(".rr-legend__row").filter({ hasText: "Small Cap Tokens" }).hover();
-  await expect(section.locator(".rr-ring figcaption")).toHaveText(/2%\s*Small Cap Tokens/);
+  const section = page.locator("#mix");
+  await expect(section.locator(".rr-ring circle[data-sleeve]")).toHaveCount(4);
+  await expect(section.locator(".rr-ring figcaption")).toHaveText(/^100%\s*Athena$/);
+  const weights = section.locator(".tk__weights");
+  await expect(weights.locator("thead th")).toHaveText([/^Sleeve$/, /^Analyst recommendation/]);
+  await expect(weights.locator("thead th").nth(1).locator(".rm-tip__bub")).toHaveText("The weights Athena filed in this signed view.");
+  const rows = weights.locator("tbody tr");
+  await expect(rows.locator("th")).toHaveText(["Risk-off assets", "Small Cap Tokens", "Crypto", "US equities"]);
+  await expect(rows.locator("td.q")).toHaveText(["91.0%", "2.0%", "2.0%", "5.0%"]);
 });

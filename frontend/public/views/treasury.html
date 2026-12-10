@@ -37,10 +37,10 @@
     <p class="rm-visually-hidden" role="status" x-show="loading">Loading the treasury</p>
 
     <div class="rr-meta trs__meta">
-      <span class="rr-meta__i">Value <b x-text="totalLabel()">—</b></span>
-      <span class="rr-meta__i">Change over 30 days <b><span class="alp__mv" :class="change30dClass()" x-text="change30dLabel()">—</span></b></span>
-      <span class="rr-meta__i">Fee income over 30 days <b x-text="fees30dLabel()">—</b></span>
-      <span class="rr-meta__i">As of <b x-text="asOfLabel()">—</b></span>
+      <span class="rr-meta__i"><span>Value</span> <b x-text="totalLabel()">—</b></span>
+      <span class="rr-meta__i"><span>Change over 30 days</span> <b><span class="alp__mv" :class="change30dClass()" x-text="change30dLabel()">—</span></b></span>
+      <span class="rr-meta__i"><span>Fee income over 30 days</span> <b x-text="fees30dLabel()">—</b></span>
+      <span class="rr-meta__i"><span>As of</span> <b x-text="asOfLabel()">—</b></span>
     </div>
 
     <!-- ── Holdings: today's mix as the ring, then each wallet's positions. -->
@@ -129,7 +129,7 @@
               <p class="rr-meta trs__span">
                 <span class="rr-meta__i"><span x-text="tvlSpan().fromDate"></span> <b x-text="tvlSpan().from"></b></span>
                 <span class="rr-meta__i"><span x-text="tvlSpan().toDate"></span> <b x-text="tvlSpan().to"></b></span>
-                <span class="rr-meta__i">Change <b><span class="alp__mv" :class="tvlSpan().cls" x-text="tvlSpan().delta"></span></b></span>
+                <span class="rr-meta__i"><span>Change</span> <b><span class="alp__mv" :class="tvlSpan().cls" x-text="tvlSpan().delta"></span></b></span>
               </p>
             </template>
           </figcaption>
@@ -261,7 +261,7 @@
             <div><dt>Paid in $ROBOTMONEY</dt><dd x-text="feesRobotmoneyLabel()">—</dd></div>
             <div><dt>Primary wallet's share</dt><dd x-text="feesShareLabel()">—</dd></div>
           </dl>
-          <a class="rr-lnk" href="/tokenomics#fees">The fee split</a>
+          <a class="rr-lnk" href="/tokenomics#fees">See the fee split</a>
         </div>
         <div class="trs__flow">
           <h3 class="rr-subhead__h">Buybacks out</h3>
@@ -277,7 +277,7 @@
             <div><dt>$ROBOTMONEY bought, held in the primary wallet</dt><dd x-text="buybackBoughtLabel()">—</dd></div>
           </dl>
           <p class="rr-note" x-show="buybacksStale()" x-cloak data-testid="treasury-buybacks-stale">This record is no longer updated, so recent buybacks may be missing.</p>
-          <a class="rr-lnk" href="/tokenomics#buybacks">The buyback record</a>
+          <a class="rr-lnk" href="/tokenomics#buybacks">See the buyback record</a>
         </div>
       </div>
     </section>

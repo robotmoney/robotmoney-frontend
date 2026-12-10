@@ -8,13 +8,15 @@
 //   - /assets/js/app/alpine/regime-dial.js answers 200 and reads the dial from `value`, not from `percentile`;
 //   - (PR 1705) the swarm session page reads levels, not the composite's 3-year percentile: lib/session-brief.js picks
 //     the panels' index levels and no compositePercentile, and views/swarm/session.html shows the composite itself.
+//     Since RM-225 (PR 1809) the session page draws the composite level on the brief part's Market context track
+//     (lib/session-brief.js signalRows) instead of a header line, so the page is checked for that part.
 import type { VersionCheck } from "../../version-check.ts";
 
 export const FILES = [
   { path: "/assets/js/app/alpine/views/regime.js", must: /\b_apply\(data\)/, mustNot: /regime-scale\.js/, what: "shows the API's labels, not a client-side re-cut" },
   { path: "/assets/js/app/alpine/regime-dial.js", must: /\bvalue\b/, mustNot: /\.percentile\b/, what: "reads the dial from value, not percentile" },
   { path: "/assets/js/app/lib/session-brief.js", must: /pick\("macroIndex", "macro_index"\)/, mustNot: /compositePercentile/, what: "the session brief reads index levels, not percentiles" },
-  { path: "/views/swarm/session.html", must: /Composite <b x-text="fmtNum\(session\.regimeSummary\?\.composite, 3\)">/, mustNot: /compositePercentile/, what: "the session page shows the composite, not its 3-year percentile" },
+  { path: "/views/swarm/session.html", must: /x-part:brief="briefPart\(\)"/, mustNot: /compositePercentile/, what: "the session page shows the composite, not its 3-year percentile" },
 ] as const;
 
 /** PURE. Why the served files are not the composite-reading page; empty when they are. */

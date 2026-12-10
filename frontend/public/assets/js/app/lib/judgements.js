@@ -208,8 +208,8 @@ const THIN_CONCERN = /^thinly supported\b/i;
 const UNNAMED_CONCERN = /^judge withheld release without naming a specific concern\.?$/i;
 
 /**
- * A hold, in words: "Advises: Hold · 2 takes, below the minimum of 3", and the
- * reason alone ("2 takes, below the minimum of 3") for beside the call's badge
+ * A hold, in words: "Advises: Hold · 2 signed views, below the minimum of 3", and
+ * the reason alone ("2 signed views, below the minimum of 3") for beside the call's badge
  * (adviceCall). The reason is the count when support is thin, or the one
  * concern when there is one; anything more is listed under it. null for a
  * call that is not a hold, which has no reason to give.
@@ -226,7 +226,7 @@ export function adviceOf(rs) {
     .map((/** @type {unknown} */ c) => String(c ?? "").trim())
     .filter((/** @type {string} */ c) => c && !UNNAMED_CONCERN.test(c) && !(thin && THIN_CONCERN.test(c)));
   const parts = ["Advises: Hold"];
-  if (thin && counted) parts.push(`${n} ${n === 1 ? "take" : "takes"}, below the minimum of ${min}`);
+  if (thin && counted) parts.push(`${n} ${n === 1 ? "signed view" : "signed views"}, below the minimum of ${min}`);
   else if (concerns.length === 1) parts.push(/** @type {string} */ (concerns.shift()).replace(/\.$/, ""));
   // `reason` is the line without its call, for beside the call's badge.
   return { line: parts.join(" · "), reason: parts[1] || "", concerns };
@@ -236,10 +236,34 @@ export function adviceOf(rs) {
 // 2026-09-21). Update: the recommendation should become the target. Hold: the
 // target stays as it is. Either way the recommendation is published. The data
 // says "hold" or "safe"; "safe" is never printed, since on a money page it
-// reads as a safety claim about the vault. Hold wears the attention hue,
-// Update none (.rr-advice-badge). Swapping a word is this table.
+// reads as a safety claim about the vault. Update is a cyan field, Hold a
+// dim white one (.rr-advice-badge, C1, David, 9 Dec 2026).
+// Swapping a word is this table.
+// What the call means, in one wording on every subject and every page: the
+// model portfolio, the vault, a treasury or a wallet (David, 30 Nov 2026,
+// RM-225). It says what each call asks for, never that the Update applies
+// itself: production does not adopt it yet (#1813), and the targets in force
+// are set by hand. Nor "rebalances": the swarm does not trade. The member
+// page's judge block splits it by badge (views/swarm/member.html).
+export const ADVICE_TIP = "Update: adopt the swarm recommendation as the weights. Hold: keep the weights in force.";
 /** @type {Record<"hold" | "safe", { key: "hold" | "update", label: string }>} */
 export const ADVICE_CALLS = { hold: { key: "hold", label: "Hold" }, safe: { key: "update", label: "Update" } };
+// A session the judge filed nothing on reads "No judgement" (David, 4 Dec),
+// never a bare dash: the dash says a figure is missing, this says no call.
+// One sentence wherever a page says so: the badge's tip, the session's judge
+// block and a view's. "No judge" holds for a session before any judge sat.
+export const NO_JUDGEMENT_TIP = "No judge filed a judgement for this session, so it carries no advice.";
+// The seats of a session collecting with no view on file, as a count, never
+// by name: who still has to file would be guessed from today's roster, which
+// can name an analyst seated after the session opened. Names wait on the
+// backend naming each session's seats (#1802; David, 7 Dec). Past the window
+// the seats filed nothing.
+/** @param {number} n @param {boolean} [open] */
+export function seatsToFile(n, open = true) {
+  if (!(n > 0)) return "";
+  const seats = n === 1 ? "1 seat" : `${n} seats`;
+  return open ? `${seats} still to file` : `${seats} filed no view`;
+}
 // Whether a judge's call has anything to act on: a recommendation that sets
 // weights, which Update would make the target. A session that published no
 // weights holds the target by itself, and a portfolio review sets none: there

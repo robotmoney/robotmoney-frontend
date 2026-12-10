@@ -23,7 +23,10 @@ export const STANCE_COLORS = Object.freeze({
   bullish: "#10b981",      // --color-green   Pool: the value colour, conviction
   constructive: "#34d399", // lighter green, the common positive
   neutral: "#7e889e",      // --color-text-muted, slate: no direction
-  cautious: "#e8a640",     // --color-warm
+  // Yellow, off Beacon (David, 9 Dec 2026: Update and Cautious read alike):
+  // CIE dE 50 from Beacon #ff7a29 (32 as amber), 64 from bearish, 35 from
+  // the Gold sleeve, so the ramp reads red, yellow, slate, light green, green.
+  cautious: "#e3c341",
   bearish: "#ff6644",      // --color-warn
 });
 
@@ -52,3 +55,11 @@ export function stanceClass(stance) {
   const key = String(stance || "").toLowerCase();
   return STANCE_COLORS[key] ? `sv__stance-badge sv__stance-badge--${key}` : "sv__stance-badge";
 }
+
+// The five stances, bearish to bullish, as every stance tooltip lists them. A
+// tooltip that named four left "bullish" out of the vocabulary (RM-225).
+export const STANCES_LISTED = "bearish, cautious, neutral, constructive or bullish";
+/** Beside "Swarm stance": the session's most common stance. */
+export const SWARM_VIEW_TIP = `The most common stance in the signed views: ${STANCES_LISTED}.`;
+/** Beside an analyst's stance column. */
+export const ANALYST_STANCE_TIP = `The analyst's own read of the market: ${STANCES_LISTED}.`;

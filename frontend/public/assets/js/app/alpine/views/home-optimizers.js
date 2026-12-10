@@ -14,7 +14,6 @@ const NEAR_VIEWPORT = "800px 0px";
 const WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** "Dec 1". @param {string} iso */
-const monthDay = (iso) => { const [, m, d] = String(iso).slice(0, 10).split("-").map(Number); return m && d ? `${MONTHS[m - 1]} ${d}` : ""; };
 /** "Jun 2018". @param {string} iso */
 const monthYear = (iso) => { const [y, m] = String(iso).slice(0, 10).split("-").map(Number); return y && m ? `${MONTHS[m - 1]} ${y}` : ""; };
 /** @param {number} v a share, 0 to 1 @param {number} dp */
@@ -72,11 +71,6 @@ export function registerHomeOptimizers(Alpine) {
       // ── words ─────────────────────────────────────────────────────────────
       optHead() { const n = this.opt?.rows.length ?? 0; return `${WORDS[n] ?? n} splits`; },
       optShare() { return this.opt ? `${this.opt.share}%` : ""; },
-      optCap() {
-        const on = monthDay(this.opt?.rebalance ?? "");
-        const base = this.split === "risk" ? "Where each split's risk comes from" : "How each splits the risk-on share";
-        return on ? `${base}, ${on}` : base;
-      },
       optNote() {
         return this.split === "risk" ? "Each asset's share of the split's volatility, over the last year." : "Each asset's share of the money.";
       },

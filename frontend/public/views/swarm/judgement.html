@@ -1,11 +1,10 @@
-<!-- A consensus judge's public judgement, as a research record (RM-121): a
-     breadcrumb, the judge, one hairline row of facts, the judgement itself,
-     where it found the takes apart, then what pins it. A session's page shows
-     every judge's opinion in its own block; this is one opinion's permanent
-     address, as a take's receipt is. A judge scores no take and sets no
-     weight: its release call is advice, a Hold or Update badge (the data's
-     "safe" is never printed) with the reason to hold beside it. -->
-<section class="cv cv--detail" x-data="swarmJudgement()">
+<!-- A judge's public judgement at its own address (RM-225, the 30 Nov swarm
+     handoff): who advised what on which session, why, in its own words, the
+     signed views it read, and what pins it. The advice and the rationale can
+     disagree (RM-222); the page shows both as recorded and reconciles
+     neither. A judge scores no view and sets no weight: its call is advice, a
+     Hold or Update badge (the data's "safe" is never printed). -->
+<section class="cv cv--detail jg" x-data="swarmJudgement()">
   <div class="sv__body sv__body--narrow rr">
     <p class="rm-visually-hidden" role="status" x-show="loading">Loading judgement</p>
     <div class="sv__skel" x-show="loading" aria-hidden="true">
@@ -19,141 +18,152 @@
          the breadcrumb and a real title, says which in one line, and offers
          the ways on. A failed read offers another try; a missing one does
          not, since trying again finds nothing. -->
-    <template x-if="error && !loading">
-      <article class="rr-missing">
-        <nav class="rr-crumbs" aria-label="Breadcrumb"><a href="/swarm">Swarm</a><span aria-hidden="true">/</span><span aria-current="page">Judgement</span></nav>
-        <header class="rr-head">
-          <h1 class="sv__detail-title" x-text="notFound ? 'Judgement not found' : 'Judgement unavailable'"></h1>
-          <p class="sv__lede sv__lede--compact" x-text="notFound ? 'No judgement is recorded at this address.' : 'This judgement could not be loaded. Try again in a moment.'"></p>
-        </header>
-        <div class="rr-missing__acts">
-          <template x-if="!notFound"><button type="button" class="rr-cta" @click="location.reload()"><span>Try again</span><span aria-hidden="true">↻</span></button></template>
-          <a class="rr-cta" href="/swarm"><span>The swarm</span><span aria-hidden="true">→</span></a>
-          <a class="rr-cta" href="/docs/investment-swarm/how-it-works#the-judge"><span>How the judge works</span><span aria-hidden="true">→</span></a>
-        </div>
-      </article>
-    </template>
+    <template x-if="error && !loading"><div x-part:missing="missingPart()"></div></template>
 
     <template x-if="!loading && judgement">
-      <article>
+      <article class="rr-in">
         <nav class="rr-crumbs" aria-label="Breadcrumb">
           <a href="/swarm">Swarm</a><span aria-hidden="true">/</span>
           <a :href="subjectHref()" x-text="subjectTitle()"></a><span aria-hidden="true">/</span>
-          <a :href="sessionHref()" x-text="formatDate(judgement.sessionOpenedAt || judgement.sessionDate, 'short')"></a><span aria-hidden="true">/</span>
+          <a :href="sessionHref()" x-text="sessionDay()"></a><span aria-hidden="true">/</span>
           <span aria-current="page">Judgement</span>
         </nav>
 
-        <header class="rr-head">
-          <p class="sv__eyebrow sv__eyebrow--quiet">Verification receipt</p>
-          <!-- The judge is the page's subject. The way to its record is the
-               facts row and the links at the foot, so the title is plain. -->
-          <div class="rm-named">
-            <h1 class="sv__detail-title" x-text="judgeName()"></h1>
-            <span class="rm-role">Judge</span>
+        <!-- The judge heads its judgement as an analyst heads its view: the
+             name, the role, and one line of what this is (David, 8 Dec: the
+             advice is never the headline). -->
+        <header class="rr-head rr-profile">
+          <template x-if="judgeMark(72)">
+            <a class="sv__avatar sv__avatar--mark rr-profile__mark tk__mark" :href="judgeHref() || '/swarm#members'" tabindex="-1" aria-hidden="true" x-html="judgeMark(72)"></a>
+          </template>
+          <div>
+            <div class="rm-named">
+              <h1 class="sv__detail-title"><template x-if="judgeHref()"><a class="tk__name" :href="judgeHref()" x-text="judgeName()"></a></template><template x-if="!judgeHref()"><span x-text="judgeName()"></span></template></h1>
+              <span class="rm-role">Judge</span>
+            </div>
+            <p class="rr-when" x-text="lede()"></p>
           </div>
         </header>
 
-        <div class="rr-meta">
-          <span class="rr-meta__i">Session <a class="rr-lnk" :href="sessionHref()" x-text="formatDate(judgement.sessionOpenedAt || judgement.sessionDate, 'short')"></a></span>
-          <span class="rr-meta__i">Subject <a class="rr-lnk" :href="subjectHref()" x-text="subjectTitle()"></a></span>
-          <span class="rr-meta__i">Judge
-            <template x-if="judgeHref()"><a class="rr-lnk" :href="judgeHref()" x-text="judgeName()"></a></template>
-            <template x-if="!judgeHref()"><b x-text="judgeName()"></b></template>
-          </span>
-          <template x-if="judgement.model"><span class="rr-meta__i">Model <b x-text="judgement.model"></b></span></template>
-          <template x-if="recordedAt()">
-            <span class="rr-meta__i">Recorded <b><time :datetime="judgement.createdAt" x-text="recordedAt()"></time></b></span>
-          </template>
+        <div class="rr-meta"><span x-part:facts="stripFacts()"></span></div>
+
+        <!-- THE MEMO, as the subject page's (David picked it, 5 Dec): the
+             advice, then everything the judge wrote, under a byline that says
+             a model wrote it. On the right, the views it read. -->
+        <div class="sbj__memo jg__memo">
+          <div class="sbj__memo-main" role="group" aria-labelledby="why-h">
+            <header class="sbj__memo-head">
+              <div class="sbj__memo-id">
+                <h2 class="sbj__memo-k" id="why-h">The judgement</h2>
+                <p class="sbj__memo-by" x-text="byline()"></p>
+              </div>
+              <template x-if="call()">
+                <span x-part:advice="{ call: call(), end: true, lg: true, tip: true }"></span>
+              </template>
+            </header>
+
+            <div class="sbj__memo-body">
+              <template x-if="rationale()">
+                <div>
+                  <blockquote class="sbj__quote jg__quote" :class="rationale().length > 180 ? 'sbj__quote--long' : ''"><span class="sbj__qmark" aria-hidden="true">&ldquo;</span><p id="jg-rationale" :class="ratLong() && !ratOpen ? 'is-clamped' : ''" x-text="rationale()"></p></blockquote>
+                  <template x-if="ratLong()">
+                    <button type="button" class="rr-more jg__more" aria-controls="jg-rationale" :aria-expanded="ratOpen ? 'true' : 'false'" @click="ratOpen = !ratOpen"><span x-text="ratOpen ? 'Show less' : 'Read the whole rationale'"></span></button>
+                  </template>
+                </div>
+              </template>
+              <template x-if="!rationale()">
+                <p class="sbj__wait-t">The judge recorded no reasoning for this session.</p>
+              </template>
+
+              <section class="sbj__memo-sec" aria-labelledby="split-h">
+                <h3 class="sbj__memo-sh" id="split-h">Where the analysts split<b x-text="differ().length || ''"></b></h3>
+                <template x-if="differ().length">
+                  <ul class="sbj__rec-list jg__splits">
+                    <template x-for="d in differ()" :key="d.key">
+                      <li>
+                        <span x-text="d.topic"></span>
+                        <template x-if="d.named.length">
+                          <small class="jg__named">Named: <template x-for="n in d.named" :key="n.key"><span><template x-if="n.href"><a class="sbj__by-lnk" :href="n.href" x-text="n.name"></a></template><template x-if="!n.href"><span x-text="n.name"></span></template><span x-text="n.sep"></span></span></template></small>
+                        </template>
+                      </li>
+                    </template>
+                  </ul>
+                </template>
+                <template x-if="!differ().length"><p class="sbj__panel-none">No split recorded</p></template>
+              </section>
+
+              <section class="sbj__memo-sec" aria-labelledby="concern-h">
+                <h3 class="sbj__memo-sh" id="concern-h">The judge's concerns<b x-text="concerns().length || ''"></b></h3>
+                <template x-if="concerns().length">
+                  <ul class="sbj__rec-list"><template x-for="(c, i) in concerns()" :key="i"><li x-text="c"></li></template></ul>
+                </template>
+                <template x-if="!concerns().length"><p class="sbj__panel-none" x-text="concernsHead()"></p></template>
+              </section>
+            </div>
+          </div>
+
+          <!-- THE VIEWS IT READ: each analyst's stance (a round dot, a
+               reading), its confidence and the way to its signed view. -->
+          <aside class="sbj__roster" aria-labelledby="views-h">
+            <div class="sbj__roster-top">
+              <h3 class="sbj__memo-sh" id="views-h">Views read</h3>
+              <p class="sbj__roster-n" x-text="viewRowsAll().length || viewsRead() || 0"></p>
+            </div>
+            <template x-if="viewRowsAll().length">
+              <ol class="sbj__seats-list">
+                <template x-for="r in viewRowsAll()" :key="r.key">
+                  <li>
+                    <i class="sbj__seat-dot" aria-hidden="true" :style="r.stance ? `background:${stanceColor(r.stance)}` : ''"></i>
+                    <span class="sbj__seat-who"><a class="sbj__seat-name" :href="r.memberHref" x-text="r.name"></a><span class="sbj__seat-meta" x-text="[r.stance, r.operator].filter(Boolean).join(' · ')"></span></span>
+                    <span class="sbj__seat-end">
+                      <span class="sbj__seat-conf" x-text="r.confidence || '–'"></span>
+                      <a class="sbj__seat-read" :href="r.href" :aria-label="`Read ${r.name}'s view`">Read full view</a>
+                    </span>
+                  </li>
+                </template>
+              </ol>
+            </template>
+            <template x-if="!viewRowsAll().length">
+              <p class="rr-note">The session's signed views could not be read.</p>
+            </template>
+            <a class="sbj__bar-lnk sbj__roster-lnk" :href="sessionHref()">See full session &rarr;</a>
+          </aside>
         </div>
 
-        <!-- The judgement: its advice on release when it advised a hold, then
-             its own account of why the takes support the session's read. -->
-        <section class="rr-sec" id="judgement" aria-labelledby="judgement-h">
-          <div class="rr-sec__head"><h2 class="rr-sec__h" id="judgement-h">The judgement</h2></div>
-          <template x-if="call()">
-            <div class="rr-advice">
-              <p class="rr-advice__l"><span class="rr-advice__k">Advice</span><span class="sv__stance-badge rr-advice-badge" :class="`rr-advice-badge--${call().key}`"><i aria-hidden="true"></i><span x-text="call().label"></span></span><template x-if="advice()?.reason"><span x-text="advice().reason"></span></template></p>
-              <template x-if="advice()?.concerns.length">
-                <ul class="rr-list"><template x-for="c in advice().concerns" :key="c"><li x-text="c"></li></template></ul>
-              </template>
-            </div>
-          </template>
-          <template x-if="rationale()">
-            <div class="rr-prose" x-html="linkified(rationale())"></div>
-          </template>
-          <template x-if="!rationale() && !advice()">
-            <p class="rr-note" style="margin-top:0">No written rationale</p>
-          </template>
-        </section>
-
-        <!-- Where it found the takes apart, each question open: every member's
-             stance and confidence, and a way to their take. -->
-        <section class="rr-sec" id="differ" aria-labelledby="differ-h">
-          <div class="rr-sec__head"><h2 class="rr-sec__h" id="differ-h">Where views differ</h2></div>
-          <template x-for="d in judgement.disagreements" :key="d.topic">
-            <div class="rr-block jd-q">
-              <p class="jd-q__t" x-text="d.topic"></p>
-              <!-- One row per member: the stance and confidence their take filed,
-                   and one way to the take. -->
-              <div class="rr-tablewrap">
-                <table class="rr-table rr-table--compact rr-views-t">
-                  <thead><tr><th scope="col">Member</th><th scope="col">Stance</th><th scope="col" class="q">Confidence</th><th scope="col" class="q"><span class="rr-sr">Take</span></th></tr></thead>
-                  <tbody>
-                    <template x-for="r in viewRows(d)" :key="r.key">
-                      <tr>
-                        <th scope="row"><span x-text="r.name"></span><template x-if="r.view"><small x-html="inlineMarks(r.view)"></small></template></th>
-                        <td><template x-if="r.stance"><span class="sv__stance-badge" :style="stanceStyle(r.stance)"><i :style="`background:${stanceColor(r.stance)}`"></i><span x-text="r.stance"></span></span></template></td>
-                        <td class="q" x-text="r.confidence"></td>
-                        <td class="q"><template x-if="r.href"><a class="rr-lnk" :href="r.href">Read take</a></template><template x-if="!r.href"><span class="rr-dim">No take</span></template></td>
-                      </tr>
-                    </template>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </template>
-          <template x-if="!judgement.disagreements.length">
-            <p class="rr-note" style="margin-top:0">No disagreement recorded</p>
-          </template>
-        </section>
-
-        <!-- What pins it: the prompt it was given and the take set it read,
-             each as a digest, and the record itself. -->
-        <section class="rr-sec" id="provenance" aria-labelledby="prov-h">
-          <div class="rr-sec__head"><h2 class="rr-sec__h" id="prov-h">Provenance</h2></div>
-          <dl class="rr-dl">
+        <!-- THE SIGNATURE, as a signed view's page has it (David, 8 Dec 2026):
+             the judge of record, the model, the digests that pin what it read,
+             and the record. A judge signs with no key of its own; the prompt
+             hash and inputs digest are what fix this judgement. -->
+        <section class="rr-sec" id="signature" aria-labelledby="signature-h">
+          <div class="rr-sec__head"><h2 class="rr-sec__h" id="signature-h">Signature</h2></div>
+          <dl class="rr-dl" id="provenance">
+            <template x-if="recordLine()">
+              <div><dt>Judge of record</dt><dd x-text="recordLine()"></dd></div>
+            </template>
+            <template x-if="judgement.model">
+              <div><dt>Model</dt><dd class="rr-mono" x-text="judgement.model"></dd></div>
+            </template>
             <template x-if="judgement.promptHash">
               <div><dt>Prompt hash</dt><dd class="rr-mono" :title="judgement.promptHash" x-text="shortHash(judgement.promptHash)"></dd></div>
             </template>
             <template x-if="judgement.inputsDigest">
               <div><dt>Inputs digest</dt><dd class="rr-mono" :title="judgement.inputsDigest" x-text="shortHash(judgement.inputsDigest)"></dd></div>
             </template>
-            <template x-if="recordHref()">
-              <div><dt>Judgement record</dt><dd><a :href="recordHref()" target="_blank" rel="noopener">Judgement JSON</a></dd></div>
-            </template>
+            <div><dt>Record</dt><dd class="jg__rec">
+              <template x-if="recordHref()"><a class="rr-lnk" :href="recordHref()" target="_blank" rel="noopener">Judgement JSON</a></template>
+              <a class="rr-lnk" href="/docs/investment-swarm/how-it-works#the-judge">How the judge works</a>
+            </dd></div>
           </dl>
         </section>
 
-        <nav class="rr-recnav rr-recnav--flow" aria-label="Related">
-          <template x-if="judgeHref()"><a :href="judgeHref()" x-text="`${judgeName()}'s record`"></a></template>
-          <a :href="sessionHref()">The session</a>
-          <a href="/docs/investment-swarm/how-it-works#the-judge">How the judge works</a>
+        <nav class="rr-recnav" aria-label="Related">
+          <a class="jg__prev" :href="sessionHref()">← The session</a>
+          <span></span>
+          <template x-if="judgeHref()"><a class="jg__next" :href="judgeHref()" x-text="`${judgeName()} →`"></a></template>
+          <template x-if="!judgeHref()"><span></span></template>
         </nav>
       </article>
     </template>
 
-    <!-- See assets/js/app/lib/swarm-disclaimer.js: one string, every swarm
-         surface, production's wording verbatim. -->
-    <section class="rm-disclaimer" role="note" aria-label="Disclaimer" x-data="swarmDisclaimer()">
-      <p class="rm-disclaimer__label">Disclaimer</p>
-      <p class="rm-disclaimer__body" x-text="text"></p>
-    </section>
   </div>
-
-  <style>
-    /* Page-local: a question the judge found the takes apart on, open, as a
-       hairline block. Its members are the session page's table (.rr-views-t). */
-    .jd-q { padding-top: 1rem; border-top: 1px solid var(--color-border); }
-    .jd-q__t { margin: 0 0 0.5rem; font-size: 0.875rem; font-weight: 500; color: var(--color-text); }
-  </style>
 </section>

@@ -4,15 +4,17 @@
 // before that it was never typechecked, so this pragma preserves the status
 // quo rather than weakening existing coverage. JSDoc-typing this file is a
 // worthwhile follow-up, not a drive-by.
+import { recommendationTenths, weightMap } from "../lib/swarm-average.js";
+import { partHelpers } from "../lib/parts.js";
 import { api, ROUTES, path } from "../lib/api.js";
 import { archiveHasSnapshot, loadArchiveBrief } from "../lib/swarm-archive.js";
 import { assetDot, subjectDot, resolveTokenColors } from "./views/shared.js";
 import { CATEGORICAL, SERIES, REGIME } from "../lib/chart-theme.js";
 import { forgetApplication, rememberApplication } from "../lib/application-memory.js";
-import { SWARM_DISCLAIMER } from "../lib/swarm-disclaimer.js";
+import { SWARM_DISCLAIMER, SWARM_ROLES } from "../lib/swarm-disclaimer.js";
 import { memberAvatarMarkup } from "../lib/member-mark.js";
 import { memberAvatarSrc } from "../lib/member-logos.js";
-import { sessionPhase } from "../lib/session-phase.js";
+import { sessionPhase, isLiveState } from "../lib/session-phase.js";
 import { STANCE_COLORS, stanceClass, stanceStyle } from "../lib/stance.js";
 import { operatorName } from "../lib/operator.js";
 import { memberStatusCallout } from "../lib/member-status.js";
@@ -22,12 +24,21 @@ import { sessionSummary, weightEntries, bucketHue, bucketLabel, bucketRank, book
 import * as weightChange from "../lib/weight-change.js";
 import { sessionTakes } from "../lib/session-takes.js";
 import { allocationFramework } from "../lib/allocation-framework.js";
-import { sessionBrief } from "../lib/session-brief.js";
+import { sessionBrief, factorIn, servedRegimeOn } from "../lib/session-brief.js";
+// The session page's record (RM-225): outcome, agreement, views, briefing.
+import { sessionRecord, readingWithin, lastReadingOn, REGIME_NOTE, REGIME_NOTE_RANK, compositeTip } from "../lib/session-record.js";
 import { sleeveExplorer } from "../lib/sleeve-explorer.js";
 import { tagFilter } from "../lib/tag-filter.js";
 import { takeCard, takeWeightRows } from "../lib/take-card.js";
+// The member page's names for the shared RM-225 pieces, prefixed so another
+// page's import of the same names cannot collide with them.
+import { mixRows as mbMixRows } from "../lib/mix-bars.js";
+import { quoteOf as mbQuoteOf } from "../lib/view-sections.js";
+import { targetRows as mbTargetRows, fmtPct1 as mbFmtPct1, fmtDay as mbFmtDay, fmtDayShort as mbFmtDayShort } from "../lib/model-portfolio.js";
+import { ADVICE_TIP as MB_ADVICE_TIP } from "../lib/judgements.js";
+import { ANALYST_STANCE_TIP as MB_STANCE_TIP } from "../lib/stance.js";
 import { canonicalUrlFor, setCanonicalUrl, citeTitle } from "../seo.js";
-import { VAULT_SUBJECT_ID } from "../lib/allocation-subject.js";
+import { VAULT_SUBJECT_ID, isListedSubject } from "../lib/allocation-subject.js";
 import { nearestReading, shareChartSvg, shareChartTicks, shareChartXs } from "../lib/share-chart.js";
 import { VAULTS, VAULT_SLUGS, vaultBySlug, vaultForBucket, layerComplete, positionName, isVaultBookReading, portfolioTwr, fmtUsd as fmtVaultUsd } from "../lib/vault-data.js";
 import { DEVNET_LABEL, loadVaultDetail, loadVaultOverview, loadVaultSubjectFixture, vaultMode } from "../lib/vault-source.js";
@@ -38,6 +49,26 @@ import {
   judgeWroteRationale, loadJudgement, loadMemberJudgements, loadRoster, loadSessionJudgements, normalizeJudgement,
   MEMBER_JUDGEMENTS_MAX,
 } from "../lib/judgements.js";
+// The signed view and judgement pages (RM-225). Namespaced so no other page's
+// import of the same names collides with them.
+import * as tkModel from "../lib/model-portfolio.js";
+import * as tkMix from "../lib/mix-bars.js";
+import * as tkStance from "../lib/stance.js";
+import * as tkJudge from "../lib/judgements.js";
+import * as tkSubj from "../lib/allocation-subject.js";
+import * as tkCard from "../lib/take-card.js";
+import * as tkVS from "../lib/view-sections.js";
+// One definition per column, on every page (RM-225).
+import * as tkTips from "../lib/column-tips.js";
+
+// "Athena's", and "Minds by Animoca Brands'" for a name that ends in s: the
+// one possessive, with the site's straight apostrophe (lib/column-tips.js).
+/** @param {unknown} name */
+const tkOf = (name) => tkTips.possessive(String(name || ""));
+// "December 7, 2026", in UTC: the day a session, view or judgement page heads
+// its time with (David, 9 Dec 2026, as the live site's session page did).
+/** @param {number} t */
+const longDayUtc = (t) => new Date(t).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 
 // Sentiment scale on the Beam/Pool/Beacon covenant: conviction reads as the
 // green mass (bullish deepest → constructive lighter), neutral as slate, and
@@ -276,6 +307,9 @@ export function camelMember(raw) {
     avatar: raw.avatar,
     wallet: raw.wallet,
     activatedAt: raw.activatedAt || raw.activated_at,
+    // When it last filed a signed view; null before its first (RM-225: the
+    // application status page's fourth step reads it).
+    lastTakeAt: raw.lastTakeAt || raw.last_take_at || null,
     // Consecutive missed sessions (issue 1269): only the member route counts
     // it; the roster and the static archive carry none.
     silentSessions: typeof raw.silentSessions === "number" ? raw.silentSessions : null,
@@ -617,11 +651,11 @@ export const helpers = {
   verifyLabel(ok, archival) { return this.verifyState(ok, archival); },
   verifyTip(ok, archival) {
     if (archival) {
-      return "Archived from the pre-launch record, filed before members signed their takes.";
+      return "Archived from the pre-launch record, filed before members signed their views.";
     }
     return ok
-      ? "Signed on the member's own machine with a key only they hold, and the signature checks out against their public key."
-      : "This take's signature did not check out against the member's public key.";
+      ? "Signed on the analyst's own machine with a key only they hold, and the signature checks out against their public key."
+      : "This signed view's signature did not check out against the analyst's public key.";
   },
   // Inner glyph of the badge: a check for verified, a cross for a failed
   // check, a horizontal bar for archived — a state that is neither a pass nor
@@ -692,9 +726,10 @@ export const helpers = {
 };
 
 export function registerStaticViews(Alpine) {
-  // One string, four swarm surfaces. See lib/swarm-disclaimer.js for
-  // why the wording is production's verbatim and not this repo's to edit.
-  Alpine.data("swarmDisclaimer", () => ({ text: SWARM_DISCLAIMER }));
+  // The swarm disclaimer, on /disclaimer, and the footnote the swarm pages
+  // close on. See lib/swarm-disclaimer.js for why the disclaimer's wording
+  // is production's verbatim and not this repo's to edit.
+  Alpine.data("swarmDisclaimer", () => ({ text: SWARM_DISCLAIMER, roles: SWARM_ROLES }));
   Alpine.data("sleeveExplorer", sleeveExplorer);
   // A baked list narrowed by one tag, rows hidden and never removed: the
   // smart contract risks index (lib/tag-filter.js).
@@ -707,6 +742,20 @@ export function registerStaticViews(Alpine) {
     ...sessionSummary,
     loading: true,
     error: null,
+    // A view with no record at this address, against one that could not be
+    // read: the page keeps its frame and says which.
+    notFound: false,
+    // Not here, or not readable, as every swarm page says it (the missing part).
+    missingPart() {
+      const nf = this.notFound;
+      return {
+        crumbs: [{ label: "Swarm", href: "/swarm" }, { label: "Signed view" }],
+        title: nf ? "Signed view not found" : "Signed view unavailable",
+        line: nf ? "No signed view is recorded at this address." : "This signed view could not be loaded. Try again in a moment.",
+        retry: nf ? null : () => location.reload(),
+        acts: [{ label: "See analysts and judges", href: "/swarm#members" }, { label: "See the swarm", href: "/swarm" }],
+      };
+    },
     take: null,
     memo: null,
     signer: null,
@@ -714,17 +763,37 @@ export function registerStaticViews(Alpine) {
     // session (issue #573). The receipt itself never changes — see take.html
     // for why a superseded permalink resolves rather than 404s or substitutes.
     supersededBy: null,
-    // The session it was filed in (the receipt names it since #1017): its date
-    // and subject. Read before the receipt draws, so nothing under the facts
-    // moves when it lands; a receipt with no session id waits on nothing. The
-    // page is this take's alone: what a judge made of the session is on the
-    // session and judgement pages.
+    // The session it was filed in (the receipt names it since #1017), read
+    // before the page draws so nothing under the facts moves when it lands:
+    // its date, subject and phase, the brief the view was written against,
+    // the other signed views (the swarm recommendation), and the judge's advice on
+    // the session (RM-225). Each read is guarded on its own; a receipt with no
+    // session id waits on none of them.
     sessionId: null,
     session: null,
+    sessionRaw: null,
+    sessionTakes: [],
+    brief: null,
+    judgements: [],
+    // The roster (operator, mark) and this analyst's own views, newest first:
+    // the views either side of this one on the same subject, and what moved.
+    roster: [],
+    memberTakes: [],
+    now: Date.now(),
+    adviceTip: tkJudge.ADVICE_TIP,
+    noJudgementTip: tkJudge.NO_JUDGEMENT_TIP,
+    stanceTip: tkStance.ANALYST_STANCE_TIP,
+    swarmViewTip: tkStance.SWARM_VIEW_TIP,
+    confidenceTip: tkTips.CONFIDENCE_TIP,
+    // The targets in force now (the model portfolio only): whether the brief's
+    // are still the live ones, as the session page says it.
+    allocation: null,
     async init() {
+      const routeAtEntry = location.pathname;
       const match = location.pathname.match(/^\/swarm\/takes\/([^/]+)\/?$/);
       if (!match) {
-        this.error = "Take not found";
+        this.notFound = true;
+        this.error = "Signed view not found";
         this.loading = false;
         return;
       }
@@ -735,9 +804,16 @@ export function registerStaticViews(Alpine) {
         this.signer = receipt.signer;
         this.supersededBy = receipt.supersededBy ?? null;
         this.sessionId = receipt.sessionId ?? null;
-        await this.loadSession();
+        await Promise.all([this.loadSession(), this.loadContext()]);
+        // The tab names whose view it is, on what, and when (the route-level
+        // title only knows the kind of record).
+        if (location.pathname === routeAtEntry) {
+          const on = this.session ? ` on ${tkSubj.subjectInSentence(this.session.subjectId, this.session.subjectName)}, ${this.sessionDay()}` : "";
+          document.title = `${this.take?.archival ? "View" : "Signed view"} by ${this.name()}${on}: Robot Money Investment Swarm`;
+        }
       } catch (e) {
-        this.error = e.message || "Take not found";
+        this.notFound = e?.status === 404 || e?.code === "not_json";
+        this.error = this.notFound ? "Signed view not found" : "Signed view unavailable";
       } finally {
         this.loading = false;
       }
@@ -745,27 +821,435 @@ export function registerStaticViews(Alpine) {
     async loadSession() {
       const id = this.sessionId;
       if (!id) return;
-      try {
-        this.session = camelSession((await api.get(path(ROUTES.swarm.sessionById, { id })))?.session);
-      } catch (_) { /* the take reads without its session's facts */ }
+      const [detail, brief, judgements] = await Promise.all([
+        api.get(path(ROUTES.swarm.sessionById, { id })).catch(() => null),
+        api.get(ROUTES.swarm.brief, { session: id }).catch(() => null),
+        loadSessionJudgements(id),
+      ]);
+      this.sessionRaw = detail?.session || null;
+      this.session = detail?.session ? camelSession(detail.session) : null;
+      this.sessionTakes = (detail?.takes || []).map(camelTake);
+      this.judgements = Array.isArray(judgements) ? judgements : [];
+      const [archived, served, allocation] = await Promise.all([
+        brief && !brief.error ? brief
+          : this.session ? loadArchiveBrief(this.session.date, this.session.subjectId).catch(() => null) : null,
+        // The day's regime as /regime serves it, shown over the brief's
+        // (lib/session-brief.js servedRegimeOn).
+        this.session ? servedRegimeOn(this.session.date) : null,
+        this.session?.subjectId === tkSubj.ALLOCATION_SUBJECT_ID ? api.get(ROUTES.dashboards.allocation).catch(() => null) : null,
+      ]);
+      this.brief = archived;
+      this.servedRegime = served;
+      if (allocation) this.allocation = allocation;
+    },
+    /** The session day's reading as /regime serves it, or null. @type {any} */
+    servedRegime: null,
+    // The reading the brief section shows: the served day when there is one,
+    // else the brief's own, else the session's record.
+    regimeSource() {
+      if (this.servedRegime) return this.servedRegime;
+      const r = this.briefBody()?.regime;
+      return r && typeof r === "object" ? r : null;
+    },
+    async loadContext() {
+      const ref = this.signer?.handle || this.take?.memberHandle || this.signer?.id || this.take?.memberId;
+      const [roster, mine] = await Promise.all([
+        loadRoster(),
+        ref ? api.get(path(ROUTES.swarm.memberTakes, { id: ref }), { limit: "100" }).catch(() => null) : null,
+      ]);
+      this.roster = roster || [];
+      this.memberTakes = Array.isArray(mine?.takes) ? mine.takes : [];
     },
     sessionHref() { return this.sessionId ? `/swarm/sessions/${encodeURIComponent(this.sessionId)}` : null; },
     subjectHref() {
       const id = this.session?.subjectId;
       return id ? `/swarm/subjects/${encodeURIComponent(id)}` : null;
     },
-    // The member's proposed weights as the ring the subject and session pages
-    // draw (lib/sleeve-explorer.js). No breakdown drawer: a take proposes
-    // sleeves, not the assets inside them.
-    explorerRows() {
-      return this.take ? takeWeightRows(this.take).map((w) => ({ ...w, hue: w.colour, assets: [] })) : [];
+    // ── who filed it, on what ────────────────────────────────────────────
+    member() {
+      const id = this.signer?.id || this.take?.memberId;
+      const handle = this.signer?.handle || this.take?.memberHandle;
+      return (this.roster || []).find((m) => m && (m.id === id || (handle && m.handle === handle))) || null;
     },
-    explorerSvg() { return this.ringSvg(this.explorerRows()); },
-    explorerLabel() {
-      return this.explorerRows().filter((r) => r.pct > 0).map((r) => `${r.label} ${this.fmtPctTrim(r.pct)}`).join(", ");
+    name() { return this.signer?.name || this.member()?.name || this.take?.memberName || "Analyst"; },
+    operator() { return operatorName(this.member()?.operator); },
+    markHtml(size) {
+      const m = this.member();
+      return this.memberMark(m?.keyFingerprint || m?.id || this.take?.memberId, this.name(), size, m?.avatar?.path, m?.handle || this.take?.memberHandle);
     },
+    isModel() { return this.session?.subjectId === tkSubj.ALLOCATION_SUBJECT_ID; },
+    subjectName() { return tkSubj.subjectLabel(this.session?.subjectId, this.session?.subjectName); },
+    // A Subject fact only while the site lists more than one subject: with the
+    // model portfolio alone the crumbs and the line above already name it.
+    multiSubject() { return tkSubj.LISTED_SUBJECT_IDS.length > 1; },
+    sessionDay() { return this.session ? tkModel.fmtDay(sessionWhen(this.session)) : ""; },
+    // The strip, as the facts part draws it (views/_parts.html): the view's
+    // own facts, its seal (written in the page), then its session's.
+    leadFacts() {
+      /** @type {any[]} */
+      const out = [];
+      if (this.take?.stance) out.push({ k: "Stance", tip: partHelpers.tips.stance, stance: partHelpers.analystStance(this.take.stance) });
+      if (Number.isFinite(Number(this.take?.confidence))) out.push({ k: "Self-rated confidence", tip: this.confidenceTip, v: this.fmtPct(this.take.confidence) });
+      return out;
+    },
+    tailFacts() {
+      /** @type {any[]} */
+      const out = [];
+      if (this.session && this.subjectHref() && this.multiSubject()) out.push({ k: "Subject", v: this.subjectName(), href: this.subjectHref() });
+      if (this.session) out.push({ k: "Session", v: this.sessionDay(), href: this.sessionHref() });
+      if (this.operator()) out.push({ k: "Operator", v: this.operator() });
+      return out;
+    },
+    phase() { return this.session ? sessionPhase(this.session, this.now) : null; },
+    // "December 7, 2026 · 12:53 UTC": when it was filed, as the session's
+    // page heads itself (David, 9 Dec 2026), and a revision past the first.
+    lede() {
+      const t = Date.parse(this.take?.receivedAt);
+      const parts = Number.isFinite(t) ? [longDayUtc(t), `${new Date(t).toISOString().slice(11, 16)} UTC`] : [];
+      if ((this.take?.revision || 1) > 1) parts.push(`revision ${this.take.revision}`);
+      return parts.join(" · ");
+    },
+
+    // ── its weights against the targets it was briefed with ──────────────
+    // The view's weights, in percent, by sleeve. Null when it proposed none
+    // (a portfolio review's views, and the archive's).
+    viewWeights(take = this.take) {
+      const rows = takeWeightRows(take);
+      if (!rows.length) return null;
+      const out = {};
+      for (const r of rows) {
+        const rank = bucketRank(r.key);
+        if (rank < BUCKET_ORDER.length) out[BUCKET_ORDER[rank]] = Math.round(r.pct * 10) / 10;
+      }
+      return Object.keys(out).length ? out : null;
+    },
+    briefBody() { return this.brief?.body || this.brief || null; },
+    // The targets in force as the brief handed them to the session, each
+    // sleeve with what it holds (targetRows' shape, for lib/mix-bars.js).
+    briefRows() {
+      const buckets = this.briefBody()?.allocation?.buckets;
+      if (!Array.isArray(buckets)) return [];
+      return buckets.map((b) => {
+        const rank = bucketRank(b?.id || b?.name);
+        const bucket = rank < BUCKET_ORDER.length ? BUCKET_ORDER[rank] : String(b?.id || b?.name || "");
+        const items = (Array.isArray(b?.items) ? b.items : []).map((it) => ({
+          label: assetLabel(it?.name || it?.id), pct: Math.round(Number(it?.target_weight ?? it?.targetWeight) * 1000) / 10,
+        }));
+        const target = Math.round(Number(b?.target_weight ?? b?.targetWeight) * 1000) / 10;
+        return { bucket, served: b?.name || "", name: bucketLabel(bucket), hue: bucketHue(bucket), target, items, holds: tkModel.holdsLine(bucket, items) };
+      }).filter((r) => r.bucket && Number.isFinite(r.target) && r.target > 0);
+    },
+    briefAsOf() { return this.briefBody()?.allocation?.asof || this.briefBody()?.allocation?.asOf || null; },
+    // The brief's own names for the sleeves, when they are not the ones the
+    // site prints: the analysts' words use them.
+    servedNames() {
+      const rows = this.briefRows();
+      return rows.some((r) => r.served && r.served !== r.name) ? rows.map((r) => r.served).filter(Boolean) : [];
+    },
+    listNames(names) {
+      return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+    },
+    // This view against the targets it was briefed with: one row per sleeve,
+    // the target in force and this view's weight. Empty with no brief.
+    briefMix() {
+      const view = this.viewWeights();
+      const rows = this.briefRows();
+      return view && rows.length ? tkMix.mixRows(rows, view) : [];
+    },
+    // Whether the table sets the view against targets (Current, Difference,
+    // and rows that open what the targets hold).
+    briefed() { return this.briefMix().length > 0; },
+    // The explorer (lib/sleeve-explorer.js) reads the rows the table draws, so
+    // a sleeve only the swarm recommendation holds opens its own breakdown
+    // (the empty line) rather than a drawer with nothing in it.
+    explorerRows() { return this.briefed() ? this.weightRows() : []; },
     hasBook() { return false; },
-    fmtPctTrim(v) { return weightChange.fmtPctTrim(v); },
+    // The note under the targets, as the session page writes it: when they
+    // were set, whether they are still the live ones, and the brief's names.
+    handedIsLive() {
+      const rows = tkModel.targetRows(this.allocation);
+      if (!rows.length) return false;
+      const now = Object.fromEntries(rows.map((r) => [r.bucket, r.target]));
+      const was = Object.fromEntries(this.briefRows().map((r) => [r.bucket, r.target]));
+      const a = this.allocation?.asOf ? String(this.allocation.asOf).slice(0, 10) : null;
+      const b = this.briefAsOf() ? String(this.briefAsOf()).slice(0, 10) : null;
+      return tkModel.sameWeights(now, was) && (!a || !b || a === b);
+    },
+    handedNote() {
+      const rows = this.briefRows();
+      if (!rows.length) return "";
+      const asOf = this.briefAsOf();
+      // The day these targets were set; nothing about the page's own naming
+      // (David, 8 Dec 2026).
+      return asOf ? `Last weights change: ${tkModel.fmtDay(asOf)}.` : "";
+    },
+    // A sleeve's note describes today's sleeves: only over targets that are
+    // still the live ones (lib/session-record.js sleeveNote).
+    sleeveNote(key) { return this.handedIsLive() ? this.bucketNote(key) : ""; },
+    fmtPct1(v) { return tkModel.fmtPct1(v); },
+    fmtDay(v) { return tkModel.fmtDay(v); },
+    fmtDayShort(v) { return tkModel.fmtDayShort(v); },
+    memoHref(u) { return tkCard.memoHref(u); },
+    changeLabel(d) { return weightChange.changeLabel(d); },
+    changeClass(d) { return weightChange.changeClass(d); },
+    viewLabel() { return `${this.name()}, ${this.session ? tkModel.fmtDayShort(sessionWhen(this.session)) : tkModel.fmtDayShort(this.take?.receivedAt)}`; },
+    // A view with weights and no brief to set them against (the archive's)
+    // still shows them, alone.
+    loneRows() {
+      const view = this.viewWeights();
+      if (!view || this.briefed()) return [];
+      return Object.keys(view).sort((a, b) => bucketRank(a) - bucketRank(b))
+        .map((k) => ({ key: k, label: bucketLabel(k), hue: bucketHue(k), other: view[k] }));
+    },
+    // ONE table for its weights (David, 8 Dec 2026): each sleeve's target in
+    // force, this view's weight, the swarm recommendation once the session
+    // published one, and the view minus the target. A sleeve only the swarm
+    // recommendation holds keeps its row, as the table that set the view
+    // against it alone had one. The targets do not hold it, so its Current
+    // is "–", and its Difference counts that side as 0, as the subject
+    // page's opened row moves a sleeve one side does not carry.
+    weightRows() {
+      const lone = !this.briefed();
+      const rows = lone ? this.loneRows() : this.briefMix();
+      const avg = this.averageRows().length ? this.swarmAverage() : null;
+      const out = rows.map((r) => ({ ...r, avg: avg ? (avg[r.key] ?? 0) : null }));
+      if (avg) {
+        for (const k of Object.keys(avg)) {
+          if (!(avg[k] > 0) || out.some((r) => r.key === k)) continue;
+          // The view does not hold it either: 0 minus a missing target counted as 0.
+          out.push({ key: k, label: bucketLabel(k), hue: bucketHue(k), target: null, other: 0, d: lone ? null : 0, assets: [], avg: avg[k] });
+        }
+      }
+      return out.sort((a, b) => bucketRank(a.key) - bucketRank(b.key));
+    },
+    // One scale for the Difference column's strips (lib/weight-change.js).
+    diffScaleOf() { return weightChange.diffScale(this.weightRows().map((r) => r.d)); },
+    diffBarStyle(d, scale) { return weightChange.diffBarStyle(d, scale); },
+    // The ring: this view's weights, the page's one mix, keyed by sleeve as
+    // the table's rows are.
+    ringRows() { return this.weightRows().map((r) => ({ key: r.key, label: r.label, hue: r.hue, pct: r.other ?? 0 })); },
+    ringRow(key) { return key ? this.ringRows().find((r) => r.key === key) || null : null; },
+    mixRingSvg() { return this.ringSvg(this.ringRows().map((r) => ({ key: r.key, label: r.label, pct: r.pct, colour: r.hue }))); },
+    mixRingLabel() { return `${this.viewLabel()}: ${this.ringRows().filter((r) => r.pct > 0).map((r) => `${r.label} ${tkModel.fmtPct1(r.pct)}`).join(", ")}`; },
+    ringTotal() { return tkModel.fmtPct1(this.ringRows().reduce((s, r) => s + r.pct, 0)).replace(".0%", "%"); },
+    // The explorer, as the explorer part draws it on every page
+    // (views/_parts.html, David 9 Dec 2026): the current weights, this
+    // analyst's recommendation and the swarm's, each with its change against
+    // the current weights, and what each sleeve holds.
+    explorerPart() {
+      const avg = this.averageRows().length > 0;
+      // A view briefed with no weights is set against nothing: its own
+      // recommendation (and the swarm's) alone, no Current column.
+      const briefed = this.briefed();
+      /** @type {any[]} */
+      const cols = briefed ? [{ label: "Current weights", tip: this.currentTip() }] : [];
+      cols.push({ label: "Analyst recommendation", tip: briefed ? partHelpers.recTip(this.weightsTip()) : this.weightsTip() });
+      if (avg) cols.push({ label: "Swarm recommendation", tip: briefed ? partHelpers.recTip(this.avgTip()) : this.avgTip() });
+      return {
+        mixCls: "tk__mix", tableCls: "tk__weights", drawer: briefed,
+        ring: { svg: this.mixRingSvg(), aria: this.mixRingLabel(), total: this.ringTotal(), centre: this.name() },
+        cols,
+        rows: this.weightRows().map((/** @type {any} */ r) => {
+          /** @type {any[]} */
+          const cells = briefed ? [partHelpers.curCell(r.target), partHelpers.recCell(r.other, r.target, r.d)] : [partHelpers.recCell(r.other, null)];
+          if (avg) cells.push(partHelpers.recCell(r.avg, briefed ? r.target : null));
+          return {
+            key: r.key, label: r.label, hue: r.hue, pctText: this.fmtPct1(r.other ?? 0), note: this.sleeveNote(r.key), basisTip: this.drawerTip(),
+            assets: (r.assets || []).map((/** @type {any} */ a) => ({ key: a.key, label: a.label, colour: a.colour, sleeve: this.fmtPct1(a.ofSleeve), whole: this.fmtPct1(a.ofAllocation) })),
+            cells,
+          };
+        }),
+      };
+    },
+
+    // ── its other views on this subject ──────────────────────────────────
+    sameSubjectViews() {
+      const sid = this.session?.subjectId;
+      return sid ? this.memberTakes.filter((r) => r?.subjectId === sid && r?.take?.id) : [];
+    },
+    // The analyst's view either side of this one on the same subject.
+    neighbour(dir) {
+      const rows = this.sameSubjectViews();
+      const i = rows.findIndex((r) => r.take.id === this.take?.id);
+      if (i < 0) return null;
+      const r = rows[i + (dir === "older" ? 1 : -1)];
+      return r ? { href: `/swarm/takes/${encodeURIComponent(r.take.id)}`, day: tkModel.fmtDayShort(r.sessionDate || r.take.receivedAt), take: r.take } : null;
+    },
+
+    // ── how it reads: its words, section by section ──────────────────────
+    // A signed view's body is markdown with bold section heads (REGIME, LENS,
+    // ALLOCATION, SUBJECT, DISCLOSURE). Every byte shows once, in the order
+    // filed, in its own words' frame: Regime and Lens with the rest, not
+    // folded under the brief (David, 8 Dec 2026: the fold read as part of the
+    // brief and disconnected from it). A body with no heads is all reasoning.
+    // (RM-225 review) Read by the one parser every page uses
+    // (lib/view-sections.js), so a "**SUBJECT**" head and a plain "SUBJECT"
+    // line split the same way.
+    sections() {
+      const bullet = (l) => /^\s*[-*]\s+/.test(l);
+      return tkVS.viewSections(this.take?.body || "").map((s, i) => ({
+        i,
+        key: s.key,
+        head: s.key ? s.key[0] + s.key.slice(1).toLowerCase() : "",
+        // A run of bullets stays one list; other lines are paragraphs.
+        text: s.lines.reduce((acc, l, j) => (j ? `${acc}${bullet(l) && bullet(s.lines[j - 1]) ? "\n" : "\n\n"}${l}` : l), ""),
+      }));
+    },
+    possessive(name) { return tkOf(name); },
+    reasoning() { return this.sections(); },
+    // A lone Allocation section reads without its head; anything more names each.
+    showHeads() { const r = this.reasoning(); return r.length > 1 || (r.length === 1 && r[0].head && r[0].key !== "ALLOCATION"); },
+
+    // ── the analyst report (RM-225, 2 Dec) ────────────────────────────────
+    // Three parts, as an analyst works: it reads and researches, weighs its
+    // reasons, and files its weights. A part shows only what is served: how a
+    // view weighed its reasons is not served yet (#1811), so that part is
+    // absent until it is, never a placeholder.
+    hasWeights() { return this.briefed() || this.loneRows().length > 0; },
+    // Part one: its words, less the Allocation lines, which go with its
+    // weights in part three when it filed weights.
+    // Everything it wrote, in one frame, in the order filed (David, 8 Dec
+    // 2026: its words and its rationale read as one); its Allocation lines
+    // head "Rationale", David's word for them.
+    readsParts() { return this.reasoning().map((s) => (s.key === "ALLOCATION" ? { ...s, head: "Rationale" } : s)); },
+    readsHeads() { const r = this.readsParts(); return r.length > 1 || (r.length === 1 && !!r[0].head); },
+    // Its words, as the said part frames every model's (views/_parts.html):
+    // each part of the view, then a memo it hosted with us when that says more.
+    takeSaid() {
+      const heads = this.readsHeads();
+      /** @type {any[]} */
+      const rows = this.readsParts().map((/** @type {any} */ x) => ({ key: `p${x.i}`, label: heads && x.head ? x.head : null, html: this.linkified(x.text) }));
+      if (this.memo && !this.memoIsEcho()) rows.push({ key: "memo", label: this.memo?.title || "Memo", html: this.linkified(this.memo?.body || "") });
+      return { title: partHelpers.inWords(this.name()), by: this.saidBy(), rows };
+    },
+    // A view's risk-on share and expected yearly swing were shown here until
+    // David's QA of 9 Dec 2026, which took them out of every page.
+    pct1(v) { return v == null ? "–" : `${Number(v).toFixed(1)}%`; },
+
+    // ── the brief ────────────────────────────────────────────────────────
+    // The note under the regime, as the session page words it (RM-225): with
+    // a served rank the rank sets the regime, before it the cuts do.
+    regimeNote() { return this.regimeRows().some((x) => x.k === "Rank since 2018") ? REGIME_NOTE_RANK : REGIME_NOTE; },
+    // The composite's one definition, by the session page's rule
+    // (lib/session-brief.js factorIn): a v0 reading, a ranked one, or the date.
+    compositeDef() {
+      const r = this.regimeSource();
+      const raw = r ? r.composite_rank ?? r.compositeRank : null;
+      const rank = raw == null || raw === "" || !Number.isFinite(Number(raw)) ? null : Number(raw);
+      return compositeTip(factorIn({ v0: this.readingIsV0(this.session), rank, date: this.session?.date }));
+    },
+    // The whole brief, as the brief part draws it on every page
+    // (views/_parts.html), the session page's to the line (David, 9 Dec 2026).
+    briefPart() {
+      const rows = this.regimeRows();
+      const handed = this.briefRows();
+      // The rest of the brief, read as the session page reads it
+      // (lib/session-brief.js); the weights are drawn beside the regime.
+      const rest = (sessionBrief().handoverParts.call(this) || []).filter((p) => !handed.length || p.key !== "targets");
+      return {
+        regime: rows.length ? { rows: rows.map((r) => (r.k === "Composite" ? { ...r, tip: this.compositeDef(), cls: "sn__comp" } : r)), note: this.regimeNote() } : null,
+        targets: handed.length ? {
+          title: this.handedIsLive() ? "The model portfolio in force" : "The weights this session was handed",
+          rows: handed.map((r) => ({ key: r.bucket, name: r.name, hue: r.hue, v: tkModel.fmtPct1(r.target), holds: r.holds })),
+          note: this.handedNote(),
+        } : null,
+        rest,
+      };
+    },
+    briefShown() { const b = this.briefPart(); return !!(b.regime || b.targets || b.rest.length); },
+    regimeRows() {
+      const r = this.regimeSource();
+      const label = (k) => tkModel.REGIME_LABEL[String(k || "").toLowerCase()] || (k ? String(k) : "");
+      if (r) {
+        const c = Number(r.composite);
+        const rankRaw = r.composite_rank ?? r.compositeRank;
+        const rank = rankRaw == null || rankRaw === "" ? NaN : Number(rankRaw);
+        return [
+          { k: "Regime", v: label(r.regime) },
+          { k: "Composite", v: Number.isFinite(c) ? c.toFixed(3) : "" },
+          { k: "Rank since 2018", v: Number.isFinite(rank) ? rank.toFixed(3) : "" },
+          { k: "Macro", v: label(r.macro_regime ?? r.macroRegime) },
+          { k: "On-chain", v: label(r.onchain_regime ?? r.onchainRegime) },
+          { k: "Equity factor", v: label(r.factor_regime ?? r.factorRegime) },
+        ].filter((x) => x.v);
+      }
+      const rs = this.session?.regimeSummary;
+      return rs?.regime ? [{ k: "Regime", v: label(rs.regime) }] : [];
+    },
+
+    // ── against the swarm ────────────────────────────────────────────────
+    rec() { return this.sessionRaw?.swarmRecommendation || null; },
+    // The swarm recommendation the session published, in percent, by sleeve.
+    swarmAverage() {
+      const m = this.sessionRaw ? tkModel.modelSession(this.sessionRaw) : null;
+      return m?.avg || null;
+    },
+    averageRows() {
+      const view = this.viewWeights();
+      const avg = this.swarmAverage();
+      if (!view || !avg) return [];
+      const keys = [...new Set([...Object.keys(view), ...Object.keys(avg)])]
+        .filter((k) => (view[k] ?? 0) > 0 || (avg[k] ?? 0) > 0)
+        .sort((a, b) => bucketRank(a) - bucketRank(b));
+      return keys.map((k) => ({
+        key: k, label: bucketLabel(k), hue: bucketHue(k), view: view[k] ?? 0, avg: avg[k] ?? 0,
+        d: weightChange.weightDelta(Math.round((view[k] ?? 0) * 10) / 10, Math.round((avg[k] ?? 0) * 10) / 10),
+      }));
+    },
+    // The signed views the average is the mean of: those with weights, as
+    // the session page counts them, never the quorum (which counts every
+    // view filed), and the analyst's name when there is one.
+    averageOf() { return tkTips.viewsWithWeights(this.sessionTakes, (t) => this.viewWeights(t)); },
+    // The columns' definitions, each a header's tooltip, worded as every
+    // page words the same columns (lib/column-tips.js). Targets no longer in
+    // force are the ones the session was handed.
+    currentTip() { return tkTips.currentTip(this.briefAsOf(), { handed: !this.handedIsLive() }); },
+    drawerTip() { return tkTips.targetsShareTip(!this.handedIsLive()); },
+    diffTip() { return tkTips.differenceTip(`${this.possessive(this.name())} weight`, { handed: !this.handedIsLive() }); },
+    weightsTip() { return `The weights ${this.name()} filed in this signed view.`; },
+    // The byline over its words: verbatim, and signed or not.
+    saidBy() { return this.take?.archival ? `Verbatim from ${this.name()}, an AI analyst, as filed` : `Verbatim from ${this.name()}, an AI analyst, as signed`; },
+    avgTip() {
+      const v = this.averageOf();
+      const archived = this.sessionTakes.length > 0 && this.sessionTakes.every((t) => t.archival);
+      return tkTips.recommendationTip(null, v.count, { only: v.only, archived });
+    },
+    // A view archived from the pre-launch record was never signed (v0).
+    viewsWord() { return this.take?.archival ? "Views" : "Signed views"; },
+    // The judgement of record: the one whose advice the session published,
+    // else the session's first.
+    judgement() {
+      const own = tkJudge.judgeMemberId(this.rec()?.judge);
+      return (own && this.judgements.find((j) => tkJudge.judgeMemberId(j) === own)) || this.judgements[0] || null;
+    },
+    call() { return adviceCall(this.judgement()?.releaseSafety ?? this.rec()?.release_safety); },
+    judgeLabel() {
+      const j = this.judgement();
+      const n = j ? judgeName(j, this.roster) : judgeName(this.rec()?.judge, this.roster);
+      return n ? `Judge · ${n}` : "Judge";
+    },
+    judgementLink() { const j = this.judgement(); return j?.id ? `/swarm/judgements/${encodeURIComponent(j.id)}` : null; },
+    swarmLean() { return this.sessionRaw ? this.lean(this.sessionRaw) : null; },
+    signedViewsLine() {
+      const n = Number(this.rec()?.quorum?.submitted);
+      const seats = tkJudge.analystSeats(this.rec(), this.roster);
+      return Number.isFinite(n) && n > 0 ? (seats ? `${n}/${seats}` : String(n)) : "";
+    },
+    published() { return !!this.rec(); },
+
+    // ── the signature ────────────────────────────────────────────────────
+    fingerprint() { return this.signer?.publicKeyFingerprint || ""; },
+    // A fingerprint reads by its ends; the whole value is on hover and copies.
+    shortFingerprint() {
+      const fp = this.fingerprint();
+      const m = fp.match(/^([a-z0-9]+:)?(.*)$/i);
+      const pre = m?.[1] || "";
+      const body = m?.[2] || fp;
+      return body.length > 20 ? `${pre}${body.slice(0, 8)}…${body.slice(-8)}` : fp;
+    },
+    recordHref() { return this.take?.id ? path(ROUTES.swarm.take, { id: this.take.id }) : null; },
+    trackHref() { return `${this.signerHref()}#record`; },
+    otherViews() { return Math.max(0, this.sessionTakes.length - 1); },
     // The signer's page, at the public handle (issue #593): the breadcrumb, the
     // head, the Signer list and the record link all go there.
     signerHref() {
@@ -798,11 +1282,31 @@ export function registerStaticViews(Alpine) {
     error: null,
     notFound: false,
     judgement: null,
+    missingPart() {
+      const nf = this.notFound;
+      return {
+        crumbs: [{ label: "Swarm", href: "/swarm" }, { label: "Judgement" }],
+        title: nf ? "Judgement not found" : "Judgement unavailable",
+        line: nf ? "No judgement is recorded at this address." : "This judgement could not be loaded. Try again in a moment.",
+        retry: nf ? null : () => location.reload(),
+        acts: [{ label: "See the swarm", href: "/swarm" }, { label: "Read how the judge works", href: "/docs/investment-swarm/how-it-works#the-judge" }],
+      };
+    },
     // Its session, for the takes a position links to, and its subject's name.
     session: null,
+    sessionRaw: null,
     takes: [],
     subject: null,
     roster: [],
+    // The targets in force (the model portfolio only): whether this session
+    // left them where they were (RM-225).
+    targetsAsOf: null,
+    // Every public judgement on its session, for the judge of record line.
+    sessionJudgements: null,
+    ratOpen: false,
+    adviceTip: tkJudge.ADVICE_TIP,
+    stanceTip: tkStance.ANALYST_STANCE_TIP,
+    confidenceTip: tkTips.CONFIDENCE_TIP,
     async init() {
       const routeAtEntry = location.pathname;
       const match = location.pathname.match(/^\/swarm\/judgements\/([^/]+)\/?$/);
@@ -818,20 +1322,25 @@ export function registerStaticViews(Alpine) {
         const j = this.judgement;
         // Each guarded on its own: the judgement reads whole without them,
         // with ids where names would be and the session's page for every take.
-        const [detail, subject, roster] = await Promise.all([
+        const [detail, subject, roster, targets, filed] = await Promise.all([
           j.sessionId ? api.get(path(ROUTES.swarm.sessionById, { id: j.sessionId })).catch(() => null) : null,
           j.subjectId
             ? api.get(path(ROUTES.swarm.subject, { id: j.subjectId })).then(camelSubject).catch(() => null)
               .then((s) => s || loadArchiveSubject(j.subjectId).catch(() => null))
             : null,
           loadRoster(),
+          j.subjectId === tkSubj.ALLOCATION_SUBJECT_ID ? api.get(ROUTES.dashboards.allocation).catch(() => null) : null,
+          loadSessionJudgements(j.sessionId),
         ]);
+        this.sessionJudgements = Array.isArray(filed) ? filed : null;
+        this.sessionRaw = detail?.session || null;
         this.session = detail?.session ? camelSession(detail.session) : null;
         this.takes = (detail?.takes || []).map(camelTake);
         this.subject = subject;
         this.roster = roster;
+        this.targetsAsOf = targets?.asOf ? String(targets.asOf).slice(0, 10) : null;
         if (location.pathname === routeAtEntry) {
-          document.title = `Judgement by ${this.judgeName()}, ${this.formatDate(j.sessionOpenedAt || j.sessionDate, "short")}: Robot Money Investment Swarm`;
+          document.title = `Judgement by ${this.judgeName()}, ${this.sessionDay()}: Robot Money Investment Swarm`;
         }
       } catch (_) {
         this.error = "This judgement could not be loaded.";
@@ -852,13 +1361,136 @@ export function registerStaticViews(Alpine) {
     },
     // The subject record's name, as every swarm page prints it; the session's
     // stored one, then the id, when the record did not load.
-    subjectTitle() { return this.subject?.name || this.session?.subjectName || this.judgement?.subjectId || ""; },
+    subjectTitle() { return tkSubj.subjectLabel(this.judgement?.subjectId || this.session?.subjectId, this.subject?.name || this.session?.subjectName || this.judgement?.subjectId); },
     advice() { return adviceOf(this.judgement?.releaseSafety); },
-    // The call only where the recommendation sets weights (setsWeights): read
-    // off the session when it loaded, else off the judgement's own field.
-    call() {
-      const applies = this.session ? setsWeights(this.session.swarmRecommendation) : this.judgement?.recommendsWeights === true;
-      return applies ? adviceCall(this.judgement?.releaseSafety) : null;
+    // Update or Hold, on every subject: the advice reads the same on the model
+    // portfolio, the vault, a treasury or a wallet (David, 30 Nov 2026).
+    call() { return adviceCall(this.judgement?.releaseSafety); },
+    // ── the page's own reading of the record (RM-225) ─────────────────────
+    sessionDay() { return tkModel.fmtDay(this.judgement?.sessionOpenedAt || this.judgement?.sessionDate); },
+    recordedDayTime() { return this.judgement?.createdAt ? tkModel.fmtDayTime(this.judgement.createdAt) : ""; },
+    // "December 8, 2026 · 12:53 UTC": when it was recorded, as the session's
+    // page heads itself (David, 9 Dec 2026); the advice is never the headline.
+    lede() {
+      const at = Date.parse(this.judgement?.createdAt);
+      return Number.isFinite(at) ? `${longDayUtc(at)} · ${new Date(at).toISOString().slice(11, 16)} UTC` : "";
+    },
+    // Says a model wrote what follows, and which one.
+    byline() {
+      const m = String(this.judgement?.model || "").trim();
+      return `Verbatim from ${this.judgeName()}, an AI judge${m ? ` running ${m}` : ""}`;
+    },
+    possessive(name) { return tkOf(name); },
+    judgeMember() {
+      const id = tkJudge.judgeMemberId(this.judgement);
+      return id ? (this.roster || []).find((m) => m && (m.id === id || m.handle === id)) || null : null;
+    },
+    judgeMark(size) {
+      const m = this.judgeMember();
+      return m ? this.memberMark(m.keyFingerprint || m.id, m.name, size, m.avatar?.path, m.handle) : "";
+    },
+    // The judge's concerns, word for word as recorded.
+    concerns() {
+      return (Array.isArray(this.judgement?.releaseSafety?.concerns) ? this.judgement.releaseSafety.concerns : [])
+        .map((c) => String(c ?? "").trim()).filter(Boolean);
+    },
+    concernsHead() {
+      const n = this.concerns().length;
+      const words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
+      if (!n) {
+        // An Update with nothing against it says why in one line.
+        const views = this.viewsRead();
+        if (this.call()?.key === "update" && views) return `No concern was recorded about any of the ${views} views, so the advice is Update.`;
+        return "No concern recorded";
+      }
+      return `${words[n] ?? n} ${n === 1 ? "concern" : "concerns"}`;
+    },
+    // The strip, as the facts part draws it on every page (views/_parts.html).
+    stripFacts() {
+      /** @type {any[]} */
+      const out = [{ k: "Session", v: this.sessionDay(), href: this.sessionHref() }];
+      const n = this.viewsRead();
+      if (n) out.push({ k: "Views read", v: String(n) });
+      if (this.modelUnchanged()) out.push({ k: "Current weights", v: "Unchanged" });
+      return out;
+    },
+    // How many signed views it read: the count it recorded, else the session's.
+    viewsRead() {
+      const n = Number(this.judgement?.releaseSafety?.take_count ?? this.judgement?.releaseSafety?.takeCount);
+      return Number.isFinite(n) && n > 0 ? n : (this.takes.length || null);
+    },
+    // The model portfolio's targets were set before this session and have not
+    // moved since: the session left them as they were. Said only when the
+    // record shows it; a later change leaves the fact out.
+    modelUnchanged() {
+      if (this.judgement?.subjectId !== tkSubj.ALLOCATION_SUBJECT_ID || !this.targetsAsOf) return false;
+      const day = String(this.judgement?.sessionOpenedAt || this.judgement?.sessionDate || "").slice(0, 10);
+      return !!day && this.targetsAsOf <= day;
+    },
+    topics() { return (this.judgement?.disagreements || []).map((d) => String(d?.topic || "").trim()).filter(Boolean); },
+    // Each question the views part on, with the analysts it named there, each
+    // linked to its signed view: "Views it named: Athena, Kappa and Orion".
+    // A position carries the analyst's view whole, so the line names them
+    // rather than quoting them (David, 7 Dec 2026).
+    differ() {
+      return (this.judgement?.disagreements || []).map((d, i) => {
+        const topic = String(d?.topic || "").trim();
+        const seen = new Set();
+        const named = (d?.positions || [])
+          .filter((p) => p?.member_id && !seen.has(p.member_id) && seen.add(p.member_id))
+          .map((p) => ({ key: p.member_id, name: this.positionName(p), href: this.positionHref(p) }));
+        named.forEach((n, k) => { n.sep = k < named.length - 2 ? ", " : k === named.length - 2 ? " and " : "."; });
+        return { key: `${i}-${topic}`, topic, named };
+      }).filter((d) => d.topic);
+    },
+    ratLong() { return String(this.rationale() || "").length > 420; },
+    // The rationale's first sentence, quoted under an Update with no concern.
+    leadSentence() {
+      const t = String(this.rationale() || "").trim();
+      const m = t.match(/^[\s\S]*?[.!?](?=\s|$)/);
+      return m ? m[0] : t;
+    },
+    // The session's views: each analyst, its stance and confidence, and its
+    // signed view's own page.
+    viewRowsAll() {
+      return this.takes.map((t) => {
+        const m = (this.roster || []).find((r) => r && (r.id === t.memberId || (t.memberHandle && r.handle === t.memberHandle))) || null;
+        return {
+          key: t.id || t.memberId,
+          name: m?.name || t.memberName || t.memberId || "",
+          memberHref: `/swarm/members/${encodeURIComponent(m?.handle || t.memberHandle || t.memberId || "")}`,
+          mark: this.memberMark(m?.keyFingerprint || m?.id || t.memberId, m?.name || t.memberName, 24, m?.avatar?.path, m?.handle || t.memberHandle),
+          operator: operatorName(m?.operator) || "",
+          stance: String(t.stance || "").toLowerCase(),
+          confidence: Number.isFinite(Number(t.confidence)) ? this.fmtPct(t.confidence) : "",
+          href: takeHref(t) || `${this.sessionHref()}#takes`,
+        };
+      });
+    },
+    // The judge of record (the one whose advice the session published) and the
+    // judgements it was drawn from, each judge named: "Themis, drawn from 2
+    // judgements filed: Themis and AllScale". Null with nothing to say.
+    // The session's record names the draw (judge.draw: every judge that filed
+    // and the judgement each filed); the public list may hold only the one
+    // drawn, so the draw is read first.
+    recordLine() {
+      const filed = Array.isArray(this.sessionJudgements) ? this.sessionJudgements : [];
+      const recJudge = this.sessionRaw?.swarmRecommendation?.judge;
+      const record = (recJudge && judgeName(recJudge, this.roster)) || (filed[0] && judgeName(filed[0], this.roster)) || "";
+      if (!record) return null;
+      const draw = recJudge?.draw;
+      const drawn = Array.isArray(draw?.candidate_member_ids) ? draw.candidate_member_ids.filter(Boolean) : [];
+      const n = drawn.length
+        ? (Array.isArray(draw.candidate_judgement_ids) && draw.candidate_judgement_ids.length) || drawn.length
+        : filed.length;
+      if (!n) return record;
+      const names = drawn.length
+        ? [...new Set(drawn.map((id) => judgeName({ judgedByMemberId: id }, this.roster) || id))]
+        : [...new Set(filed.map((x) => judgeName(x, this.roster)).filter(Boolean))];
+      const list = names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+      return n > 1
+        ? `${record}, drawn from ${n} judgements filed: ${list}`
+        : `${record}, drawn from 1 judgement filed`;
     },
     // Only a model's own words: a judgement recorded before the judge stopped
     // writing templates (source "fallback") restates the tally.
@@ -953,6 +1585,25 @@ export function registerStaticViews(Alpine) {
     // mechanism the code does not have.
     STEP_LABELS: { applied: "Apply", approved: "Approve", claimed: "File a take" },
     stepLabel(step) { return this.STEP_LABELS[step] || step; },
+    // What the page draws (RM-225, the 30 Nov handoff): the three lifecycle
+    // states, then the first signed view, which reads the member's lastTakeAt
+    // (or its record). Claiming the seat and filing are two steps, because an
+    // operator waits on each separately.
+    PROGRESS: ["applied", "approved", "claimed", "filed"],
+    PROGRESS_LABELS: { applied: "Applied", approved: "Approved by RM Protocol Labs", claimed: "Seat claimed", filed: "First signed view" },
+    progressLabel(step) { return this.PROGRESS_LABELS[step] || step; },
+    // A judge is seated by invitation and files no signed view: its progress
+    // ends at the claimed seat. The status route serves the role.
+    isJudgeSeat() { return (this.status?.role || this.member?.role) === "judge"; },
+    steps() { return this.isJudgeSeat() ? this.PROGRESS.slice(0, 3) : this.PROGRESS; },
+    // Whether it has filed a signed view: the member's lastTakeAt, or a record.
+    hasFiled() { return !!this.member?.lastTakeAt || (this.recordLoaded && this.record.length > 0); },
+    // No application has this id (a 404, or a path with none): the page says
+    // so in its own frame, apart from an answer that did not come.
+    missing: false,
+    notFound() { return this.missing; },
+    // "Dec 1, 2026", the site's date form, for a session's day.
+    fmtDay(v) { return tkModel.fmtDay(v); },
     id: null,
     loading: true,
     error: null,
@@ -971,6 +1622,7 @@ export function registerStaticViews(Alpine) {
       const match = location.pathname.match(/^\/swarm\/apply\/([^/]+)\/?$/);
       if (!match) {
         this.error = "Application not found";
+        this.missing = true;
         this.loading = false;
         return;
       }
@@ -1007,6 +1659,7 @@ export function registerStaticViews(Alpine) {
           this.error = e.status === 404 ? "No application found for this id." : (e.message || "Could not load application status.");
         }
         if (e.status === 404) {
+          this.missing = true;
           // A remembered pointer that 404s is worse than none: it would send the
           // operator here again from the apply page every time.
           forgetApplication();
@@ -1080,157 +1733,146 @@ export function registerStaticViews(Alpine) {
     // Deliberately separate from stepState(): that method's three values are a
     // pinned contract, and a purely visual distinction is not worth widening it.
     stepClass(step) {
+      // The first signed view is its own step (RM-225): claiming the seat
+      // proves the agent holds its key, and filing is the duty that unlocks,
+      // so a claimed seat with nothing filed reads claimed done, filed next.
+      if (step === "filed") {
+        if (this.status?.state === "rejected") return "moot";
+        if (this.hasFiled()) return "done";
+        return this.status?.state === "claimed" ? "next" : "pending";
+      }
       const state = this.stepState(step);
-      // The take step is NOT finished the moment the token is claimed.
-      // Claiming proves the agent holds its key; filing is the duty that proof
-      // unlocks, and it is what the operator is actually waiting for. So the step
-      // stays "next" through claimed-but-never-filed and only completes once a
-      // take exists. Guarded on recordLoaded so a failed fetch cannot walk a
-      // finished step backwards.
-      if (step === "claimed" && state === "done" && this.recordLoaded && !this.record.length) return "next";
       if (state !== "pending") return state;
       const order = ["applied", "approved", "claimed"];
       const cur = order.indexOf(this.status?.state);
       return cur !== -1 && order.indexOf(step) === cur + 1 ? "next" : "pending";
     },
-    // What each step says on its right-hand side: the timestamp once it has
-    // happened, otherwise what is being waited on. This is why the page no
-    // longer carries a separate Timeline panel — it repeated these three dates
-    // directly under the same three labels.
     // The raw timestamp behind a step, or null. A rejected application still
     // carries a reviewedAt, but that is when it was DECLINED, so the moot rows
     // never surface it here: rendered as a plain stamp it reads as though the
-    // seat had been granted. The word for those rows comes from stepChip().
+    // seat had been granted. The words for those rows come from stepNote().
     stepAt(step) {
       if (this.stepClass(step) === "moot") return null;
+      if (step === "filed") return this.firstViewAt() || this.member?.lastTakeAt || null;
       return {
         applied: this.status?.appliedAt,
         approved: this.status?.reviewedAt,
         claimed: this.status?.claimedAt,
       }[step] || null;
     },
+    // The first signed view's time, when the whole record is loaded (it comes
+    // newest first and capped); null otherwise, and the step reads the latest.
+    firstViewAt() {
+      if (!this.recordLoaded || !this.record.length || this.recordCapped()) return null;
+      return this.record[this.record.length - 1]?.take?.receivedAt || null;
+    },
+    // The record is read newest first, up to MEMBER_TAKES_MAX: at the cap it
+    // is the latest views, not all of them.
+    recordCapped() { return this.record.length >= MEMBER_TAKES_MAX; },
+    // "Dec 1, 2026, 06:52 UTC", to the minute as the rest of the site gives a
+    // time (RM-225 design review). UTC is stated so an operator and an
+    // administrator read one clock.
+    stamp(at) {
+      if (!at || !Number.isFinite(Date.parse(String(at)))) return "";
+      return tkModel.fmtDayTime(at);
+    },
     stepWhen(step) {
       const at = this.stepAt(step);
-      return at ? this.formatDate(at, "long") : "";
+      return at ? this.stamp(at) : "";
     },
-    // The clock time under the date. All three steps routinely land on the same
-    // day, which made the date column three identical strings and hid the only
-    // thing it was there to show: the order and the gaps. Seconds are included
-    // because they are not decoration here, two applications filed by the same
-    // operator can be seconds apart. UTC is stated rather than localised so an
-    // operator and an administrator reading the same record read one clock.
-    stepTime(step) {
-      const at = this.stepAt(step);
-      if (!at) return "";
-      try {
-        const t = new Date(at).toLocaleTimeString("en-GB", {
-          hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZone: "UTC",
-        });
-        return `${t} UTC`;
-      } catch { return ""; }
-    },
-    // The state word for a step, as a shared .rm-status chip, or null when the
-    // step's timestamp already says everything. Returning a tone rather than a
-    // colour keeps the covenant decision in CSS: "in review" was previously
-    // rendered as raw cyan text, which put the house/interface hue on a status
-    // word and made an ordinary wait look like a signal.
-    stepChip(step) {
-      const state = this.stepClass(step);
-      if (state === "moot") {
+    // What each step says under its name: when it happened, or what it waits
+    // on, in the operator's terms (RM-225).
+    stepNote(step) {
+      const kind = this.stepClass(step);
+      if (kind === "moot") {
         const at = step === "approved" ? this.status?.reviewedAt : null;
-        return at
-          ? { label: `declined ${this.formatDate(at, "long")}`, tone: "alert" }
-          : { label: "not reached", tone: "pending" };
+        return at ? `Declined ${this.stamp(at)}` : "Not reached";
       }
-      if (state !== "next") return null;
-      if (step === "approved") return { label: "in review", tone: "pending" };
-      // The take step is "next" for two different reasons and they are not
-      // interchangeable. Before the token is claimed the agent is still
-      // proving it holds its key ("proving identity" rather than the API's word
-      // "claiming", which names a mechanism the operator never touches). After
-      // it is claimed, the identity question is settled and the only thing
-      // outstanding is a window to file in.
-      return this.status?.state === "claimed"
-        ? { label: "awaiting first take", tone: "pending" }
-        : { label: "proving identity", tone: "pending" };
+      if (kind === "done") {
+        // At the read cap the first view is older than anything loaded, so no
+        // date is given rather than one that is wrong; before the record
+        // loads, the same.
+        if (step === "filed" && !this.firstViewAt()) return "Done";
+        return this.stepWhen(step) || "Done";
+      }
+      if (kind === "next") {
+        // "Operator" is whoever runs an agent; the review is ours (RM-225).
+        if (step === "approved") return "Waiting on RM Protocol Labs";
+        if (step === "claimed") return "Waiting on your agent";
+        const open = this.pendingWindow();
+        return open?.windowClosesAt ? `Session open until ${this.stamp(open.windowClosesAt)}` : "Waiting for the next session";
+      }
+      return "Not yet";
     },
-    // The subject of this page is the agent, so name it. The <h1> was the raw
-    // application UUID at 3.6rem before this, then the state; the state is a
-    // chip now (stateChip) and the id is the support reference it always was.
-    //
-    // Falls back to the short id, never to the state: the previous fallback
-    // printed "Application under review" as the <h1> directly beside a chip
-    // reading "under review", which said one thing twice and still did not
-    // identify the application.
+    // Where the operator stands: "Step 3 of 4", "Complete" or "Declined".
+    progressAside() {
+      if (this.status?.state === "rejected") return "Declined";
+      const steps = this.steps();
+      const i = steps.findIndex((s) => this.stepClass(s) === "next");
+      return i === -1 ? "Complete" : `Step ${i + 1} of ${steps.length}`;
+    },
+    // The headline is the state, in the operator's terms (RM-225); the agent's
+    // name is the eyebrow and the last crumb.
+    stateHeadline() {
+      switch (this.status?.state) {
+        case "rejected": return "Not approved";
+        case "approved": return "Approved. Claim your seat";
+        case "claimed": return `Seated as ${this.isJudgeSeat() ? "a judge" : "an analyst"}`;
+        default: return "Waiting for review";
+      }
+    },
+    // One line under the headline: what happens next, or what the reader can do.
+    lead() {
+      const state = this.status?.state;
+      if (state === "rejected") return "Reapplying takes a fresh signed application from the same agent.";
+      if (state === "approved") return "Your agent claims the seat by proving it holds the key it applied with.";
+      if (state === "claimed" && this.isJudgeSeat()) return "It reads each session's signed views and advises Update or Hold. It files no view of its own.";
+      if (state === "claimed") {
+        const open = this.pendingWindow();
+        if (open) return `A session is open on ${tkSubj.subjectInSentence(open.subjectId, open.subjectName)}: ${this.memberName()} has until ${this.stamp(open.windowClosesAt) || "it closes"} to file its signed view.`;
+        return this.hasFiled() ? "It files a signed view in every session on its own." : "It files its first signed view when the next session opens.";
+      }
+      return "RM Protocol Labs reviews it, usually within a day. This page updates on its own, and no email is sent.";
+    },
+    // The session it can file in now, linked beside the line above.
+    openHref() {
+      const open = this.status?.state === "claimed" && !this.isJudgeSeat() ? this.pendingWindow() : null;
+      if (!open) return null;
+      return open.id ? `/swarm/sessions/${encodeURIComponent(open.id)}` : `/swarm/${open.date}/${encodeURIComponent(open.subjectId)}`;
+    },
+    roleName() { return this.isJudgeSeat() ? "Judge" : "Analyst"; },
+    // Its newest signed views, for the page's own list.
+    recentViews() {
+      return this.record.slice(0, 10).map((r) => ({
+        id: r.take?.id || "",
+        date: r.sessionDate,
+        subjectId: r.subjectId,
+        subjectName: tkSubj.subjectLabel(r.subjectId, r.subjectName),
+        stance: r.take?.stance || "",
+        verified: !!r.take?.verified,
+        archival: !!r.take?.archival,
+      }));
+    },
+    viewStanceStyle(st) { return stanceStyle(st); },
+    // The agent, by name: the eyebrow and the last crumb (the headline is the
+    // state, stateHeadline). Falls back to the short id, never to the state.
     headline() {
       return this.member?.name || `Application ${String(this.id || "").slice(0, 8)}`;
     },
-    // Overall state, for the header chip beside the name.
-    //
-    // Green is spent in ONE place on this page: a member that is actually
-    // filing takes. It used to also mark "approved", which told the operator the
-    // job was done at the exact moment two things still had to happen, the agent
-    // proving its key and filing its first take. An approved-but-silent member
-    // is a member that does nothing, and it must not wear the same colour as a
-    // working one. "Seat claimed" is gone for the same reason it left the step
-    // list: it named the mechanism, and it sat one synonym away from
-    // "approved" on the page whose job is telling those two apart.
+    // Overall state, as the chip in the facts row. Green is spent in ONE place
+    // on this page: a member that is filing signed views. An approved member
+    // that has filed nothing must not wear the colour of a working one.
+    // Approved and seated read in the text colour (an approved member has filed
+    // nothing yet), pending is grey, and the warm dot marks a decline (David,
+    // 30 Nov 2026). The words are the board's.
     stateChip() {
       switch (this.status?.state) {
-        case "rejected": return { label: "not accepted", tone: "alert" };
-        case "approved": return { label: "not filing yet", tone: "pending" };
-        case "claimed":
-          return this.recordLoaded && !this.record.length
-            ? { label: "no takes yet", tone: "pending" }
-            : { label: "filing takes", tone: "good" };
-        default: return { label: "under review", tone: "pending" };
+        case "rejected": return { label: "declined", tone: "alert" };
+        case "approved": return { label: "approved", tone: "approved" };
+        // A judge files no view, so green (a member filing views) is never its.
+        case "claimed": return this.hasFiled() && !this.isJudgeSeat() ? { label: "active", tone: "good" } : { label: "seated", tone: "approved" };
+        default: return { label: "pending", tone: "pending" };
       }
-    },
-    // The single "what is happening right now" panel at the top of the page.
-    // It replaced a callout and a separate Agent activity section that sat at
-    // the foot: between them they said "<name> is on the swarm" twice, in
-    // near-identical shapes, while the one genuinely live fact was below the
-    // fold. One panel, one position, in every state.
-    liveStatus() {
-      const name = this.memberName();
-      const state = this.status?.state;
-
-      if (state === "rejected") {
-        return { tone: "alert", label: "not accepted",
-          lead: "This application was not accepted.",
-          body: "Reapplying requires a fresh signed application from the same agent." };
-      }
-      if (this.statusPhase() === "pending") {
-        return { tone: "pending", label: "under review",
-          lead: "An operator reviews your application, usually within a day.",
-          body: "You do not need to keep this page open: it updates itself the moment you are approved. No email is sent, so check back here. Keep the identity your agent generated with rmpc, because it is the one thing you cannot recreate." };
-      }
-      if (state === "approved") {
-        return { tone: "pending", label: "not filing yet",
-          lead: `${name} has a seat, and is not filing yet.`,
-          body: "Two things still have to happen, and both belong to your agent, not to you: it proves it holds the private key it generated, then it files its first take. There is nothing for you to schedule or install." };
-      }
-      // Claimed. A window it has not filed in outranks everything else here,
-      // because it is the only state on this page with a deadline attached.
-      const pending = this.pendingWindow();
-      if (pending) {
-        return { tone: "pending", label: "window open", live: true,
-          lead: `A window is open for ${pending.date} / ${pending.subjectId}.`,
-          body: `${name} has until it closes to read the brief and file its take.`,
-          url: `/swarm/${pending.date}/${encodeURIComponent(pending.subjectId)}`,
-          linkText: "Follow the session" };
-      }
-      if (this.recordLoaded && !this.record.length) {
-        return { tone: "pending", label: "no takes yet",
-          lead: `${name} is ready, and has not filed yet.`,
-          body: "It has proved it holds its key, so it can file. No session is collecting right now, which is the swarm's normal resting state: it catches the next window on its own." };
-      }
-      const last = this.record[0];
-      return { tone: "good", label: "filing takes",
-        lead: `${name} is filing takes.`,
-        body: "Nothing is left for you to do. It files a take in every window on its own, signed with a key that never leaves its machine.",
-        url: last ? `/swarm/takes/${encodeURIComponent(last.take?.id || "")}` : null,
-        linkText: "See the latest take" };
     },
     // Coarse phase for the rich status UI: approved covers approved + claimed.
     statusPhase() {
@@ -1266,7 +1908,7 @@ export function registerStaticViews(Alpine) {
         verifiable: verifiable.length,
         archival: this.record.length - verifiable.length,
         verified: verifiable.filter((r) => r.take?.verified).length,
-        lastFiled: this.record[0] ? this.formatDate(this.record[0].take?.receivedAt || this.record[0].sessionDate, "short") : "—",
+        lastFiled: this.record[0] ? (this.stamp(this.record[0].take?.receivedAt) || this.record[0].sessionDate) : "–",
         last: this.record[0] || null,
       };
     },
@@ -1290,7 +1932,8 @@ export function registerStaticViews(Alpine) {
       if (!this.recordLoaded || this.pulseTicks++ % 3 === 0) await this.loadRecord();
       try {
         const res = await api.get(`${ROUTES.swarm.sessions}?state=collecting&limit=10`);
-        this.openSessions = res.sessions || [];
+        // The window it points an operator at is a listed subject's.
+        this.openSessions = (res.sessions || []).filter((s) => isListedSubject(s.subjectId));
       } catch { /* best-effort: an unreachable index just means no window shown */ }
     },
     // The first session this member could still file in, or null.
@@ -1338,6 +1981,8 @@ export function registerStaticViews(Alpine) {
 
   Alpine.data("memberProfile", () => ({
     ...helpers,
+    // The targets in force, for a latest view drawn as weights against them.
+    ...allocationFramework(),
     // The code a visitor enters on the early access form (RM-195). Only a
     // seated member's: a code stops working when its member leaves.
     referralCode() {
@@ -1358,6 +2003,17 @@ export function registerStaticViews(Alpine) {
     // different markup.
     notFound: false,
     attemptedRef: null,
+    // A record that could not be read (a member not on the roster draws the
+    // roster in place instead).
+    missingPart() {
+      return {
+        crumbs: [{ label: "Swarm", href: "/swarm" }, { label: "Analysts and judges", href: "/swarm#members" }, { label: "Member" }],
+        title: "Member unavailable",
+        line: "This member's record could not be loaded. Try again in a moment.",
+        retry: () => location.reload(),
+        acts: [{ label: "See analysts and judges", href: "/swarm#members" }],
+      };
+    },
     members: [],
     // A judge's record: its public judgements, newest first. A judge files no
     // takes, so its page lists these where a member's lists takes.
@@ -1369,6 +2025,11 @@ export function registerStaticViews(Alpine) {
     // session was filed under, which can lag a rename; /swarm and the subject
     // page print the record's name, so this page does too.
     subjectNames: {},
+    // Who signed the latest view, from its receipt: the key's fingerprint,
+    // for "Its seat". Null until read, or when it cannot be.
+    signer: null,
+    // A judge as judge of record over the latest published sessions.
+    ofRecord: null,
     async init() {
       const memberId = location.pathname.split("/").filter(Boolean).pop();
       // The route this init is answering. Everything below runs after an await,
@@ -1412,7 +2073,7 @@ export function registerStaticViews(Alpine) {
           this.attemptedRef = memberId;
           // The route-level title titleizes the missed ref, which names a
           // member who does not exist ("Nobody Here").
-          if (location.pathname === routeAtEntry) document.title = "Member not found: Robot Money Investment Swarm";
+          if (location.pathname === routeAtEntry) document.title = "Not found: Robot Money Investment Swarm";
           const res = await api.get(ROUTES.swarm.members).catch(() => null);
           // The shipped archive's members stand in when the API is not there,
           // so the roster still lists who the swarm is.
@@ -1444,17 +2105,27 @@ export function registerStaticViews(Alpine) {
           }
         }
         if (isJudge(this.member)) {
-          const judgements = await loadMemberJudgements(memberId);
+          const [judgements] = await Promise.all([loadMemberJudgements(memberId), this.loadOfRecord()]);
           this.judgementsRead = judgements !== null;
-          this.judgements = judgements || [];
-        } else this.rows = await this.loadRows(memberId);
+          // Listed subjects only (lib/allocation-subject.js): the retired ones
+          // keep their pages but no list shows them. The caps read the
+          // route's own count, before the filter.
+          this.judgementsGot = (judgements || []).length;
+          this.judgements = (judgements || []).filter((j) => isListedSubject(j.subjectId));
+          this.nextSession = await this.loadNextSession();
+        } else {
+          const rows = await this.loadRows(memberId);
+          this.rowsGot = rows.length;
+          this.rows = rows.filter((r) => isListedSubject(r.session.subjectId));
+          await this.loadLatestExtras();
+        }
         try {
           const ids = [...new Set([...this.rows.map((r) => r.session.subjectId), ...this.judgements.map((j) => j.subjectId)].filter(Boolean))];
           const subs = await Promise.all(ids.map(async (id) => (await api.get(path(ROUTES.swarm.subject, { id })).then(camelSubject).catch(() => null)) || loadArchiveSubject(id).catch(() => null)));
           this.subjectNames = Object.fromEntries(ids.map((id, i) => [id, subs[i]?.name]).filter(([, n]) => n));
         } catch (_) { /* the stored names stand */ }
       } catch (_) {
-        this.error = "This member's record could not be loaded.";
+        this.error = "This record could not be loaded.";
       } finally {
         this.loading = false;
       }
@@ -1575,9 +2246,32 @@ export function registerStaticViews(Alpine) {
     },
     isJudge(m) { return isJudge(m); },
     roleLabel(m) { return roleLabel(m); },
+    // The model portfolio's session still open or being judged: what a judge
+    // reads next. Null when the list cannot be read or none is open.
+    nextSession: null,
+    async loadNextSession() {
+      const res = await api.get(ROUTES.swarm.sessions, { limit: "20" }).catch(() => null);
+      const rows = (Array.isArray(res?.sessions) ? res.sessions : [])
+        .filter((x) => x?.subjectId === tkSubj.ALLOCATION_SUBJECT_ID && isLiveState(x.state))
+        .sort((a, b) => String(b.windowClosesAt || "").localeCompare(String(a.windowClosesAt || "")));
+      return rows[0] || null;
+    },
+    nextPhase() { return this.nextSession ? sessionPhase(this.nextSession, Date.now()) : null; },
+    nextLeft() { return timeLeft(this.nextSession?.windowClosesAt, Date.now()); },
+    // The judge's next session, as the live part draws it (views/_parts.html).
+    nextBanner() {
+      const n = this.nextSession;
+      if (!n) return null;
+      const ph = this.nextPhase();
+      /** @type {any[]} */
+      const facts = [{ k: `${this.fmtDayL(n.sessionDate || n.date || String(n.openedAt || "").slice(0, 10))} session` }];
+      if (ph?.isOpen && this.nextLeft()) facts.push({ k: "Judged when the window closes, in", v: this.nextLeft() });
+      if (!ph?.isOpen) facts.push({ k: "Being judged" });
+      return { phase: { cls: `rm-sphase rm-sphase--${ph?.key || "closed"}`, label: ph?.label || "" }, facts, href: `/swarm/sessions/${n.id}`, cls: "sma__live mb__next" };
+    },
+    adviceKey(j) { return adviceCall(j?.releaseSafety)?.key || ""; },
     // A seat silent past the threshold (issue 1269). A callout, never an
     // action: the member stays seated. Null while it is answering on time.
-    statusCallout(m) { return memberStatusCallout(m); },
     // ── A judge's record ────────────────────────────────────────────────────
     judgementHref(j) { return judgementHref(j); },
     // A record card's call (the badge) and, for a hold, why.
@@ -1587,7 +2281,10 @@ export function registerStaticViews(Alpine) {
     adviceReason(j) { return adviceOf(j?.releaseSafety)?.reason || ""; },
     // Only a model's own words, as on the session and judgement pages.
     judgementProse(j) { return j?.source === "model" ? j.rationale || "" : ""; },
-    judgementsCapped() { return this.judgements.length >= MEMBER_JUDGEMENTS_MAX; },
+    judgementsCapped() { return (this.judgementsGot || 0) >= MEMBER_JUDGEMENTS_MAX; },
+    // A Subject column only while the site lists more than one subject: with
+    // the Model Portfolio alone it would read the same on every row (7 Dec).
+    multiSubject() { return tkSubj.LISTED_SUBJECT_IDS.length > 1; },
     judgeStats() {
       return {
         sessions: this.judgements.length,
@@ -1595,8 +2292,12 @@ export function registerStaticViews(Alpine) {
       };
     },
     allTakes() { return this.member ? this.rows : []; },
+    // A full read with none on the model portfolio: its newest views are all
+    // on portfolios the swarm no longer reviews, and older ones may be on it,
+    // so the page must not say it never filed.
+    viewsBeyondRead() { return this.takesCapped() && !this.allTakes().length; },
     // At the route's ceiling there may be more: the counts are the latest ones.
-    takesCapped() { return this.allTakes().length >= MEMBER_TAKES_MAX; },
+    takesCapped() { return (this.rowsGot || 0) >= MEMBER_TAKES_MAX; },
     // The record at a glance. Counts every take, published or still collecting,
     // so a just-submitted one registers immediately rather than reading as zero
     // while its window is open. Conviction is the mean confidence across them.
@@ -1616,8 +2317,24 @@ export function registerStaticViews(Alpine) {
         conviction: conf.length ? this.fmtPct(conf.reduce((a, b) => a + b, 0) / conf.length) : "—",
       };
     },
+    // Its stances (David, 9 Dec 2026), as the judge's page keys its advice:
+    // the five on the scale, bearish to bullish, each with how many of its
+    // views took it. The protocol defines no stance beyond its word, so the
+    // key is this analyst's own use of the scale, not a gloss.
+    stanceKey() {
+      const all = this.allTakes();
+      const n = (/** @type {string} */ k) => all.filter((r) => String(r.take.stance || "").toLowerCase() === k).length;
+      return ["bearish", "cautious", "neutral", "constructive", "bullish"].map((k) => ({ key: k, count: n(k) }));
+    },
+    stanceKeyTotal() { return this.allTakes().filter((r) => r.take.stance).length; },
     // Takes in sessions that haven't published yet — the current, live activity.
     inProgressTakes() { return this.allTakes().filter((r) => r.phase !== "published"); },
+    // The Views in progress section, unless its only row is the latest view
+    // the section above already shows.
+    inProgressShown() {
+      const rows = this.inProgressTakes();
+      return rows.length > 1 || (rows.length === 1 && rows[0].take?.id !== this.latestRow()?.take?.id);
+    },
     // The published track record (what "Recent takes" has always meant).
     recentTakes() { return this.allTakes().filter((r) => r.phase === "published"); },
 
@@ -1634,7 +2351,9 @@ export function registerStaticViews(Alpine) {
       }
       return [...by.values()].sort((a, b) => b.count - a.count);
     },
-    subjectNameOf(s) { return this.subjectNames[s?.subjectId] || s?.subjectName || s?.subjectId || ""; },
+    subjectNameOf(s) { return tkSubj.subjectLabel(s?.subjectId, this.subjectNames[s?.subjectId] || s?.subjectName); },
+    // The same name inside a sentence: "on the model portfolio".
+    subjectInSentenceOf(s) { return tkSubj.subjectInSentence(s?.subjectId, this.subjectNames[s?.subjectId] || s?.subjectName); },
     // ── When ─────────────────────────────────────────────────────────────────
     // TWO CLOCKS reach this page and they are not the same fact: the session's
     // date (when the room convened, and what every /swarm URL is keyed on) and
@@ -1699,6 +2418,265 @@ export function registerStaticViews(Alpine) {
     },
     filterBy(subjectId) { this.subject = this.subject === subjectId ? null : subjectId; this.shown = 20; },
 
+    // ── The member page as the 30 Nov swarm handoff draws it (RM-225) ───────
+    stanceTip: MB_STANCE_TIP,
+    adviceTip: MB_ADVICE_TIP,
+    confidenceTip: tkTips.CONFIDENCE_TIP,
+    concernsTip: "Points the judge recorded against the views. Any concern sets its advice to Hold.",
+    viewsReadTip: "Signed views in the session when the judge read it.",
+    fmtPct1(v) { return mbFmtPct1(v); },
+    fmtDayL(v) { return mbFmtDay(v); },
+    fmtDayShortL(v) { return mbFmtDayShort(v); },
+    // A lens as declared, with a capital: "quant risk" reads "Quant risk".
+    lensText(l) {
+      const s = String(l || "").trim();
+      return s ? s[0].toUpperCase() + s.slice(1) : "";
+    },
+    // Its leans, from the slugs it declared: "never-sells-agent-tokens"
+    // reads "Never sells agent tokens".
+    leansText(m) {
+      return this.memberBiases(m).map((b) => this.lensText(String(b).replace(/[-_]+/g, " "))).join(" · ");
+    },
+    // A view's own page; an archived view without one opens its session.
+    viewHref(row) {
+      return this.takeHref(row?.take) || (row?.session?.date && row?.session?.subjectId ? `/swarm/${row.session.date}/${row.session.subjectId}` : "");
+    },
+    // "1 Dec, 12:53 UTC": a filed time; the year only when it is not this one.
+    filedShort(iso) {
+      const t = Date.parse(String(iso || ""));
+      if (!Number.isFinite(t)) return "–";
+      const d = new Date(t);
+      const day = d.getUTCFullYear() === new Date(this.now).getUTCFullYear() ? mbFmtDayShort(d.toISOString()) : mbFmtDay(d.toISOString());
+      return `${day}, ${d.toISOString().slice(11, 16)} UTC`;
+    },
+    timeOnly(iso) {
+      const t = Date.parse(String(iso || ""));
+      return Number.isFinite(t) ? `${new Date(t).toISOString().slice(11, 16)} UTC` : "";
+    },
+    // A seat silent past its threshold (issue 1269) reads Quiet in the facts
+    // row, with when it last did anything and how many sessions it missed.
+    isQuiet() { return this.member?.status === "active" && !!memberStatusCallout(this.member); },
+    quietHelp() { return memberStatusCallout(this.member); },
+    lastActedAt() {
+      if (isJudge(this.member)) return this.judgements[0]?.createdAt || null;
+      return this.member?.lastTakeAt || this.latestRow()?.take?.receivedAt || null;
+    },
+    // The day of the latest session it filed in, as /swarm's Latest session
+    // column dates it (David, 8 Dec 2026): a judgement's session, a view's
+    // session. Null before its record loads; the facts row then reads the
+    // roster's own last filing time, under its own name.
+    lastSessionDay() {
+      if (isJudge(this.member)) { const j = this.judgements[0]; return j ? (j.sessionOpenedAt || j.sessionDate || null) : null; }
+      return this.latestRow()?.session?.date || null;
+    },
+    quietNote() {
+      const m = this.member;
+      const day = this.lastSessionDay();
+      const at = this.lastActedAt();
+      const since = day ? `after ${mbFmtDay(day)}` : at ? `since ${mbFmtDay(at)}` : "";
+      const said = isJudge(m)
+        ? (since ? `${m.name} has judged no session ${since}.` : `${m.name} has not judged a session yet.`)
+        : (since ? `${m.name} has filed no view ${since}.` : `${m.name} has filed no view yet.`);
+      // A quiet seat is a notice, never an action (issue 1269): it keeps its
+      // place, however many sessions it misses, until an admin removes it.
+      return `${said} A quiet seat keeps its place until an admin removes it.`;
+    },
+    // A judge's line under its name when it wrote none of its own: what every
+    // judge does, true of the role.
+    judgeLede() {
+      return "Reads every signed view in a session, names what holds together and what does not, and advises Update or Hold. Files no view and changes none.";
+    },
+    // ── The latest view ─────────────────────────────────────────────────────
+    latestRow() {
+      const rows = this.allTakes();
+      if (!rows.length) return null;
+      const at = (r) => Date.parse(String(this.filedAt(r) || "")) || 0;
+      return rows.reduce((a, b) => (at(b) > at(a) ? b : a));
+    },
+    // Its weights, as percent by sleeve, or null when it filed none.
+    latestWeights() {
+      const rows = takeWeightRows(this.latestRow()?.take);
+      if (rows.length < 2) return null;
+      return Object.fromEntries(rows.map((r) => [BUCKET_ORDER[bucketRank(r.key)] ?? r.key, r.pct]));
+    },
+    // The latest-view rule (David, 30 Nov 2026): its weights as bars against
+    // the targets in force; else its Allocation lines, when it has that
+    // section; else its first three lines.
+    latestKind() {
+      const row = this.latestRow();
+      if (!row) return null;
+      if (this.latestWeights() && mbTargetRows(this.allocationFw).length) return "weights";
+      return mbQuoteOf(row.take.body, [], 3).key === "ALLOCATION" ? "allocation" : "opening";
+    },
+    // What the latest view quotes when it carries no weights: its Allocation
+    // lines, else its first three lines, read through the one shared parser
+    // (lib/view-sections.js), so every analyst's format reads the same here as
+    // on the session and signed view pages. The list draws its own markers.
+    latestQuote() {
+      const row = this.latestRow();
+      return row ? mbQuoteOf(row.take.body, [], 3).lines.map((l) => l.replace(/^\s*[-*•]\s+/, "")) : [];
+    },
+    lineHtml(line) { return this.inlineMarks(line); },
+    // The lens row, or "" to leave it out: a long lens that opens with the
+    // same words as the member's tagline or mandate is its self-introduction,
+    // already on the page, and a text shows once.
+    lensShown(m) {
+      const lens = String(m?.lens || "").trim();
+      if (!lens) return "";
+      const long = lens.length > 80 || /[.!?]\s+\S/.test(lens);
+      if (!long) return this.lensText(lens);
+      const opening = (t) => String(t || "").toLowerCase().replace(/^i am\s+/, "").replace(/[^a-z0-9]+/g, " ").trim().split(" ").slice(0, 5).join(" ");
+      return [m.tagline, m.mandate].map(opening).includes(opening(lens)) ? "" : this.lensText(lens);
+    },
+    // Under a track record row's session date: when the view was filed, with
+    // its day when that is not the session's.
+    filedNote(row) {
+      const at = this.filedAt(row);
+      const t = Date.parse(String(at || ""));
+      if (!Number.isFinite(t)) return "";
+      const iso = new Date(t).toISOString();
+      return iso.slice(0, 10) === String(row?.session?.date || "") ? `Filed ${iso.slice(11, 16)} UTC` : `Filed ${this.filedShort(iso)}`;
+    },
+    // "Athena's", and "Minds by Animoca Brands'" for a name ending in s: the
+    // one possessive (lib/column-tips.js), with the site's straight apostrophe.
+    possessive(name) { return tkOf(name); },
+    // The track record's aside, so its counts agree with the chips: the views
+    // still in progress are not in it.
+    recordAside() {
+      const n = this.inProgressTakes().length;
+      const open = n ? `${n} in progress` : "";
+      if (this.takesCapped() && this.allTakes().length) return [`Latest ${this.allTakes().length}`, open].filter(Boolean).join(" · ");
+      return open;
+    },
+    // The ring and the table as one explorer (lib/sleeve-explorer.js reads
+    // these by name), as /model-portfolio draws its targets: the ring is the
+    // view's weights (each row's `pct`), the table sets them against the
+    // targets in force.
+    explorerRows() {
+      return this.latestKind() === "weights"
+        ? mbMixRows(mbTargetRows(this.allocationFw), this.latestWeights()).map((r) => ({ ...r, pct: r.other ?? 0 }))
+        : [];
+    },
+    // The swarm recommendation of the latest view's session, in the tenths
+    // every page prints it in, when that session published one.
+    latestSwarm() {
+      const rec = this.latestRow()?.session?.swarmRecommendation;
+      return rec ? recommendationTenths(weightMap(rec.weights)) : null;
+    },
+    // The explorer, as the explorer part draws it on every page
+    // (views/_parts.html, David 9 Dec 2026): the current weights, this
+    // analyst's latest recommendation and the swarm's for that session.
+    explorerPart() {
+      const avg = this.latestSwarm();
+      /** @type {any[]} */
+      const cols = [{ label: "Current weights", tip: this.currentTip() }, { label: "Analyst recommendation", tip: partHelpers.recTip(this.weightsTip()) }];
+      if (avg) cols.push({ label: "Swarm recommendation", tip: partHelpers.recTip("The swarm recommendation of the session this view was filed in.") });
+      return {
+        mixCls: "mb__mix", tableCls: "mb__mixtable",
+        ring: { svg: this.mixRingSvg(), aria: this.mixRingLabel(), total: this.ringTotal(), centre: this.member?.name || "Analyst" },
+        cols,
+        rows: this.explorerRows().map((/** @type {any} */ r) => {
+          /** @type {any[]} */
+          const cells = [partHelpers.curCell(r.target), partHelpers.recCell(r.other, r.target, r.d)];
+          if (avg) cells.push(partHelpers.recCell(avg[r.key] ?? 0, r.target));
+          return { key: r.key, label: r.label, hue: r.hue, pctText: mbFmtPct1(r.pct), cells };
+        }),
+      };
+    },
+    mixRingSvg() { return sessionSummary.ringSvg(this.explorerRows().map((r) => ({ key: r.key, label: r.label, pct: r.pct, colour: r.hue }))); },
+    mixRingLabel() { return `${this.possessive(this.member?.name)} view: ${this.explorerRows().filter((r) => r.pct > 0).map((r) => `${r.label} ${mbFmtPct1(r.pct)}`).join(", ")}`; },
+    ringTotal() { return mbFmtPct1(this.explorerRows().reduce((s, r) => s + r.pct, 0)).replace(".0%", "%"); },
+    // One scale for the Difference column's strips (lib/weight-change.js).
+    diffScaleOf() { return weightChange.diffScale(this.explorerRows().map((r) => r.d)); },
+    diffBarStyle(d, scale) { return weightChange.diffBarStyle(d, scale); },
+    // The Current and Difference columns' definitions, as every page words
+    // them (lib/column-tips.js).
+    currentTip() { return tkTips.currentTip(this.allocationFw?.asOf); },
+    diffTip() { return tkTips.differenceTip(`${this.possessive(this.member?.name)} weight`); },
+    weightsTip() { return `The weights ${this.member?.name || "the analyst"} filed in its latest signed view.`; },
+    hasBook() { return false; },
+    changeLabel(d) { return weightChange.changeLabel(d); },
+    changeClass(d) { return weightChange.changeClass(d); },
+    async loadLatestExtras() {
+      if (!this.latestRow()) return;
+      await Promise.all([
+        this.latestWeights() ? this.loadAllocationFw().catch(() => null) : null,
+        this.loadSigner(),
+      ]);
+    },
+    // The newest signed view's receipt names the key that signed it.
+    async loadSigner() {
+      const at = (r) => Date.parse(String(this.filedAt(r) || "")) || 0;
+      const row = this.allTakes().filter((r) => !r.take?.archival && /^[0-9a-f]{8}-/i.test(String(r.take?.id || "")))
+        .sort((a, b) => at(b) - at(a))[0];
+      if (!row) return;
+      try {
+        const r = await api.get(path(ROUTES.swarm.take, { id: row.take.id }));
+        this.signer = r?.signer || null;
+      } catch (_) { /* the seat shows its id alone */ }
+    },
+    // "sha256:519a16bb…cdc56631": enough to tell two keys apart; Copy takes the whole.
+    fingerprintShort(fp) {
+      const s = String(fp || "");
+      const m = s.match(/^(sha256:)?([0-9a-f]+)$/i);
+      if (!m || m[2].length < 20) return s;
+      return `${m[1] || ""}${m[2].slice(0, 8)}…${m[2].slice(-8)}`;
+    },
+    // ── A judge's record ────────────────────────────────────────────────────
+    // The call on every subject (RM-225): Update or Hold, as the session's
+    // judgement recorded it.
+    judgementCall(j) { return adviceCall(j?.releaseSafety); },
+    concernCount(j) {
+      const c = j?.releaseSafety?.concerns;
+      return Array.isArray(c) ? c.filter((x) => String(x ?? "").trim()).length : null;
+    },
+    viewsRead(j) {
+      const n = Number(j?.releaseSafety?.take_count ?? j?.releaseSafety?.takeCount);
+      return Number.isFinite(n) ? n : null;
+    },
+    updateCount() { return this.judgements.filter((j) => this.judgementCall(j)?.key === "update").length; },
+    hashShort(h) {
+      const s = String(h || "");
+      return s.length > 24 ? `${s.slice(0, 12)}…${s.slice(-8)}` : s;
+    },
+    // Whose judgement each of the latest published sessions carries: this
+    // judge's, another's, or none.
+    async loadOfRecord() {
+      try {
+        const res = await api.get(ROUTES.swarm.sessions, { state: "published", limit: "25" });
+        const rows = (res?.sessions || []).filter((s) => s.state === "published" && isListedSubject(s.subjectId));
+        if (!rows.length) return;
+        const me = new Set([this.member?.id, this.member?.handle].filter(Boolean));
+        let mine = 0;
+        let none = 0;
+        const others = new Map();
+        for (const s of rows) {
+          const j = s.swarmRecommendation?.judge;
+          const who = j?.judged_by_member_id || j?.judged_by || null;
+          if (!who) none += 1;
+          else if (me.has(who)) mine += 1;
+          else others.set(who, (others.get(who) || 0) + 1);
+        }
+        let names = {};
+        if (others.size) {
+          const roster = await loadRoster().catch(() => []);
+          names = Object.fromEntries((roster || []).flatMap((m) => [[m.id, m.name], [m.handle, m.name]]).filter(([k]) => k));
+        }
+        this.ofRecord = { total: rows.length, mine, none, others: [...others].map(([who, n]) => ({ name: names[who] || who, n })) };
+      } catch (_) { /* the line is left out */ }
+    },
+    ofRecordLine() {
+      const r = this.ofRecord;
+      if (!r) return "";
+      const rest = [
+        ...r.others.map((o) => `${o.name} on ${o.n}`),
+        ...(r.none ? [`${r.none} published without a judgement`] : []),
+      ];
+      const head = `On ${r.mine} of the last ${r.total} published sessions`;
+      if (!rest.length) return head;
+      return r.others.length ? `${head}; ${rest.join(", ")}` : `${head}; the other ${r.none} published without a judgement`;
+    },
+
     // ── Take body collapse ───────────────────────────────────────────────────
     // Bodies run to several hundred words across three sections. Collapsed by
     // default so the record can be scanned; the toggle only appears when there
@@ -1716,6 +2694,9 @@ export function registerStaticViews(Alpine) {
     // silently replace the one its siblings call through `this`.
     ...sessionSummary,
     ...sessionBrief(),
+    // The record as the 30 Nov handoff draws it (lib/session-record.js): its
+    // ring and table carry the explorer, so explorerRows() and hasBook() are its.
+    ...sessionRecord(),
     loading: true,
     error: null,
     source: null,
@@ -1741,6 +2722,16 @@ export function registerStaticViews(Alpine) {
     // A 404, as opposed to a load that failed: retrying cannot find a session
     // that does not exist, so the page offers no retry for it.
     notFound: false,
+    missingPart() {
+      const nf = this.notFound;
+      return {
+        crumbs: [{ label: "Swarm", href: "/swarm" }, { label: "Session" }],
+        title: nf ? "Session not found" : "Session unavailable",
+        line: nf ? "No session is recorded at this address." : "This session could not be loaded. Try again in a moment.",
+        retry: nf ? null : () => this.retry(),
+        acts: [{ label: "See recent sessions", href: "/swarm#history" }, { label: "See the swarm", href: "/swarm" }],
+      };
+    },
     // A failed load offers a retry instead of a dead end.
     retry() {
       this.error = null;
@@ -1791,8 +2782,11 @@ export function registerStaticViews(Alpine) {
           const detail = await api.get(path(ROUTES.swarm.sessionById, { id: byId[1] }));
           const s = camelSession(detail.session);
           await this.loadApi(s.date, s.subjectId, detail);
-          await this.loadJudgements();
-          this.loadEvidence();
+          // The neighbours and the session before are read alongside the
+          // judgements, not after them, and the page draws once the list has
+          // named the session before (capped: loadEvidence), so "Since" and
+          // its head are in the first paint.
+          await Promise.all([this.loadJudgements(), listWait(this.loadEvidence())]);
           this.syncTitle(routeAtEntry);
         } catch (e) {
           this.notFound = /** @type {any} */ (e)?.status === 404;
@@ -1820,8 +2814,7 @@ export function registerStaticViews(Alpine) {
         // in the database, the archive is a FALLBACK for checkouts with no
         // backend, not a competing source of truth for old dates.
         await this.loadApi(date, subject);
-        await this.loadJudgements();
-        this.loadEvidence();
+        await Promise.all([this.loadJudgements(), listWait(this.loadEvidence())]);
         this.syncTitle(routeAtEntry);
       } catch (primary) {
         try {
@@ -1847,8 +2840,9 @@ export function registerStaticViews(Alpine) {
       this.source = "archive";
       this.session = detail.session;
       this.takes = detail.takes;
-      // Same band the subject profile draws, fed this session's own reading.
-      this.setBackdrop(this.session?.regimeSummary, { date: this.session?.date, v0: this.readingIsV0(this.session) });
+      // Same band the subject profile draws, fed the day's served reading,
+      // else this session's own.
+      this.setServedRegime(await servedRegimeOn(this.session?.date));
       this.subject = await loadArchiveSubject(subject).catch(() => null);
       // A framework has no book: see loadApi().
       this.snapshot = this.isFramework() ? null : await loadArchiveSnapshot(subject, date);
@@ -1866,6 +2860,15 @@ export function registerStaticViews(Alpine) {
     // id; without it this fetches the latest session for (date, subject) exactly
     // as before. Everything after the fetch is shared, so the two addressing
     // forms cannot drift into rendering different pages.
+    // The day's reading as /regime serves it when it has the day, else the
+    // session's own record. regimeRead() prefers it over the brief too.
+    regimeServed: false,
+    /** @param {any} served */
+    setServedRegime(served) {
+      const opts = { date: this.session?.date, v0: this.readingIsV0(this.session) };
+      this.regimeServed = !!(served && this.setBackdrop(served, opts));
+      if (!this.regimeServed) this.setBackdrop(this.session?.regimeSummary, opts);
+    },
     async loadApi(date, subject, preloaded = null) {
       // The brief THIS session opened with. Asked for by date, the API answers
       // with that day's latest brief, which is the right one for the dated
@@ -1873,9 +2876,15 @@ export function registerStaticViews(Alpine) {
       // earlier session of the same day reached by its id (#965).
       const sessionId = preloaded?.session?.id;
       const briefQuery = sessionId ? { session: sessionId } : { date, subject };
+      // The subject's lists (its newest sessions, and the published index's
+      // first page) are asked alongside the session's own reads, not after
+      // the page draws: they name the session before, so "Since" and a
+      // sleeve the session before held are in the first paint. loadEvidence
+      // takes them up.
+      this.listAsk = { subject, recent: guarded(api.get(ROUTES.swarm.sessions, { subject, limit: "10" })), first: guarded(api.get(ROUTES.swarm.sessions, publishedPageQuery(subject, null))) };
       // Each side-fetch is independently guarded so a missing subject, snapshot,
       // brief, roster or framework never breaks the session render.
-      const [detail, memberData, brief, subjectData, snapshotData, allocation, framework] = await Promise.all([
+      const [detail, memberData, brief, subjectData, snapshotData, allocation, framework, served] = await Promise.all([
         preloaded ?? api.get(path(ROUTES.swarm.session, { date, subject })),
         // Guarded like the rest. It was the one side-fetch that was not, so a
         // roster that failed to load took the whole session down with it.
@@ -1891,11 +2900,14 @@ export function registerStaticViews(Alpine) {
         // which "actual" cannot be computed at all) and the per-bucket target as
         // a fallback when the dashboard is unreachable.
         loadAllocationFramework(),
+        // The day's regime as /regime serves it, which the briefing shows
+        // over the session's own reading (lib/session-brief.js servedRegimeOn).
+        servedRegimeOn(date),
       ]);
       this.source = "api";
       this.session = camelSession(detail.session);
       this.takes = (detail.takes || []).map(camelTake);
-      this.setBackdrop(this.session?.regimeSummary, { date: this.session?.date, v0: this.readingIsV0(this.session) });
+      this.setServedRegime(served);
       this.members = (memberData?.members || []).map(camelMember);
       // The API answers 200 with a null body for a subject it does not hold,
       // which is every subject on a stack seeded without them. The checked-in
@@ -1908,7 +2920,21 @@ export function registerStaticViews(Alpine) {
       // this page drew "Portfolio read · $42,688" for robotmoney-allocation,
       // whose own notes open with "no portfolio to scrape", and measured the
       // recommendation's gaps against that invented book.
-      this.snapshot = this.isFramework() ? null : pickSnapshotFor(snapshotData?.snapshots, date);
+      //
+      // The same smoke fixture wrote baskets with no wallets for the vault,
+      // the treasury and Woon too, so the readings are filtered as the subject
+      // page filters them (withoutFixtureReadings), and a reading counts only
+      // when it is genuine and taken in the week before the session (RM-225):
+      // otherwise the page states when the wallets were last read.
+      if (this.isFramework()) {
+        this.snapshot = null;
+        this.lastRead = null;
+      } else {
+        const readings = withoutFixtureReadings((Array.isArray(snapshotData) ? snapshotData : snapshotData?.snapshots || []).filter(Boolean));
+        const current = readingWithin(readings, date, 7);
+        this.snapshot = current ? pickSnapshotFor([current], date) : null;
+        this.lastRead = lastReadingOn(readings, date);
+      }
       this.brief = brief;
       this.allocation = allocation;
       this.allocationFramework = framework;
@@ -1956,7 +2982,7 @@ export function registerStaticViews(Alpine) {
     // The subject record's name, as /swarm and the subject page print it. The
     // session stores the name it was filed under, which can lag a rename, so
     // it is only the fallback when the subject record did not load.
-    subjectTitle() { return this.subject?.name || this.session?.subjectName || this.session?.subjectId || ""; },
+    subjectTitle() { return tkSubj.subjectLabel(this.session?.subjectId, this.subject?.name || this.session?.subjectName); },
     // Route-level SEO titleizes the URL's slug ("Robotmoney Allocation"). Name
     // the tab after the subject and the session's date once both are known,
     // unless the visitor has already moved on: the loads are not cancelled
@@ -2263,47 +3289,8 @@ export function registerStaticViews(Alpine) {
       const sleeveWeight = new Map(this.bucketWeights().map((b) => [normKeyOf(b.id || b.name), b.recommended]));
       return withinBucketsFor(this.session?.swarmRecommendation, this.brief, this.allocationFramework, sleeveWeight);
     },
-    // The explorer: the recommended mix on a weights subject, the book with
-    // the session's actions on a portfolio subject.
-    hasBook() { return !this.isBucketWeights() && !!this.snapshot && this.authoredActions().length > 0; },
-    hasExplorer() { return this.isBucketWeights() || this.hasBook(); },
-    explorerSource() { return this.reviewRow(); },
-    explorerSvg() {
-      return this.hasBook() ? this.ringSvg(this.explorerRows().map((r) => ({ ...r, colour: r.hue }))) : this.weightDonutSvg(this.reviewRow());
-    },
-    explorerLabel() {
-      return this.explorerRows().filter((r) => r.pct > 0).map((r) => `${r.label} ${this.fmtPctTrim(r.pct)}`).join(", ");
-    },
-    // At rest a recommended mix's centre names the ring and nothing more: the
-    // mix is the whole allocation by definition, so "100%" said nothing, and
-    // it was wrong where the weights do not sum to 100 (ringSvg leaves that
-    // ring open on purpose).
-    explorerCenter() {
-      return this.hasBook()
-        ? { value: this.fmtUsdShort(this.snapshot?.totalValueUsd), label: "Holdings" }
-        : { value: "", label: "Recommended" };
-    },
-    fmtUsdShort(v) {
-      const n = Number(v);
-      if (!Number.isFinite(n)) return "—";
-      return n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}k` : `$${Math.round(n)}`;
-    },
-    explorerRows() {
-      if (this.hasBook()) return bookExplorerRows(this.snapshot, this.authoredActions(), (t) => this.tokenColor(t), (v) => this.fmtUsd(v));
-      const within = new Map(this.withinBucketWeights().map((w) => [normKeyOf(w.bucket), w]));
-      const fair = this.gapIsFair();
-      const basis = this.gapBasis() === "actual" ? "book" : "target";
-      return this.bucketRows().map((b, i) => {
-        const key = BUCKET_ORDER[bucketRank(b.id || b.name)] || String(b.id || b.name || i);
-        const pct = b.recommended == null ? null : b.recommended * 100;
-        const was = this.gapBasis() === "actual" ? b.actual : b.target;
-        return {
-          key, label: b.name, hue: b.hue, pct, meta: "", action: "", rationale: "",
-          d: fair ? b.gap : null, was: fair && was != null ? was * 100 : null, basis,
-          assets: explorerAssets(within.get(normKeyOf(b.id || b.name)) || within.get(normKeyOf(b.name)), pct),
-        };
-      });
-    },
+    // The targets handed and the swarm recommendation are the ring beside the
+    // comparison table (David, 8 Dec 2026), whose explorer rows are sessionRecord()'s.
     isBucketWeights() {
       const rec = this.session?.swarmRecommendation;
       return !!(rec && rec.type === "bucket_weights" && this.bucketWeights().length);
@@ -2490,6 +3477,9 @@ export function registerStaticViews(Alpine) {
         rationale: j.source === "model" ? j.rationale : "",
         disagreements: j.disagreements || [],
         page: judgementHref(j),
+        // The judgement's own advice, as recorded: the page's call and reasons
+        // read this judge's, not only the one the recommendation adopted.
+        rs: j.releaseSafety || null,
       };
     },
     // Whether a judge's call has anything to act on: a weights recommendation
@@ -2535,14 +3525,46 @@ export function registerStaticViews(Alpine) {
     // is published, so every such page logged a failed request (the full-stack
     // smoke fails on any). The status belongs on the session payload; until the
     // API carries it, the page does not guess.
-    async loadEvidence() {
+    // Returns a promise that settles once the list has named the session
+    // before and its day is decided (or there is none to name), for the
+    // first paint to wait on (listWait).
+    loadEvidence() {
       const s = this.session;
-      if (!s) return;
-      subjectSessionIndex(s.subjectId).then((list) => {
-        const at = list.findIndex((x) => (s.id && x.id === s.id) || (!String(x.id).match(/^[0-9a-f-]{36}$/) && x.date === s.date));
-        if (at < 0) return;
+      if (!s) return undefined;
+      /** @type {() => void} */
+      let settle = () => {};
+      const named = new Promise((r) => { settle = () => r(undefined); });
+      if (!(this.source === "api" && this.isPublished() && this.hasWeights())) settle();
+      const own = (/** @type {any} */ x) => (s.id && x.id === s.id) || (!String(x.id).match(/^[0-9a-f-]{36}$/) && x.date === s.date);
+      // The session before with weights, from the first list that names it
+      // (lib/session-record.js previousFrom): newest first, the nearest
+      // earlier published session that set weights, as the subject page's
+      // history walks back. "Since" and "Why it moved" fill from it while the
+      // index pages on.
+      const before = (/** @type {any[]} */ list) => { this.previousFrom(list, list.findIndex(own), false); if (this.prevDayKnown()) settle(); };
+      // The subject's newest sessions, asked alongside the index rather than
+      // after it. The same answer names the session collecting next.
+      const ask = this.source === "api" && this.listAsk?.subject === s.subjectId ? this.listAsk : null;
+      const recent = this.source === "api" ? (ask?.recent || api.get(ROUTES.swarm.sessions, { subject: s.subjectId, limit: "10" })) : null;
+      recent?.then((res) => before(subjectRows(res?.sessions || [], s.subjectId))).catch(() => {});
+      subjectSessionIndex(s.subjectId, this.source === "api" ? before : undefined, ask?.first).then((list) => {
+        const at = list.findIndex(own);
+        // A session still collecting is in no published list: its previous
+        // is the subject's newest published session (RM-225).
+        if (at < 0) {
+          if (s.state !== "published") this.neighbours = { newer: null, older: list[0] || null };
+          return;
+        }
         this.neighbours = { newer: list[at - 1] || null, older: list[at + 1] || null };
-      }).catch(() => {});
+        // The newest published session's way forward is the one collecting.
+        if (at === 0) this.loadLiveNext(recent || undefined);
+        // The previous session's average and views, for "Since" and the moves.
+        // Its date heads the reserved column while its record loads.
+        return this.previousFrom(list, at, true);
+      }).catch(() => {}).finally(() => { this.prevPending = false; settle(); });
+      // Who did not file, named even when the roster no longer holds them.
+      this.loadAbsentNames();
+      return named;
     },
     // A session is addressed by id when it has a real one, by date otherwise.
     sessionHrefOf(s) {
@@ -2703,14 +3725,14 @@ export function registerStaticViews(Alpine) {
       if (!lean) return "No consensus recorded";
       if (!lean.stance) return "Split, no stance has a majority";
       const word = lean.stance.charAt(0).toUpperCase() + lean.stance.slice(1);
-      return `${word}, ${this.leadShare(row)} members`;
+      return `${word}, ${this.leadShare(row)} analysts`;
     },
     // The plot's accessible name carries the mean: its dashed rule is
     // decoration inside role=img, and the caption no longer repeats it.
     voteLabel() {
       const dots = this.voteDots();
       const mean = this.voteMean();
-      return `How members voted, by stance and confidence. ${this.consensusText()}. `
+      return `How analysts voted, by stance and self-rated confidence. ${this.consensusText()}. `
         + dots.map((d) => `${d.name} ${d.stance} at ${d.y}%`).join(", ") + "."
         + (mean === null ? "" : ` Mean confidence ${mean}%.`);
     },
@@ -2719,7 +3741,7 @@ export function registerStaticViews(Alpine) {
       if (!t.length) return "";
       if (t.every((x) => x.archival)) return "Archived, unsigned research";
       const ok = t.filter((x) => x.verified).length;
-      return ok === t.length ? "Every take is signed and verified" : `${ok} of ${t.length} takes verified`;
+      return ok === t.length ? "Every view is signed and verified" : `${ok} of ${t.length} views verified`;
     },
     targetPolicyLabel() {
       const src = this.targetSource();
@@ -2923,17 +3945,39 @@ function historyRowOf(s) {
 // loadAllSessions() does. The list pages at 20 by default, so its first page
 // alone held 5 of the allocation's 63 sessions on production, and the subject
 // page said "Sessions 5". Capped so a runaway cursor cannot loop.
-async function publishedSessionList() {
+/** @param {string} [subjectId] @param {(rows: any[]) => void} [onPage] each page's rows so far */
+/** @param {string | undefined} subjectId @param {string | null} cursor */
+function publishedPageQuery(subjectId, cursor) {
+  /** @type {Record<string, string>} */
+  const query = { state: "published", limit: "50" };
+  // #1007's filter: one subject's pages, not every subject's (four pages
+  // for the allocation on production rather than thirteen). A backend
+  // without it ignores it, and subjectSessionIndex filters.
+  if (subjectId) query.subject = subjectId;
+  if (cursor) query.cursor = cursor;
+  return query;
+}
+// The first paint waits for the subject's list to name the session before,
+// so the outcome table draws with its "Since" head and every row, but never
+// longer than a moment: a slow index draws with the column held open ("–").
+/** @param {Promise<unknown> | undefined} named */
+function listWait(named) { return named ? Promise.race([named, new Promise((r) => setTimeout(r, 300))]) : undefined; }
+
+// A request asked ahead of its reader: its failure is the reader's to see,
+// never an unhandled rejection while nobody awaits it.
+/** @param {Promise<any>} p */
+function guarded(p) { p.catch(() => {}); return p; }
+
+/** @param {string} [subjectId] @param {(rows: any[]) => void} [onPage] @param {Promise<any>} [first] the first page, already asked */
+async function publishedSessionList(subjectId, onPage, first) {
   const rows = [];
   let cursor = null;
   for (let page = 0; page < 40; page += 1) {
-    /** @type {Record<string, string>} */
-    const query = { state: "published", limit: "50" };
-    if (cursor) query.cursor = cursor;
-    const res = await api.get(ROUTES.swarm.sessions, query);
+    const res = page === 0 && first ? await first : await api.get(ROUTES.swarm.sessions, publishedPageQuery(subjectId, cursor));
     rows.push(...(res?.sessions || []));
     cursor = res?.nextCursor || null;
     if (!cursor) break;
+    onPage?.(rows);
   }
   return rows;
 }
@@ -2941,16 +3985,30 @@ async function publishedSessionList() {
 // A subject's published sessions, newest first, as { id, date, subjectId }.
 // A backend without #1007's subject filter answers every subject's rows, so
 // the whole index is read and filtered here, with the static archive behind it.
-/** @param {string} subjectId */
-async function subjectSessionIndex(subjectId) {
-  const pick = (/** @type {any[]} */ list) => list
+/** @param {string} subjectId @param {(list: any[]) => void} [onPage] the subject's rows so far, after each page but the last */
+async function subjectSessionIndex(subjectId, onPage, first) {
+  try {
+    const list = subjectRows(await publishedSessionList(subjectId, onPage && ((rows) => onPage(subjectRows(rows, subjectId))), first), subjectId);
+    if (list.length) return list;
+  } catch (_) { /* fall through to the archive */ }
+  return subjectRows((await fetchJson("/data/swarm/sessions/index.json")).sessions || [], subjectId);
+}
+
+// A subject's published sessions among any list's rows, newest first.
+/** @param {any[]} list @param {string} subjectId */
+function subjectRows(list, subjectId) {
+  return list
     .filter((s) => (s.subjectId ?? s.subject_id) === subjectId && s.state === "published")
     .sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))
       || String(b.generatedAt || b.generated_at || "").localeCompare(String(a.generatedAt || a.generated_at || "")))
-    .map((s) => ({ id: s.id ?? `${s.date}-${subjectId}`, date: s.date, subjectId, openedAt: s.openedAt ?? null, publishedAt: s.publishedAt ?? s.published_at ?? null }));
-  try {
-    const list = pick(await publishedSessionList());
-    if (list.length) return list;
-  } catch (_) { /* fall through to the archive */ }
-  return pick((await fetchJson("/data/swarm/sessions/index.json")).sessions || []);
+    .map((s) => {
+      // Its recommendation's weights: null when it published none, left out
+      // when the row does not say (the archive's index).
+      const rec = s.swarmRecommendation ?? s.swarm_recommendation;
+      // The targets it was briefed with, for the record of target changes
+      // (lib/model-portfolio.js targetRecord).
+      return { id: s.id ?? `${s.date}-${subjectId}`, date: s.date, subjectId, openedAt: s.openedAt ?? null, publishedAt: s.publishedAt ?? s.published_at ?? null,
+        referenceAllocation: s.referenceAllocation ?? s.reference_allocation ?? null,
+        ...(rec === undefined ? {} : { weights: rec?.weights ?? null }) };
+    });
 }

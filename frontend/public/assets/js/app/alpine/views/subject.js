@@ -5,6 +5,7 @@
 //
 // robotmoney-allocation is not drawn here: it has its own view
 // (views/subject-allocation.js).
+import { partHelpers } from "../../lib/parts.js";
 import { sessionWhen } from "../../lib/session-when.js";
 import { api, ROUTES, path } from "../../lib/api.js";
 import { assetDot } from "./shared.js";
@@ -15,8 +16,9 @@ import * as weightChange from "../../lib/weight-change.js";
 import { RANGES, inRange, rangeAdds } from "../../lib/timeframe.js";
 import { nearestReading, shareChartSvg, shareChartTicks, shareChartXs } from "../../lib/share-chart.js";
 import { STANCE_COLORS, stanceColor } from "../../lib/stance.js";
-import { adviceCall, analystAbsent, analystCount, analystSeats, isJudge, judgeHref, judgeName, loadRoster } from "../../lib/judgements.js";
+import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystAbsent, analystCount, analystSeats, isJudge, judgeHref, judgeName, loadRoster, seatsToFile } from "../../lib/judgements.js";
 import { VAULT_SUBJECT_ID } from "../../lib/allocation-subject.js";
+import { SIGNED_VIEWS_SHARE_TIP } from "../../lib/column-tips.js";
 import { watchFold } from "../../lib/fold.js";
 import { vaultModel, flowReadable } from "./robotmoney-vault.js";
 import { HISTORY_PATH, readHistory } from "../../lib/vault-history.js";
@@ -125,6 +127,16 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
     ...sessionTakes(),
     loading: true,
     error: "",
+    missingPart() {
+      const nf = !this.subject;
+      return {
+        crumbs: [{ label: "Swarm", href: "/swarm" }, { label: "Subject" }],
+        title: nf ? "Subject not found" : `${this.subject.name} unavailable`,
+        line: nf ? "No subject the swarm reviews is recorded at this address." : "Its sessions could not be loaded. Try again in a moment.",
+        retry: () => this.retry(),
+        acts: [{ label: "See the swarm", href: "/swarm" }],
+      };
+    },
     subject: /** @type {any} */ (null),
     // Genuine readings of the book, oldest first.
     snapshots: /** @type {any[]} */ ([]),
@@ -760,34 +772,33 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
       }
     },
     latest() { return this.sessions[0] || null; },
+    // The strip, as the facts part draws it on every page (views/_parts.html).
+    stripFacts() {
+      const self = /** @type {any} */ (this);
+      /** @type {any[]} */
+      const out = [];
+      if (self.operatorDisplay()) out.push({ k: "Operator", v: self.operatorDisplay() });
+      const state = self.holdingsState();
+      out.push({ k: self.valueWord(), v: self.holdingsShown() ? self.fmtUsd(self.pricedTotal()) : "No reading yet" });
+      if (state === "current") out.push({ k: "As of", v: self.fmtDay(self.lastReading()?.date) });
+      if (state === "stale") out.push({ k: "Last read", v: self.lastReadLabel() });
+      const l = this.latest();
+      const reg = self.regimeOf(l);
+      if (reg) out.push({ k: "Regime", dot: partHelpers.regimeColor(l.regimeSummary.regime), v: reg });
+      if (reg && l?.regimeSummary?.composite != null) out.push({ k: "Composite", v: Number(l.regimeSummary.composite).toFixed(3) });
+      return out;
+    },
     rec(/** @type {any} */ s) { return s?.swarmRecommendation || null; },
     rsOf(/** @type {any} */ s) { return this.rec(s)?.release_safety || this.rec(s)?.releaseSafety || null; },
     // Update or Hold, or null when the judge filed no judgement.
     advice(/** @type {any} */ s) { return adviceCall(this.rsOf(s)); },
-    // What the judge's call means for this subject. On a book the swarm does
-    // not run, the call says whether the read is sound to act on; whoever
-    // runs the book decides (docs: release_safety is advice, release is a
-    // human call). On a weights subject it is about the targets.
-    whoDecides() {
-      if (this.isVault()) return "the vault's signers decide";
-      return `${this.operatorDisplay() || "its operator"} decides`;
-    },
     isWeights() { return this.subject?.recommendationType === "bucket_weights"; },
-    adviceTip(/** @type {any} */ call) {
-      if (this.isWeights()) {
-        return call?.key === "hold"
-          ? "Hold keeps the targets; Update moves them to the swarm’s weights. Both are advice: signers apply changes."
-          : "Update moves the targets to the swarm’s weights; Hold keeps them. Both are advice: signers apply changes.";
-      }
-      return call?.key === "hold"
-        ? `The judge advises against acting on this read yet. Advice only: ${this.whoDecides()} what changes.`
-        : `The judge finds this read sound to act on. Advice only: ${this.whoDecides()} what changes.`;
-    },
-    adviceHeadTip() {
-      if (this.isWeights()) return "Hold keeps the targets; Update moves them to the swarm’s weights. Both are advice: signers apply changes.";
-      return `Update: the read is sound to act on. Hold: not yet. Advice only: ${this.whoDecides()} what changes.`;
-    },
-    noJudgementTip() { return "The judge filed no judgement for this session, so it carries no advice."; },
+    // One sentence on every subject (RM-225): lib/judgements.js ADVICE_TIP.
+    adviceTip() { return ADVICE_TIP; },
+    adviceHeadTip() { return ADVICE_TIP; },
+    noJudgementTip() { return NO_JUDGEMENT_TIP; },
+    // The sessions table's Signed views column, as every page words it.
+    signedViewsTip: SIGNED_VIEWS_SHARE_TIP,
     // The judge's concerns, exactly as recorded.
     concerns(/** @type {any} */ s) {
       const raw = this.rsOf(s)?.concerns;
@@ -936,8 +947,9 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
       }
       return { items, conf };
     },
-    // Every seat: the views in the order they were filed, then the seats
-    // still to file (or, once published, that filed none).
+    // Every seat: the views in the order they were filed, then, while the
+    // session collects, one row counting the seats still to file; once
+    // published, each analyst the record names as filing none.
     rosterRows() {
       const s = this.leadRow();
       if (!s) return [];
@@ -966,9 +978,13 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
             readLabel: `Read ${name}'s signed view in the session of ${this.fmtDay(this.whenOf(s))}`,
           };
         });
-      const pending = this.collecting && this.windowLeft(this.collecting);
-      const open = (this.collecting ? this.stillToFile() : this.absentRows())
-        .map((m) => ({ key: `o-${m.id}`, filed: false, name: m.name, href: m.href, color: "", meta: pending ? "Not filed yet" : "No view", conf: "", read: "", readLabel: "" }));
+      if (this.collecting) {
+        const { n, of } = this.rosterCount();
+        const name = seatsToFile(of - n, !!this.windowLeft(this.collecting));
+        return name ? [...filed, { key: "o-seats", filed: false, name, href: "", color: "", meta: "", conf: "", read: "", readLabel: "" }] : filed;
+      }
+      const open = this.absentRows()
+        .map((m) => ({ key: `o-${m.id}`, filed: false, name: m.name, href: m.href, color: "", meta: "No view", conf: "–", read: "", readLabel: "" }));
       return [...filed, ...open];
     },
     /** @param {any} s @param {Event} [ev] */
@@ -1002,13 +1018,6 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
     leadRow() { return this.collecting || this.latest(); },
     leadTakes() { return this.collecting ? this.liveTakes : this.latestTakes; },
     windowLeft(/** @type {any} */ s) { return timeLeft(s?.windowClosesAt); },
-    // Analysts yet to file in the session collecting.
-    stillToFile() {
-      const filed = new Set(this.liveTakes.flatMap((t) => [t.memberId, t.memberHandle]).filter(Boolean));
-      return this.members
-        .filter((m) => !isJudge(m) && (m.status ?? "active") === "active" && !filed.has(m.id) && !filed.has(m.handle))
-        .map((m) => ({ id: m.id, name: m.name || m.handle || m.id, href: this.memberHref(m.handle || m.id) }));
-    },
     // Signed views as a count of the seats and its share: "8/9", "89%".
     // Stance dots stop reading past a dozen analysts (David, 4 Dec).
     participation(/** @type {any} */ s, /** @type {number} */ n) {

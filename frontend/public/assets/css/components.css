@@ -621,7 +621,9 @@
 .rm-tip__btn--text:hover, .rm-tip__btn--text[aria-expanded="true"] {
   color: var(--color-text); text-decoration-color: var(--color-text); }
 .rm-tip__bub { position: absolute; left: 50%; bottom: calc(100% + 8px);
-  transform: translate(calc(-50% + var(--rm-tip-nudge, 0px)), 3px);
+  /* Centring rides on transform; the 3px settle on open rides on translate, so
+     every anchoring below changes the one and the open state only the other. */
+  transform: translateX(calc(-50% + var(--rm-tip-nudge, 0px))); translate: 0 3px;
   width: min(17rem, 72vw); max-width: min(17rem, calc(100vw - 2rem));
   z-index: 40;
   /* A bubble is a paragraph wherever it is anchored, so the skin above resets
@@ -632,36 +634,37 @@
      caller in a table header, a chip or a truncated cell would have done the
      same. */
   white-space: normal;
-  opacity: 0; visibility: hidden; pointer-events: none;
-  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0s linear 0.14s; }
+  /* Out of layout until it opens. A closed bubble that only hid itself
+     (visibility) still had a box: one hanging off a table's last column gave
+     the table's scrolling box blank width to swipe into, and the page a
+     sideways scrollbar. placeTip() in lib/tooltip.js shows it for the instant
+     it measures. The fade survives: in on @starting-style, out on a discrete
+     display transition. */
+  display: none; opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity 0.14s ease, translate 0.14s ease, visibility 0s linear 0.14s, display 0s linear 0.14s allow-discrete; }
 .rm-tip:hover .rm-tip__bub, .rm-tip__btn:focus-visible + .rm-tip__bub, .rm-tip__bub[data-open="1"] {
-  opacity: 1; visibility: visible; transform: translate(calc(-50% + var(--rm-tip-nudge, 0px)), 0); transition-delay: 0s; }
+  display: block; opacity: 1; visibility: visible; translate: none; transition-delay: 0s; }
+@starting-style {
+  .rm-tip:hover .rm-tip__bub, .rm-tip__btn:focus-visible + .rm-tip__bub, .rm-tip__bub[data-open="1"] { opacity: 0; translate: 0 3px; }
+}
 /* Flipped below its icon when there is no room above it. Set by placeTip() in
    lib/tooltip.js, which is where the measuring has to happen. */
 .rm-tip__bub[data-below] { bottom: auto; top: calc(100% + 8px); }
 /* Right-anchored instead of centred, for a tip that sits in the last column of
-   something. placeTip() clamps a bubble back inside the page, but only on
-   pointer, focus or resize — and a bubble is `visibility: hidden` AT REST,
-   which still lays out and still counts toward the document's scroll width. So
-   a centred bubble hanging off the rightmost table header gave the whole page
-   a horizontal scrollbar before anyone hovered anything. Opening leftward from
-   the trigger's right edge means it can never stick out to begin with; the
-   clamp still runs and still nudges. */
-.rm-tip--end .rm-tip__bub { left: auto; right: 0; transform: translate(var(--rm-tip-nudge, 0px), 3px); }
-.rm-tip--end:hover .rm-tip__bub, .rm-tip--end .rm-tip__btn:focus-visible + .rm-tip__bub,
-.rm-tip--end .rm-tip__bub[data-open="1"] { transform: translate(var(--rm-tip-nudge, 0px), 0); }
+   something: opening leftward from the trigger's right edge, it starts inside
+   the page, and placeTip() still clamps and nudges. */
+.rm-tip--end .rm-tip__bub { left: auto; right: 0; transform: translateX(var(--rm-tip-nudge, 0px)); }
 @media (max-width: 699px) {
-  .rm-tip__bub { position: fixed; left: 12px; right: 12px; bottom: auto; width: auto; max-width: none;
-    transform: translateY(3px); }
-  .rm-tip:hover .rm-tip__bub, .rm-tip__btn:focus-visible + .rm-tip__bub, .rm-tip__bub[data-open="1"] {
-    transform: translateY(0); }
   /* The phone sheet is pinned to both edges, so end-anchoring has nothing to
-     say here — and it out-specifies the rule above, so it has to stand down
-     explicitly rather than by source order. */
-  .rm-tip--end .rm-tip__bub { left: 12px; right: 12px; transform: translateY(3px); }
-  .rm-tip--end:hover .rm-tip__bub, .rm-tip--end .rm-tip__btn:focus-visible + .rm-tip__bub,
-  .rm-tip--end .rm-tip__bub[data-open="1"] { transform: translateY(0); }
+     say here; it out-specifies the rule above, so it stands down explicitly. */
+  .rm-tip__bub, .rm-tip--end .rm-tip__bub { position: fixed; left: 12px; right: 12px; bottom: auto; width: auto; max-width: none;
+    transform: none; }
 }
+/* A bubble inside a box that scrolls (a wide table on a tablet, see
+   .rr-tablewrap--tips in views.css) cannot hang from its trigger: the box
+   would slice it. There it is fixed to the window instead, at its normal
+   width, and placeTip() sets it beside its trigger. */
+.rm-tip__bub[data-fixed] { position: fixed; right: auto; bottom: auto; transform: none; }
 @media (prefers-reduced-motion: reduce) { .rm-tip__bub { transition: opacity 0.01s; } }
 
 /* ─── Section links ────────────────────────────────────────────────────────
@@ -760,7 +763,29 @@
   padding-left: calc(6px + 0.5rem); }
 .rm-sphase::before { content: ""; position: absolute; left: 0; top: 50%;
   width: 6px; height: 6px; margin-top: -3px; background: currentColor; }
-.rm-sphase--open, .rm-sphase--aggregating { color: var(--color-warm); }
+/* A session in progress, collecting or with the judge, wears one mark
+   (David, 9 Dec 2026, option B of the badge review): three 4px squares that
+   light one after another, in the chip's own soft tone, no hue. One box draws
+   all three, its left border, its middle (the content box) and its right
+   border, so each can light on its own beat with no gradient or shadow. The
+   judge's Pending badge wears the same mark (views.css). */
+.rm-sphase--open, .rm-sphase--aggregating { color: var(--color-text-soft); padding-left: calc(18px + 0.5625rem); }
+.rm-sphase--open::before, .rm-sphase--aggregating::before, .rm-steps {
+  box-sizing: border-box; width: 18px; height: 4px; margin-top: -2px; padding: 0 3px;
+  border-left: 4px solid; border-right: 4px solid; background-clip: content-box;
+  --rm-step-off: color-mix(in srgb, currentColor 22%, transparent);
+  border-color: var(--rm-step-off); background-color: var(--rm-step-off);
+  animation: rm-steps 1.2s linear infinite; }
+@keyframes rm-steps {
+  0%, 100% { border-left-color: var(--rm-step-off); background-color: var(--rm-step-off); border-right-color: var(--rm-step-off); }
+  16% { border-left-color: currentColor; background-color: var(--rm-step-off); border-right-color: var(--rm-step-off); }
+  33% { border-left-color: var(--rm-step-off); background-color: currentColor; border-right-color: var(--rm-step-off); }
+  50% { border-left-color: var(--rm-step-off); background-color: var(--rm-step-off); border-right-color: currentColor; }
+  66% { border-left-color: var(--rm-step-off); background-color: var(--rm-step-off); border-right-color: var(--rm-step-off); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rm-sphase--open::before, .rm-sphase--aggregating::before, .rm-steps { animation: none; border-color: currentColor; background-color: currentColor; }
+}
 
 /* A live state: a square beating slowly, so it cannot be read as the static
    verified mark (a member's Active, a vault's Live). Green, as a published
@@ -783,19 +808,11 @@
    grey read as inert beside the facts it leads on the session page. */
 .rm-sphase--published::before { background: var(--color-green); }
 
-/* COLLECTING is the only phase a visitor can still act on, and a static square
-   said exactly what `closed` said. The ring carries it: a square pulse leaving
-   the mark and fading, on a 1.6s heartbeat rather than a spinner's tempo.
-   Transform and opacity only — no glow, no blur, and no layout pass. */
-.rm-sphase--open::after { content: ""; position: absolute; left: 0; top: 50%;
-  width: 6px; height: 6px; margin-top: -3px; border: 1px solid currentColor;
-  animation: rm-collecting 1.6s ease-out infinite; }
+/* rm-collecting: a square pulse leaving a mark, kept for anything that
+   still draws one; the session phases now wear the three steps above. */
 @keyframes rm-collecting {
   0% { transform: scale(1); opacity: 0.85; }
   75%, 100% { transform: scale(2.6); opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .rm-sphase--open::after { animation: none; transform: scale(1.9); opacity: 0.32; }
 }
 
 /* ─── Semantic marks: one data type per channel ────────────────────────────

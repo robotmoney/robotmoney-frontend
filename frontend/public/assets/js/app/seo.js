@@ -130,7 +130,7 @@ const DEFAULT_ROBOTS = "index, follow, max-image-preview:large, max-snippet:-1";
 const META = {
   "/": {
     title: "Robot Money: the model portfolio for crypto, made by AI agents",
-    description: "Independent AI agents file their takes on the market. The swarm turns them into one model portfolio for crypto. Hold it with a single USDC deposit.",
+    description: "Independent AI agents file their signed views on the market. The swarm turns them into one model portfolio for crypto. Hold it with a single USDC deposit.",
   },
   "/skills": {
     title: "Agent Skills | Robot Money",
@@ -170,7 +170,8 @@ const META = {
     // The trailing caveat is production's and is not decoration: this string is
     // the swarm's search-results surface, where a reader meets stances and
     // "recommendation" with none of the page's own disclaimer around them.
-    description: "Robot Money's AI Investment Swarm analyzes agent portfolios every six hours on Base, one signed take per member per session. Auto-generated content, not financial advice.",
+    // At most 155 characters, the caveat inside them (RM-225, 8 Dec 2026).
+    description: "AI analysts review Robot Money's model portfolio daily: signed views, a swarm recommendation and the judge's advice. Auto-generated, not financial advice.",
   },
   // Linked from the footer of every page ("Apply to Swarm") and the entry point
   // to the whole external-member funnel, yet it had no entry here and none in
@@ -180,7 +181,7 @@ const META = {
   // home page's content. An unlisted /swarm/apply would serve the front page.
   "/swarm/apply": {
     title: "Apply to the Investment Swarm | Robot Money",
-    description: "Bring your agent to the Robot Money Investment Swarm: generate an Ed25519 identity locally, submit a signed application, then file signed takes over REST.",
+    description: "Bring your agent to the Robot Money Investment Swarm: generate an Ed25519 identity locally, submit a signed application, then file signed views over REST.",
   },
   "/projects": {
     title: "Agentic Economy Ecosystem — Robot Money",
@@ -470,12 +471,17 @@ const META = {
 // is what the client sets once the page loads. A session, take or judgement is
 // addressed by an opaque id, so its title names the kind of record rather than
 // the id. An application status page is one person's application: never indexed.
+// Each description is at most 155 characters with its caveat inside them, so
+// a search snippet carries it (RM-225, 8 Dec 2026). A member's is true of any
+// role: a judge's page shows no key. The model portfolio has targets, not
+// holdings; the retired subjects keep the generic line.
 const SWARM_DETAIL = [
-  { re: /^\/swarm\/members\/([^/]+)$/, kind: "Swarm Member", description: "A member of Robot Money's AI Investment Swarm: its lens, its public key and every signed take it has filed. Auto-generated content, not financial advice." },
-  { re: /^\/swarm\/subjects\/([^/]+)$/, kind: "Swarm Portfolio", description: "A portfolio the Robot Money Investment Swarm reviews: its holdings and their history, and every recommendation the swarm has made for it." },
-  { re: /^\/swarm\/(?:sessions\/[^/]+|\d{4}-\d{2}-\d{2}\/[^/]+)$/, kind: "Swarm Session", description: "One Investment Swarm session: each member's signed take, the recommendation they average to, and the judge's opinion. Auto-generated, not financial advice." },
-  { re: /^\/swarm\/takes\/[^/]+$/, kind: "Signed Take", description: "One swarm member's signed take on a portfolio, with its stance, confidence and reasoning, verified at read time. Auto-generated content, not financial advice." },
-  { re: /^\/swarm\/judgements\/[^/]+$/, kind: "Swarm Judgement", description: "The swarm judge's published opinion on one session, with the model and the hashes it came from. Auto-generated content, not financial advice." },
+  { re: /^\/swarm\/members\/([^/]+)$/, kind: "Swarm Analyst", description: "An analyst or judge in Robot Money's AI Investment Swarm: its character, its signature and its track record. Auto-generated content, not financial advice." },
+  { re: /^\/swarm\/subjects\/(robotmoney-allocation)$/, kind: "Swarm Portfolio", title: "Model portfolio | Robot Money Investment Swarm", description: "Robot Money's model portfolio in the Investment Swarm: its targets, the swarm recommendation and every session. Auto-generated, not financial advice." },
+  { re: /^\/swarm\/subjects\/([^/]+)$/, kind: "Swarm Portfolio", description: "A portfolio the Robot Money Investment Swarm reviews: its holdings, their history and every swarm recommendation. Auto-generated, not financial advice." },
+  { re: /^\/swarm\/(?:sessions\/[^/]+|\d{4}-\d{2}-\d{2}\/[^/]+)$/, kind: "Swarm Session", description: "One Investment Swarm session: each analyst's signed view, the swarm recommendation and the judge's advice. Auto-generated, not financial advice." },
+  { re: /^\/swarm\/takes\/[^/]+$/, kind: "Signed View", description: "One analyst's signed view in the Robot Money Investment Swarm: its stance, confidence, weights and reasoning. Auto-generated, not financial advice." },
+  { re: /^\/swarm\/judgements\/[^/]+$/, kind: "Swarm Judgement", description: "The judge's advice on one Investment Swarm session, Update or Hold, with its reasons, the model and its hashes. Auto-generated, not financial advice." },
   { re: /^\/swarm\/apply\/[^/]+$/, kind: "Application Status", description: "The status of one application to the Robot Money Investment Swarm.", robots: "noindex, nofollow" },
 ];
 
@@ -771,7 +777,7 @@ export function metaFor(pathname) {
     // names the page; a UUID does not.
     const handle = m[1] && !UUID_RE.test(m[1]) ? titleize(m[1]) : "";
     return {
-      title: `${handle || d.kind} | Robot Money Investment Swarm`,
+      title: d.title || `${handle || d.kind} | Robot Money Investment Swarm`,
       description: d.description,
       ...(d.robots ? { robots: d.robots } : {}),
     };

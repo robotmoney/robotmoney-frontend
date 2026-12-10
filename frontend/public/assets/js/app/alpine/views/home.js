@@ -17,7 +17,8 @@ import { api, ROUTES } from "../../lib/api.js";
 import { ALLOCATION_SUBJECT_ID } from "../../lib/allocation-subject.js";
 import { allocationFramework } from "../../lib/allocation-framework.js";
 import { isJudge } from "../../lib/judgements.js";
-import { sessionSummary, assetLabel, bucketLabel, bucketHue, bucketRank, BUCKET_ORDER } from "../../lib/session-summary.js";
+import { TARGETS_RULE } from "../../lib/column-tips.js";
+import { sessionSummary, assetLabel, assetList, bucketLabel, bucketHue, bucketRank, BUCKET_ORDER } from "../../lib/session-summary.js";
 import { sessionTakes } from "../../lib/session-takes.js";
 import { memberAvatarSrc } from "../../lib/member-logos.js";
 import { memberAvatarMarkup } from "../../lib/member-mark.js";
@@ -68,9 +69,9 @@ export function registerHomeView(Alpine) {
     /** @type {null | { date: string, receiptHref: string | null, rows: { key: string, label: string, pct: number, colour: string, assets: string }[], ringHtml: string }} */
     model: null,
     modelLoaded: false,
-    // The latest published session, where a reader sees the takes, the
-    // consensus and the receipts: "Check the math" opens it, whoever set the
-    // targets in force.
+    // The latest published session, where a reader sees the signed views,
+    // the swarm recommendation and the receipts: "Check the math" opens it,
+    // whoever set the targets in force.
     /** @type {string | null} */
     latestSessionHref: null,
     /** @type {string | null} */
@@ -157,6 +158,8 @@ export function registerHomeView(Alpine) {
       return `The model portfolio: ${this.model.rows.map((r) => `${r.label} ${pctText(r.pct)}`).join(", ")}`;
     },
     historyHref() { return `/swarm/subjects/${ALLOCATION_SUBJECT_ID}`; },
+    // When the targets change, as every page states it (lib/column-tips.js).
+    targetsRule: TARGETS_RULE,
     // The targets in force in one line, in the published order: "50 / 7 / 29 / 14".
     targetsLine() { return this.model ? this.model.rows.map((r) => `${r.pct}`).join(" / ") : "–"; },
     // The sleeve explorer reads these by name (lib/sleeve-explorer.js). Hue
@@ -194,7 +197,7 @@ export function registerHomeView(Alpine) {
     /** @param {string} bucket */
     _assetsFor(bucket) {
       const b = (this.allocationFw?.buckets || []).find((/** @type {any} */ x) => bucketRank(x?.label ?? x?.key) === bucketRank(bucket));
-      return (b?.items || []).map((/** @type {any} */ i) => assetLabel(i?.label)).filter(Boolean).join(", ");
+      return assetList((b?.items || []).map((/** @type {any} */ i) => assetLabel(i?.label)).filter(Boolean));
     },
     // The lanes' names: every asset the framework holds, less the Real World
     // Assets sleeve, whose tokens are usually KYC-gated, because the caption

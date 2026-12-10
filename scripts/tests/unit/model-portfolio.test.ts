@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   callsSince,
+  changeSession,
+  lastChangeLink,
   changeMoves,
   compareRows,
   fmtDay,
@@ -287,5 +289,28 @@ describe("today's regime (RM-224)", () => {
     expect(regimeReading({ latest: { regime: "neutral", date: "2026-12-02" } })).toBeNull();
     expect(regimeReading({ methodology: "v5", latest: { regime: "unknown", date: "2026-12-02" } })).toBeNull();
     expect(regimeReading(null)).toBeNull();
+  });
+});
+
+// The weights' last change links to the session whose Update made it, when
+// one did (David, 9 Dec 2026), else to the weights' history.
+describe("changeSession / lastChangeLink", () => {
+  const s = (date: string, call: "update" | "hold" | null, avg: Record<string, number> | null) =>
+    ({ id: null, date, publishedAt: `${date}T13:00:00Z`, href: `/swarm/${date}/robotmoney-allocation`, regime: null, call, analysts: null, avg, ref: null });
+  const now = { conservative_defi_yield: 50, directional_crypto: 7, opportunistic: 29, hard_assets: 14 };
+  test("an Update whose recommendation became the weights is the change's session", () => {
+    const sessions = [s("2026-11-20", "update", { ...now }), s("2026-11-21", "hold", { ...now, opportunistic: 28, hard_assets: 15 })];
+    expect(changeSession(sessions, "2026-11-20", now)?.date).toBe("2026-11-20");
+    expect(lastChangeLink(sessions, "2026-11-20", now)).toEqual({ date: "Nov 20, 2026", href: "/swarm/2026-11-20/robotmoney-allocation" });
+  });
+  test("a Hold, other weights, or a session after the change never claim it", () => {
+    expect(changeSession([s("2026-11-04", "hold", { ...now })], "2026-11-04", now)).toBeNull();
+    expect(changeSession([s("2026-11-04", "update", { ...now, hard_assets: 15 })], "2026-11-04", now)).toBeNull();
+    expect(changeSession([s("2026-11-05", "update", { ...now })], "2026-11-04", now)).toBeNull();
+  });
+  test("with no session, the history, or no link at all", () => {
+    expect(lastChangeLink([s("2026-11-04", "hold", { ...now })], "2026-11-04", now)).toEqual({ date: "Nov 4, 2026", href: "/model-portfolio#history" });
+    expect(lastChangeLink([], "2026-11-04", now, null)).toEqual({ date: "Nov 4, 2026", href: null });
+    expect(lastChangeLink([], null, now)).toBeNull();
   });
 });

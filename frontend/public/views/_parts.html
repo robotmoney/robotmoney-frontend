@@ -1,0 +1,454 @@
+<!-- Shared parts (RM-225, David, 9 Dec 2026). Each <template data-part> is
+     stamped by lib/parts.js wherever a page writes x-part:<name>="<data>",
+     with `it` bound to that data. One root element each. Not a page: the
+     router never serves this file as a route (routes.js). Change a part here
+     and every page that uses it changes; its spec is parts.spec.ts. -->
+
+<!-- ADVICE: the judge's advice as a badge. Plain under a label, which
+     carries the tip (David, 9 Dec 2026: a badge's tip says the same for every
+     row); `tip` (true for the advice's own words, or a sentence) only where it
+     stands alone, as a judgement's header.
+     it = { call: { key: "update" | "hold" | "pending", label } | null, end?, lg?, tip? }
+     `lg` is the larger badge a judgement's own header wears.
+     No call reads "No judgement". -->
+<template data-part="advice">
+  <span class="rr-badgetip" :class="it.tip ? ['rm-tip', 'rm-tip--label', it.end ? 'rm-tip--end' : ''] : ''">
+    <template x-if="it.tip">
+      <button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${it.call ? it.call.label : 'No judgement'}: what it means`">
+        <template x-if="it.call"><span class="sv__stance-badge rr-advice-badge" :class="[`rr-advice-badge--${it.call.key}`, it.lg ? 'sbj__memo-chip' : '']"><i aria-hidden="true" :class="it.call.key === 'pending' ? 'rm-steps' : ''"></i><span x-text="it.call.label"></span></span></template>
+        <template x-if="!it.call"><span class="sv__stance-badge sbj__chip-none" :class="it.lg ? 'sbj__memo-chip' : ''">No judgement</span></template>
+      </button>
+    </template>
+    <template x-if="!it.tip && it.call"><span class="sv__stance-badge rr-advice-badge" :class="[`rr-advice-badge--${it.call.key}`, it.lg ? 'sbj__memo-chip' : '']"><i aria-hidden="true" :class="it.call.key === 'pending' ? 'rm-steps' : ''"></i><span x-text="it.call.label"></span></span></template>
+    <template x-if="!it.tip && !it.call"><span class="sv__stance-badge sbj__chip-none" :class="it.lg ? 'sbj__memo-chip' : ''">No judgement</span></template>
+    <template x-if="it.tip"><span class="rm-tip__bub" role="tooltip" x-text="typeof it.tip === 'string' ? it.tip : $parts.adviceTip(it.call ? it.call.key : 'none')"></span></template>
+  </span>
+</template>
+
+<!-- STANCE: a stance as a badge. An analyst's own
+     ($parts.analystStance(stance)) or the swarm's ($parts.swarmStance(...)).
+     Plain under a label, as the advice badge; with `tip` where it stands alone.
+     it = { label, style, dot | dotStyle, tip?, end? } -->
+<template data-part="stance">
+  <span class="rr-badgetip" :class="it.tip ? ['rm-tip', 'rm-tip--label', it.end ? 'rm-tip--end' : ''] : ''">
+    <template x-if="it.tip">
+      <button class="rm-tip__btn rr-badgebtn" type="button" aria-expanded="false" :aria-label="`${it.label}: what it means`">
+        <span class="sv__stance-badge" :style="it.style"><i x-show="it.dot || it.dotStyle" :style="it.dotStyle || (it.dot ? `background:${it.dot}` : '')"></i><span x-text="it.label"></span></span>
+      </button>
+    </template>
+    <template x-if="!it.tip"><span class="sv__stance-badge" :style="it.style"><i x-show="it.dot || it.dotStyle" :style="it.dotStyle || (it.dot ? `background:${it.dot}` : '')"></i><span x-text="it.label"></span></span></template>
+    <template x-if="it.tip"><span class="rm-tip__bub" role="tooltip" x-text="it.tip"></span></template>
+  </span>
+</template>
+
+<!-- FACTS: the items of a facts strip, inside the page's own .rr-meta, as
+     label and value pairs (David, 9 Dec 2026). A page may add an item of its
+     own after them (a view's seal, an analyst's referral code).
+     it = [{ k, v?, tip?, href?, dot?, title?, advice?, stance?, after?, cls? }]
+     `advice` (a call or null) or `stance` (a stance part's data) stands in
+     for the value; `after` is a muted word after it. -->
+<template data-part="facts">
+  <span class="rr-part__list">
+    <template x-for="f in it" :key="f.k">
+      <span class="rr-meta__i" :class="f.cls || ''"><template x-if="f.tip"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="f.k"></button><span class="rm-tip__bub" role="tooltip" x-text="f.tip"></span></span></template><template x-if="!f.tip"><span x-text="f.k"></span></template> <template x-if="f.dot"><i class="sn__dot" aria-hidden="true" :style="`background:${f.dot}`"></i></template><template x-if="'advice' in f"><span x-part:advice="{ call: f.advice }"></span></template><template x-if="f.stance"><span x-part:stance="f.stance"></span></template><template x-if="f.href"><a class="rr-lnk" :href="f.href" x-text="f.v"></a></template><template x-if="!f.href && f.v != null && !('advice' in f) && !f.stance"><b :title="f.title || null" x-text="f.v"></b></template><template x-if="f.after"><span class="rr-dim" x-text="f.after"></span></template></span>
+    </template>
+  </span>
+</template>
+
+<!-- LIVE: a session still collecting or being judged, in one line. Each fact
+     a cell, a hairline between them (views.css .sv__live-meta).
+     it = { phase: { cls, label }, name?, facts: [{ n?, k, v?, title? }], href, cls? }
+     `n` is a figure before the label ("5/9 signed views filed"), `v` one after
+     it ("Window closes in 22h 3m"), both bold (David, 9 Dec 2026). -->
+<template data-part="live">
+  <div class="sv__live" :class="it.cls || ''">
+    <span :class="it.phase.cls" x-text="it.phase.label"></span>
+    <template x-if="it.name"><span class="sv__live-name" x-text="it.name"></span></template>
+    <template x-for="(f, i) in it.facts" :key="i">
+      <span class="sv__live-meta"><template x-if="f.n"><span><b class="sv__live-n" x-text="f.n"></b> </span></template><span x-text="f.k"></span><template x-if="f.v"><span> <b class="sv__live-n" :title="f.title || null" x-text="f.v"></b></span></template></span>
+    </template>
+    <a class="sv__live-lnk" :href="it.href">See full session &rarr;</a>
+  </div>
+</template>
+
+<!-- SAID: a model's own words, verbatim, in the frame every model's words
+     take (David, 8 Dec 2026): a title and a byline, then one body.
+       text   one passage, clamped to `lines` with "Read more"
+       lines  a list of lines, each already rendered (html)
+       rows   labelled parts: a label (or who said it, with their mark),
+              then a passage (text, clamped), rendered html, or a list
+     it = { title, by, cls?, text?, lines?, more?, html?: string[],
+            rows?: [{ key, label?, kicker?, who?: { name, href, mark }, text?, html?, lines?, more?, listCls?, list?: [{ text, named? }] }] }
+     `more` names the "Read more" button ("Read the whole rationale"). -->
+<template data-part="said">
+  <div class="rr-said" :class="it.cls || ''">
+    <div class="rr-said__head"><p class="sbj__memo-k" x-text="it.title"></p><p class="sbj__memo-by" x-text="it.by"></p></div>
+    <template x-if="it.text">
+      <div class="sv__take-body rr-prose" x-data="{ open: false, cut: false }" x-init="$nextTick(() => { cut = $refs.t.scrollHeight > $refs.t.clientHeight + 2; })">
+        <p class="sn__said" x-ref="t" :class="open ? '' : 'is-clamped'" :style="`--rr-lines:${it.lines || 4}`" x-text="it.text"></p>
+        <template x-if="cut"><button type="button" class="rr-more" :aria-expanded="open ? 'true' : 'false'" @click="open = !open"><span x-text="open ? 'Show less' : (it.more || 'Read more')"></span></button></template>
+      </div>
+    </template>
+    <template x-if="it.html">
+      <ul class="rr-list"><template x-for="(h, i) in it.html" :key="i"><li x-html="h"></li></template></ul>
+    </template>
+    <template x-if="it.rows">
+      <div class="sn__jparts">
+        <template x-for="r in it.rows" :key="r.key || r.label">
+          <div class="tk__part-sec" :class="!r.label && !r.who ? 'is-solo' : ''">
+            <template x-if="r.who"><p class="tk__h sn__name"><a class="sv__avatar sv__avatar--mark" :href="r.who.href" :aria-label="r.who.name" x-html="r.who.mark"></a><a class="rr-lnk" :href="r.who.href" x-text="r.who.name"></a></p></template>
+            <template x-if="!r.who && r.label"><p class="rr-k tk__h" x-text="r.label"></p></template>
+            <template x-if="r.text">
+              <div class="sv__take-body rr-prose" x-data="{ open: false, cut: false }" x-init="$nextTick(() => { cut = $refs.t.scrollHeight > $refs.t.clientHeight + 2; })">
+                <template x-if="r.kicker"><small class="rr-k sn__kicker" x-text="r.kicker"></small></template>
+                <p class="sn__said" x-ref="t" :class="open ? '' : 'is-clamped'" :style="`--rr-lines:${r.lines || 4}`" x-text="r.text"></p>
+                <template x-if="cut"><button type="button" class="rr-more" :aria-expanded="open ? 'true' : 'false'" @click="open = !open"><span x-text="open ? 'Show less' : (r.more || 'Read more')"></span></button></template>
+              </div>
+            </template>
+            <template x-if="r.html"><div class="sv__take-body rr-prose" x-html="r.html"></div></template>
+            <template x-if="r.list">
+              <div class="sv__take-body rr-prose"><ul class="sn__list" :class="r.listCls || ''"><template x-for="(x, i) in r.list" :key="i"><li><span x-text="x.text"></span><template x-if="x.named && x.named.length"><small class="sn__named">Named: <template x-for="(v, j) in x.named" :key="j"><span><template x-if="v.href"><a class="rr-lnk" :href="v.href" x-text="v.name"></a></template><template x-if="!v.href"><span x-text="v.name"></span></template><span x-text="j === x.named.length - 1 ? '.' : j === x.named.length - 2 ? ' and ' : ', '"></span></span></template></small></template></li></template></ul></div>
+            </template>
+          </div>
+        </template>
+      </div>
+    </template>
+  </div>
+</template>
+
+emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></span></template></span>
+      <template x-if="it.muted"><span class="sma__muted" x-text="it.muted"></span></template>
+      <template x-if="!it.muted"><span class="sma__tipbadge" x-part:advice="{ call: it.call }"></span></template>
+    </p>
+    <template x-for="(n, i) in (it.before || [])" :key="`b${i}`"><p class="rr-note" :class="n.cls || ''" x-text="n.text"></p></template>
+    <template x-if="it.said"><div x-part:said="it.said"></div></template>
+    <template x-if="it.outcome"><p class="rr-advice__l sn__mp"><span class="rr-advice__k" x-text="it.outcome.k"></span><b class="sn__lens" :aria-hidden="it.outcome.word ? null : 'true'" x-text="it.outcome.word"></b></p></template>
+    <template x-for="(n, i) in (it.after || [])" :key="`a${i}`"><p class="rr-note" :class="n.cls || ''" x-text="n.text"></p></template>
+    <template x-if="it.href"><a class="rr-meta__lnk sma__judgement sn__more" :href="it.href">Read the judgement</a></template>
+  </div>
+</template>
+
+<!-- DECISION: the panel beside a ring and its table (David, 9 Dec 2026),
+     on /swarm, the subject page and the session page alike: what a session
+     decided, or where it stands, one labelled row each, every label with its
+     tip and the badges plain. Built by $parts.decision(...) (lib/parts.js),
+     which holds the states: collecting and judging (Pending), published
+     (Update, Hold or No judgement), held (too few signed views).
+     A value of "" keeps its row, blank and hidden from assistive tech, while
+     it is still to be known (the outcome waits on the subject's list).
+     it = { cls, rows: [{ k, tip, v?, href?, advice?, stance?, num?, dim? }],
+            notes: [{ text, cls? }], said?, link?: { href, label } } -->
+<template data-part="decision">
+  <div class="rr-decide" :class="it.cls || ''">
+    <dl class="rr-decide__dl">
+      <template x-for="r in it.rows" :key="r.k">
+        <div :data-k="r.k">
+          <dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="r.k"></button><span class="rm-tip__bub" role="tooltip" x-text="r.tip"></span></span></dt>
+          <dd :class="[r.num ? 'rr-decide__num' : '', r.dim ? 'rr-dim' : '']"><template x-if="'advice' in r"><span x-part:advice="{ call: r.advice }"></span></template><template x-if="r.stance"><span x-part:stance="r.stance"></span></template><template x-if="r.href && r.v"><a class="rr-lnk" :href="r.href" x-text="r.v"></a></template><template x-if="!r.href && r.v != null && !('advice' in r) && !r.stance"><span :aria-hidden="r.v === '' ? 'true' : null" x-text="r.v"></span></template></dd>
+        </div>
+      </template>
+    </dl>
+    <template x-for="(n, i) in (it.notes || [])" :key="`n${i}`"><p class="rr-note" :class="n.cls || ''" x-text="n.text"></p></template>
+    <template x-if="it.said"><div x-part:said="it.said"></div></template>
+    <template x-if="it.link"><a class="rr-meta__lnk rr-decide__more" :href="it.link.href" x-text="it.link.label"></a></template>
+  </div>
+</template>
+
+<!-- BRIEF: what the analysts were handed, whole (David, 9 Dec 2026), on the
+     session page and a signed view alike: the regime reading, the weights the
+     session was handed, then the rest of the brief, open (the instruction to
+     three lines).
+     it = { regime: { rows: [{ k, v, tip?, cls? }], note } | null, regimeEmpty?,
+            targets: { title, rows: [{ key, name, hue, v, holds }], note } | null,
+            rest: [handover parts, lib/session-brief.js handoverParts] } -->
+<template data-part="brief">
+  <div class="rr-brief">
+    <div class="rr-split" :class="it.targets ? 'rr-split--rule' : 'rr-split--one'">
+      <div>
+        <p class="rr-k rr-sub">The regime</p>
+        <template x-if="it.regime">
+          <div>
+            <dl class="rr-dl">
+              <template x-for="r in it.regime.rows" :key="r.k">
+                <div :class="r.cls || ''"><dt><template x-if="r.tip"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="r.k"></button><span class="rm-tip__bub" role="tooltip" x-text="r.tip"></span></span></template><template x-if="!r.tip"><span x-text="r.k"></span></template></dt><dd x-text="r.v"></dd></div>
+              </template>
+            </dl>
+            <p class="rr-note" x-text="it.regime.note"></p>
+            <a class="rr-lnk sn__more" href="/regime">See the regime</a>
+          </div>
+        </template>
+        <template x-if="!it.regime"><p class="rr-note" x-text="it.regimeEmpty || 'No regime reading was handed to this session.'"></p></template>
+      </div>
+      <!-- One element, the split's last child, so the rule draws. -->
+      <div x-show="it.targets">
+        <template x-if="it.targets">
+          <div>
+            <p class="rr-k rr-sub" x-text="it.targets.title"></p>
+            <dl class="rr-dl">
+              <template x-for="r in it.targets.rows" :key="r.key">
+                <div><dt><i class="sn__dot" data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="r.name"></span></dt><dd><span x-text="r.v"></span><template x-if="r.holds"><small class="sn__holds" x-text="` · ${r.holds}`"></small></template></dd></div>
+              </template>
+            </dl>
+            <template x-if="it.targets.note"><p class="rr-note" x-text="it.targets.note"></p></template>
+          </div>
+        </template>
+      </div>
+    </div>
+    <template x-if="it.rest.length">
+            <dl class="hand sn__handed" id="session-handover" aria-label="What else the analysts were handed">
+              <template x-for="part in it.rest" :key="part.key">
+                <div class="hand__row" :data-part="part.key">
+                  <dt x-text="part.label"></dt>
+                  <dd>
+                    <template x-if="part.quote">
+                      <div x-data="{ more: false, cut: false }" x-init="$nextTick(() => { cut = $refs.hq.scrollHeight > $refs.hq.clientHeight + 2; })">
+                        <p class="sn__handq" x-ref="hq" :class="more ? '' : 'is-clamped'" style="--rr-lines:3"><q x-text="part.quote"></q></p>
+                        <template x-if="cut"><button type="button" class="rr-more" :aria-expanded="more ? 'true' : 'false'" @click="more = !more"><span x-text="more ? 'Show less' : 'Read more'"></span></button></template>
+                      </div>
+                    </template>
+                    <template x-if="part.links">
+                      <ul class="hand__links">
+                        <template x-for="l in part.links" :key="l.key">
+                          <li>
+                            <template x-if="l.href"><a class="rr-lnk" :href="l.href" x-text="l.text"></a></template>
+                            <template x-if="!l.href"><span x-text="l.text"></span></template>
+                          </li>
+                        </template>
+                      </ul>
+                    </template>
+                    <template x-if="part.pills">
+                      <span class="hand__pills">
+                        <template x-for="p in part.pills" :key="p.key">
+                          <span class="hand__pill-wrap">
+                            <template x-if="p.href"><a class="rr-lnk" :href="p.href" x-text="p.text"></a></template>
+                            <template x-if="!p.href"><span class="hand__pill" x-text="p.text"></span></template>
+                          </span>
+                        </template>
+                      </span>
+                    </template>
+                    <template x-if="part.list">
+                      <ul><template x-for="n in part.list" :key="n.key"><li><q x-text="n.text"></q></li></template></ul>
+                    </template>
+                  </dd>
+                </div>
+              </template>
+            </dl>
+    </template>
+  </div>
+</template>
+
+<!-- MISSING: a page whose record is not there, or could not be read (David,
+     9 Dec 2026: every such state with a way to recover). The page keeps its
+     frame: the crumbs, a real title, one line saying which, then the ways on.
+     Try again only when another read can help; a missing record has none.
+     `inline` is for a page whose hero already holds its h1 (the swarm index).
+     it = { crumbs?: [{ label, href? }], title, line, retry?: () => void,
+            acts: [{ label, href }], inline? } -->
+<template data-part="missing">
+  <article class="rr-missing rr-in" :class="it.inline ? 'rr-missing--inline' : ''">
+    <template x-if="(it.crumbs || []).length">
+      <nav class="rr-crumbs" aria-label="Breadcrumb"><template x-for="(c, i) in it.crumbs" :key="i"><span class="rr-part__list"><template x-if="c.href"><a :href="c.href" x-text="c.label"></a></template><template x-if="!c.href"><span aria-current="page" x-text="c.label"></span></template><template x-if="i < it.crumbs.length - 1"><span aria-hidden="true">/</span></template></span></template></nav>
+    </template>
+    <header class="rr-head">
+      <template x-if="!it.inline"><h1 class="sv__detail-title" x-text="it.title"></h1></template>
+      <template x-if="it.inline"><h2 class="rr-sec__h" x-text="it.title"></h2></template>
+      <p class="sv__lede sv__lede--compact" x-text="it.line"></p>
+    </header>
+    <div class="rr-missing__acts">
+      <!-- !!: Alpine calls an expression that is a function, so the test
+           must be a boolean, or it would run the retry. -->
+      <template x-if="!!it.retry"><button type="button" class="rr-cta" @click="it.retry()"><span>Try again</span><span aria-hidden="true">↻</span></button></template>
+      <template x-for="a in it.acts" :key="a.href"><a class="rr-cta" :href="a.href"><span x-text="a.label"></span><span aria-hidden="true">→</span></a></template>
+    </div>
+  </article>
+</template>
+
+<!-- VIEWS: the analysts' signed views as one table (David, 9 Dec 2026),
+     the session's and the model portfolio's alike, drawn as the deck's slide
+     10: a row an analyst, its signed weights one bar a sleeve in its hue,
+     under the current weights the session was handed and over the swarm
+     recommendation, the mean of the rows. Then its stance, self-rated
+     confidence, signature and the way to the view. A weight prints inside its
+     segment when the segment is wide enough for it (a container query); every
+     weight is the bar's label and its segment's tip ($parts.mix). On a phone each row stacks, its bar under it.
+     it = { cols: [{ key, label, hue }], empty,
+            ref: { label, tip, weights } | null,
+            rows: [{ key, name, href, mark, operator, operatorStated, stance, confidence,
+                     weights: [{ key, v, text }],
+                     seal: { state, tip, path, bad, arch, takeId, href }, view: { href, aria? } | null }],
+            foot: { label, weights } | null } -->
+<template data-part="views">
+  <div class="sn__viewsbox">
+  <div class="rr-tablewrap rr-tablewrap--tips">
+    <table class="rr-table rr-table--compact sn__views">
+      <thead>
+        <tr>
+          <th scope="col">Analyst</th>
+          <th scope="col" class="sn__mixhead"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Signed weights</button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.signedWeights"></span></span></th>
+          <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Stance</button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.stance"></span></span></th>
+          <th scope="col" class="q sn__wide"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Self-rated confidence</button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.confidence"></span></span></th>
+          <th scope="col" class="sn__sighead"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Signature</button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.signature"></span></span></th>
+          <th scope="col" class="q"><span class="rr-sr">View</span></th>
+        </tr>
+        <template x-if="it.ref && it.cols.length">
+          <tr class="sn__ref">
+            <th scope="row"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="it.ref.label"></button><span class="rm-tip__bub" role="tooltip" x-text="it.ref.tip"></span></span></th>
+            <td class="sn__mixcell"><span class="rr-wbar" role="img" :aria-label="$parts.mixLabel(it.cols, it.ref.weights)"><template x-for="g in $parts.mix(it.cols, it.ref.weights)" :key="g.key"><span class="rr-wbar__s" data-mark="series" :style="`flex-grow:${g.v};background:${g.hue}`" :data-tip="g.tip"><b x-text="g.label"></b></span></template></span></td>
+            <td></td><td class="sn__wide"></td><td class="sn__sig"></td><td class="sn__read"></td>
+          </tr>
+        </template>
+      </thead>
+      <tbody>
+        <template x-for="r in it.rows" :key="r.key">
+          <tr :data-view="r.key">
+            <th scope="row">
+              <span class="sn__name"><a class="sv__avatar sv__avatar--mark" :href="r.href" :aria-label="r.name" x-html="r.mark"></a><a class="rr-lnk" :href="r.href" x-text="r.name"></a></span>
+              <small class="sn__op" :class="r.operatorStated ? '' : 'rr-dim'" x-text="r.operator"></small>
+            </th>
+            <td class="sn__mixcell"><template x-if="it.cols.length"><span class="rr-wbar" role="img" :aria-label="$parts.mixLabel(it.cols, r.weights)"><template x-for="g in $parts.mix(it.cols, r.weights)" :key="g.key"><span class="rr-wbar__s" data-mark="series" :style="`flex-grow:${g.v};background:${g.hue}`" :data-tip="g.tip"><b x-text="g.label"></b></span></template></span></template></td>
+            <td class="sn__st"><template x-if="r.stance"><span x-part:stance="$parts.analystStance(r.stance)"></span></template></td>
+            <td class="q sn__wide" x-text="r.confidence"></td>
+            <td class="sn__sig">
+              <a class="sv__vfy rr-vfy sn__vfy" :href="r.seal.href || undefined" :class="{ 'sv__vfy--bad': r.seal.bad, 'sv__vfy--arch': r.seal.arch }"
+                 data-verified-badge :data-take-id="r.seal.takeId" :data-verified-state="r.seal.state" tabindex="0" :aria-label="`${r.seal.state}. ${r.seal.tip}`">
+                <svg class="sv__vfy-mark" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1.4" y="1.4" width="13.2" height="13.2" stroke="currentColor" stroke-width="1.2"/><path :d="r.seal.path" stroke="currentColor" stroke-width="1.7" stroke-linecap="square"/></svg>
+                <span class="sv__vfy-label" x-text="r.seal.state"></span>
+                <span class="sv__vfy-tip" aria-hidden="true" x-text="r.seal.tip"></span>
+              </a>
+            </td>
+            <td class="q sn__read"><template x-if="r.view"><a class="rr-lnk" :href="r.view.href" :aria-label="r.view.aria || null" data-take-permalink>Read full view</a></template></td>
+          </tr>
+        </template>
+        <template x-if="!it.rows.length">
+          <tr><td class="rr-table__empty" colspan="6"><span class="rr-empty__t" x-text="it.empty"></span></td></tr>
+        </template>
+      </tbody>
+      <template x-if="it.foot && it.cols.length">
+        <tfoot>
+          <tr>
+            <th scope="row" x-text="it.foot.label"></th>
+            <td class="sn__mixcell"><span class="rr-wbar" role="img" :aria-label="$parts.mixLabel(it.cols, it.foot.weights)"><template x-for="g in $parts.mix(it.cols, it.foot.weights)" :key="g.key"><span class="rr-wbar__s" data-mark="series" :style="`flex-grow:${g.v};background:${g.hue}`" :data-tip="g.tip"><b x-text="g.label"></b></span></template></span></td>
+            <td></td><td class="sn__wide"></td><td class="sn__sig"></td><td class="sn__read"></td>
+          </tr>
+        </tfoot>
+      </template>
+    </table>
+  </div>
+  <template x-if="it.cols.length && it.rows.length">
+    <p class="rr-wbar__key"><template x-for="c in it.cols" :key="c.key"><span><i class="sn__dot" data-mark="series" :style="`background:${c.hue}`" aria-hidden="true"></i><span x-text="c.label"></span></span></template></p>
+  </template>
+  </div>
+</template>
+
+<!-- SPREAD: where the views agree and differ, as the deck's slide 12 (David,
+     9 Dec 2026, option A): a row an analyst, sorted from most risk to least,
+     its share in risk-on assets a filled dot against the current weights' a
+     hollow one, grey for more risk and green for less, the swarm
+     recommendation a dashed line through every row, and the reason the view
+     gave in its own words. Model: $parts.spread() plus
+     it = { tip, refLabel, recLabel, rows: [{ key, name, href, mark, operator, operatorStated, quote }] }. The way to
+     each whole view is the views table's, above it. -->
+<template data-part="spread">
+  <div class="rr-spread">
+    <div class="rr-spread__head">
+      <span>Analyst</span>
+      <span class="rr-spread__scale"><span x-text="it.lo"></span><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Share in risk-on assets</button><span class="rm-tip__bub" role="tooltip" x-text="it.tip"></span></span><span x-text="it.hi"></span></span>
+      <span>In its words</span>
+    </div>
+    <ol class="rr-spread__rows">
+      <template x-for="r in it.rows" :key="r.key">
+        <li class="rr-spread__row" :data-dir="r.dir">
+          <span class="rr-spread__who">
+            <span class="sn__name"><a class="sv__avatar sv__avatar--mark" :href="r.href" :aria-label="r.name" tabindex="-1" x-html="r.mark"></a><a class="rr-lnk" :href="r.href" x-text="r.name"></a></span>
+            <small class="sn__op" :class="r.operatorStated ? '' : 'rr-dim'" x-text="r.operator"></small>
+          </span>
+          <span class="rr-spread__track" role="img" :aria-label="r.aria">
+            <i class="rr-spread__ax"></i>
+            <template x-if="it.rec"><i class="rr-spread__rec" :style="`left:${it.rec.x}%`"></i></template>
+            <i class="rr-spread__line" :style="`left:${r.l}%;width:${r.w}%`"></i>
+            <i class="rr-spread__ref" :style="`left:${it.ref.x}%`"></i>
+            <i class="rr-spread__dot" :style="`left:${r.x}%`"></i>
+            <span class="rr-spread__val" :class="r.dir === 'less' ? 'is-left' : ''" :style="`left:${r.x}%`" x-text="r.text"></span>
+          </span>
+          <p class="rr-spread__why"><template x-if="r.quote"><span>“<span x-text="r.quote"></span>”</span></template><template x-if="!r.quote"><span class="rr-dim">No reason given</span></template></p>
+        </li>
+      </template>
+    </ol>
+    <p class="rr-spread__key">
+      <span><i class="rr-spread__k rr-spread__k--ref" aria-hidden="true"></i><span x-text="`${it.refLabel}, ${it.ref.text}`"></span></span>
+      <span><i class="rr-spread__k rr-spread__k--more" aria-hidden="true"></i>More risk</span>
+      <span><i class="rr-spread__k rr-spread__k--less" aria-hidden="true"></i>Less risk</span>
+      <template x-if="it.rec"><span><i class="rr-spread__k rr-spread__k--rec" aria-hidden="true"></i><span x-text="`${it.recLabel}, ${it.rec.text}`"></span></span></template>
+    </p>
+  </div>
+</template>
+
+<!-- EXPLORER: a mix as a ring beside its table, one explorer on every page
+     (David, 9 Dec 2026). The table: Sleeve, Current weights, then each
+     recommendation, its change against the current weights beside its weight
+     (no Difference column). A sleeve under the pointer or in focus recedes the
+     rest and the ring's centre names it; with `drawer`, a click opens what the
+     sleeve holds as rows under it, in its colour, each its weight in the whole
+     portfolio (lib/sleeve-explorer.js, which reads the rows through
+     explorerRows() here).
+     it = { cls?, mixCls?, tableCls?, note?, link?: { href, label }, empty?, assetsCol?: true, drawer?: true,
+            ring: { svg, aria, total, centre },
+            cols: [{ label, tip }],
+            rows: [{ key, label, hue, pctText, holds?, note?, basisCol?,
+                     cells: [{ v, d?, dCls?, strong? }],
+                     assets?: [{ key, label, colour, sleeve, whole }] }],
+            foot?: { label, cells: [{ v }] } } -->
+<template data-part="explorer">
+  <div :class="it.cls || ''">
+    <div x-data="{ explorerRows() { return it.rows; } }">
+      <div class="rr-x mpf__mix" :class="it.mixCls || ''" x-data="sleeveExplorer()" @pointerleave="leave()" @keydown.escape.window="close()">
+        <figure class="rr-ring mpf__ring" :class="{ 'is-hot': active() }" @pointerover="overRing($event)" @pointerout="cancelIntent()" @click="clickRing($event)">
+          <span class="sv__wdonut-host" role="img" :aria-label="it.ring.aria" x-html="it.ring.svg" x-effect="active(); $nextTick(() => syncArcs($el))"></span>
+          <figcaption><b x-text="activeRow() ? activeRow().pctText : it.ring.total"></b><span x-text="activeRow() ? activeRow().label : it.ring.centre"></span></figcaption>
+        </figure>
+        <div>
+          <div class="rr-tablewrap rr-tablewrap--tips sn__cmp"><table class="rr-table mpf__targets rr-x__table" :class="it.tableCls || ''">
+            <thead><tr>
+              <th scope="col">Sleeve</th>
+              <template x-if="it.assetsCol"><th scope="col" class="rm-wide">Assets</th></template>
+              <template x-for="(c, i) in it.cols" :key="c.label"><th scope="col" class="q"><span class="rm-tip rm-tip--label" :class="i === it.cols.length - 1 ? 'rm-tip--end' : ''"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="c.label"></button><span class="rm-tip__bub" role="tooltip" x-text="c.tip"></span></span></th></template>
+            </tr></thead>
+            <!-- A sleeve is its own group: a click on it opens, inside the table
+                 and under its row, what it holds, each holding in the sleeve's
+                 own colour (David, 9 Dec 2026), never a second table below. -->
+            <template x-for="r in it.rows" :key="r.key">
+              <tbody class="rr-x__group" :id="it.drawer ? `sleeve-${r.key}` : null" :class="!it.drawer ? '' : pinned === r.key ? 'is-open' : folding === r.key ? 'is-folding' : ''">
+                  <tr :class="{ 'is-hot': active() === r.key, 'is-dim': active() && active() !== r.key }" @pointerenter="preview(r.key, $event)" @pointerleave="cancelIntent()" @click="toggle(r.key)">
+                  <th scope="row"><button type="button" class="rr-x__pick" :data-sleeve-btn="r.key" :aria-expanded="it.drawer ? (pinned === r.key ? 'true' : 'false') : null" :aria-pressed="it.drawer ? null : (pinned === r.key ? 'true' : 'false')" :aria-controls="it.drawer ? `sleeve-${r.key}` : null" @focus="preview(r.key)" @blur="leave()"><i class="sn__dot" data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="r.label"></span></button><template x-if="it.assetsCol && r.holds"><small class="mpf__holds-sm" x-text="r.holds"></small></template></th>
+                  <template x-if="it.assetsCol"><td class="mpf__holds rm-wide" x-text="r.holds || ''"></td></template>
+                  <template x-for="(c, i) in r.cells" :key="i"><td class="q"><span class="rr-x__cell"><template x-if="c.strong"><b x-text="c.v"></b></template><template x-if="!c.strong"><span x-text="c.v"></span></template> <template x-if="c.d"><span class="alp__mv rr-x__d" :class="c.dCls" x-text="c.d"></span></template></span></td></template>
+                </tr>
+                <!-- Drawn while the sleeve is open or folding shut: each row
+                     grows from no height (the .rr-x__fold grid), fading in one
+                     after the other, and folds away on close (lib/fold.js). A
+                     holding is its name and its weight in the whole portfolio,
+                     under the column it is a share of. -->
+                <template x-for="(a, ai) in (it.drawer && (pinned === r.key || folding === r.key) ? (r.assets || []) : [])" :key="a.key">
+                  <tr class="rr-x__sub" :style="`--i:${ai}`" :aria-hidden="pinned === r.key ? null : 'true'">
+                    <th scope="row"><div class="rr-x__fold"><div><span class="rr-x__subname"><i class="sn__dot" data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="a.label"></span></span></div></div></th>
+                    <template x-if="it.assetsCol"><td class="rm-wide"><div class="rr-x__fold"><div></div></div></td></template>
+                    <template x-for="(c, i) in r.cells" :key="i"><td class="q"><div class="rr-x__fold"><div><span class="rr-x__cell" x-text="i === (r.basisCol || 0) ? a.whole : ''"></span></div></div></td></template>
+                  </tr>
+                </template>
+                <template x-if="it.drawer && (pinned === r.key || folding === r.key) && !(r.assets || []).length">
+                  <tr class="rr-x__sub rr-x__subnote" :aria-hidden="pinned === r.key ? null : 'true'"><td :colspan="it.cols.length + (it.assetsCol ? 2 : 1)"><div class="rr-x__fold"><div>The weights name no holdings for this sleeve.</div></div></td></tr>
+                </template>
+              </tbody>
+            </template>
+            <template x-if="!it.rows.length"><tbody><tr><td class="rr-table__empty" :colspan="it.cols.length + (it.assetsCol ? 2 : 1)"><span class="rr-empty__t" x-text="it.empty || 'No weights yet'"></span></td></tr></tbody></template>
+            <template x-if="it.foot"><tfoot><tr><th scope="row" x-text="it.foot.label"></th><template x-if="it.assetsCol"><td class="rm-wide"></td></template><template x-for="(c, i) in it.foot.cells" :key="i"><td class="q"><b x-text="c.v"></b></td></template></tr></tfoot></template>
+          </table></div>
+          <template x-if="it.note"><p class="rr-note" x-text="it.note"></p></template>
+          <template x-if="it.link"><p class="mpf__more"><a class="rr-lnk" :href="it.link.href" x-text="it.link.label"></a></p></template>
+          <span class="rr-sr" role="status" x-text="status"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+

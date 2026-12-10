@@ -33,3 +33,18 @@ export const LISTED_SUBJECT_IDS = Object.freeze([ALLOCATION_SUBJECT_ID]);
 export function isListedSubject(id) {
   return !!id && LISTED_SUBJECT_IDS.includes(id);
 }
+
+// The name the site prints for a subject. The API names the model portfolio
+// "Robot Money Model Portfolio"; every page calls it "Model portfolio", as its
+// own page does, so a crumb, an eyebrow and a link never disagree (David, 7 Dec
+// 2026). Other subjects keep the name the API gives them.
+/** @param {string | null | undefined} id @param {string | null | undefined} [name] */
+export function subjectLabel(id, name) {
+  return id === ALLOCATION_SUBJECT_ID ? "Model portfolio" : (name || id || "");
+}
+
+// The same name inside a sentence: "on the model portfolio", never "on Model portfolio".
+/** @param {string | null | undefined} id @param {string | null | undefined} [name] */
+export function subjectInSentence(id, name) {
+  return id === ALLOCATION_SUBJECT_ID ? "the model portfolio" : (name || id || "");
+}

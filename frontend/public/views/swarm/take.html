@@ -1,10 +1,13 @@
-<!-- Public, server-verified swarm take receipt (issue #207), as a research
-     record (RM-121): a breadcrumb, the head, one hairline row of facts, the
-     take itself, then who signed it. The member's page and a session page
-     draw the same take in the shared card; this is its permanent address. -->
-<section class="cv cv--detail" x-data="swarmTakeReceipt()" data-swarm-take-receipt>
+<!-- A signed view at its permanent address (issue #207; RM-225, the 30 Nov
+     swarm handoff): who filed it and on which session, its weights against the
+     targets it was briefed with, its reasoning in its own words, the brief,
+     where it sat against the swarm and what the judge advised, and the
+     signature it verifies against. Every byte it signed shows once. A revision
+     is a new view at a new address: this one keeps its bytes and says a later
+     one exists. -->
+<section class="cv cv--detail tk" x-data="swarmTakeReceipt()" data-swarm-take-receipt>
   <div class="sv__body sv__body--narrow rr">
-    <p class="rm-visually-hidden" role="status" x-show="loading">Verifying take</p>
+    <p class="rm-visually-hidden" role="status" x-show="loading">Verifying the signed view</p>
     <div class="sv__skel" x-show="loading" aria-hidden="true">
       <div class="sv__skel-h"></div>
       <div class="sv__skel-cols">
@@ -12,47 +15,47 @@
       </div>
       <div class="sv__skel-card"></div>
     </div>
-    <template x-if="error && !loading">
-      <div class="rr-head"><p class="sv__error" x-text="error"></p><p class="rr-links"><a class="rr-lnk" href="/swarm">Swarm</a></p></div>
-    </template>
+    <!-- No view here, or none could be read: the page keeps its frame, a real
+         title, one line saying which, and the ways on. -->
+    <template x-if="error && !loading"><div x-part:missing="missingPart()"></div></template>
 
     <template x-if="!loading && take">
-      <article>
+      <article class="rr-in">
         <nav class="rr-crumbs" aria-label="Breadcrumb">
           <a href="/swarm">Swarm</a><span aria-hidden="true">/</span>
-          <a href="/swarm#members">Members</a><span aria-hidden="true">/</span>
-          <a :href="signerHref()" x-text="signer?.name || take.memberName"></a><span aria-hidden="true">/</span>
-          <span aria-current="page">Take</span>
+          <template x-if="session">
+            <span class="tk__part"><a :href="subjectHref()" x-text="subjectName()"></a><span aria-hidden="true">/</span><a :href="sessionHref()" x-text="sessionDay()"></a><span aria-hidden="true">/</span></span>
+          </template>
+          <template x-if="!session">
+            <span class="tk__part"><a :href="signerHref()" x-text="name()"></a><span aria-hidden="true">/</span></span>
+          </template>
+          <span aria-current="page" x-text="session ? name() : 'Signed view'"></span>
         </nav>
 
-        <header class="rr-head">
-          <p class="sv__eyebrow sv__eyebrow--quiet">Verification receipt</p>
-          <!-- The signer's name is the page's subject. The way to their record
-               is the breadcrumb, the Signer list and the record link, so the
-               title is not a fourth one. -->
-          <!-- A take's signer is an analyst: a judge files none. -->
-          <div class="rm-named">
-            <h1 class="sv__detail-title" x-text="signer?.name || take.memberName"></h1>
-            <span class="rm-role">Analyst</span>
+        <header class="rr-head rr-profile">
+          <!-- No aria-label: the h1 beside it carries the name. -->
+          <!-- The mark and the name are the way to the analyst's page. The mark
+               is a second door to the same place, so it stays out of the tab
+               order and the reading order. -->
+          <a class="sv__avatar sv__avatar--mark rr-profile__mark tk__mark" :href="signerHref()" tabindex="-1" aria-hidden="true" x-html="markHtml(72)"></a>
+          <div>
+            <!-- A view's signer is an analyst: a judge files none. -->
+            <div class="rm-named">
+              <h1 class="sv__detail-title"><a class="tk__name" :href="signerHref()" x-text="name()"></a></h1>
+              <span class="rm-role">Analyst</span>
+            </div>
+            <p class="rr-when" x-text="lede()"></p>
           </div>
-          <!-- A receipt with no filing time is not a receipt. -->
-          <p class="rr-when" x-show="take.receivedAt">
-            <span>Filed <time :datetime="take.receivedAt" x-text="[formatDate(take.receivedAt, 'short'), take.receivedAt ? new Date(take.receivedAt).toISOString().slice(11, 16) + ' UTC' : '', take.revision > 1 ? `revision ${take.revision}` : ''].filter(Boolean).join(' · ')"></time></span>
-          </p>
         </header>
 
-        <!-- The take in figures, as its card sets them: stance, confidence and
-             the signature's state (the seal's tip says what that state means). -->
+        <!-- The view in figures: its stance and confidence, the signature's
+             state (the seal's tip says what that state means), the subject and
+             session it was filed on, and who runs the analyst. -->
+        <!-- The strip, as every page's (views/_parts.html facts), with the
+             view's seal between its own facts and its session's. -->
         <div class="rr-meta">
-          <template x-if="take.stance">
-            <span class="rr-meta__i">Stance
-              <span class="sv__stance-badge" :style="stanceStyle(take.stance)"><i :style="`background:${stanceColor(take.stance)}`"></i><span x-text="take.stance"></span></span>
-            </span>
-          </template>
-          <template x-if="Number.isFinite(Number(take.confidence))">
-            <span class="rr-meta__i">Confidence <b x-text="fmtPct(take.confidence)"></b></span>
-          </template>
-          <span class="rr-meta__i">Signature
+          <span x-part:facts="leadFacts()"></span>
+          <span class="rr-meta__i"><span>Signature</span>
             <span class="sv__vfy rr-vfy" :class="{ 'sv__vfy--bad': !take.verified && !take.archival, 'sv__vfy--arch': take.archival }"
                   data-verified-badge :data-take-id="take.id" :data-verified-state="verifyLabel(take.verified, take.archival)"
                   tabindex="0" :aria-label="`${verifyLabel(take.verified, take.archival)}. ${verifyTip(take.verified, take.archival)}`">
@@ -64,11 +67,7 @@
               <span class="sv__vfy-tip" aria-hidden="true" x-text="verifyTip(take.verified, take.archival)"></span>
             </span>
           </span>
-          <!-- The subject it was about. The filed line above already dates it,
-               and the links below open its session. -->
-          <template x-if="session && subjectHref()">
-            <span class="rr-meta__i">Subject <a class="rr-lnk" :href="subjectHref()" x-text="session.subjectName || session.subjectId"></a></span>
-          </template>
+          <span x-part:facts="tailFacts()"></span>
         </div>
 
         <!-- SUPERSEDED, NOT REPLACED (issue #573, ADR D32). This URL still
@@ -78,98 +77,162 @@
              exists, and linking to it, keeps a receipt shared as proof of
              participation from silently changing meaning. -->
         <template x-if="supersededBy">
-          <p class="rr-note tk-superseded">A later revision of this take was filed in the same session. <a class="rr-lnk" :href="`/swarm/takes/${supersededBy?.id}`" x-text="`Revision ${supersededBy?.revision}`"></a></p>
+          <p class="rr-note tk__superseded">A later revision replaced this view. <a class="rr-lnk" :href="`/swarm/takes/${encodeURIComponent(supersededBy?.id || '')}`">Read the current one</a></p>
         </template>
 
-        <!-- The signed text, whole: a receipt shows every byte it verifies.
-             The member's proposed weights sit beside it as the ring the
-             subject and session pages draw, in the same place: the mix on the
-             left, the words on the right. Hovering or focusing a sleeve names
-             it in the ring's centre. -->
-        <section class="rr-sec" id="take" aria-labelledby="take-h" x-data="takeCard()">
-          <div class="rr-sec__head"><h2 class="rr-sec__h" id="take-h">The take</h2></div>
-          <div class="rr-split" :class="explorerRows().length ? 'rr-split--rule' : 'rr-split--one'">
-            <template x-if="explorerRows().length">
-              <div class="rr-x" x-data="sleeveExplorer()" @keydown.escape.window="close()" @pointerleave="leave()">
-                <div class="rr-mix">
-                  <figure class="rr-ring" @pointerover="overRing($event)" @pointerout="cancelIntent()" @click="clickRing($event)">
-                    <span class="sv__wdonut-host" role="img" :aria-label="`Proposed weights: ${explorerLabel()}`"
-                          x-html="explorerSvg()"
-                          x-effect="active(); $nextTick(() => syncArcs($el))"></span>
-                    <figcaption>
-                      <b x-show="activeRow()" x-text="activeRow() ? fmtPctTrim(activeRow().pct) : ''"></b>
-                      <span x-text="activeRow() ? activeRow().label : 'Proposed'"></span>
-                    </figcaption>
-                  </figure>
-                  <div class="rr-legend">
-                    <template x-for="r in explorerRows()" :key="r.key">
-                      <button type="button" class="rr-legend__row"
-                              :class="{ 'is-active': active() === r.key, 'is-zero': !r.pct, 'is-muted': active() && active() !== r.key }"
-                              :aria-pressed="pinned === r.key ? 'true' : 'false'"
-                              @pointerenter="preview(r.key, $event)" @pointerleave="cancelIntent()" @focus="preview(r.key)" @blur="leave()" @click="toggle(r.key)">
-                        <i data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i>
-                        <span><span class="rr-legend__l" x-text="r.label"></span></span>
-                        <b x-text="fmtPctTrim(r.pct)"></b>
-                      </button>
-                    </template>
-                  </div>
-                </div>
-              </div>
-            </template>
-            <div>
-              <div class="sv__take-body rr-prose" x-html="linkified(take.body || '')"></div>
-              <template x-if="memoHref(take.memoUrl)">
-                <a class="rr-lnk rr-take__act" :href="memoHref(take.memoUrl)" target="_blank" rel="noopener noreferrer">Read memo</a>
-              </template>
-            </div>
-          </div>
-        </section>
+        <!-- THE ANALYST REPORT (RM-225, 2 Dec), in three parts as an analyst
+             works: it reads and researches, weighs its reasons, and files its
+             weights. A part shows only what is served.
 
-        <!-- A memo the member hosted with us, when it says more than the take:
-             the backend can store the take's own text as its memo (memoIsEcho). -->
-        <template x-if="memo && !memoIsEcho()">
-          <section class="rr-sec" id="memo" aria-labelledby="memo-h">
-            <div class="rr-sec__head"><h2 class="rr-sec__h" id="memo-h" x-text="memo?.title || 'Memo'"></h2></div>
-            <div class="sv__take-body rr-prose" x-html="linkified(memo?.body || '')"></div>
+             PART ONE, READS AND RESEARCHES: its words, as filed, less its
+             Allocation lines (they go with its weights), and its memo. Its notes
+             on the regime and its lens sit under the brief they answer. -->
+        <template x-if="readsParts().length || memoHref(take.memoUrl) || (memo && !memoIsEcho())">
+          <section class="rr-sec" id="why" aria-labelledby="why-h">
+            <div class="rr-sec__head"><h2 class="rr-sec__h" id="why-h">The view</h2></div>
+            <!-- Its words, verbatim, in the frame every model's words take
+                 (.rr-said, David 8 Dec 2026): not the page's copy, theirs. -->
+            <template x-if="readsParts().length || (memo && !memoIsEcho())">
+              <div x-part:said="takeSaid()"></div>
+            </template>
+            <template x-if="memoHref(take.memoUrl)">
+              <a class="rr-lnk rr-take__act" :href="memoHref(take.memoUrl)" target="_blank" rel="noopener noreferrer">Read memo</a>
+            </template>
           </section>
         </template>
 
-        <!-- Who signed it: the identity the payload was signed over, and the key
-             it verifies against. -->
-        <section class="rr-sec" id="signer" aria-labelledby="signer-h">
-          <div class="rr-sec__head"><h2 class="rr-sec__h" id="signer-h">Signer</h2></div>
+        <!-- AGAINST THE SWARM: a view with no weights sits against the swarm
+             by stance, beside the judge's advice and the way to the judgement.
+             A view with weights carries the swarm recommendation and the
+             advice with its one table above (David, 8 Dec 2026). A session
+             still collecting has neither yet, and an old one with no swarm
+             stance and no judgement has nothing to set it against, so the
+             section is left out. It follows the view it compares (David,
+             8 Dec 2026). -->
+        <template x-if="published() && !averageRows().length && (swarmLean() || call())">
+          <section class="rr-sec" id="landed" aria-labelledby="landed-h">
+            <div class="rr-sec__head"><h2 class="rr-sec__h" id="landed-h">Against the swarm</h2></div>
+            <div class="rr-split rr-split--rule">
+              <div>
+                <dl class="rr-dl">
+                  <template x-if="take.stance">
+                    <div><dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="`${possessive(name())} stance`"></button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.stance"></span></span></dt><dd><span x-part:stance="$parts.analystStance(take.stance)"></span></dd></div>
+                  </template>
+                  <template x-if="swarmLean()">
+                    <div><dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="'Swarm stance'"></button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.swarmStance"></span></span></dt><dd><span x-part:stance="$parts.swarmStance(sessionRaw)"></span></dd></div>
+                  </template>
+                  <template x-if="signedViewsLine()">
+                    <div><dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="viewsWord()"></button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.signedViews"></span></span></dt><dd class="rr-mono" x-text="signedViewsLine()"></dd></div>
+                  </template>
+                </dl>
+              </div>
+              <div>
+                <div class="rr-advice">
+                  <p class="rr-advice__l"><span class="rr-advice__k" x-text="judgeLabel()"></span>
+                    <template x-if="call()">
+                      <span x-part:advice="{ call: call(), tip: true }"></span>
+                    </template>
+                    <template x-if="!call()"><span x-part:advice="{ call: null, tip: true }"></span></template>
+                  </p>
+                </div>
+                <template x-if="judgementLink()"><a class="rr-lnk" :href="judgementLink()">Read the judgement</a></template>
+              </div>
+            </div>
+          </section>
+        </template>
+
+        <!-- PART TWO, WEIGHS ITS REASONS: how much each part of its reasoning
+             counted, its feelings scores and its findings with citations. Not
+             served yet (#1811, RM-228): absent until it is. -->
+
+        <!-- PART THREE, FILES ITS WEIGHTS: its weights as a ring beside ONE
+             table (David, 8 Dec 2026): each sleeve's target in force when it
+             was filed, its weight, its weight minus the target, drawn
+             (lib/weight-change.js), and the swarm recommendation once the
+             session published one, trailing as context. The ring and the
+             table are one explorer (lib/sleeve-explorer.js) over the same
+             rows: a sleeve under the pointer, on the ring or in the table,
+             holds its colour while the rest recede and the ring's centre
+             names it; a click keeps it and opens what the targets hold there.
+             Weights with no brief to set them against (the archive's) show
+             alone. A view that proposes no weights (a portfolio review's) has
+             no such section. -->
+        <template x-if="hasWeights()">
+          <section class="rr-sec" id="mix" aria-labelledby="mix-h">
+            <div class="rr-sec__head"><h2 class="rr-sec__h" id="mix-h">Recommended weights</h2></div>
+            <div x-part:explorer="explorerPart()"></div>
+                <!-- The judge's advice on the session whose swarm recommendation
+                     the table carries, and the way to the judgement. -->
+                <template x-if="published() && averageRows().length">
+                  <p class="rr-advice__l tk__advice"><span class="rr-advice__k" x-text="judgeLabel()"></span>
+                    <span x-part:advice="{ call: call(), tip: true }"></span>
+                    <template x-if="judgementLink()"><a class="rr-meta__lnk" :href="judgementLink()">Read the judgement</a></template>
+                  </p>
+                </template>
+          </section>
+        </template>
+
+        <!-- THE BRIEFING: the whole brief the session handed every analyst,
+             as the session page draws it (the brief part, David, 9 Dec 2026):
+             the regime, the weights handed and the rest of the brief. -->
+        <template x-if="briefShown()">
+          <section class="rr-sec" id="read" aria-labelledby="read-h">
+            <div class="rr-sec__head"><h2 class="rr-sec__h" id="read-h">The briefing</h2></div>
+            <div x-part:brief="briefPart()"></div>
+          </section>
+        </template>
+
+
+        <!-- THE SIGNATURE: the key the payload verifies against, and the record. -->
+        <section class="rr-sec" id="signature" aria-labelledby="signature-h">
+          <div class="rr-sec__head"><h2 class="rr-sec__h" id="signature-h">Signature</h2></div>
           <dl class="rr-dl">
-            <div><dt>Member</dt><dd><a :href="signerHref()" x-text="signer?.name || take.memberName"></a></dd></div>
-            <div><dt>Member id</dt><dd class="rr-mono" x-text="signer?.id || take.memberId"></dd></div>
-            <div><dt>Public key fingerprint</dt><dd class="rr-mono tk-fp" x-text="signer?.publicKeyFingerprint || 'Unavailable'"></dd></div>
+            <div><dt>Signature</dt><dd>
+              <span class="sv__vfy rr-vfy" :class="{ 'sv__vfy--bad': !take.verified && !take.archival, 'sv__vfy--arch': take.archival }"
+                    tabindex="0" :aria-label="`${verifyLabel(take.verified, take.archival)}. ${verifyTip(take.verified, take.archival)}`">
+                <svg class="sv__vfy-mark" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="1.4" y="1.4" width="13.2" height="13.2" stroke="currentColor" stroke-width="1.2"/>
+                  <path :d="verifyPath(take.verified, take.archival)" stroke="currentColor" stroke-width="1.7" stroke-linecap="square"/>
+                </svg>
+                <span class="sv__vfy-label" x-text="verifyLabel(take.verified, take.archival)"></span>
+                <span class="sv__vfy-tip" aria-hidden="true" x-text="verifyTip(take.verified, take.archival)"></span>
+              </span>
+              <template x-if="!take.verified && !take.archival">
+                <p class="rr-note tk__bad">The signature does not match this analyst's key. The view stays on the record.</p>
+              </template>
+            </dd></div>
+            <div><dt>Key fingerprint</dt><dd>
+              <template x-if="fingerprint()">
+                <span class="tk__fp"><span class="rr-mono" :title="fingerprint()" x-text="shortFingerprint()"></span>
+                  <button type="button" class="rr-copy" :data-copy="fingerprint()" aria-label="Copy the full key fingerprint">
+                    <span data-copy-label>Copy</span>
+                  </button>
+                </span>
+              </template>
+              <template x-if="!fingerprint()"><span class="rr-dim">Unavailable</span></template>
+            </dd></div>
+            <div><dt>Member id</dt><dd class="rr-mono tk__id" x-text="signer?.id || take.memberId"></dd></div>
+            <div><dt>Record</dt><dd class="tk__rec">
+              <template x-if="recordHref()"><a class="rr-lnk" :href="recordHref()" target="_blank" rel="noopener" x-text="take?.archival ? 'View JSON' : 'Signed view JSON'">Signed view JSON</a></template>
+              <a class="rr-lnk" href="/docs/investment-swarm/how-it-works">See how verification works</a>
+            </dd></div>
           </dl>
         </section>
 
-        <!-- Where a reader goes next: the member's record, the swarm, and how
-             a signature is checked. -->
-        <nav class="rr-recnav rr-recnav--flow" aria-label="Related">
-          <a :href="signerHref()" x-text="`${signer?.name || take.memberName}'s record`"></a>
-          <template x-if="sessionId"><a :href="sessionHref()">The session</a></template>
-          <a href="/swarm">The swarm</a>
-          <a href="/docs/investment-swarm/how-it-works">How verification works</a>
+        <!-- Where a reader goes next: its views either side on this subject,
+             its record, and the session's other views. -->
+        <nav class="rr-recnav" aria-label="Other views">
+          <template x-if="neighbour('older')"><a class="tk__prev" :href="neighbour('older').href" x-text="`← ${name()}, ${neighbour('older').day}`"></a></template>
+          <template x-if="!neighbour('older')"><span></span></template>
+          <span class="tk__mid">
+            <a :href="trackHref()" x-text="`${possessive(name())} track record`"></a>
+            <template x-if="sessionHref()"><a :href="`${sessionHref()}#takes`" x-text="otherViews() ? `The other ${otherViews()} ${otherViews() === 1 ? 'view' : 'views'}` : 'The session'"></a></template>
+          </span>
+          <template x-if="neighbour('newer')"><a class="tk__next" :href="neighbour('newer').href" x-text="`${name()}, ${neighbour('newer').day} →`"></a></template>
+          <template x-if="!neighbour('newer')"><span></span></template>
         </nav>
       </article>
     </template>
 
-    <!-- See assets/js/app/lib/swarm-disclaimer.js: one string, every swarm
-         surface, production's wording verbatim. -->
-    <section class="rm-disclaimer" role="note" aria-label="Disclaimer" x-data="swarmDisclaimer()">
-      <p class="rm-disclaimer__label">Disclaimer</p>
-      <p class="rm-disclaimer__body" x-text="text"></p>
-    </section>
   </div>
-
-  <style>
-    /* The column's width, as a take card's text runs: no measure cap of its own. */
-    #take .sv__take-body { max-width: none; }
-    .tk-superseded { margin: 1.25rem 0 0; font-size: 0.875rem; }
-    /* A fingerprint is one unbreakable token; on a phone it wraps anywhere
-       rather than widening the page. */
-    .tk-fp { overflow-wrap: anywhere; white-space: normal; }
-  </style>
 </section>

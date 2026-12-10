@@ -80,8 +80,11 @@ describe("Market context: the composite row's dot", () => {
     expect(r.find((x) => x.key === "macro")?.dot).toBe("risk_off");
     expect(r.find((x) => x.key === "onchain")?.dot).toBe("risk_on");
   });
-  test("both Market context templates colour the dot by r.dot", () => {
-    for (const f of ["frontend/public/views/regime.html", "frontend/public/views/swarm/session.html"]) {
+  // The session page lost its Market context panel to the briefing (RM-225),
+  // which shows the regime as words with no dot, so the regime page's is the
+  // one template left to hold to this.
+  test("the Market context template colours the dot by r.dot", () => {
+    for (const f of ["frontend/public/views/regime.html"]) {
       const html = readFileSync(join(root, f), "utf8");
       expect(html).toContain("regimeColor(r.dot)");
       expect(html).not.toContain("regimeColor(r.regime)");
