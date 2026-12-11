@@ -420,7 +420,15 @@ export function renderJudgePrompt(input: JudgeInput): string {
 // enough takes behind it is arithmetic against a recorded threshold, so it is
 // computed here and merged over whatever the model said. The model may ADD
 // concerns; it may not talk a two-take session into looking well supported.
-export function releaseSafety(input: JudgeInput, modelConcerns: string[]): JudgeReleaseSafety {
+//
+// ABOVE THE THRESHOLD THE ADVICE IS THE MODEL'S OWN CALL (issue 1771, D101,
+// amending D42). A concern is published beside the advice; it does not turn
+// the model's `safe` into `hold`. Only thin support overrides the call.
+export function releaseSafety(
+  input: JudgeInput,
+  modelRelease: JudgeReleaseSafety["release"],
+  modelConcerns: string[],
+): JudgeReleaseSafety {
   const takeCount = input.takes.length;
   const thin = takeCount < input.minTakes;
   const concerns = [...modelConcerns];
@@ -430,7 +438,7 @@ export function releaseSafety(input: JudgeInput, modelConcerns: string[]): Judge
     );
   }
   return {
-    release: thin || concerns.length > 0 ? "hold" : "safe",
+    release: thin || modelRelease === "hold" ? "hold" : "safe",
     thinly_supported: thin,
     take_count: takeCount,
     min_takes: input.minTakes,
@@ -646,5 +654,5 @@ export function parseJudgeResponse(raw: string, input: JudgeInput, drops: JudgeD
   // record that as a concern rather than dropping the signal.
   if (safety.release === "hold" && concerns.length === 0) concerns.push("Judge withheld release without naming a specific concern.");
 
-  return { rationale, disagreements, release_safety: releaseSafety(input, concerns) };
+  return { rationale, disagreements, release_safety: releaseSafety(input, safety.release, concerns) };
 }
