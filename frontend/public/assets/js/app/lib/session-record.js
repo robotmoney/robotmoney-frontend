@@ -797,16 +797,8 @@ export function sessionRecord() {
       if (this.outcomeUndecided()) return "";
       return this.appliedOn() ? "Updated" : "Unchanged";
     },
-    // The right column of a session not published: when it will be, while
-    // that is still to come; a session past its window and never published
-    // promises nothing.
+    // The right column of a session not published.
     unpublishedWord() { return this.phaseNow()?.key === "closed" ? "Not published" : "Not published yet"; },
-    unpublishedLine() {
-      const self = /** @type {any} */ (this);
-      if (this.phaseNow()?.key === "closed") return "";
-      const at = self.session?.windowClosesAt;
-      return at ? `Published with the judge's advice after the window closes, ${dayTime(at)}.` : "Published with the judge's advice once the window closes.";
-    },
     // The judge's call on this session, Update or Hold; null without one.
     // The advice the page shows: the judgement it names, else the one the
     // recommendation carries.
@@ -994,6 +986,9 @@ export function sessionRecord() {
           mark: self.memberMark(t.memberKeyFingerprint || t.memberId, v.name, 24, m?.avatar?.path, m?.handle),
           stance: v.stance, confidence: v.confidence,
           weights: cols.length ? v.weights.map((/** @type {any} */ w) => ({ key: w.key, v: w.v, text: self.pctOf(w.v) })) : [],
+          // Whether the view filed weights at all: an empty bar says so even
+          // where no view did and the table has no sleeve columns (Aug 3).
+          filed: Object.keys(weightMap(t.weights) || {}).length > 0,
           seal: partHelpers.seal(t, self, v.href || null), view: v.href ? { href: v.href } : null,
         };
       });
@@ -1263,8 +1258,7 @@ export function sessionRecord() {
       else for (const r of h?.rows || []) w[r.bucket] = r.target;
       const lastChange = lastChangeLink(this.subjectList.map((/** @type {any} */ r) => modelSession(r)), at, w);
       if (!this.isPublished()) {
-        const line = this.unpublishedLine();
-        return partHelpers.decision({ state: partHelpers.decisionState(this.phaseNow()), weights: "Unchanged", lastChange, notes: line ? [{ text: line }] : [], cls: "sn__judgecol" });
+        return partHelpers.decision({ state: partHelpers.decisionState(this.phaseNow()), weights: "Unchanged", lastChange, cls: "sn__judgecol" });
       }
       const j = self.judge();
       const by = self.session?.swarmRecommendation?.judge?.judged_by_member_id || self.session?.swarmRecommendation?.judge?.judged_by;
@@ -1274,8 +1268,8 @@ export function sessionRecord() {
       return partHelpers.decision({
         state: "published", cls: "sn__judgecol",
         judge: j?.name ? { name: j.name, href: by ? self.memberHref(by) : null } : null,
+        // The way to the judgement is the judgement block's, right below.
         call: self.judgeCall(), weights: this.outcomeWord(), lastChange, notes,
-        judgementHref: j?.page || null,
       });
     },
     // The judgement, as the judgement part draws it here and on the
@@ -1289,6 +1283,8 @@ export function sessionRecord() {
         call: self.judgeCall(), rationale: this.judgeRationale(),
         splits: self.judgeQuestions().map((/** @type {any} */ q) => ({ key: q.key, topic: q.topic, named: self.namedViews(q) })),
         concerns,
+        // A teaser here (David, 11 Dec 2026): the whole judgement is its page.
+        teaser: { href: j?.page || null },
       };
     },
     // The views table draws a column per sleeve when the views carry weights

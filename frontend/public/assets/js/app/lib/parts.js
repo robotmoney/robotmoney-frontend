@@ -279,7 +279,10 @@ export const partHelpers = {
     /** @type {any[]} */
     const rows = [];
     if (o.session) rows.push({ k: o.session.live ? "Session in progress" : "Latest published session", tip: o.session.live ? t.liveSession : t.latestSession, v: o.session.date, href: o.session.href });
+    // While a session collects or is judged, the rows still to come keep
+    // their place, empty (David, 11 Dec 2026): no sentence saying when.
     if (o.judge?.name) rows.push({ k: "Judge", tip: t.judge, v: o.judge.name, href: o.judge.href });
+    else if (pending) rows.push({ k: "Judge", tip: t.judge, v: "–", dim: true });
     if (pending) rows.push({ k: "Judge advised", tip: t.pending, advice: { key: "pending", label: "Pending" } });
     else if (o.state === "held") rows.push({ k: "Judge advised", tip: NO_JUDGEMENT_TIP, v: "–", dim: true });
     else if (o.state === "closed") rows.push({ k: "Judge advised", tip: t.closed, v: "Not published", dim: true });
@@ -287,7 +290,7 @@ export const partHelpers = {
     if (o.stance) rows.push({ k: "Swarm stance", tip: t.swarmStance, stance: o.stance });
     if (o.views) rows.push({ k: "Signed views", tip: t.signedViews, v: o.views, num: true });
     // "" keeps the row, blank, while the outcome is still to be known.
-    if (o.weights != null && !pending) rows.push({ k: "Current weights", tip: t.currentWeights, v: o.weights });
+    if (o.weights != null) rows.push({ k: "Current weights", tip: t.currentWeights, v: pending ? "–" : o.weights, dim: pending });
     if (o.lastChange) rows.push({ k: "Last weights change", tip: t.lastChange, v: o.lastChange.date, href: o.lastChange.href });
     return { cls: o.cls || "", rows, notes: o.notes || [], said: o.said || null, link: o.judgementHref ? { href: o.judgementHref, label: "Read judgement" } : null };
   },

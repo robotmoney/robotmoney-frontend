@@ -191,9 +191,12 @@ test("decision: one labelled row each, every label with its tip, the badges plai
 test("decision: the states, collecting, no judgement, held and closed", async ({ page }) => {
   await harness(page);
   const live = page.locator("#dec-live .rr-decide__dl > div");
-  await expect(live.locator("dt button")).toHaveText(["Session in progress", "Judge advised", "Signed views"]);
-  await expect(live.nth(1).locator(".rr-advice-badge--pending")).toHaveText("Pending");
-  await expect(live.nth(1).locator("dt .rm-tip__bub")).toHaveText(/^The judge reads every signed view/);
+  // The rows still to come keep their place, empty (David, 11 Dec 2026).
+  await expect(live.locator("dt button")).toHaveText(["Session in progress", "Judge", "Judge advised", "Signed views", "Current weights"]);
+  await expect(live.nth(1).locator("dd")).toHaveText("–");
+  await expect(live.nth(4).locator("dd")).toHaveText("–");
+  await expect(live.nth(2).locator(".rr-advice-badge--pending")).toHaveText("Pending");
+  await expect(live.nth(2).locator("dt .rm-tip__bub")).toHaveText(/^The judge reads every signed view/);
   await expect(page.locator("#dec-none .sbj__chip-none")).toHaveText("No judgement");
   await expect(page.locator("#dec-held dd")).toHaveText("–");
   await expect(page.locator("#dec-held .rr-note")).toHaveText("Too few views.");

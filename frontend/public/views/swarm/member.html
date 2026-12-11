@@ -366,7 +366,7 @@
                           </td>
                           <!-- On a phone the headings go, so each count carries its unit. -->
                           <td class="q mb__cnt"><span x-text="concernCount(j) ?? '–'"></span><span class="mb__unit" x-text="concernCount(j) === 1 ? ' concern' : ' concerns'"></span></td>
-                          <td class="q mb__cnt"><span x-text="viewsRead(j) ?? '–'"></span><span class="mb__unit" x-text="viewsRead(j) === 1 ? ' view read' : ' views read'"></span></td>
+                          <td class="q mb__cnt"><span x-text="viewsReadText(j)"></span><span class="mb__unit" x-text="viewsRead(j) === 1 ? ' view read' : ' views read'"></span></td>
                           <td class="q"><a class="rr-lnk" :href="judgementHref(j)" :aria-label="`Read judgement of ${fmtDayL(j.sessionOpenedAt || j.sessionDate)} on ${subjectInSentenceOf(j)}`" target="_blank" rel="noopener">Read judgement</a></td>
                         </tr>
                       </template>

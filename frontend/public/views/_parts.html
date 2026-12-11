@@ -81,8 +81,10 @@
      the views it read beside it.
      it = { title, level?, by, call: { key, label } | null, rationale, noRationale,
             splits: [{ key, topic, named: [{ key, name, href }] }],
-            concerns: [string], cls? }
-     A section with nothing in it is left out, not announced (David, 11 Dec). -->
+            concerns: [string], cls?, teaser?: { href } }
+     A section with nothing in it is left out, not announced (David, 11 Dec).
+     `teaser` (the session page, David, 11 Dec): the rationale's first lines
+     and the concerns, then the way to the whole judgement; no splits. -->
 <template data-part="judgement">
   <div class="sbj__memo-main rr-jg" :class="it.cls || ''" role="group" :aria-label="it.title">
     <header class="sbj__memo-head">
@@ -94,10 +96,10 @@
     </header>
     <div class="sbj__memo-body">
       <template x-if="it.rationale">
-        <div class="sv__take-body rr-prose rr-jg__rat"><p class="sn__said" x-text="it.rationale"></p></div>
+        <div class="sv__take-body rr-prose rr-jg__rat" :class="it.teaser ? 'rr-jg__rat--teaser' : ''"><p class="sn__said" x-text="it.rationale"></p></div>
       </template>
       <template x-if="!it.rationale && it.noRationale"><p class="sbj__wait-t" x-text="it.noRationale"></p></template>
-      <template x-if="it.splits.length"><section class="sbj__memo-sec rr-jg__splits">
+      <template x-if="!it.teaser && it.splits.length"><section class="sbj__memo-sec rr-jg__splits">
         <p class="sbj__memo-sh" role="heading" :aria-level="(it.level || 2) + 1">Where the analysts split<b x-text="it.splits.length || ''"></b></p>
         <template x-if="it.splits.length">
           <ul class="sbj__rec-list jg__splits">
@@ -118,6 +120,7 @@
           <ul class="sbj__rec-list"><template x-for="(c, i) in it.concerns" :key="i"><li x-text="c"></li></template></ul>
         </template>
       </section></template>
+      <template x-if="it.teaser?.href"><a class="rr-lnk rr-jg__more" :href="it.teaser.href" target="_blank" rel="noopener">Read judgement</a></template>
     </div>
   </div>
 </template>
@@ -364,7 +367,7 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
           <tr :data-view="r.key">
             <th scope="row">
               <span class="sn__name"><a class="sv__avatar sv__avatar--mark" :href="r.href" :aria-label="r.name" x-html="r.mark"></a><a class="rr-lnk" :href="r.href" x-text="r.name"></a></span>
-              <template x-if="r.seal.state !== 'verified'">
+              <template x-if="r.seal.state !== 'verified' && !r.seal.arch">
                 <a class="sv__vfy rr-vfy sn__vfy" :href="r.seal.href || undefined" :class="{ 'sv__vfy--bad': r.seal.bad, 'sv__vfy--arch': r.seal.arch }"
                    data-verified-badge :data-take-id="r.seal.takeId" :data-verified-state="r.seal.state" tabindex="0" :aria-label="`${r.seal.state}. ${r.seal.tip}`">
                   <svg class="sv__vfy-mark" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1.4" y="1.4" width="13.2" height="13.2" stroke="currentColor" stroke-width="1.2"/><path :d="r.seal.path" stroke="currentColor" stroke-width="1.7" stroke-linecap="square"/></svg>
@@ -373,7 +376,7 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
                 </a>
               </template>
             </th>
-            <td class="sn__mixcell"><template x-if="it.cols.length && (r.weights || []).some((w) => w.v > 0)"><span class="rr-wbar" role="img" :aria-label="$parts.mixLabel(it.cols, r.weights)"><template x-for="g in $parts.mix(it.cols, r.weights)" :key="g.key"><span class="rr-wbar__s" data-mark="series" :style="`flex-grow:${g.v};background:${g.hue}`" :data-tip="g.tip"><b x-text="g.label"></b></span></template></span></template><template x-if="it.cols.length && !(r.weights || []).some((w) => w.v > 0)"><span class="rr-wbar rr-wbar--none"><span>No weights filed</span></span></template></td>
+            <td class="sn__mixcell"><template x-if="it.cols.length && (r.weights || []).some((w) => w.v > 0)"><span class="rr-wbar" role="img" :aria-label="$parts.mixLabel(it.cols, r.weights)"><template x-for="g in $parts.mix(it.cols, r.weights)" :key="g.key"><span class="rr-wbar__s" data-mark="series" :style="`flex-grow:${g.v};background:${g.hue}`" :data-tip="g.tip"><b x-text="g.label"></b></span></template></span></template><template x-if="r.filed === false || (it.cols.length && !(r.weights || []).some((w) => w.v > 0))"><span class="rr-wbar rr-wbar--none"><span>No weights filed</span></span></template></td>
             <td class="sn__st"><template x-if="r.stance"><span x-part:stance="$parts.analystStance(r.stance)"></span></template></td>
             <td class="q sn__wide" x-text="r.confidence"></td>
             <td class="q sn__read"><template x-if="r.view"><a class="rr-lnk" :href="r.view.href" :aria-label="r.view.aria || null" data-take-permalink target="_blank" rel="noopener">Read view</a></template></td>

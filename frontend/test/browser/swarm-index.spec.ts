@@ -695,10 +695,11 @@ test("the model portfolio's session in progress holds the live strip; a retired 
   // subject page's lead is: the ring and table the mean of the views so
   // far, the panel the session in progress with the judge still to advise.
   const dec = page.locator("#model .rr-decide__dl > div");
-  await expect(dec.locator("dt button")).toHaveText(["Session in progress", "Judge advised", "Swarm stance", "Signed views", "Last weights change"]);
+  await expect(dec.locator("dt button")).toHaveText(["Session in progress", "Judge", "Judge advised", "Swarm stance", "Signed views", "Last weights change"]);
   await expect(dec.nth(0).locator("dd a")).toHaveAttribute("href", "/swarm/sessions/sess-live");
-  await expect(dec.nth(1).locator(".rr-advice-badge--pending")).toHaveText("Pending");
-  await expect(dec.nth(2).locator(".sv__stance-badge")).toHaveText("cautious");
+  await expect(dec.nth(1).locator("dd")).toHaveText("–");
+  await expect(dec.nth(2).locator(".rr-advice-badge--pending")).toHaveText("Pending");
+  await expect(dec.nth(3).locator(".sv__stance-badge")).toHaveText("cautious");
   await expect(page.locator("#model .mpf__targets tbody tr").first().locator("td").last()).toHaveText(/^55\.0%/);
   await expect(page.locator("#model .mpf__targets thead .rm-tip__bub").last()).toHaveText(/^So far/);
   await expect(page.locator("#model")).not.toContainText("Latest published session");

@@ -290,7 +290,7 @@ test("a session still collecting leads with the live strip and the mean so far a
   await expect(rows.nth(3).locator("th, td")).toHaveText(["Gold", "14.0%", "14.0% –"]);
   // The judge's call waits for the window: the session in progress, Pending,
   // the stance and views so far, the weights' last change.
-  await expect(lead.locator(".sma__call .rr-decide__dl dt button")).toHaveText(["Session in progress", "Judge advised", "Swarm stance", "Signed views", "Last weights change"]);
+  await expect(lead.locator(".sma__call .rr-decide__dl dt button")).toHaveText(["Session in progress", "Judge", "Judge advised", "Swarm stance", "Signed views", "Current weights", "Last weights change"]);
   // Pending is a badge, as Hold and Update are (David, 8 Dec 2026).
   await expect(lead.locator('.sma__call [data-k="Judge advised"] .rr-advice-badge--pending')).toHaveText("Pending");
   await expect(lead.locator('.sma__call [data-k="Signed views"] dd')).toHaveText("2/5");

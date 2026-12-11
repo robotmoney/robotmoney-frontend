@@ -452,17 +452,15 @@ test("a date the static archive DOES cover is read from the API, not from the ch
 
 // DEFECT 3. An archived view was never member-signed: it is labelled archived,
 // never described as a failed signature check.
-test("an archival view is labelled archived and never described as a failed signature check", async ({ page }) => {
+test("an archival view carries no seal in the views table, and never the failed-check wording", async ({ page }) => {
   await mockSessionApi(page, { session: positionSession("2026-06-26", "robotmoney-vault", "Robot Money Vault"), allocation: ALLOCATION });
   await page.goto("/swarm/2026-06-26/robotmoney-vault");
+  await expect(page.locator("#takes tbody tr").first()).toBeVisible();
 
-  const badge = page.locator("[data-verified-badge][data-take-id='take-athena']");
-  await expect(badge).toHaveAttribute("data-verified-state", "archived");
-  const label = await badge.getAttribute("aria-label");
-  expect(label).toContain("filed before members signed");
-  expect(label).not.toContain("did not check out");
-  await expect(badge).toHaveClass(/sv__vfy--arch/);
-  await expect(badge).not.toHaveClass(/sv__vfy--bad/);
+  // "Archived" under every name added nothing (David, 11 Dec 2026): the row
+  // shows a seal only when a signature failed.
+  await expect(page.locator("[data-verified-badge][data-take-id='take-athena']")).toHaveCount(0);
+  await expect(page.locator("#takes")).not.toContainText("did not check out");
   // Each view's seal is in its row; the facts row holds label and value
   // pairs only (David, 9 Dec 2026).
   await expect(page.locator(".rr-meta .sn__seal")).toHaveCount(0);
@@ -546,9 +544,12 @@ test("an open session draws the mean of the views filed so far as its ring, agai
   });
   await page.goto("/swarm/2026-06-26/robotmoney-allocation");
 
-  // The judge's call waits on the window: the Pending badge, and when it lands.
+  // The judge's call waits on the window: the Pending badge, and the rows
+  // still to come kept, empty, with no sentence about when (David, 11 Dec).
   await expect(outcome(page).locator(".sn__call .rr-advice-badge--pending")).toHaveText(/pending/i);
-  await expect(outcome(page).locator(".sn__call")).toContainText("Published with the judge's advice after the window closes");
+  await expect(outcome(page).locator(".sn__call")).not.toContainText("Published with the judge's advice");
+  await expect(outcome(page).locator('.rr-decide [data-k="Judge"] dd')).toHaveText("–");
+  await expect(outcome(page).locator('.rr-decide [data-k="Current weights"] dd')).toHaveText("–");
   await expect(outcome(page).locator('.rr-decide [data-k="Last weights change"] dd')).toHaveText("Jun 2, 2026");
   const mix = outcome(page).locator(".sn__mix");
   await expect(mix.locator(".rr-ring figcaption")).toHaveText(/^100%\s*Swarm recommendation$/);
@@ -1468,10 +1469,10 @@ test("the risk each view takes is not drawn once the covariance has moved past t
   await expect(page.locator("#views .rr-said")).toHaveCount(0);
   const jg = page.locator(".sn__judgement .rr-jg");
   await expect(jg.locator(".sbj__memo-by")).toHaveText(/^Verbatim from .+, an AI judge/);
-  await expect(jg.locator(".rr-jg__splits li > span").first()).toHaveText("Equity sizing");
-  await expect(jg).not.toContainText("The next factor reading.");
-  // The views it named, in the page's voice: the page has no "it".
-  await expect(jg.locator(".jg__named").first()).toHaveText(/^\s*Named:\s*Ana\.\s*$/);
+  // A teaser (David, 11 Dec 2026): the rationale and concerns, then the way
+  // to the whole judgement; the splits are the judgement page's.
+  await expect(jg.locator(".rr-jg__splits")).toHaveCount(0);
+  await expect(jg.locator(".rr-jg__rat--teaser")).toHaveCount(await jg.locator(".rr-jg__rat").count());
 });
 
 test("each analyst's view in a row: stance, weights and its words", async ({ page }) => {

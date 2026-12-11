@@ -140,13 +140,12 @@ test("a session one judge worked on: its call, its reasons once each, its questi
   // Its concerns are its words, in the judgement's own frame: the whole
   // judgement opens from its brief (David, 9 Dec 2026).
   await expect(page.locator(".sn__judgement .rr-jg__concerns li")).toHaveText(["The takes do not address the brief's liquidity question."]);
-  await expect(col.locator("a", { hasText: "Read judgement" })).toHaveAttribute("href", "/swarm/judgements/41");
-  // Small, as a link beside figures is (David, 9 Dec 2026).
-  await expect(col.locator("a", { hasText: "Read judgement" })).toHaveClass(/rr-meta__lnk/);
-  // Its question, in its own words, in the same frame; what would settle it
-  // is the judgement page's. Its rationale is here whatever it advised, and
-  // its first sentence leads as the judgement in brief (David, 9 Dec 2026).
-  await expect(page.locator(".sn__judgement .rr-jg__splits li > span").first()).toHaveText(DISAGREEMENT.topic);
+  // The way to the whole judgement is the judgement block's, once (David, 11 Dec 2026).
+  await expect(col.locator("a", { hasText: "Read judgement" })).toHaveCount(0);
+  await expect(page.locator(".sn__judgement a", { hasText: "Read judgement" })).toHaveAttribute("href", "/swarm/judgements/41");
+  // Its questions are the judgement page's; here, a teaser of its rationale
+  // whatever it advised (David, 11 Dec 2026).
+  await expect(page.locator(".sn__judgement .rr-jg__splits")).toHaveCount(0);
   await expect(page.locator("#outcome .sn__judgement .rr-jg__rat .sn__said")).toHaveText(THEMIS_PROSE);
 
   // The outcome names the judge, so the facts row does not say it again.
@@ -218,7 +217,8 @@ test("the judgement routes answering 404: the judge the recommendation names sta
   const col = judgeCol(page);
   await expect(col.locator('[data-k="Judge"] dd')).toHaveText("Themis");
   await expect(col.locator(".sn__thin")).toHaveText("3 signed views, below the minimum of 4.");
-  await expect(page.locator(".sn__judgement .rr-jg__splits li").first()).toBeVisible();
+  // A teaser on the session page: the splits are the judgement page's.
+  await expect(page.locator(".sn__judgement .rr-jg__splits")).toHaveCount(0);
   await expect(col.locator("a", { hasText: "Read judgement" })).toHaveCount(0);
   await expect(page.locator('a[href^="/swarm/judgements/"]')).toHaveCount(0);
   await noSafe(page);
@@ -269,7 +269,8 @@ test("a judgement's own page: who advised what, why, in its own words, the views
 
   const fact = (k: string) => page.locator(".rr-meta .rr-meta__i", { hasText: k });
   await expect(fact("Session").locator("a")).toHaveAttribute("href", `/swarm/sessions/${S1}`);
-  await expect(fact("Views read").locator("b")).toHaveText("3");
+  // Of the analysts seated (David, 11 Dec 2026).
+  await expect(fact("Views read").locator("b")).toHaveText("3/6");
 
   // The judgement part (David, 11 Dec 2026): the advice at its corner, a
   // byline that says a model wrote it, the rationale in the quiet voice, then
@@ -751,7 +752,10 @@ test("a signed view on the model portfolio: its weights against the targets in f
   await expect(page.locator("#mix .rr-said")).toHaveCount(0);
   expect(await page.locator("#why, #mix").evaluateAll((els) => els.map((e) => e.id))).toEqual(["why", "mix"]);
   const read = page.locator("#read");
-  await expect(read.locator(".rr-dl").first().locator("dd")).toHaveText(["Neutral", "0.336", "Risk-off", "Neutral", "Neutral"]);
+  await expect(read.locator(".rr-brief__mk [data-k] .rr-brief__v")).toHaveText(["Neutral", "0.336", "Risk-off", "Neutral", "Neutral"]);
+  // The strip states the regime and composite it was handed, as every strip does.
+  await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Regime/ }).locator("b")).toHaveText("Neutral");
+  await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Composite/ }).locator("b")).toHaveText("0.336");
   // The day the weights were set, as the session page words it: the brief is
   // one part on both pages (David, 9 Dec 2026).
   await expect(read.locator(".rr-note").filter({ hasText: /^Last weights change/ })).toHaveText("Last weights change: Nov 4, 2026.");
@@ -855,7 +859,7 @@ test("a sleeve only the swarm recommendation holds opens its own breakdown on a 
 // (lib/session-brief.js factorIn): a v0 session's reading averaged equity
 // factor in, a live reading before 21 Nov averaged macro and on-chain only.
 test("a signed view defines the composite as its session page does: equity factor in on v0, out on a live session before 21 Nov", async ({ page }) => {
-  const tip = page.locator("#read .rr-dl dt").filter({ hasText: "Composite" }).locator(".rm-tip__bub");
+  const tip = page.locator("#read .sn__comp .rm-tip__bub");
   const routes: Record<string, unknown> = viewRoutes();
   const v0 = viewSession();
   v0.date = "2026-08-03";

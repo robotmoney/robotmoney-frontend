@@ -883,6 +883,13 @@ export function registerStaticViews(Alpine) {
     leadFacts() {
       /** @type {any[]} */
       const out = [];
+      // The regime and composite the view was handed, first, as every strip
+      // states them (David, 11 Dec 2026): the brief's reading, else the
+      // session's record, never today's (RM-235).
+      const r = this.regimeSource();
+      if (r?.regime) out.push({ k: "Regime", tip: "The regime in the brief this view was handed.", dot: partHelpers.regimeColor(r.regime), v: tkModel.REGIME_LABEL[String(r.regime).toLowerCase()] || String(r.regime) });
+      const c = Number(r?.composite);
+      if (r && r.composite != null && r.composite !== "" && Number.isFinite(c)) out.push({ k: "Composite", tip: this.compositeDef(), v: c.toFixed(3) });
       if (this.take?.stance) out.push({ k: "Stance", tip: partHelpers.tips.stance, stance: partHelpers.analystStance(this.take.stance) });
       if (Number.isFinite(Number(this.take?.confidence))) out.push({ k: "Self-rated confidence", tip: this.confidenceTip, v: this.fmtPct(this.take.confidence) });
       return out;
@@ -1412,7 +1419,9 @@ export function registerStaticViews(Alpine) {
       /** @type {any[]} */
       const out = [{ k: "Session", v: this.sessionDay(), href: this.sessionHref() }];
       const n = this.viewsRead();
-      if (n) out.push({ k: "Views read", v: String(n) });
+      // Of the analysts seated, "6/9" (David, 11 Dec 2026).
+      const of = Number(this.session?.swarmRecommendation?.quorum?.active ?? this.session?.swarm_recommendation?.quorum?.active);
+      if (n) out.push({ k: "Views read", tip: "Signed views the judge read, of the analysts seated in the session.", v: Number.isFinite(of) && of > 0 ? `${n}/${of}` : String(n) });
       if (this.modelUnchanged()) out.push({ k: "Current weights", v: "Unchanged" });
       return out;
     },
@@ -2113,6 +2122,7 @@ export function registerStaticViews(Alpine) {
           // route's own count, before the filter.
           this.judgementsGot = (judgements || []).length;
           this.judgements = (judgements || []).filter((j) => isListedSubject(j.subjectId));
+          this.loadSeats();
           this.nextSession = await this.loadNextSession();
         } else {
           const rows = await this.loadRows(memberId);
@@ -2424,7 +2434,7 @@ export function registerStaticViews(Alpine) {
     adviceTip: MB_ADVICE_TIP,
     confidenceTip: tkTips.CONFIDENCE_TIP,
     concernsTip: "Points the judge recorded against the views. Any concern sets its advice to Hold.",
-    viewsReadTip: "Signed views in the session when the judge read it.",
+    viewsReadTip: "Signed views the judge read, of the analysts seated in the session.",
     fmtPct1(v) { return mbFmtPct1(v); },
     fmtDayL(v) { return mbFmtDay(v); },
     fmtDayShortL(v) { return mbFmtDayShort(v); },
@@ -2634,6 +2644,34 @@ export function registerStaticViews(Alpine) {
     viewsRead(j) {
       const n = Number(j?.releaseSafety?.take_count ?? j?.releaseSafety?.takeCount);
       return Number.isFinite(n) ? n : null;
+    },
+    // The analysts seated in each judged session, by session id, from its
+    // subject's session list (quorum.active): a judgement does not carry it.
+    /** @type {Record<string, number>} */
+    seats: {},
+    async loadSeats() {
+      const subjects = [...new Set(this.judgements.map((j) => j.subjectId).filter(Boolean))];
+      /** @type {Record<string, number>} */
+      const seats = {};
+      await Promise.all(subjects.map(async (subject) => {
+        try {
+          const res = await api.get(ROUTES.swarm.sessions, { subject, limit: "100" });
+          for (const s of res?.sessions || []) {
+            const n = Number(s?.swarmRecommendation?.quorum?.active ?? s?.swarm_recommendation?.quorum?.active);
+            if (s?.id && Number.isFinite(n) && n > 0) seats[s.id] = n;
+          }
+        } catch (_) { /* the count alone */ }
+      }));
+      this.seats = seats;
+    },
+    // Views read of the analysts seated, "6/9" as the strips count seats
+    // (David, 11 Dec 2026), so the turnout reads at a glance; the count
+    // alone where the seats are not known.
+    viewsReadText(j) {
+      const n = this.viewsRead(j);
+      if (n == null) return "–";
+      const of = this.seats[j?.sessionId];
+      return of ? `${n}/${of}` : String(n);
     },
     updateCount() { return this.judgements.filter((j) => this.judgementCall(j)?.key === "update").length; },
     hashShort(h) {
