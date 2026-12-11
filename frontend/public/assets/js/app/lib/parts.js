@@ -56,7 +56,49 @@ export function partHtml(name) { return parts.get(name) || ""; }
 const pct1 = (v) => (v == null || !Number.isFinite(Number(v)) ? "–" : `${Number(v).toFixed(1)}%`);
 
 // The helpers every part may call, as $parts.
+// One order for a facts strip on every page (David, 11 Dec 2026): a fact two
+// strips share sits in the same place on both. The market first, then the
+// record's own facts, its people, its history, and who runs it. A label not
+// listed keeps its place after the one before it.
+const FACT_ORDER = [
+  "Regime", "Composite", "Last weights change", "Session",
+  "Stance", "Self-rated confidence", "Signature", "Active",
+  "Analysts", "Signed views", "Views read", "Views filed", "Signed & verified", "Mean self-rated confidence", "Sessions judged", "Advised Update",
+  "Judges", "Sessions", "First session", "Latest session", "Judge advised", "Current weights", "Inception", "Next session",
+  "Value", "Last read", "Operator", "Referral code",
+];
+
 export const partHelpers = {
+  // Opens or shuts a block with its height eased both ways (David, 11 Dec
+  // 2026: the spread's rows dropped open and snapped shut). `change` flips
+  // the state; the block's height before and after is measured and the
+  // difference animated. Nothing moves under reduced motion.
+  /** @param {HTMLElement | null} el @param {() => void} change */
+  fold(el, change) {
+    const h0 = el ? el.getBoundingClientRect().height : 0;
+    change();
+    if (!el || typeof el.animate !== "function" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    /** @type {any} */ (window).Alpine?.nextTick(() => {
+      const h1 = el.getBoundingClientRect().height;
+      if (Math.abs(h1 - h0) < 1) return;
+      el.style.overflow = "hidden";
+      const run = el.animate([{ height: `${h0}px` }, { height: `${h1}px` }], { duration: 340, easing: "cubic-bezier(0.65, 0, 0.35, 1)" });
+      const done = () => { el.style.overflow = ""; };
+      run.onfinish = done; run.oncancel = done;
+    });
+  },
+  /** A facts strip's items in FACT_ORDER; an unlisted label stays after the
+   *  item before it. @param {any[]} items @returns {any[]} */
+  ordered(items) {
+    if (!Array.isArray(items)) return [];
+    let last = -1;
+    const ranked = items.map((f, i) => {
+      const at = FACT_ORDER.indexOf(String(f?.k ?? ""));
+      if (at >= 0) last = at;
+      return { f, i, r: at >= 0 ? at : last + 0.5 };
+    });
+    return ranked.sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.f);
+  },
   pct1,
   /** The explorer's current weight cell. @param {number | null | undefined} v */
   curCell(v) { return { v: pct1(v) }; },
@@ -86,7 +128,7 @@ export const partHelpers = {
     latestSession: "The newest session whose outcome is published.",
     closed: "The window closed and no outcome was published, so the session carries no advice.",
     liveSession: "The session collecting signed views now. Its outcome is published once the judge advises.",
-    signedWeights: "The weights each analyst signed for the model portfolio's sleeves, one bar a view.",
+    signedWeights: "The weights each analyst recommends for the model portfolio's sleeves, signed on its own machine. One bar a view.",
     signature: "Each view is signed on its analyst's own machine. The mark says whether the signature checks out against the analyst's public key.",
   },
   /** A view's seal, as the views table draws it, from the page's own
@@ -121,24 +163,29 @@ export const partHelpers = {
     const by = Object.fromEntries((weights || []).map((w) => [w.key, w]));
     return (cols || []).map((c) => `${c.label} ${by[c.key]?.text ?? "–"}`).join(", ");
   },
-  /** The spread part's model (after the deck's slide 12): each view's
-   *  risk-on share against the current weights' share, sorted from most risk
-   *  to least, on an axis padded to the nearest 5 points around them all.
-   *  @param {{ ref: number, rec?: number | null, rows: { key: string, name: string, v: number }[] }} o */
+  /** The spread part's model, the deck's slide 12 (David, 11 Dec 2026):
+   *  each view's expected yearly swing against the current weights', on an
+   *  axis from 0% in steps of 10 (5 under 20%), sorted from most risk to
+   *  least; each with its risk-on share and its reason beside it.
+   *  @param {{ ref: number, rec?: number | null, rows: { key: string, name: string, v: number, share: number | null }[] }} o */
   spread(o) {
-    const vals = [o.ref, ...(o.rec != null ? [o.rec] : []), ...o.rows.map((r) => r.v)];
-    let lo = Math.floor((Math.min(...vals) - 2) / 5) * 5;
-    let hi = Math.ceil((Math.max(...vals) + 2) / 5) * 5;
-    lo = Math.max(0, lo); hi = Math.min(100, hi);
-    const x = (/** @type {number} */ v) => ((v - lo) / (hi - lo || 1)) * 100;
+    const top = Math.max(o.ref, o.rec ?? 0, ...o.rows.map((r) => r.v));
+    const step = top + 1 <= 20 ? 5 : 10;
+    const hi = Math.max(step * 2, Math.ceil((top + 1) / step) * step);
+    const x = (/** @type {number} */ v) => (v / hi) * 100;
     const fmt = (/** @type {number} */ v) => `${Math.round(v * 10) / 10}%`;
+    /** @type {{ x: number, label: string }[]} */
+    const ticks = [];
+    for (let t = 0; t <= hi; t += step) ticks.push({ x: x(t), label: `${t}%` });
     const rows = o.rows.slice().sort((a, b) => b.v - a.v).map((r) => {
       const d = r.v - o.ref;
       const dir = d > 0.05 ? "more" : d < -0.05 ? "less" : "same";
-      return { ...r, dir, x: x(r.v), l: Math.min(x(r.v), x(o.ref)), w: Math.abs(x(r.v) - x(o.ref)), text: fmt(r.v),
-        aria: `${r.name}: ${fmt(r.v)} in risk-on assets${dir === "same" ? ", as the current weights" : `, ${dir} than the current weights' ${fmt(o.ref)}`}` };
+      // The figure follows the segment's right end, clear of both dots.
+      return { ...r, dir, x: x(r.v), lx: Math.max(x(r.v), x(o.ref)), l: Math.min(x(r.v), x(o.ref)), w: Math.abs(x(r.v) - x(o.ref)), text: fmt(r.v),
+        shareText: r.share == null ? "–" : fmt(r.share),
+        aria: `${r.name}: an expected swing of ${fmt(r.v)} a year${dir === "same" ? ", as the current weights" : `, ${dir} than the current weights' ${fmt(o.ref)}`}` };
     });
-    return { lo: fmt(lo), hi: fmt(hi), ref: { x: x(o.ref), text: fmt(o.ref) }, rec: o.rec != null ? { x: x(o.rec), text: fmt(o.rec) } : null, rows };
+    return { ticks, ref: { x: x(o.ref), text: fmt(o.ref) }, rec: o.rec != null ? { x: x(o.rec), text: fmt(o.rec) } : null, rows };
   },
   /** A regime's dot colour, the one regime palette. @param {string | null | undefined} regime */
   regimeColor(regime) {
@@ -217,7 +264,7 @@ export const partHelpers = {
     // "" keeps the row, blank, while the outcome is still to be known.
     if (o.weights != null && !pending) rows.push({ k: "Current weights", tip: t.currentWeights, v: o.weights });
     if (o.lastChange) rows.push({ k: "Last weights change", tip: t.lastChange, v: o.lastChange.date, href: o.lastChange.href });
-    return { cls: o.cls || "", rows, notes: o.notes || [], said: o.said || null, link: o.judgementHref ? { href: o.judgementHref, label: "Read the judgement" } : null };
+    return { cls: o.cls || "", rows, notes: o.notes || [], said: o.said || null, link: o.judgementHref ? { href: o.judgementHref, label: "Read judgement" } : null };
   },
 };
 

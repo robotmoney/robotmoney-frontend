@@ -3,7 +3,7 @@
      how they moved, the latest session with each analyst's signed view, and
      the session history. robotmoney-allocation has its own view
      (swarm/subject-allocation.html). -->
-<section class="cv cv--detail sbj" x-data="subjectPage()">
+<section class="cv cv--detail sbj rr-rhythm" x-data="subjectPage()">
   <div class="sv__body sv__body--narrow rr">
     <p class="rm-visually-hidden" role="status" x-show="loading">Loading subject</p>
     <div class="sv__skel" x-show="loading" aria-hidden="true">
@@ -156,7 +156,7 @@
                         <span class="sbj__seat-who"><template x-if="r.href"><a class="sbj__seat-name" :href="r.href" x-text="r.name"></a></template><template x-if="!r.href"><span class="sbj__seat-name" x-text="r.name"></span></template><template x-if="r.meta"><span class="sbj__seat-meta" x-text="r.meta"></span></template></span>
                         <span class="sbj__seat-end">
                           <span class="sbj__seat-conf" x-text="r.conf"></span>
-                          <template x-if="r.read"><a class="sbj__seat-read" :href="r.read" :aria-label="r.readLabel">Read full view</a></template>
+                          <template x-if="r.read"><a class="sbj__seat-read" :href="r.read" :aria-label="r.readLabel" target="_blank" rel="noopener">Read view</a></template>
                         </span>
                       </li>
                     </template>

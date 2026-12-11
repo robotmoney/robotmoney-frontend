@@ -383,8 +383,8 @@ test("the ring is the targets in force: four arcs in each sleeve's own hue, and 
   await expect(keys.nth(1)).toContainText("BTC, ETH");
   await expect(keys.nth(1).locator(".hm-keys__pct")).toHaveText("7%");
   await expect(keys.nth(2)).toContainText("US equities");
-  await expect(keys.nth(2)).toContainText("S&P 500");
-  await expect(keys.nth(2)).not.toContainText("SPY");
+  // The holding as the allocation serves it (David, 11 Dec).
+  await expect(keys.nth(2)).toContainText("SPY");
   await expect(keys.nth(2).locator(".hm-keys__pct")).toHaveText("29%");
   await expect(keys.nth(3)).toContainText("Gold");
   await expect(keys.nth(3)).toContainText("Gold");

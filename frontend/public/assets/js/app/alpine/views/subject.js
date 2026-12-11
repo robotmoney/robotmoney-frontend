@@ -975,7 +975,7 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
             meta: [st ? st[0].toUpperCase() + st.slice(1) : "", at(t.receivedAt)].filter(Boolean).join(" · "),
             conf: this.fmtPct(t.confidence),
             read: this.takeHref(t),
-            readLabel: `Read ${name}'s signed view in the session of ${this.fmtDay(this.whenOf(s))}`,
+            readLabel: `Read view by ${name}, session of ${this.fmtDay(this.whenOf(s))}`,
           };
         });
       if (this.collecting) {

@@ -28,10 +28,12 @@ const HARNESS = `
       { key: 'gold', label: 'Gold', hue: '#f0dca0', pctText: '14.0%', cells: [{ v: '14.0%' }, { v: '14.0%', d: '–', dCls: 'flat', strong: true }, { v: '15.7%', d: '+1.7%', dCls: 'up', strong: true }], assets: [] },
     ] },
   viewsData: { cols: [{ key: 'cdy', label: 'Risk-off assets', hue: '#5eb39a' }], empty: 'No signed views yet',
-      rows: [{ key: 'a', name: 'Athena', href: '/swarm/members/athena', mark: '', operator: 'Not stated', operatorStated: false, stance: 'cautious', confidence: '58%',
+      rows: [{ key: 'a', name: 'Athena', href: '/swarm/members/athena', mark: '', stance: 'cautious', confidence: '58%',
         weights: [{ key: 'cdy', v: 54, text: '54.0%' }],
-        seal: { state: 'verified', tip: 'Checks out.', path: 'M4.6 8.2l2.3 2.3 4.6-5', bad: false, arch: false, takeId: 't1', href: '/swarm/takes/t1' }, view: { href: '/swarm/takes/t1', aria: 'Read Athena’s signed view' } }],
-      ref: { label: 'Current weights', tip: 'The weights in force.', weights: [{ key: 'cdy', v: 50, text: '50.0%' }] },
+        seal: { state: 'verified', tip: 'Checks out.', path: 'M4.6 8.2l2.3 2.3 4.6-5', bad: false, arch: false, takeId: 't1', href: '/swarm/takes/t1' }, view: { href: '/swarm/takes/t1', aria: 'Read Athena’s signed view' } },
+        { key: 'b', name: 'Draco', href: '/swarm/members/draco', mark: '', stance: 'neutral', confidence: '40%',
+        weights: [{ key: 'cdy', v: 49, text: '49.0%' }],
+        seal: { state: 'unverified', tip: 'Did not check out.', path: 'M5 5l6 6M11 5l-6 6', bad: true, arch: false, takeId: 't2', href: '/swarm/takes/t2' }, view: { href: '/swarm/takes/t2' } }],
       foot: { label: 'Swarm recommendation', weights: [{ key: 'cdy', v: 51.8, text: '51.8%' }] } },
 }">
   <div class="sv__body sv__body--narrow rr">
@@ -106,13 +108,14 @@ test("stance: an analyst's stance in its colour, explaining itself", async ({ pa
 test("facts: label and value pairs, with a tip, a dot, a link or a badge for the value", async ({ page }) => {
   await harness(page);
   const items = page.locator("#facts .rr-meta__i");
-  await expect(items).toHaveText(["Signed views 6/9", /^Judges/, "Regime Risk-off", "Latest session Dec 7, 2026", /^Judge advised\s*Hold/]);
+  // One order on every page (FACT_ORDER, David 11 Dec): the regime leads.
+  await expect(items).toHaveText(["Regime Risk-off", "Signed views 6/9", /^Judges/, "Latest session Dec 7, 2026", /^Judge advised\s*Hold/]);
   // The items sit in the strip's own flex row, through the part's wrappers.
   // The strip centres its items, so one row is one centre line.
   const mids = await items.evaluateAll((els) => els.map((e) => { const b = e.getBoundingClientRect(); return b.top + b.height / 2; }));
   expect(Math.max(...mids) - Math.min(...mids), "one row at 1280px").toBeLessThan(1.5);
-  await expect(items.nth(1).locator(".rm-tip__bub")).toHaveText("Every judge is asked.");
-  await expect(items.nth(2).locator("i")).toHaveCSS("background-color", "rgb(255, 122, 41)");
+  await expect(items.nth(2).locator(".rm-tip__bub")).toHaveText("Every judge is asked.");
+  await expect(items.nth(0).locator("i")).toHaveCSS("background-color", "rgb(255, 122, 41)");
   await expect(items.nth(3).locator("a")).toHaveAttribute("href", "/swarm/sessions/s1");
   await expect(items.nth(4).locator(".rr-advice-badge--hold")).toHaveText("Hold");
   await expect(items.nth(4).locator(".rr-advice-badge--hold i")).toHaveCSS("background-color", "rgb(242, 244, 249)");
@@ -199,17 +202,15 @@ test("decision: the states, collecting, no judgement, held and closed", async ({
   await expect(closed.nth(0).locator("dd")).toHaveText("Not published");
 });
 
-test("views: one row an analyst, its weights one bar under the current weights, the signature in its own column, the swarm recommendation below", async ({ page }) => {
+test("views: one row an analyst, its recommendation one bar, a seal only where it is not verified, the swarm recommendation below", async ({ page }) => {
   await harness(page);
   const t = page.locator("#views .sn__views");
-  await expect(t.locator("thead tr").first().locator("th")).toHaveText(["Analyst", /^Signed weights/, /^Stance/, /^Self-rated confidence/, /^Signature/, "View"]);
-  await expect(t.locator("thead .sn__ref th button")).toHaveText("Current weights");
-  await expect(t.locator("thead .sn__ref .rm-tip__bub")).toHaveText("The weights in force.");
-  await expect(t.locator("thead .sn__ref .rr-wbar__s b")).toHaveText("50.0%");
+  // No current-weights row, operator line or Signature column (David, 11 Dec).
+  await expect(t.locator("thead tr").first().locator("th")).toHaveText(["Analyst", /^Analyst recommendation/, /^Stance/, /^Self-rated confidence/, "View"]);
+  await expect(t.locator("thead tr")).toHaveCount(1);
   const row = t.locator("tbody tr").first();
   await expect(row.locator("th .rr-lnk")).toHaveText("Athena");
-  await expect(row.locator("th .sn__op")).toHaveText("Not stated");
-  await expect(row.locator("th .sn__op")).toHaveClass(/rr-dim/);
+  await expect(row.locator("th small")).toHaveCount(0);
   await expect(row.locator(".sv__stance-badge")).toHaveText("cautious");
   await expect(row.locator(".rr-wbar__s b")).toHaveText("54.0%");
   await expect(row.locator(".rr-wbar")).toHaveAttribute("aria-label", "Risk-off assets 54.0%");
@@ -218,28 +219,30 @@ test("views: one row an analyst, its weights one bar under the current weights, 
   const seg = await row.locator(".rr-wbar__s").evaluate((e) => ({ h: e.getBoundingClientRect().height, bar: e.parentElement!.getBoundingClientRect().height, bg: getComputedStyle(e).backgroundColor }));
   expect(seg.h).toBe(seg.bar);
   expect(seg.bg).toBe("rgb(94, 179, 154)");
-  await expect(row.locator("td.sn__sig [data-verified-badge]")).toHaveAttribute("data-verified-state", "verified");
-  await expect(row.locator("td.sn__sig .sv__vfy-label")).toBeVisible();
+  // A verified view carries no seal in the table; one that is not reads its
+  // word under the name.
+  await expect(row.locator("[data-verified-badge]")).toHaveCount(0);
+  const bad = t.locator("tbody tr").nth(1).locator("th [data-verified-badge]");
+  await expect(bad).toHaveAttribute("data-verified-state", "unverified");
+  await expect(bad.locator(".sv__vfy-label")).toBeVisible();
   await expect(row.locator("td.sn__read a")).toHaveAttribute("aria-label", "Read Athena’s signed view");
   await expect(t.locator("tfoot th")).toHaveText("Swarm recommendation");
   await expect(t.locator("tfoot .rr-wbar__s b")).toHaveText("51.8%");
   await expect(page.locator("#views .rr-wbar__key")).toHaveText("Risk-off assets");
 });
 
-test("views: on a phone a row is the analyst and its seal, then its stance and the way in, then its bar", async ({ page }) => {
+test("views: on a phone a row is the analyst, then its stance and the way in, then its bar", async ({ page }) => {
   await harness(page, 390);
   const row = page.locator("#views .sn__views tbody tr").first();
   const r = await row.evaluate((tr) => {
     const box = (sel: string) => tr.querySelector(sel)!.getBoundingClientRect();
-    return { name: box("th"), seal: box(".sn__sig"), stance: box(".sn__st"), read: box(".sn__read"), sum: box(".rr-wbar") };
+    return { name: box("th"), stance: box(".sn__st"), read: box(".sn__read"), sum: box(".rr-wbar") };
   });
-  expect(r.seal.left).toBeGreaterThanOrEqual(r.name.right - 1);
   expect(r.stance.top).toBeGreaterThanOrEqual(r.name.bottom - 1);
   expect(r.read.top).toBeGreaterThanOrEqual(r.name.bottom - 1);
   expect(r.sum.top).toBeGreaterThanOrEqual(r.stance.bottom - 1);
   expect(r.sum.width).toBeGreaterThan(300);
-  // The current weights still head the rows on a phone.
-  await expect(page.locator("#views .sn__ref")).toBeVisible();
+  expect(r.read.right).toBeLessThanOrEqual(390);
 });
 
 test("explorer: current weights, then each recommendation with its change beside it; a sleeve in focus names itself and opens what it holds", async ({ page }) => {

@@ -21,7 +21,7 @@ import { helpers, camelSession, camelTake, loadArchiveSession, takeHref } from "
 import { sessionSummary, bucketHue, bucketLabel, bucketRank, isRetiredBucket, BUCKET_ORDER } from "../../lib/session-summary.js";
 import { sessionTakes } from "../../lib/session-takes.js";
 import { stanceColor, ANALYST_STANCE_TIP } from "../../lib/stance.js";
-import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystAbsent, analystSeats, isJudge, judgeHref, judgeName, loadRoster } from "../../lib/judgements.js";
+import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystSeats, isJudge, judgeHref, judgeName, loadRoster } from "../../lib/judgements.js";
 import { shareChartSvg, shareChartXs, nearestReading } from "../../lib/share-chart.js";
 import { RANGES, rangeAdds, rangeStart } from "../../lib/timeframe.js";
 import { changeClass, changeLabel, diffBarStyle, diffScale, fmtPctTrim, weightDelta } from "../../lib/weight-change.js";
@@ -320,10 +320,10 @@ export function registerSubjectAllocation(Alpine) {
     targetsRule: tips.TARGETS_RULE,
     regimeName(/** @type {string} */ r) { return r ? cap(this.regimeLabel(r)) : ""; },
     takeHref(/** @type {any} */ t) { return takeHref(t); },
-    // "Read Athena's signed view, session of Nov 29, 2026": each Read link
+    // "Read view by Athena, session of Nov 29, 2026": each Read view link
     // names whose view and which session.
     viewLabel(/** @type {any} */ t, /** @type {any} */ row) {
-      return `Read ${t?.memberName || t?.memberHandle || "the analyst"}'s signed view, session of ${fmtDay(row?.when)}`;
+      return `Read view by ${t?.memberName || t?.memberHandle || "the analyst"}, session of ${fmtDay(row?.when)}`;
     },
     memberHref(/** @type {any} */ t) {
       const ref = t?.memberHandle || t?.memberId || t?.handle || t?.id;
@@ -481,14 +481,6 @@ export function registerSubjectAllocation(Alpine) {
       if (next) out.push({ k: "Next session", v: fmtDayTime(next), cls: "rr-meta__i--wide" });
       return out;
     },
-    // The seated analysts who filed nothing, by name, each linked.
-    /** @param {any} row */
-    absentees(row) {
-      return analystAbsent(this.rec(row), this.roster).map((id) => {
-        const m = this.roster.find((x) => x?.id === id || x?.handle === id);
-        return { id, name: m?.name || "", href: `/swarm/members/${encodeURIComponent(m?.handle || id)}` };
-      }).filter((a) => a.name);
-    },
     // A session held for too few views: published, and no swarm recommendation.
     /** @param {any} row @param {any[]} takes */
     isHeld(row, takes) {
@@ -542,12 +534,10 @@ export function registerSubjectAllocation(Alpine) {
       const rows = this.leadTakes().map((/** @type {any} */ t) => {
         const name = t.memberName || t.memberHandle || t.memberId;
         const m = this.roster.find((/** @type {any} */ x) => x?.id === t.memberId || x?.handle === t.memberHandle);
-        const op = helpers.operatorName(m?.operator);
         const href = this.takeHref(t);
         return {
           key: t.id, name, href: this.memberHref(t),
           mark: helpers.memberMark(t.memberKeyFingerprint || t.memberId, name, 24, m?.avatar?.path, m?.handle),
-          operator: op || (m ? "Not stated" : "–"), operatorStated: !!op,
           stance: String(t.stance || "").toLowerCase(), confidence: helpers.fmtPct(t.confidence),
           weights: cols.map((c) => { const w = weightMap(t.weights); return { key: c.key, v: w && c.key in w ? w[c.key] : null, text: this.takeWeight(t, c.key) }; }),
           seal: partHelpers.seal(t, helpers, href || null), view: href ? { href, aria: this.viewLabel(t, this.leadRow()) } : null,
@@ -555,12 +545,8 @@ export function registerSubjectAllocation(Alpine) {
       });
       const lw = this.leadW();
       const foot = lw ? { label: "Swarm recommendation", weights: cols.map((c) => ({ key: c.key, v: c.key in lw ? lw[c.key] : null, text: this.leadWeight(c.key) })) } : null;
-      // The weights in force head the bars (the deck's slide 10), the
-      // reference every row moved from, as the explorer above names them: the targets in force.
-      const t = this.targets;
-      const ref = t && cols.length ? { label: "Current weights", tip: this.currentTip(), weights: cols.map((c) => ({ key: c.key, v: t[c.key] ?? null, text: t[c.key] != null ? pct1(t[c.key]) : NONE })) } : null;
       const failed = this.liveRow ? this.liveTakesFailed : this.latestTakesFailed;
-      return { cols, ref, rows, foot, empty: failed ? "The signed views could not be read just now" : (this.liveRow ? "No signed views yet" : "No signed views on the record") };
+      return { cols, rows, foot, empty: failed ? "The signed views could not be read just now" : (this.liveRow ? "No signed views yet" : "No signed views on the record") };
     },
     leadWeight(key) { const w = this.leadW(); return w && key in w ? pct1(w[key]) : NONE; },
     // The lead's ring and table, one explorer (lib/sleeve-explorer.js reads

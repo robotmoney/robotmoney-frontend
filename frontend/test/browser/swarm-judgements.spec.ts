@@ -139,22 +139,22 @@ test("a session one judge worked on: its call, its reasons once each, its questi
   await expect(col.locator(".sn__thin")).toHaveText("3 signed views, below the minimum of 4.");
   // Its concerns are its words, in the judgement's own frame: the whole
   // judgement opens from its brief (David, 9 Dec 2026).
-  await page.locator(".sn__judgement .sn__whole").click();
-  await expect(page.locator(".sn__judgement .rr-said .sn__concerns li")).toHaveText(["The takes do not address the brief's liquidity question."]);
-  await expect(col.locator("a", { hasText: "Read the judgement" })).toHaveAttribute("href", "/swarm/judgements/41");
+  await expect(page.locator(".sn__judgement .rr-jg__concerns li")).toHaveText(["The takes do not address the brief's liquidity question."]);
+  await expect(col.locator("a", { hasText: "Read judgement" })).toHaveAttribute("href", "/swarm/judgements/41");
   // Small, as a link beside figures is (David, 9 Dec 2026).
-  await expect(col.locator("a", { hasText: "Read the judgement" })).toHaveClass(/rr-meta__lnk/);
+  await expect(col.locator("a", { hasText: "Read judgement" })).toHaveClass(/rr-meta__lnk/);
   // Its question, in its own words, in the same frame; what would settle it
   // is the judgement page's. Its rationale is here whatever it advised, and
   // its first sentence leads as the judgement in brief (David, 9 Dec 2026).
-  await expect(page.locator(".sn__judgement .sn__splits li > span").first()).toHaveText(DISAGREEMENT.topic);
-  await expect(page.locator("#outcome .sn__gist .sn__said")).toHaveText(THEMIS_PROSE);
+  await expect(page.locator(".sn__judgement .rr-jg__splits li > span").first()).toHaveText(DISAGREEMENT.topic);
+  await expect(page.locator("#outcome .sn__judgement .rr-jg__rat .sn__said")).toHaveText(THEMIS_PROSE);
 
   // The outcome names the judge, so the facts row does not say it again.
   await expect(page.locator(".rr-meta")).not.toContainText("Judged by");
 
-  // A judge is not absent, and not a seat: 3 of the 5 who file took part.
-  await expect(page.locator("#takes .rr-note a.rr-lnk")).toHaveText(["Maximus", "DualMint"]);
+  // A judge is not a seat: 3 of the 5 who file took part. No "No view
+  // from" line names the rest (David, 11 Dec).
+  await expect(page.locator("#takes .rr-note")).toHaveCount(0);
   await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Signed views/ }).locator("b")).toHaveText("3/5");
   await noSafe(page);
 });
@@ -185,7 +185,7 @@ test("a recommendation that names no judge shows the newest judgement, and its c
   // The newest judgement's own call, with no reason to give; the data's word
   // is not printed.
   await expect(col.locator(".rr-advice-badge--update")).toHaveText("Update");
-  await expect(page.locator(".sn__judgement .sn__concerns")).toHaveCount(0);
+  await expect(page.locator(".sn__judgement .rr-jg__concerns li")).toHaveCount(0);
   await noSafe(page);
 });
 
@@ -218,9 +218,8 @@ test("the judgement routes answering 404: the judge the recommendation names sta
   const col = judgeCol(page);
   await expect(col.locator('[data-k="Judge"] dd')).toHaveText("Themis");
   await expect(col.locator(".sn__thin")).toHaveText("3 signed views, below the minimum of 4.");
-  await page.locator(".sn__judgement .sn__whole").click();
-  await expect(page.locator(".sn__judgement .sn__splits li").first()).toBeVisible();
-  await expect(col.locator("a", { hasText: "Read the judgement" })).toHaveCount(0);
+  await expect(page.locator(".sn__judgement .rr-jg__splits li").first()).toBeVisible();
+  await expect(col.locator("a", { hasText: "Read judgement" })).toHaveCount(0);
   await expect(page.locator('a[href^="/swarm/judgements/"]')).toHaveCount(0);
   await noSafe(page);
 });
@@ -272,17 +271,19 @@ test("a judgement's own page: who advised what, why, in its own words, the views
   await expect(fact("Session").locator("a")).toHaveAttribute("href", `/swarm/sessions/${S1}`);
   await expect(fact("Views read").locator("b")).toHaveText("3");
 
-  // The memo: the advice at its corner, a byline that says a model wrote it,
-  // the rationale as the quote, then the splits and the concerns, counted.
+  // The judgement part (David, 11 Dec 2026): the advice at its corner, a
+  // byline that says a model wrote it, the rationale in the quiet voice, then
+  // the splits and the concerns, counted.
   const memo = page.locator(".jg__memo .sbj__memo-main");
   await expect(memo.locator(".sbj__memo-k")).toHaveText("The judgement");
   await expect(memo.locator(".sbj__memo-by")).toHaveText("Verbatim from Themis, an AI judge running deepseek-v4-flash");
   await expect(memo.locator(".rr-advice-badge--hold")).toHaveText("Hold");
   // The badge explains its own value, not both (David, 9 Dec 2026).
   await expect(memo.locator(".sbj__memo-head .rm-tip__bub")).toHaveText("The judge advised keeping the weights in force.");
-  await expect(memo.locator(".sbj__quote p")).toContainText(THEMIS_PROSE);
-  const split = memo.locator(".sbj__memo-sec", { has: page.locator("#split-h") });
-  await expect(split.locator("h3")).toHaveText("Where the analysts split1");
+  await expect(memo.locator(".rr-jg__rat .sn__said")).toContainText(THEMIS_PROSE);
+  await expect(memo.locator(".sbj__quote, .sbj__qmark")).toHaveCount(0);
+  const split = memo.locator(".rr-jg__splits");
+  await expect(split.locator(".sbj__memo-sh")).toHaveText("Where the analysts split1");
   await expect(split.locator(".jg__splits li > span").first()).toHaveText("Whether the agent-token sleeve earns its 5%");
   // Each question names the analysts it set apart, each linked to its signed
   // view; their views are not quoted (David, 7 Dec 2026), and what would
@@ -292,8 +293,8 @@ test("a judgement's own page: who advised what, why, in its own words, the views
   await expect(split.locator(".jg__named a").nth(1)).toHaveAttribute("href", "/swarm/takes/take-shodai");
   await expect(memo).not.toContainText("90-day median");
   await expect(memo).not.toContainText("sized for optionality");
-  const concerns = memo.locator(".sbj__memo-sec", { has: page.locator("#concern-h") });
-  await expect(concerns.locator("h3")).toHaveText("The judge's concerns2");
+  const concerns = memo.locator(".rr-jg__concerns");
+  await expect(concerns.locator(".sbj__memo-sh")).toHaveText("The judge's concerns2");
   await expect(concerns.locator("li")).toHaveText([
     "Thinly supported: 3 takes submitted, below the minimum of 4 for this session.",
     "The takes do not address the brief's liquidity question.",
@@ -308,7 +309,7 @@ test("a judgement's own page: who advised what, why, in its own words, the views
   await expect(views.nth(0).locator(".sbj__seat-name")).toHaveText("Athena");
   await expect(views.nth(0).locator(".sbj__seat-meta")).toContainText("constructive");
   await expect(views.nth(0).locator(".sbj__seat-conf")).toHaveText("62%");
-  await expect(views.nth(0).locator(".sbj__seat-read")).toHaveText("Read full view");
+  await expect(views.nth(0).locator(".sbj__seat-read")).toHaveText("Read view");
   await expect(views.nth(0).locator(".sbj__seat-read")).toHaveAttribute("href", "/swarm/takes/take-athena");
 
   // What pins it.
@@ -390,10 +391,10 @@ test("a judge's page: the role, the sessions it judged instead of takes, and its
   await expect(rows.nth(0).locator("td").nth(2).locator("span").first()).toHaveText("2");
   await expect(rows.nth(0).locator("td").nth(2).locator(".mb__unit")).toHaveText(" concerns");
   await expect(rows.nth(0).locator("td").nth(3).locator("span").first()).toHaveText("3");
-  await expect(rows.nth(0).getByRole("link", { name: "Read the judgement" })).toHaveAttribute("href", "/swarm/judgements/41");
+  await expect(rows.nth(0).getByRole("link", { name: "Read judgement" })).toHaveAttribute("href", "/swarm/judgements/41");
   // A call that clears, with nothing recorded against the views.
   await expect(rows.nth(1).locator("td").nth(0)).toHaveText("Model portfolio");
-  await expect(rows.nth(1).getByRole("link", { name: /^Read the judgement of .+ on the model portfolio$/ })).toHaveCount(1);
+  await expect(rows.nth(1).getByRole("link", { name: /^Read judgement of .+ on the model portfolio$/ })).toHaveCount(1);
   await expect(page.locator("#record")).not.toContainText("Woon Treasury");
   await expect(rows.nth(1).locator(".rr-advice-badge--update")).toHaveText("Update");
   await expect(rows.nth(1).locator("td").nth(2).locator("span").first()).toHaveText("0");
@@ -440,7 +441,7 @@ test("judgements that cannot be read: a judged session keeps its opinion, with n
   await page.goto(`/swarm/sessions/${S1}`);
   const col = judgeCol(page);
   await expect(col.locator(".rr-advice-badge--hold")).toHaveText("Hold");
-  await expect(col.locator("a", { hasText: "Read the judgement" })).toHaveCount(0);
+  await expect(col.locator("a", { hasText: "Read judgement" })).toHaveCount(0);
   await expect(page.locator('a[href^="/swarm/judgements/"]')).toHaveCount(0);
   await noSafe(page);
 });
@@ -515,7 +516,7 @@ test("a signed view names its session, the swarm's view and the judge's advice, 
   await expect(landed.locator("dl > div").filter({ has: page.locator("dt button", { hasText: /^Signed views$/ }) }).locator("dd")).toHaveText("3/5");
   await expect(landed.locator(".rr-advice__k")).toHaveText("Judge · Themis");
   await expect(landed.locator(".rr-advice-badge--hold")).toHaveText("Hold");
-  await expect(landed.locator("a", { hasText: "Read the judgement" })).toHaveAttribute("href", "/swarm/judgements/41");
+  await expect(landed.locator("a", { hasText: "Read judgement" })).toHaveAttribute("href", "/swarm/judgements/41");
   // The session page's views section is #takes.
   await expect(page.locator(".rr-recnav a", { hasText: "The other 2 views" })).toHaveAttribute("href", `/swarm/sessions/${S1}#takes`);
   // The name and the mark are the way to the analyst's page.
@@ -722,7 +723,7 @@ test("a signed view on the model portfolio: its weights against the targets in f
   await expect(rows.nth(3).locator(".rr-x__pick")).toHaveAttribute("aria-expanded", "true");
   // What the sleeve holds opens under its row, inside the table (David,
   // 9 Dec 2026), its share of the current weights under that column.
-  await expect(mix.locator(".rr-x__group.is-open .rr-x__sub:not(.rr-x__subnote)")).toHaveText([/^\s*The gold price \(GLD\)\s*14\.0%\s*$/]);
+  await expect(mix.locator(".rr-x__group.is-open .rr-x__sub:not(.rr-x__subnote)")).toHaveText([/^\s*Gold\s*14\.0%\s*$/]);
   // The drawer names its basis, the targets in force, whatever mix the ring
   // draws, and the sleeve's note rides beside its name, as on /swarm: the
   // targets handed are still the live ones.
@@ -734,7 +735,7 @@ test("a signed view on the model portfolio: its weights against the targets in f
   // the judgement; the separate table against the recommendation is gone.
   await expect(mix.locator(".tk__advice .rr-advice__k")).toHaveText("Judge · Themis");
   await expect(mix.locator(".tk__advice .rr-advice-badge--update")).toHaveText("Update");
-  await expect(mix.locator(".tk__advice a", { hasText: "Read the judgement" })).toHaveAttribute("href", /^\/swarm\/judgements\//);
+  await expect(mix.locator(".tk__advice a", { hasText: "Read judgement" })).toHaveAttribute("href", /^\/swarm\/judgements\//);
   await expect(page.locator("#landed")).toHaveCount(0);
 
   // Every byte once, in one frame of its own words, in the order filed, its
@@ -815,7 +816,7 @@ test("a signed view on a session with no swarm recommendation keeps its comparis
   await expect(landed.locator("h2")).toHaveText("Against the swarm");
   await expect(landed.locator("dt")).toContainText(["Athena's stance"]);
   await expect(landed.locator(".rr-advice-badge")).toHaveCount(1);
-  await expect(landed.locator("a", { hasText: "Read the judgement" })).toHaveCount(1);
+  await expect(landed.locator("a", { hasText: "Read judgement" })).toHaveCount(1);
 });
 
 // A sleeve only the swarm recommendation holds keeps its row, and the
@@ -961,9 +962,10 @@ test("an Update the judge advised names no concern, and on the model portfolio s
   await expect(page.locator("h1")).toHaveText("Themis");
   const memo = page.locator(".jg__memo .sbj__memo-main");
   await expect(memo.locator(".rr-advice-badge--update")).toHaveText("Update");
-  await expect(memo.locator(".sbj__quote p")).toContainText(THEMIS_PROSE);
-  await expect(memo.locator(".sbj__memo-sec", { has: page.locator("#split-h") }).locator(".sbj__panel-none")).toHaveText("No split recorded");
-  await expect(memo.locator(".sbj__memo-sec", { has: page.locator("#concern-h") }).locator(".sbj__panel-none")).toHaveText("No concern was recorded about any of the 3 views, so the advice is Update.");
+  await expect(memo.locator(".rr-jg__rat .sn__said")).toContainText(THEMIS_PROSE);
+  // An empty section is left out, not announced (David, 11 Dec).
+  await expect(memo.locator(".rr-jg__splits, .rr-jg__concerns")).toHaveCount(0);
+  await expect(memo).not.toContainText("No concern was recorded");
   await expect(page.locator(".rr-meta .rr-meta__i", { hasText: "Current weights" }).locator("b")).toHaveText("Unchanged");
   await noSafe(page);
 });

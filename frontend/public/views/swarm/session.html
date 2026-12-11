@@ -5,7 +5,7 @@
      model portfolio's sessions carry weights; a portfolio review's carry
      stances and the judge's advice. Sections render only when the session
      carries what they draw (lib/session-record.js). -->
-<section class="cv cv--detail sn" x-data="swarmSessionDetail()">
+<section class="cv cv--detail sn rr-rhythm" x-data="swarmSessionDetail()">
   <div class="sv__body sv__body--narrow rr">
     <!-- The same skeleton as /swarm and a member's page: it holds the page's
          height, so nothing visible moves when the session lands. -->
@@ -116,12 +116,6 @@
                   <template x-if="judgeReasons().line">
                     <p class="rr-prose sn__thin" x-text="judgeReasons().line"></p>
                   </template>
-                  <template x-if="!judgeCall() && !judge()">
-                    <p class="rr-prose" x-text="noJudgementLine()"></p>
-                  </template>
-                  <template x-if="noConcernLine()">
-                    <p class="rr-prose" x-text="noConcernLine()"></p>
-                  </template>
                   <!-- A v0 portfolio session's own actions, as its members wrote them. -->
                   <template x-if="!(isWeightsSubject() && handed()) && authoredActions().length">
                     <dl class="sr__acts sn__acts">
@@ -134,7 +128,7 @@
                     </dl>
                   </template>
                   <template x-if="judge()?.page">
-                    <a class="rr-meta__lnk sn__more" :href="judge().page">Read the judgement</a>
+                    <a class="rr-meta__lnk sn__more" :href="judge().page" target="_blank" rel="noopener">Read judgement</a>
                   </template>
                 </div>
               </template>
@@ -150,30 +144,17 @@
             </div>
           </template>
 
-          <!-- The judgement in brief, in place of "Why it moved" (David, 9 Dec
-               2026): the first sentence of the judge's rationale, its verdict,
-               verbatim in the frame every model's words take. The whole of it
-               is the judgement section's, further down. -->
-          <!-- The judgement in brief opens into the whole of it, in place
-               (David, 9 Dec 2026): its rationale, its concerns and where it
-               saw the analysts split. The page has no second judgement block. -->
+          <!-- The judgement, the same block as on its own page (the judgement
+               part, views/_parts.html, David 11 Dec 2026): its advice, its
+               rationale (the whole of it a click away), where it saw the
+               analysts split and its concerns. -->
           <template x-if="isPublished() && (judgeRationale() || judgeReasons().concerns.length || judgeQuestions().length)">
-            <div class="sn__judgement" x-data="{ whole: false }">
-              <template x-if="judgeGist() && !whole"><div x-part:said="gistSaid()"></div></template>
-              <!-- With no rationale there is no brief to open from: the
-                   judgement shows whole, its concerns and its splits. -->
-              <template x-if="whole || !judgeGist()"><div x-part:said="judgeSaid(true)"></div></template>
-              <template x-if="judgeGist()"><button type="button" class="rr-more sn__whole" :aria-expanded="whole ? 'true' : 'false'" @click="whole = !whole"><span x-text="whole ? 'Show the judgement in brief' : 'Read the whole judgement'"></span></button></template>
-            </div>
+            <div class="sbj__memo sn__judgement"><div x-part:judgement="judgementPart()"></div></div>
           </template>
-        </section>
 
-        <!-- SWARM OVERVIEW (David, 9 Dec 2026): the result above, then what
-             made it: the analysts' signed views and where they agree and
-             differ. Their words are each view's own page; the judgement opens
-             from its brief above. -->
-        <section class="rr-sec" id="how" aria-labelledby="how-h">
-          <div class="rr-sec__head"><h2 class="rr-sec__h" id="how-h">Swarm overview</h2></div>
+        <!-- What made it, in the same section (David, 11 Dec 2026: no "Swarm
+             overview" heading of its own): the analysts' signed views, then
+             where they agree and differ. -->
 
         <!-- THE ANALYSTS' VIEWS, one row each, each a way to its signed view. -->
         <div class="rr-block sv__takes-section" id="takes" aria-labelledby="takes-h">
@@ -181,48 +162,39 @@
           <!-- One table on the session and the model portfolio's pages (the
                views part, views/_parts.html, David, 9 Dec 2026). -->
           <div x-part:views="viewsTable()"></div>
-
-
-
-          <template x-if="viewsNote() || absentRefs().length">
-            <p class="rr-note">
-              <span x-text="viewsNote()"></span>
-              <template x-if="absentRefs().length">
-                <span> No view from <template x-for="(a, i) in absentRefs()" :key="a.id"><span><template x-if="a.href"><a class="rr-lnk" :href="a.href" x-text="a.name"></a></template><template x-if="!a.href"><span x-text="a.name"></span></template><span x-text="orSep(i, absentRefs().length)"></span></span></template></span>
-              </template>
-            </p>
-          </template>
         </div>
 
-        <!-- WHERE THEY AGREE, counted from the views: the tally, then each
-             view's risk against the current weights and its reason. The judge's questions are the
-             judgement's. A v0 session's members wrote their own. -->
-        <template x-if="hasAgreement()">
+        <!-- THE RISK EACH VIEW TAKES (David, 11 Dec 2026, the deck's slide
+             12): each view's expected yearly swing against the current
+             weights', and the risk-on share it filed with its reason. The
+             judge's questions are the judgement's. A v0 session's members
+             wrote their own. -->
+        <!-- Only with a chart to draw (David, 11 Dec 2026): a session whose
+             views carry no weights the covariance covers shows no section. -->
+        <template x-if="isPublished() && spreadPart()">
           <div class="rr-block" id="views" aria-labelledby="views-h">
             <div class="rr-subhead">
-              <h3 class="rr-subhead__h" id="views-h">Where they agree, where they differ</h3>
+              <h3 class="rr-subhead__h" id="views-h">The risk each view takes</h3>
             </div>
-            <template x-if="isWeightsSubject() && handed() && stanceTally(recordRow()).length">
-              <p class="rr-counts sn__tally">
-                <template x-for="x in stanceTally(recordRow())" :key="x.stance">
-                  <span :style="`color:${stanceColor(x.stance)}`"><i :style="`background:${stanceColor(x.stance)}`" aria-hidden="true"></i><span x-text="x.stance"></span><b x-text="x.n"></b></span>
-                </template>
-                <em x-text="meanConfidenceText(recordRow())"></em>
-              </p>
-            </template>
             <!-- The table counts only the views with weights; the tally above
                  counts every view, so the line that says so sits over the
                  table, not the section. -->
             <template x-if="agreement().length && countedAside()">
               <p class="rr-note sn__counted" x-text="countedAside()"></p>
             </template>
-            <!-- Each view's share in risk-on assets against the current
-                 weights', and why, in its words (the spread part, the deck's
-                 slide 12, David, 9 Dec 2026). -->
-            <template x-if="spreadPart()">
-              <div class="sn__spread" x-part:spread="spreadPart()"></div>
-            </template>
-            <!-- A v0 session's own discussion, written by its members. -->
+            <!-- Each view's expected yearly swing against the current
+                 weights', and why, in its words (the spread part). -->
+            <div class="sn__spread" x-part:spread="spreadPart()"></div>
+          </div>
+        </template>
+
+        <!-- A v0 session's own discussion, written by its members, its own
+             block, shown only when there is one. -->
+        <template x-if="isPublished() && (showSynthesis() || consensusItems().length || memberQuestions().length)">
+          <div class="rr-block" id="discussion" aria-labelledby="discussion-h">
+            <div class="rr-subhead">
+              <h3 class="rr-subhead__h" id="discussion-h">Where the analysts agree and differ</h3>
+            </div>
             <template x-if="showSynthesis()">
               <div class="rr-block sn__q" x-data="{ more: false }">
                 <p class="rr-k rr-sub">Synthesis</p>
@@ -251,7 +223,7 @@
                           <th scope="row"><span x-text="r.name"></span><template x-if="r.view"><small x-html="inlineMarks(r.view)"></small></template></th>
                           <td><template x-if="r.stance"><span x-part:stance="$parts.analystStance(r.stance)"></span></template></td>
                           <td class="q" x-text="r.confidence"></td>
-                          <td class="q"><template x-if="r.href"><a class="rr-lnk" :href="r.href">Read full view</a></template></td>
+                          <td class="q"><template x-if="r.href"><a class="rr-lnk" :href="r.href" target="_blank" rel="noopener">Read view</a></template></td>
                         </tr>
                       </template>
                     </tbody>
@@ -300,7 +272,7 @@
         </template>
 
         <section class="rr-sec" id="brief" aria-labelledby="brief-h">
-          <div class="rr-sec__head"><h2 class="rr-sec__h" id="brief-h">What the analysts were handed</h2></div>
+          <div class="rr-sec__head"><h2 class="rr-sec__h" id="brief-h">The briefing</h2></div>
           <!-- The brief, as the brief part draws it on every page (views/_parts.html). -->
           <div x-part:brief="briefPart()"></div>
         </section>

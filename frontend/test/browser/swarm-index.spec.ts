@@ -399,11 +399,9 @@ test("the history loads no session's takes; its row opens the session, which doe
   await expect(view.locator("th a.rr-lnk")).toHaveText("Athena");
   expect(detailCalls).toBe(1);
 
-  // absent[] is member ids; it is why the count is 4/5 rather than a
-  // mystery. Resolved to the roster name, linked to the member page.
-  const absent = page.locator("#takes .rr-note a.rr-lnk");
-  await expect(absent).toHaveText("Draco");
-  await expect(absent).toHaveAttribute("href", "/swarm/members/draco");
+  // No "No view from" line under the views (David, 11 Dec): the count
+  // carries it.
+  await expect(page.locator("#takes .rr-note")).toHaveCount(0);
 });
 
 
@@ -516,7 +514,7 @@ test("the model portfolio and the history read from the archive when the API is 
   const history = page.locator("#history");
   await expect(history.locator(".rr-hist tbody tr th a")).toHaveText(["Jun 24, 2026", "Jun 21, 2026", "Jun 17, 2026", "Jun 13, 2026", "Jun 9, 2026"]);
   await expect(history.locator(".rr-pager")).toHaveCount(0);
-  await expect(history.locator(".mpf__more a")).toHaveText("See every session");
+  await expect(history.locator(".mpf__more a")).toHaveText("See all sessions");
 });
 
 // The model portfolio block (RM-225): its newest session, and the newest swarm
@@ -638,7 +636,7 @@ test("the model portfolio block: the targets in force against the newest swarm r
   // sleeve, and of the current weights in that column (David, 9 Dec 2026).
   const sub = model.locator(".rr-x__group.is-open .rr-x__sub:not(.rr-x__subnote)");
   await expect(sub).toHaveCount(1);
-  await expect(sub.locator("th")).toHaveText(/^\s*S&P 500\s*$/);
+  await expect(sub.locator("th")).toHaveText(/^\s*SPY\s*$/);
   await expect(sub.locator("td").first()).toHaveText("29.0%");
   await expect(model.locator(".rr-x__group.is-open > tr").first()).toContainText("US equities");
   await expect(table.locator("tbody tr.is-dim")).toHaveCount(3);
@@ -648,9 +646,9 @@ test("the model portfolio block: the targets in force against the newest swarm r
   // The way on is the latest session, which the link names.
   await expect(model.locator('[data-k="Latest published session"] dd a')).toHaveText("Nov 29, 2026");
   await expect(model.locator('[data-k="Latest published session"] dd a')).toHaveAttribute("href", "/swarm/sessions/sess-held");
-  // One "See every session" on the page, under the history table (8 Dec).
+  // One "See all sessions" on the page, under the history table (8 Dec).
   await expect(model.locator(".sw__asides a")).toHaveText(["See weights and performance"]);
-  await expect(page.getByRole("link", { name: "See every session" })).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "See all sessions" })).toHaveCount(1);
 
   // The Sessions table holds the newest five, newest first, with no pager:
   // every session is the subject page's All sessions table, one link away
@@ -660,7 +658,7 @@ test("the model portfolio block: the targets in force against the newest swarm r
   await expect(history.locator(".rr-pager")).toHaveCount(0);
   await expect(history).not.toContainText("Show more");
   const every = history.locator(".mpf__more a");
-  await expect(every).toHaveText("See every session");
+  await expect(every).toHaveText("See all sessions");
   await expect(every).toHaveAttribute("href", "/swarm/subjects/robotmoney-allocation#sessions");
 });
 

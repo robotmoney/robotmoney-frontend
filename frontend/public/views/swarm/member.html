@@ -2,7 +2,7 @@
      handoff): the member, one row of facts, then for an analyst its
      character, its latest view, its views in progress, its track record and
      its seat; for a judge how it judges, its judgements and its signature. -->
-<section class="cv cv--detail mb" x-data="memberProfile()">
+<section class="cv cv--detail mb rr-rhythm" x-data="memberProfile()">
   <div class="sv__body sv__body--narrow rr">
     <p class="rm-visually-hidden" role="status" x-show="loading">Loading</p>
     <div class="sv__skel" x-show="loading" aria-hidden="true">
@@ -92,7 +92,7 @@
             <section class="rr-sec" id="latest" aria-labelledby="latest-h">
               <div class="rr-sec__head">
                 <h2 class="rr-sec__h" id="latest-h">Latest view</h2>
-                <template x-if="latestRow() && viewHref(latestRow())"><span class="rr-sec__aside"><a class="rr-lnk" :href="viewHref(latestRow())">Read full view</a></span></template>
+                <template x-if="latestRow() && viewHref(latestRow())"><span class="rr-sec__aside"><a class="rr-lnk" :href="viewHref(latestRow())" target="_blank" rel="noopener">Read view</a></span></template>
               </div>
               <template x-if="!latestRow()">
                 <div class="rr-empty rm-nodata"><p class="rm-nodata__h" x-text="viewsBeyondRead() ? 'No recent views on the model portfolio' : 'No views yet'">No views yet</p></div>
@@ -178,7 +178,7 @@
                           </td>
                           <td class="q mb__wide" x-text="Number.isFinite(Number(row.take.confidence)) ? fmtPct(row.take.confidence) : '–'"></td>
                           <td class="q"><span class="mb__unit">Filed </span><span x-text="filedShort(filedAt(row))"></span></td>
-                          <td class="q"><template x-if="viewHref(row)"><a class="rr-lnk" :href="viewHref(row)">Read full view</a></template></td>
+                          <td class="q"><template x-if="viewHref(row)"><a class="rr-lnk" :href="viewHref(row)" target="_blank" rel="noopener">Read view</a></template></td>
                         </tr>
                       </template>
                     </tbody>
@@ -244,7 +244,7 @@
                           <template x-if="row.take.archival"><small class="rr-dim">archived</small></template>
                         </td>
                         <td class="q mb__wide" x-text="Number.isFinite(Number(row.take.confidence)) ? fmtPct(row.take.confidence) : '–'"></td>
-                        <td class="q"><template x-if="viewHref(row)"><a class="rr-lnk" :href="viewHref(row)">Read full view</a></template></td>
+                        <td class="q"><template x-if="viewHref(row)"><a class="rr-lnk" :href="viewHref(row)" target="_blank" rel="noopener">Read view</a></template></td>
                       </tr>
                     </template>
                     <!-- A brand-new member lands here from onboarding: the
@@ -295,7 +295,7 @@
             <section class="rr-sec" id="latest" aria-labelledby="latest-h">
               <div class="rr-sec__head">
                 <h2 class="rr-sec__h" id="latest-h">Latest judgement</h2>
-                <template x-if="judgements[0]"><span class="rr-sec__aside"><a class="rr-lnk" :href="judgementHref(judgements[0])">Read the judgement</a></span></template>
+                <template x-if="judgements[0]"><span class="rr-sec__aside"><a class="rr-lnk" :href="judgementHref(judgements[0])" target="_blank" rel="noopener">Read judgement</a></span></template>
               </div>
               <template x-if="nextSession">
                 <div x-part:live="nextBanner()"></div>
@@ -312,7 +312,7 @@
                     <span x-text="`Recorded ${filedShort(j.createdAt)}`"></span>
                   </p>
                   <template x-if="j.source === 'model' && j.rationale">
-                    <div x-part:said="{ title: $parts.inWords(member.name), by: $parts.verbatim(member.name, 'judge', j.model), text: j.rationale, lines: 4, more: 'Read the whole rationale', cls: 'mb__said' }"></div>
+                    <div x-part:said="{ title: $parts.inWords(member.name), by: $parts.verbatim(member.name, 'judge', j.model), text: j.rationale, lines: 99, cls: 'mb__said' }"></div>
                   </template>
                 </div>
               </template>
@@ -367,7 +367,7 @@
                           <!-- On a phone the headings go, so each count carries its unit. -->
                           <td class="q mb__cnt"><span x-text="concernCount(j) ?? '–'"></span><span class="mb__unit" x-text="concernCount(j) === 1 ? ' concern' : ' concerns'"></span></td>
                           <td class="q mb__cnt"><span x-text="viewsRead(j) ?? '–'"></span><span class="mb__unit" x-text="viewsRead(j) === 1 ? ' view read' : ' views read'"></span></td>
-                          <td class="q"><a class="rr-lnk" :href="judgementHref(j)" :aria-label="`Read the judgement of ${fmtDayL(j.sessionOpenedAt || j.sessionDate)} on ${subjectInSentenceOf(j)}`">Read judgement</a></td>
+                          <td class="q"><a class="rr-lnk" :href="judgementHref(j)" :aria-label="`Read judgement of ${fmtDayL(j.sessionOpenedAt || j.sessionDate)} on ${subjectInSentenceOf(j)}`" target="_blank" rel="noopener">Read judgement</a></td>
                         </tr>
                       </template>
                       <template x-if="!judgements.length">

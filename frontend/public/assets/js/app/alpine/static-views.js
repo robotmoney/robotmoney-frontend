@@ -24,7 +24,7 @@ import { sessionSummary, weightEntries, bucketHue, bucketLabel, bucketRank, book
 import * as weightChange from "../lib/weight-change.js";
 import { sessionTakes } from "../lib/session-takes.js";
 import { allocationFramework } from "../lib/allocation-framework.js";
-import { sessionBrief, factorIn, servedRegimeOn } from "../lib/session-brief.js";
+import { sessionBrief, factorIn } from "../lib/session-brief.js";
 // The session page's record (RM-225): outcome, agreement, views, briefing.
 import { sessionRecord, readingWithin, lastReadingOn, REGIME_NOTE, REGIME_NOTE_RANK, compositeTip } from "../lib/session-record.js";
 import { sleeveExplorer } from "../lib/sleeve-explorer.js";
@@ -830,26 +830,21 @@ export function registerStaticViews(Alpine) {
       this.session = detail?.session ? camelSession(detail.session) : null;
       this.sessionTakes = (detail?.takes || []).map(camelTake);
       this.judgements = Array.isArray(judgements) ? judgements : [];
-      const [archived, served, allocation] = await Promise.all([
+      const [archived, allocation] = await Promise.all([
         brief && !brief.error ? brief
           : this.session ? loadArchiveBrief(this.session.date, this.session.subjectId).catch(() => null) : null,
-        // The day's regime as /regime serves it, shown over the brief's
-        // (lib/session-brief.js servedRegimeOn).
-        this.session ? servedRegimeOn(this.session.date) : null,
         this.session?.subjectId === tkSubj.ALLOCATION_SUBJECT_ID ? api.get(ROUTES.dashboards.allocation).catch(() => null) : null,
       ]);
       this.brief = archived;
-      this.servedRegime = served;
       if (allocation) this.allocation = allocation;
     },
-    /** The session day's reading as /regime serves it, or null. @type {any} */
-    servedRegime: null,
-    // The reading the brief section shows: the served day when there is one,
-    // else the brief's own, else the session's record.
+    // The reading the brief section shows: the brief's own, else the
+    // session's record. Never /regime's reading of the day today (RM-235).
     regimeSource() {
-      if (this.servedRegime) return this.servedRegime;
       const r = this.briefBody()?.regime;
-      return r && typeof r === "object" ? r : null;
+      if (r && typeof r === "object") return r;
+      const own = this.session?.regimeSummary;
+      return own && typeof own === "object" && (own.regime || own.composite != null) ? own : null;
     },
     async loadContext() {
       const ref = this.signer?.handle || this.take?.memberHandle || this.signer?.id || this.take?.memberId;
@@ -1303,7 +1298,6 @@ export function registerStaticViews(Alpine) {
     targetsAsOf: null,
     // Every public judgement on its session, for the judge of record line.
     sessionJudgements: null,
-    ratOpen: false,
     adviceTip: tkJudge.ADVICE_TIP,
     stanceTip: tkStance.ANALYST_STANCE_TIP,
     confidenceTip: tkTips.CONFIDENCE_TIP,
@@ -1394,16 +1388,15 @@ export function registerStaticViews(Alpine) {
       return (Array.isArray(this.judgement?.releaseSafety?.concerns) ? this.judgement.releaseSafety.concerns : [])
         .map((c) => String(c ?? "").trim()).filter(Boolean);
     },
-    concernsHead() {
-      const n = this.concerns().length;
-      const words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
-      if (!n) {
-        // An Update with nothing against it says why in one line.
-        const views = this.viewsRead();
-        if (this.call()?.key === "update" && views) return `No concern was recorded about any of the ${views} views, so the advice is Update.`;
-        return "No concern recorded";
-      }
-      return `${words[n] ?? n} ${n === 1 ? "concern" : "concerns"}`;
+    // The judgement, as the judgement part draws it on this page and the
+    // session's (views/_parts.html, David 11 Dec 2026).
+    judgementPart() {
+      return {
+        title: "The judgement", by: this.byline(), call: this.call(), rationale: this.rationale(),
+        noRationale: "The judge recorded no reasoning for this session.",
+        splits: this.differ().map((d) => ({ key: d.key, topic: d.topic, named: d.named.map((n) => ({ key: n.key, name: n.name, href: n.href })) })),
+        concerns: this.concerns(),
+      };
     },
     // The strip, as the facts part draws it on every page (views/_parts.html).
     stripFacts() {
@@ -1443,7 +1436,6 @@ export function registerStaticViews(Alpine) {
         return { key: `${i}-${topic}`, topic, named };
       }).filter((d) => d.topic);
     },
-    ratLong() { return String(this.rationale() || "").length > 420; },
     // The rationale's first sentence, quoted under an Update with no concern.
     leadSentence() {
       const t = String(this.rationale() || "").trim();
@@ -2840,9 +2832,8 @@ export function registerStaticViews(Alpine) {
       this.source = "archive";
       this.session = detail.session;
       this.takes = detail.takes;
-      // Same band the subject profile draws, fed the day's served reading,
-      // else this session's own.
-      this.setServedRegime(await servedRegimeOn(this.session?.date));
+      // Same band the subject profile draws, fed this session's own reading.
+      this.setRecordedRegime();
       this.subject = await loadArchiveSubject(subject).catch(() => null);
       // A framework has no book: see loadApi().
       this.snapshot = this.isFramework() ? null : await loadArchiveSnapshot(subject, date);
@@ -2860,14 +2851,10 @@ export function registerStaticViews(Alpine) {
     // id; without it this fetches the latest session for (date, subject) exactly
     // as before. Everything after the fetch is shared, so the two addressing
     // forms cannot drift into rendering different pages.
-    // The day's reading as /regime serves it when it has the day, else the
-    // session's own record. regimeRead() prefers it over the brief too.
-    regimeServed: false,
-    /** @param {any} served */
-    setServedRegime(served) {
-      const opts = { date: this.session?.date, v0: this.readingIsV0(this.session) };
-      this.regimeServed = !!(served && this.setBackdrop(served, opts));
-      if (!this.regimeServed) this.setBackdrop(this.session?.regimeSummary, opts);
+    // The session's own reading, as recorded when it ran. Never /regime's
+    // reading of the day today, which a later method rewrites (RM-235).
+    setRecordedRegime() {
+      this.setBackdrop(this.session?.regimeSummary, { date: this.session?.date, v0: this.readingIsV0(this.session) });
     },
     async loadApi(date, subject, preloaded = null) {
       // The brief THIS session opened with. Asked for by date, the API answers
@@ -2884,7 +2871,7 @@ export function registerStaticViews(Alpine) {
       this.listAsk = { subject, recent: guarded(api.get(ROUTES.swarm.sessions, { subject, limit: "10" })), first: guarded(api.get(ROUTES.swarm.sessions, publishedPageQuery(subject, null))) };
       // Each side-fetch is independently guarded so a missing subject, snapshot,
       // brief, roster or framework never breaks the session render.
-      const [detail, memberData, brief, subjectData, snapshotData, allocation, framework, served] = await Promise.all([
+      const [detail, memberData, brief, subjectData, snapshotData, allocation, framework] = await Promise.all([
         preloaded ?? api.get(path(ROUTES.swarm.session, { date, subject })),
         // Guarded like the rest. It was the one side-fetch that was not, so a
         // roster that failed to load took the whole session down with it.
@@ -2900,14 +2887,11 @@ export function registerStaticViews(Alpine) {
         // which "actual" cannot be computed at all) and the per-bucket target as
         // a fallback when the dashboard is unreachable.
         loadAllocationFramework(),
-        // The day's regime as /regime serves it, which the briefing shows
-        // over the session's own reading (lib/session-brief.js servedRegimeOn).
-        servedRegimeOn(date),
       ]);
       this.source = "api";
       this.session = camelSession(detail.session);
       this.takes = (detail.takes || []).map(camelTake);
-      this.setServedRegime(served);
+      this.setRecordedRegime();
       this.members = (memberData?.members || []).map(camelMember);
       // The API answers 200 with a null body for a subject it does not hold,
       // which is every subject on a stack seeded without them. The checked-in
@@ -3475,6 +3459,7 @@ export function registerStaticViews(Alpine) {
         // A judgement recorded before the judge stopped writing templates
         // (source "fallback") restates the tally the page draws.
         rationale: j.source === "model" ? j.rationale : "",
+        model: String(j.model || "").trim(),
         disagreements: j.disagreements || [],
         page: judgementHref(j),
         // The judgement's own advice, as recorded: the page's call and reasons
@@ -3562,8 +3547,6 @@ export function registerStaticViews(Alpine) {
         // Its date heads the reserved column while its record loads.
         return this.previousFrom(list, at, true);
       }).catch(() => {}).finally(() => { this.prevPending = false; settle(); });
-      // Who did not file, named even when the roster no longer holds them.
-      this.loadAbsentNames();
       return named;
     },
     // A session is addressed by id when it has a real one, by date otherwise.

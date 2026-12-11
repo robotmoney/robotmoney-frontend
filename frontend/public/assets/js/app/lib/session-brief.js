@@ -12,7 +12,6 @@ import { bucketHue, bucketLabel } from "./session-summary.js";
 import { citeTitle, isKnownPage } from "../seo.js";
 import { compositeBand } from "./chart-theme.js";
 import { subjectLabel } from "./allocation-subject.js";
-import { api, ROUTES } from "./api.js";
 
 // `helpers` belongs to the SURFACE, not to this module: regimeColor and
 // regimeLabel are spread into both factories that spread this one, and so are
@@ -80,34 +79,6 @@ export const FACTOR_IN_FROM = "2026-11-21";
 /** @param {{ v0?: boolean, rank?: number | null, date?: unknown }} [reading] */
 export function factorIn({ v0 = false, rank = null, date = "" } = {}) {
   return Boolean(v0) || (rank !== null && rank !== undefined) || String(date || "").slice(0, 10) >= FACTOR_IN_FROM;
-}
-
-// The day's regime as the regime page serves it (David, 8 Dec 2026). A
-// session's brief and its record each kept the method of their day (Dec 2's
-// brief read Neutral on v4; its record and /regime read Risk-off), and the
-// served history was restated once on v5 (#1792), so the session and take
-// pages read the day from the series /regime draws. null when that series
-// has no row for the day, or does not answer within `waitMs`: the page then
-// falls back to the session's own reading. `since` is the earliest day the
-// read must reach back to, when the day itself is not known yet.
-/** @type {Map<number, Promise<any>>} */
-const servedAsks = new Map();
-/** @param {unknown} day @param {{ since?: unknown, waitMs?: number }} [opts] */
-export async function servedRegimeOn(day, { since = day, waitMs = 2500 } = {}) {
-  const d = String(day || "").slice(0, 10);
-  const from = String(since || d).slice(0, 10);
-  const ok = (/** @type {string} */ s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
-  if (!ok(d) || !ok(from)) return null;
-  const days = Math.ceil((Date.now() - Date.parse(`${from}T00:00:00Z`)) / 86400000);
-  const range = Math.min(3650, Math.max(2, days + 2));
-  let ask = servedAsks.get(range);
-  if (!ask) {
-    ask = api.get(ROUTES.dashboards.regimeSnapshots, { range: String(range) }).catch(() => null);
-    servedAsks.set(range, ask);
-  }
-  const snap = await Promise.race([ask, new Promise((r) => setTimeout(() => r(null), waitMs))]);
-  const rows = Array.isArray(snap?.history) ? snap.history : [];
-  return rows.find((/** @type {any} */ r) => String(r?.date || "").slice(0, 10) === d && (r.regime || r.composite != null)) || null;
 }
 
 export function sessionBrief() {

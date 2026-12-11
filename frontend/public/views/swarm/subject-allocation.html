@@ -3,7 +3,7 @@
      concerns as recorded, the swarm recommendation session by session, and every
      session. No performance: the targets and their record are on
      /model-portfolio. Factory: alpine/views/subject-allocation.js. -->
-<section class="cv cv--detail" x-data="subjectAllocation()">
+<section class="cv cv--detail rr-rhythm" x-data="subjectAllocation()">
   <div class="sv__body sv__body--narrow rr sma">
     <p class="rm-visually-hidden" role="status" x-show="loading">Loading the model portfolio</p>
     <div class="sv__skel" x-show="loading" aria-hidden="true">
@@ -83,9 +83,6 @@
               <div class="rr-block sma__views">
                 <div class="rr-subhead"><h3 class="rr-subhead__h">Analysts' signed views</h3></div>
                 <div x-part:views="viewsTable()"></div>
-                <template x-if="!liveRow && absentees(latestRow).length">
-                  <p class="rr-note">No view from <template x-for="(a, i) in absentees(latestRow)" :key="a.id"><span><a class="rr-lnk" :href="a.href" x-text="a.name"></a><span x-text="i < absentees(latestRow).length - 2 ? ', ' : i === absentees(latestRow).length - 2 ? ' or ' : '.'"></span></span></template></p>
-                </template>
               </div>
             </div>
           </template>
@@ -201,8 +198,8 @@
               <nav class="rr-pager sma__pager" aria-label="All sessions pages">
                 <span role="status" x-text="tableStatus()"></span>
                 <div>
-                  <button type="button" class="rr-btn" :disabled="tableShown >= published().length" @click="showEarlier()">Show earlier</button>
                   <template x-if="csvUrl"><a class="rr-meta__lnk sma__csv" :href="csvUrl" download="model-portfolio-sessions.csv">Download CSV</a></template>
+                  <button type="button" class="rr-btn" :disabled="tableShown >= published().length" @click="showEarlier()">Show earlier</button>
                 </div>
               </nav>
             </template>

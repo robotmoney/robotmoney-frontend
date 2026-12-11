@@ -487,7 +487,7 @@ test("a row's date opens the session its view belongs to, and its view opens on 
   await expect(first.locator("th a")).toHaveAttribute("href", `/swarm/${fixture.sessionDate}/${fixture.subjectId}`);
   await expect(first.locator("th a")).toHaveText(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
   await expect(first.locator("th small")).toHaveText(/^Filed \d{2}:\d{2} UTC$/);
-  await expect(first.getByRole("link", { name: "Read full view", exact: true })).toHaveCount(1);
+  await expect(first.getByRole("link", { name: "Read view", exact: true })).toHaveCount(1);
 
   await expectNoBrowserErrors(errors);
 });
@@ -648,7 +648,7 @@ test("a latest view without weights quotes its Allocation lines, else its first 
   await page.goto("/swarm/members/athena");
   await expect(latest.locator(".mb__said .sbj__memo-k")).toHaveText("In Athena's words");
   await expect(latest.locator(".rr-list li")).toHaveText(["First thought on the book.", "Second thought.", "Third thought."]);
-  await expect(page.locator("#latest").getByRole("link", { name: "Read full view" })).toHaveAttribute("href", `/swarm/takes/${TAKE_ID}`);
+  await expect(page.locator("#latest").getByRole("link", { name: "Read view" })).toHaveAttribute("href", `/swarm/takes/${TAKE_ID}`);
   await expectNoBrowserErrors(errors);
 });
 
