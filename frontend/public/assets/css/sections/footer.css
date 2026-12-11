@@ -129,10 +129,10 @@
 }
 
 /* The bottom bar: legal links and the copyright on one line, the disclaimer
-   under them (max-w-2xl, centred on a phone). */
+   under them, centred on a phone. It runs the bar's full width, as all text
+   does (RM-217, RM-234). */
 .footer__fineprint--legal {
   order: 3;
-  max-width: 42rem; /* max-w-2xl */
   text-align: center;
 }
 .footer__bottom > .footer__fineprint:not(.footer__fineprint--legal) { order: 2; }
@@ -186,7 +186,6 @@
   }
   .footer__fineprint--legal {
     flex: 1 1 100%;
-    max-width: 48rem;
     text-align: left;
   }
 }
