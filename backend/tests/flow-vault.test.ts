@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
 import { readFlowVault } from "../src/chain/flow-vault.ts";
+import { sql } from "../src/db/client.ts";
+import { flowBindDeployment, flowRecord } from "../src/pipeline/stores/flow-index.ts";
+import { handleFlowVault } from "../src/api/routes/flow-vault.ts";
+import { useCleanDatabase } from "./support/clean-db.ts";
+
+useCleanDatabase(import.meta.file);
 
 const word = (n: bigint) => n.toString(16).padStart(64, "0");
 const encoded = (...values: bigint[]) => `0x${values.map(word).join("")}`;
@@ -17,4 +23,45 @@ test("reads fund, holdings and queue state at the same verified block", async ()
 
 test("refuses a vault read when the indexed block changes", async () => {
   await expect(readFlowVault("0xqueue", "0xfund", 12, "0xcanonical", async () => [{ ok: true as const, result: { hash: "0xorphan" } }])).rejects.toThrow("indexed block changed");
+});
+
+// Issue 1787: with the flow keys set to rmFUND's proxies (DEPLOY_4_PROXIES in
+// frontend/public/assets/js/app/lib/deposit/manifest.js) over a bound index,
+// the public feed answers 200. The chain reads are stubbed at fetch.
+test("GET /api/public/flow/vault answers 200 for rmFUND's configured deployment", async () => {
+  const queue = "0xbB414D1536Fef6c240e984a24F777ca0958e5439";
+  const fund = "0xb2c17a384b6fc03d96D77f39E016aD7b9E34af2B";
+  const params = Array.from({ length: 21 }, () => 0n); params[1] = 10n; params[18] = 5n;
+  const asset = [0n, 1n, 5000n, 1n, 2n, 3n, 3000n, 60n, 0n, 4n, 60n];
+  const bySelector: Record<string, string> = {
+    "0x2d39d674": encoded(100n, 90n), "0x18160ddd": encoded(80n), "0x79502c55": encoded(200n, 50n, 25n, 0n),
+    "0x6ad0690a": encoded(1n, 0n, 0n, 0n, 0n, 5n, 100n), "0x76671808": encoded(3n), "0x71d53fe4": encoded(...params),
+    "0x9f163905": encoded(32n, 1n, 5000n), "0x7d53d9c1": encoded(32n, 1n, ...asset), "0x2eee90e3": encoded(7n, 64n, 1n, 33n),
+    "0x648c691a": encoded(100n), "0x07a2d13a": encoded(123n),
+  };
+  const realFetch = globalThis.fetch;
+  const oldQueue = process.env.FLOW_QUEUE_ADDRESS, oldFund = process.env.FLOW_FUND_ADDRESS;
+  process.env.FLOW_QUEUE_ADDRESS = queue; process.env.FLOW_FUND_ADDRESS = fund;
+  globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
+    const calls = JSON.parse(String(init?.body)) as { id: number; method: string; params: [{ data: string }] }[];
+    return Response.json(calls.map((c) => ({
+      jsonrpc: "2.0", id: c.id,
+      result: c.method === "eth_getBlockByNumber" ? { hash: "0xrmfund" } : bySelector[c.params[0].data.slice(0, 10)],
+    })));
+  }) as unknown as typeof fetch;
+  try {
+    await sql.begin(async (tx) => {
+      await flowBindDeployment(tx, 8453, queue, fund);
+      await flowRecord(tx, 8453, [{ number: 12, hash: "0xrmfund", timestamp: 1_764_000_000 }], []);
+    });
+    const response = await handleFlowVault(new Request("http://localhost/api/public/flow/vault"), "flow-vault-rmfund");
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.indexedThrough).toEqual({ block: 12, hash: "0xrmfund", time: "2025-11-24T16:00:00.000Z" });
+    expect(body.vault).toMatchObject({ navUsdc: "100", totalShares: "80", holdings: [{ held: "33", targetBps: "5000", active: true }] });
+  } finally {
+    globalThis.fetch = realFetch;
+    if (oldQueue === undefined) delete process.env.FLOW_QUEUE_ADDRESS; else process.env.FLOW_QUEUE_ADDRESS = oldQueue;
+    if (oldFund === undefined) delete process.env.FLOW_FUND_ADDRESS; else process.env.FLOW_FUND_ADDRESS = oldFund;
+  }
 });

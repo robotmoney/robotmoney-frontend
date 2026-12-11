@@ -275,6 +275,14 @@ const PREWARM: readonly RenderArgs[] = [
   { knobs: { BASE_RPC_URL: "http://127.0.0.1:9999", ANALYTICS_SOURCE: "live" }, files: DEMO_COMPOSE_FILES },
   // "explicit BASE_RPC_URL override is honored".
   { knobs: { BASE_RPC_URL: "http://127.0.0.1:9999" }, files: DEMO_COMPOSE_FILES },
+  // "the rmFUND flow keys reach the api and the worker" (issue 1787).
+  { knobs: {
+    FLOW_QUEUE_ADDRESS: "0xbb414d1536fef6c240e984a24f777ca0958e5439",
+    FLOW_FUND_ADDRESS: "0xb2c17a384b6fc03d96d77f39e016ad7b9e34af2b",
+    FLOW_INDEX_DEPLOY_BLOCK: "123456",
+    FLOW_EXPLORER_ADDRESSES: "0x1111111111111111111111111111111111111111",
+    FLOW_RPC_URL: "https://flow-rpc.example.invalid",
+  }, files: DEMO_COMPOSE_FILES },
   // The resolver-driven renders. The non-stage and stage cadence profiles are
   // DIFFERENT argument sets and keep their own renders; `resolveSmokeEnv({})`
   // and `resolveSmokeEnv({}, { stage: false })` resolve to the same composeEnv
@@ -887,6 +895,25 @@ describe("compose cleanup (issue #1026 wave 6, P1)", () => {
     }
     expect(cfg.volumes?.pgdata?.labels?.["robotmoney.smoke"]).toBe("1");
     expect(cfg.networks?.default?.labels?.["robotmoney.smoke.network"]).toBe("1");
+  });
+
+  test("the rmFUND flow keys reach the api and the worker from the host environment (issue 1787)", () => {
+    const cfg = composeConfig({
+      FLOW_QUEUE_ADDRESS: "0xbb414d1536fef6c240e984a24f777ca0958e5439",
+      FLOW_FUND_ADDRESS: "0xb2c17a384b6fc03d96d77f39e016ad7b9e34af2b",
+      FLOW_INDEX_DEPLOY_BLOCK: "123456",
+      FLOW_EXPLORER_ADDRESSES: "0x1111111111111111111111111111111111111111",
+      FLOW_RPC_URL: "https://flow-rpc.example.invalid",
+    });
+    const api = serviceEnv(cfg, "api");
+    expect([api.FLOW_QUEUE_ADDRESS, api.FLOW_FUND_ADDRESS]).toEqual([
+      "0xbb414d1536fef6c240e984a24f777ca0958e5439", "0xb2c17a384b6fc03d96d77f39e016ad7b9e34af2b",
+    ]);
+    const worker = serviceEnv(cfg, "worker-analytics");
+    expect([worker.FLOW_QUEUE_ADDRESS, worker.FLOW_FUND_ADDRESS, worker.FLOW_INDEX_DEPLOY_BLOCK, worker.FLOW_EXPLORER_ADDRESSES, worker.FLOW_RPC_URL]).toEqual([
+      "0xbb414d1536fef6c240e984a24f777ca0958e5439", "0xb2c17a384b6fc03d96d77f39e016ad7b9e34af2b", "123456",
+      "0x1111111111111111111111111111111111111111", "https://flow-rpc.example.invalid",
+    ]);
   });
 
   test("the data-path passthroughs the overlay carried still reach the api and the worker", () => {
