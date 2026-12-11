@@ -164,6 +164,14 @@ export function holdsLine(bucket, items) {
   return equal ? `${assetList(names)}, in equal parts` : assetList(items.map((it) => `${it.label} ${it.pct}%`));
 }
 
+// What a sleeve holds, as the briefing lists it (David, 11 Dec 2026): the
+// names alone, "BTC, ETH"; the risk-off sleeve keeps its venues' line.
+/** @param {string} bucket @param {{ label: string, pct: number }[]} items */
+export function holdsList(bucket, items) {
+  if (SLEEVE_HOLDS_PREFIX[bucket]) return holdsLine(bucket, items);
+  return items.map((it) => it.label).filter(Boolean).join(", ");
+}
+
 // The share of the targets in risk-on assets: everything but the risk-off
 // sleeve.
 /** @param {TargetRow[]} rows */

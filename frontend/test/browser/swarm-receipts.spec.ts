@@ -63,10 +63,13 @@ test("public swarm take shows an exact verified badge on the session view, membe
 
   const { session, take } = selected!;
 
-  // 1. Public session view: exact positive badge text, no negative class.
+  // 1. Public session view: a verified view carries no seal in its row (David,
+  // 11 Dec 2026: only a signature that failed is marked), so it is never
+  // rendered as unverified; its row reads it through Read view.
   await page.goto(`/swarm/sessions/${encodeURIComponent(session.id)}`);
-  const sessionBadge = page.locator(`[data-verified-badge][data-take-id="${take.id}"]`);
-  await expectPositiveBadge(sessionBadge);
+  const viewLink = page.locator(`.sn__views a[data-take-permalink][href="/swarm/takes/${take.id}"]`);
+  await expect(viewLink).toBeVisible();
+  await expect(page.locator(`[data-verified-badge][data-take-id="${take.id}"]`)).toHaveCount(0);
 
   // 2. Public member view (RM-225): a Model Portfolio take is a row of the
   // analyst's record, linked to its receipt, and only an unverified one is
@@ -82,15 +85,10 @@ test("public swarm take shows an exact verified badge on the session view, membe
     await expect(memberLink).toHaveCount(0);
   }
 
-  // 3. Per-take permalink: following the seal from the session view lands on a
-  // real rendered page (not raw JSON), exact positive badge text, no negative
-  // class.
-  await page.goto(`/swarm/sessions/${encodeURIComponent(session.id)}`);
-  // On the session page the seal sits beside the analyst's name in its row (RM-225).
-  const permalink = page.locator(`.sn__views a[data-verified-badge][data-take-id="${take.id}"][href="/swarm/takes/${take.id}"]`);
-  await expect(permalink).toBeVisible();
-  await permalink.click();
-  await expect(page).toHaveURL(new RegExp(`/swarm/takes/${take.id}$`));
+  // 3. Per-take permalink: the row's Read view (it opens a new tab) lands on a
+  // real rendered page (not raw JSON), exact positive badge text in its
+  // Signature section, no negative class.
+  await page.goto(`/swarm/takes/${take.id}`);
   await expect(page.locator("[data-swarm-take-receipt]")).toBeVisible();
   const receiptBadge = page.locator("[data-swarm-take-receipt] [data-verified-badge]");
   await expectPositiveBadge(receiptBadge);

@@ -25,7 +25,7 @@ import { sessionTakes } from "../../lib/session-takes.js";
 import { allocationFramework } from "../../lib/allocation-framework.js";
 import { memberAvatarSrc } from "../../lib/member-logos.js";
 import { loadArchiveMember, loadArchiveSession, loadArchiveSubject, KNOWN_ARCHIVE_MEMBERS, camelTake } from "../static-views.js";
-import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystSeats, isJudge } from "../../lib/judgements.js";
+import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystSeats, isJudge, judgeName, judgeHref } from "../../lib/judgements.js";
 import * as tips from "../../lib/column-tips.js";
 import { modelSession, targetRows, lastChangeLink, weightsInForce, fmtDay, fmtDayShort, fmtDayTime, latestWithAverage, fmtPct1 } from "../../lib/model-portfolio.js";
 import { mixRows } from "../../lib/mix-bars.js";
@@ -369,7 +369,7 @@ export function registerSwarmView(Alpine) {
     explorerPart() {
       return {
         mixCls: "sma__mix", drawer: true,
-        ring: { svg: this.mixRingSvg(), aria: this.mixRingLabel(), total: this.ringTotal(), centre: "Swarm recommendation" },
+        ring: { svg: this.mixRingSvg(), aria: this.mixRingLabel(), total: "", centre: "" },
         cols: [{ label: "Current weights", tip: this.currentTip() }, { label: "Swarm recommendation", tip: partHelpers.recTip(this.avgTip()) }],
         rows: this.explorerRows().map((/** @type {any} */ r) => ({
           key: r.key, label: r.label, hue: r.hue, pctText: fmtPct1(r.pct), note: this.bucketNote(r.key),
@@ -478,6 +478,7 @@ export function registerSwarmView(Alpine) {
           state: partHelpers.decisionState(sessionPhase(live, this.now)),
           stance: this.liveTakes ? partHelpers.swarmStance({ ...live, takeRows: this.liveTakes }) : null,
           views: this.liveViewsLabel(),
+          weights: "Unchanged",
           lastChange: m.lastChange,
         });
       }
@@ -487,10 +488,12 @@ export function registerSwarmView(Alpine) {
       return partHelpers.decision({
         session: { date: fmtDay(whenOf(s)), href: this.sessionHref(s) },
         state: "published",
+        judge: (() => { const j = s?.swarmRecommendation?.judge; const name = judgeName(j, this.members); return name ? { name, href: judgeHref(j, this.members) } : null; })(),
         call: m.call,
         stance: partHelpers.swarmStance(s),
         views: this.signedViews(s),
-        weights: m.call ? (updated ? "Updated" : "Unchanged") : null,
+        // Every panel keeps the row (David, 11 Dec 2026): no Update is Unchanged.
+        weights: updated ? "Updated" : "Unchanged",
         lastChange: m.lastChange,
       });
     },
@@ -511,7 +514,8 @@ export function registerSwarmView(Alpine) {
       const ph = this.modelLivePhase();
       /** @type {any[]} */
       const facts = [];
-      if (this.liveViewsLabel()) facts.push({ n: this.liveViewsLabel(), k: "signed views filed" });
+      // The views filed are the panel's "Signed views", right below (David,
+      // 11 Dec 2026): never said twice.
       if (ph?.isOpen && this.modelLiveRemaining()) facts.push({ k: "Window closes in", v: this.modelLiveRemaining(), title: this.modelLiveCloses() });
       if (!ph?.isOpen && this.modelLiveClosedAgo()) facts.push({ k: "Window closed", v: this.modelLiveClosedAgo(), title: this.modelLiveCloses() });
       return { phase: { cls: `rm-sphase rm-sphase--${ph?.key || "closed"}`, label: ph?.label || "" }, facts, href: this.sessionHref(s), cls: "sma__live" };
@@ -582,7 +586,7 @@ export function registerSwarmView(Alpine) {
     },
     viewsOf(s) {
       const v = this.signedViews(s);
-      return v ? `${v} views` : "";
+      return v ? `${v} signed views` : "";
     },
 
     // ── portfolio reviews ────────────────────────────────────────────────

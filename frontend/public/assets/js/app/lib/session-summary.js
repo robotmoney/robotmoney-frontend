@@ -163,17 +163,12 @@ export function briefLabel(idOrName, served) {
   return own && !/_/.test(own) ? own : bucketLabel(idOrName);
 }
 
-// A constituent's name as a reader knows it. The allocation serves the
-// Real World Assets holding by its ticker, SPY; the site says S&P 500
-// (Philip and Lex, 2026-11-04). Tickers inside research ratios (IWM/SPY,
-// SPY/RSP) are a different thing and keep the ticker. The Gold sleeve's
-// holding reads "The gold price (GLD)", not "Gold" twice (canvas, 1 Dec 2026).
-/** @type {Record<string, string>} */
-const ASSET_LABELS = { spy: "S&P 500", sp500: "S&P 500", gold: "The gold price (GLD)" };
+// A constituent's name, as the allocation serves it: SPY, Gold, BTC, Aave.
+// The site prints the served name and renames none (David, 11 Dec 2026; it
+// once read SPY as "S&P 500" and Gold as "The gold price (GLD)").
 /** @param {unknown} name */
 export function assetLabel(name) {
-  const s = String(name ?? "");
-  return ASSET_LABELS[s.trim().toLowerCase()] || s;
+  return String(name ?? "");
 }
 // Several holdings in one line: a label that opens with "The" takes a small
 // letter after the first, "S&P 500 and the gold price (GLD)".

@@ -11,20 +11,9 @@
      system plus the vlt__* block in views.css (RM-224: /vault). -->
 <section class="vlt" x-data="robotmoneyVaultView()">
   <header class="a2-hero">
-    <div class="a2-hero__viz" aria-hidden="true"><svg viewBox="0 0 1440 464" preserveAspectRatio="xMaxYMid slice" focusable="false">
-      <g fill="none" stroke="rgba(237,239,241,0.10)" stroke-width="1"><path d="M780 0V464M900 0V464M1020 0V464M1140 0V464M1260 0V464M1380 0V464"></path><path d="M700 116H1440M700 232H1440M700 348H1440"></path></g>
-      <circle cx="1140" cy="232" r="164" fill="none" stroke="rgba(237,239,241,0.22)" stroke-width="1"></circle>
-      <circle cx="1140" cy="232" r="96" fill="none" stroke="rgba(237,239,241,0.12)" stroke-width="1"></circle>
-      <path d="M1140 68A164 164 0 1 1 1006 326" fill="none" stroke="var(--color-text-muted)" stroke-width="22" stroke-opacity="0.55"></path>
-      <!-- Cyan is a line, never a mass: the short arc is a faint band with a cyan line along it. -->
-      <path d="M1006 326A164 164 0 0 1 1140 68" fill="none" stroke="var(--color-text-muted)" stroke-width="22" stroke-opacity="0.18"></path>
-      <path d="M1006 326A164 164 0 0 1 1140 68" fill="none" stroke="var(--color-accent)" stroke-width="2" stroke-opacity="0.85"></path>
-      <path d="M760 420L1260 40" stroke="var(--color-accent)" stroke-width="1" stroke-opacity="0.55"></path>
-      <path d="M860 464L1400 60" stroke="rgba(237,239,241,0.28)" stroke-width="1"></path>
-      <rect x="1296" y="300" width="56" height="56" fill="none" stroke="rgba(237,239,241,0.3)"></rect>
-      <rect x="944" y="96" width="24" height="24" fill="var(--color-text-muted)" fill-opacity="0.7"></rect>
-      <g fill="#edeff1" fill-opacity="0.55"><circle cx="1004" cy="398" r="3"></circle><circle cx="1030" cy="380" r="3"></circle><circle cx="1056" cy="362" r="3"></circle><circle cx="1210" cy="96" r="3"></circle><circle cx="1236" cy="78" r="3"></circle></g>
-    </svg></div>
+    <!-- The model portfolio's mesh, the site's one hero art for its product
+         pages (David, 11 Dec 2026). -->
+    <div class="a2-hero__viz" x-data="meshHero()" aria-hidden="true"></div>
     <div class="a2-hero__inner">
       <!-- The pilot, first on the page (David, 4 Dec): a band the page's
            width over the title, ringed in Beacon, never a filled box. -->

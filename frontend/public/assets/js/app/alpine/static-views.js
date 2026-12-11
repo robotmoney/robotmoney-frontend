@@ -6,6 +6,7 @@
 // worthwhile follow-up, not a drive-by.
 import { recommendationTenths, weightMap } from "../lib/swarm-average.js";
 import { partHelpers } from "../lib/parts.js";
+import { regimeShare } from "../lib/view-risk.js";
 import { api, ROUTES, path } from "../lib/api.js";
 import { archiveHasSnapshot, loadArchiveBrief } from "../lib/swarm-archive.js";
 import { assetDot, subjectDot, resolveTokenColors } from "./views/shared.js";
@@ -24,7 +25,7 @@ import { sessionSummary, weightEntries, bucketHue, bucketLabel, bucketRank, book
 import * as weightChange from "../lib/weight-change.js";
 import { sessionTakes } from "../lib/session-takes.js";
 import { allocationFramework } from "../lib/allocation-framework.js";
-import { sessionBrief, factorIn, servedRegimeOn } from "../lib/session-brief.js";
+import { sessionBrief, factorIn } from "../lib/session-brief.js";
 // The session page's record (RM-225): outcome, agreement, views, briefing.
 import { sessionRecord, readingWithin, lastReadingOn, REGIME_NOTE, REGIME_NOTE_RANK, compositeTip } from "../lib/session-record.js";
 import { sleeveExplorer } from "../lib/sleeve-explorer.js";
@@ -830,26 +831,21 @@ export function registerStaticViews(Alpine) {
       this.session = detail?.session ? camelSession(detail.session) : null;
       this.sessionTakes = (detail?.takes || []).map(camelTake);
       this.judgements = Array.isArray(judgements) ? judgements : [];
-      const [archived, served, allocation] = await Promise.all([
+      const [archived, allocation] = await Promise.all([
         brief && !brief.error ? brief
           : this.session ? loadArchiveBrief(this.session.date, this.session.subjectId).catch(() => null) : null,
-        // The day's regime as /regime serves it, shown over the brief's
-        // (lib/session-brief.js servedRegimeOn).
-        this.session ? servedRegimeOn(this.session.date) : null,
         this.session?.subjectId === tkSubj.ALLOCATION_SUBJECT_ID ? api.get(ROUTES.dashboards.allocation).catch(() => null) : null,
       ]);
       this.brief = archived;
-      this.servedRegime = served;
       if (allocation) this.allocation = allocation;
     },
-    /** The session day's reading as /regime serves it, or null. @type {any} */
-    servedRegime: null,
-    // The reading the brief section shows: the served day when there is one,
-    // else the brief's own, else the session's record.
+    // The reading the brief section shows: the brief's own, else the
+    // session's record. Never /regime's reading of the day today (RM-235).
     regimeSource() {
-      if (this.servedRegime) return this.servedRegime;
       const r = this.briefBody()?.regime;
-      return r && typeof r === "object" ? r : null;
+      if (r && typeof r === "object") return r;
+      const own = this.session?.regimeSummary;
+      return own && typeof own === "object" && (own.regime || own.composite != null) ? own : null;
     },
     async loadContext() {
       const ref = this.signer?.handle || this.take?.memberHandle || this.signer?.id || this.take?.memberId;
@@ -888,6 +884,13 @@ export function registerStaticViews(Alpine) {
     leadFacts() {
       /** @type {any[]} */
       const out = [];
+      // The regime and composite the view was handed, first, as every strip
+      // states them (David, 11 Dec 2026): the brief's reading, else the
+      // session's record, never today's (RM-235).
+      const r = this.regimeSource();
+      if (r?.regime) out.push({ k: "Regime", tip: "The regime in the brief this view was handed.", dot: partHelpers.regimeColor(r.regime), v: tkModel.REGIME_LABEL[String(r.regime).toLowerCase()] || String(r.regime) });
+      const c = Number(r?.composite);
+      if (r && r.composite != null && r.composite !== "" && Number.isFinite(c)) out.push({ k: "Composite", tip: this.compositeDef(), v: c.toFixed(3) });
       if (this.take?.stance) out.push({ k: "Stance", tip: partHelpers.tips.stance, stance: partHelpers.analystStance(this.take.stance) });
       if (Number.isFinite(Number(this.take?.confidence))) out.push({ k: "Self-rated confidence", tip: this.confidenceTip, v: this.fmtPct(this.take.confidence) });
       return out;
@@ -1141,22 +1144,33 @@ export function registerStaticViews(Alpine) {
     // The whole brief, as the brief part draws it on every page
     // (views/_parts.html), the session page's to the line (David, 9 Dec 2026).
     briefPart() {
-      const rows = this.regimeRows();
+      const r = this.regimeSource();
       const handed = this.briefRows();
       // The rest of the brief, read as the session page reads it
       // (lib/session-brief.js); the weights are drawn beside the regime.
       const rest = (sessionBrief().handoverParts.call(this) || []).filter((p) => !handed.length || p.key !== "targets");
+      const word = (k) => tkModel.REGIME_LABEL[String(k || "").toLowerCase()] || (k ? String(k) : "");
+      const num = (v) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v).toFixed(3));
+      const panels = r ? [["Macro", r.macro_regime ?? r.macroRegime], ["On-chain", r.onchain_regime ?? r.onchainRegime], ["Equity factor", r.factor_regime ?? r.factorRegime]]
+        .filter(([, v]) => v).map(([label, regime]) => ({ label, regime: String(regime) })) : [];
       return {
-        regime: rows.length ? { rows: rows.map((r) => (r.k === "Composite" ? { ...r, tip: this.compositeDef(), cls: "sn__comp" } : r)), note: this.regimeNote() } : null,
-        targets: handed.length ? {
-          title: this.handedIsLive() ? "The model portfolio in force" : "The weights this session was handed",
-          rows: handed.map((r) => ({ key: r.bucket, name: r.name, hue: r.hue, v: tkModel.fmtPct1(r.target), holds: r.holds })),
+        market: r && (r.regime || num(r.composite)) ? partHelpers.briefMarket({
+          word,
+          rank: num(r.composite_rank ?? r.compositeRank),
+          panels, note: this.regimeNote(),
+          // The share of risk-on assets the regime sets, as the session page
+          // states it (lib/view-risk.js).
+          riskOn: handed.length && regimeShare(r.regime) != null ? `${Number(regimeShare(r.regime)).toFixed(1)}%` : null,
+        }) : null,
+        weights: handed.length ? {
+          rows: handed.map((r) => ({ key: r.bucket, name: r.name, hue: r.hue, v: tkModel.fmtPct1(r.target), holds: r.items?.length ? tkModel.holdsList(r.bucket, r.items) : r.holds })),
           note: this.handedNote(),
         } : null,
-        rest,
+        weightsEmpty: "",
+        rest: partHelpers.briefLedger(rest),
       };
     },
-    briefShown() { const b = this.briefPart(); return !!(b.regime || b.targets || b.rest.length); },
+    briefShown() { const b = this.briefPart(); return !!(b.market || b.weights || b.rest.length); },
     regimeRows() {
       const r = this.regimeSource();
       const label = (k) => tkModel.REGIME_LABEL[String(k || "").toLowerCase()] || (k ? String(k) : "");
@@ -1303,7 +1317,6 @@ export function registerStaticViews(Alpine) {
     targetsAsOf: null,
     // Every public judgement on its session, for the judge of record line.
     sessionJudgements: null,
-    ratOpen: false,
     adviceTip: tkJudge.ADVICE_TIP,
     stanceTip: tkStance.ANALYST_STANCE_TIP,
     confidenceTip: tkTips.CONFIDENCE_TIP,
@@ -1394,23 +1407,24 @@ export function registerStaticViews(Alpine) {
       return (Array.isArray(this.judgement?.releaseSafety?.concerns) ? this.judgement.releaseSafety.concerns : [])
         .map((c) => String(c ?? "").trim()).filter(Boolean);
     },
-    concernsHead() {
-      const n = this.concerns().length;
-      const words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
-      if (!n) {
-        // An Update with nothing against it says why in one line.
-        const views = this.viewsRead();
-        if (this.call()?.key === "update" && views) return `No concern was recorded about any of the ${views} views, so the advice is Update.`;
-        return "No concern recorded";
-      }
-      return `${words[n] ?? n} ${n === 1 ? "concern" : "concerns"}`;
+    // The judgement, as the judgement part draws it on this page and the
+    // session's (views/_parts.html, David 11 Dec 2026).
+    judgementPart() {
+      return {
+        title: "The judgement", by: this.byline(), call: this.call(), rationale: this.rationale(),
+        noRationale: "The judge recorded no reasoning for this session.",
+        splits: this.differ().map((d) => ({ key: d.key, topic: d.topic, named: d.named.map((n) => ({ key: n.key, name: n.name, href: n.href })) })),
+        concerns: this.concerns(),
+      };
     },
     // The strip, as the facts part draws it on every page (views/_parts.html).
     stripFacts() {
       /** @type {any[]} */
       const out = [{ k: "Session", v: this.sessionDay(), href: this.sessionHref() }];
       const n = this.viewsRead();
-      if (n) out.push({ k: "Views read", v: String(n) });
+      // Of the analysts seated, "6/9" (David, 11 Dec 2026).
+      const of = Number(this.session?.swarmRecommendation?.quorum?.active ?? this.session?.swarm_recommendation?.quorum?.active);
+      if (n) out.push({ k: "Views read", tip: "Signed views the judge read, of the analysts seated in the session.", v: Number.isFinite(of) && of > 0 ? `${n}/${of}` : String(n) });
       if (this.modelUnchanged()) out.push({ k: "Current weights", v: "Unchanged" });
       return out;
     },
@@ -1443,7 +1457,6 @@ export function registerStaticViews(Alpine) {
         return { key: `${i}-${topic}`, topic, named };
       }).filter((d) => d.topic);
     },
-    ratLong() { return String(this.rationale() || "").length > 420; },
     // The rationale's first sentence, quoted under an Update with no concern.
     leadSentence() {
       const t = String(this.rationale() || "").trim();
@@ -2112,6 +2125,7 @@ export function registerStaticViews(Alpine) {
           // route's own count, before the filter.
           this.judgementsGot = (judgements || []).length;
           this.judgements = (judgements || []).filter((j) => isListedSubject(j.subjectId));
+          this.loadSeats();
           this.nextSession = await this.loadNextSession();
         } else {
           const rows = await this.loadRows(memberId);
@@ -2265,7 +2279,7 @@ export function registerStaticViews(Alpine) {
       const ph = this.nextPhase();
       /** @type {any[]} */
       const facts = [{ k: `${this.fmtDayL(n.sessionDate || n.date || String(n.openedAt || "").slice(0, 10))} session` }];
-      if (ph?.isOpen && this.nextLeft()) facts.push({ k: "Judged when the window closes, in", v: this.nextLeft() });
+      if (ph?.isOpen && this.nextLeft()) facts.push({ k: "Window closes in", v: this.nextLeft() });
       if (!ph?.isOpen) facts.push({ k: "Being judged" });
       return { phase: { cls: `rm-sphase rm-sphase--${ph?.key || "closed"}`, label: ph?.label || "" }, facts, href: `/swarm/sessions/${n.id}`, cls: "sma__live mb__next" };
     },
@@ -2423,7 +2437,7 @@ export function registerStaticViews(Alpine) {
     adviceTip: MB_ADVICE_TIP,
     confidenceTip: tkTips.CONFIDENCE_TIP,
     concernsTip: "Points the judge recorded against the views. Any concern sets its advice to Hold.",
-    viewsReadTip: "Signed views in the session when the judge read it.",
+    viewsReadTip: "Signed views the judge read, of the analysts seated in the session.",
     fmtPct1(v) { return mbFmtPct1(v); },
     fmtDayL(v) { return mbFmtDay(v); },
     fmtDayShortL(v) { return mbFmtDayShort(v); },
@@ -2634,6 +2648,34 @@ export function registerStaticViews(Alpine) {
       const n = Number(j?.releaseSafety?.take_count ?? j?.releaseSafety?.takeCount);
       return Number.isFinite(n) ? n : null;
     },
+    // The analysts seated in each judged session, by session id, from its
+    // subject's session list (quorum.active): a judgement does not carry it.
+    /** @type {Record<string, number>} */
+    seats: {},
+    async loadSeats() {
+      const subjects = [...new Set(this.judgements.map((j) => j.subjectId).filter(Boolean))];
+      /** @type {Record<string, number>} */
+      const seats = {};
+      await Promise.all(subjects.map(async (subject) => {
+        try {
+          const res = await api.get(ROUTES.swarm.sessions, { subject, limit: "100" });
+          for (const s of res?.sessions || []) {
+            const n = Number(s?.swarmRecommendation?.quorum?.active ?? s?.swarm_recommendation?.quorum?.active);
+            if (s?.id && Number.isFinite(n) && n > 0) seats[s.id] = n;
+          }
+        } catch (_) { /* the count alone */ }
+      }));
+      this.seats = seats;
+    },
+    // Views read of the analysts seated, "6/9" as the strips count seats
+    // (David, 11 Dec 2026), so the turnout reads at a glance; the count
+    // alone where the seats are not known.
+    viewsReadText(j) {
+      const n = this.viewsRead(j);
+      if (n == null) return "–";
+      const of = this.seats[j?.sessionId];
+      return of ? `${n}/${of}` : String(n);
+    },
     updateCount() { return this.judgements.filter((j) => this.judgementCall(j)?.key === "update").length; },
     hashShort(h) {
       const s = String(h || "");
@@ -2840,9 +2882,8 @@ export function registerStaticViews(Alpine) {
       this.source = "archive";
       this.session = detail.session;
       this.takes = detail.takes;
-      // Same band the subject profile draws, fed the day's served reading,
-      // else this session's own.
-      this.setServedRegime(await servedRegimeOn(this.session?.date));
+      // Same band the subject profile draws, fed this session's own reading.
+      this.setRecordedRegime();
       this.subject = await loadArchiveSubject(subject).catch(() => null);
       // A framework has no book: see loadApi().
       this.snapshot = this.isFramework() ? null : await loadArchiveSnapshot(subject, date);
@@ -2860,14 +2901,10 @@ export function registerStaticViews(Alpine) {
     // id; without it this fetches the latest session for (date, subject) exactly
     // as before. Everything after the fetch is shared, so the two addressing
     // forms cannot drift into rendering different pages.
-    // The day's reading as /regime serves it when it has the day, else the
-    // session's own record. regimeRead() prefers it over the brief too.
-    regimeServed: false,
-    /** @param {any} served */
-    setServedRegime(served) {
-      const opts = { date: this.session?.date, v0: this.readingIsV0(this.session) };
-      this.regimeServed = !!(served && this.setBackdrop(served, opts));
-      if (!this.regimeServed) this.setBackdrop(this.session?.regimeSummary, opts);
+    // The session's own reading, as recorded when it ran. Never /regime's
+    // reading of the day today, which a later method rewrites (RM-235).
+    setRecordedRegime() {
+      this.setBackdrop(this.session?.regimeSummary, { date: this.session?.date, v0: this.readingIsV0(this.session) });
     },
     async loadApi(date, subject, preloaded = null) {
       // The brief THIS session opened with. Asked for by date, the API answers
@@ -2884,7 +2921,7 @@ export function registerStaticViews(Alpine) {
       this.listAsk = { subject, recent: guarded(api.get(ROUTES.swarm.sessions, { subject, limit: "10" })), first: guarded(api.get(ROUTES.swarm.sessions, publishedPageQuery(subject, null))) };
       // Each side-fetch is independently guarded so a missing subject, snapshot,
       // brief, roster or framework never breaks the session render.
-      const [detail, memberData, brief, subjectData, snapshotData, allocation, framework, served] = await Promise.all([
+      const [detail, memberData, brief, subjectData, snapshotData, allocation, framework] = await Promise.all([
         preloaded ?? api.get(path(ROUTES.swarm.session, { date, subject })),
         // Guarded like the rest. It was the one side-fetch that was not, so a
         // roster that failed to load took the whole session down with it.
@@ -2900,14 +2937,11 @@ export function registerStaticViews(Alpine) {
         // which "actual" cannot be computed at all) and the per-bucket target as
         // a fallback when the dashboard is unreachable.
         loadAllocationFramework(),
-        // The day's regime as /regime serves it, which the briefing shows
-        // over the session's own reading (lib/session-brief.js servedRegimeOn).
-        servedRegimeOn(date),
       ]);
       this.source = "api";
       this.session = camelSession(detail.session);
       this.takes = (detail.takes || []).map(camelTake);
-      this.setServedRegime(served);
+      this.setRecordedRegime();
       this.members = (memberData?.members || []).map(camelMember);
       // The API answers 200 with a null body for a subject it does not hold,
       // which is every subject on a stack seeded without them. The checked-in
@@ -3475,6 +3509,7 @@ export function registerStaticViews(Alpine) {
         // A judgement recorded before the judge stopped writing templates
         // (source "fallback") restates the tally the page draws.
         rationale: j.source === "model" ? j.rationale : "",
+        model: String(j.model || "").trim(),
         disagreements: j.disagreements || [],
         page: judgementHref(j),
         // The judgement's own advice, as recorded: the page's call and reasons
@@ -3562,8 +3597,6 @@ export function registerStaticViews(Alpine) {
         // Its date heads the reserved column while its record loads.
         return this.previousFrom(list, at, true);
       }).catch(() => {}).finally(() => { this.prevPending = false; settle(); });
-      // Who did not file, named even when the roster no longer holds them.
-      this.loadAbsentNames();
       return named;
     },
     // A session is addressed by id when it has a real one, by date otherwise.
@@ -3622,7 +3655,6 @@ export function registerStaticViews(Alpine) {
       // session reads the same on both pages.
       return weightsOutcomeLine(0, this.gapBasis() === "actual" ? "book" : "target");
     },
-    isLong(text, chars) { return String(text || "").length > chars; },
     // ── the vote, as a chart ────────────────────────────────────────────────
     // Each member at their stance (a fifth of the width each, bearish to
     // bullish) and their confidence. Members sharing a stance spread apart

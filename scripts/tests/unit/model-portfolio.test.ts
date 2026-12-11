@@ -73,8 +73,8 @@ describe("model portfolio targets (RM-224)", () => {
     expect(rows.map((r) => r.holds)).toEqual([
       "USDC lent on Aave, Morpho, Compound, Sky",
       "BTC and ETH, half each",
-      "S&P 500",
-      "The gold price (GLD)",
+      "SPY",
+      "Gold",
     ]);
     expect(riskOnShare(rows)).toBe(50);
   });

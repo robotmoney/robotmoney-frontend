@@ -4,7 +4,7 @@
      disagree (RM-222); the page shows both as recorded and reconciles
      neither. A judge scores no view and sets no weight: its call is advice, a
      Hold or Update badge (the data's "safe" is never printed). -->
-<section class="cv cv--detail jg" x-data="swarmJudgement()">
+<section class="cv cv--detail jg rr-rhythm" x-data="swarmJudgement()">
   <div class="sv__body sv__body--narrow rr">
     <p class="rm-visually-hidden" role="status" x-show="loading">Loading judgement</p>
     <div class="sv__skel" x-show="loading" aria-hidden="true">
@@ -51,63 +51,13 @@
              advice, then everything the judge wrote, under a byline that says
              a model wrote it. On the right, the views it read. -->
         <div class="sbj__memo jg__memo">
-          <div class="sbj__memo-main" role="group" aria-labelledby="why-h">
-            <header class="sbj__memo-head">
-              <div class="sbj__memo-id">
-                <h2 class="sbj__memo-k" id="why-h">The judgement</h2>
-                <p class="sbj__memo-by" x-text="byline()"></p>
-              </div>
-              <template x-if="call()">
-                <span x-part:advice="{ call: call(), end: true, lg: true, tip: true }"></span>
-              </template>
-            </header>
-
-            <div class="sbj__memo-body">
-              <template x-if="rationale()">
-                <div>
-                  <blockquote class="sbj__quote jg__quote" :class="rationale().length > 180 ? 'sbj__quote--long' : ''"><span class="sbj__qmark" aria-hidden="true">&ldquo;</span><p id="jg-rationale" :class="ratLong() && !ratOpen ? 'is-clamped' : ''" x-text="rationale()"></p></blockquote>
-                  <template x-if="ratLong()">
-                    <button type="button" class="rr-more jg__more" aria-controls="jg-rationale" :aria-expanded="ratOpen ? 'true' : 'false'" @click="ratOpen = !ratOpen"><span x-text="ratOpen ? 'Show less' : 'Read the whole rationale'"></span></button>
-                  </template>
-                </div>
-              </template>
-              <template x-if="!rationale()">
-                <p class="sbj__wait-t">The judge recorded no reasoning for this session.</p>
-              </template>
-
-              <section class="sbj__memo-sec" aria-labelledby="split-h">
-                <h3 class="sbj__memo-sh" id="split-h">Where the analysts split<b x-text="differ().length || ''"></b></h3>
-                <template x-if="differ().length">
-                  <ul class="sbj__rec-list jg__splits">
-                    <template x-for="d in differ()" :key="d.key">
-                      <li>
-                        <span x-text="d.topic"></span>
-                        <template x-if="d.named.length">
-                          <small class="jg__named">Named: <template x-for="n in d.named" :key="n.key"><span><template x-if="n.href"><a class="sbj__by-lnk" :href="n.href" x-text="n.name"></a></template><template x-if="!n.href"><span x-text="n.name"></span></template><span x-text="n.sep"></span></span></template></small>
-                        </template>
-                      </li>
-                    </template>
-                  </ul>
-                </template>
-                <template x-if="!differ().length"><p class="sbj__panel-none">No split recorded</p></template>
-              </section>
-
-              <section class="sbj__memo-sec" aria-labelledby="concern-h">
-                <h3 class="sbj__memo-sh" id="concern-h">The judge's concerns<b x-text="concerns().length || ''"></b></h3>
-                <template x-if="concerns().length">
-                  <ul class="sbj__rec-list"><template x-for="(c, i) in concerns()" :key="i"><li x-text="c"></li></template></ul>
-                </template>
-                <template x-if="!concerns().length"><p class="sbj__panel-none" x-text="concernsHead()"></p></template>
-              </section>
-            </div>
-          </div>
+          <div x-part:judgement="judgementPart()"></div>
 
           <!-- THE VIEWS IT READ: each analyst's stance (a round dot, a
                reading), its confidence and the way to its signed view. -->
           <aside class="sbj__roster" aria-labelledby="views-h">
             <div class="sbj__roster-top">
               <h3 class="sbj__memo-sh" id="views-h">Views read</h3>
-              <p class="sbj__roster-n" x-text="viewRowsAll().length || viewsRead() || 0"></p>
             </div>
             <template x-if="viewRowsAll().length">
               <ol class="sbj__seats-list">
@@ -117,7 +67,7 @@
                     <span class="sbj__seat-who"><a class="sbj__seat-name" :href="r.memberHref" x-text="r.name"></a><span class="sbj__seat-meta" x-text="[r.stance, r.operator].filter(Boolean).join(' · ')"></span></span>
                     <span class="sbj__seat-end">
                       <span class="sbj__seat-conf" x-text="r.confidence || '–'"></span>
-                      <a class="sbj__seat-read" :href="r.href" :aria-label="`Read ${r.name}'s view`">Read full view</a>
+                      <a class="sbj__seat-read" :href="r.href" :aria-label="`Read view by ${r.name}`" target="_blank" rel="noopener">Read view</a>
                     </span>
                   </li>
                 </template>
@@ -126,7 +76,6 @@
             <template x-if="!viewRowsAll().length">
               <p class="rr-note">The session's signed views could not be read.</p>
             </template>
-            <a class="sbj__bar-lnk sbj__roster-lnk" :href="sessionHref()">See full session &rarr;</a>
           </aside>
         </div>
 

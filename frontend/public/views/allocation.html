@@ -131,7 +131,7 @@
           <thead><tr>
             <th scope="col">In force from</th>
             <template x-for="b in tableBuckets()" :key="b.bucket"><th scope="col" class="q rm-wide"><i data-mark="series" aria-hidden="true" :style="`background:${b.hue}`"></i><span x-text="b.name"></span></th></template>
-            <th scope="col"><span class="rm-tip rm-tip--label rm-tip--end"><button type="button" class="rm-tip__btn rm-tip__btn--text">Regime</button><span class="rm-tip__bub" role="tooltip">The market regime on the day these weights took effect.</span></span></th>
+            <template x-if="changesHaveRegime()"><th scope="col"><span class="rm-tip rm-tip--label rm-tip--end"><button type="button" class="rm-tip__btn rm-tip__btn--text">Regime</button><span class="rm-tip__bub" role="tooltip">The market regime as recorded by the session that set these weights.</span></span></th></template>
           </tr></thead>
           <!-- One row a change, no detail opened under it (David, 9 Dec
                2026): its day links to the session that shows it in full. A
@@ -141,7 +141,7 @@
               <tr class="mpf__chgrow" :id="`chg-${r.i}`" :class="selected === r.i ? 'is-on' : ''" @click="rowClick($event, r.i)">
                 <th scope="row"><template x-if="changeHref(r.c)"><a class="rr-lnk" :href="changeHref(r.c)" x-text="fmtDay(r.c.date)"></a></template><template x-if="!changeHref(r.c)"><span x-text="fmtDay(r.c.date)"></span></template></th>
                 <template x-for="b in tableBuckets()" :key="b.bucket"><td class="q rm-wide" :class="r.c.weights[b.bucket] == null ? 'is-empty' : ''" x-text="r.c.weights[b.bucket] == null ? '–' : fmtPct1(r.c.weights[b.bucket])"></td></template>
-                <td class="mpf__regcell"><template x-if="regimeOn(r.c.date)"><span><i aria-hidden="true" :style="`background:${regimeHue(regimeOn(r.c.date))}`"></i><span x-text="regimeName(regimeOn(r.c.date))"></span></span></template><template x-if="!regimeOn(r.c.date)"><span class="mpf__muted">–</span></template></td>
+                <template x-if="changesHaveRegime()"><td class="mpf__regcell"><template x-if="regimeOn(r.c)"><span><i aria-hidden="true" :style="`background:${regimeHue(regimeOn(r.c))}`"></i><span x-text="regimeName(regimeOn(r.c))"></span></span></template><template x-if="!regimeOn(r.c)"><span class="mpf__muted">–</span></template></td></template>
               </tr>
             </tbody>
           </template>
@@ -182,7 +182,7 @@
           </tbody></table></div>
         </div>
       </div>
-      <div class="mpf__backtest"><span><span class="rr-k mpf__inlinek">Backtest, hypothetical</span>Six optimizers, backtested since 2018.</span><a class="rr-lnk" href="/optimizers">See the optimizers</a></div>
+      <p class="mpf__backtest">Six optimizers, in a hypothetical backtest since 2018. <a class="rr-lnk" href="/optimizers">See the optimizers</a></p>
     </section>
 
     <section class="rr-sec" id="use" aria-labelledby="use-h">

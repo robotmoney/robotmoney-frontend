@@ -89,7 +89,7 @@ export const SINCE_TIP = "Change from the swarm recommendation of the nearest ea
 // hub, the subject page and every subject's sessions table; a column that
 // also prints the share says so.
 export const SIGNED_VIEWS_TIP = "Analysts who filed a signed view, of the seats active in the session.";
-export const SIGNED_VIEWS_SHARE_TIP = "Analysts who filed a signed view, of the seats active in the session, and that share.";
+export const SIGNED_VIEWS_SHARE_TIP = "Analysts who filed a signed view, of the seats active in the session.";
 
 // Latest session: what a member last did, dated on one clock for both roles
 // (David, 8 Dec 2026), the day of the session it filed in, as its own page

@@ -46,10 +46,11 @@
      own after them (a view's seal, an analyst's referral code).
      it = [{ k, v?, tip?, href?, dot?, title?, advice?, stance?, after?, cls? }]
      `advice` (a call or null) or `stance` (a stance part's data) stands in
-     for the value; `after` is a muted word after it. -->
+     for the value; `after` is a muted word after it. The items take one
+     order on every page ($parts.ordered, FACT_ORDER in lib/parts.js). -->
 <template data-part="facts">
   <span class="rr-part__list">
-    <template x-for="f in it" :key="f.k">
+    <template x-for="f in $parts.ordered(it)" :key="f.k">
       <span class="rr-meta__i" :class="f.cls || ''"><template x-if="f.tip"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="f.k"></button><span class="rm-tip__bub" role="tooltip" x-text="f.tip"></span></span></template><template x-if="!f.tip"><span x-text="f.k"></span></template> <template x-if="f.dot"><i class="sn__dot" aria-hidden="true" :style="`background:${f.dot}`"></i></template><template x-if="'advice' in f"><span x-part:advice="{ call: f.advice }"></span></template><template x-if="f.stance"><span x-part:stance="f.stance"></span></template><template x-if="f.href"><a class="rr-lnk" :href="f.href" x-text="f.v"></a></template><template x-if="!f.href && f.v != null && !('advice' in f) && !f.stance"><b :title="f.title || null" x-text="f.v"></b></template><template x-if="f.after"><span class="rr-dim" x-text="f.after"></span></template></span>
     </template>
   </span>
@@ -68,6 +69,59 @@
       <span class="sv__live-meta"><template x-if="f.n"><span><b class="sv__live-n" x-text="f.n"></b> </span></template><span x-text="f.k"></span><template x-if="f.v"><span> <b class="sv__live-n" :title="f.title || null" x-text="f.v"></b></span></template></span>
     </template>
     <a class="sv__live-lnk" :href="it.href">See full session &rarr;</a>
+  </div>
+</template>
+
+<!-- JUDGEMENT: one judge's judgement, the same block on the session page and
+     the judgement's own page (David, 11 Dec 2026): a kicker and a byline that
+     says a model wrote it, its advice as a chip at the top right, the
+     rationale whole in the quiet voice every model's words take (David,
+     11 Dec: no "Read the whole rationale"), then where it saw the analysts split, each
+     named view a way to its page, and its concerns. The judgement page sets
+     the views it read beside it.
+     it = { title, level?, by, call: { key, label } | null, rationale, noRationale,
+            splits: [{ key, topic, named: [{ key, name, href }] }],
+            concerns: [string], cls?, teaser?: { href } }
+     A section with nothing in it is left out, not announced (David, 11 Dec).
+     `teaser` (the session page, David, 11 Dec): the rationale's first lines
+     and the concerns, then the way to the whole judgement; no splits. -->
+<template data-part="judgement">
+  <div class="sbj__memo-main rr-jg" :class="it.cls || ''" role="group" :aria-label="it.title">
+    <header class="sbj__memo-head">
+      <div class="sbj__memo-id">
+        <p class="sbj__memo-k" role="heading" :aria-level="it.level || 2" x-text="it.title"></p>
+        <p class="sbj__memo-by" x-text="it.by"></p>
+      </div>
+      <template x-if="it.call"><span x-part:advice="{ call: it.call, end: true, lg: true, tip: true }"></span></template>
+    </header>
+    <div class="sbj__memo-body">
+      <template x-if="it.rationale">
+        <div class="sv__take-body rr-prose rr-jg__rat" :class="it.teaser ? 'rr-jg__rat--teaser' : ''"><p class="sn__said" x-text="it.rationale"></p></div>
+      </template>
+      <template x-if="!it.rationale && it.noRationale"><p class="sbj__wait-t" x-text="it.noRationale"></p></template>
+      <template x-if="!it.teaser && it.splits.length"><section class="sbj__memo-sec rr-jg__splits">
+        <p class="sbj__memo-sh" role="heading" :aria-level="(it.level || 2) + 1">Where the analysts split</p>
+        <template x-if="it.splits.length">
+          <ul class="sbj__rec-list jg__splits">
+            <template x-for="d in it.splits" :key="d.key">
+              <li>
+                <span x-text="d.topic"></span>
+                <template x-if="d.named.length">
+                  <small class="jg__named">Named: <template x-for="(n, j) in d.named" :key="n.key"><span><template x-if="n.href"><a class="sbj__by-lnk" :href="n.href" x-text="n.name"></a></template><template x-if="!n.href"><span x-text="n.name"></span></template><span x-text="j === d.named.length - 1 ? '.' : j === d.named.length - 2 ? ' and ' : ', '"></span></span></template></small>
+                </template>
+              </li>
+            </template>
+          </ul>
+        </template>
+      </section></template>
+      <template x-if="it.concerns.length"><section class="sbj__memo-sec rr-jg__concerns">
+        <p class="sbj__memo-sh" role="heading" :aria-level="(it.level || 2) + 1">The judge's concerns</p>
+        <template x-if="it.concerns.length">
+          <ul class="sbj__rec-list"><template x-for="(c, i) in it.concerns" :key="i"><li x-text="c"></li></template></ul>
+        </template>
+      </section></template>
+      <template x-if="it.teaser?.href"><a class="rr-lnk rr-jg__more" :href="it.teaser.href" target="_blank" rel="noopener">Read judgement</a></template>
+    </div>
   </div>
 </template>
 
@@ -124,7 +178,7 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
     <template x-if="it.said"><div x-part:said="it.said"></div></template>
     <template x-if="it.outcome"><p class="rr-advice__l sn__mp"><span class="rr-advice__k" x-text="it.outcome.k"></span><b class="sn__lens" :aria-hidden="it.outcome.word ? null : 'true'" x-text="it.outcome.word"></b></p></template>
     <template x-for="(n, i) in (it.after || [])" :key="`a${i}`"><p class="rr-note" :class="n.cls || ''" x-text="n.text"></p></template>
-    <template x-if="it.href"><a class="rr-meta__lnk sma__judgement sn__more" :href="it.href">Read the judgement</a></template>
+    <template x-if="it.href"><a class="rr-meta__lnk sma__judgement sn__more" :href="it.href" target="_blank" rel="noopener">Read judgement</a></template>
   </div>
 </template>
 
@@ -150,49 +204,56 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
     </dl>
     <template x-for="(n, i) in (it.notes || [])" :key="`n${i}`"><p class="rr-note" :class="n.cls || ''" x-text="n.text"></p></template>
     <template x-if="it.said"><div x-part:said="it.said"></div></template>
-    <template x-if="it.link"><a class="rr-meta__lnk rr-decide__more" :href="it.link.href" x-text="it.link.label"></a></template>
+    <template x-if="it.link"><a class="rr-meta__lnk rr-decide__more" :href="it.link.href" target="_blank" rel="noopener" x-text="it.link.label"></a></template>
   </div>
 </template>
 
 <!-- BRIEF: what the analysts were handed, whole (David, 9 Dec 2026), on the
-     session page and a signed view alike: the regime reading, the weights the
-     session was handed, then the rest of the brief, open (the instruction to
-     three lines).
-     it = { regime: { rows: [{ k, v, tip?, cls? }], note } | null, regimeEmpty?,
-            targets: { title, rows: [{ key, name, hue, v, holds }], note } | null,
-            rest: [handover parts, lib/session-brief.js handoverParts] } -->
+     session page and a signed view alike. Option A (David, 11 Dec 2026): two
+     anchors, the market and the weights, then the rest as one ledger, the
+     task first. A part the brief lacks has no row; an anchor with nothing to
+     show keeps its frame and one fact, or, with no weights to show at all,
+     the market spans the column.
+     The regime and composite are the strip's, above it, never said twice.
+     it = { market: { cells: [{ k, v, hue?, num?, cls? }], note } | null, regimeEmpty?,
+            weights: { rows: [{ key, name, hue, v, holds }], note } | null,
+            weightsEmpty?, rest: [handover parts, lib/session-brief.js handoverParts] } -->
 <template data-part="brief">
   <div class="rr-brief">
-    <div class="rr-split" :class="it.targets ? 'rr-split--rule' : 'rr-split--one'">
-      <div>
-        <p class="rr-k rr-sub">The regime</p>
-        <template x-if="it.regime">
-          <div>
-            <dl class="rr-dl">
-              <template x-for="r in it.regime.rows" :key="r.k">
-                <div :class="r.cls || ''"><dt><template x-if="r.tip"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="r.k"></button><span class="rm-tip__bub" role="tooltip" x-text="r.tip"></span></span></template><template x-if="!r.tip"><span x-text="r.k"></span></template></dt><dd x-text="r.v"></dd></div>
-              </template>
-            </dl>
-            <p class="rr-note" x-text="it.regime.note"></p>
-            <a class="rr-lnk sn__more" href="/regime">See the regime</a>
+    <div class="rr-brief__anchors" :class="it.weights || it.weightsEmpty ? '' : 'rr-brief__anchors--one'">
+      <section class="rr-brief__market" aria-label="The market">
+        <p class="rr-k rr-sub">The market</p>
+        <template x-if="it.market">
+          <div class="rr-brief__mk">
+            <template x-if="it.market.cells.length">
+              <dl class="rr-brief__cells" :style="`--n:${it.market.cells.length}`">
+                <template x-for="c in it.market.cells" :key="c.k">
+                  <div class="rr-brief__cell" :class="c.cls || ''" :data-k="c.k"><dt x-text="c.k"></dt><dd :class="[c.num ? 'rr-brief__num' : '', c.dim ? 'rr-dim' : ''].join(' ')"><template x-if="c.hue"><i aria-hidden="true" :style="`background:${c.hue}`"></i></template><span class="rr-brief__v" x-text="c.v"></span></dd></div>
+                </template>
+              </dl>
+            </template>
+            <template x-if="it.market.note"><p class="rr-note" x-text="it.market.note"></p></template>
+            <p class="rr-brief__links"><a class="rr-lnk" href="/regime">See the regime</a><a class="rr-lnk" href="/optimizers">See the optimizers</a></p>
           </div>
         </template>
-        <template x-if="!it.regime"><p class="rr-note" x-text="it.regimeEmpty || 'No regime reading was handed to this session.'"></p></template>
-      </div>
-      <!-- One element, the split's last child, so the rule draws. -->
-      <div x-show="it.targets">
-        <template x-if="it.targets">
-          <div>
-            <p class="rr-k rr-sub" x-text="it.targets.title"></p>
-            <dl class="rr-dl">
-              <template x-for="r in it.targets.rows" :key="r.key">
-                <div><dt><i class="sn__dot" data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="r.name"></span></dt><dd><span x-text="r.v"></span><template x-if="r.holds"><small class="sn__holds" x-text="` · ${r.holds}`"></small></template></dd></div>
-              </template>
-            </dl>
-            <template x-if="it.targets.note"><p class="rr-note" x-text="it.targets.note"></p></template>
-          </div>
-        </template>
-      </div>
+        <template x-if="!it.market"><p class="rr-note rr-brief__empty" x-text="it.regimeEmpty || 'No regime reading was recorded for this session.'"></p></template>
+      </section>
+      <template x-if="it.weights || it.weightsEmpty">
+        <section class="rr-brief__weights" aria-label="The weights">
+          <p class="rr-k rr-sub">The weights</p>
+          <template x-if="it.weights">
+            <div>
+              <ul class="rr-brief__sleeves">
+                <template x-for="r in it.weights.rows" :key="r.key">
+                  <li><span class="rr-brief__sleeve"><i class="sn__dot" data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="r.name"></span></span><b x-text="r.v"></b><template x-if="r.holds"><small x-text="r.holds"></small></template></li>
+                </template>
+              </ul>
+              <template x-if="it.weights.note"><p class="rr-note" x-text="it.weights.note"></p></template>
+            </div>
+          </template>
+          <template x-if="!it.weights"><p class="rr-note rr-brief__empty" x-text="it.weightsEmpty"></p></template>
+        </section>
+      </template>
     </div>
     <template x-if="it.rest.length">
             <dl class="hand sn__handed" id="session-handover" aria-label="What else the analysts were handed">
@@ -265,15 +326,16 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
 
 <!-- VIEWS: the analysts' signed views as one table (David, 9 Dec 2026),
      the session's and the model portfolio's alike, drawn as the deck's slide
-     10: a row an analyst, its signed weights one bar a sleeve in its hue,
-     under the current weights the session was handed and over the swarm
-     recommendation, the mean of the rows. Then its stance, self-rated
-     confidence, signature and the way to the view. A weight prints inside its
+     10: a row an analyst, its recommendation one bar a sleeve in its hue,
+     over the swarm recommendation, the mean of the rows. Then its stance,
+     self-rated confidence and the way to the view (David, 11 Dec: no
+     current-weights row, operator or signature column). A seal shows beside
+     the name only when it is not verified, so an archived or failed
+     signature still reads on the row. A weight prints inside its
      segment when the segment is wide enough for it (a container query); every
      weight is the bar's label and its segment's tip ($parts.mix). On a phone each row stacks, its bar under it.
      it = { cols: [{ key, label, hue }], empty,
-            ref: { label, tip, weights } | null,
-            rows: [{ key, name, href, mark, operator, operatorStated, stance, confidence,
+            rows: [{ key, name, href, mark, stance, confidence,
                      weights: [{ key, v, text }],
                      seal: { state, tip, path, bad, arch, takeId, href }, view: { href, aria? } | null }],
             foot: { label, weights } | null } -->
@@ -284,43 +346,34 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
       <thead>
         <tr>
           <th scope="col">Analyst</th>
-          <th scope="col" class="sn__mixhead"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Signed weights</button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.signedWeights"></span></span></th>
+          <th scope="col" class="sn__mixhead"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Analyst recommendation</button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.signedWeights"></span></span></th>
           <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Stance</button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.stance"></span></span></th>
           <th scope="col" class="q sn__wide"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Self-rated confidence</button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.confidence"></span></span></th>
-          <th scope="col" class="sn__sighead"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Signature</button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.signature"></span></span></th>
           <th scope="col" class="q"><span class="rr-sr">View</span></th>
         </tr>
-        <template x-if="it.ref && it.cols.length">
-          <tr class="sn__ref">
-            <th scope="row"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="it.ref.label"></button><span class="rm-tip__bub" role="tooltip" x-text="it.ref.tip"></span></span></th>
-            <td class="sn__mixcell"><span class="rr-wbar" role="img" :aria-label="$parts.mixLabel(it.cols, it.ref.weights)"><template x-for="g in $parts.mix(it.cols, it.ref.weights)" :key="g.key"><span class="rr-wbar__s" data-mark="series" :style="`flex-grow:${g.v};background:${g.hue}`" :data-tip="g.tip"><b x-text="g.label"></b></span></template></span></td>
-            <td></td><td class="sn__wide"></td><td class="sn__sig"></td><td class="sn__read"></td>
-          </tr>
-        </template>
       </thead>
       <tbody>
         <template x-for="r in it.rows" :key="r.key">
           <tr :data-view="r.key">
             <th scope="row">
               <span class="sn__name"><a class="sv__avatar sv__avatar--mark" :href="r.href" :aria-label="r.name" x-html="r.mark"></a><a class="rr-lnk" :href="r.href" x-text="r.name"></a></span>
-              <small class="sn__op" :class="r.operatorStated ? '' : 'rr-dim'" x-text="r.operator"></small>
+              <template x-if="r.seal.state !== 'verified' && !r.seal.arch">
+                <a class="sv__vfy rr-vfy sn__vfy" :href="r.seal.href || undefined" :class="{ 'sv__vfy--bad': r.seal.bad, 'sv__vfy--arch': r.seal.arch }"
+                   data-verified-badge :data-take-id="r.seal.takeId" :data-verified-state="r.seal.state" tabindex="0" :aria-label="`${r.seal.state}. ${r.seal.tip}`">
+                  <svg class="sv__vfy-mark" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1.4" y="1.4" width="13.2" height="13.2" stroke="currentColor" stroke-width="1.2"/><path :d="r.seal.path" stroke="currentColor" stroke-width="1.7" stroke-linecap="square"/></svg>
+                  <span class="sv__vfy-label" x-text="r.seal.state"></span>
+                  <span class="sv__vfy-tip" aria-hidden="true" x-text="r.seal.tip"></span>
+                </a>
+              </template>
             </th>
-            <td class="sn__mixcell"><template x-if="it.cols.length"><span class="rr-wbar" role="img" :aria-label="$parts.mixLabel(it.cols, r.weights)"><template x-for="g in $parts.mix(it.cols, r.weights)" :key="g.key"><span class="rr-wbar__s" data-mark="series" :style="`flex-grow:${g.v};background:${g.hue}`" :data-tip="g.tip"><b x-text="g.label"></b></span></template></span></template></td>
+            <td class="sn__mixcell"><template x-if="it.cols.length && (r.weights || []).some((w) => w.v > 0)"><span class="rr-wbar" role="img" :aria-label="$parts.mixLabel(it.cols, r.weights)"><template x-for="g in $parts.mix(it.cols, r.weights)" :key="g.key"><span class="rr-wbar__s" data-mark="series" :style="`flex-grow:${g.v};background:${g.hue}`" :data-tip="g.tip"><b x-text="g.label"></b></span></template></span></template><template x-if="r.filed === false || (it.cols.length && !(r.weights || []).some((w) => w.v > 0))"><span class="rr-wbar rr-wbar--none"><span>No weights filed</span></span></template></td>
             <td class="sn__st"><template x-if="r.stance"><span x-part:stance="$parts.analystStance(r.stance)"></span></template></td>
             <td class="q sn__wide" x-text="r.confidence"></td>
-            <td class="sn__sig">
-              <a class="sv__vfy rr-vfy sn__vfy" :href="r.seal.href || undefined" :class="{ 'sv__vfy--bad': r.seal.bad, 'sv__vfy--arch': r.seal.arch }"
-                 data-verified-badge :data-take-id="r.seal.takeId" :data-verified-state="r.seal.state" tabindex="0" :aria-label="`${r.seal.state}. ${r.seal.tip}`">
-                <svg class="sv__vfy-mark" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1.4" y="1.4" width="13.2" height="13.2" stroke="currentColor" stroke-width="1.2"/><path :d="r.seal.path" stroke="currentColor" stroke-width="1.7" stroke-linecap="square"/></svg>
-                <span class="sv__vfy-label" x-text="r.seal.state"></span>
-                <span class="sv__vfy-tip" aria-hidden="true" x-text="r.seal.tip"></span>
-              </a>
-            </td>
-            <td class="q sn__read"><template x-if="r.view"><a class="rr-lnk" :href="r.view.href" :aria-label="r.view.aria || null" data-take-permalink>Read full view</a></template></td>
+            <td class="q sn__read"><template x-if="r.view"><a class="rr-lnk" :href="r.view.href" :aria-label="r.view.aria || null" data-take-permalink target="_blank" rel="noopener">Read view</a></template></td>
           </tr>
         </template>
         <template x-if="!it.rows.length">
-          <tr><td class="rr-table__empty" colspan="6"><span class="rr-empty__t" x-text="it.empty"></span></td></tr>
+          <tr><td class="rr-table__empty" colspan="5"><span class="rr-empty__t" x-text="it.empty"></span></td></tr>
         </template>
       </tbody>
       <template x-if="it.foot && it.cols.length">
@@ -328,7 +381,7 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
           <tr>
             <th scope="row" x-text="it.foot.label"></th>
             <td class="sn__mixcell"><span class="rr-wbar" role="img" :aria-label="$parts.mixLabel(it.cols, it.foot.weights)"><template x-for="g in $parts.mix(it.cols, it.foot.weights)" :key="g.key"><span class="rr-wbar__s" data-mark="series" :style="`flex-grow:${g.v};background:${g.hue}`" :data-tip="g.tip"><b x-text="g.label"></b></span></template></span></td>
-            <td></td><td class="sn__wide"></td><td class="sn__sig"></td><td class="sn__read"></td>
+            <td></td><td class="sn__wide"></td><td class="sn__read"></td>
           </tr>
         </tfoot>
       </template>
@@ -340,46 +393,80 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
   </div>
 </template>
 
-<!-- SPREAD: where the views agree and differ, as the deck's slide 12 (David,
-     9 Dec 2026, option A): a row an analyst, sorted from most risk to least,
-     its share in risk-on assets a filled dot against the current weights' a
-     hollow one, grey for more risk and green for less, the swarm
-     recommendation a dashed line through every row, and the reason the view
-     gave in its own words. Model: $parts.spread() plus
-     it = { tip, refLabel, recLabel, rows: [{ key, name, href, mark, operator, operatorStated, quote }] }. The way to
-     each whole view is the views table's, above it. -->
+<!-- SPREAD: the risk each view takes, as the deck's slide 12 (David, 11 Dec
+     2026): a row an analyst, sorted from most risk to least, its expected
+     yearly swing a filled dot against the current weights' hollow one, grey
+     for more risk, green for less, plain for none; the swarm recommendation
+     one unbroken line down every row; then the risk-on share it filed and
+     the reason it gave. Model: $parts.spread() plus
+     it = { tip, refLabel, recLabel, rows: [{ key, name, href, mark, share, quote, lines, view }] }.
+     A row under the pointer stands out and the rest recede; a click (or
+     Enter on its reason) opens it to the whole Allocation section of its
+     view and the way to the view (David, 11 Dec 2026). -->
 <template data-part="spread">
   <div class="rr-spread">
+  <!-- The part's root takes `it` as its x-data, so the open row lives a level in. -->
+  <div x-data="{ open: null }">
     <div class="rr-spread__head">
       <span>Analyst</span>
-      <span class="rr-spread__scale"><span x-text="it.lo"></span><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Share in risk-on assets</button><span class="rm-tip__bub" role="tooltip" x-text="it.tip"></span></span><span x-text="it.hi"></span></span>
-      <span>In its words</span>
+      <span class="rr-spread__scale">
+        <span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Expected swing per year</button><span class="rm-tip__bub" role="tooltip" x-text="it.tip"></span></span>
+        <span class="rr-spread__ticks" aria-hidden="true"><template x-for="t in it.ticks" :key="t.label"><span :style="`left:${t.x}%`" x-text="t.label"></span></template></span>
+      </span>
+      <span>Filed risk-on share, and the reason it gave</span>
     </div>
-    <ol class="rr-spread__rows">
-      <template x-for="r in it.rows" :key="r.key">
-        <li class="rr-spread__row" :data-dir="r.dir">
-          <span class="rr-spread__who">
-            <span class="sn__name"><a class="sv__avatar sv__avatar--mark" :href="r.href" :aria-label="r.name" tabindex="-1" x-html="r.mark"></a><a class="rr-lnk" :href="r.href" x-text="r.name"></a></span>
-            <small class="sn__op" :class="r.operatorStated ? '' : 'rr-dim'" x-text="r.operator"></small>
-          </span>
-          <span class="rr-spread__track" role="img" :aria-label="r.aria">
-            <i class="rr-spread__ax"></i>
-            <template x-if="it.rec"><i class="rr-spread__rec" :style="`left:${it.rec.x}%`"></i></template>
-            <i class="rr-spread__line" :style="`left:${r.l}%;width:${r.w}%`"></i>
-            <i class="rr-spread__ref" :style="`left:${it.ref.x}%`"></i>
-            <i class="rr-spread__dot" :style="`left:${r.x}%`"></i>
-            <span class="rr-spread__val" :class="r.dir === 'less' ? 'is-left' : ''" :style="`left:${r.x}%`" x-text="r.text"></span>
-          </span>
-          <p class="rr-spread__why"><template x-if="r.quote"><span>“<span x-text="r.quote"></span>”</span></template><template x-if="!r.quote"><span class="rr-dim">No reason given</span></template></p>
-        </li>
-      </template>
-    </ol>
+    <div class="rr-spread__body">
+      <!-- The grid and the recommendation run unbroken down every row. -->
+      <div class="rr-spread__over" aria-hidden="true">
+        <span></span>
+        <span class="rr-spread__plot">
+          <template x-for="t in it.ticks" :key="t.label"><i class="rr-spread__grid" :style="`left:${t.x}%`"></i></template>
+          <template x-if="it.rec"><i class="rr-spread__rec" :style="`left:${it.rec.x}%`"></i></template>
+          <template x-if="it.rec"><span class="rr-spread__reclabel" :style="`left:${it.rec.x}%`"><span class="rr-spread__recname" x-text="it.recLabel"></span><span x-text="it.rec.text"></span></span></template>
+        </span>
+        <span></span>
+      </div>
+      <ol class="rr-spread__rows">
+        <template x-for="r in it.rows" :key="r.key">
+          <li class="rr-spread__row" :data-dir="r.dir" :class="open === r.key ? 'is-open' : ''" @click="if (!$event.target.closest('a, button')) $parts.fold($el.querySelector('.rr-spread__why'), () => { open = open === r.key ? null : r.key })">
+            <span class="rr-spread__who">
+              <span class="sn__name"><a class="sv__avatar sv__avatar--mark" :href="r.href" :aria-label="r.name" tabindex="-1" x-html="r.mark"></a><a class="rr-lnk" :href="r.href" x-text="r.name"></a></span>
+            </span>
+            <span class="rr-spread__track" role="img" :aria-label="r.aria">
+              <template x-if="it.rec"><i class="rr-spread__recrow" :style="`left:${it.rec.x}%`"></i></template>
+              <i class="rr-spread__line" :style="`left:${r.l}%;width:${r.w}%`"></i>
+              <i class="rr-spread__ref" :style="`left:${it.ref.x}%`"></i>
+              <i class="rr-spread__dot" :style="`left:${r.x}%`"></i>
+              <span class="rr-spread__val" :data-side="r.side" :style="`left:${r.lx}%`" x-text="r.text"></span>
+              <!-- The current weights' figure by the hollow dot, on hover or
+                   open only (David, 11 Dec 2026); a view filed as it is has none. -->
+              <template x-if="r.dir !== 'same'"><span class="rr-spread__refval" :data-side="r.side === 'left' ? 'right' : 'left'" :style="`left:${it.ref.x}%`" x-text="it.ref.text"></span></template>
+            </span>
+            <div class="rr-spread__why">
+              <button type="button" class="rr-spread__whybtn" :aria-expanded="open === r.key ? 'true' : 'false'" @click="$parts.fold($el.closest('.rr-spread__why'), () => { open = open === r.key ? null : r.key })">
+                <b class="rr-spread__share" x-text="r.shareText"></b><template x-if="r.quote"><span class="rr-spread__q" x-text="r.quote"></span></template><template x-if="!r.quote"><span class="rr-dim">No reason given</span></template>
+              </button>
+              <!-- Always drawn, shut until its row opens; $parts.fold eases the
+                   row's height both ways (David, 11 Dec 2026). -->
+              <div class="rr-spread__fold" :inert="open !== r.key">
+                <div class="rr-spread__more">
+                  <template x-for="(l, i) in (r.lines || []).slice(1)" :key="i"><p x-text="l"></p></template>
+                  <template x-if="r.view"><a class="rr-lnk" :href="r.view" target="_blank" rel="noopener">Read view</a></template>
+                </div>
+              </div>
+            </div>
+          </li>
+        </template>
+      </ol>
+    </div>
     <p class="rr-spread__key">
       <span><i class="rr-spread__k rr-spread__k--ref" aria-hidden="true"></i><span x-text="`${it.refLabel}, ${it.ref.text}`"></span></span>
-      <span><i class="rr-spread__k rr-spread__k--more" aria-hidden="true"></i>More risk</span>
-      <span><i class="rr-spread__k rr-spread__k--less" aria-hidden="true"></i>Less risk</span>
+      <span><i class="rr-spread__k rr-spread__k--more" aria-hidden="true"></i>Filed, more risk</span>
+      <span><i class="rr-spread__k rr-spread__k--less" aria-hidden="true"></i>Filed, less risk</span>
+      <span><i class="rr-spread__k rr-spread__k--same" aria-hidden="true"></i>Filed, no change</span>
       <template x-if="it.rec"><span><i class="rr-spread__k rr-spread__k--rec" aria-hidden="true"></i><span x-text="`${it.recLabel}, ${it.rec.text}`"></span></span></template>
     </p>
+  </div>
   </div>
 </template>
 

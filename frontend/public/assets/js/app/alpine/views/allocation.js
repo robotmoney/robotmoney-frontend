@@ -100,23 +100,6 @@ async function readRegime() {
   return r ? { ...r, composite: snap?.latest?.composite != null && Number.isFinite(c) ? c : null } : null;
 }
 
-// The served regime for each day from `from` to today (v5 only, as above),
-// as a sorted list of [date, regime]. One read, sized to the days asked for.
-/** @param {string} from */
-async function readRegimeDays(from) {
-  const days = Math.ceil((Date.now() - Date.parse(`${from}T00:00:00Z`)) / 864e5) + 2;
-  try {
-    const snap = await api.get(ROUTES.dashboards.regimeSnapshots, { range: Math.max(2, days) });
-    if (snap?.methodology !== "v5" || !Array.isArray(snap.history)) return null;
-    return snap.history
-      .filter((/** @type {any} */ h) => h?.date && REGIME_RISK_ON[h.regime] != null)
-      .map((/** @type {any} */ h) => /** @type {[string, string]} */ ([String(h.date).slice(0, 10), String(h.regime)]))
-      .sort((a, b) => a[0].localeCompare(b[0]));
-  } catch {
-    return null;
-  }
-}
-
 async function readTargets() {
   try {
     const dto = await api.get(ROUTES.dashboards.allocation);
@@ -151,9 +134,6 @@ export function registerAllocationView(Alpine) {
     // Today's regime from the regime API (v5), else null and the latest
     // session's is used.
     market: /** @type {{ state: string, date: string, composite: number | null } | null} */ (null),
-    // The served regime by day back to the first target change, for the
-    // Target changes table; null until read.
-    regimeDays: /** @type {[string, string][] | null} */ (null),
     // The sessions answered once (this visit, or the copy saved in this
     // browser). The target record is derived from them, never from the
     // targets alone: a partial record would read as the whole history.
@@ -208,8 +188,6 @@ export function registerAllocationView(Alpine) {
       this.loading = false;
       this.retrying = false;
       this.loadAvgViews();
-      const first = this.record()[0]?.date;
-      if (first && !this.regimeDays) readRegimeDays(first).then((d) => { if (d) this.regimeDays = d; });
     },
 
     // ── what is known ─────────────────────────────────────────────────────
@@ -245,30 +223,33 @@ export function registerAllocationView(Alpine) {
     regimeDot() { return regimeHue(this.regime()); },
     composite() { const c = /** @type {any} */ (this.market)?.composite; return c == null ? "" : Number(c).toFixed(3); },
     // The strip, as the facts part draws it on every page (views/_parts.html).
+    // Regime and Composite lead, as on the model portfolio's swarm page: a
+    // fact two strips share keeps one place (David, 11 Dec).
     stripFacts() {
       const l = this.latest();
       /** @type {any[]} */
+      const out = [this.regime() ? { k: "Regime", dot: this.regimeDot(), v: this.regimeLabel(), href: "/regime" } : { k: "Regime", v: "–" }];
+      // Always there, "–" until read: a fact that arrives late moves the page.
+      out.push({ k: "Composite", v: this.composite() || "–" });
       // Linked to the session whose Update made it, when one did (David,
       // 9 Dec 2026); the history is on this page, so otherwise plain.
       const lc = lastChangeLink(this.sessions, this.asOf(), weightsInForce(this.dto), null);
-      const out = [lc?.href ? { k: "Last weights change", v: lc.date, href: lc.href } : { k: "Last weights change", v: this.asOf() ? fmtDay(this.asOf()) : "–" }];
+      out.push(lc?.href ? { k: "Last weights change", v: lc.date, href: lc.href } : { k: "Last weights change", v: this.asOf() ? fmtDay(this.asOf()) : "–" });
       out.push(l ? { k: "Latest session", v: fmtDay(l.date), href: l.href } : { k: "Latest session", v: "–" });
       out.push(this.call() ? { k: "Judge advised", tip: partHelpers.tips.advice, cls: "mpf__advice", advice: { key: this.call(), label: this.callLabel() } } : { k: "Judge advised", v: l ? "No judgement yet" : "–" });
-      out.push(this.regime() ? { k: "Regime", dot: this.regimeDot(), v: this.regimeLabel(), href: "/regime" } : { k: "Regime", v: "–" });
-      // Always there, "–" until read: a fact that arrives late moves the page.
-      out.push({ k: "Composite", v: this.composite() || "–" });
       out.push({ k: "Inception", v: this.inceptionLabel() });
       return out;
     },
 
-    // The regime served for a day: that day's, else the latest before it.
-    regimeOn(/** @type {string} */ date) {
-      const d = this.regimeDays;
-      if (!d || !date) return null;
-      let hit = null;
-      for (const [day, regime] of d) { if (day > date) break; hit = regime; }
-      return hit;
+    // The regime recorded by the session that made a change, as it was on
+    // its day; "–" for a change no session made. Never /regime's reading of
+    // the day today, which a later method rewrites (RM-235).
+    regimeOn(/** @type {any} */ c) {
+      return changeSession(this.sessions, c?.date, c?.weights)?.regime ?? null;
     },
+    // The column only when some change carries a recorded regime: a change
+    // made outside a session has none to show.
+    changesHaveRegime() { return this.record().some((/** @type {any} */ c) => this.regimeOn(c)); },
     regimeName(/** @type {string | null} */ key) { return REGIME_LABEL[key ?? ""] ?? "–"; },
     regimeHue,
 
@@ -287,8 +268,8 @@ export function registerAllocationView(Alpine) {
       const loaded = this.sessionsLoaded;
       return {
         // A click on a sleeve opens its holdings under it (David, 9 Dec 2026).
-        mixCls: "mpf__mixpage", assetsCol: true, drawer: true,
-        ring: { svg: this.ringSvg(), aria: this.ringLabel(), total: fmtPct1(this.total()).replace(".0%", "%"), centre: "Current weights" },
+        mixCls: "mpf__mixpage", drawer: true,
+        ring: { svg: this.ringSvg(), aria: this.ringLabel(), total: "", centre: "" },
         cols: [{ label: "Current weights", tip: this.targetTip() }, { label: "Swarm recommendation", tip: partHelpers.recTip(this.avgTip()) }],
         rows: this.compared().map((/** @type {any} */ r) => ({
           key: r.bucket, label: r.name, hue: r.hue, pctText: fmtPct1(r.target), holds: r.holds,

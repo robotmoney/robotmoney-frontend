@@ -5,7 +5,7 @@
      signature it verifies against. Every byte it signed shows once. A revision
      is a new view at a new address: this one keeps its bytes and says a later
      one exists. -->
-<section class="cv cv--detail tk" x-data="swarmTakeReceipt()" data-swarm-take-receipt>
+<section class="cv cv--detail tk rr-rhythm" x-data="swarmTakeReceipt()" data-swarm-take-receipt>
   <div class="sv__body sv__body--narrow rr">
     <p class="rm-visually-hidden" role="status" x-show="loading">Verifying the signed view</p>
     <div class="sv__skel" x-show="loading" aria-hidden="true">
@@ -51,22 +51,10 @@
         <!-- The view in figures: its stance and confidence, the signature's
              state (the seal's tip says what that state means), the subject and
              session it was filed on, and who runs the analyst. -->
-        <!-- The strip, as every page's (views/_parts.html facts), with the
-             view's seal between its own facts and its session's. -->
+        <!-- The strip, as every page's (views/_parts.html facts). The seal is
+             the Signature section's, stated once (David, 11 Dec 2026). -->
         <div class="rr-meta">
           <span x-part:facts="leadFacts()"></span>
-          <span class="rr-meta__i"><span>Signature</span>
-            <span class="sv__vfy rr-vfy" :class="{ 'sv__vfy--bad': !take.verified && !take.archival, 'sv__vfy--arch': take.archival }"
-                  data-verified-badge :data-take-id="take.id" :data-verified-state="verifyLabel(take.verified, take.archival)"
-                  tabindex="0" :aria-label="`${verifyLabel(take.verified, take.archival)}. ${verifyTip(take.verified, take.archival)}`">
-              <svg class="sv__vfy-mark" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <rect x="1.4" y="1.4" width="13.2" height="13.2" stroke="currentColor" stroke-width="1.2"/>
-                <path :d="verifyPath(take.verified, take.archival)" stroke="currentColor" stroke-width="1.7" stroke-linecap="square"/>
-              </svg>
-              <span class="sv__vfy-label" x-text="verifyLabel(take.verified, take.archival)"></span>
-              <span class="sv__vfy-tip" aria-hidden="true" x-text="verifyTip(take.verified, take.archival)"></span>
-            </span>
-          </span>
           <span x-part:facts="tailFacts()"></span>
         </div>
 
@@ -135,7 +123,7 @@
                     <template x-if="!call()"><span x-part:advice="{ call: null, tip: true }"></span></template>
                   </p>
                 </div>
-                <template x-if="judgementLink()"><a class="rr-lnk" :href="judgementLink()">Read the judgement</a></template>
+                <template x-if="judgementLink()"><a class="rr-lnk" :href="judgementLink()" target="_blank" rel="noopener">Read judgement</a></template>
               </div>
             </div>
           </section>
@@ -166,7 +154,7 @@
                 <template x-if="published() && averageRows().length">
                   <p class="rr-advice__l tk__advice"><span class="rr-advice__k" x-text="judgeLabel()"></span>
                     <span x-part:advice="{ call: call(), tip: true }"></span>
-                    <template x-if="judgementLink()"><a class="rr-meta__lnk" :href="judgementLink()">Read the judgement</a></template>
+                    <template x-if="judgementLink()"><a class="rr-lnk" :href="judgementLink()" target="_blank" rel="noopener">Read judgement</a></template>
                   </p>
                 </template>
           </section>
@@ -189,6 +177,7 @@
           <dl class="rr-dl">
             <div><dt>Signature</dt><dd>
               <span class="sv__vfy rr-vfy" :class="{ 'sv__vfy--bad': !take.verified && !take.archival, 'sv__vfy--arch': take.archival }"
+                    data-verified-badge :data-take-id="take.id" :data-verified-state="verifyLabel(take.verified, take.archival)"
                     tabindex="0" :aria-label="`${verifyLabel(take.verified, take.archival)}. ${verifyTip(take.verified, take.archival)}`">
                 <svg class="sv__vfy-mark" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                   <rect x="1.4" y="1.4" width="13.2" height="13.2" stroke="currentColor" stroke-width="1.2"/>

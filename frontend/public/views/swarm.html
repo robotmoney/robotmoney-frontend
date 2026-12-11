@@ -3,7 +3,7 @@
      portfolio reviews, the recommendation history across every subject, the
      members by role, how a session runs, and how to join. The subject and
      session pages it links to open the same way. -->
-<section class="cv cv--feed sw" x-data="swarmView()" x-init="load()">
+<section class="cv cv--feed sw rr-rhythm" x-data="swarmView()" x-init="load()">
   <div class="sv__hero">
     <div class="sv__hero-field" x-data="slimeMoldHero()" aria-hidden="true"></div>
     <div class="sv__hero-inner">
@@ -302,7 +302,7 @@
             </table>
           </div>
           <template x-if="publishedSessions().length">
-            <p class="mpf__more"><a class="rr-lnk" :href="sessionsHref()">See every session</a></p>
+            <p class="mpf__more"><a class="rr-lnk" :href="sessionsHref()">See all sessions</a></p>
           </template>
         </section>
 
