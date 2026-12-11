@@ -189,21 +189,19 @@ export const partHelpers = {
     });
     return { ticks, ref: { x: x(o.ref), text: fmt(o.ref) }, rec: o.rec != null ? { x: x(o.rec), text: fmt(o.rec) } : null, rows };
   },
-  // The briefing's market anchor (Option A, David, 11 Dec 2026): the regime
-  // as a headline with its round dot, the composite and its rank beside it,
-  // then one row of the panels and the risk-on share the regime sets. A
-  // figure the reading lacks is not drawn.
-  /** @param {{ regime?: string | null, word: (k: string) => string, composite?: string | null, compositeTip?: string,
-   *    rank?: string | null, panels?: { label: string, regime: string }[], riskOn?: string | null, note?: string }} o */
+  // The briefing's market anchor (Option A, David, 11 Dec 2026): one row of
+  // the rank since 2018, the panels and the risk-on share the regime sets.
+  // The regime and composite are the strip's, right above, never said twice
+  // (David, 11 Dec). A figure the reading lacks is not drawn.
+  /** @param {{ word: (k: string) => string, rank?: string | null, panels?: { label: string, regime: string }[],
+   *    riskOn?: string | null, note?: string }} o */
   briefMarket(o) {
-    /** @type {{ k: string, v: string, tip?: string, cls?: string }[]} */
-    const figures = [];
-    if (o.composite) figures.push({ k: "Composite", v: o.composite, tip: o.compositeTip, cls: "sn__comp" });
-    if (o.rank) figures.push({ k: "Rank since 2018", v: o.rank });
     /** @type {{ k: string, v: string, hue?: string, num?: boolean, cls?: string }[]} */
-    const cells = (o.panels || []).filter((p) => p.regime).map((p) => ({ k: p.label, v: o.word(p.regime), hue: partHelpers.regimeColor(p.regime) }));
+    const cells = [];
+    if (o.rank) cells.push({ k: "Rank since 2018", v: o.rank, num: true });
+    for (const p of o.panels || []) if (p.regime) cells.push({ k: p.label, v: o.word(p.regime), hue: partHelpers.regimeColor(p.regime) });
     if (o.riskOn) cells.push({ k: "Risk-on share", v: o.riskOn, num: true, cls: "sn__sets" });
-    return { regime: o.regime ? { word: o.word(o.regime), hue: partHelpers.regimeColor(o.regime) } : null, figures, cells, note: o.note || "" };
+    return { cells, note: o.note || "" };
   },
   // The briefing's ledger, the task first, then the context (Option A).
   /** @param {{ key: string }[]} parts */

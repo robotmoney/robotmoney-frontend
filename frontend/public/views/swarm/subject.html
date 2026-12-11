@@ -119,12 +119,12 @@
                       <p class="sbj__wait-t" x-text="advice(latest()) ? 'The judge recorded no reasoning for this session.' : 'No judgement on this session.'"></p>
                     </template>
                     <section class="sbj__memo-sec" aria-labelledby="split-h">
-                      <h3 class="sbj__memo-sh" id="split-h">Where the analysts split<b x-text="openQuestions(latest()).length || ''"></b></h3>
+                      <h3 class="sbj__memo-sh" id="split-h">Where the analysts split</h3>
                       <template x-if="openQuestions(latest()).length"><ul class="sbj__rec-list"><template x-for="(q, i) in openQuestions(latest())" :key="i"><li x-text="q"></li></template></ul></template>
                       <template x-if="!openQuestions(latest()).length"><p class="sbj__panel-none">No split recorded</p></template>
                     </section>
                     <section class="sbj__memo-sec" aria-labelledby="concern-h">
-                      <h3 class="sbj__memo-sh" id="concern-h">The judge's concerns<b x-text="concerns(latest()).length || ''"></b></h3>
+                      <h3 class="sbj__memo-sh" id="concern-h">The judge's concerns</h3>
                       <template x-if="concerns(latest()).length"><ul class="sbj__rec-list"><template x-for="(c, i) in concerns(latest())" :key="i"><li x-text="c"></li></template></ul></template>
                       <template x-if="!concerns(latest()).length"><p class="sbj__panel-none">No concerns from the judge</p></template>
                     </section>

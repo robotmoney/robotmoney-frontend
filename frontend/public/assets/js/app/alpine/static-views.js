@@ -1154,8 +1154,7 @@ export function registerStaticViews(Alpine) {
         .filter(([, v]) => v).map(([label, regime]) => ({ label, regime: String(regime) })) : [];
       return {
         market: r && (r.regime || num(r.composite)) ? partHelpers.briefMarket({
-          regime: r.regime || null, word,
-          composite: num(r.composite), compositeTip: this.compositeDef(),
+          word,
           rank: num(r.composite_rank ?? r.compositeRank),
           panels, note: this.regimeNote(),
         }) : null,

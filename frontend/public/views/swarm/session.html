@@ -151,9 +151,59 @@
             <div class="sbj__memo sn__judgement"><div x-part:judgement="judgementPart()"></div></div>
           </template>
 
+          <!-- A v0 session's own discussion, in the judgement's place beside
+               the ring and table (David, 11 Dec 2026): what the v0 Investment
+               Committee recorded, verbatim, in the frame and quiet voice every
+               model's words take. The synthesis shows; Read more opens where
+               the analysts agreed and differed, each position under its
+               analyst's name. There is no judgement page to link to. -->
+          <template x-if="isPublished() && (showSynthesis() || consensusItems().length || memberQuestions().length)">
+            <div class="sbj__memo sn__judgement sn__v0" id="discussion" x-data="{ more: false }">
+              <div class="sbj__memo-main rr-jg" role="group" aria-label="The synthesis">
+                <header class="sbj__memo-head">
+                  <div class="sbj__memo-id">
+                    <p class="sbj__memo-k" role="heading" aria-level="3">The synthesis</p>
+                    <p class="sbj__memo-by">Verbatim from the v0 Investment Committee</p>
+                  </div>
+                </header>
+                <div class="sbj__memo-body">
+                  <template x-if="showSynthesis()">
+                    <div class="sv__take-body rr-prose rr-jg__rat"><p class="sn__said" x-html="linkified(session.synthesis)"></p></div>
+                  </template>
+                  <template x-if="more || !showSynthesis()">
+                    <div class="sbj__memo-body">
+                      <template x-if="consensusItems().length"><section class="sbj__memo-sec">
+                        <p class="sbj__memo-sh" role="heading" aria-level="4">Where they agree</p>
+                        <ul class="sbj__rec-list"><template x-for="item in consensusItems()" :key="item"><li x-html="inlineMarks(item)"></li></template></ul>
+                      </section></template>
+                      <template x-if="memberQuestions().length"><section class="sbj__memo-sec">
+                        <p class="sbj__memo-sh" role="heading" aria-level="4">Where they differ</p>
+                        <ul class="sbj__rec-list sn__v0-split">
+                          <template x-for="mq in memberQuestions()" :key="mq.key">
+                            <li>
+                              <span x-text="mq.topic"></span>
+                              <ul class="sn__v0-pos">
+                                <template x-for="r in mq.rows" :key="r.key">
+                                  <li><template x-if="r.href"><a class="sbj__by-lnk" :href="r.href" target="_blank" rel="noopener" x-text="r.name"></a></template><template x-if="!r.href"><span x-text="r.name"></span></template><template x-if="r.view"><span x-html="`: ${inlineMarks(r.view)}`"></span></template></li>
+                                </template>
+                              </ul>
+                            </li>
+                          </template>
+                        </ul>
+                      </section></template>
+                    </div>
+                  </template>
+                  <template x-if="showSynthesis() && (consensusItems().length || memberQuestions().length)">
+                    <button type="button" class="rr-more rr-jg__more" :aria-expanded="more ? 'true' : 'false'" @click="more = !more"><span x-text="more ? 'Show less' : 'Read more'"></span></button>
+                  </template>
+                </div>
+              </div>
+            </div>
+          </template>
+
         <!-- What made it, in the same section (David, 11 Dec 2026: no "Swarm
              overview" heading of its own): the analysts' signed views, then
-             where they agree and differ. -->
+             the risk each takes. -->
 
         <!-- THE ANALYSTS' VIEWS, one row each, each a way to its signed view. -->
         <div class="rr-block sv__takes-section" id="takes" aria-labelledby="takes-h">
@@ -165,9 +215,7 @@
 
         <!-- THE RISK EACH VIEW TAKES (David, 11 Dec 2026, the deck's slide
              12): each view's expected yearly swing against the current
-             weights', and the risk-on share it filed with its reason. The
-             judge's questions are the judgement's. A v0 session's members
-             wrote their own. -->
+             weights', and the risk-on share it filed with its reason. -->
         <!-- Only with a chart to draw (David, 11 Dec 2026): a session whose
              views carry no weights the covariance covers shows no section. -->
         <template x-if="spreadPart()">
@@ -184,52 +232,6 @@
             <!-- Each view's expected yearly swing against the current
                  weights', and why, in its words (the spread part). -->
             <div class="sn__spread" x-part:spread="spreadPart()"></div>
-          </div>
-        </template>
-
-        <!-- A v0 session's own discussion, written by its members, its own
-             block, shown only when there is one. -->
-        <template x-if="isPublished() && (showSynthesis() || consensusItems().length || memberQuestions().length)">
-          <div class="rr-block" id="discussion" aria-labelledby="discussion-h">
-            <div class="rr-subhead">
-              <h3 class="rr-subhead__h" id="discussion-h">Where the analysts agree and differ</h3>
-            </div>
-            <template x-if="showSynthesis()">
-              <div class="rr-block sn__q" x-data="{ more: false }">
-                <p class="rr-k rr-sub">Synthesis</p>
-                <div class="rr-prose" :class="!more && isLong(session.synthesis, 400) ? 'is-clamped' : ''" style="--rr-lines:5" x-html="linkified(session.synthesis)"></div>
-                <template x-if="isLong(session.synthesis, 400)">
-                  <button type="button" class="rr-more" @click="more = !more" :aria-expanded="more ? 'true' : 'false'"><span x-text="more ? 'Show less' : 'Read full synthesis'"></span></button>
-                </template>
-              </div>
-            </template>
-            <template x-if="consensusItems().length">
-              <div class="sn__q">
-                <p class="rr-k rr-sub">Where analysts agree</p>
-                <ul class="rr-list"><template x-for="item in consensusItems()" :key="item"><li x-html="inlineMarks(item)"></li></template></ul>
-              </div>
-            </template>
-            <template x-for="mq in memberQuestions()" :key="mq.key">
-              <div class="sn__q">
-                <p class="rr-k rr-sub">Where views differ</p>
-                <p class="rr-prose" x-text="mq.topic"></p>
-                <div class="rr-tablewrap rr-tablewrap--tips">
-                  <table class="rr-table rr-table--compact rr-views-t">
-                    <thead><tr><th scope="col">Analyst</th><th scope="col">Stance</th><th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Self-rated confidence</button><span class="rm-tip__bub" role="tooltip" x-text="confidenceTip"></span></span></th><th scope="col" class="q"><span class="rr-sr">View</span></th></tr></thead>
-                    <tbody>
-                      <template x-for="r in mq.rows" :key="r.key">
-                        <tr>
-                          <th scope="row"><span x-text="r.name"></span><template x-if="r.view"><small x-html="inlineMarks(r.view)"></small></template></th>
-                          <td><template x-if="r.stance"><span x-part:stance="$parts.analystStance(r.stance)"></span></template></td>
-                          <td class="q" x-text="r.confidence"></td>
-                          <td class="q"><template x-if="r.href"><a class="rr-lnk" :href="r.href" target="_blank" rel="noopener">Read view</a></template></td>
-                        </tr>
-                      </template>
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </template>
           </div>
         </template>
 

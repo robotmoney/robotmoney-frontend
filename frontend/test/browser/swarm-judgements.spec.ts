@@ -284,7 +284,7 @@ test("a judgement's own page: who advised what, why, in its own words, the views
   await expect(memo.locator(".rr-jg__rat .sn__said")).toContainText(THEMIS_PROSE);
   await expect(memo.locator(".sbj__quote, .sbj__qmark")).toHaveCount(0);
   const split = memo.locator(".rr-jg__splits");
-  await expect(split.locator(".sbj__memo-sh")).toHaveText("Where the analysts split1");
+  await expect(split.locator(".sbj__memo-sh")).toHaveText("Where the analysts split");
   await expect(split.locator(".jg__splits li > span").first()).toHaveText("Whether the agent-token sleeve earns its 5%");
   // Each question names the analysts it set apart, each linked to its signed
   // view; their views are not quoted (David, 7 Dec 2026), and what would
@@ -295,7 +295,7 @@ test("a judgement's own page: who advised what, why, in its own words, the views
   await expect(memo).not.toContainText("90-day median");
   await expect(memo).not.toContainText("sized for optionality");
   const concerns = memo.locator(".rr-jg__concerns");
-  await expect(concerns.locator(".sbj__memo-sh")).toHaveText("The judge's concerns2");
+  await expect(concerns.locator(".sbj__memo-sh")).toHaveText("The judge's concerns");
   await expect(concerns.locator("li")).toHaveText([
     "Thinly supported: 3 takes submitted, below the minimum of 4 for this session.",
     "The takes do not address the brief's liquidity question.",
@@ -752,7 +752,8 @@ test("a signed view on the model portfolio: its weights against the targets in f
   await expect(page.locator("#mix .rr-said")).toHaveCount(0);
   expect(await page.locator("#why, #mix").evaluateAll((els) => els.map((e) => e.id))).toEqual(["why", "mix"]);
   const read = page.locator("#read");
-  await expect(read.locator(".rr-brief__mk [data-k] .rr-brief__v")).toHaveText(["Neutral", "0.336", "Risk-off", "Neutral", "Neutral"]);
+  // The briefing's market is its cells; the regime and composite are the strip's.
+  await expect(read.locator(".rr-brief__mk [data-k] .rr-brief__v")).toHaveText(["Risk-off", "Neutral", "Neutral"]);
   // The strip states the regime and composite it was handed, as every strip does.
   await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Regime/ }).locator("b")).toHaveText("Neutral");
   await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Composite/ }).locator("b")).toHaveText("0.336");
@@ -859,7 +860,7 @@ test("a sleeve only the swarm recommendation holds opens its own breakdown on a 
 // (lib/session-brief.js factorIn): a v0 session's reading averaged equity
 // factor in, a live reading before 21 Nov averaged macro and on-chain only.
 test("a signed view defines the composite as its session page does: equity factor in on v0, out on a live session before 21 Nov", async ({ page }) => {
-  const tip = page.locator("#read .sn__comp .rm-tip__bub");
+  const tip = page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Composite/ }).locator(".rm-tip__bub");
   const routes: Record<string, unknown> = viewRoutes();
   const v0 = viewSession();
   v0.date = "2026-08-03";

@@ -1166,8 +1166,7 @@ export function sessionRecord() {
       const t = this.briefingTargets();
       return {
         market: r && (r.regime || r.composite != null) ? partHelpers.briefMarket({
-          regime: r.regime, word: (/** @type {string} */ k) => self.regimeWord(k),
-          composite: r.composite != null ? self.fmtNum(r.composite, 3) : null, compositeTip: this.compositeDef(),
+          word: (/** @type {string} */ k) => self.regimeWord(k),
           rank: r.rank != null ? self.fmtNum(r.rank, 3) : null,
           panels: r.panels || [],
           // The share of risk-on assets this regime sets (lib/view-risk.js).

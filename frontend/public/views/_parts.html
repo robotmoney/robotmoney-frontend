@@ -100,7 +100,7 @@
       </template>
       <template x-if="!it.rationale && it.noRationale"><p class="sbj__wait-t" x-text="it.noRationale"></p></template>
       <template x-if="!it.teaser && it.splits.length"><section class="sbj__memo-sec rr-jg__splits">
-        <p class="sbj__memo-sh" role="heading" :aria-level="(it.level || 2) + 1">Where the analysts split<b x-text="it.splits.length || ''"></b></p>
+        <p class="sbj__memo-sh" role="heading" :aria-level="(it.level || 2) + 1">Where the analysts split</p>
         <template x-if="it.splits.length">
           <ul class="sbj__rec-list jg__splits">
             <template x-for="d in it.splits" :key="d.key">
@@ -115,7 +115,7 @@
         </template>
       </section></template>
       <template x-if="it.concerns.length"><section class="sbj__memo-sec rr-jg__concerns">
-        <p class="sbj__memo-sh" role="heading" :aria-level="(it.level || 2) + 1">The judge's concerns<b x-text="it.concerns.length || ''"></b></p>
+        <p class="sbj__memo-sh" role="heading" :aria-level="(it.level || 2) + 1">The judge's concerns</p>
         <template x-if="it.concerns.length">
           <ul class="sbj__rec-list"><template x-for="(c, i) in it.concerns" :key="i"><li x-text="c"></li></template></ul>
         </template>
@@ -214,8 +214,8 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
      task first. A part the brief lacks has no row; an anchor with nothing to
      show keeps its frame and one fact, or, with no weights to show at all,
      the market spans the column.
-     it = { market: { regime: { word, hue } | null, figures: [{ k, v, tip? }],
-                      cells: [{ k, v, hue?, num? }], note } | null, regimeEmpty?,
+     The regime and composite are the strip's, above it, never said twice.
+     it = { market: { cells: [{ k, v, hue?, num?, cls? }], note } | null, regimeEmpty?,
             weights: { rows: [{ key, name, hue, v, holds }], note } | null,
             weightsEmpty?, rest: [handover parts, lib/session-brief.js handoverParts] } -->
 <template data-part="brief">
@@ -225,16 +225,6 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
         <p class="rr-k rr-sub">The market</p>
         <template x-if="it.market">
           <div class="rr-brief__mk">
-            <div class="rr-brief__head">
-              <template x-if="it.market.regime"><span class="rr-brief__regime" data-k="Regime"><i aria-hidden="true" :style="`background:${it.market.regime.hue}`"></i><span class="rr-brief__v" x-text="it.market.regime.word"></span></span></template>
-              <template x-for="f in it.market.figures" :key="f.k">
-                <span class="rr-brief__fig" :class="f.cls || ''" :data-k="f.k">
-                  <template x-if="f.tip"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="f.k"></button><span class="rm-tip__bub" role="tooltip" x-text="f.tip"></span></span></template>
-                  <template x-if="!f.tip"><span x-text="f.k"></span></template>
-                  <b class="rr-brief__v" x-text="f.v"></b>
-                </span>
-              </template>
-            </div>
             <template x-if="it.market.cells.length">
               <dl class="rr-brief__cells" :style="`--n:${it.market.cells.length}`">
                 <template x-for="c in it.market.cells" :key="c.k">

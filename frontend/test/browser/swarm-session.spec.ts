@@ -608,8 +608,9 @@ test("a renamed member's session links address the public handle, never the id t
   await expect(athena.locator(".sv__avatar--mark")).toHaveAttribute("href", "/swarm/members/macro-desk");
   await expect(viewRow(page, "Draco").locator("a.rr-lnk").first()).toHaveAttribute("href", "/swarm/members/draco");
   // The member-written question lists each view, each a way to it.
-  const position = page.locator("#discussion .rr-views-t tbody tr").filter({ hasText: "Athena" });
-  await expect(position.locator("a.rr-lnk")).toHaveAttribute("href", "/swarm/takes/take-athena");
+  if (await page.locator("#discussion .rr-more").count()) await page.locator("#discussion .rr-more").click();
+  const position = page.locator("#discussion .sn__v0-pos li").filter({ hasText: "Athena" });
+  await expect(position.locator("a")).toHaveAttribute("href", "/swarm/takes/take-athena");
   await expect(page.locator('a[href="/swarm/members/athena"]')).toHaveCount(0);
 });
 
@@ -721,8 +722,8 @@ test("a live aggregate reached by id draws the record from its own brief and pri
   // not the record's 0.598), on its 0 to 1 scale, never a percentile
   // (RM-211), so it agrees with the briefing below and with the views (David,
   // 7 Dec 2026). The briefing states each panel by its label.
-  const composite = page.locator("#brief .sn__comp");
-  await expect(composite.locator(".rr-brief__v")).toHaveText("0.604");
+  const composite = page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Composite/ });
+  await expect(composite.locator("b")).toHaveText("0.604");
   await expect(composite).not.toContainText("percentile");
   // A plain definition, no provenance clause: a ranked reading averages all three panels.
   await expect(composite.locator(".rm-tip__bub")).toHaveText("The mean of the macro, on-chain and equity factor indices, 0 to 1.");
@@ -736,8 +737,9 @@ test("a live aggregate reached by id draws the record from its own brief and pri
   await expect(regimeFact.locator(".rm-tip__bub")).toHaveText("The regime in the session's brief.");
   // A served rank (v5 on, #1799) joins after the composite, and the note
   // says the rank sets the regime; a brief without one keeps the cuts' note.
-  await expect.poll(() => briefKeys(page)).toEqual(["Regime", "Composite", "Rank since 2018", "Macro", "On-chain"]);
-  expect(await briefValues(page)).toEqual(["Risk-on", "0.604", "0.771", "Risk-on", "Neutral"]);
+  // The regime and composite are the strip's; the briefing's market starts at the rank.
+  await expect.poll(() => briefKeys(page)).toEqual(["Rank since 2018", "Macro", "On-chain"]);
+  expect(await briefValues(page)).toEqual(["0.771", "Risk-on", "Neutral"]);
   // The note states the rule that sets the regime; the composite is defined
   // once, in its tooltip, with no provenance clause (8 Dec).
   await expect(page.locator("#brief .rr-note").first()).toHaveText("The composite's rank among every day since 2018 sets the regime: risk-off below 0.33, risk-on above 0.67.");
@@ -806,7 +808,8 @@ test("the briefing shows the regime the session was handed, not today's reading 
   const regimeFact = page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Regime/ });
   await expect(regimeFact.locator("b")).toHaveText("Neutral");
   await expect(regimeFact.locator(".rm-tip__bub")).toHaveText("The regime in the session's brief.");
-  await expect.poll(() => briefValues(page)).toEqual(["Neutral", "0.425", "Neutral", "Neutral"]);
+  await expect.poll(() => briefValues(page)).toEqual(["Neutral", "Neutral"]);
+  await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Composite/ }).locator("b")).toHaveText("0.425");
   expect(askedRegime).toBe(false);
 });
 
@@ -844,14 +847,19 @@ test("an archived allocation session measures its outcome against the targets it
   const hue = await key.locator("i").getAttribute("style");
   await expect(assets.first().locator("i")).toHaveAttribute("style", hue!);
 
-  // The discussion v0 wrote, each position a way to its view.
-  await expect(page.locator("#discussion .sn__q li")).toHaveCount(4);
-  await expect(page.locator("#discussion .rr-views-t")).toHaveCount(3);
-  const cut = page.locator("#discussion .rr-views-t tbody tr").filter({ hasText: "Cut to 2%" });
-  await expect(cut.locator(".sv__stance-badge")).toHaveCount(1);
-  await expect(cut.locator("td.q").first()).toHaveText(/^\d+%$/);
-  // An archived view has no signed-view page, so its row names it and links nowhere.
-  await expect(cut.locator("a.rr-lnk")).toHaveCount(0);
+  // The discussion v0 wrote, verbatim in the judgement's frame (David, 11
+  // Dec 2026): where they agree, then each split with its positions.
+  await expect(page.locator("#discussion .sbj__memo-by")).toHaveText("Verbatim from the v0 Investment Committee");
+  // In the judgement's place, under the outcome, with no heading of its own;
+  // the synthesis shows, Read more opens the rest.
+  await expect(page.locator("#outcome #discussion")).toHaveCount(1);
+  await expect(page.locator("#discussion .sn__v0-split")).toHaveCount(0);
+  await page.locator("#discussion .rr-more").click();
+  await expect(page.locator("#discussion .sbj__memo-sec").first().locator(".sbj__rec-list > li")).toHaveCount(4);
+  await expect(page.locator("#discussion .sn__v0-split > li")).toHaveCount(3);
+  const cut = page.locator("#discussion .sn__v0-pos li").filter({ hasText: "Cut to 2%" });
+  // An archived view has no signed-view page, so its position names it and links nowhere.
+  await expect(cut.locator("a")).toHaveCount(0);
   await expect(viewsTable(page).locator("tbody tr")).toHaveCount(3);
 });
 
@@ -911,8 +919,8 @@ test("a v0 session imported past the archive date lists every panel of its readi
   });
   await page.goto("/swarm/2026-07-15/robotmoney-vault");
 
-  await expect.poll(() => briefKeys(page)).toEqual(["Regime", "Composite", "Macro", "On-chain", "Equity factor"]);
-  expect(await briefValues(page)).toEqual(["Risk-on", "0.568", "Risk-on", "Risk-off", "Risk-on"]);
+  await expect.poll(() => briefKeys(page)).toEqual(["Macro", "On-chain", "Equity factor"]);
+  expect(await briefValues(page)).toEqual(["Risk-on", "Risk-off", "Risk-on"]);
   // Before v5 the composite itself was cut, and the note says so.
   await expect(page.locator("#brief .rr-note").first()).toHaveText("The composite's own cuts set the regime.");
 });
@@ -933,8 +941,8 @@ test("a reading with no composite percentile still leads with its composite leve
   });
   await page.goto("/swarm/2026-11-21/robotmoney-vault");
 
-  const composite = page.locator("#brief .sn__comp");
-  await expect(composite.locator(".rr-brief__v")).toHaveText("0.325");
+  const composite = page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Composite/ });
+  await expect(composite.locator("b")).toHaveText("0.325");
   await expect(page.locator("#brief")).not.toContainText(/\b\d{1,3}(st|nd|rd|th)\b/);
 });
 
@@ -958,10 +966,8 @@ test("the briefing reads a v5 reading's composite level beside the label its ran
 
   await page.goto("/swarm/2026-12-02/robotmoney-vault");
 
-  await expect.poll(() => briefKeys(page)).toEqual(["Regime", "Composite", "Rank since 2018", "Macro", "On-chain", "Equity factor"]);
-  expect(await briefValues(page)).toEqual(["Risk-on", "0.520", "0.910", "Risk-off", "Neutral", "Risk-on"]);
-  // The composite's label is its tip's button, never the tip's text.
-  await expect(page.locator("#brief .sn__comp .rm-tip__btn")).toHaveText("Composite");
+  await expect.poll(() => briefKeys(page)).toEqual(["Rank since 2018", "Macro", "On-chain", "Equity factor"]);
+  expect(await briefValues(page)).toEqual(["0.910", "Risk-off", "Neutral", "Risk-on"]);
 });
 
 // An older reading, with no composite_rank, reads its label and its composite, and no rank.
@@ -974,8 +980,8 @@ test("the briefing reads a reading with no composite_rank as its label and compo
 
   await page.goto("/swarm/2026-11-21/robotmoney-vault");
 
-  await expect.poll(() => briefKeys(page)).toEqual(["Regime", "Composite", "Macro"]);
-  expect(await briefValues(page)).toEqual(["Risk-off", "0.520", "Risk-off"]);
+  await expect.poll(() => briefKeys(page)).toEqual(["Macro"]);
+  expect(await briefValues(page)).toEqual(["Risk-off"]);
 });
 
 // Issue 1081. A session waits for its brief: this row was created on
@@ -1411,7 +1417,7 @@ test("a v0 session's drawer names its basis by row: the swarm's own split, or th
 // live one before 21 Nov did not.
 test("the composite's definition follows the reading: a v0 one has equity factor in, a live one before 21 Nov does not", async ({ page }) => {
   // The composite is the briefing's, defined in its tooltip there (8 Dec).
-  const tip = () => page.locator("#brief .sn__comp .rm-tip__bub");
+  const tip = () => page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Composite/ }).locator(".rm-tip__bub");
   await mockPair(page, { v0: true, date: "2026-08-03" });
   await page.goto(`/swarm/sessions/${CUR}`);
   await expect(tip()).toHaveText("The mean of the macro, on-chain and equity factor indices, 0 to 1.");
