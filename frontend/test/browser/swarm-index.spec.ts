@@ -203,7 +203,7 @@ test("a session's regimeSummary reaches the screen on the session page", async (
   // the regime page, and never its percentile (RM-211). The strip states the
   // regime alone (8 Dec).
   const composite = page.locator("#brief .sn__comp");
-  await expect(composite.locator("dd")).toHaveText("0.420");
+  await expect(composite.locator(".rr-brief__v")).toHaveText("0.420");
   await expect(composite).not.toContainText("percentile");
 });
 

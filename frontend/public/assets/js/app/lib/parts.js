@@ -180,12 +180,37 @@ export const partHelpers = {
     const rows = o.rows.slice().sort((a, b) => b.v - a.v).map((r) => {
       const d = r.v - o.ref;
       const dir = d > 0.05 ? "more" : d < -0.05 ? "less" : "same";
-      // The figure follows the segment's right end, clear of both dots.
-      return { ...r, dir, x: x(r.v), lx: Math.max(x(r.v), x(o.ref)), l: Math.min(x(r.v), x(o.ref)), w: Math.abs(x(r.v) - x(o.ref)), text: fmt(r.v),
+      // The figure sits by the filed dot it states, on its far side from
+      // the current weights' hollow one (David, 11 Dec 2026): left of a
+      // view that takes less risk, right of one that takes more or the same.
+      return { ...r, dir, side: dir === "less" ? "left" : "right", x: x(r.v), lx: x(r.v), l: Math.min(x(r.v), x(o.ref)), w: Math.abs(x(r.v) - x(o.ref)), text: fmt(r.v),
         shareText: r.share == null ? "–" : fmt(r.share),
         aria: `${r.name}: an expected swing of ${fmt(r.v)} a year${dir === "same" ? ", as the current weights" : `, ${dir} than the current weights' ${fmt(o.ref)}`}` };
     });
     return { ticks, ref: { x: x(o.ref), text: fmt(o.ref) }, rec: o.rec != null ? { x: x(o.rec), text: fmt(o.rec) } : null, rows };
+  },
+  // The briefing's market anchor (Option A, David, 11 Dec 2026): the regime
+  // as a headline with its round dot, the composite and its rank beside it,
+  // then one row of the panels and the risk-on share the regime sets. A
+  // figure the reading lacks is not drawn.
+  /** @param {{ regime?: string | null, word: (k: string) => string, composite?: string | null, compositeTip?: string,
+   *    rank?: string | null, panels?: { label: string, regime: string }[], riskOn?: string | null, note?: string }} o */
+  briefMarket(o) {
+    /** @type {{ k: string, v: string, tip?: string, cls?: string }[]} */
+    const figures = [];
+    if (o.composite) figures.push({ k: "Composite", v: o.composite, tip: o.compositeTip, cls: "sn__comp" });
+    if (o.rank) figures.push({ k: "Rank since 2018", v: o.rank });
+    /** @type {{ k: string, v: string, hue?: string, num?: boolean, cls?: string }[]} */
+    const cells = (o.panels || []).filter((p) => p.regime).map((p) => ({ k: p.label, v: o.word(p.regime), hue: partHelpers.regimeColor(p.regime) }));
+    if (o.riskOn) cells.push({ k: "Risk-on share", v: o.riskOn, num: true, cls: "sn__sets" });
+    return { regime: o.regime ? { word: o.word(o.regime), hue: partHelpers.regimeColor(o.regime) } : null, figures, cells, note: o.note || "" };
+  },
+  // The briefing's ledger, the task first, then the context (Option A).
+  /** @param {{ key: string }[]} parts */
+  briefLedger(parts) {
+    const order = ["instruction", "returns", "notes", "research", "recent"];
+    const at = (/** @type {string} */ k) => { const i = order.indexOf(k.replace(/-.*$/, "")); return i < 0 ? order.length : i; };
+    return (parts || []).slice().sort((a, b) => at(a.key) - at(b.key));
   },
   /** A regime's dot colour, the one regime palette. @param {string | null | undefined} regime */
   regimeColor(regime) {

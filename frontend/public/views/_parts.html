@@ -206,44 +206,61 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
 </template>
 
 <!-- BRIEF: what the analysts were handed, whole (David, 9 Dec 2026), on the
-     session page and a signed view alike: the regime reading, the weights the
-     session was handed, then the rest of the brief, open (the instruction to
-     three lines).
-     it = { regime: { rows: [{ k, v, tip?, cls? }], note } | null, regimeEmpty?,
-            targets: { title, rows: [{ key, name, hue, v, holds }], note } | null,
-            rest: [handover parts, lib/session-brief.js handoverParts] } -->
+     session page and a signed view alike. Option A (David, 11 Dec 2026): two
+     anchors, the market and the weights, then the rest as one ledger, the
+     task first. A part the brief lacks has no row; an anchor with nothing to
+     show keeps its frame and one fact, or, with no weights to show at all,
+     the market spans the column.
+     it = { market: { regime: { word, hue } | null, figures: [{ k, v, tip? }],
+                      cells: [{ k, v, hue?, num? }], note } | null, regimeEmpty?,
+            weights: { rows: [{ key, name, hue, v, holds }], note } | null,
+            weightsEmpty?, rest: [handover parts, lib/session-brief.js handoverParts] } -->
 <template data-part="brief">
   <div class="rr-brief">
-    <div class="rr-split" :class="it.targets ? 'rr-split--rule' : 'rr-split--one'">
-      <div>
-        <p class="rr-k rr-sub">The regime</p>
-        <template x-if="it.regime">
-          <div>
-            <dl class="rr-dl">
-              <template x-for="r in it.regime.rows" :key="r.k">
-                <div :class="r.cls || ''"><dt><template x-if="r.tip"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="r.k"></button><span class="rm-tip__bub" role="tooltip" x-text="r.tip"></span></span></template><template x-if="!r.tip"><span x-text="r.k"></span></template></dt><dd x-text="r.v"></dd></div>
+    <div class="rr-brief__anchors" :class="it.weights || it.weightsEmpty ? '' : 'rr-brief__anchors--one'">
+      <section class="rr-brief__market" aria-label="The market">
+        <p class="rr-k rr-sub">The market</p>
+        <template x-if="it.market">
+          <div class="rr-brief__mk">
+            <div class="rr-brief__head">
+              <template x-if="it.market.regime"><span class="rr-brief__regime" data-k="Regime"><i aria-hidden="true" :style="`background:${it.market.regime.hue}`"></i><span class="rr-brief__v" x-text="it.market.regime.word"></span></span></template>
+              <template x-for="f in it.market.figures" :key="f.k">
+                <span class="rr-brief__fig" :class="f.cls || ''" :data-k="f.k">
+                  <template x-if="f.tip"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="f.k"></button><span class="rm-tip__bub" role="tooltip" x-text="f.tip"></span></span></template>
+                  <template x-if="!f.tip"><span x-text="f.k"></span></template>
+                  <b class="rr-brief__v" x-text="f.v"></b>
+                </span>
               </template>
-            </dl>
-            <p class="rr-note" x-text="it.regime.note"></p>
-            <a class="rr-lnk sn__more" href="/regime">See the regime</a>
+            </div>
+            <template x-if="it.market.cells.length">
+              <dl class="rr-brief__cells" :style="`--n:${it.market.cells.length}`">
+                <template x-for="c in it.market.cells" :key="c.k">
+                  <div class="rr-brief__cell" :class="c.cls || ''" :data-k="c.k"><dt x-text="c.k"></dt><dd :class="c.num ? 'rr-brief__num' : ''"><template x-if="c.hue"><i aria-hidden="true" :style="`background:${c.hue}`"></i></template><span class="rr-brief__v" x-text="c.v"></span></dd></div>
+                </template>
+              </dl>
+            </template>
+            <template x-if="it.market.note"><p class="rr-note" x-text="it.market.note"></p></template>
+            <p class="rr-brief__links"><a class="rr-lnk" href="/regime">See the regime</a><a class="rr-lnk" href="/optimizers">See the optimizers</a></p>
           </div>
         </template>
-        <template x-if="!it.regime"><p class="rr-note" x-text="it.regimeEmpty || 'No regime reading was handed to this session.'"></p></template>
-      </div>
-      <!-- One element, the split's last child, so the rule draws. -->
-      <div x-show="it.targets">
-        <template x-if="it.targets">
-          <div>
-            <p class="rr-k rr-sub" x-text="it.targets.title"></p>
-            <dl class="rr-dl">
-              <template x-for="r in it.targets.rows" :key="r.key">
-                <div><dt><i class="sn__dot" data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="r.name"></span></dt><dd><span x-text="r.v"></span><template x-if="r.holds"><small class="sn__holds" x-text="` · ${r.holds}`"></small></template></dd></div>
-              </template>
-            </dl>
-            <template x-if="it.targets.note"><p class="rr-note" x-text="it.targets.note"></p></template>
-          </div>
-        </template>
-      </div>
+        <template x-if="!it.market"><p class="rr-note rr-brief__empty" x-text="it.regimeEmpty || 'No regime reading was recorded for this session.'"></p></template>
+      </section>
+      <template x-if="it.weights || it.weightsEmpty">
+        <section class="rr-brief__weights" aria-label="The weights">
+          <p class="rr-k rr-sub">The weights</p>
+          <template x-if="it.weights">
+            <div>
+              <ul class="rr-brief__sleeves">
+                <template x-for="r in it.weights.rows" :key="r.key">
+                  <li><span class="rr-brief__sleeve"><i class="sn__dot" data-mark="series" :style="`background:${r.hue}`" aria-hidden="true"></i><span x-text="r.name"></span></span><b x-text="r.v"></b><template x-if="r.holds"><small x-text="r.holds"></small></template></li>
+                </template>
+              </ul>
+              <template x-if="it.weights.note"><p class="rr-note" x-text="it.weights.note"></p></template>
+            </div>
+          </template>
+          <template x-if="!it.weights"><p class="rr-note rr-brief__empty" x-text="it.weightsEmpty"></p></template>
+        </section>
+      </template>
     </div>
     <template x-if="it.rest.length">
             <dl class="hand sn__handed" id="session-handover" aria-label="What else the analysts were handed">
@@ -427,7 +444,10 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
               <i class="rr-spread__line" :style="`left:${r.l}%;width:${r.w}%`"></i>
               <i class="rr-spread__ref" :style="`left:${it.ref.x}%`"></i>
               <i class="rr-spread__dot" :style="`left:${r.x}%`"></i>
-              <span class="rr-spread__val" :style="`left:${r.lx}%`" x-text="r.text"></span>
+              <span class="rr-spread__val" :data-side="r.side" :style="`left:${r.lx}%`" x-text="r.text"></span>
+              <!-- The current weights' figure by the hollow dot, on hover or
+                   open only (David, 11 Dec 2026); a view filed as it is has none. -->
+              <template x-if="r.dir !== 'same'"><span class="rr-spread__refval" :data-side="r.side === 'left' ? 'right' : 'left'" :style="`left:${it.ref.x}%`" x-text="it.ref.text"></span></template>
             </span>
             <div class="rr-spread__why">
               <button type="button" class="rr-spread__whybtn" :aria-expanded="open === r.key ? 'true' : 'false'" @click="$parts.fold($el.closest('.rr-spread__why'), () => { open = open === r.key ? null : r.key })">

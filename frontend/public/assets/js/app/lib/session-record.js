@@ -15,7 +15,7 @@
 //   previous  the subject's published session before this one, read once.
 import { partHelpers } from "./parts.js";
 import { BUCKET_ORDER, bucketHue, bucketLabel, bucketRank, assetLabel, briefLabel } from "./session-summary.js";
-import { holdsLine, fmtDay, fmtDayShort, modelSession, targetRecord, lastChangeLink } from "./model-portfolio.js";
+import { holdsLine, holdsList, fmtDay, fmtDayShort, modelSession, targetRecord, lastChangeLink } from "./model-portfolio.js";
 import { weightMap, turnover, recommendationTenths, meanOfViews } from "./swarm-average.js";
 import { mixRows } from "./mix-bars.js";
 import { weightDelta, changeLabel, changeClass, fmtPctTrim, diffScale, diffBarStyle } from "./weight-change.js";
@@ -23,7 +23,7 @@ import { ADVICE_TIP, adviceCall, adviceOf, analystSeats, isJudge } from "./judge
 import { SWARM_VIEW_TIP, ANALYST_STANCE_TIP } from "./stance.js";
 import { operatorName } from "./operator.js";
 import { quoteOf } from "./view-sections.js";
-import { regimeShare, riskOnShare as viewRiskOn } from "./view-risk.js";
+import { regimeShare, yearlySwing, riskOnShare as viewRiskOn, loadRiskModel } from "./view-risk.js";
 import { sessionPhase } from "./session-phase.js";
 import { factorIn } from "./session-brief.js";
 import { timeLeft } from "./relative-time.js";
@@ -396,6 +396,9 @@ export function sessionRecord() {
     prevPending: true,
     /** The day of the newest genuine reading of the wallets on or before the session. @type {string | null} */
     lastRead: null,
+    /** The covariance for the swings (lib/view-risk.js): null until asked,
+     *  false while read, undefined when it could not be. @type {any} */
+    riskModel: null,
     /** The subject's session collecting after this one, when this is its newest published. @type {any} */
     liveNext: null,
 
@@ -1003,12 +1006,35 @@ export function sessionRecord() {
     // slide 12, David 11 Dec 2026): each view's expected yearly swing against
     // the current weights', the swarm recommendation's once published, and
     // each view's risk-on share with the reason it gave.
-    // The swings are the session's own, stored when it published (#1834,
-    // RM-235), never computed here from today's covariance: a session page
-    // reads the same in two months as on its day (David, 11 Dec 2026). Until
-    // the session carries them, storedRisk() is null and the section is not
-    // drawn.
-    storedRisk() { return null; },
+    // The swings are the session's own, as of its day (David, 11 Dec 2026,
+    // RM-235): a session page reads the same in two months as on its day.
+    // The session will carry them once published (#1834). Until then they
+    // are computed here, but only while the covariance /optimizers serves
+    // is still the session's own: dated from the session's day to the day it
+    // published (today, while it is open). Those are the figures it would
+    // store. Past that window there are none, and the section is not drawn,
+    // so a figure never drifts.
+    storedRisk() {
+      const self = /** @type {any} */ (this);
+      if (self.riskModel === null) { self.riskModel = false; loadRiskModel().then((m) => { self.riskModel = m || undefined; }); }
+      const model = self.riskModel || null;
+      const h = this.handed();
+      if (!model?.asof || !h) return null;
+      const asOf = String(model.asof).slice(0, 10);
+      const from = String(self.session?.date || "").slice(0, 10);
+      const until = String(self.session?.publishedAt || new Date().toISOString()).slice(0, 10);
+      if (!from || asOf < from || asOf > until) return null;
+      /** @type {Record<string, number>} */
+      const views = {};
+      for (const t of self.takes || []) { const v = yearlySwing(t.weights, model); if (v != null) views[t.id] = v; }
+      const avg = this.isPublished() ? this.avgMap() : null;
+      return {
+        asOf,
+        current: yearlySwing(Object.fromEntries(h.rows.map((/** @type {any} */ r) => [r.bucket, r.target])), model),
+        recommendation: avg ? yearlySwing(avg, model) : null,
+        views,
+      };
+    },
     spreadPart() {
       const self = /** @type {any} */ (this);
       const risk = /** @type {any} */ (this.storedRisk());
@@ -1142,25 +1168,26 @@ export function sessionRecord() {
     briefPart() {
       const self = /** @type {any} */ (this);
       const r = this.regimeRead();
-      /** @type {any[]} */
-      const rows = [];
-      if (r) {
-        if (r.regime) rows.push({ k: "Regime", v: self.regimeWord(r.regime) });
-        if (r.composite != null) rows.push({ k: "Composite", v: self.fmtNum(r.composite, 3), tip: this.compositeDef(), cls: "sn__comp" });
-        if (r.rank != null) rows.push({ k: "Rank since 2018", v: self.fmtNum(r.rank, 3) });
-        // The share of risk-on assets this regime sets (lib/view-risk.js).
-        if (this.showWeightCols() && this.riskRegimeSets() != null) rows.push({ k: "Risk-on share", v: this.pctOf(this.riskRegimeSets()), cls: "sn__sets" });
-        for (const p of r.panels || []) rows.push({ k: p.label, v: self.regimeWord(p.regime) });
-      }
       const t = this.briefingTargets();
       return {
-        regime: r ? { rows, note: this.regimeNote(r.rank) } : null,
-        targets: t ? {
-          title: this.handedIsLive() ? "The model portfolio in force" : "The weights this session was handed",
-          rows: t.rows.map((/** @type {any} */ x) => ({ key: x.bucket, name: x.name, hue: x.hue, v: self.fmtW(x.target), holds: x.holds })),
+        market: r && (r.regime || r.composite != null) ? partHelpers.briefMarket({
+          regime: r.regime, word: (/** @type {string} */ k) => self.regimeWord(k),
+          composite: r.composite != null ? self.fmtNum(r.composite, 3) : null, compositeTip: this.compositeDef(),
+          rank: r.rank != null ? self.fmtNum(r.rank, 3) : null,
+          panels: r.panels || [],
+          // The share of risk-on assets this regime sets (lib/view-risk.js).
+          riskOn: this.showWeightCols() && this.riskRegimeSets() != null ? this.pctOf(this.riskRegimeSets()) : null,
+          note: this.regimeNote(r.rank),
+        }) : null,
+        // The weights this session was handed, under one title whether or not
+        // they are still in force (a session is a snapshot, RM-235).
+        weights: t ? {
+          rows: t.rows.map((/** @type {any} */ x) => ({ key: x.bucket, name: x.name, hue: x.hue, v: self.fmtW(x.target), holds: x.items?.length ? holdsList(x.bucket, x.items) : x.holds })),
           note: this.handedNote(),
         } : null,
-        rest: this.briefRest(),
+        // A weights subject whose weights were not recorded keeps the frame.
+        weightsEmpty: !t && this.isWeightsSubject() ? "Not recorded for this session." : "",
+        rest: partHelpers.briefLedger(this.briefRest()),
       };
     },
     allSessionsLabel() {

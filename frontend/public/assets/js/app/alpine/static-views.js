@@ -1136,22 +1136,31 @@ export function registerStaticViews(Alpine) {
     // The whole brief, as the brief part draws it on every page
     // (views/_parts.html), the session page's to the line (David, 9 Dec 2026).
     briefPart() {
-      const rows = this.regimeRows();
+      const r = this.regimeSource();
       const handed = this.briefRows();
       // The rest of the brief, read as the session page reads it
       // (lib/session-brief.js); the weights are drawn beside the regime.
       const rest = (sessionBrief().handoverParts.call(this) || []).filter((p) => !handed.length || p.key !== "targets");
+      const word = (k) => tkModel.REGIME_LABEL[String(k || "").toLowerCase()] || (k ? String(k) : "");
+      const num = (v) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v).toFixed(3));
+      const panels = r ? [["Macro", r.macro_regime ?? r.macroRegime], ["On-chain", r.onchain_regime ?? r.onchainRegime], ["Equity factor", r.factor_regime ?? r.factorRegime]]
+        .filter(([, v]) => v).map(([label, regime]) => ({ label, regime: String(regime) })) : [];
       return {
-        regime: rows.length ? { rows: rows.map((r) => (r.k === "Composite" ? { ...r, tip: this.compositeDef(), cls: "sn__comp" } : r)), note: this.regimeNote() } : null,
-        targets: handed.length ? {
-          title: this.handedIsLive() ? "The model portfolio in force" : "The weights this session was handed",
-          rows: handed.map((r) => ({ key: r.bucket, name: r.name, hue: r.hue, v: tkModel.fmtPct1(r.target), holds: r.holds })),
+        market: r && (r.regime || num(r.composite)) ? partHelpers.briefMarket({
+          regime: r.regime || null, word,
+          composite: num(r.composite), compositeTip: this.compositeDef(),
+          rank: num(r.composite_rank ?? r.compositeRank),
+          panels, note: this.regimeNote(),
+        }) : null,
+        weights: handed.length ? {
+          rows: handed.map((r) => ({ key: r.bucket, name: r.name, hue: r.hue, v: tkModel.fmtPct1(r.target), holds: r.items?.length ? tkModel.holdsList(r.bucket, r.items) : r.holds })),
           note: this.handedNote(),
         } : null,
-        rest,
+        weightsEmpty: "",
+        rest: partHelpers.briefLedger(rest),
       };
     },
-    briefShown() { const b = this.briefPart(); return !!(b.regime || b.targets || b.rest.length); },
+    briefShown() { const b = this.briefPart(); return !!(b.market || b.weights || b.rest.length); },
     regimeRows() {
       const r = this.regimeSource();
       const label = (k) => tkModel.REGIME_LABEL[String(k || "").toLowerCase()] || (k ? String(k) : "");

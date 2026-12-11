@@ -46,6 +46,11 @@ import { expectNoHiddenTabStops, expectReachable, expectWholeBubble } from "./na
 // frontend/test/browser/ directory) and not in the standalone `frontend`
 // workflow, exactly like swarm-index.spec.ts and swarm-subject.spec.ts.
 
+// The briefing's market anchor as label and value lists, in reading order:
+// the regime, its figures, then its cells (Option A, 11 Dec 2026).
+const briefKeys = (page: Page) => page.locator("#brief .rr-brief__mk [data-k]").evaluateAll((els) => els.map((e) => e.getAttribute("data-k")));
+const briefValues = (page: Page) => page.locator("#brief .rr-brief__mk [data-k] .rr-brief__v").allInnerTexts();
+
 const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
 const notFound = { status: 404, contentType: "application/json", body: JSON.stringify({ error: "not_found" }) };
 
@@ -716,7 +721,7 @@ test("a live aggregate reached by id draws the record from its own brief and pri
   // (RM-211), so it agrees with the briefing below and with the views (David,
   // 7 Dec 2026). The briefing states each panel by its label.
   const composite = page.locator("#brief .sn__comp");
-  await expect(composite.locator("dd")).toHaveText("0.604");
+  await expect(composite.locator(".rr-brief__v")).toHaveText("0.604");
   await expect(composite).not.toContainText("percentile");
   // A plain definition, no provenance clause: a ranked reading averages all three panels.
   await expect(composite.locator(".rm-tip__bub")).toHaveText("The mean of the macro, on-chain and equity factor indices, 0 to 1.");
@@ -728,11 +733,10 @@ test("a live aggregate reached by id draws the record from its own brief and pri
   await expect(regimeFact.locator("b")).toHaveText("Risk-on");
   // Which reading it is, as the Composite says what it averages.
   await expect(regimeFact.locator(".rm-tip__bub")).toHaveText("The regime in the session's brief.");
-  const regime = page.locator("#brief .rr-dl").first();
   // A served rank (v5 on, #1799) joins after the composite, and the note
   // says the rank sets the regime; a brief without one keeps the cuts' note.
-  await expect(regime.locator("dt")).toHaveText(["Regime", /^Composite/, "Rank since 2018", "Macro", "On-chain"]);
-  await expect(regime.locator("dd")).toHaveText(["Risk-on", "0.604", "0.771", "Risk-on", "Neutral"]);
+  await expect.poll(() => briefKeys(page)).toEqual(["Regime", "Composite", "Rank since 2018", "Macro", "On-chain"]);
+  expect(await briefValues(page)).toEqual(["Risk-on", "0.604", "0.771", "Risk-on", "Neutral"]);
   // The note states the rule that sets the regime; the composite is defined
   // once, in its tooltip, with no provenance clause (8 Dec).
   await expect(page.locator("#brief .rr-note").first()).toHaveText("The composite's rank among every day since 2018 sets the regime: risk-off below 0.33, risk-on above 0.67.");
@@ -801,8 +805,7 @@ test("the briefing shows the regime the session was handed, not today's reading 
   const regimeFact = page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Regime/ });
   await expect(regimeFact.locator("b")).toHaveText("Neutral");
   await expect(regimeFact.locator(".rm-tip__bub")).toHaveText("The regime in the session's brief.");
-  const regime = page.locator("#brief .rr-dl").first();
-  await expect(regime.locator("dd")).toHaveText(["Neutral", "0.425", "Neutral", "Neutral"]);
+  await expect.poll(() => briefValues(page)).toEqual(["Neutral", "0.425", "Neutral", "Neutral"]);
   expect(askedRegime).toBe(false);
 });
 
@@ -907,9 +910,8 @@ test("a v0 session imported past the archive date lists every panel of its readi
   });
   await page.goto("/swarm/2026-07-15/robotmoney-vault");
 
-  const regime = page.locator("#brief .rr-dl").first();
-  await expect(regime.locator("dt")).toHaveText(["Regime", /^Composite/, "Macro", "On-chain", "Equity factor"]);
-  await expect(regime.locator("dd")).toHaveText(["Risk-on", "0.568", "Risk-on", "Risk-off", "Risk-on"]);
+  await expect.poll(() => briefKeys(page)).toEqual(["Regime", "Composite", "Macro", "On-chain", "Equity factor"]);
+  expect(await briefValues(page)).toEqual(["Risk-on", "0.568", "Risk-on", "Risk-off", "Risk-on"]);
   // Before v5 the composite itself was cut, and the note says so.
   await expect(page.locator("#brief .rr-note").first()).toHaveText("The composite's own cuts set the regime.");
 });
@@ -931,7 +933,7 @@ test("a reading with no composite percentile still leads with its composite leve
   await page.goto("/swarm/2026-11-21/robotmoney-vault");
 
   const composite = page.locator("#brief .sn__comp");
-  await expect(composite.locator("dd")).toHaveText("0.325");
+  await expect(composite.locator(".rr-brief__v")).toHaveText("0.325");
   await expect(page.locator("#brief")).not.toContainText(/\b\d{1,3}(st|nd|rd|th)\b/);
 });
 
@@ -955,10 +957,10 @@ test("the briefing reads a v5 reading's composite level beside the label its ran
 
   await page.goto("/swarm/2026-12-02/robotmoney-vault");
 
-  const dl = page.locator("#brief .rr-dl");
-  // The label is the row's button (a defined term) or its plain span, never the tip's text.
-  await expect(dl.locator("dt button, dt > span:not(.rm-tip)")).toHaveText(["Regime", "Composite", "Rank since 2018", "Macro", "On-chain", "Equity factor"]);
-  await expect(dl.locator("dd")).toHaveText(["Risk-on", "0.520", "0.910", "Risk-off", "Neutral", "Risk-on"]);
+  await expect.poll(() => briefKeys(page)).toEqual(["Regime", "Composite", "Rank since 2018", "Macro", "On-chain", "Equity factor"]);
+  expect(await briefValues(page)).toEqual(["Risk-on", "0.520", "0.910", "Risk-off", "Neutral", "Risk-on"]);
+  // The composite's label is its tip's button, never the tip's text.
+  await expect(page.locator("#brief .sn__comp .rm-tip__btn")).toHaveText("Composite");
 });
 
 // An older reading, with no composite_rank, reads its label and its composite, and no rank.
@@ -971,9 +973,8 @@ test("the briefing reads a reading with no composite_rank as its label and compo
 
   await page.goto("/swarm/2026-11-21/robotmoney-vault");
 
-  const dl = page.locator("#brief .rr-dl");
-  await expect(dl.locator("dt button, dt > span:not(.rm-tip)")).toHaveText(["Regime", "Composite", "Macro"]);
-  await expect(dl.locator("dd")).toHaveText(["Risk-off", "0.520", "Risk-off"]);
+  await expect.poll(() => briefKeys(page)).toEqual(["Regime", "Composite", "Macro"]);
+  expect(await briefValues(page)).toEqual(["Risk-off", "0.520", "Risk-off"]);
 });
 
 // Issue 1081. A session waits for its brief: this row was created on
@@ -1419,18 +1420,48 @@ test("the composite's definition follows the reading: a v0 one has equity factor
   await expect(tip()).toHaveText("The mean of the macro and on-chain indices, 0 to 1.");
 });
 
-test("the risk each view takes waits for the session's own figures; the judge's question is the judgement's", async ({ page }) => {
-  const asked: string[] = [];
-  page.on("request", (r) => asked.push(new URL(r.url()).pathname));
+// The covariance /optimizers serves, dated `asof`.
+const covariance = (asof: string) => ({ methodology: "v5", latest: { asof, assets: ["crypto", "us_equities", "gold"],
+  covariance_1y: [[0.257681, 0.028885, 0.039784], [0.028885, 0.022483, 0.01459], [0.039784, 0.01459, 0.087393]] } });
+
+test("the risk each view takes, while the covariance is the session's own: from its day to the day it published", async ({ page }) => {
   await mockPair(page);
+  await page.route("**/api/dashboards/optimizers", (route) => route.fulfill(json(covariance("2026-11-30"))));
+  await page.goto(`/swarm/sessions/${CUR}`);
+
+  // The deck's slide 12 (David, 11 Dec 2026): a row a view, its expected
+  // yearly swing against the current weights' hollow dot, then the risk-on
+  // share it filed and its reason.
+  await expect(page.locator("#views .rr-subhead__h")).toHaveText("The risk each view takes");
+  const rows = page.locator("#views .rr-spread__row");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.locator(".rr-spread__val")).toHaveText([/^\d+(\.\d)?%$/, /^\d+(\.\d)?%$/, /^\d+(\.\d)?%$/]);
+  await expect(rows.locator(".rr-spread__share")).toHaveText(["40%", "40%", "40%"]);
+  await expect(page.locator("#views .rr-spread__key")).toContainText(/Current weights, \d+(\.\d)?%/);
+  await expect(page.locator("#views .rr-spread__head .rm-tip__bub")).toHaveText("How much these weights would have swung in the year to Nov 30, 2026. Risk-off counts as cash.");
+  // The recommendation: one dotted cyan line behind every row.
+  const rec = page.locator("#views .rr-spread__over .rr-spread__rec");
+  await expect(rec).toHaveCount(1);
+  expect(await rec.evaluate((e) => [getComputedStyle(e).borderLeftStyle, getComputedStyle(e).borderLeftColor])).toEqual(["dotted", "rgb(0, 229, 255)"]);
+  const box = await rec.boundingBox();
+  const last = await rows.last().boundingBox();
+  expect(box!.y + box!.height).toBeGreaterThanOrEqual(last!.y + last!.height - 1);
+  // A row opens on a click, and shuts on another.
+  await rows.first().locator(".rr-spread__whybtn").click();
+  await expect(rows.first()).toHaveClass(/is-open/);
+  await expect(rows.first().locator(".rr-spread__whybtn")).toHaveAttribute("aria-expanded", "true");
+  await rows.first().locator(".rr-spread__whybtn").click();
+  await expect(rows.first()).not.toHaveClass(/is-open/);
+});
+
+test("the risk each view takes is not drawn once the covariance has moved past the session; the judge's question is the judgement's", async ({ page }) => {
+  await mockPair(page);
+  // Served a day after the session published: today's figures, not its own.
+  await page.route("**/api/dashboards/optimizers", (route) => route.fulfill(json(covariance("2026-12-01"))));
   await page.goto(`/swarm/sessions/${CUR}`);
   await expect(page.locator(".sn__judgement .rr-jg")).toBeVisible();
-
-  // The swings are the session's own, stored when it published (#1834,
-  // RM-235), never computed from today's covariance: until the session
-  // carries them, no section and no read of the covariance.
+  await page.waitForTimeout(300);
   await expect(page.locator("#views .rr-spread")).toHaveCount(0);
-  expect(asked.filter((p) => p.startsWith("/api/") && p.includes("optimizers"))).toEqual([]);
   // No stance tally, and no operator under a name (David, 11 Dec).
   await expect(page.locator("#views .sn__tally, #views .sn__op")).toHaveCount(0);
   // The judge's question is the judgement's, in its own block.
