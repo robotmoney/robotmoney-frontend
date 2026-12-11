@@ -177,6 +177,7 @@
           <dl class="rr-dl">
             <div><dt>Signature</dt><dd>
               <span class="sv__vfy rr-vfy" :class="{ 'sv__vfy--bad': !take.verified && !take.archival, 'sv__vfy--arch': take.archival }"
+                    data-verified-badge :data-take-id="take.id" :data-verified-state="verifyLabel(take.verified, take.archival)"
                     tabindex="0" :aria-label="`${verifyLabel(take.verified, take.archival)}. ${verifyTip(take.verified, take.archival)}`">
                 <svg class="sv__vfy-mark" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                   <rect x="1.4" y="1.4" width="13.2" height="13.2" stroke="currentColor" stroke-width="1.2"/>
