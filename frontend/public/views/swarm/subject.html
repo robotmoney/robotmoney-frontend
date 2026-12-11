@@ -347,7 +347,7 @@
                         <!-- Its day links to the session, which shows it in full
                              (David, 9 Dec 2026: no row opens under itself). -->
                         <th scope="row"><a class="rr-lnk" :href="sessionHref(s)" x-text="fmtDay(whenOf(s))"></a></th>
-                        <td class="sma__part"><span x-text="participation(s, s.takeCount ?? stanceDots(s).n).text"></span><template x-if="participation(s, s.takeCount ?? stanceDots(s).n).share"><small x-text="participation(s, s.takeCount ?? stanceDots(s).n).share"></small></template></td>
+                        <td class="sma__part"><span x-text="participation(s, s.takeCount ?? stanceDots(s).n).text"></span></td>
                         <td class="sbj__leancell">
                           <template x-if="swarmView(s)"><span><span x-text="swarmView(s)"></span><small x-text="leanCount(s)"></small></span></template>
                           <template x-if="!swarmView(s)"><span class="sbj__muted">–</span></template>

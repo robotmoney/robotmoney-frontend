@@ -234,7 +234,8 @@ test("a session no judge worked on asks for no judgements and reads as it does t
 
   await expect(page.locator("#takes .sn__views tbody tr")).toHaveCount(TAKES.length);
   // No judge: the column says so, names none, and gives no call.
-  await expect(judgeCol(page).locator('[data-k="Judge"]')).toHaveCount(0);
+  // The row keeps its place, "–" with no judge (David, 11 Dec 2026).
+  await expect(judgeCol(page).locator('[data-k="Judge"] dd')).toHaveText("–");
   await expect(judgeCol(page).locator(".rr-advice-badge")).toHaveCount(0);
   await expect(judgeCol(page)).toContainText("No judge filed a judgement for this session, so it carries no advice.");
   await expect(page.locator(".rr-meta")).not.toContainText("Judged by");
@@ -304,7 +305,8 @@ test("a judgement's own page: who advised what, why, in its own words, the views
   // The views it read, beside the memo: each analyst, its stance, its
   // self-rated confidence, and the way to its view.
   const rail = page.locator(".jg__memo .sbj__roster");
-  await expect(rail.locator(".sbj__roster-n")).toHaveText("3");
+  // The count is the strip's "Views read", never the rail's too (11 Dec).
+  await expect(rail.locator(".sbj__roster-n")).toHaveCount(0);
   const views = rail.locator(".sbj__seats-list li");
   await expect(views).toHaveCount(3);
   await expect(views.nth(0).locator(".sbj__seat-name")).toHaveText("Athena");
@@ -377,7 +379,7 @@ test("a judge's page: the role, the sessions it judged instead of takes, and its
   const fact = (k: string) => page.locator(".rr-meta .rr-meta__i", { hasText: k }).locator("b");
   await expect(fact("Sessions judged")).toHaveText("3");
   // The call reads the same on every subject (RM-225), a portfolio review's too.
-  await expect(page.locator(".rr-meta .rr-meta__i", { hasText: "Advised Update" })).toHaveText("Advised Update 2 of the last 3");
+  await expect(page.locator(".rr-meta .rr-meta__i", { hasText: "Advised Update" })).toHaveText("Advised Update 2");
   await expect(page.locator(".rr-meta")).not.toContainText("Views filed");
 
   // Its judgements, one row each (RM-225): the session, the subject, the call,
@@ -753,7 +755,7 @@ test("a signed view on the model portfolio: its weights against the targets in f
   expect(await page.locator("#why, #mix").evaluateAll((els) => els.map((e) => e.id))).toEqual(["why", "mix"]);
   const read = page.locator("#read");
   // The briefing's market is its cells; the regime and composite are the strip's.
-  await expect(read.locator(".rr-brief__mk [data-k] .rr-brief__v")).toHaveText(["Risk-off", "Neutral", "Neutral"]);
+  await expect(read.locator(".rr-brief__mk [data-k] .rr-brief__v")).toHaveText(["Risk-off", "Neutral", "Neutral", "50.0%"]);
   // The strip states the regime and composite it was handed, as every strip does.
   await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Regime/ }).locator("b")).toHaveText("Neutral");
   await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Composite/ }).locator("b")).toHaveText("0.336");
@@ -921,7 +923,9 @@ for (const width of [1440, 1024, 768, 390, 360]) {
     await page.setViewportSize({ width, height: 900 });
     await stub(page, viewRoutes());
     await page.goto(`/swarm/takes/${TK}`);
-    for (const seal of [page.locator("#signature .sv__vfy"), page.locator(".rr-meta .sv__vfy").first()]) {
+    // The seal is the Signature section's alone (David, 11 Dec 2026).
+    await expect(page.locator(".rr-meta .sv__vfy")).toHaveCount(0);
+    for (const seal of [page.locator("#signature .sv__vfy")]) {
       await seal.scrollIntoViewIfNeeded();
       await seal.focus();
       await page.keyboard.press("Shift+Tab");
@@ -946,7 +950,7 @@ test("a signed view replaced by a later revision says so; a signature that does 
   await expect(page.locator(".tk__superseded")).toHaveText("A later revision replaced this view. Read the current one");
   await expect(page.locator(".tk__superseded a")).toHaveAttribute("href", "/swarm/takes/later-one");
   await expect(page.locator("#signature .tk__bad")).toHaveText("The signature does not match this analyst's key. The view stays on the record.");
-  await expect(page.locator(".rr-meta .sv__vfy-label")).toHaveText("unverified");
+  await expect(page.locator("#signature .sv__vfy-label")).toHaveText("unverified");
 });
 
 test("a signed view that cannot be found keeps the page's frame and says so", async ({ page }) => {

@@ -62,7 +62,7 @@
           </template>
           <template x-if="!isJudge(member) && recordStats().takes"><span class="rr-meta__i"><span>Views filed</span> <b x-text="takesCapped() ? `${recordStats().takes}+` : recordStats().takes"></b></span></template>
           <template x-if="isJudge(member) && judgements.length"><span class="rr-meta__i"><span>Sessions judged</span> <b x-text="judgementsCapped() ? `${judgeStats().sessions}+` : judgeStats().sessions"></b></span></template>
-          <template x-if="isJudge(member) && judgements.length"><span class="rr-meta__i"><span>Advised Update</span> <b x-text="updateCount()"></b> <span x-text="`of the last ${judgements.length}`"></span></span></template>
+          <template x-if="isJudge(member) && judgements.length"><span class="rr-meta__i"><span>Advised Update</span> <b x-text="updateCount()"></b></span></template>
           <!-- A record of archived views only has nothing to verify: "0 / 0"
                reads as a failing score, so it states the archived count. -->
           <template x-if="recordStats().verifiable"><span class="rr-meta__i"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Signed &amp; verified</button><span class="rm-tip__bub" role="tooltip" x-text="takesCapped() ? `Signatures re-checked against this analyst's key, over the latest ${recordStats().takes} views.` : `Signatures re-checked against this analyst's key.`"></span></span> <b x-text="`${recordStats().verified} / ${recordStats().verifiable}`"></b></span></template>
@@ -295,7 +295,6 @@
             <section class="rr-sec" id="latest" aria-labelledby="latest-h">
               <div class="rr-sec__head">
                 <h2 class="rr-sec__h" id="latest-h">Latest judgement</h2>
-                <template x-if="judgements[0]"><span class="rr-sec__aside"><a class="rr-lnk" :href="judgementHref(judgements[0])" target="_blank" rel="noopener">Read judgement</a></span></template>
               </div>
               <template x-if="nextSession">
                 <div x-part:live="nextBanner()"></div>
@@ -306,14 +305,16 @@
               <template x-if="judgements[0]">
                 <div x-data="{ j: judgements[0] }">
                   <p class="rr-when mb__lv-when">
-                    <template x-if="adviceKey(j)"><span x-part:advice="{ call: { key: adviceKey(j), label: adviceKey(j) === 'update' ? 'Update' : 'Hold' }, tip: true }"></span></template>
                     <a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(j.subjectId)}`" x-text="subjectNameOf(j)"></a>
                     <span x-text="`${fmtDayL(j.sessionOpenedAt || j.sessionDate)} session`"></span>
                     <span x-text="`Recorded ${filedShort(j.createdAt)}`"></span>
                   </p>
-                  <template x-if="j.source === 'model' && j.rationale">
-                    <div x-part:said="{ title: $parts.inWords(member.name), by: $parts.verbatim(member.name, 'judge', j.model), text: j.rationale, lines: 99, cls: 'mb__said' }"></div>
-                  </template>
+                  <!-- The judgement part, as the session page draws it (David, 11 Dec
+                       2026): its advice, the rationale's first lines, its concerns,
+                       then the way to the whole judgement. -->
+                  <div class="sbj__memo sn__judgement mb__judgement">
+                    <div x-part:judgement="{ title: 'The judgement', level: 3, by: $parts.verbatim(member.name, 'judge', j.model), call: judgementCall(j), rationale: j.source === 'model' ? (j.rationale || '') : '', noRationale: '', splits: [], concerns: (j.releaseSafety?.concerns || []).filter((c) => String(c || '').trim()), teaser: { href: judgementHref(j) } }"></div>
+                  </div>
                 </div>
               </template>
             </section>

@@ -269,7 +269,7 @@ export function registerAllocationView(Alpine) {
       return {
         // A click on a sleeve opens its holdings under it (David, 9 Dec 2026).
         mixCls: "mpf__mixpage", drawer: true,
-        ring: { svg: this.ringSvg(), aria: this.ringLabel(), total: fmtPct1(this.total()).replace(".0%", "%"), centre: "Current weights" },
+        ring: { svg: this.ringSvg(), aria: this.ringLabel(), total: "", centre: "" },
         cols: [{ label: "Current weights", tip: this.targetTip() }, { label: "Swarm recommendation", tip: partHelpers.recTip(this.avgTip()) }],
         rows: this.compared().map((/** @type {any} */ r) => ({
           key: r.bucket, label: r.name, hue: r.hue, pctText: fmtPct1(r.target), holds: r.holds,

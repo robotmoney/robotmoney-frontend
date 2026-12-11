@@ -166,7 +166,7 @@
                   <th scope="col">Session</th>
                   <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button">Signed views</button><span class="rm-tip__bub" role="tooltip" x-text="signedViewsTip"></span></span></th>
                   <template x-for="c in tableCols()" :key="c.key"><th scope="col" class="q"><i data-mark="series" aria-hidden="true" :style="`background:${c.hue}`"></i><span x-text="c.label"></span></th></template>
-                  <th scope="col"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button">Regime</button><span class="rm-tip__bub" role="tooltip">The market regime on the session's day.</span></span></th>
+                  <th scope="col"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button">Regime</button><span class="rm-tip__bub" role="tooltip">The market regime in the brief each session was handed.</span></span></th>
                   <th scope="col"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button">Judge advised</button><span class="rm-tip__bub" role="tooltip" x-text="adviceTip(true)"></span></span></th>
                 </tr></thead>
                 <!-- One tbody a session: its row, and under it, opened by the row
@@ -176,11 +176,11 @@
                   <tbody :class="openId === r.id ? 'is-open' : ''">
                     <tr class="mpf__chgrow" :id="`sess-${r.id}`" :class="openId === r.id ? 'is-on' : ''" @click="rowClick($event, r)">
                       <th scope="row"><a class="rr-lnk" :href="sessionHref(r)" x-text="fmtDay(r.when)"></a><template x-if="rowTimeIfTwice(r)"><small class="sma__time" x-text="rowTimeIfTwice(r)"></small></template><template x-if="rowState(r)"><small class="sma__time" x-text="rowState(r)"></small></template></th>
-                      <td class="sma__nowrap sma__part"><span x-text="participation(r).text"></span><template x-if="participation(r).share"><small x-text="participation(r).share"></small></template></td>
+                      <td class="sma__nowrap sma__part"><span x-text="participation(r).text"></span></td>
                       <template x-for="c in tableCols()" :key="c.key"><td class="q" x-text="avgWeight(r, c.key)"></td></template>
                       <td class="sma__nowrap sma__regcell">
-                        <template x-if="r.regimeSummary?.regime"><span><i aria-hidden="true" :style="`background:${regimeColor(r.regimeSummary.regime)}`"></i><span x-text="regimeName(r.regimeSummary.regime)"></span></span></template>
-                        <template x-if="!r.regimeSummary?.regime"><span class="sma__muted">–</span></template>
+                        <template x-if="regimeOfRow(r)?.regime"><span><i aria-hidden="true" :style="`background:${regimeColor(regimeOfRow(r).regime)}`"></i><span x-text="regimeName(regimeOfRow(r).regime)"></span></span></template>
+                        <template x-if="!regimeOfRow(r)?.regime"><span class="sma__muted">–</span></template>
                       </td>
                       <td>
                         <template x-if="advice(r)"><span x-part:advice="{ call: advice(r), end: true }"></span></template>

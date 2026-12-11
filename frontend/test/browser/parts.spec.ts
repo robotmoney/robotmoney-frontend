@@ -89,7 +89,7 @@ test("advice: Update, Pending and No judgement; plain under a label, explaining 
   await expect(page.locator("#a-plain button, #a-plain .rm-tip__bub")).toHaveCount(0);
   await expect(page.locator("#a-pending .rr-advice-badge--pending")).toHaveText("Pending");
   await expect(page.locator("#a-pending .rm-tip")).toHaveClass(/rm-tip--end/);
-  await expect(page.locator("#a-pending .rm-tip__bub")).toHaveText("The judge reads every signed view once the window closes, then advises Update or Hold.");
+  await expect(page.locator("#a-pending .rm-tip__bub")).toHaveText("The judge has not yet advised Update or Hold.");
   await expect(page.locator("#a-none .sbj__chip-none")).toHaveText("No judgement");
   // The host adds no box of its own.
   await expect(page.locator("#a-update > .rr-part")).toHaveCSS("display", "contents");
@@ -196,7 +196,7 @@ test("decision: the states, collecting, no judgement, held and closed", async ({
   await expect(live.nth(1).locator("dd")).toHaveText("–");
   await expect(live.nth(4).locator("dd")).toHaveText("–");
   await expect(live.nth(2).locator(".rr-advice-badge--pending")).toHaveText("Pending");
-  await expect(live.nth(2).locator("dt .rm-tip__bub")).toHaveText(/^The judge reads every signed view/);
+  await expect(live.nth(2).locator("dt .rm-tip__bub")).toHaveText("The judge has not yet advised Update or Hold.");
   await expect(page.locator("#dec-none .sbj__chip-none")).toHaveText("No judgement");
   await expect(page.locator("#dec-held dd")).toHaveText("–");
   await expect(page.locator("#dec-held .rr-note")).toHaveText("Too few views.");

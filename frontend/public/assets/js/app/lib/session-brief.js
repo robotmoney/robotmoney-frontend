@@ -211,7 +211,8 @@ export function sessionBrief() {
       if (Array.isArray(signals) && signals.length) {
         // Each signal has a reader page at /research/<key> when the site
         // publishes one; the brief's own href is the JSON route, not a page.
-        parts.push({ key: "research", label: "Research signals", links: pills("research", signals.map((/** @type {any} */ x) => {
+        // One label for the brief's research, signals or articles (David, 11 Dec).
+        parts.push({ key: "research", label: "Research", links: pills("research", signals.map((/** @type {any} */ x) => {
           const k = String(x?.signalKey || x?.signal_key || "");
           const href = k ? `/research/${encodeURIComponent(k)}` : "";
           // The page's own name when there is a page ("Late-Cycle Signals"),
@@ -232,7 +233,7 @@ export function sessionBrief() {
         // for live sessions and archived ones alike. The live brief names the
         // subject on every ref (they span subjects); the archive brief's refs
         // are this subject's own and carry no subject at all.
-        const own = b.subject_id || b.subjectId || self.subject?.id || "";
+        const own = b.subject_id || b.subjectId || self.subject?.id || self.session?.subjectId || "";
         /** @type {Record<string, string>} */
         const names = self.subjectNames || {};
         // Two sessions on one subject and day read identically and reach the

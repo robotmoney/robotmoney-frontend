@@ -215,14 +215,14 @@ test("the targets table sets the swarm recommendation against the targets in for
   // centre naming it (David, 4 Dec).
   const ring = page.locator(".mpf__ring");
   await expect(ring.locator('circle[data-mark="series"]').first()).toHaveCSS("animation-name", "mpf-arc");
-  await expect(ring.locator("figcaption")).toHaveText(/100%\s*Current weights/);
+  await expect(ring.locator("figcaption")).toHaveText(/^\s*$/);
   await rows.nth(2).hover();
   await expect(ring).toHaveClass(/is-hot/);
   await expect(ring.locator("figcaption")).toHaveText(/29\.0%\s*US equities/);
   await expect(ring.locator("circle.is-muted")).toHaveCount(3);
   await expect(rows.nth(0)).toHaveClass(/is-dim/);
   await page.mouse.move(0, 0);
-  await expect(ring.locator("figcaption")).toHaveText(/100%\s*Current weights/);
+  await expect(ring.locator("figcaption")).toHaveText(/^\s*$/);
   await expect(ring.locator("circle.is-muted")).toHaveCount(0);
 
   await expect(page.locator("#targets .mpf__more a")).toHaveText("See all sessions");
@@ -678,5 +678,5 @@ test("the keyboard reaches each sleeve: focus names it in the ring, Enter keeps 
   await page.keyboard.press("Escape");
   await expect(picks.nth(2)).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator(".mpf__targets .rr-x__group.is-open")).toHaveCount(0);
-  await expect(caption).toHaveText(/100%\s*Current weights/);
+  await expect(caption).toHaveText(/^\s*$/);
 });

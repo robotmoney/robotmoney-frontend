@@ -163,8 +163,8 @@ test("the lead: the latest swarm recommendation, the judge's call and every sign
   // the swarm recommendation, its centre its whole; the table sets it against
   // the targets in force, the difference drawn as a strip on one scale.
   const mix = lead.locator(".sma__mix");
-  await expect(mix.locator(".rr-ring figcaption b")).toHaveText("100%");
-  await expect(mix.locator(".rr-ring figcaption span")).toHaveText("Swarm recommendation");
+  // The heading and the column name the mix: the ring's centre is blank at rest (11 Dec).
+  await expect(mix.locator(".rr-ring figcaption")).toHaveText(/^\s*$/);
   await expect(mix.locator(".mpf__targets thead th")).toHaveText(["Sleeve", /^Current/, /^Swarm recommendation/]);
   // Each column's definition is its header's tooltip.
   await expect(mix.locator(".mpf__targets thead .rm-tip__bub")).toHaveText([
@@ -267,7 +267,8 @@ test("a session still collecting leads with the live strip and the mean so far a
   const lead = page.locator("#latest");
   // /swarm's one-line live strip, not a banner.
   const strip = lead.locator(".sma__live");
-  await expect(strip).toContainText("2/5 signed views filed");
+  // The count is the panel's "Signed views", never the strip's too (11 Dec).
+  await expect(strip).not.toContainText("signed views filed");
   await expect(strip).toContainText("Window closes in");
   await expect(strip.locator("a")).toHaveAttribute("href", `/swarm/sessions/${LIVE_ID}`);
   // The strip links the session; no date beside the heading to argue with it,
@@ -279,8 +280,7 @@ test("a session still collecting leads with the live strip and the mean so far a
   // The ring is the mean of the views filed so far; the strip above already
   // counts the views, so the centre does not.
   const mix = lead.locator(".sma__mix");
-  await expect(mix.locator(".rr-ring figcaption span")).toHaveText("Swarm recommendation");
-  await expect(mix.locator(".rr-ring figcaption b")).toHaveText("100%");
+  await expect(mix.locator(".rr-ring figcaption")).toHaveText(/^\s*$/);
   await expect(mix.locator(".mpf__targets thead th")).toHaveText(["Sleeve", /^Current/, /^Swarm recommendation/]);
   await expect(mix.locator(".mpf__targets thead .rm-tip__bub").nth(1)).toHaveText("So far, the mean of the two signed views' weights, sleeve by sleeve. Each view counts the same.");
   const rows = mix.locator(".mpf__targets tbody tr");
@@ -371,13 +371,13 @@ test("every session pages twelve at a time, each day the way to its session", as
   await expect(all.locator(".rr-pager [role=status]")).toHaveText("1–12 of 40");
   await expect(rows.first().locator("th")).toHaveText("Nov 29, 2026");
   await expect(rows.first().locator(".rr-advice-badge")).toHaveText("Hold");
-  // Signed views as a count of the seats and a share: dots stop scaling (David, 4 Dec).
-  await expect(rows.first().locator("td.sma__part")).toHaveText(/^\s*3\/5\s*60%\s*$/);
-  await expect(all.locator("thead th").filter({ hasText: /^Signed views/ }).locator(".rm-tip__bub")).toHaveText("Analysts who filed a signed view, of the seats active in the session, and that share.");
-  // The regime on each session's day, where Largest change was (David, 4 Dec).
-  // It reads the session record, so its tip never says "briefed with".
+  // Signed views as a count of the seats, no share beside it (David, 11 Dec).
+  await expect(rows.first().locator("td.sma__part")).toHaveText(/^\s*3\/5\s*$/);
+  await expect(all.locator("thead th").filter({ hasText: /^Signed views/ }).locator(".rm-tip__bub")).toHaveText("Analysts who filed a signed view, of the seats active in the session.");
+  // The regime each session was handed, where Largest change was (David, 4
+  // Dec): its brief's reading, as the session page states it (11 Dec).
   await expect(all.locator("thead th")).toContainText([/^Regime/]);
-  await expect(all.locator("thead th").filter({ hasText: /^Regime/ }).locator(".rm-tip__bub")).toHaveText("The market regime on the session's day.");
+  await expect(all.locator("thead th").filter({ hasText: /^Regime/ }).locator(".rm-tip__bub")).toHaveText("The market regime in the brief each session was handed.");
   await expect(all).toHaveAttribute("id", "sessions");
   await expect(all.locator("thead")).not.toContainText("Largest change");
   await expect(rows.first().locator(".sma__regcell")).toHaveText(/^\s*(Risk-on|Neutral|Risk-off)\s*$/);

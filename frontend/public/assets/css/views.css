@@ -1450,7 +1450,7 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
 .sv__member-link { color: var(--color-text); font-family: var(--font-sans); font-weight: 700; font-size: 1.15rem; }
 .sv__take-lens { margin-top: 0.15rem; font-family: var(--font-mono); font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--color-text-muted); }
 .sv__stance-badge { display: inline-flex; align-items: center; gap: 0.42rem; border: 1px solid; padding: 0.18rem 0.5rem; font-family: var(--font-mono); font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.1em; }
-.sv__take-body { margin: 1rem 0 0; color: var(--color-text); line-height: 1.7; font-size: 0.9rem; max-width: 82ch; }
+.sv__take-body { margin: 1rem 0 0; color: var(--color-text); line-height: 1.7; font-size: 0.9rem; }
 .sv__take-body p { margin: 0 0 0.9rem; }
 .sv__take-body ul { margin: 0.25rem 0 1rem; padding-left: 1.2rem; }
 .sv__take-body li { margin: 0.25rem 0; }
@@ -3112,8 +3112,6 @@ a.sv__vfy { text-decoration: none; }
 .sbj__seat-dots { display: inline-flex; flex-wrap: wrap; gap: 0.375rem; }
 .sbj__seat-dots i { width: 0.625rem; height: 0.625rem; border-radius: 50%; border: 1px solid var(--color-text-muted); box-sizing: border-box; }
 .sbj__seat-dots i.is-filed { border: 0; }
-@media (max-width: 640px) {
-}
 #latest .sma__views { margin-top: 3rem; }
 .sbj__regdot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; margin-right: 0.375rem; vertical-align: 0.05em; }
 .sbj__leancell > span { display: inline-flex; align-items: baseline; gap: 0.5rem; }
@@ -3897,7 +3895,6 @@ a.sv__vfy { text-decoration: none; }
   color: var(--color-text-soft); border: 1px solid var(--color-border-light); padding: 0.125rem 0.375rem; line-height: 1.2; }
 .sn__judge { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin: 0 0 0.75rem; }
 .sn__lead { margin: 0.75rem 0 0.25rem; }
-.sn__concerns { margin-top: 0.25rem; }
 .sn__more { display: inline-block; margin-top: 0.75rem; }
 .sn__muted { color: var(--color-text-muted); }
 .sn__mix, .sn__nodata { margin-top: 2.5rem; }
@@ -3941,12 +3938,10 @@ a.sv__vfy { text-decoration: none; }
   .sn__top .mpf__targets td:not(.sn__since) .alp__mv { min-width: 0; }
 }
 /* The operator under the analyst's name, as a member's meta reads. */
-.sn__op { display: block; margin-top: 0.125rem; padding-left: 2rem; font-size: 0.75rem; color: var(--color-text-muted); white-space: nowrap; }
 /* The judgement in its frame: the first part has no rule over it, and an
    analyst it named reads in the page's voice, not the judge's. */
 .rr-said .sn__jparts > .tk__part-sec:first-of-type { padding-top: 0; border-top: 0; }
 .rr-said .sn__jparts > .tk__part-sec ~ .tk__part-sec { margin-top: 1.25rem; }
-.rr .rr-said .sn__concerns, .rr .rr-said .sn__splits { display: grid; gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
 .sn__named { display: block; margin-top: 0.375rem; font-style: normal; font-size: 0.8125rem; color: var(--color-text-muted); }
 .sn__wordlist .rr-more { align-self: flex-start; }
 /* Five columns fit the column, each header on one line (David, 11 Dec). */
@@ -3960,12 +3955,9 @@ a.sv__vfy { text-decoration: none; }
 /* Over the agreement table: what its weights are counted from. */
 .sn__counted { margin: 0 0 0.75rem; }
 .sn__tally { margin: 0 0 1.25rem; }
-.sn__q { margin-top: 2rem; }
-.sn__words { margin-top: 2.25rem; }
 .sn__wordlist { margin: 0.5rem 0 0; padding: 0; list-style: none; }
 .sn__wordlist li { display: grid; grid-template-columns: 12rem minmax(0, 1fr); align-items: start; gap: 1rem; padding: 0.625rem 0; border-top: 1px solid var(--color-border); }
 .sn__wordlist .rr-prose { margin: 0; }
-.sn__holds { color: var(--color-text-muted); font-size: inherit; }
 /* A quote under the part of the view it comes from (allocation, subject, opening). */
 .sn__quote { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
 .sn__quote > small.rr-k { color: var(--color-text-muted); }
@@ -3980,9 +3972,6 @@ a.sv__vfy { text-decoration: none; }
    so they ran their full length (9 Dec). */
 .sn__said.is-clamped, .sn__handq.is-clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--rr-lines, 4); overflow: hidden; }
 /* The judgement in brief, under the swarm recommendation (9 Dec). */
-.sn__gist { margin-top: 2rem; }
-.sn__whole { margin-top: 0.75rem; }
-.sn__gist .sn__said { margin-top: 0; }
 @media (max-width: 699px) {
   .sn .rm-tip__bub { width: auto; max-width: none; }
   /* A seal's line on a phone hangs from the screen's edges, as every tip does
@@ -4061,15 +4050,6 @@ a.sv__vfy { text-decoration: none; }
 .mb__jq p.is-clamped { -webkit-line-clamp: 4; }
 .jg__splits small { display: block; margin-top: 0.375rem; font-size: 0.8125rem; line-height: 1.55; color: var(--color-text-soft); }
 .jg .rr-recnav > a:first-child { justify-self: start; }
-/* "Where views differ" on a phone: the confidence head wraps in two lines
-   so the figure and the Read link stay in the table's box. */
-@media (max-width: 640px) {
-  .sn__q .rr-views-t { min-width: 0; }
-  .sn__q .rr-views-t thead .rm-tip__btn--text { white-space: normal; }
-  .sn__q .rr-views-t th, .sn__q .rr-views-t td { padding-inline: 0.3125rem; }
-  .sn__q .rr-views-t tr > :first-child { padding-left: 0; }
-  .sn__q .rr-views-t tr > :last-child { padding-right: 0; }
-}
 /* The session's tables and quotes draw a member's mark at 24px, as the board does. */
 .sn__name .sv__avatar { width: 1.5rem; height: 1.5rem; flex: none; }
 .sn__wordlist .sn__name { padding-top: 0.125rem; }
@@ -4348,5 +4328,9 @@ a.sv__vfy { text-decoration: none; }
   .rr-spread__body { padding-top: 0; }
   .rr-spread__row { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
   .rr-spread__whybtn { -webkit-line-clamp: 3; line-clamp: 3; }
+  /* The column heads hide, so each figure carries its unit (David, 11 Dec). */
+  .rr-spread__val::after { content: " a year"; font-weight: 400; color: var(--color-text-muted); }
+  .rr-spread__share { min-width: 0; }
+  .rr-spread__share::after { content: " risk-on"; font-weight: 400; color: var(--color-text-muted); }
   .rr-spread__recrow { display: block; top: -0.25rem; bottom: -0.25rem; width: 0; border-left: 1.5px dotted var(--color-accent); }
 }

@@ -58,7 +58,6 @@
           <aside class="sbj__roster" aria-labelledby="views-h">
             <div class="sbj__roster-top">
               <h3 class="sbj__memo-sh" id="views-h">Views read</h3>
-              <p class="sbj__roster-n" x-text="viewRowsAll().length || viewsRead() || 0"></p>
             </div>
             <template x-if="viewRowsAll().length">
               <ol class="sbj__seats-list">
@@ -77,7 +76,6 @@
             <template x-if="!viewRowsAll().length">
               <p class="rr-note">The session's signed views could not be read.</p>
             </template>
-            <a class="sbj__bar-lnk sbj__roster-lnk" :href="sessionHref()">See full session &rarr;</a>
           </aside>
         </div>
 

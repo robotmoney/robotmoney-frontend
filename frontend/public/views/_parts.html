@@ -228,7 +228,7 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
             <template x-if="it.market.cells.length">
               <dl class="rr-brief__cells" :style="`--n:${it.market.cells.length}`">
                 <template x-for="c in it.market.cells" :key="c.k">
-                  <div class="rr-brief__cell" :class="c.cls || ''" :data-k="c.k"><dt x-text="c.k"></dt><dd :class="c.num ? 'rr-brief__num' : ''"><template x-if="c.hue"><i aria-hidden="true" :style="`background:${c.hue}`"></i></template><span class="rr-brief__v" x-text="c.v"></span></dd></div>
+                  <div class="rr-brief__cell" :class="c.cls || ''" :data-k="c.k"><dt x-text="c.k"></dt><dd :class="[c.num ? 'rr-brief__num' : '', c.dim ? 'rr-dim' : ''].join(' ')"><template x-if="c.hue"><i aria-hidden="true" :style="`background:${c.hue}`"></i></template><span class="rr-brief__v" x-text="c.v"></span></dd></div>
                 </template>
               </dl>
             </template>

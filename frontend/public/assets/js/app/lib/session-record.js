@@ -40,7 +40,7 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 // Before v5 the label was cut on the composite itself, at the contract's
 // fixed 0.33 / 0.67 (contract/src/regime.js), not on its rank.
 export const REGIME_NOTE = "The composite's own cuts set the regime.";
-export const REGIME_NOTE_RANK = "The composite's rank among every day since 2018 sets the regime: risk-off below 0.33, risk-on above 0.67.";
+export const REGIME_NOTE_RANK = "The rank since 2018 sets the regime: risk-off below 0.33, risk-on above 0.67.";
 // The composite, defined once for the session and take pages, as the regime
 // page's method states it: (macro + on-chain + equity factor) / 3. Equity
 // factor is in from 21 Nov 2026 (v0.10.0, #1709), in every ranked (v5)
@@ -435,7 +435,8 @@ export function sessionRecord() {
     stripFacts() {
       const self = /** @type {any} */ (this);
       /** @type {any[]} */
-      const out = [{ k: this.viewsWord(), v: this.viewsFiled() }];
+      // Every strip fact explains itself on hover (David, 9 Dec 2026).
+      const out = [{ k: this.viewsWord(), tip: partHelpers.tips.signedViews, v: this.viewsFiled() }];
       const w = this.windowFact();
       if (w && !this.isPublished()) out.push({ k: w.k, v: w.v, title: w.title || null });
       const j = this.judgesFact();
@@ -643,7 +644,7 @@ export function sessionRecord() {
       const self = /** @type {any} */ (this);
       return {
         mixCls: "sn__mix", drawer: true,
-        ring: { svg: this.mixRingSvg(), aria: this.mixRingLabel(), total: this.ringTotal(), centre: "Swarm recommendation" },
+        ring: { svg: this.mixRingSvg(), aria: this.mixRingLabel(), total: "", centre: "" },
         cols: [{ label: "Current weights", tip: this.currentTip() }, { label: "Swarm recommendation", tip: partHelpers.recTip(this.isPublished() ? self.avgTip() : this.soFarTip()) }],
         rows: this.explorerRows().map((/** @type {any} */ r) => {
           const b = this.drawerBasis(r);
@@ -870,7 +871,7 @@ export function sessionRecord() {
       const self = /** @type {any} */ (this);
       return {
         mixCls: "sn__mix",
-        ring: { svg: this.mixRingSvg(), aria: this.mixRingLabel(), total: this.ringTotal(), centre: "Swarm recommendation" },
+        ring: { svg: this.mixRingSvg(), aria: this.mixRingLabel(), total: "", centre: "" },
         cols: [{ label: "Swarm recommendation", tip: self.avgTip() }], note: this.avgOnlyNote(),
         rows: this.avgOnlyRows().map((r) => ({ key: r.key, label: r.label, hue: r.hue, pctText: this.pctOf(r.other), cells: [{ v: this.pctOf(r.other), strong: true }] })),
       };
@@ -1022,7 +1023,9 @@ export function sessionRecord() {
       /** @type {Record<string, number>} */
       const views = {};
       for (const t of self.takes || []) { const v = yearlySwing(t.weights, model); if (v != null) views[t.id] = v; }
-      const avg = this.isPublished() ? this.avgMap() : null;
+      // The swarm recommendation once published; while it collects, the mean
+      // of the views filed so far, as the views table's last row has it.
+      const avg = this.isPublished() ? this.avgMap() : this.soFarMap();
       return {
         asOf,
         current: yearlySwing(Object.fromEntries(h.rows.map((/** @type {any} */ r) => [r.bucket, r.target])), model),
@@ -1048,7 +1051,7 @@ export function sessionRecord() {
       }).filter(Boolean);
       if (!rows.length) return null;
       const tip = risk.asOf ? `How much these weights would have swung in the year to ${fmtDay(risk.asOf)}. Risk-off counts as cash.` : tips.SWING_TIP;
-      return { ...partHelpers.spread({ ref: risk.current, rec: this.isPublished() ? risk.recommendation ?? null : null, rows }), tip, refLabel: "Current weights", recLabel: this.recName() };
+      return { ...partHelpers.spread({ ref: risk.current, rec: risk.recommendation ?? null, rows }), tip, refLabel: "Current weights", recLabel: this.recName() };
     },
     viewRowOf(/** @type {any} */ t) {
       const self = /** @type {any} */ (this);
@@ -1063,7 +1066,6 @@ export function sessionRecord() {
           // "Not stated" when the roster names nobody, as /swarm and the
           // member page say it; a dash only with no roster record to read.
           operator: operatorName(m?.operator) || (m ? "Not stated" : "–"),
-          operatorStated: !!operatorName(m?.operator),
           stance: String(t.stance || "").toLowerCase(),
           confidence: Number.isFinite(Number(t.confidence)) ? self.fmtPct(t.confidence) : "–",
           weights: h ? h.rows.map((r) => ({ key: r.bucket, v: w ? (w[r.bucket] ?? 0) : null })) : [],
@@ -1095,7 +1097,6 @@ export function sessionRecord() {
     },
     // Each view's own first line on what the session is about: the model
     // portfolio's ALLOCATION section, a portfolio review's SUBJECT section.
-    wordsHead() { return "In their words"; },
     // Every view, quoted from what the session is about: the model portfolio's
     // ALLOCATION section, a portfolio review's SUBJECT section, else its
     // allocation, else its opening line.
@@ -1137,13 +1138,6 @@ export function sessionRecord() {
       if (!h || !self.allocation?.strategy) return false;
       return !this.changedSince() && (!self.allocation.asOf || !h.asOf || String(self.allocation.asOf).slice(0, 10) === String(h.asOf).slice(0, 10));
     },
-    handedNote() {
-      const h = this.handed();
-      if (!h) return "";
-      // The day these targets were set, and nothing about the page's own
-      // naming (David, 8 Dec 2026: the sleeve-name aside narrated the site).
-      return h.asOf ? `Last weights change: ${fmtDay(h.asOf)}.` : "";
-    },
     // A sleeve's note in its drawer describes today's sleeves, so it shows
     // only when the targets handed are the live ones: on a Jun 2 session it
     // read "Bitcoin and Ether" over BTC, ETH and HYPE.
@@ -1177,7 +1171,8 @@ export function sessionRecord() {
         // they are still in force (a session is a snapshot, RM-235).
         weights: t ? {
           rows: t.rows.map((/** @type {any} */ x) => ({ key: x.bucket, name: x.name, hue: x.hue, v: self.fmtW(x.target), holds: x.items?.length ? holdsList(x.bucket, x.items) : x.holds })),
-          note: this.handedNote(),
+          // The day they were set is the outcome panel's, once (David, 11 Dec).
+          note: "",
         } : null,
         // A weights subject whose weights were not recorded keeps the frame.
         weightsEmpty: !t && this.isWeightsSubject() ? "Not recorded for this session." : "",
@@ -1247,17 +1242,20 @@ export function sessionRecord() {
     decisionPart() {
       const self = /** @type {any} */ (this);
       const h = this.handed();
-      const changed = this.isPublished() ? this.changedSince() : null;
-      const at = changed || h?.asOf;
+      // As of this session (RM-235): the change it made, when its Update
+      // became the weights, else the day the weights it was handed were set.
+      // Never a later change it did not make (Aug 3 read Nov 4).
+      const applied = this.appliedOn();
+      const at = applied || h?.asOf;
       // Linked to the session whose Update made the change, when one did,
       // else to the weights' history (lastChangeLink).
       /** @type {Record<string, number>} */
       const w = {};
-      if (changed) for (const st of self.allocation?.strategy || []) { const rank = bucketRank(st.label); w[rank < BUCKET_ORDER.length ? BUCKET_ORDER[rank] : st.label] = Number(st.targetPct); }
+      if (applied) Object.assign(w, this.avgMap() || {});
       else for (const r of h?.rows || []) w[r.bucket] = r.target;
       const lastChange = lastChangeLink(this.subjectList.map((/** @type {any} */ r) => modelSession(r)), at, w);
       if (!this.isPublished()) {
-        return partHelpers.decision({ state: partHelpers.decisionState(this.phaseNow()), weights: "Unchanged", lastChange, cls: "sn__judgecol" });
+        return partHelpers.decision({ state: partHelpers.decisionState(this.phaseNow()), judge: null, weights: "Unchanged", lastChange, cls: "sn__judgecol" });
       }
       const j = self.judge();
       const by = self.session?.swarmRecommendation?.judge?.judged_by_member_id || self.session?.swarmRecommendation?.judge?.judged_by;
@@ -1293,7 +1291,6 @@ export function sessionRecord() {
     // column a sleeve, Would trade, Risk-on share and Expected yearly swing.
     viewColCount() { return 4 + (this.showWeightCols() ? (this.handed()?.rows.length || 0) : 0); },
     // ", " between names, " or " before the last, "." after it.
-    orSep(/** @type {number} */ i, /** @type {number} */ n) { return i === n - 1 ? "." : i === n - 2 ? " or " : ", "; },
     andSep(/** @type {number} */ i, /** @type {number} */ n) { return i === n - 1 ? "." : i === n - 2 ? " and " : ", "; },
     // The views a judge's question named, each a way to that view's page.
     namedViews(/** @type {any} */ q) {

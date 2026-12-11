@@ -319,7 +319,7 @@ test("the recommendation: the call, the judge's read as a quote, the split and t
   await expect(hist).toHaveCount(3);
   await expect(hist.nth(1).locator(".rr-advice-badge--update")).toHaveText("Update");
   await expect(hist.nth(2)).toContainText("No judgement");
-  await expect(hist.first().locator("td.sma__part")).toHaveText(/^\s*\d+\/\d+\s*\d+%\s*$/);
+  await expect(hist.first().locator("td.sma__part")).toHaveText(/^\s*\d+\/\d+\s*$/);
   await expect(hist.first().locator(".sbj__leancell")).toHaveText(/^\s*Cautious\s*2\/3\s*$/);
   const regDot = await hist.first().locator(".sma__regcell i").first().evaluate((el) => {
     const cs = getComputedStyle(el);

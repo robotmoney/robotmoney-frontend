@@ -6,6 +6,7 @@
 // worthwhile follow-up, not a drive-by.
 import { recommendationTenths, weightMap } from "../lib/swarm-average.js";
 import { partHelpers } from "../lib/parts.js";
+import { regimeShare } from "../lib/view-risk.js";
 import { api, ROUTES, path } from "../lib/api.js";
 import { archiveHasSnapshot, loadArchiveBrief } from "../lib/swarm-archive.js";
 import { assetDot, subjectDot, resolveTokenColors } from "./views/shared.js";
@@ -1157,6 +1158,9 @@ export function registerStaticViews(Alpine) {
           word,
           rank: num(r.composite_rank ?? r.compositeRank),
           panels, note: this.regimeNote(),
+          // The share of risk-on assets the regime sets, as the session page
+          // states it (lib/view-risk.js).
+          riskOn: handed.length && regimeShare(r.regime) != null ? `${Number(regimeShare(r.regime)).toFixed(1)}%` : null,
         }) : null,
         weights: handed.length ? {
           rows: handed.map((r) => ({ key: r.bucket, name: r.name, hue: r.hue, v: tkModel.fmtPct1(r.target), holds: r.items?.length ? tkModel.holdsList(r.bucket, r.items) : r.holds })),
@@ -2275,7 +2279,7 @@ export function registerStaticViews(Alpine) {
       const ph = this.nextPhase();
       /** @type {any[]} */
       const facts = [{ k: `${this.fmtDayL(n.sessionDate || n.date || String(n.openedAt || "").slice(0, 10))} session` }];
-      if (ph?.isOpen && this.nextLeft()) facts.push({ k: "Judged when the window closes, in", v: this.nextLeft() });
+      if (ph?.isOpen && this.nextLeft()) facts.push({ k: "Window closes in", v: this.nextLeft() });
       if (!ph?.isOpen) facts.push({ k: "Being judged" });
       return { phase: { cls: `rm-sphase rm-sphase--${ph?.key || "closed"}`, label: ph?.label || "" }, facts, href: `/swarm/sessions/${n.id}`, cls: "sma__live mb__next" };
     },
@@ -3651,7 +3655,6 @@ export function registerStaticViews(Alpine) {
       // session reads the same on both pages.
       return weightsOutcomeLine(0, this.gapBasis() === "actual" ? "book" : "target");
     },
-    isLong(text, chars) { return String(text || "").length > chars; },
     // ── the vote, as a chart ────────────────────────────────────────────────
     // Each member at their stance (a fifth of the width each, bearish to
     // bullish) and their confidence. Members sharing a stance spread apart

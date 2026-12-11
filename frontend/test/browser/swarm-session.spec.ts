@@ -283,7 +283,7 @@ test("a weights session is measured against the targets in force, sleeve by slee
   // no arc. Each arc wears its row's hue. The stacked bars are retired, and
   // nothing says "Not applied": the outcome line says whether it was.
   const mix = outcome(page).locator(".sn__mix");
-  await expect(mix.locator(".rr-ring figcaption")).toHaveText(/^100%\s*Swarm recommendation$/);
+  await expect(mix.locator(".rr-ring figcaption")).toHaveText(/^\s*$/);
   await expect(mix.locator(".rr-ring circle[data-sleeve]")).toHaveCount(2);
   const hue = await risk.locator("th i").evaluate((e) => (e as HTMLElement).style.background);
   const arc = await mix.locator('.rr-ring circle[data-sleeve="conservative_defi_yield"]').evaluate((e) => getComputedStyle(e).stroke);
@@ -351,7 +351,7 @@ test("a session that predates the published targets shows its average and is not
   await expect(outcome(page).locator(".alp__mv")).toHaveCount(0);
   const only = outcome(page).locator(".sn__avgonly");
   // One mix: the recommendation as a ring beside its table, no comparison.
-  await expect(only.locator(".rr-ring figcaption")).toHaveText(/^100%\s*Swarm recommendation$/);
+  await expect(only.locator(".rr-ring figcaption")).toHaveText(/^\s*$/);
   await expect(only.locator(".rr-ring circle[data-sleeve]")).toHaveCount(2);
   await expect(only.locator(".rm-dbar")).toHaveCount(0);
   await expect(only.locator("thead th")).toHaveText([/^Sleeve$/, /^Swarm recommendation/]);
@@ -380,7 +380,9 @@ test("a session dated after the published targets names the day they were set", 
   // Difference, as /model-portfolio's do (David, 4 Dec).
   await expect(outcome(page).locator(".sn__cmp thead th")).toHaveText([/^Sleeve$/, /^Current/, /^Swarm recommendation/]);
   await expect(outcome(page).locator(".sn__cmp thead .rm-tip__bub").first()).toHaveText("The weights in force, set Jun 2, 2026.");
-  await expect(page.locator("#brief .rr-note").last()).toContainText("Last weights change: Jun 2, 2026.");
+  // The day they were set is the outcome panel's, once (David, 11 Dec 2026).
+  await expect(outcome(page).locator('.rr-decide [data-k="Last weights change"] dd')).toHaveText("Jun 2, 2026");
+  await expect(page.locator("#brief")).not.toContainText("Last weights change");
 });
 
 // The targets the session's OWN brief handed it win over today's framework,
@@ -552,7 +554,7 @@ test("an open session draws the mean of the views filed so far as its ring, agai
   await expect(outcome(page).locator('.rr-decide [data-k="Current weights"] dd')).toHaveText("–");
   await expect(outcome(page).locator('.rr-decide [data-k="Last weights change"] dd')).toHaveText("Jun 2, 2026");
   const mix = outcome(page).locator(".sn__mix");
-  await expect(mix.locator(".rr-ring figcaption")).toHaveText(/^100%\s*Swarm recommendation$/);
+  await expect(mix.locator(".rr-ring figcaption")).toHaveText(/^\s*$/);
   await expect(mix.locator(".rr-ring .sv__wdonut-host")).toHaveAttribute("aria-label", "Swarm recommendation: Risk-off assets 93.0%, Directional Crypto 7.0%");
   await expect(outcome(page).locator(".sn__cmp thead th")).toHaveText([/^Sleeve$/, /^Current/, /^Swarm recommendation/]);
   await expect(outcome(page).locator(".sn__cmp thead .rm-tip__bub").nth(1)).toHaveText("So far, the mean of the two signed views' weights, sleeve by sleeve. Each view counts the same.");
@@ -738,11 +740,12 @@ test("a live aggregate reached by id draws the record from its own brief and pri
   // A served rank (v5 on, #1799) joins after the composite, and the note
   // says the rank sets the regime; a brief without one keeps the cuts' note.
   // The regime and composite are the strip's; the briefing's market starts at the rank.
-  await expect.poll(() => briefKeys(page)).toEqual(["Rank since 2018", "Macro", "On-chain"]);
-  expect(await briefValues(page)).toEqual(["0.771", "Risk-on", "Neutral"]);
+  // The three panels keep their cells, "–" for one the reading lacks.
+  await expect.poll(() => briefKeys(page)).toEqual(["Rank since 2018", "Macro", "On-chain", "Equity factor"]);
+  expect(await briefValues(page)).toEqual(["0.771", "Risk-on", "Neutral", "–"]);
   // The note states the rule that sets the regime; the composite is defined
   // once, in its tooltip, with no provenance clause (8 Dec).
-  await expect(page.locator("#brief .rr-note").first()).toHaveText("The composite's rank among every day since 2018 sets the regime: risk-off below 0.33, risk-on above 0.67.");
+  await expect(page.locator("#brief .rr-note").first()).toHaveText("The rank since 2018 sets the regime: risk-off below 0.33, risk-on above 0.67.");
   await expect(page.locator("#brief")).not.toContainText(/\b\d{1,3}(st|nd|rd|th)\b/);
   // What each view was asked to return, every pill in lowercase (RM-225).
   await expect(page.locator('.hand__row[data-part="returns"] .hand__pill')).toHaveText(["stance", "confidence", "written view", "cites (optional)"]);
@@ -808,7 +811,7 @@ test("the briefing shows the regime the session was handed, not today's reading 
   const regimeFact = page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Regime/ });
   await expect(regimeFact.locator("b")).toHaveText("Neutral");
   await expect(regimeFact.locator(".rm-tip__bub")).toHaveText("The regime in the session's brief.");
-  await expect.poll(() => briefValues(page)).toEqual(["Neutral", "Neutral"]);
+  await expect.poll(() => briefValues(page)).toEqual(["Neutral", "Neutral", "–"]);
   await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Composite/ }).locator("b")).toHaveText("0.425");
   expect(askedRegime).toBe(false);
 });
@@ -980,8 +983,8 @@ test("the briefing reads a reading with no composite_rank as its label and compo
 
   await page.goto("/swarm/2026-11-21/robotmoney-vault");
 
-  await expect.poll(() => briefKeys(page)).toEqual(["Macro"]);
-  expect(await briefValues(page)).toEqual(["Risk-off"]);
+  await expect.poll(() => briefKeys(page)).toEqual(["Macro", "On-chain", "Equity factor"]);
+  expect(await briefValues(page)).toEqual(["Risk-off", "–", "–"]);
 });
 
 // Issue 1081. A session waits for its brief: this row was created on
@@ -1203,7 +1206,7 @@ test("the swarm recommendation prints in tenths keeping its total, and its diffe
   await expect(cmpRow(page, "Risk-off assets").locator("td")).toHaveText(["50.0%", "52.6% +2.6%"]);
   await expect(cmpRow(page, "Crypto").locator("td")).toHaveText(["10.0%", "4.8% −5.2%"]);
   await expect(cmpRow(page, "US equities").locator("td")).toHaveText(["40.0%", "42.6% +2.6%"]);
-  await expect(outcome(page).locator(".sn__mix figcaption b")).toHaveText("100%");
+  await expect(outcome(page).locator(".sn__mix figcaption b")).toHaveText("");
   // The views table's footer is the same recommendation, the same tenths.
   await expect(viewsTable(page).locator("tfoot .rr-wbar__s b")).toHaveText(["52.6%", "4.8%", "42.6%"]);
 });
@@ -1256,10 +1259,12 @@ test("the outcome reads Updated only when this session's swarm recommendation be
   await expect(outcome(page)).not.toContainText("Changed on");
 });
 
-test("a later change in the targets this session did not make leaves it Unchanged, said in the line under it", async ({ page }) => {
+test("a later change in the targets this session did not make leaves it Unchanged, and the panel names the change as of the session", async ({ page }) => {
   await mockPair(page, { allocation: served("2026-12-02", 55, 10, 35) });
   await page.goto(`/swarm/sessions/${CUR}`);
-  await expect(outcome(page).locator('.rr-decide [data-k="Last weights change"] dd')).toHaveText("Dec 2, 2026");
+  // As of the session (RM-235): the day the weights it was handed were set,
+  // never the later change it did not make.
+  await expect(outcome(page).locator('.rr-decide [data-k="Last weights change"] dd')).toHaveText("Nov 4, 2026");
   await expect(outcome(page).locator('.rr-decide [data-k="Current weights"] dd')).toHaveText("Unchanged");
   await expect(outcome(page)).not.toContainText("Changed on");
 
@@ -1268,7 +1273,7 @@ test("a later change in the targets this session did not make leaves it Unchange
   await page.unrouteAll({ behavior: "ignoreErrors" });
   await mockPair(page, { allocation: served("2026-12-03", 60, 10, 30), next: true });
   await page.goto(`/swarm/sessions/${CUR}`);
-  await expect(outcome(page).locator('.rr-decide [data-k="Last weights change"] dd')).toHaveText("Dec 3, 2026");
+  await expect(outcome(page).locator('.rr-decide [data-k="Last weights change"] dd')).toHaveText("Nov 4, 2026");
   await expect(page.locator(".rr-recnav")).toContainText("Dec 1, 2026");
   await expect(outcome(page).locator('.rr-decide [data-k="Current weights"] dd')).toHaveText("Unchanged");
 });
@@ -1528,7 +1533,7 @@ for (const [regime, set] of [["risk_on", "95.0%"], ["risk_off", "5.0%"], ["neutr
   test(`a regime that sets ${set} says so in the briefing`, async ({ page }) => {
     await mockPair(page, { regime });
     await page.goto(`/swarm/sessions/${CUR}`);
-    await expect(page.locator("#brief .sn__sets dt")).toHaveText("Risk-on share");
+    await expect(page.locator("#brief .sn__sets dt")).toHaveText("Regime's risk-on share");
     await expect(page.locator("#brief .sn__sets dd")).toHaveText(set);
   });
 }
@@ -1600,7 +1605,7 @@ test("the ring and the table are one explorer: a sleeve in focus recedes the oth
 
   const mix = outcome(page).locator(".sn__mix");
   const ring = mix.locator(".rr-ring");
-  await expect(ring.locator("figcaption")).toHaveText(/^100%\s*Swarm recommendation$/);
+  await expect(ring.locator("figcaption")).toHaveText(/^\s*$/);
   const row = mix.locator(".sn__cmp tbody tr").filter({ hasText: "Risk-off assets" });
   const key = row.locator(".rr-x__pick");
   // Hovering a row recedes the other sleeves, in the ring and the table, and

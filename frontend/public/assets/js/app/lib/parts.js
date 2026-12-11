@@ -63,7 +63,7 @@ const pct1 = (v) => (v == null || !Number.isFinite(Number(v)) ? "–" : `${Numbe
 const FACT_ORDER = [
   "Regime", "Composite", "Last weights change", "Session",
   "Stance", "Self-rated confidence", "Signature", "Active",
-  "Analysts", "Signed views", "Views read", "Views filed", "Signed & verified", "Mean self-rated confidence", "Sessions judged", "Advised Update",
+  "Analysts", "Signed views", "Views", "Views read", "Views filed", "Signed & verified", "Mean self-rated confidence", "Sessions judged", "Advised Update",
   "Judges", "Sessions", "First session", "Latest session", "Judge advised", "Current weights", "Inception", "Next session",
   "Value", "Last read", "Operator", "Referral code",
 ];
@@ -119,7 +119,7 @@ export const partHelpers = {
     stance: ANALYST_STANCE_TIP,
     swarmStance: SWARM_VIEW_TIP,
     advice: ADVICE_TIP,
-    pending: "The judge reads every signed view once the window closes, then advises Update or Hold.",
+    pending: "The judge has not yet advised Update or Hold.",
     confidence: CONFIDENCE_TIP,
     signedViews: SIGNED_VIEWS_TIP,
     judge: "Every eligible judge answers; one answer filed on time is drawn at random.",
@@ -196,11 +196,19 @@ export const partHelpers = {
   /** @param {{ word: (k: string) => string, rank?: string | null, panels?: { label: string, regime: string }[],
    *    riskOn?: string | null, note?: string }} o */
   briefMarket(o) {
-    /** @type {{ k: string, v: string, hue?: string, num?: boolean, cls?: string }[]} */
+    /** @type {{ k: string, v: string, hue?: string, num?: boolean, cls?: string, dim?: boolean }[]} */
     const cells = [];
     if (o.rank) cells.push({ k: "Rank since 2018", v: o.rank, num: true });
-    for (const p of o.panels || []) if (p.regime) cells.push({ k: p.label, v: o.word(p.regime), hue: partHelpers.regimeColor(p.regime) });
-    if (o.riskOn) cells.push({ k: "Risk-on share", v: o.riskOn, num: true, cls: "sn__sets" });
+    // The three panels always keep their cells, "–" for one the reading
+    // lacks (David, 11 Dec 2026: no cell drops out unannounced).
+    const byLabel = new Map((o.panels || []).filter((p) => p.regime).map((p) => [p.label, p.regime]));
+    for (const label of ["Macro", "On-chain", "Equity factor"]) {
+      const r = byLabel.get(label);
+      cells.push(r ? { k: label, v: o.word(r), hue: partHelpers.regimeColor(r) } : { k: label, v: "–", dim: true });
+    }
+    // Named for the regime: the risk chart's "Filed risk-on share" is each
+    // analyst's (David, 11 Dec 2026).
+    if (o.riskOn) cells.push({ k: "Regime's risk-on share", v: o.riskOn, num: true, cls: "sn__sets" });
     return { cells, note: o.note || "" };
   },
   // The briefing's ledger, the task first, then the context (Option A).
@@ -279,8 +287,10 @@ export const partHelpers = {
     if (o.session) rows.push({ k: o.session.live ? "Session in progress" : "Latest published session", tip: o.session.live ? t.liveSession : t.latestSession, v: o.session.date, href: o.session.href });
     // While a session collects or is judged, the rows still to come keep
     // their place, empty (David, 11 Dec 2026): no sentence saying when.
+    // A caller that tracks the judge passes `judge` (null for none): the row
+    // keeps its place, "–" with no judge (David, 11 Dec 2026).
     if (o.judge?.name) rows.push({ k: "Judge", tip: t.judge, v: o.judge.name, href: o.judge.href });
-    else if (pending) rows.push({ k: "Judge", tip: t.judge, v: "–", dim: true });
+    else if (pending || o.judge === null) rows.push({ k: "Judge", tip: t.judge, v: "–", dim: true });
     if (pending) rows.push({ k: "Judge advised", tip: t.pending, advice: { key: "pending", label: "Pending" } });
     else if (o.state === "held") rows.push({ k: "Judge advised", tip: NO_JUDGEMENT_TIP, v: "–", dim: true });
     else if (o.state === "closed") rows.push({ k: "Judge advised", tip: t.closed, v: "Not published", dim: true });
