@@ -510,6 +510,9 @@ test("REPLAY: a member's nonce is single-use across sessions, and the assembler 
       INSERT INTO swarm_recommendations (session_id, member_id, subject_id, date, nonce, stance, confidence, body, payload, signature, verified, revision)
       VALUES (${s2.id}, ${replayer.id}, ${second}, ${date2}, ${take.nonce}, 'neutral', 0.5, 'replayed',
               ${fixtureDb.json(take.payload)}, ${take.signature}, true, 1)`;
+    // One take: a minimum of 1 keeps the session from being held (issue 1805),
+    // so the assembler reaches the replayed nonce.
+    await setJudgeConfig({ minTakes: 1 });
     await advanceToPublished(s2.id);
 
     let raised: ConsensusReceiptRefusal | null = null;

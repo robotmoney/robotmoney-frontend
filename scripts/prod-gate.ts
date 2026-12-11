@@ -150,7 +150,8 @@ export function sessionsQuery(since: string): string {
             (extract(epoch FROM s.published_at) * 1000)::text AS pub,
             (SELECT count(DISTINCT r.member_id) FROM swarm_recommendations r WHERE r.session_id = s.id)::text AS takes,
             ${JUDGED_COLUMN_SQL},
-            EXISTS (SELECT 1 FROM swarm_consensus_receipts r WHERE r.session_id = s.id) AS receipt
+            EXISTS (SELECT 1 FROM swarm_consensus_receipts r WHERE r.session_id = s.id) AS receipt,
+            (s.swarm_recommendation -> 'held') IS NOT NULL AS held
        FROM swarm_sessions s
       WHERE s.published_at >= '${since}'::timestamptz OR s.state NOT IN ('published', 'cancelled')
       ORDER BY s.convened_at`;
