@@ -400,6 +400,52 @@ describe("the full read is consumed whole (§3, §10)", () => {
     expect(api.countCalls("openEpoch")).toBe(0);
   });
 
+  test("issue 1830: after a migration sets three subjects inactive, no rebuild or restart opens anything for them, and the model portfolio keeps convening", async () => {
+    // The migration sets `status` only and publishes no `subject.changed`
+    // (D66). It lands while this scheduler runs: each window it holds still
+    // turns over at its boundary with no successor, and settles. Then the
+    // deploy restart rebuilds from the full read, and another restart days
+    // later rebuilds again; neither opens an epoch for the three.
+    const RETIRED = ["robotmoney-vault", "robotmoney-treasury", "woon"];
+    const PORTFOLIO = "robotmoney-allocation";
+    const { timers, api, boot } = world();
+    for (const id of [...RETIRED, PORTFOLIO]) {
+      api.addSubject(id, 600);
+      api.addSession({ sessionId: `open-${id}`, subjectId: id, windowClosesAt: T0 + 600_000 });
+    }
+    const running = boot();
+    await running.rebuild(await api.fullRead());
+    await running.idle();
+
+    // The migrate step: status only, no event.
+    for (const id of RETIRED) api.subjects.get(id)!.active = false;
+
+    await timers.advanceTo(T0 + 600_000);
+    await running.idle();
+    for (const id of RETIRED) {
+      expect(api.sessionsOf(id).map((s) => [s.sessionId, s.state])).toEqual([[`open-${id}`, "published"]]);
+      expect(running.boundaryAt(id)).toBeNull();
+    }
+    expect(api.sessionsOf(PORTFOLIO)).toHaveLength(2);
+
+    // The deploy restart, then a second restart a day later.
+    for (const at of [T0 + 700_000, T0 + 87_000_000]) {
+      await timers.advanceTo(at);
+      const clock = boot();
+      const snapshot = await api.fullRead();
+      expect(snapshot.subjects.map((s) => s.subjectId)).toEqual([PORTFOLIO]);
+      await clock.rebuild(snapshot);
+      await clock.idle();
+      for (const id of RETIRED) {
+        expect(clock.boundaryAt(id)).toBeNull();
+        expect(api.sessionsOf(id)).toHaveLength(1);
+      }
+      expect(clock.boundaryAt(PORTFOLIO)).not.toBeNull();
+    }
+    expect(api.callsOf("openEpoch").map((c) => c.args.subjectId).filter((id) => RETIRED.includes(id as string))).toEqual([]);
+    expect(api.sessionsOf(PORTFOLIO).length).toBeGreaterThan(2);
+  });
+
   test("every state in the full read is resumed in the same rebuild, independently", async () => {
     const { api, boot } = world();
     api.addSubject("sub-a", 600);

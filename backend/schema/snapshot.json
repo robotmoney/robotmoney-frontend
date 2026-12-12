@@ -138,7 +138,8 @@
     "0134_read_path_indexes.sql",
     "0135_drop_vintage_members_vintage_idx.sql",
     "0136_regime_beside_snapshots.sql",
-    "0137_portfolio_backtests_artifact.sql"
+    "0137_portfolio_backtests_artifact.sql",
+    "0139_only_model_portfolio_convenes.sql"
   ],
   "exclusions": {
     "roles": [
@@ -151,7 +152,7 @@
       "plpgsql"
     ]
   },
-  "contentHash": "a08128265362d9db969e6ced03deea59059911ea11fbe6354c6a084e7cdc1f13",
+  "contentHash": "3e5d83f767e773f089b6db13103b1c43658563558a7a357c4312f234a45c3b53",
   "fingerprint": {
     "column public.admin_credential.claimed_at": {
       "type": "timestamp with time zone",

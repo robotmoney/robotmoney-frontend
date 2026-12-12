@@ -154,8 +154,11 @@ and records `judged` only as its outcome ([D71](../decisions.md#d71), §9.7).
   a retry or a stale timer never closes the successor (§4.3). Only the
   scheduler turns an epoch over; there is no operator early turnover, and the
   operator admin token is refused on every epoch lifecycle route
-  ([D55](../decisions.md#d55)). Only an admin deactivates a subject, as a
-  subject edit; the scheduler never does. The deactivation closes no epoch:
+  ([D55](../decisions.md#d55)). The scheduler never deactivates a subject.
+  On production the deactivation ships as a migration that sets the subject's
+  `status` to `inactive` ([D66](../decisions.md#d66); the first is issue
+  1830's, which leaves only the model portfolio convening); on an ephemeral
+  stack it is an admin subject edit. Either way it closes no epoch:
   the open window runs to its close, the scheduler's turnover at that boundary
   opens no successor, and the scheduler settles the closed epoch (§4.5).
 - **Settlement** of N is independent of N+1's window and of every other
