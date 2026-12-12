@@ -64,6 +64,21 @@ REVOKE ALL ON SCHEMA public FROM PUBLIC;
 
 
 --
+-- Name: rm_allocation_target_changes_immutable(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.rm_allocation_target_changes_immutable() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+  RAISE EXCEPTION 'allocation target changes are immutable: % is not permitted on %', TG_OP, TG_TABLE_NAME
+    USING ERRCODE = 'feature_not_supported';
+END;
+$$;
+
+
+--
 -- Name: rm_analytics_cutover_immutable(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -277,6 +292,32 @@ CREATE FUNCTION public.rm_json_bytes_hash(body_bytes bytea) RETURNS bigint
 BEGIN
   RETURN jsonb_hash_extended(convert_from(body_bytes, 'UTF8')::jsonb, 0);
 EXCEPTION WHEN others THEN
+  RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: rm_record_allocation_target_change(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.rm_record_allocation_target_change() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE
+  v_signer text := nullif(current_setting('rm.target_change_signer', true), '');
+  v_session text := nullif(current_setting('rm.target_change_session', true), '');
+BEGIN
+  IF TG_OP = 'UPDATE' AND NEW.asof IS NOT DISTINCT FROM OLD.asof AND NEW.buckets IS NOT DISTINCT FROM OLD.buckets THEN
+    RETURN NULL;
+  END IF;
+  IF v_signer IS NULL THEN
+    RAISE EXCEPTION 'a change to the targets in force needs a signer: set rm.target_change_signer in the same transaction'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  INSERT INTO public.allocation_target_changes (effective_date, buckets, signer, session_id)
+  VALUES (coalesce(NEW.asof, (now() AT TIME ZONE 'UTC')::date), NEW.buckets, v_signer, v_session::uuid);
   RETURN NULL;
 END;
 $$;
@@ -755,6 +796,42 @@ CREATE TABLE public.allocation_framework (
     vault_contract text,
     buckets jsonb DEFAULT '[]'::jsonb NOT NULL,
     CONSTRAINT allocation_framework_id_check CHECK ((id = 1))
+);
+
+
+--
+-- Name: allocation_target_changes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.allocation_target_changes (
+    id bigint NOT NULL,
+    effective_date date NOT NULL,
+    buckets jsonb NOT NULL,
+    signer text NOT NULL,
+    session_id uuid,
+    recorded_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT allocation_target_changes_signer_check CHECK ((signer <> ''::text))
+);
+
+
+--
+-- Name: TABLE allocation_target_changes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.allocation_target_changes IS 'Append-only record of applied changes to the targets in force (allocation_framework), one row a change, with its signer and the session it applied (issue 1786).';
+
+
+--
+-- Name: allocation_target_changes_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.allocation_target_changes ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.allocation_target_changes_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -2613,6 +2690,8 @@ CREATE TABLE public.swarm_members (
     updated_at timestamp with time zone DEFAULT now() CONSTRAINT committee_members_updated_at_not_null NOT NULL,
     handle text NOT NULL,
     role text DEFAULT 'member'::text NOT NULL,
+    holdings text,
+    holdings_set_at timestamp with time zone,
     CONSTRAINT swarm_members_role_check CHECK ((role = ANY (ARRAY['member'::text, 'judge'::text]))),
     CONSTRAINT swarm_members_status_check CHECK ((status = ANY (ARRAY['applied'::text, 'active'::text, 'inactive'::text])))
 );
@@ -3851,6 +3930,22 @@ ALTER TABLE ONLY public.agent_vaults
 
 ALTER TABLE ONLY public.allocation_framework
     ADD CONSTRAINT allocation_framework_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: allocation_target_changes allocation_target_changes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.allocation_target_changes
+    ADD CONSTRAINT allocation_target_changes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: allocation_target_changes allocation_target_changes_session_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.allocation_target_changes
+    ADD CONSTRAINT allocation_target_changes_session_id_key UNIQUE (session_id);
 
 
 --
@@ -5622,6 +5717,33 @@ ALTER TABLE public.agent_activity_log ENABLE ALWAYS TRIGGER agent_activity_log_a
 
 
 --
+-- Name: allocation_framework allocation_framework_records_change; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER allocation_framework_records_change AFTER INSERT OR UPDATE OF asof, buckets ON public.allocation_framework FOR EACH ROW EXECUTE FUNCTION public.rm_record_allocation_target_change();
+
+ALTER TABLE public.allocation_framework ENABLE ALWAYS TRIGGER allocation_framework_records_change;
+
+
+--
+-- Name: allocation_target_changes allocation_target_changes_immutable; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER allocation_target_changes_immutable BEFORE DELETE OR UPDATE OR TRUNCATE ON public.allocation_target_changes FOR EACH STATEMENT EXECUTE FUNCTION public.rm_allocation_target_changes_immutable();
+
+ALTER TABLE public.allocation_target_changes ENABLE ALWAYS TRIGGER allocation_target_changes_immutable;
+
+
+--
+-- Name: allocation_target_changes allocation_target_changes_immutable_row; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER allocation_target_changes_immutable_row BEFORE DELETE OR UPDATE ON public.allocation_target_changes FOR EACH ROW EXECUTE FUNCTION public.rm_allocation_target_changes_immutable();
+
+ALTER TABLE public.allocation_target_changes ENABLE ALWAYS TRIGGER allocation_target_changes_immutable_row;
+
+
+--
 -- Name: analytics_data_vintages analytics_data_vintages_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -6429,6 +6551,14 @@ ALTER TABLE ONLY public.agent_revenue_daily
 
 ALTER TABLE ONLY public.agent_vaults
     ADD CONSTRAINT agent_vaults_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE SET NULL;
+
+
+--
+-- Name: allocation_target_changes allocation_target_changes_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.allocation_target_changes
+    ADD CONSTRAINT allocation_target_changes_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.swarm_sessions(id);
 
 
 --

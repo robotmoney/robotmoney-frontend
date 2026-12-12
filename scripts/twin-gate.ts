@@ -223,7 +223,8 @@ export function sessionsQuery(t0: string): string {
             (extract(epoch FROM s.published_at) * 1000)::text AS pub,
             (SELECT count(DISTINCT r.member_id) FROM swarm_recommendations r WHERE r.session_id = s.id)::text AS takes,
             ${JUDGED_COLUMN_SQL},
-            EXISTS (SELECT 1 FROM swarm_consensus_receipts r WHERE r.session_id = s.id) AS receipt
+            EXISTS (SELECT 1 FROM swarm_consensus_receipts r WHERE r.session_id = s.id) AS receipt,
+            (s.swarm_recommendation -> 'held') IS NOT NULL AS held
        FROM swarm_sessions s
       WHERE s.convened_at >= '${t0}'::timestamptz
          OR s.published_at >= '${t0}'::timestamptz
@@ -231,7 +232,7 @@ export function sessionsQuery(t0: string): string {
       ORDER BY s.convened_at`;
 }
 
-interface SessionRaw { id: string; subject: string; state: string; outcome: string | null; age: string; overdue?: string | null; pub: string | null; takes: string; judged: boolean; receipt: boolean }
+interface SessionRaw { id: string; subject: string; state: string; outcome: string | null; age: string; overdue?: string | null; pub: string | null; takes: string; judged: boolean; receipt: boolean; held?: boolean }
 
 /** PURE. A database row as a SessionRow. */
 export function toSessionRow(r: SessionRaw): SessionRow {
@@ -239,6 +240,7 @@ export function toSessionRow(r: SessionRaw): SessionRow {
     id: r.id, subject: r.subject, state: r.state, outcome: r.outcome, ageMin: Number(r.age),
     overdueMin: r.overdue == null ? null : Number(r.overdue),
     publishedAtMs: r.pub ? Number(r.pub) : null, takes: Number(r.takes), judged: r.judged, receipt: r.receipt,
+    ...(r.held ? { held: true } : {}),
   };
 }
 

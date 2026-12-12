@@ -1588,6 +1588,40 @@ test("parseJudgeResponse accepts a fenced answer and refuses an over-long or emp
   expect(() => parseJudgeResponse(longRationale, input)).toThrow("missing_rationale");
 });
 
+test("the published advice is the judge's own call: concerns ride beside it, only thin support overrides it (issue 1771, D101)", () => {
+  const take = (id: string) => ({ member_id: id, member_name: id.toUpperCase(), revision: 1, stance: "bullish", confidence: 0.5, body: "b" });
+  const input: JudgeInput = {
+    sessionId: "s", date: "2026-11-25", subjectId: "subj", subjectLabel: "Subj",
+    brief: null, minTakes: 3, byStance: {}, meanConfidence: null, regimeSummary: null,
+    takes: [take("a"), take("b"), take("c")],
+  };
+  const answer = (release: "safe" | "hold", concerns: string[]) =>
+    JSON.stringify({ rationale: "I recommend releasing.", disagreements: [], release_safety: { release, concerns } });
+
+  // `safe` with concerns, at the minimum: safe, every concern kept in order.
+  const safe = parseJudgeResponse(answer("safe", ["one dissent unresolved", "brief only partly addressed"]), input).release_safety;
+  expect(safe).toEqual({
+    release: "safe", thinly_supported: false, take_count: 3, min_takes: 3,
+    concerns: ["one dissent unresolved", "brief only partly addressed"],
+  });
+
+  // `hold` stays hold; with no concern it carries the withheld-release sentence.
+  const heldBare = parseJudgeResponse(answer("hold", []), input).release_safety;
+  expect(heldBare.release).toBe("hold");
+  expect(heldBare.thinly_supported).toBe(false);
+  expect(heldBare.concerns).toEqual([{ text: "Judge withheld release without naming a specific concern.", about: "session" }]);
+  const heldNamed = parseJudgeResponse(answer("hold", ["takes contradict"]), input).release_safety;
+  expect(heldNamed).toMatchObject({ release: "hold", concerns: ["takes contradict"] });
+
+  // Below the minimum: hold, thin, the thin concern first, whatever the model said.
+  const thinInput: JudgeInput = { ...input, takes: [take("a"), take("b")] };
+  const thin = parseJudgeResponse(answer("safe", ["one dissent unresolved"]), thinInput).release_safety;
+  expect(thin.release).toBe("hold");
+  expect(thin.thinly_supported).toBe(true);
+  expect(thin.concerns[0]).toEqual({ text: "Thinly supported: 2 takes submitted, below the minimum of 3 for this session.", about: "session" });
+  expect(thin.concerns.slice(1)).toEqual(["one dissent unresolved"]);
+});
+
 test("parseJudgeResponse reads each concern's members, or the whole session, and refuses a member outside the take set (issue 1803)", () => {
   const take = (id: string) => ({ member_id: id, member_name: id.toUpperCase(), revision: 1, stance: "bullish", confidence: 0.5, body: "b" });
   const input: JudgeInput = {

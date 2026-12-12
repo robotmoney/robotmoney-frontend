@@ -302,6 +302,11 @@ export function camelMember(raw) {
     lens: raw.lens,
     mandate: raw.mandate,
     biases: raw.biases,
+    // What the member says it holds, with the date it said so (issue 1808).
+    // Its own disclosure: nothing checks it on chain. Null when unstated, and
+    // absent from the static archive's manifests.
+    holdings: raw.holdings || null,
+    holdingsSetAt: raw.holdingsSetAt || null,
     mode: raw.mode,
     operator: raw.operator,
     avatar: raw.avatar,
@@ -2431,6 +2436,11 @@ export function registerStaticViews(Alpine) {
     lensText(l) {
       const s = String(l || "").trim();
       return s ? s[0].toUpperCase() + s.slice(1) : "";
+    },
+    // Issue 1808: the label under "Holds". The statement is the member's own,
+    // dated when it was last set; nothing checks it on chain.
+    holdsNote(m) {
+      return m?.holdingsSetAt ? `The member's own disclosure, stated ${mbFmtDay(m.holdingsSetAt)}` : "The member's own disclosure";
     },
     // Its leans, from the slugs it declared: "never-sells-agent-tokens"
     // reads "Never sells agent tokens".

@@ -47,6 +47,9 @@ export function toMember(row: Row): SwarmMember {
     mode: row.mode ?? null,
     operator: row.operator ?? null,
     avatar: row.avatar ?? null,
+    // Issue 1808: the member's own holdings disclosure, null when unset.
+    holdings: row.holdings ?? null,
+    holdingsSetAt: instant(row.holdings_set_at),
     appliedAt: instant(row.applied_at),
     activatedAt: instant(row.activated_at),
     // Issue #782: null until a member's first take, and null (rather than

@@ -295,7 +295,7 @@ export function sameTenths(a, b) {
 // published the same day the times say which came first, and with the next
 // one published first this session has no window at all.
 /**
- * @param {Array<{ date: string, weights: Record<string, number> }>} changes oldest first (model-portfolio targetRecord)
+ * @param {Array<{ date: string, weights: Record<string, number> }>} changes oldest first (model-portfolio targetRecord, the served record)
  * @param {{ day: string, at?: string | null }} self this session: its day (published, else convened) and publication moment
  * @param {{ day: string, at?: string | null, rec?: Record<string, number> | null } | null} next the next published session, likewise, with its recommendation when the list carries it
  * @param {Record<string, number>} rec @param {Record<string, number> | null} [handed]
@@ -741,18 +741,13 @@ export function sessionRecord() {
       const same = h.rows.every((r) => Math.abs((now.get(r.bucket) ?? 0) - r.target) < 0.05);
       return same ? null : asOf;
     },
-    // The changes in the targets on record (lib/model-portfolio.js
-    // targetRecord): the sets the subject's sessions were briefed with, this
-    // one's among them, closed by the targets served now.
+    // The changes in the targets on record: the record the allocation route
+    // serves (lib/model-portfolio.js targetRecord, #1786). A change another
+    // session applied is never this one's.
     targetChanges() {
       const self = /** @type {any} */ (this);
-      const own = handedTargets(self.brief);
-      /** @type {any[]} */
-      const sessions = this.subjectList.map((r) => modelSession({ date: r.date, referenceAllocation: r.referenceAllocation ?? null })).filter(Boolean);
-      if (own && self.session?.date) {
-        sessions.push({ date: String(self.session.date).slice(0, 10), href: null, ref: { asOf: own.asOf, weights: Object.fromEntries(own.rows.map((r) => [r.bucket, tenth(r.target)])) } });
-      }
-      return targetRecord(sessions, self.allocation);
+      const id = self.session?.id ? String(self.session.id) : null;
+      return targetRecord(self.allocation).filter((c) => !c.sessionId || c.sessionId === id);
     },
     // The day this session's swarm recommendation became the targets in
     // force (appliedChange), else null. Claimed only once the subject's list
@@ -768,6 +763,9 @@ export function sessionRecord() {
       const nx = self.neighbours?.newer || null;
       const next = nx?.date ? { ...when(nx), rec: nx.weights ? recommendationTenths(weightMap(nx.weights)) : null } : null;
       const handedW = Object.fromEntries(h.rows.map((r) => [r.bucket, tenth(r.target)]));
+      // The record names the session a change applied: that is this one's.
+      const own = this.targetChanges().find((c) => c.sessionId);
+      if (own) return own.date;
       return appliedChange(this.targetChanges(), when(self.session), next, avg, handedW)?.date ?? null;
     },
     // Until the subject's list is read, the next session, which bounds the

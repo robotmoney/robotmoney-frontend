@@ -593,6 +593,26 @@ describe("the latest published recommendation", () => {
     expect(requests.some((u) => u.startsWith("/data/"))).toBe(false);
   });
 
+  test("a held session is skipped: the newest session that is not held is the recommendation (issue 1805)", async () => {
+    const row = (id: string, date: string, rec: unknown) => ({ id, date, subjectId: "robotmoney-allocation", state: "published", publishedAt: `${date}T12:00:00Z`, swarmRecommendation: rec });
+    // The backend withholds a held session's weights. A vector is left on this
+    // fixture anyway, so the test shows `held` alone keeps it from being advice.
+    const held = row("oct-8", "2026-10-08", {
+      type: "bucket_weights", held: { submitted: 2, minimum: 3 },
+      weights: { conservative_defi_yield: 0.97, agent_tokens: 0.03, protocol_tokens: 0, real_world_assets: 0 },
+    });
+    const notHeld = row("oct-7", "2026-10-07", { type: "bucket_weights", weights: ALLOCATION_2026_06_24_FRACTIONS });
+    serve({ "/api/swarm/sessions": json({ sessions: [held, notHeld], nextCursor: null }) });
+    const got = await loadLatestRecommendation({ hostname: "robotmoney.network", takes: false });
+    expect(got.error).toBe(false);
+    expect(got.rec?.sessionId).toBe("oct-7");
+    expect(got.rec?.bpsByBucket).toEqual(beforeGold(ALLOCATION_2026_06_24));
+    // The held session is still the newest session, for the panel that says a newer one held the target.
+    expect(got.latest?.id).toBe("oct-8");
+    expect(recommendationFromSession(held)).toBeNull();
+    expect(latestPublishedRecommendation([held, notHeld])?.sessionId).toBe("oct-7");
+  });
+
   test("the list is read page by page until a session carries weights", async () => {
     const row = (id: string, date: string, rec: unknown) => ({ id, date, subjectId: "robotmoney-allocation", state: "published", publishedAt: `${date}T12:00:00Z`, swarmRecommendation: rec });
     const noCalls = { type: "position_actions", actions: [] };

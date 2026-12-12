@@ -814,6 +814,7 @@ type MemberProfileWrite = {
   mode?: string | null;
   operator?: string | null;
   avatar?: unknown;
+  holdings?: string | null; // issue 1808: the member's own disclosure; a set stamps holdings_set_at, null clears both
   contactEmail?: string | null;
   reason: AdminReason;
 };

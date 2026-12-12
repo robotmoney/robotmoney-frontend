@@ -189,6 +189,15 @@ describe("AdminMember (contract) matches toMemberAdmin() (backend) key-for-key �
     }
   });
 
+  test("issue 1808: the holdings disclosure and its date are declared and projected", () => {
+    const declared = declaredKeys(contractSource);
+    const projected = projectedKeys(backendSource);
+    for (const key of ["holdings", "holdingsSetAt"]) {
+      expect(declared, `AdminMember is missing ${key}`).toContain(key);
+      expect(projected, `toMemberAdmin() is missing ${key}`).toContain(key);
+    }
+  });
+
   // ── the second line of defence stays wired ─────────────────────────────────
   test("toMemberAdmin() is annotated `: AdminMember`, so backend.yml's typecheck catches a backend-side widening too", () => {
     expect(returnAnnotation(backendSource)).toBe("AdminMember");

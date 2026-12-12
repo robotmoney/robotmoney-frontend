@@ -75,7 +75,9 @@ const REASON_REQUIRED = new Set(["reject", "deactivate", "reactivate", "rotate-k
 // visitor's link points at, which is why the server audits its before/after
 // value and why this form spells the rule out beside the input. The immutable
 // `id` — what signatures and child rows are keyed on — is never editable here.
-const NULLABLE_TEXT = ["lens", "contactEmail", "tagline", "mandate", "mode", "operator"];
+// `holdings` (issue 1808) is the member's own disclosure, set here on its
+// behalf; the server stamps its date on every set and clears it with the text.
+const NULLABLE_TEXT = ["lens", "contactEmail", "tagline", "mandate", "mode", "operator", "holdings"];
 
 // Mirrors the server's own shapes so the operator is corrected before the
 // round-trip rather than by a 400. The server still validates; these are not
@@ -321,6 +323,7 @@ export function registerAdminSwarmMember(Alpine) {
         contactEmail: m.contactEmail || "",
         tagline: m.tagline || "",
         mandate: m.mandate || "",
+        holdings: m.holdings || "",
         mode: m.mode || "",
         operator: m.operator || "",
         biases: this.memberBiases().join("\n"),

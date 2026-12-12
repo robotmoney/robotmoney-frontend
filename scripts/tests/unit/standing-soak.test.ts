@@ -341,6 +341,14 @@ describe("pure evaluators: pass and red control", () => {
     expect(evalSessionsComplete({ published: 2, noTakes: 1, noJudgement: 0, noReceipt: 0 }).status).toBe("FAIL");
     expect(evalSessionsComplete({ published: 2, noTakes: 0, noJudgement: 0, noReceipt: 1 }).status).toBe("FAIL");
   });
+  test("R8.h and R8.i stay quiet over a held session, which owes no receipt (issue 1805)", () => {
+    // A held session keeps its quorum, so R8.h reads it like any other.
+    expect(evalQuorum({ published: 3, badQuorum: 0 }, 7).status).toBe("PASS");
+    // The soak query leaves held sessions out of noReceipt and counts them in held.
+    const r = evalSessionsComplete({ published: 3, noTakes: 0, noJudgement: 0, noReceipt: 0, held: 1 });
+    expect(r.status).toBe("PASS");
+    expect(r.detail.join(" ")).toContain("1 held below the minimum");
+  });
   test("R8.j", () => {
     expect(evalWedged(0).status).toBe("PASS");
     expect(evalWedged(2).status).toBe("FAIL");

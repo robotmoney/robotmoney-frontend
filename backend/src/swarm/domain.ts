@@ -1147,6 +1147,38 @@ const withTakesKeys = registerQuery({
   callers: [SWARM_ROUTE],
   probe: WITH_TAKES_PROBE,
 });
+// THE SEATS OF A COLLECTING SESSION (issue #1802). While a session collects,
+// its public record names who is seated on it, so a reader sees who is still
+// to file before publish names them `absent`. The set is the one publish
+// counts: the frozen roster's non-excused rows, the same filter
+// recordAbsencesTx and loadFrozenTakeSet use. Handle and name only: lens,
+// status and excuse reason stay on the admin roster.
+const WITH_TAKES_SEATS_PROBE = {
+  statement: `SELECT sm.member_id, m.handle, m.name
+      FROM swarm_session_members sm
+      JOIN swarm_members m ON m.id = sm.member_id
+     WHERE sm.session_id = $1 AND sm.status != 'excused'
+     ORDER BY m.handle`,
+  params: [SAMPLE_ID],
+} as const;
+const withTakesSeats = registerQuery({
+  role: "rm_app",
+  object: "swarm_session_members",
+  privileges: ["SELECT"],
+  site: "src/swarm/domain:withTakes.seats",
+  purpose: "Read a collecting session's non-excused seats, to name who is seated and still to file (#1802).",
+  callers: [SWARM_ROUTE],
+  probe: WITH_TAKES_SEATS_PROBE,
+});
+const withTakesSeatMembers = registerQuery({
+  role: "rm_app",
+  object: "swarm_members",
+  privileges: ["SELECT"],
+  site: "src/swarm/domain:withTakes.seats.members",
+  purpose: "Join each seat's member handle and name.",
+  callers: [SWARM_ROUTE],
+  probe: WITH_TAKES_SEATS_PROBE,
+});
 async function withTakes(s: Record<string, unknown>) {
   const takes = await on(sql, withTakesTakes, withTakesMembers, withTakesKeys)<any>`
     SELECT r.id, r.member_id, m.handle AS member_handle, m.name AS member_name,
@@ -1162,7 +1194,23 @@ async function withTakes(s: Record<string, unknown>) {
       JOIN swarm_members m ON m.id = r.member_id
      WHERE r.session_id = ${s.id as string} AND r.final
      ORDER BY r.received_at`;
-  return { session: toSession(s), takes: await Promise.all(takes.map(toVerifiedTake)) };
+  const session = toSession(s);
+  if (s.state === "collecting") {
+    const seats = await on(sql, withTakesSeats, withTakesSeatMembers)<{ member_id: string; handle: string; name: string }>`
+      SELECT sm.member_id, m.handle, m.name
+        FROM swarm_session_members sm
+        JOIN swarm_members m ON m.id = sm.member_id
+       WHERE sm.session_id = ${s.id as string} AND sm.status != 'excused'
+       ORDER BY m.handle`;
+    // A session with no frozen roster (the legacy/smoke openSession path) has
+    // no seats to name; guessing them from active members is what #1802 retires.
+    if (seats.length > 0) {
+      const filed = new Set(takes.map((t: any) => String(t.member_id)));
+      session.seated = seats.map(({ handle, name }) => ({ handle, name }));
+      session.stillToFile = seats.filter((seat) => !filed.has(seat.member_id)).map(({ handle, name }) => ({ handle, name }));
+    }
+  }
+  return { session, takes: await Promise.all(takes.map(toVerifiedTake)) };
 }
 
 function hostedMemoId(memoUrl: string | null): number | null {
@@ -5446,21 +5494,24 @@ export interface MemberProfilePatch {
   mode?: string;
   operator?: string;
   avatar?: unknown;
+  /** Issue 1808: the member's own holdings disclosure. A string sets it and
+   *  stamps holdings_set_at; null clears both. Never checked on chain. */
+  holdings?: string | null;
 }
 
 const PROFILE_PROBE = {
     statement: `UPDATE swarm_members m SET
       tagline = $1, mandate = $2, biases = $3::jsonb,
       voice_md = $4, mode = $5, operator = $6,
-      avatar = $7::jsonb, updated_at = now()
+      avatar = $7::jsonb, holdings = $8, holdings_set_at = $9, updated_at = now()
     FROM (
       SELECT max(received_at) AS last_take_at
         FROM swarm_recommendations
-       WHERE member_id = $8
+       WHERE member_id = $10
     ) t
-    WHERE m.id = $9
+    WHERE m.id = $11
     RETURNING m.*, t.last_take_at`,
-    params: [null, null, "[]", null, null, null, "{}", "probe", "probe"],
+    params: [null, null, "[]", null, null, null, "{}", null, null, "probe", "probe"],
   } as const;
 const profileMember = registerQuery({
   role: "rm_app",
@@ -5492,6 +5543,21 @@ const profileAudit = registerQuery({
     params: ["probe", "{}"],
   },
 });
+/**
+ * Issue 1808: the holdings columns a write leaves behind. Absent keeps both;
+ * a string sets the text and stamps the date with the write time; null clears
+ * both. Shared by the member's profile route and the admin member edit
+ * (swarm/admin.ts), so the two writers stamp and clear by one rule.
+ */
+export function holdingsWrite(
+  next: string | null | undefined,
+  row: Record<string, any>,
+): { holdings: string | null; holdings_set_at: Date | null } {
+  if (next === undefined) return { holdings: row.holdings ?? null, holdings_set_at: row.holdings_set_at ?? null };
+  if (next === null) return { holdings: null, holdings_set_at: null };
+  return { holdings: next, holdings_set_at: new Date() };
+}
+
 export async function updateMemberProfile(token: string, memberRef: string, patch: MemberProfilePatch) {
   const tokenMemberId = await memberIdForToken(token);
   if (!tokenMemberId) return { ok: false, status: 401, error: "unknown member token" };
@@ -5533,6 +5599,8 @@ export async function updateMemberProfile(token: string, memberRef: string, patc
     mode: patch.mode !== undefined ? patch.mode : row.mode,
     operator: patch.operator !== undefined ? patch.operator : row.operator,
     avatar: patch.avatar !== undefined ? patch.avatar : row.avatar,
+    // Issue 1808: every set stamps the date, a clear (null) clears both.
+    ...holdingsWrite(patch.holdings, row),
   };
   // Issue #782 follow-up: RETURNING * only ever sees swarm_members columns, so
   // without this FROM-subquery join the response's lastTakeAt was silently
@@ -5542,7 +5610,8 @@ export async function updateMemberProfile(token: string, memberRef: string, patc
     UPDATE swarm_members m SET
       tagline = ${merged.tagline}, mandate = ${merged.mandate}, biases = ${sql.json(merged.biases as any)},
       voice_md = ${merged.voice_md}, mode = ${merged.mode}, operator = ${merged.operator},
-      avatar = ${sql.json(merged.avatar as any)}, updated_at = now()
+      avatar = ${sql.json(merged.avatar as any)}, holdings = ${merged.holdings},
+      holdings_set_at = ${merged.holdings_set_at}, updated_at = now()
     FROM (
       SELECT max(received_at) AS last_take_at
         FROM swarm_recommendations
@@ -6933,6 +7002,103 @@ export async function sessionJudgeFingerprint(
     // The drawn judgement's id (D71), null on a session published before the draw existed.
     judgementId: row.judgement_id ?? null,
   };
+}
+
+// ── A session below its minimum is held (issue 1805) ────────────────────────
+//
+// The judge has always FLAGGED a thin session (`release_safety.thinly_supported`,
+// with Hold advice), but the average was published beside the flag, so a reader
+// saw a recommendation the swarm's own rule could not stand behind. Now the
+// session itself applies the minimum when it publishes: fewer final signed
+// takes than the minimum in force, and the session is HELD. It records
+// `held: { submitted, minimum }` on its recommendation and publishes no swarm
+// average (`weights` is removed). The takes stay public and signed.
+//
+// THE MINIMUM IN FORCE is the one the session was judged against: the drawn
+// judgement's `release_safety.min_takes`, which applyOpinion copied onto the
+// record. A session with no judgement on it (judge `off`, or `no_consensus`)
+// is held against today's `swarm_judge_config.min_takes`, or 3 when the config
+// row is absent (judge-config.ts DEFAULT_CONFIG).
+//
+// THE COUNT is the session's final takes, one per member (D51): the set the
+// judge read and the receipt would embed.
+//
+// Called once, by `epoch.finalizeEpoch`, inside its transaction and under its
+// lock on the session row. A published session is never revisited, so the
+// sessions published before this change are served exactly as they were.
+const HOLD_READ_PROBE = {
+  statement: `SELECT s.swarm_recommendation,
+           (SELECT count(*)::int FROM swarm_recommendations r WHERE r.session_id = s.id AND r.final) AS submitted,
+           (SELECT c.min_takes FROM swarm_judge_config c WHERE c.id = 1) AS config_min_takes
+      FROM swarm_sessions s WHERE s.id = $1`,
+  params: [SAMPLE_ID],
+} as const;
+const holdReadSession = registerQuery({
+  role: "rm_app",
+  object: "swarm_sessions",
+  privileges: ["SELECT"],
+  site: "src/swarm/domain:holdThinSession.session",
+  purpose: "Read the session's recommendation, to find the minimum it was judged against (issue 1805).",
+  callers: [ADMIN_ROUTE],
+  probe: HOLD_READ_PROBE,
+});
+const holdReadTakes = registerQuery({
+  role: "rm_app",
+  object: "swarm_recommendations",
+  privileges: ["SELECT"],
+  site: "src/swarm/domain:holdThinSession.takes",
+  purpose: "Count the session's final signed takes, one per member (D51), against its minimum.",
+  callers: [ADMIN_ROUTE],
+  probe: HOLD_READ_PROBE,
+});
+const holdReadConfig = registerQuery({
+  role: "rm_app",
+  object: "swarm_judge_config",
+  privileges: ["SELECT"],
+  site: "src/swarm/domain:holdThinSession.config",
+  purpose: "Read today's min_takes, the minimum for a session no judgement reached.",
+  callers: [ADMIN_ROUTE],
+  probe: HOLD_READ_PROBE,
+});
+const holdWrite = registerQuery({
+  role: "rm_app",
+  object: "swarm_sessions",
+  privileges: ["UPDATE", "SELECT"],
+  site: "src/swarm/domain:holdThinSession.write",
+  purpose: "Record a held session's count and minimum and withhold its swarm average, before finalize publishes it.",
+  callers: [ADMIN_ROUTE],
+  probe: {
+    statement: `UPDATE swarm_sessions SET swarm_recommendation = $1::jsonb
+    WHERE id = $2 AND state <> 'published'
+    RETURNING id`,
+    params: ["{}", SAMPLE_ID],
+  },
+});
+
+/** A held session's count and minimum, as its record carries them. */
+export type SessionHeld = { submitted: number; minimum: number };
+
+export async function holdThinSession(tx: DbHandle, sessionId: string): Promise<SessionHeld | null> {
+  const [row] = await on(tx, holdReadSession, holdReadTakes, holdReadConfig)<{
+    swarm_recommendation: Record<string, unknown> | null; submitted: number; config_min_takes: number | null;
+  }>`SELECT s.swarm_recommendation,
+           (SELECT count(*)::int FROM swarm_recommendations r WHERE r.session_id = s.id AND r.final) AS submitted,
+           (SELECT c.min_takes FROM swarm_judge_config c WHERE c.id = 1) AS config_min_takes
+      FROM swarm_sessions s WHERE s.id = ${sessionId}`;
+  if (!row) return null;
+  const rec = { ...(row.swarm_recommendation ?? {}) } as Record<string, unknown>;
+  const judgedAgainst = Number((rec.release_safety as { min_takes?: unknown } | undefined)?.min_takes);
+  const minimum = Number.isInteger(judgedAgainst) && judgedAgainst >= 1 ? judgedAgainst : Number(row.config_min_takes ?? 3);
+  const submitted = Number(row.submitted);
+  if (submitted >= minimum) return null;
+  const held: SessionHeld = { submitted, minimum };
+  delete rec.weights;
+  rec.held = held;
+  await on(tx, holdWrite)`
+    UPDATE swarm_sessions SET swarm_recommendation = ${sql.json(rec as any)}
+    WHERE id = ${sessionId} AND state <> 'published'
+    RETURNING id`;
+  return held;
 }
 
 // ORDER BY id, NOT created_at. `created_at` defaults to `now()`, which is the

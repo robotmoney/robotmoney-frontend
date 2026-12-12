@@ -40,10 +40,27 @@ export interface AllocationBucket {
   [extra: string]: unknown;
 }
 
+// One applied change to the targets in force (issue 1786), as GET
+// /api/dashboards/allocation serves it in `changes`, oldest first. `weights`
+// and `from` map each sleeve key (the `key` of the route's buckets) to its
+// targetPct, the unit the route's `strategy` rows use. `from` is the weights
+// this change replaced, null on the first entry. `signer` names who made the
+// change (`migration 0129`, `seed`, `swarm-update`); `sessionId` is the session
+// it applied, null when no session did.
+export interface AllocationTargetChange {
+  effectiveDate: string; // YYYY-MM-DD
+  weights: Record<string, number>;
+  from: Record<string, number> | null;
+  signer: string;
+  sessionId: string | null;
+}
+
 export interface AllocationFramework {
   asof: string;
   vaultContract: string;
   buckets: AllocationBucket[];
+  // Every applied change to the targets in force, oldest first (issue 1786).
+  changes: AllocationTargetChange[];
 }
 
 // GET /api/dashboards/vault-economics (issue #40) — live Base RPC read of the

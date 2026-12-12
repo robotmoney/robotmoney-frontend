@@ -69,7 +69,7 @@ export const ROUTES = {
     buybacks: "/api/dashboards/buybacks", // GET → token buyback history
     tokenMetrics: "/api/dashboards/token-metrics", // GET → ROBOTMONEY price/supply/marketCap + fee split
     walletSleeves: "/api/dashboards/wallet-sleeves", // GET → per-prop-wallet holdings breakdown
-    allocation: "/api/dashboards/allocation", // GET → admin/swarm-managed strategy+bucket target weights
+    allocation: "/api/dashboards/allocation", // GET → admin/swarm-managed strategy+bucket target weights, and `changes`: every applied target change, oldest first (#1786)
     // Issue #384 (/list "Total Market"): unified agent/coin/vault/wallet table
     // feed + the TotalMarketOverview summary (counts, vault TVL, leaders, RM
     // token). Namespaced under dashboards (public, unauthenticated reads) —
@@ -413,8 +413,8 @@ export const ROUTES = {
   // index answers 503. Lists take ?afterBlock=&afterLogIndex=.
   flow: {
     prefix: "/api/public/flow/", // dispatch prefix for the routes below
-    health: "/api/public/flow/health", // GET → status ok|stale, indexedThrough, ageSeconds
-    vault: "/api/public/flow/vault", // GET → fund, holdings and queue state at the indexed block
+    health: "/api/public/flow/health", // GET → status ok|stale, indexedThrough, ageSeconds, settlement {status ok|late|unknown, lastSettledAt, oldestOpenRequestAt, graceSeconds} (issue 1825)
+    vault: "/api/public/flow/vault", // GET → fund, holdings (symbol, decimals) and queue state at the indexed block; sharePriceUsdc per whole share; inception (first settled deposit) or null
     prices: "/api/public/flow/prices", // GET → settlement prices in chain order
     events: "/api/public/flow/events", // GET → canonical queue and fund logs
     transactions: "/api/public/flow/transactions", // GET ?action=&owner=&amount=&requestId= → unsigned calldata and terms

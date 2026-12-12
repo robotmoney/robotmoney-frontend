@@ -14,6 +14,7 @@ import {
   perfLines,
   rangeChips,
   recordBuckets,
+  signerLabel,
   regimeReading,
   regimeSince,
   riskOnShare,
@@ -151,29 +152,51 @@ const BRIEFED = () => [
   session("2026-11-18", "safe"),
   session("2026-11-29", "hold"),
 ].map((s) => modelSession(s)!);
-const RECORD = () => targetRecord(BRIEFED(), DTO);
+// The record the allocation route serves as `changes` (#1786), oldest first:
+// 95/5/0/0 from 2 Jun, then 50/7/29/14 from 4 Nov, keyed by the route's
+// sleeve keys and in targetPct.
+const CHANGES = [
+  { effectiveDate: "2026-06-02", weights: { "defi-yield": 95, "agent-tokens": 5, "protocol-tokens": 0, rwa: 0 }, from: null, signer: "seed", sessionId: null },
+  {
+    effectiveDate: "2026-11-04",
+    weights: { "defi-yield": 50, "protocol-tokens": 7, rwa: 29, "hard-assets": 14 },
+    from: { "defi-yield": 95, "agent-tokens": 5, "protocol-tokens": 0, rwa: 0 },
+    signer: "migration 0129",
+    sessionId: null,
+  },
+];
+const RECORD = () => targetRecord({ ...DTO, changes: CHANGES });
 
-describe("the target record, from the sessions' briefs", () => {
-  test("each distinct set of weights is a change, dated by its own as-of", () => {
+describe("the target record, from the served `changes` (#1786)", () => {
+  test("each served entry is a change, oldest first, keyed by the page's sleeves, with its signer", () => {
     const r = RECORD();
-    expect(r.map((c) => [c.date, c.source, c.session?.date])).toEqual([["2026-06-02", "asof", "2026-06-13"], ["2026-11-04", "asof", "2026-11-04"]]);
+    expect(r.map((c) => [c.date, c.source, c.signer, c.sessionId, c.session])).toEqual([
+      ["2026-06-02", "record", "seed", null, null],
+      ["2026-11-04", "record", "migration 0129", null, null],
+    ]);
     expect(r[0].from).toBeNull();
     expect(r[1].from).toEqual({ conservative_defi_yield: 95, agent_tokens: 5, protocol_tokens: 0, real_world_assets: 0 });
     expect(r[1].weights).toEqual({ conservative_defi_yield: 50, protocol_tokens: 7, real_world_assets: 29, hard_assets: 14 });
+    // Served out of order, it still reads oldest first.
+    expect(targetRecord({ changes: [...CHANGES].reverse() }).map((c) => c.date)).toEqual(["2026-06-02", "2026-11-04"]);
   });
 
-  test("a brief with no as-of takes the first session's date; served targets newer than every brief close the record", () => {
-    const noAsOf = BRIEFED().map((s) => (s.ref ? { ...s, ref: { ...s.ref, asOf: null } } : s));
-    expect(targetRecord(noAsOf, DTO).map((c) => [c.date, c.source])).toEqual([["2026-06-13", "session"], ["2026-11-04", "session"]]);
-    const onlyOld = BRIEFED().filter((s) => s.date < "2026-11-04");
-    expect(targetRecord(onlyOld, DTO).map((c) => [c.date, c.source])).toEqual([["2026-06-02", "asof"], ["2026-11-04", "served"]]);
+  test("a change a session applied links to that session; signers read as the page words them", () => {
+    const id = "11111111-2222-4333-8444-555555555555";
+    const applied = { effectiveDate: "2026-12-01", weights: { "defi-yield": 55, "protocol-tokens": 7, rwa: 29, "hard-assets": 9 }, from: CHANGES[1].weights, signer: "swarm-update", sessionId: id };
+    const r = targetRecord({ changes: [...CHANGES, applied] });
+    expect(r[2].session).toEqual({ date: "2026-12-01", href: `/swarm/sessions/${id}` });
+    expect(r.map((c) => signerLabel(c.signer))).toEqual(["Seed", "Migration 0129", "Swarm Update"]);
+    expect(signerLabel("")).toBe("–");
   });
 
-  test("a set that returns after another counts again", () => {
-    const back = [...BRIEFED(), modelSession(session("2026-11-30", "hold", "neutral", { referenceAllocation: OLD_REF }))!];
-    expect(targetRecord(back, null).map((c) => [c.date, c.source, c.weights.conservative_defi_yield])).toEqual([
-      ["2026-06-02", "asof", 95], ["2026-11-04", "asof", 50], ["2026-11-30", "session", 95],
-    ]);
+  test("the record is built from `changes` alone: the sessions' briefs (referenceAllocation) are never read", () => {
+    // No record served is no record, whatever the sessions were briefed with.
+    expect(targetRecord(DTO)).toEqual([]);
+    expect(targetRecord({ ...DTO, referenceAllocation: OLD_REF, sessions: BRIEFED() })).toEqual([]);
+    expect(targetRecord(null)).toEqual([]);
+    expect(String(targetRecord)).not.toContain("referenceAllocation");
+    expect(String(targetRecord)).not.toContain(".ref");
   });
 
   test("a closed sleeve keeps its own name and hue, and its move reads as removed", () => {
@@ -196,7 +219,7 @@ describe("the target record, from the sessions' briefs", () => {
     const followed = [...BRIEFED().filter((s) => s.date !== "2026-10-31")];
     expect(updatesNotApplied(followed, RECORD())).toEqual(["2026-11-18"]);
     // An Update that sets the targets itself (#1813) changes them on its own day.
-    const sameDay = [...RECORD(), { date: "2026-11-18", source: "session" as const, weights: { conservative_defi_yield: 48, protocol_tokens: 8, real_world_assets: 28, hard_assets: 16 }, from: RECORD()[1].weights, session: null }];
+    const sameDay = [...RECORD(), { date: "2026-11-18", source: "record" as const, weights: { conservative_defi_yield: 48, protocol_tokens: 8, real_world_assets: 28, hard_assets: 16 }, from: RECORD()[1].weights, session: null }];
     expect(updatesNotApplied(BRIEFED(), sameDay)).toEqual(["2026-10-30"]);
   });
 });

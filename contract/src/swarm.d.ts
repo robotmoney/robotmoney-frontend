@@ -74,6 +74,16 @@ export interface SwarmMember {
   mode: string | null;
   operator: string | null;
   avatar: unknown;
+  /**
+   * The member's own statement of what it holds, tokens or positions, in its
+   * own words (issue 1808). Set by the member's profile route or an admin
+   * member edit. A disclosure only: nothing checks it on chain. Null when the
+   * member has stated nothing. Optional only for payloads produced before
+   * this field existed (the shipped static archive JSON).
+   */
+  holdings?: string | null;
+  /** When `holdings` was last set; null when it is null (issue 1808). */
+  holdingsSetAt?: string | null;
   appliedAt: string | null;
   activatedAt: string | null;
   /**
@@ -376,6 +386,24 @@ export interface SwarmRecommendation {
   release_safety?: SwarmReleaseSafety;
   /** Which judgement the session carries. Present exactly when `release_safety` is. */
   judge?: SwarmRecommendationJudge;
+  /**
+   * Present when the session was HELD (issue 1805): it closed with fewer final
+   * signed takes than the minimum in force for it, so it published no swarm
+   * average (`weights` is absent) and is never read as the subject's latest
+   * recommendation. Its takes stay public and signed. Absent on every session
+   * at or above its minimum, and on every session published before the rule.
+   */
+  held?: SwarmHeld;
+}
+
+/**
+ * A held session's count against its minimum, e.g. `{ submitted: 2, minimum: 3 }`
+ * reads "2 of 3". `minimum` is the `min_takes` the session was judged against,
+ * or `swarm_judge_config.min_takes` when no judgement reached it.
+ */
+export interface SwarmHeld {
+  submitted: number;
+  minimum: number;
 }
 
 /**
@@ -513,6 +541,22 @@ export interface SwarmSession {
   socialDraftId: string | null;
   generatedAt: string;
   takes?: SwarmTake[];
+  /**
+   * Issue #1802. Present only while the session is `collecting` and it has a
+   * frozen roster: every member seated on it (the non-excused
+   * `swarm_session_members` rows publish counts). Absent on every other state,
+   * so a published session reads as it always has; publish then names the
+   * unfiled seats in `swarmRecommendation.absent`.
+   */
+  seated?: SwarmSeat[];
+  /** The `seated` members with no final take in this session, on the same read. */
+  stillToFile?: SwarmSeat[];
+}
+
+/** A seat on a collecting session's public record: handle and display name only. */
+export interface SwarmSeat {
+  handle: string;
+  name: string;
 }
 
 // Light index row served by GET /api/swarm/sessions (default, unless

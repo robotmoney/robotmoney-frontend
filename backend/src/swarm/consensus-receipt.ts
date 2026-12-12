@@ -245,6 +245,9 @@ export type ConsensusReceiptRefusalReason =
   // requested and no eligible consensus was recorded by the deadline. Such a
   // session "is published in that state with no consensus certificate".
   | "no_consensus"
+  // The session was HELD (issue 1805): fewer final takes than its minimum, so
+  // it published no swarm average and no receipt is owed for it.
+  | "session_held"
   | "judgement_not_adopted"
   // The adopted judgement exists and the session took it, but no MODEL wrote
   // it — `source='fallback'`, i.e. the retired template fallback's prose. A receipt is a
@@ -726,6 +729,19 @@ async function loadAssemblyInput(
       "no_consensus",
       `session ${sessionId} was published with judging outcome no_consensus — judging was requested and no eligible consensus was recorded by its deadline, ` +
         "so it is published with no consensus certificate (system-scheduler-spec.md §4.4). A judgement kept after the deadline is a record, not a consensus.",
+    );
+  }
+
+  // ── 1c. THE SESSION WAS HELD ──────────────────────────────────────────────
+  // Finalize held it (issue 1805, domain.holdThinSession): fewer final takes
+  // than the minimum in force, so it published no swarm average. A receipt
+  // attests to the swarm's call, and a held session made none, so none is owed.
+  // receipt-gap.ts and the standing check R8.i read the same `held` record.
+  const held = rec.held as { submitted?: unknown; minimum?: unknown } | undefined;
+  if (held) {
+    throw new ConsensusReceiptRefusal(
+      "session_held",
+      `session ${sessionId} was held: ${String(held.submitted)} of ${String(held.minimum)} final takes, below its minimum, so it published no swarm average and no consensus receipt is owed for it.`,
     );
   }
 

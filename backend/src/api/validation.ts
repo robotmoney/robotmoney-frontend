@@ -487,7 +487,9 @@ export function parseRegisterMember(body: JsonObject | null): {
 }
 
 // ── Self-service member profile (issue #325) ────────────────────────────────
-const PROFILE_KEYS = new Set(["tagline", "mandate", "biases", "voiceMd", "mode", "operator", "avatar"]);
+const PROFILE_KEYS = new Set(["tagline", "mandate", "biases", "voiceMd", "mode", "operator", "avatar", "holdings"]);
+// Issue 1808: the holdings disclosure takes the same bound as `mandate`.
+const HOLDINGS_MAX = 4000;
 const MAX_BIASES = 20;
 
 function optionalBiases(body: JsonObject): string[] | null | undefined {
@@ -584,6 +586,14 @@ export function validateMemberProfile(body: JsonObject | null): ValidationResult
     if (avatar === null) return { ok: false, error: "avatar must be a JSON object (<=5000 serialized chars)" };
     patch.avatar = avatar;
   }
+  // Issue 1808: the one self-service field that takes null. A member that
+  // disclosed what it holds must be able to withdraw the statement, and a
+  // clear also clears its date.
+  if (body.holdings !== undefined) {
+    const r = nullableString(body, "holdings", HOLDINGS_MAX);
+    if (!r.ok) return { ok: false, error: `holdings must be a non-empty string up to ${HOLDINGS_MAX} chars, or null to clear` };
+    patch.holdings = r.value;
+  }
 
   return { ok: true, data: patch };
 }
@@ -621,7 +631,7 @@ export const MEMBER_HANDLE_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const MEMBER_ADMIN_KEYS = new Set([
   "handle", "name", "lens", "contactEmail", "tagline", "mandate",
-  "biases", "voiceMd", "mode", "operator", "avatar",
+  "biases", "voiceMd", "mode", "operator", "avatar", "holdings",
 ]);
 
 // `null` clears the column; a present value must be a non-empty string within
@@ -637,6 +647,7 @@ function nullableString(body: JsonObject, key: string, max: number): FieldResult
 const NULLABLE_TEXT: [keyof MemberAdminPatch, number][] = [
   ["lens", 500], ["tagline", 300], ["mandate", 4000],
   ["voiceMd", 20_000], ["mode", 100], ["operator", 200],
+  ["holdings", HOLDINGS_MAX],
 ];
 
 export function validateMemberAdminPatch(body: JsonObject | null): ValidationResult<MemberAdminPatch> {

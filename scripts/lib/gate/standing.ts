@@ -170,13 +170,18 @@ export function evalQuorum(r: { published: number; badQuorum: number } | undefin
   return r.badQuorum === 0 ? mk("R8.h", title, "PASS", `${r.published} published session(s) show quorum = ${active} active analysts`) : mk("R8.h", title, "FAIL", `${r.badQuorum} of ${r.published} published session(s) have quorum <> ${active}`);
 }
 
-/** R8.i. Every session published since T0 has takes, a judgement and a receipt. */
-export function evalSessionsComplete(r: { published: number; noTakes: number; noJudgement: number; noReceipt: number } | undefined): StandingCheck {
+/**
+ * R8.i. Every session published since T0 has takes, a judgement and a receipt.
+ * A held session (issue 1805: fewer final takes than its minimum) owes no
+ * receipt, so `noReceipt` never counts one; `held` says how many there were.
+ */
+export function evalSessionsComplete(r: { published: number; noTakes: number; noJudgement: number; noReceipt: number; held?: number } | undefined): StandingCheck {
   const title = "published sessions complete";
   if (!r) return mk("R8.i", title, "FAIL", "the query returned no row");
   if (r.published === 0) return mk("R8.i", title, "INFO", "none published since T0 yet");
+  const held = r.held ? ` (${r.held} held below the minimum, which owe no receipt)` : "";
   return r.noTakes + r.noJudgement + r.noReceipt === 0
-    ? mk("R8.i", title, "PASS", `all ${r.published} have takes, a judgement and a receipt`)
+    ? mk("R8.i", title, "PASS", `all ${r.published} have takes, a judgement and a receipt${held}`)
     : mk("R8.i", title, "FAIL", `of ${r.published}: ${r.noTakes} without takes, ${r.noJudgement} without a judgement, ${r.noReceipt} without a receipt`);
 }
 

@@ -3181,6 +3181,11 @@ behind it is arithmetic against a recorded threshold
 OVER whatever the model said. The model may add concerns; it may not talk a
 two-take session into looking well supported.
 
+**Amended by [D101](#d101) (issue 1771).** Above `min_takes` the published
+advice is the model's own `safe` or `hold`. A concern the model lists is
+published beside the advice and no longer turns its `safe` into `hold`. Thin
+support still overrides the call.
+
 **Rejected alternatives.**
 
 - **Let the judge author or adjust weights.** Explicitly rejected. It is a v1+
@@ -6987,6 +6992,23 @@ This amendment replaces items 2, 3, 9 and 10, and the first rejection, for the p
 **Why.** Under `v5` the field named `composite` held a rank. The home dial printed 0.02 as the composite on a day whose panel mean was 0.32, and the copy said the composite averages the three panels. The audit found no calculation bug: the mix-up was naming.
 
 **Rejected.** A new stored column or a backfill: every frozen artifact would change, or two copies of one figure would drift. Reusing `compositePercentile` for the rank: a different window under `v3` and `v4`. Moving the label cut in the same change: an owner decision (item 6).
+
+## D101 — The judge's published advice is its own call; only thin support overrides it (issue 1771; amends D42's release rule)
+
+**Status:** proposed. Drafted by the agent with issue 1771 (pr 1840) from Linear RM-222. The owner's open question (should any concern kind override the call?) takes the default: none does. `backend/src/swarm/judge.ts` (`releaseSafety()`, `parseJudgeResponse()`), `backend/tests/swarm-judge.test.ts`, `backend/tests/swarm-judgement-records.test.ts`, [`docs/technical/committee-to-chain.md`](technical/committee-to-chain.md).
+
+**Decision.**
+
+1. **The advice is the model's call.** At or above `min_takes`, `release_safety.release` is the `safe` or `hold` the model answered.
+2. **Concerns ride beside the advice.** Every concern the model lists is stored and served, whatever the advice. A concern does not turn `safe` into `hold`.
+3. **A bare hold is still explained.** A model `hold` with no concern carries "Judge withheld release without naming a specific concern."
+4. **Thin support still overrides.** Below `min_takes` the advice is `hold`, `thinly_supported` is true, and the thin-support concern comes first, as D42 says.
+5. **Stored judgements are not rewritten.** A row keeps the `release_safety` it was stored with. Reads serve the stored object and never re-parse it.
+6. **The judge prompt is unchanged.** `JUDGE_PROMPT_TEMPLATE` and so `JUDGE_PROMPT_HASH` stay as they are.
+
+**Why.** D42's rule set `hold` whenever any concern was listed. The model's own `release` was validated and then dropped. Readers saw a rationale that recommends release under "Advice: Hold": from 13 to 25 Nov 2026 the judge advised Hold on 10 of 13 model portfolio sessions.
+
+**Rejected.** Letting some concern kinds override the call: no kind is defined, and the owner has not named one. Changing the prompt to say concerns may accompany `safe`: it moves the prompt hash every judgement row records, for no change in what is parsed.
 
 ## D102 — Each judge concern names the views it is about; the signed receipt keeps concern text only (issue 1803)
 
