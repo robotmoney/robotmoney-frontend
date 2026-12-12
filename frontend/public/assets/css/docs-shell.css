@@ -7,7 +7,7 @@ body:has(.docs-shell) .footer { display: none !important; }
 
 .docs-shell {
   max-width: 1440px; margin: 0 auto; padding: 0 1.5rem;
-  display: grid; grid-template-columns: 1fr; gap: 0 2rem;
+  display: grid; grid-template-columns: minmax(0,1fr); gap: 0 2rem;
   color: var(--color-text); font-family: var(--font-sans);
 }
 /* Neutralize per-view centering/top-padding so the grid controls layout. */
