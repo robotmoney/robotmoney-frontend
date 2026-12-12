@@ -22,10 +22,16 @@
 --
 -- No backfill: the series starts at the first hour the job writes.
 --
--- The table is created only when absent; the triggers are dropped IF EXISTS
--- before they are created; the schedule row is inserted ON CONFLICT DO
--- NOTHING. The guard function is a plain CREATE FUNCTION, as 0060's is: the
--- append-only test pins that statement.
+-- Every statement is safe to run twice: the operator baseline applies the
+-- newest pending file over a schema that may already carry it. The table is
+-- created only when absent; the guard function is created only when absent
+-- (a plain CREATE FUNCTION inside an IF, as the append-only test pins that
+-- statement and a later replace of a guard body is refused); the triggers are
+-- dropped IF EXISTS before they are created; the schedule row is inserted ON
+-- CONFLICT DO NOTHING. The schedule insert runs only where 0034's
+-- catchup_policy column exists, as 0125 does: the v0.3.0 preflight test
+-- replays every later file onto a v0.2.2 baseline that lacks it, and seed()
+-- adds the row on boot there.
 CREATE TABLE IF NOT EXISTS flow_vault_samples (
   fund_address text NOT NULL CHECK (fund_address ~ '^0x[0-9a-f]{40}$'),
   sample_hour timestamptz NOT NULL,
@@ -43,6 +49,9 @@ CREATE TABLE IF NOT EXISTS flow_vault_samples (
 
 COMMENT ON TABLE flow_vault_samples IS 'Append-only hourly samples of rmFUND at the indexed block: net assets, supply, whole-share price and holding weights (issue 1788).';
 
+DO $create$
+BEGIN
+  IF to_regprocedure('public.rm_flow_vault_samples_immutable()') IS NULL THEN
 CREATE FUNCTION public.rm_flow_vault_samples_immutable() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
 BEGIN
@@ -50,6 +59,9 @@ BEGIN
     USING ERRCODE = 'feature_not_supported';
 END;
 $fn$;
+  END IF;
+END;
+$create$;
 REVOKE ALL ON FUNCTION public.rm_flow_vault_samples_immutable() FROM PUBLIC;
 
 DO $$
@@ -72,6 +84,15 @@ REVOKE ALL ON flow_vault_samples FROM PUBLIC, rm_worker;
 GRANT SELECT, INSERT ON flow_vault_samples TO rm_app;
 GRANT SELECT ON flow_vault_samples TO rm_readonly;
 
-INSERT INTO job_schedules (kind, cron, payload, timezone, enabled, catchup_policy)
-VALUES ('flow.vault_sample', '0 * * * *', '{}'::jsonb, 'UTC', true, 'latest-only')
-ON CONFLICT (kind, cron) DO NOTHING;
+DO $schedule$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = 'job_schedules' AND column_name = 'catchup_policy'
+  ) THEN
+    INSERT INTO job_schedules (kind, cron, payload, timezone, enabled, catchup_policy)
+    VALUES ('flow.vault_sample', '0 * * * *', '{}'::jsonb, 'UTC', true, 'latest-only')
+    ON CONFLICT (kind, cron) DO NOTHING;
+  END IF;
+END;
+$schedule$;
