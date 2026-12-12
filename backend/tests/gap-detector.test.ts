@@ -151,6 +151,23 @@ test("gap-detector: hourly cadence — an interior hour gap and a stale head cla
   });
 });
 
+// Issue 1788: rmFUND's hourly samples are a registered class C series, and a
+// missed hour is listed in its gap report.
+test("gap-detector: flow_vault_samples is hourly, class C, and its report lists a missing hour", async () => {
+  const def = SERIES_REGISTRY.find((s) => s.key === "flow_vault_samples");
+  expect(def).toMatchObject({ table: "flow_vault_samples", dateColumn: "sample_hour", cadence: "hourly", remediationClass: "C" });
+  await sql.begin(async (tx) => {
+    await tx`CREATE TEMP TABLE flow_vault_samples (sample_hour timestamptz) ON COMMIT DROP`;
+    for (const hour of [0, 1, 3]) {
+      await tx`INSERT INTO flow_vault_samples (sample_hour) VALUES (${`2026-12-01T${String(hour).padStart(2, "0")}:00:00Z`}::timestamptz)`;
+    }
+    const report = await detectGaps({ ...def!, seriesStart: "2026-12-01T00:00:00Z" }, tx, new Date("2026-12-01T03:30:00Z"));
+    expect(report.interiorGaps).toEqual(["2026-12-01T02:00:00.000Z"]);
+    expect(report.headDate).toBe("2026-12-01T03:00:00.000Z");
+    expect(report.staleHead).toBe(false);
+  });
+});
+
 // issue #614 AC3: "The detector covers wallet, sleeve, vault, projects-daily,
 // research_signals and raw_indicator_history — not only the AUM series."
 // Read-only against the REAL registry/tables (no fixture, no truncation —
@@ -165,6 +182,7 @@ test("gap-detector: the registry covers every series named in AC3, and detectAll
     "wallet_sleeve_samples",
     "vault_share_price_history",
     "vault_adapter_samples",
+    "flow_vault_samples",
     "daily_coin_snapshots",
     "daily_agent_snapshots",
     "daily_wallet_snapshots",

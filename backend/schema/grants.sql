@@ -46,7 +46,9 @@ DECLARE
     'rm_analytics_overwrite_event_immutable()', 'rm_analytics_run_ledger_immutable()',
     'rm_capture_analytics_overwrite()', 'rm_source_ledger_immutable()',
     -- 0140 (issue 1786): the target change record's refusal and write triggers.
-    'rm_allocation_target_changes_immutable()', 'rm_record_allocation_target_change()'
+    'rm_allocation_target_changes_immutable()', 'rm_record_allocation_target_change()',
+    -- 0143 (issue 1788): the fund sample table's refusal trigger.
+    'rm_flow_vault_samples_immutable()'
   ];
   fn text;
   -- Tables a later migration narrowed on purpose; the sweep below must not hand them
@@ -112,7 +114,9 @@ DECLARE
     'pipeline_ingest_receipts',
     -- 0109's evidence copies, which rm_app writes since 0126 (issue 1034, D75):
     -- a replaced sample's evidence row is written once and never changed.
-    'wallet_balance_sample_evidence', 'wallet_sleeve_sample_evidence'
+    'wallet_balance_sample_evidence', 'wallet_sleeve_sample_evidence',
+    -- 0143 (issue 1788): an hourly fund sample is written once and never changed.
+    'flow_vault_samples'
   ];
   rel record;
   usurped text;

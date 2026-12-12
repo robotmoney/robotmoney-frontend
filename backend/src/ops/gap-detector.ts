@@ -95,6 +95,23 @@ const read_vault_adapter_samples_app = registerQuery({
 });
 
 
+const read_flow_vault_samples_app = registerQuery({
+  role: "rm_app",
+  object: "flow_vault_samples",
+  privileges: ["SELECT"],
+  site: "src/ops/gap-detector:detectGaps.flow_vault_samples.app",
+  purpose: "Read the distinct persisted slots of the flow_vault_samples series for the gap report.",
+  callers: ["src/api/routes/admin", "src/api/routes/analytics", "src/api/routes/pipeline"],
+  probe: {
+    statement: `SELECT DISTINCT sample_hour::timestamptz AS slot
+      FROM flow_vault_samples
+     WHERE sample_hour::timestamptz >= $1
+     ORDER BY slot`,
+    params: ["2000-01-01T00:00:00Z"],
+  },
+});
+
+
 const read_daily_coin_snapshots_app = registerQuery({
   role: "rm_app",
   object: "daily_coin_snapshots",
@@ -236,6 +253,12 @@ const SLOT_READERS: Readonly<Record<string, SlotReader>> = {
   vault_adapter_samples: (db, since) => on(db, read_vault_adapter_samples_app)<SlotRow>`
     SELECT DISTINCT sample_hour::timestamptz AS slot
       FROM vault_adapter_samples
+     WHERE sample_hour::timestamptz >= ${since}
+     ORDER BY slot
+  `,
+  flow_vault_samples: (db, since) => on(db, read_flow_vault_samples_app)<SlotRow>`
+    SELECT DISTINCT sample_hour::timestamptz AS slot
+      FROM flow_vault_samples
      WHERE sample_hour::timestamptz >= ${since}
      ORDER BY slot
   `,

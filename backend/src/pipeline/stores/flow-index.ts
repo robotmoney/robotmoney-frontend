@@ -46,3 +46,38 @@ export async function flowInception(db: RegistryDb, chainId: number, queue: stri
   if (!row || !/^0x[0-9a-fA-F]{64}/.test(row.data) || typeof row.topics[1] !== "string") return null;
   return { block: Number(row.block_number), time: row.block_time.toISOString(), transactionHash: row.transaction_hash, settlementId: BigInt(row.topics[1]).toString(), sharePrice: BigInt(row.data.slice(0, 66)) };
 }
+
+// Issue 1788: rmFUND's hourly samples. One row per (fund, UTC hour of the
+// indexed block), written once: a retried or overlapping run in the same hour
+// writes nothing. The table refuses UPDATE and DELETE (migration 0143).
+const insertVaultSample = registerQuery({ role: "rm_app", object: "flow_vault_samples", privileges: ["SELECT", "INSERT"], site: "src/pipeline/stores/flow-index:recordVaultSample", purpose: "Record the fund's hourly sample once per UTC hour.", callers: ["src/api/routes/pipeline"], probe: { statement: "INSERT INTO flow_vault_samples (fund_address, sample_hour, block_number, block_hash, block_time, nav_usdc, total_shares, share_decimals, share_price_usdc, weights_bps) SELECT $1, to_timestamp($2), $3, $4, to_timestamp($5), $6::numeric, $7::numeric, $8::smallint, $9::numeric, $10::jsonb WHERE false ON CONFLICT (fund_address, sample_hour) DO NOTHING RETURNING sample_hour", params: ["0x0000000000000000000000000000000000000001", 0, 1, "0xprobe", 0, "1", "1", 24, "1", "{}"] } });
+const readVaultHistory = registerQuery({ role: "rm_app", object: "flow_vault_samples", privileges: ["SELECT"], site: "src/pipeline/stores/flow-index:vaultHistory", purpose: "Serve the fund's last sample of each UTC day, oldest first.", callers: ["src/api/routes/flow-vault"], probe: { statement: "SELECT DISTINCT ON (day) day, nav_usdc, share_price_usdc, weights_bps FROM (SELECT to_char(sample_hour AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, sample_hour, nav_usdc::text AS nav_usdc, share_price_usdc::text AS share_price_usdc, weights_bps FROM flow_vault_samples WHERE fund_address = $1) s ORDER BY day, sample_hour DESC", params: ["0x0000000000000000000000000000000000000001"] } });
+
+/** One hourly sample as the worker sends it; amounts are base-unit decimal strings. */
+export interface FlowVaultSampleRow {
+  fund: string;
+  blockNumber: number;
+  blockHash: string;
+  /** Block time, unix seconds. The sample's hour is this time truncated to the UTC hour. */
+  blockTime: number;
+  navUsdc: string;
+  totalShares: string;
+  shareDecimals: number | null;
+  sharePriceUsdc: string | null;
+  weights: Record<string, number>;
+}
+
+/** Record one sample for the bound fund. Returns false when its hour already holds one. */
+export async function flowRecordVaultSample(tx: RegistryDb, chainId: number, sample: FlowVaultSampleRow): Promise<boolean> {
+  const fund = sample.fund.toLowerCase();
+  const bound = await flowDeployment(tx, chainId);
+  if (bound?.fund_address !== fund) throw new Error("flow index is bound to a different fund");
+  const hour = Math.floor(sample.blockTime / 3600) * 3600;
+  const rows = await on(tx, insertVaultSample)`INSERT INTO flow_vault_samples (fund_address, sample_hour, block_number, block_hash, block_time, nav_usdc, total_shares, share_decimals, share_price_usdc, weights_bps) VALUES (${fund}, to_timestamp(${hour}), ${sample.blockNumber}, ${sample.blockHash}, to_timestamp(${sample.blockTime}), ${sample.navUsdc}::numeric, ${sample.totalShares}::numeric, ${sample.shareDecimals}::smallint, ${sample.sharePriceUsdc}::numeric, ${tx.json(sample.weights)}::jsonb) ON CONFLICT (fund_address, sample_hour) DO NOTHING RETURNING sample_hour`;
+  return rows.length === 1;
+}
+
+/** The fund's last sample of each UTC day, oldest first. A day with no sample has no row. */
+export async function flowVaultHistory(db: RegistryDb, fund: string): Promise<{ day: string; nav_usdc: string; share_price_usdc: string | null; weights_bps: Record<string, number> }[]> {
+  return on(db, readVaultHistory)<{ day: string; nav_usdc: string; share_price_usdc: string | null; weights_bps: Record<string, number> }>`SELECT DISTINCT ON (day) day, nav_usdc, share_price_usdc, weights_bps FROM (SELECT to_char(sample_hour AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, sample_hour, nav_usdc::text AS nav_usdc, share_price_usdc::text AS share_price_usdc, weights_bps FROM flow_vault_samples WHERE fund_address = ${fund.toLowerCase()}) s ORDER BY day, sample_hour DESC`;
+}

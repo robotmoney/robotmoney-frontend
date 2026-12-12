@@ -787,6 +787,7 @@ export const EXCLUDED_ROUTES: Record<string, string> = {
   [ROUTES.flow.health]: FLOW_NOT_LIVE,
   [ROUTES.flow.vault]: FLOW_NOT_LIVE,
   [ROUTES.flow.vaultRebalances]: FLOW_NOT_LIVE,
+  [ROUTES.flow.vaultHistory]: FLOW_NOT_LIVE,
   [ROUTES.flow.prices]: FLOW_NOT_LIVE,
   [ROUTES.flow.events]: FLOW_NOT_LIVE,
   [ROUTES.flow.transactions]: FLOW_NOT_LIVE,

@@ -116,6 +116,13 @@ degrade rules) those feeds were built against is the
   `provenance` (`'live' | 'stub' | 'stale' | 'seed'`); an adapter whose batched
   `totalAssets()` sub-call reverted, returned empty, or could not be read at all
   persists no row, leaving the previous sample intact.
+- **`flow_vault_samples`** (issue 1788, migration `0143_flow_vault_samples.sql`)
+  — rmFUND's hourly samples: one row per `(fund_address, sample_hour)`, written
+  once by the hourly `flow.vault_sample` job
+  (`backend/src/worker/handlers/flow-vault-sample.ts`) at the newest indexed
+  checkpoint, and never changed. `GET /api/public/flow/vault/history` serves the
+  last sample of each UTC day (`docs/technical/dapp-flow-api.md`, "Vault
+  history").
 - **`GET /api/dashboards/vault-economics`** (`ROUTES.dashboards.vaultEconomics`,
   `backend/src/api/routes/dashboards.ts`) returns
   `{ asOf, stale, source, tvlUsd, sharePrice, totalShares, idleUsdc, apy7d, adapters }`

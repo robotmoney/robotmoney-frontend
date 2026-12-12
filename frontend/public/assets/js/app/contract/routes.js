@@ -416,6 +416,7 @@ export const ROUTES = {
     health: "/api/public/flow/health", // GET → status ok|stale, indexedThrough, ageSeconds, settlement {status ok|late|unknown, lastSettledAt, oldestOpenRequestAt, graceSeconds} (issue 1825)
     vault: "/api/public/flow/vault", // GET → fund, holdings (symbol, decimals) and queue state at the indexed block; sharePriceUsdc per whole share; inception (first settled deposit) or null; state (deposit pause, issue 1789)
     vaultRebalances: "/api/public/flow/vault/rebalances", // GET → the fund's rebalances, newest first (issue 1789)
+    vaultHistory: "/api/public/flow/vault/history", // GET → one reading per UTC day, oldest first: price (USDC per whole share), nav (USDC), weights (bps by holding index, plus idle); a day with no sample is left out (issue 1788)
     prices: "/api/public/flow/prices", // GET → settlement prices in chain order
     events: "/api/public/flow/events", // GET → canonical queue and fund logs
     transactions: "/api/public/flow/transactions", // GET ?action=&owner=&amount=&requestId= → unsigned calldata and terms
