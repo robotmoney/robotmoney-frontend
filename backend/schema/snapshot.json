@@ -143,7 +143,8 @@
     "0139_swarm_member_holdings.sql",
     "0140_allocation_target_changes.sql",
     "0141_only_model_portfolio_convenes.sql",
-    "0142_flow_vault_samples.sql"
+    "0142_allocation_bucket_switch_date.sql",
+    "0143_flow_vault_samples.sql"
   ],
   "exclusions": {
     "roles": [
@@ -156,7 +157,7 @@
       "plpgsql"
     ]
   },
-  "contentHash": "05fd4c1ddb58600fa6d9cc8b9c289deabcc5a8bb99f55e673545d03cdf951d20",
+  "contentHash": "697e40c7795f6c971b14fc1966e2b3d3662ad4ce360f767ed9c72d966f5732be",
   "fingerprint": {
     "column public.admin_credential.claimed_at": {
       "type": "timestamp with time zone",
@@ -388,6 +389,10 @@
       "notnull": "no"
     },
     "column public.allocation_framework.asof": {
+      "type": "date",
+      "notnull": "no"
+    },
+    "column public.allocation_framework.bucket_switch_date": {
       "type": "date",
       "notnull": "no"
     },

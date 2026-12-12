@@ -795,8 +795,16 @@ CREATE TABLE public.allocation_framework (
     asof date,
     vault_contract text,
     buckets jsonb DEFAULT '[]'::jsonb NOT NULL,
+    bucket_switch_date date,
     CONSTRAINT allocation_framework_id_check CHECK ((id = 1))
 );
+
+
+--
+-- Name: COLUMN allocation_framework.bucket_switch_date; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.allocation_framework.bucket_switch_date IS 'The day the session bucket list switched to Hard Assets (issue 1496). Fixed: an applied Update moves asof, never this (issue 1813).';
 
 
 --

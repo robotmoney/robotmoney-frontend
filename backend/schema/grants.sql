@@ -47,7 +47,7 @@ DECLARE
     'rm_capture_analytics_overwrite()', 'rm_source_ledger_immutable()',
     -- 0140 (issue 1786): the target change record's refusal and write triggers.
     'rm_allocation_target_changes_immutable()', 'rm_record_allocation_target_change()',
-    -- 0142 (issue 1788): the fund sample table's refusal trigger.
+    -- 0143 (issue 1788): the fund sample table's refusal trigger.
     'rm_flow_vault_samples_immutable()'
   ];
   fn text;
@@ -115,7 +115,7 @@ DECLARE
     -- 0109's evidence copies, which rm_app writes since 0126 (issue 1034, D75):
     -- a replaced sample's evidence row is written once and never changed.
     'wallet_balance_sample_evidence', 'wallet_sleeve_sample_evidence',
-    -- 0142 (issue 1788): an hourly fund sample is written once and never changed.
+    -- 0143 (issue 1788): an hourly fund sample is written once and never changed.
     'flow_vault_samples'
   ];
   rel record;

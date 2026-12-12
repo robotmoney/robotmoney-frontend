@@ -472,7 +472,7 @@ export const LEDGER_IMMUTABLE_FAMILIES: readonly LedgerImmutableFamily[] = [
   {
     // Issue 1788: rmFUND's hourly samples. A sample is written once per hour
     // and never changed; the history route serves them as recorded.
-    migration: "0142_flow_vault_samples.sql",
+    migration: "0143_flow_vault_samples.sql",
     functionName: "rm_flow_vault_samples_immutable",
     messagePrefix: "flow vault samples are immutable",
     statementSuffix: "_immutable",

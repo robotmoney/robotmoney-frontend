@@ -671,8 +671,12 @@ function stableJson(value: unknown): string {
  *   4. That judgement was formed over THIS take set (`inputs_digest` rebuild).
  *
  * Each is a named refusal that reaches the operator, never a silent best guess.
+ *
+ * Exported so a test can assemble a session's receipt in two database states
+ * without storing it (issue 1813: an applied Update leaves the bytes as they
+ * were).
  */
-async function loadAssemblyInput(
+export async function loadAssemblyInput(
   sessionId: string,
   createdAt: Date,
 ): Promise<ConsensusReceiptAssemblyInput & { judgementId: string; sessionVersion: number }> {

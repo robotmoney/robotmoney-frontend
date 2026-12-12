@@ -116,7 +116,7 @@ degrade rules) those feeds were built against is the
   `provenance` (`'live' | 'stub' | 'stale' | 'seed'`); an adapter whose batched
   `totalAssets()` sub-call reverted, returned empty, or could not be read at all
   persists no row, leaving the previous sample intact.
-- **`flow_vault_samples`** (issue 1788, migration `0142_flow_vault_samples.sql`)
+- **`flow_vault_samples`** (issue 1788, migration `0143_flow_vault_samples.sql`)
   — rmFUND's hourly samples: one row per `(fund_address, sample_hour)`, written
   once by the hourly `flow.vault_sample` job
   (`backend/src/worker/handlers/flow-vault-sample.ts`) at the newest indexed
