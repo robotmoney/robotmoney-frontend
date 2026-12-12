@@ -413,7 +413,7 @@ export const ROUTES = {
   // index answers 503. Lists take ?afterBlock=&afterLogIndex=.
   flow: {
     prefix: "/api/public/flow/", // dispatch prefix for the routes below
-    health: "/api/public/flow/health", // GET → status ok|stale, indexedThrough, ageSeconds
+    health: "/api/public/flow/health", // GET → status ok|stale, indexedThrough, ageSeconds, settlement {status ok|late|unknown, lastSettledAt, oldestOpenRequestAt, graceSeconds} (issue 1825)
     vault: "/api/public/flow/vault", // GET → fund, holdings and queue state at the indexed block
     prices: "/api/public/flow/prices", // GET → settlement prices in chain order
     events: "/api/public/flow/events", // GET → canonical queue and fund logs

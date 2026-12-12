@@ -24,7 +24,9 @@ test("with the FLOW settings empty every flow route is dormant and makes no RPC 
     process.env.FLOW_FUND_ADDRESS = "";
     const health = await handleFlowHealth(get("/api/public/flow/health"), "9.9.9.1");
     expect(health.status).toBe(200);
-    expect(await health.json()).toMatchObject({ status: "idle", enabled: false, reason: "flow index is not configured" });
+    const healthBody = await health.json();
+    expect(healthBody).toMatchObject({ status: "idle", enabled: false, reason: "flow index is not configured" });
+    expect(healthBody).not.toHaveProperty("settlement");
     const data: Response[] = [
       await handleFlowVault(get("/v"), "9.9.9.2"),
       await handleFlowPosition(get("/p"), owner, "9.9.9.3"),
