@@ -17,7 +17,11 @@ are not yet implemented. The worker discovers the first block containing code at
 stores those floors using the existing address-floor cache. An optional
 `FLOW_INDEX_DEPLOY_BLOCK` overrides the earliest block; an operator supplying
 it must ensure it is no later than any configured deployment. The `flow.index` job is
-seeded disabled and must be enabled after deployment configuration is installed.
+enabled by migration 0138 (issue 1787). Without the two addresses it logs one idle
+line and does nothing. The deployed values are rmFUND's proxies: queue
+`0xbb414d1536fef6c240e984a24f777ca0958e5439`, fund
+`0xb2c17a384b6fc03d96d77f39e016ad7b9e34af2b`. The release runbook writes them to
+the host's `~/.env`.
 The analytics worker claims `flow.%` jobs in a second drain loop of its own
 (lane `flow`), so a long wallet backfill on its main loop never starves the
 per-minute index.
