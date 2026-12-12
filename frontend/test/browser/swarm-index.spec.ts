@@ -671,8 +671,15 @@ test("the model portfolio's session in progress holds the live strip; a retired 
   await page.route("**/api/swarm/subjects/robotmoney-allocation", (route) =>
     route.fulfill(json({ id: "robotmoney-allocation", name: "Robot Money Model Portfolio", operator: "Robot Money", source: { type: "framework" } })));
   const closes = new Date(Date.now() + 6 * 3600_000).toISOString();
-  await page.route("**/api/swarm/sessions*", (route) =>
+  // The model portfolio's next session, as the route serves it for that
+  // subject alone (#1831). Not the collecting row's close, so the strip is
+  // seen to read the served value; the swarm-wide value is another subject's.
+  const served = new Date(Date.now() + 7 * 3600_000).toISOString();
+  await page.route(/\/api\/swarm\/sessions\?.*subject=robotmoney-allocation/, (route) =>
+    route.fulfill(json({ sessions: [], nextCursor: null, nextSessionAt: closes, subjectNextSessionAt: served })));
+  await page.route(/\/api\/swarm\/sessions\?(?!.*subject=)/, (route) =>
     route.fulfill(json({
+      nextSessionAt: closes,
       sessions: [
         { ...allocSession("sess-live", "2026-11-30", null), state: "collecting", publishedAt: null, windowClosesAt: closes, takeCount: 5 },
         // A newer session on a retired subject: it convenes, but the strip
@@ -715,12 +722,12 @@ test("the model portfolio's session in progress holds the live strip; a retired 
   await expect(page.locator(".rr-meta__i", { hasText: /^Analysts/ })).toHaveText("Analysts 9");
   await expect(page.locator(".rr-meta__i", { hasText: /^Judges/ })).toHaveText("Judges 1");
   // And its two dates (9 Dec): the latest published session, and the model
-  // portfolio's next, which opens as the one collecting closes. The retired
-  // subject's later close is not it.
+  // portfolio's next, as the sessions route serves it for that subject
+  // (#1831). Neither the swarm-wide value nor the retired subject's close.
   const latest = page.locator(".rr-meta__i", { hasText: /^Latest session/ });
   await expect(latest).toHaveText("Latest session Nov 29, 2026");
   await expect(latest.locator("a")).toHaveAttribute("href", "/swarm/sessions/sess-29");
-  const at = new Date(closes);
+  const at = new Date(served);
   const day = at.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
   const hm = at.toISOString().slice(11, 16);
   await expect(page.locator(".rr-meta__i", { hasText: /^Next session/ })).toHaveText(`Next session ${day}, ${hm} UTC`);
@@ -738,6 +745,8 @@ test("with no model portfolio session collecting, the facts row shows no next se
       sessions: [allocSession("sess-29", "2026-11-29", avgRec("hold", { conservative_defi_yield: 0.5, protocol_tokens: 0.07, real_world_assets: 0.29, hard_assets: 0.14 }))],
       // Served for whichever subject convenes next: never shown as the model portfolio's.
       nextSessionAt: new Date(Date.now() + 3600_000).toISOString(),
+      // The model portfolio's own (#1831): none open.
+      ...(new URL(route.request().url()).searchParams.get("subject") === "robotmoney-allocation" ? { subjectNextSessionAt: null } : {}),
       nextCursor: null,
     })));
   await page.goto("/swarm");

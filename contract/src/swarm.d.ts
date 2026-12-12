@@ -703,6 +703,15 @@ export interface SwarmSessionListResponse {
    * every page (including `?full=1`), not just the first.
    */
   nextSessionAt: string | null;
+  /**
+   * The next session of the ONE subject named by `?subject=` (#1831): the
+   * earliest `windowClosesAt` among that subject's own `collecting` sessions.
+   * `nextSessionAt` can name another subject's window; this cannot.
+   *
+   * Present only when `subject` is given. Then it is null (present, never
+   * omitted) when that subject has no open window.
+   */
+  subjectNextSessionAt?: string | null;
 }
 
 // GET /api/swarm/members/:id/takes response row (issue #243) — a single
