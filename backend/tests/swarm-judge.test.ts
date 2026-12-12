@@ -44,7 +44,7 @@ import { handleSwarmAdmin } from "../src/api/routes/swarm-admin.ts";
 import { useCleanDatabasePerTest } from "./support/clean-db.ts";
 import { fixtureDb } from "./support/fixture-db.ts";
 import {
-  canonicalizeDigestInputs, DIGEST_SCHEME, inputsDigest, JUDGE_PROMPT_HASH, parseJudgeResponse, REASON_MAX_CHARS, renderJudgePrompt,
+  canonicalizeDigestInputs, DIGEST_SCHEME, inputsDigest, JUDGE_PROMPT_HASH, JUDGE_PROMPT_TEMPLATE, parseJudgeResponse, REASON_MAX_CHARS, renderJudgePrompt,
   UNTRUSTED_INPUTS_BEGIN, UNTRUSTED_INPUTS_END,
   type JudgeInput,
 } from "../src/swarm/judge.ts";
@@ -351,9 +351,51 @@ test("a judgement signed over a DIFFERENT take set is refused as stale — the d
 });
 
 // v0.5.1 to v0.5.4 recorded 7765d57e… (one position per member per
-// disagreement). Issue 1803 moved it: each concern names the views it is about.
-test("JUDGE_PROMPT_HASH equals the value recorded since each concern names its views (issue 1803)", () => {
-  expect(JUDGE_PROMPT_HASH).toBe("34f570e0336bce83cb2659842462a2d748512a5570b8464173d71fa6a59b0e2a");
+// disagreement). Issue 1803 moved it to 34f570e0… (each concern names the views
+// it is about). Issue 1696 moved it again: a sourced, dated outside figure
+// counts as evidence.
+test("JUDGE_PROMPT_HASH equals the value recorded since a sourced, dated outside figure counts as evidence (issue 1696)", () => {
+  expect(JUDGE_PROMPT_HASH).toBe("9f0ac1d402b5011e0461288cee9854e190c69ee97ff4532ebd68f78c547f21da");
+});
+
+// ── A member's own sourced, dated figure is evidence (issue 1696) ───────────
+
+const SOURCED_FIGURE_BODY = "TVL 41.2M per DefiLlama, as of 2026-11-14";
+const sourcedFigureInput: JudgeInput = {
+  sessionId: "s-1696", date: "2026-11-14", subjectId: "vault", subjectLabel: "Vault",
+  brief: { question: "Hold or add?" }, minTakes: 3, byStance: { bullish: 1 }, meanConfidence: 0.6, regimeSummary: null,
+  takes: [{ member_id: "m1", member_name: "M1", revision: 1, stance: "bullish", confidence: 0.6, body: SOURCED_FIGURE_BODY }],
+};
+
+test("the judge prompt counts a sourced, dated outside figure as evidence and keeps its other rules (issue 1696)", () => {
+  expect(JUDGE_PROMPT_TEMPLATE).toContain("counts as evidence when the take names its source and date");
+  expect(JUDGE_PROMPT_TEMPLATE).toContain("A figure a take brings from outside the brief counts as evidence when the take names its source and date.");
+  // An unsourced figure is still a concern.
+  expect(JUDGE_PROMPT_TEMPLATE).toContain("A figure with no named source and date is not evidence: raise it as a concern about that member's view.");
+  // The weights-versus-argument check is unchanged.
+  expect(JUDGE_PROMPT_TEMPLATE).toContain("decide whether those numbers hold together with the");
+  expect(JUDGE_PROMPT_TEMPLATE).toContain("JUDGE COHERENCE, WHICH IS THE PART ARITHMETIC CANNOT DO.");
+  // The judge still authors no numbers of its own.
+  expect(JUDGE_PROMPT_TEMPLATE).toContain("You must not output any weight, allocation, percentage");
+  expect(JUDGE_PROMPT_TEMPLATE).toContain("the ban is on AUTHORING numbers, not on reading the members'.");
+});
+
+test("a take's sourced, dated figure reaches the rendered prompt unchanged, inside the untrusted-inputs fences (issue 1696)", () => {
+  const prompt = renderJudgePrompt(sourcedFigureInput);
+  const begin = prompt.indexOf(UNTRUSTED_INPUTS_BEGIN);
+  const end = prompt.indexOf(UNTRUSTED_INPUTS_END);
+  expect(begin).toBeGreaterThan(prompt.indexOf(JUDGE_PROMPT_TEMPLATE));
+  expect(end).toBeGreaterThan(begin);
+  const fenced = prompt.slice(begin + UNTRUSTED_INPUTS_BEGIN.length, end);
+  expect(fenced).toContain(SOURCED_FIGURE_BODY);
+  expect(JSON.parse(fenced).takes[0].body).toBe(SOURCED_FIGURE_BODY);
+});
+
+test("the evidence rule leaves the digest alone: derivation-v2 and the same inputsDigest as before the change (issue 1696)", () => {
+  expect(DIGEST_SCHEME).toBe("derivation-v2");
+  // Computed on the code before the issue 1696 prompt edit; the digest never
+  // reads the prompt template, so the edit leaves it unchanged.
+  expect(inputsDigest(sourcedFigureInput)).toBe("8d8526cadbac3cbdc695043f258f944d851dd84970479c1f4ac57e51c42048ba");
 });
 
 test("promptHash pins the instructions and inputsDigest pins exactly the takes and brief consumed", async () => {
