@@ -64,7 +64,7 @@ No environment variable sets them. No seed command sets them. No boot overwrites
 
 ### 2.4 Never disabled
 
-There is no on/off state for scheduling. An admin activating a subject leads the scheduler to open its first epoch (§3). A subject that must stop running epochs is deactivated by an admin; its open window runs to its close, and the scheduler turns it over at the boundary with no successor and settles it (§4.5). Activation and deactivation are admin subject edits, never scheduler actions ([D55](../decisions.md#d55)).
+There is no on/off state for scheduling. An admin activating a subject leads the scheduler to open its first epoch (§3). A subject that must stop running epochs is deactivated; its open window runs to its close, and the scheduler turns it over at the boundary with no successor and settles it (§4.5). On production the deactivation ships as a migration ([D66](../decisions.md#d66)); on an ephemeral stack it is an admin subject edit. Activation and deactivation are never scheduler actions ([D55](../decisions.md#d55)).
 
 ## 3. The clock
 
@@ -157,6 +157,8 @@ Then it publishes. A repeated finalize returns the outcome already decided; it n
 ### 4.5 Deactivating a subject
 
 **Only an admin deactivates a subject, and the scheduler never does** ([D55](../decisions.md#d55)). Deactivation is an admin subject edit made under the `admin` right, not an epoch lifecycle transition. The scheduler's token holds no `admin` right, so it cannot make the edit. The `epochs/*` lifecycle routes stay scheduler-only, and none of them deactivates.
+
+**On production the deactivation ships as a migration** ([D66](../decisions.md#d66)): production data changes only through a migration, and the admin deactivate route is for ephemeral stacks only (a smoke run, a CI stack, a rehearsal copy). The migration sets the subject's `status` to `inactive` and nothing else, the end state the admin edit reaches. It publishes no `subject.changed`: the migrate step runs before the stack is rebuilt, and the scheduler that starts reads every subject (§3). A scheduler still running when it lands needs no event either, because the turnover reads the status under the subject lock (§4.3). The window rule below holds for both paths; only the admin edit publishes `subject.changed`. Issue 1830's migration (`*_only_model_portfolio_convenes.sql`) is the first: it deactivates the vault, treasury and Woon subjects, so only the model portfolio convenes.
 
 **The window runs to its close** ([D55](../decisions.md#d55) (4)). A deactivation only sets the subject inactive and publishes `subject.changed`. It does not close the open epoch. No admin or operator early close exists.
 
@@ -254,7 +256,7 @@ The same `system-scheduler` image and code run in production, stage, test and CI
 - A submission after `window_closes_at` is refused regardless of state.
 - Turnover is bound to a named epoch and never retargets its successor.
 - Only `system-scheduler` drives the epoch lifecycle transitions: open, turnover and settlement. No operator or admin early turnover exists, and the operator admin token is refused on every epoch lifecycle route.
-- Only an admin subject edit activates or deactivates a subject. The scheduler never deactivates, and its token is refused on the subject edit routes. A deactivation closes no epoch: the open window runs to its boundary, and that turnover opens no successor.
+- Only an admin subject edit, or on production a migration (D66), activates or deactivates a subject. The scheduler never deactivates, and its token is refused on the subject edit routes. A deactivation closes no epoch: the open window runs to its boundary, and that turnover opens no successor.
 - `system-scheduler` never polls the API on an interval, and never re-reads on a timer. Failure-triggered, bounded retries are not polling.
 - The clock is either provably current or rebuilding. There is no third state.
 - Every change to what the clock waits on is an event on the stream, sequenced in the transaction that made the change.

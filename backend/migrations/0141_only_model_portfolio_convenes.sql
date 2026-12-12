@@ -1,0 +1,42 @@
+-- compat: additive
+-- metadata_version: 1
+--
+-- Only the model portfolio convenes (issue 1830, RM-232).
+--
+-- WHY. Since 7 Dec 2026 the site covers the Robot Money Model Portfolio
+-- (`robotmoney-allocation`) alone. The vault, the RM Protocol Labs Treasury and
+-- Woon are hidden from every list, but they still convened every day: they
+-- spent inference credits and judge time on sessions nobody reads, and their
+-- open windows decided the public `nextSessionAt`. D66 makes every production
+-- data change a migration, so the deactivation ships here, not through the
+-- admin deactivate route (which is for ephemeral stacks only).
+--
+-- WHAT IT DOES. Sets `status = 'inactive'` on `robotmoney-vault`,
+-- `robotmoney-treasury` and `woon`. That is the end state the admin
+-- deactivation reaches (src/swarm/admin.ts deactivateSubjectAdmin), and the
+-- scheduler treats it the same way (scheduler spec §4.5):
+--   * the window open at migrate time runs to its `window_closes_at` and keeps
+--     accepting takes until then;
+--   * at the boundary the turnover reads the status under the subject lock
+--     (src/swarm/epoch.ts turnOverEpoch), closes the window, opens no successor
+--     and the scheduler settles it to `published`;
+--   * the full read after the deploy restart lists only active subjects, so no
+--     rebuild opens a first epoch for them.
+-- `robotmoney-allocation` is not named and keeps convening.
+--
+-- ONLY `status` MOVES. No other column, no session, take, judgement, receipt or
+-- member row is written, and nothing is deleted: the three subjects' records
+-- stay on the public reads and their old links still resolve. No
+-- `subject.changed` event is written: the migrate step runs before the stack is
+-- rebuilt, and the scheduler that starts reads every subject (§3).
+--
+-- ADDITIVE. No column, table, row or grant is removed. An older image reads
+-- the same columns.
+--
+-- IDEMPOTENT. The WHERE clause matches only a row still `active`, so a second
+-- run changes no row. A subject that is not there is skipped, so a blank
+-- database and the demo seed stay untouched.
+UPDATE swarm_subjects
+   SET status = 'inactive'
+ WHERE id IN ('robotmoney-vault', 'robotmoney-treasury', 'woon')
+   AND status <> 'inactive';

@@ -141,7 +141,8 @@
     "0137_portfolio_backtests_artifact.sql",
     "0138_vault_subject_rmfund.sql",
     "0139_swarm_member_holdings.sql",
-    "0140_allocation_target_changes.sql"
+    "0140_allocation_target_changes.sql",
+    "0141_only_model_portfolio_convenes.sql"
   ],
   "exclusions": {
     "roles": [
@@ -154,7 +155,7 @@
       "plpgsql"
     ]
   },
-  "contentHash": "bec9300bff2956867a6b3f349ab06ee533ecf568609d9e9bf5f9a230c6e9b757",
+  "contentHash": "6af3d84a3b7f4e888176f9443514aff97655d15f8654ca778ff664d0654e6d76",
   "fingerprint": {
     "column public.admin_credential.claimed_at": {
       "type": "timestamp with time zone",
