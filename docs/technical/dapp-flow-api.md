@@ -82,6 +82,8 @@ Public GET routes under `/api/public/flow/`:
   data for events without a decoder.
 - `vault/rebalances`: the bound fund's rebalances, newest first, decoded from
   the canonical index (see "Vault state and rebalances" below).
+- `vault/history`: one reading per UTC day of the fund's share price, net
+  assets and holding weights, oldest first (see "Vault history" below).
 - `transactions`: unsigned request, cancel, expiry, notice and claim calls.
   Pass `action`, `owner` and, where needed, `amount` or `requestId`; optional
   `sender` defaults to `owner`. Deposit and redemption requests include a
@@ -138,6 +140,36 @@ its first leg's log. With no such legs no open rebalance is served. No
 `reason` is served. The route is gated like `vault`: 404
 `{"enabled":false}` while the flow keys are empty, 503 while the index is bound
 to other contracts or has no checkpoint.
+
+### Vault history (issue 1788)
+
+The `flow.vault_sample` job runs every hour (`0 * * * *`, UTC). It reads the
+fund at the newest indexed checkpoint, at that block number with its hash
+checked, as the vault feed does: `lastGoodNav()`, `totalSupply()`,
+`decimals()` and `currentWeightsBps()`. It records one row in
+`flow_vault_samples` for the UTC hour of that block's time. A retried or
+overlapping run in the same hour writes nothing (`ON CONFLICT DO NOTHING`), and
+a recorded sample is never changed. There is no backfill: the series starts at
+the first hour the job writes. While the flow keys are empty the job is idle
+and writes nothing.
+
+`vault/history` answers `{ schemaVersion: 1, days }`. Each entry of `days` is
+the last stored sample of one UTC day, oldest first, from the first sample's
+day to today:
+
+- `date`: the UTC day, `YYYY-MM-DD`.
+- `price`: USDC per one whole share, a JSON number with 6 decimals:
+  `lastGoodNav` over `totalSupply` in whole shares (base units over
+  10^`decimals()`), rounded half up. `null` when supply is zero or
+  `decimals()` is unreadable.
+- `nav`: net assets in USDC from `lastGoodNav`, a JSON number with 2 decimals,
+  rounded half up.
+- `weights`: integer basis points of net assets from `currentWeightsBps()`,
+  keyed by the vault feed's holding `index` as a string, plus `"idle"`.
+
+A day with no sample is left out of `days`, never filled from a neighbouring
+day. The same stored samples always give the same body. The route is gated
+like `vault`: 404 `{"enabled":false}` while the flow keys are empty.
 
 ## Smoke and CI
 

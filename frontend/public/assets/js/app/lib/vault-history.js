@@ -3,14 +3,13 @@
 // first deposit, a missing day served as missing. Read once, by /vault, for
 // the Performance chart and figures and for Holdings over time.
 //
-// The route is not served yet (#1788 is open), so its shape here is
-// PROVISIONAL and read in one place, readHistory(): when the route lands, only
-// that function and HISTORY_PATH change. Until then the read fails and /vault
-// draws its empty states, as it always has.
+// The route (#1788, docs/technical/dapp-flow-api.md "Vault history") serves
+// this shape, read in one place, readHistory(). While the flow feature is off
+// the read fails and /vault draws its empty states.
 //   GET /api/public/flow/vault/history
 //   { schemaVersion: 1, days: [{ date: "2026-11-20", price: 1.0001,
 //     nav: 2999.34, weights: { "0": 2500, ..., "idle": 30 } }] }
-// price is USDC per share, nav USDC, weights basis points of net assets keyed
+// price is USDC per whole share (6 decimals), nav USDC (2 decimals), weights basis points of net assets keyed
 // by the vault feed's holding index, plus "idle" for cash.
 
 export const HISTORY_PATH = "/api/public/flow/vault/history";

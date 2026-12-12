@@ -143,6 +143,18 @@ export const SERIES_REGISTRY: SeriesDef[] = [
   //    day is Class C too (see worker/handlers/projects.ts::snapshotDaily's
   //    #614 comment). ──
   {
+    // Issue 1788: rmFUND's hourly samples at the indexed block. Forward-only:
+    // no executor re-reads a past hour, so a missed hour is disclosed, not
+    // repaired. The series is expected from rmFUND's first deposit.
+    key: "flow_vault_samples",
+    label: "rmFUND samples",
+    table: "flow_vault_samples",
+    dateColumn: "sample_hour",
+    cadence: "hourly",
+    seriesStart: "2026-11-20T00:00:00Z",
+    remediationClass: "C",
+  },
+  {
     key: "daily_coin_snapshots",
     label: "Projects: coin snapshots",
     table: "daily_coin_snapshots",

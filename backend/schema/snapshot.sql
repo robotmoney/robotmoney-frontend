@@ -7117,3 +7117,31 @@ CREATE INDEX flow_index_logs_topic_cursor ON public.flow_index_logs (chain_id, l
 CREATE INDEX flow_index_logs_request_cursor ON public.flow_index_logs (chain_id, lower(address), lower((topics ->> 1)), block_number, log_index) WHERE canonical;
 
 
+CREATE TABLE public.flow_vault_samples (
+    fund_address text NOT NULL CHECK ((fund_address ~ '^0x[0-9a-f]{40}$'::text)),
+    sample_hour timestamp with time zone NOT NULL,
+    block_number bigint NOT NULL CHECK ((block_number >= 0)),
+    block_hash text NOT NULL,
+    block_time timestamp with time zone NOT NULL,
+    nav_usdc numeric(78,0) NOT NULL CHECK ((nav_usdc >= (0)::numeric)),
+    total_shares numeric(78,0) NOT NULL CHECK ((total_shares >= (0)::numeric)),
+    share_decimals smallint,
+    share_price_usdc numeric(78,0),
+    weights_bps jsonb NOT NULL,
+    sampled_at timestamp with time zone DEFAULT now() NOT NULL,
+    PRIMARY KEY (fund_address, sample_hour)
+);
+COMMENT ON TABLE public.flow_vault_samples IS 'Append-only hourly samples of rmFUND at the indexed block: net assets, supply, whole-share price and holding weights (issue 1788).';
+CREATE FUNCTION public.rm_flow_vault_samples_immutable() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+  RAISE EXCEPTION 'flow vault samples are immutable: % is not permitted on %', TG_OP, TG_TABLE_NAME
+    USING ERRCODE = 'feature_not_supported';
+END;
+$$;
+CREATE TRIGGER flow_vault_samples_immutable BEFORE DELETE OR UPDATE OR TRUNCATE ON public.flow_vault_samples FOR EACH STATEMENT EXECUTE FUNCTION public.rm_flow_vault_samples_immutable();
+ALTER TABLE public.flow_vault_samples ENABLE ALWAYS TRIGGER flow_vault_samples_immutable;
+CREATE TRIGGER flow_vault_samples_immutable_row BEFORE DELETE OR UPDATE ON public.flow_vault_samples FOR EACH ROW EXECUTE FUNCTION public.rm_flow_vault_samples_immutable();
+ALTER TABLE public.flow_vault_samples ENABLE ALWAYS TRIGGER flow_vault_samples_immutable_row;

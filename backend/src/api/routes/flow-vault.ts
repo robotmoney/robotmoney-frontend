@@ -1,6 +1,6 @@
 import { flowConfigured, flowDisabled } from "./flow-config.ts";
 import { sql } from "../../db/client.ts";
-import { flowCheckpoints, flowDeployment, flowInception } from "../../pipeline/stores/flow-index.ts";
+import { flowCheckpoints, flowDeployment, flowInception, flowVaultHistory } from "../../pipeline/stores/flow-index.ts";
 import { readFlowVault, readFundDepositPause, wholeSharePriceUsdc } from "../../chain/flow-vault.ts";
 import { createRateLimiter } from "../rate-limit.ts";
 import { flowDepositsPausedSince, flowVaultState } from "../../chain/flow-rebalances.ts";
@@ -25,4 +25,33 @@ export async function handleFlowVault(req: Request, ip: string): Promise<Respons
     const state = flowVaultState(pause, pausedSince);
     return reply(200, { schemaVersion: 1, indexedThrough: { block: checkpoint.number, hash: checkpoint.hash, time: new Date(checkpoint.timestamp * 1000).toISOString() }, vault: { ...vault, inception }, state });
   } catch { return reply(503, { error: "flow vault unavailable" }); }
+}
+
+/** A base-unit amount as a JSON number of `places` decimals of 10^`scale`, rounded half up. */
+function decimal(base: string, scale: number, places: number): number {
+  const unit = 10n ** BigInt(scale - places);
+  return Number((BigInt(base) * 2n + unit) / (2n * unit)) / 10 ** places;
+}
+
+/**
+ * Issue 1788: GET /api/public/flow/vault/history. One reading per UTC day,
+ * oldest first: the day's last hourly sample. A day with no sample is left out.
+ * `price` is USDC per whole share (6 decimals), `nav` USDC (2 decimals) and
+ * `weights` integer basis points keyed by holding index plus "idle".
+ */
+export async function handleFlowVaultHistory(req: Request, ip: string): Promise<Response> {
+  if (limiter.check(ip).limited) return reply(429, { error: "rate limit exceeded" });
+  if (req.method !== "GET") return reply(405, { error: "method not allowed" });
+  if (!flowConfigured()) return flowDisabled();
+  const fund = process.env.FLOW_FUND_ADDRESS!.trim();
+  try {
+    const rows = await flowVaultHistory(sql, fund);
+    const days = rows.map((row) => {
+      const weights: Record<string, number> = {};
+      const keys = Object.keys(row.weights_bps).filter((k) => k !== "idle").sort((a, b) => Number(a) - Number(b));
+      for (const k of [...keys, "idle"]) if (k in row.weights_bps) weights[k] = row.weights_bps[k]!;
+      return { date: row.day, price: row.share_price_usdc === null ? null : decimal(row.share_price_usdc, 6, 6), nav: decimal(row.nav_usdc, 6, 2), weights };
+    });
+    return reply(200, { schemaVersion: 1, days });
+  } catch { return reply(503, { error: "flow vault history unavailable" }); }
 }

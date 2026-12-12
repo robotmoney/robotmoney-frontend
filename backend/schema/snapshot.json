@@ -142,7 +142,8 @@
     "0138_vault_subject_rmfund.sql",
     "0139_swarm_member_holdings.sql",
     "0140_allocation_target_changes.sql",
-    "0141_only_model_portfolio_convenes.sql"
+    "0141_only_model_portfolio_convenes.sql",
+    "0142_flow_vault_samples.sql"
   ],
   "exclusions": {
     "roles": [
@@ -155,7 +156,7 @@
       "plpgsql"
     ]
   },
-  "contentHash": "6af3d84a3b7f4e888176f9443514aff97655d15f8654ca778ff664d0654e6d76",
+  "contentHash": "05fd4c1ddb58600fa6d9cc8b9c289deabcc5a8bb99f55e673545d03cdf951d20",
   "fingerprint": {
     "column public.admin_credential.claimed_at": {
       "type": "timestamp with time zone",
@@ -1458,6 +1459,51 @@
     },
     "column public.flow_index_logs.transaction_hash": {
       "type": "text",
+      "notnull": "yes"
+    },
+    "column public.flow_vault_samples.block_hash": {
+      "type": "text",
+      "notnull": "yes"
+    },
+    "column public.flow_vault_samples.block_number": {
+      "type": "bigint",
+      "notnull": "yes"
+    },
+    "column public.flow_vault_samples.block_time": {
+      "type": "timestamp with time zone",
+      "notnull": "yes"
+    },
+    "column public.flow_vault_samples.fund_address": {
+      "type": "text",
+      "notnull": "yes"
+    },
+    "column public.flow_vault_samples.nav_usdc": {
+      "type": "numeric(78,0)",
+      "notnull": "yes"
+    },
+    "column public.flow_vault_samples.sample_hour": {
+      "type": "timestamp with time zone",
+      "notnull": "yes"
+    },
+    "column public.flow_vault_samples.sampled_at": {
+      "type": "timestamp with time zone",
+      "notnull": "yes",
+      "default": "now()"
+    },
+    "column public.flow_vault_samples.share_decimals": {
+      "type": "smallint",
+      "notnull": "no"
+    },
+    "column public.flow_vault_samples.share_price_usdc": {
+      "type": "numeric(78,0)",
+      "notnull": "no"
+    },
+    "column public.flow_vault_samples.total_shares": {
+      "type": "numeric(78,0)",
+      "notnull": "yes"
+    },
+    "column public.flow_vault_samples.weights_bps": {
+      "type": "jsonb",
       "notnull": "yes"
     },
     "column public.job_runs.error": {
@@ -4450,6 +4496,21 @@
     "constraint public.flow_index_logs.flow_index_logs_pkey": {
       "definition": "PRIMARY KEY (chain_id, block_hash, log_index)"
     },
+    "constraint public.flow_vault_samples.flow_vault_samples_block_number_check": {
+      "definition": "CHECK ((block_number >= 0))"
+    },
+    "constraint public.flow_vault_samples.flow_vault_samples_fund_address_check": {
+      "definition": "CHECK ((fund_address ~ '^0x[0-9a-f]{40}$'::text))"
+    },
+    "constraint public.flow_vault_samples.flow_vault_samples_nav_usdc_check": {
+      "definition": "CHECK ((nav_usdc >= (0)::numeric))"
+    },
+    "constraint public.flow_vault_samples.flow_vault_samples_pkey": {
+      "definition": "PRIMARY KEY (fund_address, sample_hour)"
+    },
+    "constraint public.flow_vault_samples.flow_vault_samples_total_shares_check": {
+      "definition": "CHECK ((total_shares >= (0)::numeric))"
+    },
     "constraint public.job_runs.job_runs_pkey": {
       "definition": "PRIMARY KEY (id)"
     },
@@ -5183,6 +5244,10 @@
       "owner": "rm_owner",
       "definition": "CREATE OR REPLACE FUNCTION public.rm_consensus_receipt_immutable()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  RAISE EXCEPTION\n    'swarm_consensus_receipts is immutable once published: % refused (issue #754). A consensus receipt''s canonical bytes are what an on-chain digest commits to; publish a corrected receipt under a new session rather than editing this one.',\n    TG_OP\n    USING ERRCODE = 'raise_exception';\nEND;\n$function$\n"
     },
+    "function public.rm_flow_vault_samples_immutable()": {
+      "owner": "rm_owner",
+      "definition": "CREATE OR REPLACE FUNCTION public.rm_flow_vault_samples_immutable()\n RETURNS trigger\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'pg_temp'\nAS $function$\nBEGIN\n  RAISE EXCEPTION 'flow vault samples are immutable: % is not permitted on %', TG_OP, TG_TABLE_NAME\n    USING ERRCODE = 'feature_not_supported';\nEND;\n$function$\n"
+    },
     "function public.rm_json_bytes_hash(bytea)": {
       "owner": "rm_owner",
       "definition": "CREATE OR REPLACE FUNCTION public.rm_json_bytes_hash(body_bytes bytea)\n RETURNS bigint\n LANGUAGE plpgsql\n IMMUTABLE PARALLEL SAFE\n SET search_path TO 'pg_catalog', 'pg_temp'\nAS $function$\nBEGIN\n  RETURN jsonb_hash_extended(convert_from(body_bytes, 'UTF8')::jsonb, 0);\nEXCEPTION WHEN others THEN\n  RETURN NULL;\nEND;\n$function$\n"
@@ -5512,6 +5577,9 @@
     },
     "index public.flow_index_logs_topic_cursor": {
       "definition": "CREATE INDEX flow_index_logs_topic_cursor ON public.flow_index_logs USING btree (chain_id, lower(address), lower((topics ->> 0)), block_number, log_index) WHERE canonical"
+    },
+    "index public.flow_vault_samples_pkey": {
+      "definition": "CREATE UNIQUE INDEX flow_vault_samples_pkey ON public.flow_vault_samples USING btree (fund_address, sample_hour)"
     },
     "index public.job_runs_job_idx": {
       "definition": "CREATE INDEX job_runs_job_idx ON public.job_runs USING btree (job_id)"
@@ -6533,6 +6601,9 @@
     "table public.flow_index_logs": {
       "owner": "rm_owner"
     },
+    "table public.flow_vault_samples": {
+      "owner": "rm_owner"
+    },
     "table public.job_runs": {
       "owner": "rm_owner"
     },
@@ -6821,6 +6892,14 @@
     },
     "trigger public.audit_log.audit_log_append_only_row": {
       "definition": "CREATE TRIGGER audit_log_append_only_row BEFORE DELETE ON public.audit_log FOR EACH ROW EXECUTE FUNCTION public.rm_append_only_guard()",
+      "fires": "always"
+    },
+    "trigger public.flow_vault_samples.flow_vault_samples_immutable": {
+      "definition": "CREATE TRIGGER flow_vault_samples_immutable BEFORE DELETE OR UPDATE OR TRUNCATE ON public.flow_vault_samples FOR EACH STATEMENT EXECUTE FUNCTION public.rm_flow_vault_samples_immutable()",
+      "fires": "always"
+    },
+    "trigger public.flow_vault_samples.flow_vault_samples_immutable_row": {
+      "definition": "CREATE TRIGGER flow_vault_samples_immutable_row BEFORE DELETE OR UPDATE ON public.flow_vault_samples FOR EACH ROW EXECUTE FUNCTION public.rm_flow_vault_samples_immutable()",
       "fires": "always"
     },
     "trigger public.raw_indicator_history.raw_indicator_history_capture_delete": {

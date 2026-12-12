@@ -469,6 +469,16 @@ export const LEDGER_IMMUTABLE_FAMILIES: readonly LedgerImmutableFamily[] = [
     rowSuffix: "_immutable_row",
     tables: ["analytics_parity_observations"],
   },
+  {
+    // Issue 1788: rmFUND's hourly samples. A sample is written once per hour
+    // and never changed; the history route serves them as recorded.
+    migration: "0142_flow_vault_samples.sql",
+    functionName: "rm_flow_vault_samples_immutable",
+    messagePrefix: "flow vault samples are immutable",
+    statementSuffix: "_immutable",
+    rowSuffix: "_immutable_row",
+    tables: ["flow_vault_samples"],
+  },
 ];
 
 /** The two trigger names a ledger family installs on each of its tables. */

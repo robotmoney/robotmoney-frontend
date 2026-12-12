@@ -1,6 +1,8 @@
 // lib/vault-history.js: the Robot Money Vault's daily history (#1788), read
 // for /vault's Performance chart and figures and Holdings over time.
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { niceTicks, rangeOf, rangesFor, readHistory, returnsOf, signedPct } from "../../../frontend/public/assets/js/app/lib/vault-history.js";
 
 const day = (date: string, price: number | null, weights: Record<string, number> | null = null) => ({ date, price, nav: 1000, weights });
@@ -17,6 +19,16 @@ describe("readHistory", () => {
   });
   test("a zero or negative price is missing, not a reading", () => {
     expect(readHistory({ days: [day("2026-06-01", 0)] })[0].price).toBeNull();
+  });
+  // Issue 1788: the route's own answer, captured by backend/tests/flow-vault-history.test.ts
+  // (which asserts the route serves exactly this text): 1 Dec, no sample on 2 Dec, 3 Dec.
+  test("a response captured from GET /api/public/flow/vault/history reads as one reading a day, nulls on the left-out day", () => {
+    const captured = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "flow-vault-history.json"), "utf8"));
+    expect(readHistory(captured)).toEqual([
+      { date: "2026-12-01", price: 1.000913, nav: 2999.34, weights: { "0": 2500, "1": 7470, idle: 30 } },
+      { date: "2026-12-02", price: null, nav: null, weights: null },
+      { date: "2026-12-03", price: 1.003335, nav: 3010, weights: { "0": 2600, "1": 7380, idle: 20 } },
+    ]);
   });
 });
 

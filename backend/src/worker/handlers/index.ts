@@ -3,6 +3,7 @@
 // recorded in job_runs.
 import { makeAnalyticsHandlers } from "./analytics.ts";
 import { refreshFlowIndex } from "./flow-index.ts";
+import { sampleFlowVault } from "./flow-vault-sample.ts";
 import * as projects from "./projects.ts";
 import { backfillWalletDay, backfillWalletWindow, repairGaps } from "./repair.ts";
 import { sampleSharePrice, sampleVaultAdapters } from "./vault.ts";
@@ -132,6 +133,8 @@ export const handlers: Record<string, JobHandler> = {
   // the analytics lane past its heartbeat budget. handlers/buybacks.ts stays
   // for reference. A stray job of that kind fails on "no handler registered".
   "flow.index": refreshFlowIndex,
+  // Issue 1788: rmFUND's hourly share price, net assets and weights.
+  "flow.vault_sample": sampleFlowVault,
   // NO SESSION-LIFECYCLE KINDS ARE REGISTERED HERE. Session work is not queue
   // work any more: system-scheduler-spec.md §4 gives the lifecycle a different
   // shape — the `system-scheduler` container drives a subject's epoch through

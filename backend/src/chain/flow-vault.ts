@@ -105,3 +105,54 @@ export async function readFundDepositPause(fund: string, block: number, expected
   if (paused !== 0n && paused !== 1n) throw new Error("invalid deposits paused flag");
   return { depositsPaused: paused === 1n, depositsPausedUntil: until.toString() };
 }
+
+/** One hourly sample of the fund, as `flow.vault_sample` records it (issue 1788). */
+export interface FlowVaultSample {
+  /** `lastGoodNav()`, USDC base units. */
+  navUsdc: string;
+  /** `totalSupply()`, share base units. */
+  totalShares: string;
+  /** The fund's `decimals()`, or null when unreadable. */
+  shareDecimals: number | null;
+  /** USDC base units for one whole share, rounded half up; null at zero supply or unknown decimals. */
+  sharePriceUsdc: string | null;
+  /** `currentWeightsBps()`: basis points of net assets by holding index, plus `idle`. */
+  weights: Record<string, number>;
+}
+
+/** USDC base units per whole share from net assets and supply, rounded half up (issue 1788). */
+export function flowSampleSharePrice(navUsdc: bigint, totalShares: bigint, shareDecimals: number | null): bigint | null {
+  if (totalShares === 0n || shareDecimals === null) return null;
+  return (2n * navUsdc * 10n ** BigInt(shareDecimals) + totalShares) / (2n * totalShares);
+}
+
+/**
+ * Issue 1788: the fund's `lastGoodNav()`, `totalSupply()`, `decimals()` and
+ * `currentWeightsBps()` in ONE batch at the indexed block, refused when that
+ * block's hash is no longer the indexed one.
+ */
+export async function readFlowVaultSample(fund: string, block: number, expectedHash: string, batch = rpcBatchRequest<unknown>): Promise<FlowVaultSample> {
+  const blockTag = `0x${block.toString(16)}`;
+  const calls = ["0x2d39d674", "0x18160ddd", encodeDecimalsCall(), "0xfb5e5b17"]; // lastGoodNav(), totalSupply(), decimals(), currentWeightsBps()
+  const results = await batch([...calls.map((data) => ({ method: "eth_call", params: [{ to: fund, data }, blockTag] })), { method: "eth_getBlockByNumber", params: [blockTag, false] }], { rpcUrl: config.baseRpcUrl });
+  const header = results[calls.length];
+  if (!header?.ok || typeof header.result !== "object" || header.result === null || !("hash" in header.result) || typeof header.result.hash !== "string" || header.result.hash.toLowerCase() !== expectedHash.toLowerCase()) throw new Error("indexed block changed");
+  const words = (result: (typeof results)[number] | undefined): bigint[] => {
+    if (!result?.ok || typeof result.result !== "string" || !/^0x(?:[0-9a-fA-F]{64})+$/.test(result.result)) throw new Error("fund sample read failed");
+    const value = result.result;
+    return Array.from({ length: (value.length - 2) / 64 }, (_, i) => BigInt(`0x${value.slice(2 + 64 * i, 66 + 64 * i)}`));
+  };
+  const nav = words(results[0]), supply = words(results[1]), weightsRaw = words(results[3]);
+  const decimals = results[2]?.ok && typeof results[2].result === "string" ? decodeDecimals(results[2].result) : null;
+  const shareDecimals = decimals !== null && decimals <= 77 ? decimals : null;
+  if (nav.length !== 2 || supply.length !== 1) throw new Error("invalid fund state");
+  // (uint256[] bps, uint256 idleBps): offset, idle, length, entries.
+  const count = Number(weightsRaw[2] ?? -1n);
+  if (weightsRaw[0] !== 64n || !Number.isSafeInteger(count) || count < 0 || count > 100 || weightsRaw.length !== 3 + count) throw new Error("invalid fund weights");
+  const bps = (value: bigint) => { if (value > 10_000n) throw new Error("invalid fund weight"); return Number(value); };
+  const weights: Record<string, number> = {};
+  for (let i = 0; i < count; i++) weights[String(i)] = bps(weightsRaw[3 + i]!);
+  weights.idle = bps(weightsRaw[1]!);
+  const price = flowSampleSharePrice(nav[0]!, supply[0]!, shareDecimals);
+  return { navUsdc: nav[0]!.toString(), totalShares: supply[0]!.toString(), shareDecimals, sharePriceUsdc: price?.toString() ?? null, weights };
+}
