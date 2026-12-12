@@ -173,6 +173,7 @@ const NOT_IN_PRODUCTION = [
   "0135_drop_vintage_members_vintage_idx.sql",
   "0136_regime_beside_snapshots.sql",
   "0137_portfolio_backtests_artifact.sql",
+  "0138_only_model_portfolio_convenes.sql",
 ] as const;
 
 useCleanDatabase(import.meta.file);
