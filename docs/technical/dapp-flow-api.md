@@ -53,6 +53,18 @@ Public GET routes under `/api/public/flow/`:
 - `vault`: fund NAV, supply, caps, current holdings and target weights, queue
   liveness, epoch timing and a non-binding share price. NAV has its own
   `navObservedAt`; cap room is explicitly relative to that last good NAV.
+  `sharePriceUsdc` is the USDC base units of one whole share,
+  `convertToAssets(10^shareDecimals)` read at the indexed block, where
+  `shareDecimals` is the fund's own `decimals()` (24 for rmFUND).
+  `pricePerMillionSharesUsdc` (the same read for 10^6 share base units) stays
+  for compatibility. Each `holdings` entry carries its token's `symbol` and
+  `decimals`, read from the token. `inception` is the vault's first settled
+  deposit: the first queue `Settled` event that minted shares, with its
+  `block`, `time`, `transactionHash`, `settlementId`, raw `sharePrice` (scaled
+  by 10^36, as in `prices`) and `sharePriceUsdc` for one whole share. It is
+  `null` before any deposit settles. A value that cannot be read
+  (`shareDecimals`, `sharePriceUsdc`, a token's `symbol` or `decimals`) is
+  `null`, never zero, and the feed still answers 200.
 - `owners/{address}`: paginated request-creation events for an owner.
 - `owners/{address}/claims`: paginated owner-level `SharesDelivered`,
   `RedeemClaimed`, `CreditAdded`, `CreditWithdrawn` and `WindDownReleased`
