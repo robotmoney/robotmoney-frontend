@@ -37,6 +37,8 @@ import * as admin from "../src/swarm/admin.ts";
 import * as epoch from "../src/swarm/domain.ts";
 import { handleSwarm } from "../src/api/routes/swarm.ts";
 import { useCleanDatabase } from "./support/clean-db.ts";
+import { fixtureDb } from "./support/fixture-db.ts";
+import { ensureProseSubject } from "./support/prose-subject.ts";
 import { activeSubject, collectingSessions, refusedByDatabase, rid, sessionRow } from "./support/epoch-fixtures.ts";
 
 useCleanDatabase(import.meta.file);
@@ -376,6 +378,53 @@ test("nextSessionAt is NULL — present, never omitted — when no window is ope
     expect("nextSessionAt" in body).toBe(true);
     expect(body.nextSessionAt).toBeNull();
   }
+});
+
+// ── subjectNextSessionAt (#1831) ────────────────────────────────────────────
+//
+// The swarm-wide value can name another subject's window. With `subject`, the
+// route also answers that subject's own next session: the earliest close among
+// ITS collecting sessions, null (present) when it has none. The swarm-wide
+// field does not change with the filter.
+
+test("with two subjects open, ?subject= answers that subject's own close; nextSessionAt stays the swarm's earliest", async () => {
+  await sql`UPDATE swarm_sessions SET state = 'window_closed' WHERE state = 'collecting'`;
+  // The model portfolio's id, prose-typed here (tests/support/prose-subject.ts):
+  // this case is about the windows, not about allocations.
+  const model = "robotmoney-allocation";
+  await ensureProseSubject(model, "Robot Money Model Portfolio");
+  await fixtureDb`UPDATE swarm_subjects SET status = 'active', epoch_duration_seconds = 86400 WHERE id = ${model}`;
+  const other = await activeSubject("open_next_other", 1800);
+  const first = await epoch.openEpoch(other);
+  const mine = await epoch.openEpoch(model);
+  expect(first.ok && mine.ok).toBe(true);
+  if (!first.ok || !mine.ok) return;
+  // The other subject's window closes first, so it is the swarm-wide answer.
+  expect(Date.parse(first.windowClosesAt!)).toBeLessThan(Date.parse(mine.windowClosesAt!));
+
+  const get = async (url: string) => {
+    const req = new Request(url);
+    const res = (await handleSwarm(req, new URL(req.url))) as { status: number; body: Record<string, unknown> };
+    expect(res.status).toBe(200);
+    return res.body;
+  };
+  const all = await get("http://test/api/swarm/sessions");
+  const filtered = await get(`http://test/api/swarm/sessions?subject=${model}`);
+  // The swarm-wide field: the same bytes with and without the filter.
+  expect(all.nextSessionAt).toBe(first.windowClosesAt);
+  expect(JSON.stringify(filtered.nextSessionAt)).toBe(JSON.stringify(all.nextSessionAt));
+  // The per-subject field: the model portfolio's own close, not the earlier one.
+  expect(filtered.subjectNextSessionAt).toBe(mine.windowClosesAt);
+  expect(await epoch.getNextSubjectSessionAt(other)).toBe(first.windowClosesAt);
+  // Set only when a subject is named.
+  expect("subjectNextSessionAt" in all).toBe(false);
+
+  // A subject with no collecting session: null, present, never omitted.
+  const idle = await activeSubject("open_next_idle", 1800);
+  const none = await get(`http://test/api/swarm/sessions?subject=${idle}`);
+  expect("subjectNextSessionAt" in none).toBe(true);
+  expect(none.subjectNextSessionAt).toBeNull();
+  expect(none.nextSessionAt).toBe(first.windowClosesAt);
 });
 
 // ── One transaction, one connection (the frozen-database recovery case) ─────
