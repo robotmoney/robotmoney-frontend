@@ -184,6 +184,27 @@ and records `judged` only as its outcome ([D71](../decisions.md#d71), §9.7).
   nor the standing check R8.i reports it. The judging outcome is decided as
   before and is independent of the hold. Sessions published before this rule
   are served unchanged; nothing relabels them.
+- **The model portfolio follows the judge** (issue 1813). When finalize
+  publishes a `robotmoney-allocation` session whose drawn judgement advises
+  Update (`release_safety.release` is `safe`), the targets in force
+  (`allocation_framework`) become that session's swarm average, in force from
+  the session's date. The average is rounded to whole percents that sum to
+  100 by largest remainder; a tie in remainder goes to the sleeve that comes
+  first in the published sleeve order. Only sleeve weights move: each sleeve
+  keeps its item split. The apply commits in the transaction that publishes
+  the session, and appends one entry signed `swarm-update` with the session
+  id to the record of applied target changes
+  ([dashboards-live-data §4](dashboards-live-data.md)). Hold, `no_consensus`,
+  `not_judged`, a held session (no average), any other subject, a late or
+  undrawn answer, and a session published before this rule shipped change
+  nothing. The next session's brief states the new targets as the targets in
+  force. No admin route writes the targets: under D66 they change only through
+  an applied Update or a migration that signs `migration NNNN`. The session
+  bucket list switches on `allocation_framework.bucket_switch_date`
+  (migration 0142), not on the targets' as-of, so moving the as-of never
+  re-buckets a past session or changes its receipt. The vault's router weights
+  and their governance are a separate path
+  ([committee-to-chain](../technical/committee-to-chain.md)) and are unchanged.
 - **Recovery.** The scheduler is either provably current (live stream, no
   sequence gap) or rebuilding from a full read; a missed boundary fires once
   on rebuild, never replayed into the past (§§3, 6).

@@ -7,6 +7,7 @@ import { fixtureDb } from "./support/fixture-db.ts";
 import { useCleanDatabasePerTest } from "./support/clean-db.ts";
 import * as ic from "../src/swarm/domain.ts";
 import { ALLOCATION_FRAMEWORK_SEED } from "../src/chain/allocation-framework.ts";
+import * as mp from "./support/model-portfolio-session.ts";
 
 useCleanDatabasePerTest(import.meta.file);
 
@@ -178,4 +179,19 @@ test("the brief lists the session's own bucket list: four new sleeves on or afte
   expect(oldBrief?.body?.takeSchema.weights.buckets).toEqual([
     "agent_tokens", "conservative_defi_yield", "protocol_tokens", "real_world_assets",
   ]);
+});
+
+test("1813: after an applied Update the next session's brief names the new targets as the targets in force", async () => {
+  const { sessionId, date } = await mp.updateSession();
+  expect((await sql`SELECT state FROM swarm_sessions WHERE id = ${sessionId}`)[0]!.state).toBe("published");
+
+  const next = await ic.openSession(mp.MODEL_PORTFOLIO_SUBJECT);
+  expect(next.id).not.toBe(sessionId);
+  await ic.publishBrief(next.id);
+  const brief = await ic.getBriefBySession(next.id);
+  expect(brief?.body?.allocation?.asof).toBe(date);
+  expect(Object.fromEntries((brief as any).body.allocation.buckets.map((b: any) => [b.id, b.target_weight]))).toEqual(mp.UPDATE_TARGETS);
+  expect(brief?.body?.prompt?.user).toContain(
+    "The targets in force are conservative_defi_yield 45% / protocol_tokens 28% / real_world_assets 20% / hard_assets 7%.",
+  );
 });

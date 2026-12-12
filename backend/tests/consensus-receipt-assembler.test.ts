@@ -36,9 +36,18 @@ import { generateKeyPair, signMessage } from "../src/lib/signing.ts";
 import {
   ConsensusReceiptRefusal,
   assembleConsensusReceipt,
+  getConsensusReceipt,
+  loadAssemblyInput,
+  publishConsensusReceipt,
   verifyAssembledReceipt,
   type ConsensusReceiptAssemblyInput,
 } from "../src/swarm/consensus-receipt.ts";
+import { fixtureDb } from "./support/fixture-db.ts";
+import { useCleanDatabase } from "./support/clean-db.ts";
+import * as mp from "./support/model-portfolio-session.ts";
+
+// One case below (issue 1813) builds a real session; the rest stay pure.
+useCleanDatabase(import.meta.file);
 
 const FIXTURES = join(import.meta.dir, "../../contract/src/__fixtures__");
 const readJson = (name: string): any => JSON.parse(readFileSync(join(FIXTURES, name), "utf8"));
@@ -475,4 +484,41 @@ test("the receipt carries concern text only: a legacy and an attributed judgemen
   for (const { receipt, canonicalBytes } of [legacy, attributed]) {
     expect((await verifyAssembledReceipt(receipt, canonicalBytes)).unverifiedReasons).toEqual([]);
   }
+});
+
+// ── an applied Update leaves the receipt as it was (issue 1813) ─────────────
+//
+// The receipt is what feeds the router weight path
+// (docs/technical/committee-to-chain.md). Moving the model portfolio's targets
+// in force must not move a byte of it, nor its verdict.
+test("1813: a session's consensus receipt bytes are identical whether or not its Update was applied", async () => {
+  const before = (await fixtureDb<{ asof: string; buckets: unknown }[]>`
+    SELECT asof::text AS asof, buckets FROM allocation_framework WHERE id = 1`)[0]!;
+  const { sessionId } = await mp.updateSession();
+  const at = new Date("2026-12-12T12:00:00.000Z");
+
+  // Applied: the targets in force are the session's average.
+  const moved = (await fixtureDb<{ asof: string; buckets: unknown }[]>`
+    SELECT asof::text AS asof, buckets FROM allocation_framework WHERE id = 1`)[0]!;
+  expect(moved).not.toEqual(before);
+  const applied = assembleConsensusReceipt(await loadAssemblyInput(sessionId, at)).canonicalBytes;
+
+  // Not applied: the targets in force as they were before the session.
+  await fixtureDb.begin(async (tx) => {
+    await tx`SELECT set_config('rm.target_change_signer', 'test', true)`;
+    await tx`UPDATE allocation_framework SET asof = ${before.asof}, buckets = ${tx.json(before.buckets as never)} WHERE id = 1`;
+  });
+  const unapplied = assembleConsensusReceipt(await loadAssemblyInput(sessionId, at)).canonicalBytes;
+  expect(applied).toBe(unapplied);
+
+  // Published and read back with the targets moved again, it still verifies.
+  await fixtureDb.begin(async (tx) => {
+    await tx`SELECT set_config('rm.target_change_signer', 'test', true)`;
+    await tx`UPDATE allocation_framework SET asof = ${moved.asof}, buckets = ${tx.json(moved.buckets as never)} WHERE id = 1`;
+  });
+  await publishConsensusReceipt(sessionId, at);
+  const read = await getConsensusReceipt(sessionId);
+  expect(read!.canonicalBytes).toBe(applied);
+  expect(read!.unverifiedReasons).toEqual([]);
+  expect(read!.verified).toBe(true);
 });

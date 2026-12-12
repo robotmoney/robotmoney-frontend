@@ -142,7 +142,8 @@
     "0138_vault_subject_rmfund.sql",
     "0139_swarm_member_holdings.sql",
     "0140_allocation_target_changes.sql",
-    "0141_only_model_portfolio_convenes.sql"
+    "0141_only_model_portfolio_convenes.sql",
+    "0142_allocation_bucket_switch_date.sql"
   ],
   "exclusions": {
     "roles": [
@@ -155,7 +156,7 @@
       "plpgsql"
     ]
   },
-  "contentHash": "6af3d84a3b7f4e888176f9443514aff97655d15f8654ca778ff664d0654e6d76",
+  "contentHash": "a2f4d555f0a1873901e7603b152f1d2796502acfac05dcf3d5a95ca9af126943",
   "fingerprint": {
     "column public.admin_credential.claimed_at": {
       "type": "timestamp with time zone",
@@ -387,6 +388,10 @@
       "notnull": "no"
     },
     "column public.allocation_framework.asof": {
+      "type": "date",
+      "notnull": "no"
+    },
+    "column public.allocation_framework.bucket_switch_date": {
       "type": "date",
       "notnull": "no"
     },

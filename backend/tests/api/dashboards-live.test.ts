@@ -40,6 +40,7 @@ import { _resetAllocationFrameworkCacheForTests, ALLOCATION_FRAMEWORK_SEED } fro
 import { _resetTokenPriceCacheForTests } from "../../src/chain/token-prices.ts";
 import { _resetTokenMarketForTests, sampleTokenMarket } from "../../src/worker/handlers/token-market.ts";
 import { useCleanDatabase } from "../support/clean-db.ts";
+import * as mp from "../support/model-portfolio-session.ts";
 
 // The buyback fixture rows are DATA a migration inserts (the snapshot's bootstrap data
 // holds operational rows only), so this file runs on the migration-built template.
@@ -578,6 +579,43 @@ test("allocation: `changes` serves the record of applied target changes oldest f
   } finally {
     // The row as it was; the record keeps every change, this one included.
     await write(before[0]!.asof, before[0]!.buckets, "test");
+    resetCaches();
+  }
+});
+
+test("allocation: after an applied Update the read serves the new targets, the new as-of and the new record entry (issue 1813)", async () => {
+  const before = await fixtureDb<{ asof: string; buckets: unknown }[]>`SELECT asof::text AS asof, buckets FROM allocation_framework WHERE id = 1`;
+  resetCaches();
+  const prior = await getAllocation();
+  try {
+    const { sessionId, date } = await mp.updateSession();
+    resetCaches();
+    const r = await getAllocation();
+    expect(r.asOf).toBe(date);
+    expect(r.strategy.map((s) => [s.label, s.targetPct])).toEqual([
+      ["Conservative DeFi Yield", 45],
+      ["Protocol Tokens", 28],
+      ["Real World Assets", 20],
+      ["Hard Assets", 7],
+    ]);
+    // Items keep their split.
+    expect(r.buckets.map((b) => b.items)).toEqual(prior.buckets.map((b) => b.items));
+    expect(r.changes.length).toBe(prior.changes.length + 1);
+    // The record is served by effective date, so the entry is found by its session.
+    const at = r.changes.findIndex((c) => c.sessionId === sessionId);
+    expect(at).toBeGreaterThan(0);
+    expect(r.changes[at]).toEqual({
+      effectiveDate: date,
+      weights: { "defi-yield": 45, "protocol-tokens": 28, rwa: 20, "hard-assets": 7 },
+      from: r.changes[at - 1]!.weights,
+      signer: "swarm-update",
+      sessionId,
+    });
+  } finally {
+    await fixtureDb.begin(async (tx) => {
+      await tx`SELECT set_config('rm.target_change_signer', 'test', true)`;
+      await tx`UPDATE allocation_framework SET asof = ${before[0]!.asof}, buckets = ${tx.json(jsonValue(before[0]!.buckets))} WHERE id = 1`;
+    });
     resetCaches();
   }
 });

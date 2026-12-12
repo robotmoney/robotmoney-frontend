@@ -36,6 +36,8 @@ import {
 } from "./domain.ts";
 import { assertSessionNotBeforeModelCutoff } from "./model-cutoff.ts";
 import { DRAW_RULE, drawIndex, type JudgeDraw } from "./judge-draw.ts";
+import { applyModelPortfolioUpdate } from "./model-portfolio-targets.ts";
+import type { JudgeOpinion } from "./judge.ts";
 
 /** The entry modules that reach this file's statements (QueryDeclaration.callers). */
 const ADMIN_ROUTE = "src/api/routes/swarm-admin";
@@ -1132,6 +1134,9 @@ export async function finalizeEpoch(sessionId: string): Promise<FinalizeResult |
     const present = await readPresent(tx);
     let outcome: JudgingOutcome;
     let consensusAt: string | null = null;
+    // The judgement THIS finalize drew onto the session, and nothing else: a
+    // late, fallback or legacy judgement never moves the targets (issue 1813).
+    let drawnOpinion: JudgeOpinion | null = null;
     if (s.judge_mode === "off") {
       if (s.state !== "aggregated") return refuse(409, "session_not_publishable");
       outcome = "not_judged";
@@ -1180,6 +1185,7 @@ export async function finalizeEpoch(sessionId: string): Promise<FinalizeResult |
           // so this is unreachable unless the record cannot carry the opinion.
           if (!applied.applied) throw new Error(`the drawn judgement ${winner.id} did not reach session ${sessionId}: ${applied.reason}`);
           consensusAt = winner.created_at_text;
+          drawnOpinion = winner.opinion as JudgeOpinion;
           await recordAudit(tx, {
             actor: "system-scheduler",
             action: "judge_draw",
@@ -1197,6 +1203,15 @@ export async function finalizeEpoch(sessionId: string): Promise<FinalizeResult |
     // session records it and publishes no swarm average. After the draw, so a
     // judged session is held against the minimum its judgement was formed under.
     await holdThinSession(tx, sessionId);
+
+    // THE MODEL PORTFOLIO FOLLOWS THE JUDGE (issue 1813). A drawn Update on the
+    // model portfolio makes its swarm average the targets in force, in this
+    // transaction, so the apply and the publication commit together or not at
+    // all. After the hold, so a held session (no average) applies nothing. A
+    // repeated finalize returns at the published replay above and never
+    // reaches here, so a session published before this shipped is never
+    // applied.
+    if (drawnOpinion) await applyModelPortfolioUpdate(tx, sessionId, drawnOpinion);
 
     await on(tx, publishSession)`UPDATE swarm_sessions
                 SET state = 'published',

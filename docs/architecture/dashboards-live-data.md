@@ -294,22 +294,27 @@ interface WalletSleeves {
 
 - **Method**: GET (no query params).
 - **Module/function**: `backend/src/chain/allocation-framework.ts` (or a `db/` reader) →
-  `getAllocationFramework()`. This is **admin/swarm-managed** data (no chain
-  read, no AI enrichment — see the "projects overviews admin-managed" policy):
-  it reads the single-row `allocation_framework` table.
+  `getAllocationFramework()`. This is **swarm-managed** data (no chain
+  read, no AI enrichment): it reads the single-row `allocation_framework`
+  table. The targets in force change only through an applied Update on the
+  model portfolio (issue 1813, [investment-swarm](investment-swarm.md)) or a
+  migration (D66); no admin route writes them.
 - **Source of truth**: `robotmoney-site/data/swarm/allocation.json`
   (`buckets[].target_weight` + `items[].target_weight`, `vault_contract
   0x4f83…49dd`) seeded into `allocation_framework`. Replaces the baked bucket
   percentages in `allocation.html` (95% Conservative DeFi Yield / 5% Agent
   Tokens / 0% Protocol / 0% RWA and the per-item legend weights).
 - **Postgres**: EXISTING table `allocation_framework`
-  (`id=1, asof date, vault_contract text, buckets jsonb`) — currently unused,
-  now the authoritative store. `strategy[]` (top-level pie) and `buckets[]`
+  (`id=1, asof date, vault_contract text, buckets jsonb, bucket_switch_date
+  date`) — the authoritative store. `asof` is the targets' as-of, which an
+  applied Update moves to its session's date. `bucket_switch_date` (migration
+  0142) is the fixed day the session bucket list switched to Hard Assets;
+  `bucketOrderForSession` reads it, never `asof`. `strategy[]` (top-level pie) and `buckets[]`
   (2×2 cards) both project out of the `buckets` jsonb.
-- **Provenance**: `managed: true` (admin-authored, not a live read); `source`
+- **Provenance**: `managed: true` (swarm-authored, not a live read); `source`
   reflects whether the row is present (`"live"` = DB row) vs a seed default.
-  There is no `stale` chain concept here — the data is intentionally static
-  until an admin rewrites it.
+  There is no `stale` chain concept here — the data is static until an
+  applied Update or a migration changes it.
 
 **DTO**
 ```ts
@@ -354,7 +359,9 @@ route serves the whole record, oldest first, as `changes`.
   clean database `db/seed.ts` inserts the row signed `seed`. A later migration
   that changes the targets signs `migration NNNN`; an applied Update (issue
   1813) signs `swarm-update` and carries its session id. A session applies at
-  most one change.
+  most one change. After an applied Update this route serves the new targets,
+  `asOf` equal to the session's date, and the new entry last among that day's
+  changes (the response is cached for 30 seconds).
 - **Not in the record.** Targets before the current row (the Small Cap Tokens
   era) and the days the judge advised Update with nothing applied: those come
   from the sessions.
