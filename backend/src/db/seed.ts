@@ -320,8 +320,9 @@ export const SCHEDULES: SeedSchedule[] = [
   // migration 0133 disables the row on a deployed database. The row stays so a
   // blank database bootstraps it disabled, as a deployed one holds it.
   { kind: "buybacks.refresh", cron: "15 */6 * * *", payload: {}, timezone: "UTC", enabled: false },
-  // Enable after the deployed queue address and deploy block are configured.
-  { kind: "flow.index", cron: "* * * * *", payload: {}, timezone: "UTC", enabled: false, catchupPolicy: "latest-only" },
+  // Enabled by migration 0138 (issue 1787). With FLOW_QUEUE_ADDRESS and
+  // FLOW_FUND_ADDRESS empty the handler logs one idle line and does nothing.
+  { kind: "flow.index", cron: "* * * * *", payload: {}, timezone: "UTC", enabled: true, catchupPolicy: "latest-only" },
   // Self-healing dispatcher (issue #709). Asks the gap detector what is missing
   // and enqueues ONE wallet.backfill_window job carrying the days it picked,
   // bounded per run (#739 — the provider meters HTTP hits, so a window that
@@ -518,8 +519,9 @@ export async function seedSmokeJobSchedules(db: RegistryDb = sql): Promise<void>
   console.log("smoke schedules: disabled projects.recompute_coverage (curated scores are preserved)");
 
   // The smoke boot configures the deposit queue indexer (scripts/lib/smoke-env.ts),
-  // and its live-smoke gate requires a fresh index (issue 1614). Production
-  // keeps the seeded row disabled until its real deployment is configured.
+  // and its live-smoke gate requires a fresh index (issue 1614). Migration 0138
+  // enables the row on every deployment; this keeps a database seeded before it
+  // indexing too.
   await on(db, enableSmokeSchedule)`
     UPDATE job_schedules SET enabled = true
      WHERE kind = ${"flow.index"} AND cron = ${"* * * * *"} AND NOT enabled

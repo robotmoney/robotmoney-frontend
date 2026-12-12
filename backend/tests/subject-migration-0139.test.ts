@@ -1,4 +1,4 @@
-// Migration 0138 (only the model portfolio convenes, issue 1830), applied to
+// Migration 0139 (only the model portfolio convenes, issue 1830), applied to
 // planted state the way the migrate step applies a file: one transaction, as
 // rm_owner. D66: production data changes only through a migration.
 //
@@ -14,12 +14,12 @@ import { fixtureDb } from "./support/fixture-db.ts";
 
 useCleanDatabase(import.meta.file);
 
-// Found by its name, not its number: 0138 is also claimed by two other open PRs, so the
+// Found by its name, not its number: 0138 went to the vault rmFUND migration and another open PR also adds one, so the
 // number may move at merge time and this file still finds it.
 const MIGRATIONS = join(import.meta.dir, "..", "migrations");
-const M0138_FILE = readdirSync(MIGRATIONS).find((f) => /^\d{4}_only_model_portfolio_convenes\.sql$/.test(f));
-if (!M0138_FILE) throw new Error("migration *_only_model_portfolio_convenes.sql is missing from backend/migrations");
-const M0138 = readFileSync(join(MIGRATIONS, M0138_FILE), "utf8");
+const M0139_FILE = readdirSync(MIGRATIONS).find((f) => /^\d{4}_only_model_portfolio_convenes\.sql$/.test(f));
+if (!M0139_FILE) throw new Error("migration *_only_model_portfolio_convenes.sql is missing from backend/migrations");
+const M0139 = readFileSync(join(MIGRATIONS, M0139_FILE), "utf8");
 
 const RETIRED = ["robotmoney-vault", "robotmoney-treasury", "woon"] as const;
 const PORTFOLIO = "robotmoney-allocation";
@@ -31,7 +31,7 @@ async function apply(): Promise<void> {
   try {
     await db.begin(async (tx) => {
       await tx.unsafe("SET LOCAL ROLE rm_owner");
-      await tx.unsafe(M0138);
+      await tx.unsafe(M0139);
     });
   } finally {
     await db.end({ timeout: 5 });
@@ -64,7 +64,7 @@ const sessionRows = async () =>
 const count = async (table: string) =>
   ((await fixtureDb.unsafe(`SELECT count(*)::int AS n FROM ${table}`)) as unknown as { n: number }[])[0]!.n;
 
-describe("0138: the vault, treasury and Woon subjects stop opening sessions; the model portfolio keeps convening", () => {
+describe("0139: the vault, treasury and Woon subjects stop opening sessions; the model portfolio keeps convening", () => {
   test("it only updates rows that exist: no subject row is created", async () => {
     // Runs first: the clean database holds none of the production ids.
     expect((await fixtureDb`SELECT count(*)::int AS n FROM swarm_subjects WHERE id = ANY(${ALL})`)[0]!.n).toBe(0);

@@ -27,7 +27,7 @@ LABEL robotmoney.web.server-commit="${PLATFORM_COMMIT}"
 # of every bundle changes only by a commit here. When Alpine drops this
 # revision from its index the build fails loudly, and the pin moves by a commit.
 RUN setcap -r /usr/bin/caddy \
-  && apk add --no-cache openssh-keygen=10.0_p1-r11 \
+  && apk add --no-cache openssh-keygen=10.0_p1-r12 \
   && mkdir -p /srv/web /srv/maintenance
 
 COPY Caddyfile /etc/caddy/Caddyfile
