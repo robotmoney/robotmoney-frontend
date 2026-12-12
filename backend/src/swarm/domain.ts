@@ -1638,18 +1638,21 @@ const sessionBucketFramework = registerQuery({
   object: "allocation_framework",
   privileges: ["SELECT"],
   site: "src/swarm/domain:bucketOrderForSession",
-  purpose: "Read the framework asOf, the day the session bucket list changes from agent_tokens to hard_assets.",
+  purpose: "Read the day the session bucket list changes from agent_tokens to hard_assets.",
   callers: [SWARM_ROUTE, ADMIN_ROUTE, RECEIPTS_ROUTE, STREAM_ROUTE],
-  probe: { statement: "SELECT asof FROM allocation_framework WHERE id = 1" },
+  probe: { statement: "SELECT COALESCE(bucket_switch_date, asof) AS asof FROM allocation_framework WHERE id = 1" },
 });
 
 /**
- * The canonical bucket list of the session whose asOf is `sessionAsOf`: the one
- * rule validation, the brief, the receipt assembler and the verifier share
- * (issue 1496). The framework asOf is the allocation_framework row's.
+ * The day the session bucket list switched: the one date validation, the
+ * brief, the receipt assembler and the verifier compare a session's asOf with
+ * (issue 1496). It is the row's `bucket_switch_date` (migration 0142), never
+ * the targets' as-of: an applied Update moves `asof` to its session's date
+ * (issue 1813), and a past session must keep the list it was formed under. A
+ * row written without the column (a test fixture) falls back to its `asof`.
  */
 export async function frameworkAsOf(h: DbHandle = sql): Promise<string> {
-  const row = (await on(h, sessionBucketFramework)<{ asof: Date | string }>`SELECT asof FROM allocation_framework WHERE id = 1`)[0];
+  const row = (await on(h, sessionBucketFramework)<{ asof: Date | string }>`SELECT COALESCE(bucket_switch_date, asof) AS asof FROM allocation_framework WHERE id = 1`)[0];
   return row ? day(row.asof) : ALLOCATION_FRAMEWORK_SEED.asof;
 }
 

@@ -68,3 +68,54 @@ test("a database with no framework row is left alone", async () => {
   await apply();
   expect((await fixtureDb`SELECT 1 FROM allocation_framework`).length).toBe(0);
 });
+
+// Issue 1813: an applied Update moves the targets' as-of to its session's
+// date. The session bucket list switches on bucket_switch_date (migration
+// 0142), which stays where it was, so no past session is re-bucketed.
+const M0142 = readFileSync(join(import.meta.dir, "..", "migrations", "0142_allocation_bucket_switch_date.sql"), "utf8");
+
+async function apply0142(): Promise<void> {
+  const { default: postgres } = await import("postgres");
+  const db = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+  try {
+    await db.begin(async (tx) => {
+      await tx.unsafe("SET LOCAL ROLE rm_owner");
+      await tx.unsafe(M0142);
+    });
+  } finally {
+    await db.end({ timeout: 5 });
+  }
+}
+
+test("1813: after the targets' as-of moves, a session dated before the bucket switch keeps the old bucket list", async () => {
+  const { bucketOrderForSession, frameworkAsOf } = await import("../src/swarm/domain.ts");
+  const { ALLOCATION_FRAMEWORK_SEED } = await import("../src/chain/allocation-framework.ts");
+  const OLD = ["agent_tokens", "conservative_defi_yield", "protocol_tokens", "real_world_assets"];
+  const HARD = ["conservative_defi_yield", "hard_assets", "protocol_tokens", "real_world_assets"];
+  // The row as production has it before 0142: as-of the switch day, no column value.
+  await fixtureDb.begin(async (tx) => {
+    await tx`SELECT set_config('rm.target_change_signer', 'test', true)`;
+    await tx`INSERT INTO allocation_framework (id, asof, vault_contract, buckets)
+             VALUES (1, '2026-10-30', ${ALLOCATION_FRAMEWORK_SEED.vault_contract}, ${tx.json(JSON.parse(JSON.stringify(ALLOCATION_FRAMEWORK_SEED.buckets)))})
+             ON CONFLICT (id) DO UPDATE SET asof = EXCLUDED.asof, buckets = EXCLUDED.buckets`;
+  });
+  await fixtureDb`UPDATE allocation_framework SET bucket_switch_date = NULL WHERE id = 1`;
+  const changesBefore = (await fixtureDb`SELECT 1 FROM allocation_target_changes`).length;
+
+  // 0142 sets the switch day from the as-of, records no target change, and a rerun changes nothing.
+  await apply0142();
+  await apply0142();
+  const [r] = await fixtureDb<{ s: string }[]>`SELECT bucket_switch_date::text AS s FROM allocation_framework WHERE id = 1`;
+  expect(r!.s).toBe("2026-10-30");
+  expect((await fixtureDb`SELECT 1 FROM allocation_target_changes`).length).toBe(changesBefore);
+
+  // An applied Update moves the as-of, as finalize writes it.
+  await fixtureDb.begin(async (tx) => {
+    await tx`SELECT set_config('rm.target_change_signer', 'swarm-update', true)`;
+    await tx`UPDATE allocation_framework SET asof = '2026-12-12' WHERE id = 1`;
+  });
+  expect(await frameworkAsOf()).toBe("2026-10-30");
+  expect([...await bucketOrderForSession("2026-10-29")]).toEqual(OLD);
+  expect([...await bucketOrderForSession("2026-11-15")]).toEqual(HARD);
+  expect([...await bucketOrderForSession("2026-12-12")]).toEqual(HARD);
+});

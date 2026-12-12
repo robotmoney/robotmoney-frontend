@@ -36,6 +36,7 @@
 // an exact instant deterministically.
 import { test, expect } from "bun:test";
 import { sql } from "../src/db/client.ts";
+import { fixtureDb } from "./support/fixture-db.ts";
 import * as epoch from "../src/swarm/domain.ts";
 import * as admin from "../src/swarm/admin.ts";
 import * as verbs from "./support/session-verbs.ts";
@@ -49,7 +50,8 @@ import {
   setJudgeMode,
   submitTake,
 } from "./support/epoch-fixtures.ts";
-import { inHouseJudge, seatJudge, type TestJudge } from "./support/stub-judge.ts";
+import { drawNow, inHouseJudge, seatJudge, submitSigned, type TestJudge } from "./support/stub-judge.ts";
+import * as mp from "./support/model-portfolio-session.ts";
 import { setJudgeDrawSourceForTests } from "../src/swarm/judge-draw.ts";
 
 // Per TEST: a judge of record is the LOWEST-id eligible judge in the whole
@@ -634,4 +636,155 @@ test("D55 (4): a deactivated subject's window, closed at its boundary with no su
   const fin = await epoch.finalizeEpoch(sessionId);
   expect(fin).toMatchObject({ ok: true, state: "published", outcome: "no_consensus" });
   expect((await sql`SELECT id FROM swarm_sessions WHERE subject_id = ${subjectId}`).length).toBe(1);
+});
+
+// ── the model portfolio follows the judge (issue 1813) ──────────────────────
+//
+// A published `robotmoney-allocation` session whose DRAWN judgement advises
+// Update makes its swarm average the targets in force, in the publishing
+// transaction, signed `swarm-update` in the record of migration 0140.
+
+type FrameworkRow = { asof: string; buckets: { id: string; target_weight: number; items: unknown[] }[] };
+const framework = async (): Promise<FrameworkRow> =>
+  (await sql<FrameworkRow[]>`SELECT asof::text AS asof, buckets FROM allocation_framework WHERE id = 1`)[0]!;
+const record = async () =>
+  await sql<{ signer: string; session_id: string | null; effective_date: string; buckets: FrameworkRow["buckets"] }[]>`
+    SELECT signer, session_id::text AS session_id, effective_date::text AS effective_date, buckets
+      FROM allocation_target_changes ORDER BY id`;
+const sleeveWeights = (buckets: FrameworkRow["buckets"]) => Object.fromEntries(buckets.map((b) => [b.id, b.target_weight]));
+
+/** The targets and the record are exactly as they were. */
+async function untouched(run: () => Promise<unknown>): Promise<void> {
+  const before = { row: await framework(), changes: await record() };
+  await run();
+  expect({ row: await framework(), changes: await record() }).toEqual(before);
+}
+
+test("1813: a published model portfolio Update makes its swarm average the targets in force, whole percents summing to 100, as of the session date", async () => {
+  const before = await framework();
+  const { sessionId, date } = await mp.updateSession();
+  expect((await sessionRow(sessionId)).judging_outcome).toBe("judged");
+
+  const after = await framework();
+  expect(after.asof).toBe(date);
+  // The published sleeve order is kept, and only the weights move.
+  expect(after.buckets.map((b) => b.id)).toEqual(before.buckets.map((b) => b.id));
+  expect(sleeveWeights(after.buckets)).toEqual(mp.UPDATE_TARGETS);
+  const percents = after.buckets.map((b) => Math.round(b.target_weight * 100));
+  expect(after.buckets.map((b) => b.target_weight)).toEqual(percents.map((p) => p / 100));
+  expect(percents.reduce((a, b) => a + b, 0)).toBe(100);
+});
+
+test("1813: the applied entry is signed swarm-update, carries the session id, and keeps each sleeve's item split", async () => {
+  const before = await framework();
+  const changesBefore = (await record()).length;
+  const { sessionId, date } = await mp.updateSession();
+  const changes = await record();
+  expect(changes.length).toBe(changesBefore + 1);
+  const entry = changes[changes.length - 1]!;
+  expect(entry.signer).toBe("swarm-update");
+  expect(entry.session_id).toBe(sessionId);
+  expect(entry.effective_date).toBe(date);
+  expect(sleeveWeights(entry.buckets)).toEqual(mp.UPDATE_TARGETS);
+  // Aave, Morpho, Compound and Sky at 25% each; BTC and ETH at 50% each.
+  for (const b of entry.buckets) {
+    const was = before.buckets.find((x) => x.id === b.id)!;
+    expect(b.items).toEqual(was.items);
+  }
+  expect((await framework()).buckets.map((b) => b.items)).toEqual(before.buckets.map((b) => b.items));
+});
+
+test("1813: a Hold, a not_judged session, a session with no average, and another subject's Update leave the targets and the record unchanged", async () => {
+  // Hold: the drawn answer advises hold.
+  await untouched(async () => {
+    const s = await mp.aggregatedSession(mp.UPDATE_VECTORS);
+    await mp.answer(s.sessionId, mp.HOLD_REPLY);
+    const fin = await drawNow(s.sessionId);
+    expect(fin.ok && fin.outcome).toBe("judged");
+  });
+  // not_judged: the judge was off when the session closed.
+  await untouched(async () => {
+    const s = await mp.aggregatedSession(mp.UPDATE_VECTORS, { mode: "off" });
+    const fin = await epoch.finalizeEpoch(s.sessionId);
+    expect(fin.ok && fin.outcome).toBe("not_judged");
+  });
+  // No average: the session's record carries no weights.
+  await untouched(async () => {
+    const s = await mp.aggregatedSession(mp.UPDATE_VECTORS);
+    await sql`UPDATE swarm_sessions SET swarm_recommendation = swarm_recommendation - 'weights' WHERE id = ${s.sessionId}`;
+    await mp.answer(s.sessionId);
+    const fin = await drawNow(s.sessionId);
+    expect(fin.ok && fin.outcome).toBe("judged");
+  });
+  // Another subject: an Update on a framework subject that is not the model portfolio.
+  await untouched(async () => {
+    const s = await mp.updateSession(mp.UPDATE_VECTORS, "another-allocation");
+    expect((await sessionRow(s.sessionId)).judging_outcome).toBe("judged");
+  });
+});
+
+test("1813: only the drawn judgement counts: an Update answer that was not drawn, or came late, never changes the targets", async () => {
+  // Two on-time answers: the drawn one advises Hold, the other Update.
+  await untouched(async () => {
+    const s = await mp.aggregatedSession(mp.UPDATE_VECTORS);
+    await mp.answer(s.sessionId, mp.HOLD_REPLY);
+    const other = await seatJudge({ prefix: "update_judge" });
+    const filed = await submitSigned(other, s.sessionId);
+    expect(filed.ok).toBe(true);
+    // random 0 draws the first answer filed, the Hold.
+    const fin = await drawNow(s.sessionId, { random: 0 });
+    expect(fin.ok && fin.outcome).toBe("judged");
+    const drawn = (await sessionRow(s.sessionId)).swarm_recommendation.release_safety.release;
+    expect(drawn).toBe("hold");
+  });
+  // A late Update answer only: nothing is drawn, the outcome is no_consensus.
+  await untouched(async () => {
+    const s = await mp.aggregatedSession(mp.UPDATE_VECTORS);
+    await mp.answer(s.sessionId);
+    await sql`UPDATE swarm_session_judgements SET applied_skipped_reason = 'after_deadline' WHERE session_id = ${s.sessionId}`;
+    const fin = await drawNow(s.sessionId);
+    expect(fin.ok && fin.outcome).toBe("no_consensus");
+  });
+});
+
+test("1813: a rolled-back publish leaves no target change and no record entry; a repeated finalize leaves exactly one entry", async () => {
+  const s = await mp.aggregatedSession(mp.UPDATE_VECTORS);
+  await mp.answer(s.sessionId);
+  // The publish itself fails, after the apply ran in the same transaction.
+  await fixtureDb.unsafe(`CREATE FUNCTION public.test_1813_refuse_publish() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'publish refused by the test'; END $$`);
+  await fixtureDb.unsafe(`CREATE TRIGGER test_1813_refuse_publish BEFORE UPDATE ON swarm_sessions FOR EACH ROW
+    WHEN (NEW.state = 'published') EXECUTE FUNCTION public.test_1813_refuse_publish()`);
+  try {
+    await untouched(async () => {
+      const err = await refusedByDatabase(() => drawNow(s.sessionId));
+      expect(err.message).toContain("publish refused by the test");
+      expect((await sessionRow(s.sessionId)).state).toBe("judging");
+    });
+  } finally {
+    await fixtureDb.unsafe("DROP TRIGGER test_1813_refuse_publish ON swarm_sessions");
+    await fixtureDb.unsafe("DROP FUNCTION public.test_1813_refuse_publish()");
+  }
+
+  const fin = await drawNow(s.sessionId);
+  expect(fin.ok && fin.replayed).toBe(false);
+  const again = await epoch.finalizeEpoch(s.sessionId);
+  expect(again.ok && again.replayed).toBe(true);
+  const entries = (await record()).filter((c) => c.session_id === s.sessionId);
+  expect(entries.length).toBe(1);
+  expect(sleeveWeights((await framework()).buckets)).toEqual(mp.UPDATE_TARGETS);
+});
+
+test("1813: a session published before the release's migration ran is never applied", async () => {
+  // What the code before this release left behind: an Update drawn and the
+  // session published, with no apply. Finalize sees a published session and
+  // returns its decided outcome.
+  const s = await mp.aggregatedSession(mp.UPDATE_VECTORS);
+  await mp.answer(s.sessionId);
+  await untouched(async () => {
+    await sql`UPDATE swarm_sessions SET state = 'published', judging_outcome = 'judged', published_at = now() WHERE id = ${s.sessionId}`;
+    const fin = await epoch.finalizeEpoch(s.sessionId);
+    expect(fin.ok && fin.replayed).toBe(true);
+    expect(fin.ok && fin.outcome).toBe("judged");
+  });
 });

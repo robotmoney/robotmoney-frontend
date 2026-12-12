@@ -218,8 +218,8 @@ const insertAllocationFramework = registerQuery({
   callers: SEED_CALLERS,
   probe: {
     statement: `WITH signer AS (SELECT set_config('rm.target_change_signer', 'seed', true))
-    INSERT INTO allocation_framework (id, asof, vault_contract, buckets)
-    SELECT 1, $1::date, $2, $3::jsonb FROM signer
+    INSERT INTO allocation_framework (id, asof, bucket_switch_date, vault_contract, buckets)
+    SELECT 1, $1::date, $1::date, $2, $3::jsonb FROM signer
     ON CONFLICT (id) DO NOTHING`,
     params: ["2026-01-01", "0x0000000000000000000000000000000000000000", "[]"],
   },
@@ -601,11 +601,13 @@ export async function seed(db: RegistryDb = sql): Promise<void> {
   // The insert is a change to the targets in force, so migration 0140's
   // trigger records it in allocation_target_changes, signed `seed` (issue
   // 1786). The signer is set in the same statement, so it holds for the
-  // trigger and for nothing after it.
+  // trigger and for nothing after it. The seed's asof is also the day the
+  // session bucket list switched (bucket_switch_date, migration 0142), which
+  // an applied Update never moves (issue 1813).
   await on(db, insertAllocationFramework)`
     WITH signer AS (SELECT set_config('rm.target_change_signer', 'seed', true))
-    INSERT INTO allocation_framework (id, asof, vault_contract, buckets)
-    SELECT 1, ${ALLOCATION_FRAMEWORK_SEED.asof}::date, ${ALLOCATION_FRAMEWORK_SEED.vault_contract},
+    INSERT INTO allocation_framework (id, asof, bucket_switch_date, vault_contract, buckets)
+    SELECT 1, ${ALLOCATION_FRAMEWORK_SEED.asof}::date, ${ALLOCATION_FRAMEWORK_SEED.asof}::date, ${ALLOCATION_FRAMEWORK_SEED.vault_contract},
            ${db.json(jsonValue(ALLOCATION_FRAMEWORK_SEED.buckets))}::jsonb FROM signer
     ON CONFLICT (id) DO NOTHING
   `;
