@@ -175,6 +175,7 @@ const NOT_IN_PRODUCTION = [
   "0137_portfolio_backtests_artifact.sql",
   "0138_vault_subject_rmfund.sql",
   "0139_swarm_member_holdings.sql",
+  "0140_allocation_target_changes.sql",
 ] as const;
 
 useCleanDatabase(import.meta.file);

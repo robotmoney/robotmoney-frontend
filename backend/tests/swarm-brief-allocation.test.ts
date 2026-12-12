@@ -10,16 +10,25 @@ import { ALLOCATION_FRAMEWORK_SEED } from "../src/chain/allocation-framework.ts"
 
 useCleanDatabasePerTest(import.meta.file);
 
+// A change to the targets in force is recorded with its signer in the same
+// transaction (migration 0140, issue 1786); a write with none is refused.
+async function signed(write: (tx: any) => Promise<unknown>): Promise<void> {
+  await fixtureDb.begin(async (tx) => {
+    await tx`SELECT set_config('rm.target_change_signer', 'test', true)`;
+    await write(tx);
+  });
+}
+
 test("publishBrief() for subject with source.type === 'framework' attaches body.allocation matching allocation_framework table", async () => {
   const subjId = "robotmoney-allocation";
   await sql`INSERT INTO swarm_subjects (id, status, name, source, recommendation_type)
             VALUES (${subjId}, 'active', 'Robot Money Allocation', ${sql.json({ type: "framework" })}, 'bucket_weights')
             ON CONFLICT (id) DO UPDATE SET source = EXCLUDED.source`;
 
-  await fixtureDb`INSERT INTO allocation_framework (id, asof, vault_contract, buckets)
+  await signed((tx) => tx`INSERT INTO allocation_framework (id, asof, vault_contract, buckets)
             VALUES (1, '2026-06-02', ${ALLOCATION_FRAMEWORK_SEED.vault_contract},
-                    ${fixtureDb.json(JSON.parse(JSON.stringify(ALLOCATION_FRAMEWORK_SEED.buckets)))})
-            ON CONFLICT (id) DO UPDATE SET asof = EXCLUDED.asof, buckets = EXCLUDED.buckets`;
+                    ${tx.json(JSON.parse(JSON.stringify(ALLOCATION_FRAMEWORK_SEED.buckets)))})
+            ON CONFLICT (id) DO UPDATE SET asof = EXCLUDED.asof, buckets = EXCLUDED.buckets`);
 
   const session = await ic.openSession(subjId);
   await ic.publishBrief(session.id);
@@ -69,10 +78,10 @@ test("brief freezes policy at creation and retry cannot replace its reference", 
             VALUES (${subjId}, 'active', 'Robot Money Allocation', ${sql.json({ type: "framework" })}, 'bucket_weights')
             ON CONFLICT (id) DO UPDATE SET source = EXCLUDED.source`;
 
-  await fixtureDb`INSERT INTO allocation_framework (id, asof, vault_contract, buckets)
+  await signed((tx) => tx`INSERT INTO allocation_framework (id, asof, vault_contract, buckets)
             VALUES (1, '2026-06-02', ${ALLOCATION_FRAMEWORK_SEED.vault_contract},
-                    ${fixtureDb.json(JSON.parse(JSON.stringify(ALLOCATION_FRAMEWORK_SEED.buckets)))})
-            ON CONFLICT (id) DO UPDATE SET asof = EXCLUDED.asof, buckets = EXCLUDED.buckets`;
+                    ${tx.json(JSON.parse(JSON.stringify(ALLOCATION_FRAMEWORK_SEED.buckets)))})
+            ON CONFLICT (id) DO UPDATE SET asof = EXCLUDED.asof, buckets = EXCLUDED.buckets`);
 
   const first = await ic.openSession(subjId);
   await ic.publishBrief(first.id);
@@ -84,7 +93,7 @@ test("brief freezes policy at creation and retry cannot replace its reference", 
     ...b,
     target_weight: i === 0 ? 0.9 : i === 1 ? 0.1 : 0,
   }));
-  await fixtureDb`UPDATE allocation_framework SET buckets = ${fixtureDb.json(JSON.parse(JSON.stringify(changed)))} WHERE id = 1`;
+  await signed((tx) => tx`UPDATE allocation_framework SET buckets = ${tx.json(JSON.parse(JSON.stringify(changed)))} WHERE id = 1`);
 
   // Retry publishing the first session — must retain original reference
   await ic.publishBrief(first.id);

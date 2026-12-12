@@ -217,8 +217,9 @@ const insertAllocationFramework = registerQuery({
   purpose: "Fill the single allocation_framework row on an empty table, never overwriting an admin rewrite.",
   callers: SEED_CALLERS,
   probe: {
-    statement: `INSERT INTO allocation_framework (id, asof, vault_contract, buckets)
-    VALUES (1, $1, $2, $3::jsonb)
+    statement: `WITH signer AS (SELECT set_config('rm.target_change_signer', 'seed', true))
+    INSERT INTO allocation_framework (id, asof, vault_contract, buckets)
+    SELECT 1, $1::date, $2, $3::jsonb FROM signer
     ON CONFLICT (id) DO NOTHING`,
     params: ["2026-01-01", "0x0000000000000000000000000000000000000000", "[]"],
   },
@@ -596,10 +597,16 @@ export async function seed(db: RegistryDb = sql): Promise<void> {
   // copied into ALLOCATION_FRAMEWORK_SEED). ON CONFLICT DO NOTHING so a later
   // admin rewrite is NEVER clobbered by a re-boot ("projects overviews
   // admin-managed" policy) — this seed only fills an empty table.
+  //
+  // The insert is a change to the targets in force, so migration 0140's
+  // trigger records it in allocation_target_changes, signed `seed` (issue
+  // 1786). The signer is set in the same statement, so it holds for the
+  // trigger and for nothing after it.
   await on(db, insertAllocationFramework)`
+    WITH signer AS (SELECT set_config('rm.target_change_signer', 'seed', true))
     INSERT INTO allocation_framework (id, asof, vault_contract, buckets)
-    VALUES (1, ${ALLOCATION_FRAMEWORK_SEED.asof}, ${ALLOCATION_FRAMEWORK_SEED.vault_contract},
-            ${db.json(jsonValue(ALLOCATION_FRAMEWORK_SEED.buckets))})
+    SELECT 1, ${ALLOCATION_FRAMEWORK_SEED.asof}::date, ${ALLOCATION_FRAMEWORK_SEED.vault_contract},
+           ${db.json(jsonValue(ALLOCATION_FRAMEWORK_SEED.buckets))}::jsonb FROM signer
     ON CONFLICT (id) DO NOTHING
   `;
   console.log("seeded allocation_framework (id=1, idempotent — admin edits preserved)");

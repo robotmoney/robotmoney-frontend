@@ -316,14 +316,53 @@ interface WalletSleeves {
 interface AllocationStrategy { label: string; targetPct: number }
 interface AllocationItem     { label: string; targetPct: number }
 interface AllocationBucket   { key: string; label: string; items: AllocationItem[] }
+interface AllocationTargetChange {
+  effectiveDate: string;                 // ISO day the change took effect
+  weights: Record<string, number>;       // sleeve key (buckets[].key) → targetPct
+  from: Record<string, number> | null;   // the previous entry's weights; null on the first
+  signer: string;                        // "migration 0129", "seed", "swarm-update", ...
+  sessionId: string | null;              // the session it applied; null when none
+}
 interface AllocationFramework {
   strategy: AllocationStrategy[]; // top-level pie (bucket target weights)
   buckets: AllocationBucket[];    // 2x2 detail cards
   asOf: string;                   // allocation_framework.asof (ISO day) or read time
+  changes: AllocationTargetChange[]; // every applied target change, oldest first (issue 1786)
   source: "live" | "stub";
   managed: true;                  // admin/swarm-authored, never chain-derived
 }
 ```
+
+**The record of applied target changes** (issue 1786, migration 0140). Every
+change to the targets in force is kept in `allocation_target_changes`
+(`id`, `effective_date`, `buckets` in the shape of `allocation_framework.buckets`,
+`signer` never empty, `session_id` unique and nullable, `recorded_at`), and the
+route serves the whole record, oldest first, as `changes`.
+
+- **Append-only.** A trigger refuses UPDATE, DELETE and TRUNCATE on the table,
+  the pattern of `rm_source_ledger_immutable` (migration 0057). The runtime
+  roles hold SELECT only.
+- **One write path.** A trigger `AFTER INSERT OR UPDATE OF asof, buckets ON
+  allocation_framework` appends one entry from the new row in the same
+  transaction. The signer comes from the transaction setting
+  `rm.target_change_signer`, the session from `rm.target_change_session`. With
+  no signer the write raises and rolls back, so a change to the targets is
+  never made without its entry. An UPDATE that leaves `asof` and `buckets` as
+  they were appends nothing.
+- **Signers.** The first entry is the row as migration 0140 found it, signed
+  `migration 0129` (the migration that set 50 / 7 / 29 / 14 under D66). On a
+  clean database `db/seed.ts` inserts the row signed `seed`. A later migration
+  that changes the targets signs `migration NNNN`; an applied Update (issue
+  1813) signs `swarm-update` and carries its session id. A session applies at
+  most one change.
+- **Not in the record.** Targets before the current row (the Small Cap Tokens
+  era) and the days the judge advised Update with nothing applied: those come
+  from the sessions.
+
+/model-portfolio's Target history, its All changes table and its first date,
+and the target change marks on /swarm/subjects/robotmoney-allocation, read
+`changes` (`frontend/public/assets/js/app/lib/model-portfolio.js`,
+`targetRecord`).
 
 **Preview golden** (`routes["/api/dashboards/allocation"]`):
 ```json

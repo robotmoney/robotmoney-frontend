@@ -1093,8 +1093,12 @@ const ROSTER3 = { members: [
 // carry no weights and were never signed.
 const MID ="0c0c0c0c-2222-4333-8444-555555555555";
 const NEXT = "1d1d1d1d-2222-4333-8444-555555555555";
-const served = (asOf: string, cdy: number, crypto: number, rwa: number) => ({ asOf, strategy: [
+// The targets in force and the record of the change that set them (#1786),
+// which names no session unless `sessionId` is given.
+const served = (asOf: string, cdy: number, crypto: number, rwa: number, sessionId: string | null = null) => ({ asOf, strategy: [
   { label: "Conservative DeFi Yield", targetPct: cdy }, { label: "Protocol Tokens", targetPct: crypto }, { label: "Real World Assets", targetPct: rwa },
+], changes: [
+  { effectiveDate: asOf, weights: { "defi-yield": cdy, "protocol-tokens": crypto, rwa }, from: null, signer: sessionId ? "swarm-update" : "migration 0129", sessionId },
 ] });
 async function mockPair(page: Page, opts: { cur?: unknown; prev?: unknown; gate?: Promise<void>; alone?: boolean; listWeights?: boolean; wide?: boolean;
   gap?: "null" | "unknown"; next?: boolean; allocation?: unknown; v0?: boolean; date?: string; seen?: string[]; regime?: string; names?: Record<string, string>;
@@ -1247,8 +1251,8 @@ for (const width of [768, 1024, 1180]) {
 }
 
 // ── RM-225, 8 Dec: the outcome is the session's own ────────────────────────
-// No served record names the session a target change came from (#1786), so
-// the outcome reads Updated only when a change on the session's day or after,
+// A recorded change that names no session (#1786) is this session's only
+// when it took effect on the session's day or after,
 // and no later than the next published session's, set this session's printed
 // recommendation to the tenth. A later change it did not make is the line
 // under the word, never the word.
@@ -1274,6 +1278,15 @@ test("a later change in the targets this session did not make leaves it Unchange
   await page.goto(`/swarm/sessions/${CUR}`);
   await expect(outcome(page).locator('.rr-decide [data-k="Last weights change"] dd')).toHaveText("Dec 3, 2026");
   await expect(page.locator(".rr-recnav")).toContainText("Dec 1, 2026");
+  await expect(outcome(page).locator('.rr-decide [data-k="Current weights"] dd')).toHaveText("Unchanged");
+});
+
+// The record names the session a change applied (#1786): a change another
+// session applied is never this one's, whatever its weights.
+test("a recorded change another session applied leaves this one Unchanged", async ({ page }) => {
+  await mockPair(page, { allocation: served("2026-11-30", 60, 10, 30, "99999999-9999-4999-8999-999999999999") });
+  await page.goto(`/swarm/sessions/${CUR}`);
+  await expect(outcome(page).locator('.rr-decide [data-k="Last weights change"] dd')).toHaveText("Nov 30, 2026");
   await expect(outcome(page).locator('.rr-decide [data-k="Current weights"] dd')).toHaveText("Unchanged");
 });
 
