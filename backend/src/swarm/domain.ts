@@ -1147,6 +1147,38 @@ const withTakesKeys = registerQuery({
   callers: [SWARM_ROUTE],
   probe: WITH_TAKES_PROBE,
 });
+// THE SEATS OF A COLLECTING SESSION (issue #1802). While a session collects,
+// its public record names who is seated on it, so a reader sees who is still
+// to file before publish names them `absent`. The set is the one publish
+// counts: the frozen roster's non-excused rows, the same filter
+// recordAbsencesTx and loadFrozenTakeSet use. Handle and name only: lens,
+// status and excuse reason stay on the admin roster.
+const WITH_TAKES_SEATS_PROBE = {
+  statement: `SELECT sm.member_id, m.handle, m.name
+      FROM swarm_session_members sm
+      JOIN swarm_members m ON m.id = sm.member_id
+     WHERE sm.session_id = $1 AND sm.status != 'excused'
+     ORDER BY m.handle`,
+  params: [SAMPLE_ID],
+} as const;
+const withTakesSeats = registerQuery({
+  role: "rm_app",
+  object: "swarm_session_members",
+  privileges: ["SELECT"],
+  site: "src/swarm/domain:withTakes.seats",
+  purpose: "Read a collecting session's non-excused seats, to name who is seated and still to file (#1802).",
+  callers: [SWARM_ROUTE],
+  probe: WITH_TAKES_SEATS_PROBE,
+});
+const withTakesSeatMembers = registerQuery({
+  role: "rm_app",
+  object: "swarm_members",
+  privileges: ["SELECT"],
+  site: "src/swarm/domain:withTakes.seats.members",
+  purpose: "Join each seat's member handle and name.",
+  callers: [SWARM_ROUTE],
+  probe: WITH_TAKES_SEATS_PROBE,
+});
 async function withTakes(s: Record<string, unknown>) {
   const takes = await on(sql, withTakesTakes, withTakesMembers, withTakesKeys)<any>`
     SELECT r.id, r.member_id, m.handle AS member_handle, m.name AS member_name,
@@ -1162,7 +1194,23 @@ async function withTakes(s: Record<string, unknown>) {
       JOIN swarm_members m ON m.id = r.member_id
      WHERE r.session_id = ${s.id as string} AND r.final
      ORDER BY r.received_at`;
-  return { session: toSession(s), takes: await Promise.all(takes.map(toVerifiedTake)) };
+  const session = toSession(s);
+  if (s.state === "collecting") {
+    const seats = await on(sql, withTakesSeats, withTakesSeatMembers)<{ member_id: string; handle: string; name: string }>`
+      SELECT sm.member_id, m.handle, m.name
+        FROM swarm_session_members sm
+        JOIN swarm_members m ON m.id = sm.member_id
+       WHERE sm.session_id = ${s.id as string} AND sm.status != 'excused'
+       ORDER BY m.handle`;
+    // A session with no frozen roster (the legacy/smoke openSession path) has
+    // no seats to name; guessing them from active members is what #1802 retires.
+    if (seats.length > 0) {
+      const filed = new Set(takes.map((t: any) => String(t.member_id)));
+      session.seated = seats.map(({ handle, name }) => ({ handle, name }));
+      session.stillToFile = seats.filter((seat) => !filed.has(seat.member_id)).map(({ handle, name }) => ({ handle, name }));
+    }
+  }
+  return { session, takes: await Promise.all(takes.map(toVerifiedTake)) };
 }
 
 function hostedMemoId(memoUrl: string | null): number | null {

@@ -532,6 +532,22 @@ export interface SwarmSession {
   socialDraftId: string | null;
   generatedAt: string;
   takes?: SwarmTake[];
+  /**
+   * Issue #1802. Present only while the session is `collecting` and it has a
+   * frozen roster: every member seated on it (the non-excused
+   * `swarm_session_members` rows publish counts). Absent on every other state,
+   * so a published session reads as it always has; publish then names the
+   * unfiled seats in `swarmRecommendation.absent`.
+   */
+  seated?: SwarmSeat[];
+  /** The `seated` members with no final take in this session, on the same read. */
+  stillToFile?: SwarmSeat[];
+}
+
+/** A seat on a collecting session's public record: handle and display name only. */
+export interface SwarmSeat {
+  handle: string;
+  name: string;
 }
 
 // Light index row served by GET /api/swarm/sessions (default, unless
