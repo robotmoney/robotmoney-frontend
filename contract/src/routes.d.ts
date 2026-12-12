@@ -133,6 +133,7 @@ export const ROUTES: {
     prefix: string;
     health: string;
     vault: string;
+    vaultRebalances: string;
     prices: string;
     events: string;
     transactions: string;

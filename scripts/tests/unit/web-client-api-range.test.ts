@@ -58,7 +58,8 @@ describe("frontend/package.json declares an API range that admits this tree's co
     expect(apiVersionInRange(version, range)).toBe(true);
     expect(runCli(repoRoot)).toEqual({ code: 0, out: `apiRange "${range}" admits contract version ${version}.\n` });
     // Issue 1793: the flow vault's whole-share price, holding symbols and inception are additive within 0.5.x, so the served site accepts 0.5.20 and the API before it.
-    expect(version).toBe("0.5.20");
+    // Issue 1789: the vault rebalances route and the vault feed's state are additive within 0.5.x, so the served site accepts 0.5.21 and the API before it.
+    expect(version).toBe("0.5.21");
     for (const v of ["0.5.14", "0.5.15"]) expect(apiVersionInRange(v, range), v).toBe(true);
   });
 

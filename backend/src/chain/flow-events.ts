@@ -59,3 +59,10 @@ export function decodeFlowEvent(log: Pick<FlowLog, "topics" | "data">): { name: 
   def.fields.forEach((field, i) => assign(field, log.data.slice(2 + i * 64, 2 + (i + 1) * 64)));
   return { name: def.name, args };
 }
+
+/** The topic hash of a decoded event, by name (issue 1789 filters logs by it). */
+export function flowEventTopic(name: string): string {
+  const topic = Object.keys(definitions).find((key) => definitions[key]!.name === name);
+  if (!topic) throw new Error(`unknown flow event ${name}`);
+  return topic;
+}

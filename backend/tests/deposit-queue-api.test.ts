@@ -67,6 +67,7 @@ const VIEWS: Record<string, string> = {
   "0x402d267d": encoded(1n), "0xc63d75b6": encoded(2n), "0xd905777e": encoded(3n), "0x75807250": encoded(4n, 5n),
   "0xddbb34b6": encoded(6n), "0x70a08231": encoded(7n), "0xce4a7043": encoded(8n),
   "0xc58343ef": encoded(...request), "0x1a313202": encoded(1n), "0x26c6f96c": encoded(40n), "0x995ea21a": encoded(60n),
+  "0x60da3e83": encoded(0n), "0x55b39798": encoded(0n), // depositsPaused(), depositsPausedUntil() (issue 1789)
 };
 
 let server: ReturnType<typeof Bun.serve>;

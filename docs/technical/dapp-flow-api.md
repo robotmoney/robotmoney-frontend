@@ -80,6 +80,8 @@ Public GET routes under `/api/public/flow/`:
   the contract's raw USDC/share ratio scaled by `priceScale` (10^36).
 - `events`: paginated canonical queue and fund logs, including raw topics and
   data for events without a decoder.
+- `vault/rebalances`: the bound fund's rebalances, newest first, decoded from
+  the canonical index (see "Vault state and rebalances" below).
 - `transactions`: unsigned request, cancel, expiry, notice and claim calls.
   Pass `action`, `owner` and, where needed, `amount` or `requestId`; optional
   `sender` defaults to `owner`. Deposit and redemption requests include a
@@ -94,6 +96,48 @@ position, request and transaction terms are read at that block and checked
 against its canonical hash; they are not a guarantee about a future transaction.
 An unavailable index, changed chain or failed contract view returns 503 rather
 than invented state. List cursors use `afterBlock` and `afterLogIndex`.
+
+### Vault state and rebalances (issue 1789)
+
+The `vault` response carries a `state` object beside `vault`, read at the same
+indexed block:
+
+- `depositsPaused` and `depositsPausedUntil` (unix seconds) are the fund's
+  `depositsPaused()` and `depositsPausedUntil()` views.
+- `depositsPausedSince` is the block time of the newest indexed
+  `DepositsPaused` log from the fund with no later `DepositsUnpaused` log. When
+  deposits are paused and no such log is indexed it is `null` and
+  `depositsPausedSinceReason` is `"pause not in the indexed logs"`. When
+  deposits are not paused both are `null`.
+- `rebalancePaused` and `driftBandBps` are `null`, with `rebalancePausedReason`
+  and `driftBandReason` `"not exposed by the fund"`: no fund call, constant or
+  event reports either today. Whether redemptions stay open while deposits are
+  paused is not answered here; `vault.queuePaused` and `vault.depositsStopped`
+  are served separately.
+
+`vault/rebalances` answers `{ schemaVersion: 1, indexedThrough, rebalances }`.
+The fund's canonical `Allocated`, `Pulled` and `Rebalanced` logs are read in
+(block, log index) order. A rebalance's legs are the `Allocated` and `Pulled`
+logs after the previous `Rebalanced` log, up to and including the transaction
+of the next `Rebalanced` log. A `Pulled` leg is `direction: "from"`, an
+`Allocated` leg `direction: "to"`. Legs in a transaction that also carries a
+queue `Settled` log fund that settlement and belong to no rebalance. Each
+rebalance has:
+
+- `id`: the closing `Rebalanced` log as `0x<tx hash>:<log index>`.
+- `openedAt` (its first log's block time), `closedAt` (its `Rebalanced` log's
+  block time) and `status: "settled"`.
+- `totalMovedUsdc`: the `Rebalanced` log's `totalMoved`, USDC base units.
+- `tradesDone` and `tradesTotal`: the number of legs.
+- `legs`: `{ direction, index, adapter, amountUsdc, txHash, block }` each.
+- `txs`: the distinct transaction hashes of its legs and its close.
+
+Legs after the newest `Rebalanced` log form one rebalance with
+`status: "open"`, `closedAt: null` and `totalMovedUsdc: null`, whose `id` is
+its first leg's log. With no such legs no open rebalance is served. No
+`reason` is served. The route is gated like `vault`: 404
+`{"enabled":false}` while the flow keys are empty, 503 while the index is bound
+to other contracts or has no checkpoint.
 
 ## Smoke and CI
 

@@ -1,8 +1,9 @@
 import { flowConfigured, flowDisabled } from "./flow-config.ts";
 import { sql } from "../../db/client.ts";
 import { flowCheckpoints, flowDeployment, flowInception } from "../../pipeline/stores/flow-index.ts";
-import { readFlowVault, wholeSharePriceUsdc } from "../../chain/flow-vault.ts";
+import { readFlowVault, readFundDepositPause, wholeSharePriceUsdc } from "../../chain/flow-vault.ts";
 import { createRateLimiter } from "../rate-limit.ts";
+import { flowDepositsPausedSince, flowVaultState } from "../../chain/flow-rebalances.ts";
 
 const limiter = createRateLimiter({ max: 20, windowMs: 60_000 });
 const reply = (status: number, body: unknown) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -19,6 +20,9 @@ export async function handleFlowVault(req: Request, ip: string): Promise<Respons
     const vault = await readFlowVault(queue, fund, checkpoint.number, checkpoint.hash);
     // Issue 1793: inception is the first settled deposit; null before any.
     const inception = first && first.block <= checkpoint.number ? { block: first.block, time: first.time, transactionHash: first.transactionHash, settlementId: first.settlementId, sharePrice: first.sharePrice.toString(), sharePriceUsdc: wholeSharePriceUsdc(first.sharePrice, vault.shareDecimals) } : null;
-    return reply(200, { schemaVersion: 1, indexedThrough: { block: checkpoint.number, hash: checkpoint.hash, time: new Date(checkpoint.timestamp * 1000).toISOString() }, vault: { ...vault, inception } });
+    // Issue 1789: the deposit pause, read at the same indexed block.
+    const [pause, pausedSince] = await Promise.all([readFundDepositPause(fund, checkpoint.number, checkpoint.hash), flowDepositsPausedSince(sql, 8453, fund, checkpoint.number)]);
+    const state = flowVaultState(pause, pausedSince);
+    return reply(200, { schemaVersion: 1, indexedThrough: { block: checkpoint.number, hash: checkpoint.hash, time: new Date(checkpoint.timestamp * 1000).toISOString() }, vault: { ...vault, inception }, state });
   } catch { return reply(503, { error: "flow vault unavailable" }); }
 }
