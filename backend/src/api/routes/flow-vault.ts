@@ -4,6 +4,7 @@ import { flowCheckpoints, flowDeployment, flowInception } from "../../pipeline/s
 import { readFlowVault, readFundDepositPause, wholeSharePriceUsdc } from "../../chain/flow-vault.ts";
 import { createRateLimiter } from "../rate-limit.ts";
 import { flowDepositsPausedSince, flowVaultState } from "../../chain/flow-rebalances.ts";
+import { readHoldingFigures, withHoldingFigures } from "../../chain/flow-venue-rates.ts";
 
 const limiter = createRateLimiter({ max: 20, windowMs: 60_000 });
 const reply = (status: number, body: unknown) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -23,6 +24,9 @@ export async function handleFlowVault(req: Request, ip: string): Promise<Respons
     // Issue 1789: the deposit pause, read at the same indexed block.
     const [pause, pausedSince] = await Promise.all([readFundDepositPause(fund, checkpoint.number, checkpoint.hash), flowDepositsPausedSince(sql, 8453, fund, checkpoint.number)]);
     const state = flowVaultState(pause, pausedSince);
-    return reply(200, { schemaVersion: 1, indexedThrough: { block: checkpoint.number, hash: checkpoint.hash, time: new Date(checkpoint.timestamp * 1000).toISOString() }, vault: { ...vault, inception }, state });
+    const time = new Date(checkpoint.timestamp * 1000).toISOString();
+    // Issue 1790: each holding's value, price and yield at the same block; a failed read is null.
+    const priced = withHoldingFigures(vault, await readHoldingFigures(fund, vault.holdings, checkpoint.number, checkpoint.hash), time);
+    return reply(200, { schemaVersion: 1, indexedThrough: { block: checkpoint.number, hash: checkpoint.hash, time }, vault: { ...priced, inception }, state });
   } catch { return reply(503, { error: "flow vault unavailable" }); }
 }

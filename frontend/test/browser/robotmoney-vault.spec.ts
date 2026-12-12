@@ -176,6 +176,38 @@ test("/vault from the fund: its figures, holdings by sleeve in each sleeve's hue
   expect(errors).toEqual([]);
 });
 
+// Issue 1790: the feed serves each holding's valueUsdc (USDC base units),
+// priceUsdc (USDC per whole token) and apyBps (lending only); a null is a
+// read that failed, and its cell shows a dash.
+test("each holding's Price, Value and APY cells show the served figures, and a dash for null", async ({ page }) => {
+  const errors = failOnErrors(page);
+  const AT = "2026-11-26T10:00:00.000Z";
+  const served = (h: ReturnType<typeof holding>, valueUsdc: string | null, priceUsdc: string | null, apyBps: number | null) =>
+    ({ ...h, valueUsdc, priceUsdc, priceAt: AT, apyBps, apyAt: apyBps == null ? null : AT });
+  const base = fund().vault.holdings;
+  await stub(page, fund({
+    navUsdc: "5000000000", idleUsdc: "1000000000", totalShares: "5000000000000000000000000000", navGapUsdc: "0",
+    holdings: [
+      served({ ...base[0]!, held: "2000000000" }, "2000000000", "1", 513), // Aave
+      served({ ...base[1]!, held: "1" }, null, null, null), // Compound: every read failed
+      served({ ...base[2]!, held: "1000000000" }, "1000000000", "1", 412), // Moonwell
+      served({ ...base[3]!, held: "333333333333333333" }, "1000000000", "3000.061728", null), // WETH
+      served(base[4]!, "0", null, null), // cbBTC, none held
+    ],
+  }));
+  await open(page);
+  for (const g of await page.locator(".vlt__hold .vlt__pick[aria-expanded]").all()) await g.click();
+  const rows = page.locator(".vlt__hold tr.vlt__sub");
+  await expect(rows.locator("th")).toHaveText(["USDC lending", "USDC lending", "USDC lending", "WETH", "cbBTC"]);
+  const column = (n: number) => rows.locator(`td:nth-of-type(${n})`);
+  await expect(column(2)).toHaveText(["5.1%", "–", "4.1%", "", ""]); // Lending APY: none for a token
+  await expect(column(4)).toHaveText(["1.00", "–", "1.00", "$3,000.06", "–"]); // Price
+  await expect(column(5)).toHaveText(["$2,000.00", "–", "$1,000.00", "$1,000.00", "$0.00"]); // Value (USD)
+  // The risk-off sleeve's APY is weighted by value over the lending it can price.
+  await expect(page.locator(".vlt__hold .vlt__grp").first().locator("td").nth(1)).toHaveText("4.8%");
+  expect(errors).toEqual([]);
+});
+
 // The fact sheet, the risks and the legal lines are rows under one Details
 // section (David, 4 Dec).
 const SECTIONS = ["performance", "holdings", "history", "rebalances", "model-portfolio", "details"];
