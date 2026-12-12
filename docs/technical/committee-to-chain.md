@@ -35,6 +35,7 @@ Only the last step changes weights. Everything before it is signalling.
 
 - **Disagreement becomes an average.** No median, trimming, or outlier rejection.
 - **No minimum take count is enforced.** One signed take can publish. The judge sets `hold` below 3 takes (`min_takes`), and that is advice only.
+- **The advice is the judge's own call.** At or above `min_takes`, `release_safety.release` is the model's `safe` or `hold`. Its concerns are published beside it and do not turn `safe` into `hold` (D101, amending D42).
 - **Release is a human call.** A `hold` receipt can still be released. `draft-proposal` does not read `release_safety`.
 - **Judge opinion is required.** Assembly needs the drawn judgement: an `enforce`-mode, model-authored judgement over the current takes that the session adopted when its draw ran. A fallback or stale judgement blocks the receipt, and a session with no drawn judgement gets no receipt.
 - **A weightless take ruins the session.** Every take must carry the 4-bucket vector. The fix is the audited forced excuse (`roster_excuse_forced`).
