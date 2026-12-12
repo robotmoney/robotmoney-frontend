@@ -60,7 +60,8 @@ describe("frontend/package.json declares an API range that admits this tree's co
     // Issue 1793: the flow vault's whole-share price, holding symbols and inception are additive within 0.5.x, so the served site accepts 0.5.20 and the API before it.
     // Issue 1789: the vault rebalances route and the vault feed's state are additive within 0.5.x, so the served site accepts 0.5.21 and the API before it.
     // Issue 1788: the vault history route is additive within 0.5.x, so the served site accepts 0.5.22 and the API before it.
-    expect(version).toBe("0.5.22");
+    // Issue 1772: the swarm track-record route is additive within 0.5.x, so the served site accepts 0.5.23 and the API before it.
+    expect(version).toBe("0.5.23");
     for (const v of ["0.5.14", "0.5.15"]) expect(apiVersionInRange(v, range), v).toBe(true);
   });
 

@@ -10,6 +10,7 @@ import { isRegistrablePublicKey, isValidEd25519PublicKey, PUBLIC_KEY_REFUSAL } f
 import { saveRegimeSnapshots } from "../../analytics/store/regime-store.ts";
 import { SERVED_REGIME_LINE, ledgerPublishedRegimeDays } from "../../analytics/cutover/ledger-current.ts";
 import { parseSnapshots } from "./analytics.ts";
+import { TRACK_RECORD_SUBJECT, TrackRecordUnavailable, getTrackRecord } from "../../analytics/track-record.ts";
 import { bearer, hasAnalyticsProviderRole, isPrivileged } from "../auth.ts";
 import {
   CONTACT_EMAIL_RE,
@@ -40,6 +41,7 @@ function templateRe(template: string, paramRe: Record<string, string> = {}): Reg
   return new RegExp(`^${template.replace(/:([a-zA-Z_]+)/g, (_, k: string) => paramRe[k] ?? "[^/]+")}$`);
 }
 const RE_SUBJECT_SNAPSHOTS = templateRe(C.subjectSnapshots); // /api/swarm/subjects/:id/snapshots
+const RE_SUBJECT_TRACK_RECORD = templateRe(C.subjectTrackRecord); // /api/swarm/subjects/:id/track-record
 const RE_SUBJECT = templateRe(C.subject); // /api/swarm/subjects/:id
 const RE_MEMBER_TAKES = templateRe(C.memberTakes); // /api/swarm/members/:id/takes — checked before the plain member-detail route below, same reason as RE_SUBJECT_SNAPSHOTS vs RE_SUBJECT
 const RE_MEMBER_JUDGEMENTS = templateRe(C.memberJudgements); // /api/swarm/members/:id/judgements — same ordering reason as RE_MEMBER_TAKES
@@ -138,6 +140,17 @@ export async function handleSwarm(req: Request, url: URL): Promise<{ status: num
     const limit = limitRaw ? Number(limitRaw) : undefined;
     const before = url.searchParams.get("before") ?? undefined;
     return { status: 200, body: { snapshots: await ic.getSubjectSnapshots(id, { limit, before }) } };
+  }
+  if (m === "GET" && RE_SUBJECT_TRACK_RECORD.test(p)) {
+    // Issue 1772: the model portfolio's paper track record, recomputed per read.
+    const id = decodeURIComponent(p.split("/")[4] ?? "");
+    if (id !== TRACK_RECORD_SUBJECT) return { status: 404, body: { error: `no track record for subject ${id}; only ${TRACK_RECORD_SUBJECT} has one` } };
+    try {
+      return { status: 200, body: await getTrackRecord() };
+    } catch (e) {
+      if (e instanceof TrackRecordUnavailable) return { status: 503, body: { error: e.message } };
+      throw e;
+    }
   }
   if (m === "GET" && RE_SUBJECT.test(p)) {
     const id = decodeURIComponent(p.split("/")[4] ?? "");

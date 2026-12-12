@@ -910,3 +910,44 @@ export interface SwarmAgentHealthEvent {
   detail: Record<string, unknown> | null;
   occurredAt: string;
 }
+
+/**
+ * GET /api/swarm/subjects/:id/track-record (issue 1772; analytics requirements
+ * section 5.8). The model portfolio's two daily paper portfolios, each from
+ * 100 on `start`, recomputed at read time. 404 for any subject but
+ * `robotmoney-allocation`.
+ */
+export interface SwarmTrackRecordResponse {
+  subjectId: string;
+  /** The first day of every series: 2026-11-04. Sessions dated before it are left out. */
+  start: string;
+  /** The last day valued: the latest price day the archive holds. */
+  asof: string;
+  /** `track-record-v1`. */
+  methodVersion: string;
+  /** Cost per trade in basis points of one-sided turnover (10). */
+  costBps: number;
+  /** The value each series starts at (100). */
+  base: number;
+  portfolios: SwarmTrackRecordPortfolio[];
+}
+
+export interface SwarmTrackRecordPortfolio {
+  /** `swarm-average` moves to each published swarm average; `swarm-average-on-update` only when the drawn judgement advised Update (`release` is `safe`). */
+  id: "swarm-average" | "swarm-average-on-update";
+  asof: string;
+  methodVersion: string;
+  /** One value per calendar day from `start` to `asof`, the first being 100. */
+  values: { date: string; value: number }[];
+  /** Fractions: 0.05 is 5%. `maxDrawdown` is negative or 0. Null with fewer values than the figure needs. */
+  cumulativeReturn: number | null;
+  annualisedVolatility: number | null;
+  maxDrawdown: number | null;
+  /** Annualised over 365 days, on daily returns net of cost in excess of the 3-month T-bill rate. */
+  sharpe: number | null;
+  /** Summed one-sided turnover of every rebalance (1 is the whole book once). */
+  turnover: number;
+  rebalances: number;
+  /** The weight sets the portfolio moved to: the starting targets in force (sessionId null), then each session it followed, by the day it was published. Sleeve id to fraction. */
+  targets: { date: string; sessionId: string | null; weights: Record<string, number> }[];
+}

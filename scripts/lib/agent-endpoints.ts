@@ -573,6 +573,17 @@ export const PUBLIC_ENDPOINTS: AgentEndpoint[] = [
     sizeHint: "about 115 KB for a long-running subject",
   },
   {
+    id: "getSwarmSubjectTrackRecord",
+    method: "GET",
+    path: ROUTES.swarm.subjectTrackRecord,
+    summary: "The model portfolio's paper track record",
+    description: "Two daily paper portfolios from 100 on 4 Nov 2026: one that moves to each published swarm average, one that moves only when the judge advised Update. Each carries its daily values, cumulative return, annualised volatility, largest drawdown, Sharpe ratio against 3-month T-bills, turnover, rebalance count, as-of date and method version. Recomputed at each read. Only robotmoney-allocation has one; any other subject is a 404.",
+    backs: ["/swarm"],
+    params: [{ name: "id", in: "path", required: true, description: "Subject id.", example: "robotmoney-allocation" }],
+    contractType: "SwarmTrackRecordResponse",
+    sizeHint: "about 10 KB",
+  },
+  {
     id: "getSwarmMemo",
     method: "GET",
     path: ROUTES.swarm.memo,
