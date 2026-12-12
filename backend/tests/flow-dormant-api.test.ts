@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { handleFlowHealth } from "../src/api/routes/flow-health.ts";
 import { handleFlowVault } from "../src/api/routes/flow-vault.ts";
+import { handleFlowVaultRebalances } from "../src/api/routes/flow-vault-rebalances.ts";
 import { handleFlowPosition } from "../src/api/routes/flow-position.ts";
 import { handleFlowRequest } from "../src/api/routes/flow-request.ts";
 import { handleFlowEvents } from "../src/api/routes/flow-events.ts";
@@ -27,6 +28,7 @@ test("with the FLOW settings empty every flow route is dormant and makes no RPC 
     expect(await health.json()).toMatchObject({ status: "idle", enabled: false, reason: "flow index is not configured" });
     const data: Response[] = [
       await handleFlowVault(get("/v"), "9.9.9.2"),
+      await handleFlowVaultRebalances(get("/api/public/flow/vault/rebalances"), "9.9.9.11"),
       await handleFlowPosition(get("/p"), owner, "9.9.9.3"),
       await handleFlowRequest(get("/r"), "1", "9.9.9.4"),
       await handleFlowEvents(get("/e"), u("/e"), "9.9.9.5"),

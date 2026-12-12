@@ -100,8 +100,9 @@ const word = (/** @type {number} */ n) => WORDS[n] ?? String(n);
  * The fund as the page reads it, from the flow API's `vault` object.
  * Pure, so the unit tests and the page share it.
  * @param {any} v the flow API's `vault`
+ * @param {any} [st] the flow API's `state` (#1789): the fund's deposit pause
  */
-export function vaultModel(v) {
+export function vaultModel(v, st) {
   const nav = units(v?.navUsdc, USDC_DECIMALS);
   const shares = units(v?.totalShares, SHARE_DECIMALS);
   const idle = units(v?.idleUsdc, USDC_DECIMALS);
@@ -184,6 +185,9 @@ export function vaultModel(v) {
     room: units(v?.roomAtLastGoodNavUsdc, USDC_DECIMALS),
     exitFeeBps: v?.exitFeeBps == null ? null : Number(v.exitFeeBps),
     depositsStopped: v?.depositsStopped === true,
+    depositsPaused: st?.depositsPaused === true,
+    depositsPausedSince: st?.depositsPaused === true && typeof st.depositsPausedSince === "string" ? st.depositsPausedSince : null,
+    depositsPausedUntil: st?.depositsPaused === true && Number(st.depositsPausedUntil) > 0 ? Number(st.depositsPausedUntil) * 1000 : null,
     queuePaused: v?.queuePaused === true,
     queuePausedUntil: Number(v?.queuePausedUntil) > 0 ? Number(v.queuePausedUntil) * 1000 : null,
     windDown: v?.windDown === true,
@@ -305,7 +309,7 @@ export function registerRobotmoneyVaultView(Alpine) {
           this.flow = "off";
           return;
         }
-        this.m = vaultModel(r.vault);
+        this.m = vaultModel(r.vault, r.state);
         this.asOf = r.indexedThrough?.time ?? null;
         this.flow = "ok";
         this.loadHistory();
@@ -333,15 +337,17 @@ export function registerRobotmoneyVaultView(Alpine) {
     },
     /** @type {Record<string, string>} the regime by day, for the lane */
     regimeByDay: {},
-    /** @type {{ id: string, openedAt: string, tradesDone: number, tradesTotal: number, open: boolean, reason: string, txs: string[] }[]} */
+    /** @type {{ id: string, n: number, openedAt: string, tradesDone: number, tradesTotal: number, open: boolean, reason: string, txs: string[] }[]} */
     rebalances: [],
     rbShown: 5,
-    // The vault's rebalances (#1789, not served yet). PROVISIONAL shape, read
-    // only here: { rebalances: [{ id, openedAt, tradesDone, tradesTotal,
-    // status: "open" | "settled", reason, txs: ["0x…"] }] }, newest first.
+    // The vault's rebalances (#1789, docs/technical/dapp-flow-api.md), newest
+    // first: { rebalances: [{ id: "0x<tx>:<log index>", openedAt, closedAt,
+    // status: "open" | "settled", totalMovedUsdc, tradesDone, tradesTotal,
+    // legs, txs: ["0x…"] }] }. No `reason` is served yet, so none shows.
+    // Each is numbered from the oldest, since the served id is a log id.
     async loadRebalances() {
       try {
-        const r = await api.get(`${ROUTES.flow.vault}/rebalances`);
+        const r = await api.get(ROUTES.flow.vaultRebalances);
         /** @type {any[]} */
         const raw = Array.isArray(r?.rebalances) ? r.rebalances : [];
         this.rebalances = raw
@@ -355,7 +361,8 @@ export function registerRobotmoneyVaultView(Alpine) {
             reason: typeof x.reason === "string" ? x.reason : "",
             txs: (Array.isArray(x.txs) ? x.txs : []).filter((/** @type {unknown} */ h) => /^0x[0-9a-fA-F]{64}$/.test(String(h))),
           }))
-          .sort((/** @type {any} */ a, /** @type {any} */ b) => (a.openedAt < b.openedAt ? 1 : -1));
+          .sort((/** @type {any} */ a, /** @type {any} */ b) => (a.openedAt < b.openedAt ? 1 : -1))
+          .map((/** @type {any} */ x, /** @type {number} */ i, /** @type {any[]} */ all) => ({ ...x, n: all.length - i }));
       } catch { this.rebalances = []; }
     },
     txHref(/** @type {string} */ h) { return `${MANIFEST.explorer}/tx/${h}`; },
@@ -486,6 +493,7 @@ export function registerRobotmoneyVaultView(Alpine) {
       if (m.windDown) return "Winding down";
       if (m.queuePaused) return "Queue paused";
       if (m.depositsStopped) return "Deposits stopped";
+      if (m.depositsPaused) return "Deposits paused";
       if (this.full()) return "Vault full";
       return "Pilot";
     },
@@ -501,6 +509,11 @@ export function registerRobotmoneyVaultView(Alpine) {
         return s ? { title: s.title, body: s.body.replace(/: withdraw them under Your position\./, " to their owners.").replace(/ Holders can exit in kind[^.]*\./, "") } : null;
       }
       if (m.depositsStopped) return { title: "Deposits are stopped", body: "New deposits cannot join a batch. Deposits already in the queue wait, and can be cancelled while this lasts. Redemptions still work." };
+      if (m.depositsPaused) {
+        const since = m.depositsPausedSince ? ` since ${fmtStamp(m.depositsPausedSince)}` : "";
+        const until = m.depositsPausedUntil ? `, until ${fmtStamp(m.depositsPausedUntil)} at the latest` : "";
+        return { title: "Deposits are paused", body: `The vault's signers have paused new deposits${since}${until}. Deposits already in the queue wait, and can be cancelled while this lasts.` };
+      }
       if (this.full()) return { title: "Vault full", body: `The vault is at its ${fmtUsdc(m.tvlCap)} cap, so new deposits wait for room. Redemptions still work.` };
       return null;
     },

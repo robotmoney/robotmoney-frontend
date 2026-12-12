@@ -286,11 +286,11 @@ test.describe("on a phone", () => {
   });
 });
 
-// The history (#1788) and rebalances (#1789), once served (PROVISIONAL
-// shapes, read only in lib/vault-history.js and loadRebalances()): the share
-// price and return chart, the figures from it, holdings over time by sleeve
-// under the regime, and each rebalance with why it opened.
-test("with a history and rebalances: the charts draw, the figures fill, and each rebalance says why", async ({ page }) => {
+// The history (#1788, PROVISIONAL shape, read only in lib/vault-history.js)
+// and rebalances (#1789, as GET /api/public/flow/vault/rebalances serves
+// them): the share price and return chart, the figures from it, holdings over
+// time by sleeve under the regime, and each rebalance, newest first.
+test("with a history and rebalances: the charts draw, the figures fill, and each rebalance is listed", async ({ page }) => {
   const errors = failOnErrors(page);
   await stub(page);
   const days = Array.from({ length: 60 }, (_, i) => {
@@ -300,10 +300,7 @@ test("with a history and rebalances: the charts draw, the figures fill, and each
   });
   await page.route("**/api/public/flow/vault/history", (route) => route.fulfill(json({ schemaVersion: 1, days })));
   await page.route("**/api/dashboards/regime-snapshots**", (route) => route.fulfill(json({ history: days.map((d, i) => ({ date: d.date, regime: i < 40 ? "neutral" : "risk_off" })) })));
-  await page.route("**/api/public/flow/vault/rebalances", (route) => route.fulfill(json({ schemaVersion: 1, rebalances: [
-    { id: 2, openedAt: "2026-10-11T14:00:00.000Z", tradesDone: 4, tradesTotal: 4, status: "settled", reason: "Regime moved to risk-off: crypto from 40% to 12%", txs: [`0x${"a".repeat(64)}`] },
-    { id: 3, openedAt: "2026-10-30T09:00:00.000Z", tradesDone: 1, tradesTotal: 3, status: "open", reason: "Drift", txs: [] },
-  ] })));
+  await page.route("**/api/public/flow/vault/rebalances", (route) => route.fulfill(json(REBALANCES)));
   await open(page);
   // Performance: a line, round axis values, the figures from the price.
   await expect(page.locator('[data-vault-chart="performance"] polyline')).not.toHaveCount(0);
@@ -315,12 +312,47 @@ test("with a history and rebalances: the charts draw, the figures fill, and each
   await expect(page.locator('[data-vault-chart="history"] polygon[data-mark="series"]')).toHaveCount(3);
   await expect(page.locator("#history .vlt__lane i")).toHaveCount(2);
   await expect(page.locator("#history .vlt__lgreg")).toHaveText(["Risk-off", "Neutral"]);
-  // Rebalances, newest first, each with why it opened.
+  // Rebalances, newest first.
   const rows = page.locator(".vlt__rb tbody tr");
-  await expect(rows).toHaveCount(2);
-  await expect(rows.first().locator("th small")).toHaveText("Drift");
+  await expect(rows).toHaveCount(3);
   await expect(rows.first().locator(".vlt__rbst")).toHaveText("Open");
-  await expect(rows.nth(1).locator("th small")).toHaveText("Regime moved to risk-off: crypto from 40% to 12%");
   await expect(rows.nth(1).locator("a.vlt__tx")).toHaveAttribute("href", `https://basescan.org/tx/0x${"a".repeat(64)}`);
+  expect(errors).toEqual([]);
+});
+
+// Issue 1789: both routes as served. The vault feed's `state` says deposits
+// are paused since a block time; the rebalances route lists two settled
+// rebalances and an open one, newest first.
+const TX = (c: string) => `0x${c.repeat(64)}`;
+const REBALANCES = { schemaVersion: 1, indexedThrough: { block: 23950123, hash: TX("d"), time: "2026-11-26T10:00:00.000Z" }, rebalances: [
+  { id: `${TX("c")}:0`, openedAt: "2026-10-30T09:00:00.000Z", closedAt: null, status: "open", totalMovedUsdc: null, tradesDone: 1, tradesTotal: 1,
+    legs: [{ direction: "from", index: "0", adapter: "0x1ccaa5fd0cd17df9f1e4c278bf372476dd86be55", amountUsdc: "100", txHash: TX("c"), block: 23950100 }], txs: [TX("c")] },
+  { id: `${TX("a")}:2`, openedAt: "2026-10-11T14:00:00.000Z", closedAt: "2026-10-11T14:00:00.000Z", status: "settled", totalMovedUsdc: "500", tradesDone: 2, tradesTotal: 2,
+    legs: [
+      { direction: "from", index: "0", adapter: "0x1ccaa5fd0cd17df9f1e4c278bf372476dd86be55", amountUsdc: "250", txHash: TX("a"), block: 23940000 },
+      { direction: "to", index: "1", adapter: "0x1420381b3bf85a669a9be73bc5ec14c76a73ca24", amountUsdc: "250", txHash: TX("a"), block: 23940000 },
+    ], txs: [TX("a")] },
+  { id: `${TX("b")}:1`, openedAt: "2026-10-01T08:00:00.000Z", closedAt: "2026-10-01T08:00:00.000Z", status: "settled", totalMovedUsdc: "300", tradesDone: 1, tradesTotal: 1,
+    legs: [{ direction: "to", index: "2", adapter: "0x74d61d7417a47bd4f15ea7338383c86527bda065", amountUsdc: "300", txHash: TX("b"), block: 23930000 }], txs: [TX("b")] },
+] };
+const PAUSED_STATE = {
+  depositsPaused: true, depositsPausedUntil: "0", depositsPausedSince: "2026-11-25T08:30:00.000Z", depositsPausedSinceReason: null,
+  rebalancePaused: null, rebalancePausedReason: "not exposed by the fund", driftBandBps: null, driftBandReason: "not exposed by the fund",
+};
+test("served rebalances list newest first with the open one marked, and paused deposits show their banner", async ({ page }) => {
+  const errors = failOnErrors(page);
+  await stub(page, { ...fund(), state: PAUSED_STATE });
+  await page.route("**/api/public/flow/vault/rebalances", (route) => route.fulfill(json(REBALANCES)));
+  await open(page);
+  await expect(meta(page, "Status").locator(".rm-sphase")).toHaveText("Deposits paused");
+  await expect(page.locator("[data-vault-stop]")).toContainText("Deposits are paused");
+  await expect(page.locator("[data-vault-stop]")).toContainText("since Nov 25, 2026, 08:30 UTC");
+  const rows = page.locator(".vlt__rb tbody tr");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.locator(".vlt__rbid")).toHaveText(["#3", "#2", "#1"]);
+  await expect(rows.locator(".vlt__rbst")).toHaveText(["Open", "Settled", "Settled"]);
+  await expect(rows.first().locator("td.q")).toHaveText("1 of 1");
+  await expect(rows.nth(1).locator("a.vlt__tx")).toHaveAttribute("href", `https://basescan.org/tx/${TX("a")}`);
+  await expect(rows.nth(2).locator("a.vlt__tx")).toHaveAttribute("href", `https://basescan.org/tx/${TX("b")}`);
   expect(errors).toEqual([]);
 });

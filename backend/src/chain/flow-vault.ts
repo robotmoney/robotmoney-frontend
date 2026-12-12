@@ -42,3 +42,25 @@ export async function readFlowVault(queue: string, fund: string, block: number, 
     epoch: epoch![0]!.toString(), settleableAt: settleWords[0]!.toString(), cancelCutoff: (settleWords[0]! - params![1]! - params![18]!).toString(),
   };
 }
+
+/**
+ * Issue 1789: the fund's `depositsPaused()` and `depositsPausedUntil()` at the
+ * indexed block, refused when that block is no longer the indexed one.
+ */
+export async function readFundDepositPause(fund: string, block: number, expectedHash: string, batch = rpcBatchRequest<unknown>): Promise<{ depositsPaused: boolean; depositsPausedUntil: string }> {
+  const blockTag = `0x${block.toString(16)}`;
+  const results = await batch([
+    { method: "eth_call", params: [{ to: fund, data: "0x60da3e83" }, blockTag] }, // depositsPaused()
+    { method: "eth_call", params: [{ to: fund, data: "0x55b39798" }, blockTag] }, // depositsPausedUntil()
+    { method: "eth_getBlockByNumber", params: [blockTag, false] },
+  ], { rpcUrl: config.baseRpcUrl });
+  const header = results[2];
+  if (!header?.ok || typeof header.result !== "object" || header.result === null || !("hash" in header.result) || typeof header.result.hash !== "string" || header.result.hash.toLowerCase() !== expectedHash.toLowerCase()) throw new Error("indexed block changed");
+  const word = (result: (typeof results)[number] | undefined) => {
+    if (!result?.ok || typeof result.result !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(result.result)) throw new Error("fund pause read failed");
+    return BigInt(result.result);
+  };
+  const paused = word(results[0]), until = word(results[1]);
+  if (paused !== 0n && paused !== 1n) throw new Error("invalid deposits paused flag");
+  return { depositsPaused: paused === 1n, depositsPausedUntil: until.toString() };
+}

@@ -415,6 +415,7 @@ export const ROUTES = {
     prefix: "/api/public/flow/", // dispatch prefix for the routes below
     health: "/api/public/flow/health", // GET → status ok|stale, indexedThrough, ageSeconds
     vault: "/api/public/flow/vault", // GET → fund, holdings and queue state at the indexed block
+    vaultRebalances: "/api/public/flow/vault/rebalances", // GET → the fund's rebalances, newest first (issue 1789)
     prices: "/api/public/flow/prices", // GET → settlement prices in chain order
     events: "/api/public/flow/events", // GET → canonical queue and fund logs
     transactions: "/api/public/flow/transactions", // GET ?action=&owner=&amount=&requestId= → unsigned calldata and terms

@@ -252,12 +252,12 @@
           <tbody><tr><td colspan="5" class="vlt__none vlt__none--center"><span class="rm-nodata__h">No data yet</span></td></tr></tbody>
         </template>
         <!-- Each rebalance, newest first: why it opened, when, its trades and
-             their transactions (#1789, PROVISIONAL shape, rebalancesOf()). -->
+             their transactions (#1789, loadRebalances()). -->
         <template x-if="rebalances.length">
           <tbody>
             <template x-for="r in rebalances.slice(0, rbShown)" :key="r.id">
               <tr>
-                <th scope="row"><span class="vlt__rbid" x-text="`#${r.id}`"></span><small x-show="r.reason" x-text="r.reason"></small></th>
+                <th scope="row"><span class="vlt__rbid" x-text="`#${r.n}`" :title="r.id"></span><small x-show="r.reason" x-text="r.reason"></small></th>
                 <td x-text="fmtStamp(r.openedAt)"></td>
                 <td class="q" x-text="r.tradesTotal ? `${r.tradesDone} of ${r.tradesTotal}` : dash"></td>
                 <td><span class="vlt__rbst" :class="r.open ? 'is-open' : ''"><i aria-hidden="true"></i><span x-text="r.open ? 'Open' : 'Settled'"></span></span></td>

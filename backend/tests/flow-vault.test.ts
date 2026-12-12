@@ -3,6 +3,7 @@ import { readFlowVault } from "../src/chain/flow-vault.ts";
 import { sql } from "../src/db/client.ts";
 import { flowBindDeployment, flowRecord } from "../src/pipeline/stores/flow-index.ts";
 import { handleFlowVault } from "../src/api/routes/flow-vault.ts";
+import { flowEventTopic } from "../src/chain/flow-events.ts";
 import { useCleanDatabase } from "./support/clean-db.ts";
 
 useCleanDatabase(import.meta.file);
@@ -38,6 +39,7 @@ test("GET /api/public/flow/vault answers 200 for rmFUND's configured deployment"
     "0x6ad0690a": encoded(1n, 0n, 0n, 0n, 0n, 5n, 100n), "0x76671808": encoded(3n), "0x71d53fe4": encoded(...params),
     "0x9f163905": encoded(32n, 1n, 5000n), "0x7d53d9c1": encoded(32n, 1n, ...asset), "0x2eee90e3": encoded(7n, 64n, 1n, 33n),
     "0x648c691a": encoded(100n), "0x07a2d13a": encoded(123n),
+    "0x60da3e83": encoded(0n), "0x55b39798": encoded(0n), // depositsPaused(), depositsPausedUntil() (issue 1789)
   };
   const realFetch = globalThis.fetch;
   const oldQueue = process.env.FLOW_QUEUE_ADDRESS, oldFund = process.env.FLOW_FUND_ADDRESS;
@@ -59,6 +61,65 @@ test("GET /api/public/flow/vault answers 200 for rmFUND's configured deployment"
     const body = await response.json();
     expect(body.indexedThrough).toEqual({ block: 12, hash: "0xrmfund", time: "2025-11-24T16:00:00.000Z" });
     expect(body.vault).toMatchObject({ navUsdc: "100", totalShares: "80", holdings: [{ held: "33", targetBps: "5000", active: true }] });
+  } finally {
+    globalThis.fetch = realFetch;
+    if (oldQueue === undefined) delete process.env.FLOW_QUEUE_ADDRESS; else process.env.FLOW_QUEUE_ADDRESS = oldQueue;
+    if (oldFund === undefined) delete process.env.FLOW_FUND_ADDRESS; else process.env.FLOW_FUND_ADDRESS = oldFund;
+  }
+});
+
+// Issue 1789: the vault feed's `state`, read at the indexed block. The fund's
+// depositsPaused() and depositsPausedUntil() are stubbed at fetch, and the
+// pause date is the newest indexed DepositsPaused log with no later unpause.
+test("GET /api/public/flow/vault serves the deposit pause state, and null for what the fund does not expose", async () => {
+  const queue = "0xbb414d1536fef6c240e984a24f777ca0958e5439";
+  const fund = "0xb2c17a384b6fc03d96d77f39e016ad7b9e34af2b";
+  const params = Array.from({ length: 21 }, () => 0n); params[1] = 10n; params[18] = 5n;
+  const asset = [0n, 1n, 5000n, 1n, 2n, 3n, 3000n, 60n, 0n, 4n, 60n];
+  let paused = 1n;
+  const bySelector = (): Record<string, string> => ({
+    "0x2d39d674": encoded(100n, 90n), "0x18160ddd": encoded(80n), "0x79502c55": encoded(200n, 50n, 25n, 0n),
+    "0x6ad0690a": encoded(1n, 0n, 0n, 0n, 0n, 5n, 100n), "0x76671808": encoded(3n), "0x71d53fe4": encoded(...params),
+    "0x9f163905": encoded(32n, 1n, 5000n), "0x7d53d9c1": encoded(32n, 1n, ...asset), "0x2eee90e3": encoded(7n, 64n, 1n, 33n),
+    "0x648c691a": encoded(100n), "0x07a2d13a": encoded(123n),
+    "0x60da3e83": encoded(paused), "0x55b39798": encoded(paused ? 1_800_000_000n : 0n),
+  });
+  const hashOf = (n: number) => `0x${word(BigInt(n))}`;
+  const realFetch = globalThis.fetch;
+  const oldQueue = process.env.FLOW_QUEUE_ADDRESS, oldFund = process.env.FLOW_FUND_ADDRESS;
+  process.env.FLOW_QUEUE_ADDRESS = queue; process.env.FLOW_FUND_ADDRESS = fund;
+  globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
+    const calls = JSON.parse(String(init?.body)) as { id: number; method: string; params: [{ data: string } | string] }[];
+    const views = bySelector();
+    return Response.json(calls.map((c) => ({
+      jsonrpc: "2.0", id: c.id,
+      result: c.method === "eth_getBlockByNumber" ? { hash: hashOf(parseInt(String(c.params[0]), 16)) } : views[(c.params[0] as { data: string }).data.slice(0, 10)],
+    })));
+  }) as unknown as typeof fetch;
+  const read = async () => {
+    const response = await handleFlowVault(new Request("http://localhost/api/public/flow/vault"), "flow-vault-state");
+    expect(response.status).toBe(200);
+    return (await response.json()).state;
+  };
+  const pauseLog = (block: number, name: "DepositsPaused" | "DepositsUnpaused") => ({ blockNumber: block, blockHash: hashOf(block), logIndex: 0, transactionHash: hashOf(block * 7), address: fund, topics: [flowEventTopic(name), `0x${word(BigInt(queue))}`], data: "0x" });
+  try {
+    await sql.begin(async (tx) => {
+      await flowBindDeployment(tx, 8453, queue, fund);
+      await flowRecord(tx, 8453, [{ number: 20, hash: hashOf(20), timestamp: 1_764_000_020 }], [pauseLog(20, "DepositsPaused")]);
+      await flowRecord(tx, 8453, [{ number: 21, hash: hashOf(21), timestamp: 1_764_000_021 }], [pauseLog(21, "DepositsUnpaused")]);
+    });
+    // Paused on chain, and the newest indexed log is an unpause: the pause is not in the indexed logs.
+    expect(await read()).toEqual({
+      depositsPaused: true, depositsPausedUntil: "1800000000", depositsPausedSince: null, depositsPausedSinceReason: "pause not in the indexed logs",
+      rebalancePaused: null, rebalancePausedReason: "not exposed by the fund", driftBandBps: null, driftBandReason: "not exposed by the fund",
+    });
+    await sql.begin((tx) => flowRecord(tx, 8453, [{ number: 22, hash: hashOf(22), timestamp: 1_764_000_022 }, { number: 23, hash: hashOf(23), timestamp: 1_764_000_023 }], [pauseLog(22, "DepositsPaused")]));
+    expect(await read()).toEqual({
+      depositsPaused: true, depositsPausedUntil: "1800000000", depositsPausedSince: "2025-11-24T16:00:22.000Z", depositsPausedSinceReason: null,
+      rebalancePaused: null, rebalancePausedReason: "not exposed by the fund", driftBandBps: null, driftBandReason: "not exposed by the fund",
+    });
+    paused = 0n;
+    expect(await read()).toMatchObject({ depositsPaused: false, depositsPausedUntil: "0", depositsPausedSince: null, depositsPausedSinceReason: null, rebalancePaused: null, driftBandBps: null });
   } finally {
     globalThis.fetch = realFetch;
     if (oldQueue === undefined) delete process.env.FLOW_QUEUE_ADDRESS; else process.env.FLOW_QUEUE_ADDRESS = oldQueue;
