@@ -31,6 +31,7 @@ import { seedLiveRoster } from "../src/swarm/roster-seed.ts";
 import { handleSwarm } from "../src/api/routes/swarm.ts";
 import { generateKeyPair, signMessage } from "../src/lib/signing.ts";
 import { useCleanDatabasePerTest } from "./support/clean-db.ts";
+import { setJudgeConfig } from "../src/swarm/judge-config.ts";
 import { drawNow, requestJudgingFor, seatJudge, STUB_JUDGE_MODEL, submitSigned, type TestJudge, enforceJudging } from "./support/stub-judge.ts";
 import { ensureProseSubject } from "./support/prose-subject.ts";
 
@@ -306,6 +307,9 @@ test("a judgement on a weights session says its recommendation set weights: its 
   ];
   for (const voter of [await member("wv_a"), await member("wv_b")]) await submit(voter, date, subjectId, "a weighted take", weights);
   await enforceJudging();
+  // Two takes: a minimum of 2 keeps the session from being held (issue 1805),
+  // which would withhold the weights this test is about.
+  await setJudgeConfig({ minTakes: 2 });
   await ic.closeWindow(session.id);
   await ic.aggregateSession(session.id);
   expect((await recOf(String(session.id))).type).toBe("bucket_weights");

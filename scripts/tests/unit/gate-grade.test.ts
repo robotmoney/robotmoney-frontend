@@ -48,6 +48,16 @@ describe("evaluateSessions", () => {
     expect(v.goodBySubject.get("b")).toBe(1);
   });
 
+  test("a session held below its minimum (issue 1805) is a warning with no receipt owed, never counted as good", () => {
+    const v = evaluateSessions(
+      [good("1", "a"), good("2", "b"), good("3", "b", { takes: 2, receipt: false, held: true })],
+      subjects, 8, opts,
+    );
+    expect(v.failures).toEqual([]);
+    expect(v.warnings).toContain("session 3 (b) was held below its minimum takes: an acceptable outcome with no receipt owed, not counted as a good session");
+    expect(v.goodBySubject.get("b")).toBe(1);
+  });
+
   test("a subject whose only session is no_consensus still fails the per-subject minimum", () => {
     const v = evaluateSessions([good("1", "a"), good("2", "b", { outcome: "no_consensus", judged: false, receipt: false })], subjects, 8, opts);
     expect(v.failures).toEqual(["subject b: 0 published, judged, attended session(s) in the window; need 1"]);

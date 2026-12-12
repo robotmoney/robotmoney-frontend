@@ -90,6 +90,7 @@ const SCAN_PROBE = {
          AND s.published_at >= $1::timestamptz
          AND t.take_count >= 1
          AND NOT EXISTS (SELECT 1 FROM swarm_consensus_receipts rc WHERE rc.session_id = s.id)
+         AND (s.swarm_recommendation -> 'held') IS NULL
     ),
     scored AS (
       SELECT *,
@@ -252,6 +253,10 @@ export interface MissingReceiptReport {
  *      and it may not flag one carrying nothing. Turning the judge ON does not
  *      retro-flag every session published while it was off.
  *
+ * A HELD SESSION REPORTS NOTHING (issue 1805). Finalize recorded on the
+ * session that it had fewer final takes than its minimum, published no swarm
+ * average and owes no receipt (consensus-receipt.ts refuses it `session_held`).
+ *
  * A JUDGE IN `off` REPORTS NOTHING: a receipt is unreachable by construction,
  * and an alert that fires on a control working as designed buries the ones that
  * mean something.
@@ -324,6 +329,9 @@ export async function detectMissingReceiptSessions(
          -- control and is never reported.
          AND t.take_count >= 1
          AND NOT EXISTS (SELECT 1 FROM swarm_consensus_receipts rc WHERE rc.session_id = s.id)
+         -- A HELD session (issue 1805) published no swarm average, and no
+         -- receipt is owed for it: finalize recorded that on the session.
+         AND (s.swarm_recommendation -> 'held') IS NULL
     ),
     -- (1) THE MODE AND THRESHOLD THAT APPLIED made a receipt reachable and this
     --     session met it. COMPUTED ONCE: this predicate is both a filter and

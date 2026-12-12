@@ -9,11 +9,28 @@
 // exercised over generated inputs, not three hand-picked ones, because the
 // claim being made ("always sums to exactly 1") is universal. The second half
 // is the no-bypass/no-reimplementation guard, which reads the shipped source.
+//
+// The last section drives a real session to publication: a session below its
+// minimum takes is HELD and publishes no average (issue 1805). It runs against
+// a clean database of its own; without Postgres the file fails loudly.
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { canonicalizeSubmission } from "@robotmoney/contract";
+import * as domain from "../src/swarm/domain.ts";
 import { buildRationale, buildSynthesis, meanTakeWeights, normalizedTakeWeights } from "../src/swarm/domain.ts";
 import { findWeightLikeKey, WEIGHT_LIKE_KEYS } from "../src/swarm/judge.ts";
+import * as admin from "../src/swarm/admin.ts";
+import { finalizeEpoch } from "../src/swarm/epoch.ts";
+import { setJudgeConfig } from "../src/swarm/judge-config.ts";
+import { detectMissingReceiptSessions } from "../src/swarm/receipt-gap.ts";
+import { sql } from "../src/db/client.ts";
+import { generateKeyPair, signMessage } from "../src/lib/signing.ts";
+import * as verbs from "./support/session-verbs.ts";
+import { drawNow, inHouseJudge, requestJudgingFor, STUB_JUDGE_MODEL, submitSigned } from "./support/stub-judge.ts";
+import { useCleanDatabasePerTest } from "./support/clean-db.ts";
+
+useCleanDatabasePerTest(import.meta.file);
 
 const take = (weights: { bucket: string; weight: number }[] | undefined) => ({ payload: weights ? { weights } : {} });
 // Summed as SCALED INTEGERS, not floats. Every published weight is an 8-decimal
@@ -255,4 +272,119 @@ test("findWeightLikeKey catches a weight at any depth, under any casing or separ
   // A weight-like WORD inside prose is not a weight-like FIELD.
   expect(findWeightLikeKey({ rationale: "the weights are unchanged" })).toBeNull();
   for (const key of WEIGHT_LIKE_KEYS) expect(findWeightLikeKey({ [key]: 1 })).toBe(key);
+});
+
+// ── A session below its minimum is held (issue 1805) ────────────────────────
+// Seat three analysts, let some of them file, and run the session through
+// close, aggregate, judging and finalize exactly as the scheduler does.
+
+const rid = (p: string) => `${p}_${crypto.randomUUID().slice(0, 8)}`;
+const CANONICAL_FOUR = ["conservative_defi_yield", "hard_assets", "protocol_tokens", "real_world_assets"];
+
+async function analyst() {
+  const id = rid("analyst");
+  const { publicKeyB64, privateKey } = await generateKeyPair();
+  const r = await domain.registerMember({ memberId: id, name: id, publicKey: publicKeyB64 });
+  if (!("token" in r) || !r.token) throw new Error(`registerMember failed: ${JSON.stringify(r)}`);
+  return { id, token: r.token, privateKey };
+}
+
+/** A published bucket_weights session: three analysts seated, `filing` of them file a take. */
+async function publishedSession(filing: number, o: { minTakes: number; judge: boolean }) {
+  await setJudgeConfig({ mode: "enforce", minTakes: o.minTakes, model: STUB_JUDGE_MODEL });
+  const subjectId = rid("held");
+  await domain.ensureSubject(subjectId, subjectId);
+  await sql`UPDATE swarm_subjects SET recommendation_type = 'bucket_weights' WHERE id = ${subjectId}`;
+  const seated = [await analyst(), await analyst(), await analyst()];
+  const session = await domain.openSession(subjectId);
+  await domain.publishBrief(session.id, 60);
+  const date = session.date instanceof Date ? session.date.toISOString().slice(0, 10) : String(session.date).slice(0, 10);
+  for (const m of seated.slice(0, filing)) {
+    const sub = {
+      memberId: m.id, date, subjectId, nonce: rid("n"), stance: "neutral", confidence: 0.5, body: `${m.id} take`,
+      weights: CANONICAL_FOUR.map((bucket) => ({ bucket, weight: 0.25 })),
+    };
+    const signature = await signMessage(canonicalizeSubmission(sub), m.privateKey);
+    const res = await domain.submitRecommendation(m.token, { ...sub, signature });
+    if (res.status !== 201) throw new Error(`submit failed: ${JSON.stringify(res)}`);
+  }
+  expect((await verbs.closeSessionAdmin(session.id, undefined)).ok).toBe(true);
+  expect((await verbs.aggregateSessionAdmin(session.id, undefined)).ok).toBe(true);
+  await requestJudgingFor(session.id);
+  if (o.judge) {
+    const judged = await submitSigned(await inHouseJudge(), session.id);
+    if (!judged.ok) throw new Error(`judgement refused: ${JSON.stringify(judged)}`);
+  }
+  const published = await drawNow(session.id);
+  if (!published.ok) throw new Error(`finalize failed: ${JSON.stringify(published)}`);
+  expect(published.outcome).toBe(o.judge ? "judged" : "no_consensus");
+  return { sessionId: String(session.id), subjectId };
+}
+
+test("a session closing with 2 final takes against a minimum of 3 is held, with no average, its takes still signed", async () => {
+  const { sessionId, subjectId } = await publishedSession(2, { minTakes: 3, judge: true });
+
+  const read = (await domain.getSessionById(sessionId))!;
+  const rec = read.session.swarmRecommendation!;
+  expect(read.session.state).toBe("published");
+  expect(rec.held).toEqual({ submitted: 2, minimum: 3 });
+  // No swarm average: the vector the aggregator wrote is withheld.
+  expect("weights" in rec).toBe(false);
+  // The judge's own flag still rides beside it, and agrees.
+  expect(rec.release_safety?.thinly_supported).toBe(true);
+  expect(rec.release_safety?.min_takes).toBe(3);
+  // The takes stay public, and their signatures verify.
+  expect(read.takes.length).toBe(2);
+  expect(read.takes.every((t) => t.verified === true)).toBe(true);
+
+  // The session list carries the same held record.
+  const listed = (await domain.listSessions({ subject: subjectId })).sessions.find((s) => s.id === sessionId)!;
+  expect(listed.swarmRecommendation?.held).toEqual({ submitted: 2, minimum: 3 });
+  expect(listed.swarmRecommendation?.weights).toBeUndefined();
+
+  // No receipt is owed: refused by name, an expected refusal, not a failure.
+  const receipt = await admin.publishConsensusReceiptAdmin(sessionId);
+  expect(receipt.ok).toBe(false);
+  expect((receipt as { error: string }).error).toBe("session_held");
+  // …and the missing-receipt alert does not name it.
+  const gap = await detectMissingReceiptSessions(sql);
+  expect(gap.sessions.map((s) => s.sessionId)).not.toContain(sessionId);
+});
+
+test("a held session that reached no consensus is held against today's minimum, and the receipt gap stays quiet", async () => {
+  // No judge answers: finalize decides no_consensus, which the receipt-gap scan
+  // names on its own. Held, the session owes no receipt, so it is not named.
+  const { sessionId } = await publishedSession(2, { minTakes: 3, judge: false });
+  const rec = (await domain.getSessionById(sessionId))!.session.swarmRecommendation!;
+  expect(rec.held).toEqual({ submitted: 2, minimum: 3 });
+  expect(rec.weights).toBeUndefined();
+  const gap = await detectMissingReceiptSessions(sql);
+  expect(gap.sessions.map((s) => s.sessionId)).not.toContain(sessionId);
+});
+
+test("the same session with three takes is at the minimum and publishes its swarm average as today", async () => {
+  const { sessionId } = await publishedSession(3, { minTakes: 3, judge: true });
+  const rec = (await domain.getSessionById(sessionId))!.session.swarmRecommendation!;
+  expect(rec.held).toBeUndefined();
+  expect(rec.weights?.length).toBe(4);
+  expect(rec.release_safety?.thinly_supported).toBe(false);
+  const receipt = await admin.publishConsensusReceiptAdmin(sessionId);
+  expect(receipt.ok).toBe(true);
+});
+
+test("a session published before the rule is served unchanged: finalize never revisits it", async () => {
+  // Published at a minimum of 2, so it carries its average and its receipt.
+  const { sessionId } = await publishedSession(2, { minTakes: 2, judge: true });
+  expect((await admin.publishConsensusReceiptAdmin(sessionId)).ok).toBe(true);
+  const before = (await sql`SELECT swarm_recommendation, version FROM swarm_sessions WHERE id = ${sessionId}`)[0] as any;
+  expect(before.swarm_recommendation.weights.length).toBe(4);
+  // The minimum rises. A repeated finalize replays the decided outcome and
+  // writes nothing, so the record stays as published.
+  await setJudgeConfig({ minTakes: 3 });
+  const again = await finalizeEpoch(sessionId);
+  expect(again.ok && again.replayed).toBe(true);
+  const after = (await sql`SELECT swarm_recommendation, version FROM swarm_sessions WHERE id = ${sessionId}`)[0] as any;
+  expect(after.swarm_recommendation).toEqual(before.swarm_recommendation);
+  expect(after.version).toBe(before.version);
+  expect(after.swarm_recommendation.held).toBeUndefined();
 });

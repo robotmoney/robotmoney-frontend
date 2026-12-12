@@ -386,6 +386,24 @@ export interface SwarmRecommendation {
   release_safety?: SwarmReleaseSafety;
   /** Which judgement the session carries. Present exactly when `release_safety` is. */
   judge?: SwarmRecommendationJudge;
+  /**
+   * Present when the session was HELD (issue 1805): it closed with fewer final
+   * signed takes than the minimum in force for it, so it published no swarm
+   * average (`weights` is absent) and is never read as the subject's latest
+   * recommendation. Its takes stay public and signed. Absent on every session
+   * at or above its minimum, and on every session published before the rule.
+   */
+  held?: SwarmHeld;
+}
+
+/**
+ * A held session's count against its minimum, e.g. `{ submitted: 2, minimum: 3 }`
+ * reads "2 of 3". `minimum` is the `min_takes` the session was judged against,
+ * or `swarm_judge_config.min_takes` when no judgement reached it.
+ */
+export interface SwarmHeld {
+  submitted: number;
+  minimum: number;
 }
 
 /**

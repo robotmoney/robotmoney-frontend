@@ -6956,6 +6956,103 @@ export async function sessionJudgeFingerprint(
   };
 }
 
+// ── A session below its minimum is held (issue 1805) ────────────────────────
+//
+// The judge has always FLAGGED a thin session (`release_safety.thinly_supported`,
+// with Hold advice), but the average was published beside the flag, so a reader
+// saw a recommendation the swarm's own rule could not stand behind. Now the
+// session itself applies the minimum when it publishes: fewer final signed
+// takes than the minimum in force, and the session is HELD. It records
+// `held: { submitted, minimum }` on its recommendation and publishes no swarm
+// average (`weights` is removed). The takes stay public and signed.
+//
+// THE MINIMUM IN FORCE is the one the session was judged against: the drawn
+// judgement's `release_safety.min_takes`, which applyOpinion copied onto the
+// record. A session with no judgement on it (judge `off`, or `no_consensus`)
+// is held against today's `swarm_judge_config.min_takes`, or 3 when the config
+// row is absent (judge-config.ts DEFAULT_CONFIG).
+//
+// THE COUNT is the session's final takes, one per member (D51): the set the
+// judge read and the receipt would embed.
+//
+// Called once, by `epoch.finalizeEpoch`, inside its transaction and under its
+// lock on the session row. A published session is never revisited, so the
+// sessions published before this change are served exactly as they were.
+const HOLD_READ_PROBE = {
+  statement: `SELECT s.swarm_recommendation,
+           (SELECT count(*)::int FROM swarm_recommendations r WHERE r.session_id = s.id AND r.final) AS submitted,
+           (SELECT c.min_takes FROM swarm_judge_config c WHERE c.id = 1) AS config_min_takes
+      FROM swarm_sessions s WHERE s.id = $1`,
+  params: [SAMPLE_ID],
+} as const;
+const holdReadSession = registerQuery({
+  role: "rm_app",
+  object: "swarm_sessions",
+  privileges: ["SELECT"],
+  site: "src/swarm/domain:holdThinSession.session",
+  purpose: "Read the session's recommendation, to find the minimum it was judged against (issue 1805).",
+  callers: [ADMIN_ROUTE],
+  probe: HOLD_READ_PROBE,
+});
+const holdReadTakes = registerQuery({
+  role: "rm_app",
+  object: "swarm_recommendations",
+  privileges: ["SELECT"],
+  site: "src/swarm/domain:holdThinSession.takes",
+  purpose: "Count the session's final signed takes, one per member (D51), against its minimum.",
+  callers: [ADMIN_ROUTE],
+  probe: HOLD_READ_PROBE,
+});
+const holdReadConfig = registerQuery({
+  role: "rm_app",
+  object: "swarm_judge_config",
+  privileges: ["SELECT"],
+  site: "src/swarm/domain:holdThinSession.config",
+  purpose: "Read today's min_takes, the minimum for a session no judgement reached.",
+  callers: [ADMIN_ROUTE],
+  probe: HOLD_READ_PROBE,
+});
+const holdWrite = registerQuery({
+  role: "rm_app",
+  object: "swarm_sessions",
+  privileges: ["UPDATE", "SELECT"],
+  site: "src/swarm/domain:holdThinSession.write",
+  purpose: "Record a held session's count and minimum and withhold its swarm average, before finalize publishes it.",
+  callers: [ADMIN_ROUTE],
+  probe: {
+    statement: `UPDATE swarm_sessions SET swarm_recommendation = $1::jsonb
+    WHERE id = $2 AND state <> 'published'
+    RETURNING id`,
+    params: ["{}", SAMPLE_ID],
+  },
+});
+
+/** A held session's count and minimum, as its record carries them. */
+export type SessionHeld = { submitted: number; minimum: number };
+
+export async function holdThinSession(tx: DbHandle, sessionId: string): Promise<SessionHeld | null> {
+  const [row] = await on(tx, holdReadSession, holdReadTakes, holdReadConfig)<{
+    swarm_recommendation: Record<string, unknown> | null; submitted: number; config_min_takes: number | null;
+  }>`SELECT s.swarm_recommendation,
+           (SELECT count(*)::int FROM swarm_recommendations r WHERE r.session_id = s.id AND r.final) AS submitted,
+           (SELECT c.min_takes FROM swarm_judge_config c WHERE c.id = 1) AS config_min_takes
+      FROM swarm_sessions s WHERE s.id = ${sessionId}`;
+  if (!row) return null;
+  const rec = { ...(row.swarm_recommendation ?? {}) } as Record<string, unknown>;
+  const judgedAgainst = Number((rec.release_safety as { min_takes?: unknown } | undefined)?.min_takes);
+  const minimum = Number.isInteger(judgedAgainst) && judgedAgainst >= 1 ? judgedAgainst : Number(row.config_min_takes ?? 3);
+  const submitted = Number(row.submitted);
+  if (submitted >= minimum) return null;
+  const held: SessionHeld = { submitted, minimum };
+  delete rec.weights;
+  rec.held = held;
+  await on(tx, holdWrite)`
+    UPDATE swarm_sessions SET swarm_recommendation = ${sql.json(rec as any)}
+    WHERE id = ${sessionId} AND state <> 'published'
+    RETURNING id`;
+  return held;
+}
+
 // ORDER BY id, NOT created_at. `created_at` defaults to `now()`, which is the
 // TRANSACTION START time, so of two judgements written in overlapping
 // transactions the one that committed second can carry the earlier timestamp.

@@ -215,7 +215,9 @@ export function archiveSession(indexRow, raw) {
 const sessionRecommendationOf = (s) => s?.swarmRecommendation ?? s?.swarm_recommendation ?? s?.committee_recommendation ?? null;
 
 // A bucket_weights session's weights as basis points per bucket, with where it
-// is published. null for any other kind of session or one without weights.
+// is published. null for any other kind of session or one without weights, and
+// for a held session (issue 1805): one below its minimum takes is never advice,
+// so no reader of the latest recommendation takes it, whatever it carries.
 // Every sleeve in BUCKET_ORDER, a retired one included: a recommendation that
 // still gave Small Cap Tokens 3% keeps that 3%, so its vault layer stays
 // incomplete (layerComplete) rather than reading as a full one.
@@ -225,7 +227,7 @@ const sessionRecommendationOf = (s) => s?.swarmRecommendation ?? s?.swarm_recomm
  */
 export function recommendationFromSession(session) {
   const r = sessionRecommendationOf(session);
-  if (!r || r.type !== "bucket_weights") return null;
+  if (!r || r.type !== "bucket_weights" || r.held) return null;
   /** @type {Map<string, number | null>} */
   const byBucket = new Map();
   for (const [k, w] of weightEntries(r.weights)) {
