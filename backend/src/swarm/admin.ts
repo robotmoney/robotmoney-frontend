@@ -20,6 +20,7 @@ import {
   isHandleUniqueViolation,
   SWARM_ROSTER_CAP,
   appendStreamEvent,
+  holdingsWrite,
   judgementTiming,
   listJudgements,
   sessionJudgeFingerprint,
@@ -412,9 +413,9 @@ const updateMember = registerQuery({
   probe: {
     statement:
       "UPDATE swarm_members SET handle = $1, name = $2, lens = $3, contact_email = $4, tagline = $5, mandate = $6, " +
-      "biases = $7, voice_md = $8, mode = $9, operator = $10, avatar = $11, version = version + 1, updated_at = now() " +
-      "WHERE id = $12 AND version = $13 RETURNING *",
-    params: [null, null, null, null, null, null, null, null, null, null, null, "probe", 1],
+      "biases = $7, voice_md = $8, mode = $9, operator = $10, avatar = $11, holdings = $12, holdings_set_at = $13, " +
+      "version = version + 1, updated_at = now() WHERE id = $14 AND version = $15 RETURNING *",
+    params: [null, null, null, null, null, null, null, null, null, null, null, null, null, "probe", 1],
   },
 });
 
@@ -710,6 +711,9 @@ function toMemberAdmin(row: Record<string, any>): AdminMember {
     mode: row.mode ?? null,
     operator: row.operator ?? null,
     avatar: row.avatar ?? null,
+    // Issue 1808: the member's own holdings disclosure and when it was set.
+    holdings: row.holdings ?? null,
+    holdingsSetAt: row.holdings_set_at ?? null,
     contactEmail: row.contact_email ?? null,
     appliedAt: row.applied_at ?? null,
     activatedAt: row.activated_at ?? null,
@@ -1327,6 +1331,8 @@ export interface MemberAdminPatch {
   mode?: string | null;
   operator?: string | null;
   avatar?: Record<string, unknown> | null;
+  /** Issue 1808: a string sets the disclosure and stamps its date; null clears both. */
+  holdings?: string | null;
 }
 
 // The member counterpart to updateSubjectAdmin: same optimistic-concurrency
@@ -1406,6 +1412,7 @@ async function updateMemberAdminTx(
       mode: keep(patch.mode, row.mode),
       operator: keep(patch.operator, row.operator),
       avatar: keep(patch.avatar, row.avatar),
+      ...holdingsWrite(patch.holdings, row),
     };
 
     const upd = await on(tx, updateMember)<Row>`
@@ -1414,7 +1421,8 @@ async function updateMemberAdminTx(
         contact_email = ${merged.contact_email}, tagline = ${merged.tagline},
         mandate = ${merged.mandate}, biases = ${tx.json(merged.biases as any)},
         voice_md = ${merged.voice_md}, mode = ${merged.mode}, operator = ${merged.operator},
-        avatar = ${tx.json(merged.avatar as any)},
+        avatar = ${tx.json(merged.avatar as any)}, holdings = ${merged.holdings},
+        holdings_set_at = ${merged.holdings_set_at},
         version = version + 1, updated_at = now()
       WHERE id = ${memberId} AND version = ${expectedVersion}
       RETURNING *`;

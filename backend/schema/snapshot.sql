@@ -2613,6 +2613,8 @@ CREATE TABLE public.swarm_members (
     updated_at timestamp with time zone DEFAULT now() CONSTRAINT committee_members_updated_at_not_null NOT NULL,
     handle text NOT NULL,
     role text DEFAULT 'member'::text NOT NULL,
+    holdings text,
+    holdings_set_at timestamp with time zone,
     CONSTRAINT swarm_members_role_check CHECK ((role = ANY (ARRAY['member'::text, 'judge'::text]))),
     CONSTRAINT swarm_members_status_check CHECK ((status = ANY (ARRAY['applied'::text, 'active'::text, 'inactive'::text])))
 );
