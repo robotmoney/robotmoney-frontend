@@ -591,8 +591,10 @@ for (const [index, { name: tag }] of PINNED_RELEASES.entries()) {
     test("the vault schedule and its job survive; every swarm schedule row the release seeded is gone; no swarm job it queued is left pending; history stays (0084, 0089)", async () => {
       const { scheduleKinds, jobKinds } = release.swarm;
       // Only the vault row survives — so every seeded swarm.* row is gone,
-      // whatever list 0089 happens to carry.
+      // whatever list 0089 happens to carry. 0142 adds the hourly rmFUND
+      // sampler (issue 1788), which no release seeded.
       expect(await rows(db`SELECT kind, cron, payload, enabled FROM job_schedules ORDER BY kind`)).toEqual([
+        { kind: "flow.vault_sample", cron: "0 * * * *", payload: {}, enabled: true },
         { kind: "vault.sample_share_price", cron: "0 * * * *", payload: { vault: "v1" }, enabled: true },
       ]);
       // A pending job whose handler is gone never settles: every swarm.* kind
