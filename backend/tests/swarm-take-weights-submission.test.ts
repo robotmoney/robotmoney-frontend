@@ -80,6 +80,32 @@ async function openBucketWeightsSession(prefix: string) {
   return { sessionId: session.id, subjectId, date: dayOf(session.date) };
 }
 
+// Issue 1811: the brief tells an analyst it may say how its view was built.
+// The five fields are optional, sit beside weights, and the optimizer block
+// carries the six keys, this brief's risk-on share and the session's sleeves.
+test("the brief's takeSchema lists the five view fields as optional", async () => {
+  const s = await openBucketWeightsSession("sub-schema");
+  const brief = await ic.getBriefBySession(s.sessionId);
+  const schema = (brief!.body as { takeSchema: Record<string, any> }).takeSchema;
+  for (const f of ["optimizer", "limitPp", "reasoningWeights", "feelings", "findings"]) {
+    expect(schema[f]).toBeDefined();
+    expect(schema[f].optional).toBe(true);
+    expect(schema[f].requires).toBe("weights");
+  }
+  expect(schema.optimizer.key.enum).toEqual(["naive", "inverse_vol", "equal_risk", "risk_budget", "min_variance", "markowitz"]);
+  expect(schema.optimizer.mix.buckets).toEqual(CANON);
+  expect(schema.optimizer.riskOnShares).toEqual({ risk_off: 0.05, neutral: 0.5, risk_on: 0.95 });
+  expect(schema.reasoningWeights.keys).toEqual(["data", "preferences", "context", "feelings"]);
+  expect(schema.limitPp).toMatchObject({ exclusiveMinimum: 0, maximum: 200 });
+  expect(schema.feelings.maxItems).toBe(8);
+  expect(schema.findings.maxItems).toBe(20);
+  // Its risk-on share is the one the brief's own regime label sets.
+  const label = (brief!.body as { regime?: { regime?: string } | null }).regime?.regime ?? null;
+  expect(schema.optimizer.riskOnShare).toBe(label ? ic.briefRiskOnShare(label) : null);
+  expect(ic.briefRiskOnShare("risk_on")).toBe(0.95);
+  expect(ic.briefRiskOnShare(null)).toBeNull();
+});
+
 test("a WEIGHTLESS take is refused at submission for a bucket_weights subject, by name", async () => {
   const s = await openBucketWeightsSession("sub-weightless");
   const res = await submit(await member(), s.date, s.subjectId, null);

@@ -57,6 +57,7 @@ import * as tkStance from "../lib/stance.js";
 import * as tkJudge from "../lib/judgements.js";
 import * as tkSubj from "../lib/allocation-subject.js";
 import * as tkCard from "../lib/take-card.js";
+import { takeViewParts, sessionViewLines, OVER_LIMIT } from "../lib/take-view.js";
 import * as tkVS from "../lib/view-sections.js";
 // One definition per column, on every page (RM-225).
 import * as tkTips from "../lib/column-tips.js";
@@ -995,6 +996,9 @@ export function registerStaticViews(Alpine) {
     fmtDay(v) { return tkModel.fmtDay(v); },
     fmtDayShort(v) { return tkModel.fmtDayShort(v); },
     memoHref(u) { return tkCard.memoHref(u); },
+    // How the view was built (issue 1811): null for a view filed without it.
+    viewParts() { return takeViewParts(this.take); },
+    overLimitText: OVER_LIMIT,
     changeLabel(d) { return weightChange.changeLabel(d); },
     changeClass(d) { return weightChange.changeClass(d); },
     viewLabel() { return `${this.name()}, ${this.session ? tkModel.fmtDayShort(sessionWhen(this.session)) : tkModel.fmtDayShort(this.take?.receivedAt)}`; },
@@ -1108,8 +1112,8 @@ export function registerStaticViews(Alpine) {
     // ── the analyst report (RM-225, 2 Dec) ────────────────────────────────
     // Three parts, as an analyst works: it reads and researches, weighs its
     // reasons, and files its weights. A part shows only what is served: how a
-    // view weighed its reasons is not served yet (#1811), so that part is
-    // absent until it is, never a placeholder.
+    // view weighed its reasons shows only for a view that filed it (#1811,
+    // viewParts), never as a placeholder.
     hasWeights() { return this.briefed() || this.loneRows().length > 0; },
     // Part one: its words, less the Allocation lines, which go with its
     // weights in part three when it filed weights.
@@ -2721,6 +2725,10 @@ export function registerStaticViews(Alpine) {
     allocationFramework: null,
     brief: null,
     takes: [],
+    // Each view that says how it was built (issue 1811): its optimizer and its
+    // gap against its own limit.
+    viewOptimizers() { return sessionViewLines(this.takes); },
+    overLimitText: OVER_LIMIT,
     members: [],
     // The session's public judgements, one per judge (loadJudgements()).
     judgements: [],

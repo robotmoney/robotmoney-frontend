@@ -121,6 +121,21 @@ test("a take naming the SAME reportSnapshotId as the session's brief is accepted
   expect(String(row.report_snapshot_id)).toBe(reportSnapshotId);
 });
 
+// Issue 1811: 2.1 only appends. A 2.0 take on file still canonicalizes to its
+// 2.0 bytes, still verifies, and is served with no view key.
+test("a stored 2.0 take keeps its 2.0 bytes, still verifies and serves no view", async () => {
+  const { subj, session, date, reportSnapshotId } = await openSessionBoundToReport("take-sig-v2-stays");
+  const m = await activeMember();
+  expect((await submitSigned(m, date, subj, reportSnapshotId) as { status?: number }).status).toBe(201);
+  const [row] = await sql`SELECT id, payload FROM swarm_recommendations WHERE session_id = ${session.id} AND member_id = ${m.id}`;
+  const canonical = canonicalizeSubmission(row.payload);
+  expect(canonical.startsWith('{"schemaVersion":"2.0",')).toBe(true);
+  expect(canonical.endsWith(`"reportSnapshotId":"${reportSnapshotId}"}`)).toBe(true);
+  const receipt = await ic.getTakeReceipt(String(row.id));
+  expect(receipt!.take.verified).toBe(true);
+  expect("view" in receipt!.take).toBe(false);
+});
+
 test("a take naming a DIFFERENT reportSnapshotId than the session's brief is rejected (409), before signature verification even matters", async () => {
   const { subj, date, reportSnapshotId } = await openSessionBoundToReport("take-sig-mismatch");
   const m = await activeMember();

@@ -33,6 +33,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   canonicalizeReceipt,
+  canonicalizeSubmission,
   participationBps,
   receiptSemanticErrors,
   validateReceipt,
@@ -45,6 +46,8 @@ import { runJudge } from "../../scripts/agent/participant/judge-runner.ts";
 import { judgeInputFromFrozen, TAKE_REVISION_DEFAULT, takeRevision, type FrozenTakeSet } from "../src/swarm/domain.ts";
 import { toTake } from "../src/swarm/projections.ts";
 import type { DbHandle } from "../src/db/client.ts";
+import { assembleConsensusReceipt } from "../src/swarm/consensus-receipt.ts";
+import { generateKeyPair, signMessage, verifyDetachedSignature } from "../src/lib/signing.ts";
 
 const FIXTURES = join(import.meta.dir, "../../contract/src/__fixtures__");
 const readJson = (name: string): any => JSON.parse(readFileSync(join(FIXTURES, name), "utf8"));
@@ -325,5 +328,49 @@ test("a take with an ABSENT revision digests exactly as one at the database defa
     const text = readFileSync(join(import.meta.dir, "..", file), "utf8");
     expect(text, file).not.toMatch(/revision\s*\?\?\s*\d/);
     expect(text, file).not.toMatch(/revision\s*==\s*null\s*\?\s*\d/);
+  }
+});
+
+// Issue 1811: a schema 2.1 take (the five view fields after `weights`) enters
+// the receipt as the exact bytes its member signed. The real assembler
+// recomputes them from the stored payload and the signature verifies over them.
+test("a 2.1 take's canonical submission in the consensus receipt verifies", async () => {
+  const buckets = ["conservative_defi_yield", "hard_assets", "protocol_tokens", "real_world_assets"];
+  const weights = buckets.map((bucket, i) => ({ bucket, weight: [0.4, 0.3, 0.2, 0.1][i]! }));
+  const analysts = await Promise.all(input.takes.map(async (t, i) => {
+    const { publicKeyB64, privateKey } = await generateKeyPair();
+    const payload = {
+      memberId: t.member_id, date: input.date, subjectId: input.subjectId, nonce: `n-21-${i}`,
+      stance: t.stance, confidence: t.confidence, body: t.body, memoUrl: "", weights,
+      optimizer: { key: "equal_risk", riskOnShare: 0.5, mix: buckets.map((bucket) => ({ bucket, weight: 0.25 })) },
+      limitPp: 40,
+      reasoningWeights: { data: 0.5, preferences: 0.1, context: 0.3, feelings: 0.1 },
+      feelings: [{ label: "calm", score: 0.7 }],
+      findings: [{ claim: "Yield spreads narrowed.", citations: ["https://example.org/spreads"] }],
+    };
+    const signature = await signMessage(canonicalizeSubmission(payload as never), privateKey);
+    return { member_id: t.member_id, payload, signature, public_key: publicKeyB64, nonce: payload.nonce, revision: 1 };
+  }));
+  const { receipt } = assembleConsensusReceipt({
+    session_id: input.sessionId,
+    subject_id: input.subjectId,
+    created_at: "2026-12-01T16:00:00Z",
+    prompt_hash: "1".repeat(64),
+    inputs_digest: "2".repeat(64),
+    source: "model",
+    judge_mode: "enforce",
+    opinion: parseJudgeResponse(ONE_POSITION_ANSWER, input),
+    active_members: 2,
+    stances: input.byStance,
+    weights,
+    bucket_order: buckets,
+    analysts,
+  } as never);
+  const entries = (receipt as { analyst_signatures: { canonical_submission: string; signature: string; public_key: string }[] }).analyst_signatures;
+  expect(entries).toHaveLength(2);
+  for (const entry of entries) {
+    expect(JSON.parse(entry.canonical_submission).schemaVersion).toBe("2.1");
+    expect(entry.canonical_submission).toContain('"limitPp":40');
+    expect(await verifyDetachedSignature(entry.canonical_submission, entry.signature, entry.public_key)).toBe(true);
   }
 });

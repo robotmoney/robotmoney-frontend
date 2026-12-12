@@ -6,8 +6,14 @@
 // so production's voice and structure contract cannot drift between them. It
 // lives under scripts/agent/participant/ because the participant image copies
 // that directory and nothing else of scripts/lib: it imports only the contract.
-import { RECEIPT_HARD_ASSETS_BUCKET_ORDER, STANCES } from "@robotmoney/contract";
-import type { Stance } from "@robotmoney/contract";
+import {
+  RECEIPT_HARD_ASSETS_BUCKET_ORDER,
+  STANCES,
+  TAKE_VIEW_OPTIMIZER_KEYS,
+  TAKE_VIEW_REASONING_KEYS,
+  takeViewRefusal,
+} from "@robotmoney/contract";
+import type { Stance, SwarmTakeViewFields } from "@robotmoney/contract";
 
 // Regime inputs passed to each live author. This used to live beside the retired
 // deterministic memo template; it belongs with the only remaining authoring
@@ -276,6 +282,79 @@ export function parseWeightsFromBody(body: string): { weights: TakeWeight[]; bod
 
 // Prompt-facing stance vocabulary (most bullish first), DERIVED from the
 // canonical contract tuple (finding 027) — never re-declared locally.
+// ── HOW THE VIEW WAS BUILT (issue 1811, take schema 2.1) ─────────────────────
+//
+// A take with weights may state the optimizer it started from, that optimizer's
+// mix on the session's sleeves, its own limit, how much each part of its
+// reasoning counted, its feelings scores and its findings with citations. The
+// model writes them as ONE JSON control line above the WEIGHTS line. The
+// risk-on share is not the model's to state: it is the brief's
+// (`takeSchema.optimizer.riskOnShare`). A line that is missing or breaks the
+// contract's rule (`takeViewRefusal`, the API's own) files the take without the
+// fields, never a repaired set: they are optional, and a view this member did
+// not state is not signed in its name.
+export const TAKE_VIEW_LEAD_IN = "VIEW:";
+
+/** What the brief hands the view ask: the session's sleeves and the regime's risk-on share. */
+export interface TakeViewAsk {
+  bucketOrder: readonly string[];
+  riskOnShare: number;
+}
+
+/**
+ * The view ask a brief carries, or null when it carries none (a brief from
+ * before the fields existed, a subject without weights, or no regime label to
+ * set the risk-on share).
+ */
+export function viewAskFromBrief(body: unknown): TakeViewAsk | null {
+  const opt = (body as { takeSchema?: { optimizer?: { riskOnShare?: unknown; mix?: { buckets?: unknown } } } } | null | undefined)
+    ?.takeSchema?.optimizer;
+  const share = opt?.riskOnShare;
+  const buckets = opt?.mix?.buckets;
+  if (typeof share !== "number" || !Number.isFinite(share) || !Array.isArray(buckets) || buckets.length === 0) return null;
+  return { bucketOrder: buckets.map(String), riskOnShare: share };
+}
+
+/**
+ * Read the VIEW control line out of a take body. Returns the five fields in
+ * their signed shape (or null with the reason), and the body without the line.
+ */
+export function parseViewFromBody(
+  body: string,
+  ask: TakeViewAsk,
+): { view: SwarmTakeViewFields | null; body: string; problem?: string } {
+  const lines = body.split("\n");
+  let at = -1;
+  for (let i = lines.length - 1; i >= 0; i--) if (lines[i]!.trim().toUpperCase().startsWith(TAKE_VIEW_LEAD_IN)) { at = i; break; }
+  if (at < 0) return { view: null, body, problem: `the take carries no ${TAKE_VIEW_LEAD_IN} line` };
+  const rest = [...lines.slice(0, at), ...lines.slice(at + 1)].join("\n").trim();
+  let raw: any;
+  try {
+    raw = JSON.parse(lines[at]!.trim().slice(TAKE_VIEW_LEAD_IN.length).trim());
+  } catch {
+    return { view: null, body: rest, problem: `the ${TAKE_VIEW_LEAD_IN} line is not JSON` };
+  }
+  const mixIn = raw?.mix && typeof raw.mix === "object" ? raw.mix : {};
+  const rw = raw?.reasoningWeights && typeof raw.reasoningWeights === "object" ? raw.reasoningWeights : {};
+  const view = {
+    optimizer: {
+      key: raw?.optimizer,
+      riskOnShare: ask.riskOnShare,
+      mix: ask.bucketOrder.map((bucket) => ({ bucket, weight: Number(mixIn[bucket]) })),
+    },
+    limitPp: raw?.limitPp,
+    reasoningWeights: Object.fromEntries(TAKE_VIEW_REASONING_KEYS.map((k) => [k, rw[k]])),
+    feelings: Array.isArray(raw?.feelings) ? raw.feelings.map((f: any) => ({ label: f?.label, score: f?.score })) : raw?.feelings,
+    findings: Array.isArray(raw?.findings) ? raw.findings.map((f: any) => ({ claim: f?.claim, citations: f?.citations })) : raw?.findings,
+  } as unknown as SwarmTakeViewFields;
+  const refused = takeViewRefusal(view as unknown as Record<string, unknown>, {
+    weightsAllowed: true,
+    bucketOrder: ask.bucketOrder,
+    regimeLabel: null,
+  });
+  return refused ? { view: null, body: rest, problem: refused.error } : { view, body: rest };
+}
+
 export const STANCE_VALUES: readonly Stance[] = [...STANCES].reverse();
 export type { Stance };
 
@@ -465,7 +544,7 @@ export function promptFor(
   p: Persona,
   regime: RegimeContext,
   subjectId: string,
-  options: { requireWeights?: boolean; targets?: readonly SleeveTarget[]; task?: string } = {},
+  options: { requireWeights?: boolean; targets?: readonly SleeveTarget[]; task?: string; view?: TakeViewAsk | null } = {},
 ): string {
   const comp = regime.composite;
   const inForce = options.targets?.length ? targetsLine(options.targets) : "";
@@ -473,8 +552,22 @@ export function promptFor(
   // for the model. A `position_actions` subject is asked for nothing numeric —
   // it was never asked for a bucket vector, and inventing one would put an
   // unrequested allocation inside that session's signed bytes.
+  // The view ask (issue 1811) rides only beside the weights, and only when the
+  // brief hands its risk-on share.
+  const view = options.requireWeights ? options.view ?? null : null;
+  const viewLine = view
+    ? `${TAKE_VIEW_LEAD_IN} {"optimizer":"<${TAKE_VIEW_OPTIMIZER_KEYS.join("|")}>","mix":{${view.bucketOrder.map((b) => `"${b}":<0-1>`).join(",")}},"limitPp":<0-200>,"reasoningWeights":{${TAKE_VIEW_REASONING_KEYS.map((k) => `"${k}":<0-1>`).join(",")}},"feelings":[{"label":"<1-40 chars>","score":<0-1>}],"findings":[{"claim":"<1-500 chars>","citations":["https://..."]}]}`
+    : null;
+  const viewBrief = view
+    ? [
+        ``,
+        `# How you built it`,
+        `Say how you built your split, on your ${TAKE_VIEW_LEAD_IN} line below, as one line of JSON. Name the optimizer you started from (one of ${TAKE_VIEW_OPTIMIZER_KEYS.join(", ")}, as /optimizers names them) and state that optimizer's mix across the same sleeves (${view.bucketOrder.join(", ")}) at the regime's risk-on share of ${view.riskOnShare}. Set limitPp, the largest total gap in percentage points you allow your split to move from that mix (above 0, at most 200). Give reasoningWeights, how much data, preferences, context and feelings each counted, each 0 to 1, summing to 1. List up to 8 feelings, each a short unique label with a score from 0 to 1. List up to 20 findings, each a claim of at most 500 characters with 1 to 10 https:// citations you actually read. Keep the line on one line.`,
+      ]
+    : [];
   const weightLines = options.requireWeights
     ? [
+        ...(viewLine ? [viewLine] : []),
         `${TAKE_WEIGHTS_LEAD_IN} ${TAKE_WEIGHT_BUCKETS.map((b) => `${b}=<0-1>`).join(" | ")}`,
         `STANCE: <${STANCE_VALUES.join("|")}> | CONFIDENCE: <0-1>`,
       ]
@@ -529,6 +622,7 @@ export function promptFor(
     ...subjectSection,
     ``,
     ...weightsBrief,
+    ...viewBrief,
     ``,
     `Stay in your voice. Conclude with ${weightLines.length === 1 ? "one line" : `these ${weightLines.length} lines, in this order`} exactly, and nothing after ${weightLines.length === 1 ? "it" : "them"}:`,
     ...weightLines,

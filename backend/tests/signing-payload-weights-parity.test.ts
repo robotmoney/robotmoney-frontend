@@ -117,3 +117,60 @@ test("a session before the framework asOf keeps agent_tokens and refuses hard_as
   expect(refused.status).toBe(400);
   expect(refused.body.error).toStartWith("weights_bucket_not_canonical");
 });
+
+// ── The view rule is shared too (issue 1811) ────────────────────────────────
+// signing-payload answers a bad view-field set with ic.viewRefusal's own text,
+// the one submit and the dry run record, and signs a good set as schema 2.1.
+const view = {
+  optimizer: { key: "risk_budget", riskOnShare: 0.5, mix: newFour },
+  limitPp: 30,
+  reasoningWeights: { data: 0.25, preferences: 0.25, context: 0.25, feelings: 0.25 },
+  feelings: [],
+  findings: [],
+};
+
+test("the view fields: signing-payload refuses with viewRefusal's text and signs a valid set as 2.1", async () => {
+  await subject("parity_alloc", "bucket_weights");
+  const date = "2026-10-30";
+  const cases: [string, Record<string, unknown>][] = [
+    ["view_fields_incomplete", { optimizer: view.optimizer }],
+    ["view_optimizer_unknown", { ...view, optimizer: { ...view.optimizer, key: "momentum" } }],
+    ["view_mix_not_canonical", { ...view, optimizer: { ...view.optimizer, mix: newFour.slice(0, 3) } }],
+    ["view_field_invalid", { ...view, limitPp: 0 }],
+    ["view_risk_on_share_mismatch", { ...view, optimizer: { ...view.optimizer, riskOnShare: 0.7 } }],
+  ];
+  for (const [code, fields] of cases) {
+    const res = await handleSwarm(
+      new Request(`http://localhost${ROUTES.swarm.signingPayload}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ memberId: "m1", date, subjectId: "parity_alloc", nonce: "n1", stance: "neutral", confidence: 0.5, body: "probe", weights: newFour, ...fields }),
+      }),
+      new URL(`http://localhost${ROUTES.swarm.signingPayload}`),
+    );
+    if (!res || res instanceof Response) throw new Error("signing-payload was not handled");
+    expect(res.status).toBe(400);
+    const refused = await ic.viewRefusal({ subjectId: "parity_alloc", date, weights: newFour, ...fields } as any);
+    expect(refused?.code).toBe(code);
+    expect((res.body as { error: string }).error).toBe(refused!.error);
+  }
+  const ok = await draft("parity_alloc", newFour, date);
+  expect(ok.status).toBe(200);
+  const res = await handleSwarm(
+    new Request(`http://localhost${ROUTES.swarm.signingPayload}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ memberId: "m1", date, subjectId: "parity_alloc", nonce: "n1", stance: "neutral", confidence: 0.5, body: "probe", weights: newFour, ...view }),
+    }),
+    new URL(`http://localhost${ROUTES.swarm.signingPayload}`),
+  );
+  if (!res || res instanceof Response) throw new Error("signing-payload was not handled");
+  expect(res.status).toBe(200);
+  expect(JSON.parse((res.body as { canonical: string }).canonical).schemaVersion).toBe("2.1");
+});
+
+test("the view fields on a position_actions subject are refused: they go only beside weights", async () => {
+  await subject("parity_prose", "position_actions");
+  const refused = await ic.viewRefusal({ subjectId: "parity_prose", date: "2026-10-30", weights: newFour, ...view } as any);
+  expect(refused?.code).toBe("view_fields_need_weights");
+});

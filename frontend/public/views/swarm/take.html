@@ -141,9 +141,48 @@
           </section>
         </template>
 
-        <!-- PART TWO, WEIGHS ITS REASONS: how much each part of its reasoning
-             counted, its feelings scores and its findings with citations. Not
-             served yet (#1811, RM-228): absent until it is. -->
+        <!-- PART TWO, WEIGHS ITS REASONS (#1811, RM-228): how much each part
+             of its reasoning counted, its feelings scores and its findings with
+             citations. A citation is linked only when it is an https://
+             address. A view filed without them has no such section. -->
+        <template x-if="viewParts()">
+          <section class="rr-sec" id="reasons" aria-labelledby="reasons-h" data-take-reasons>
+            <div class="rr-sec__head"><h2 class="rr-sec__h" id="reasons-h">How it weighed its reasons</h2></div>
+            <dl class="rr-dl">
+              <template x-for="r in viewParts().reasoning" :key="r.key">
+                <div><dt x-text="r.label"></dt><dd class="rr-mono" x-text="r.text"></dd></div>
+              </template>
+            </dl>
+            <template x-if="viewParts().feelings.length">
+              <div class="rr-block">
+                <div class="rr-subhead"><h3 class="rr-subhead__h">Feelings</h3></div>
+                <dl class="rr-dl">
+                  <template x-for="f in viewParts().feelings" :key="f.label">
+                    <div><dt x-text="f.label"></dt><dd class="rr-mono" x-text="f.text"></dd></div>
+                  </template>
+                </dl>
+              </div>
+            </template>
+            <template x-if="viewParts().findings.length">
+              <div class="rr-block">
+                <div class="rr-subhead"><h3 class="rr-subhead__h">Findings</h3></div>
+                <ol class="tk__findings">
+                  <template x-for="f in viewParts().findings" :key="f.key">
+                    <li>
+                      <p x-text="f.claim"></p>
+                      <template x-for="c in f.citations" :key="c.key">
+                        <span class="tk__cite">
+                          <template x-if="c.href"><a class="rr-lnk" :href="c.href" target="_blank" rel="noopener noreferrer nofollow" x-text="c.text"></a></template>
+                          <template x-if="!c.href"><span class="rr-dim" x-text="c.text"></span></template>
+                        </span>
+                      </template>
+                    </li>
+                  </template>
+                </ol>
+              </div>
+            </template>
+          </section>
+        </template>
 
         <!-- PART THREE, FILES ITS WEIGHTS: its weights as a ring beside ONE
              table (David, 8 Dec 2026): each sleeve's target in force when it
@@ -161,6 +200,16 @@
           <section class="rr-sec" id="mix" aria-labelledby="mix-h">
             <div class="rr-sec__head"><h2 class="rr-sec__h" id="mix-h">Recommended weights</h2></div>
             <div x-part:explorer="explorerPart()"></div>
+            <!-- The optimizer it started from, that optimizer's mix as it
+                 stated it, its own limit, and its gap from the mix (#1811). -->
+            <template x-if="viewParts()">
+              <dl class="rr-dl tk__optimizer" data-take-optimizer>
+                <div><dt>Optimizer</dt><dd x-text="viewParts().optimizer.name"></dd></div>
+                <div><dt>Its mix</dt><dd class="rr-mono" x-text="viewParts().mixLine"></dd></div>
+                <div><dt>Its limit</dt><dd class="rr-mono" x-text="viewParts().limitText"></dd></div>
+                <div><dt>Its gap</dt><dd class="rr-mono"><span x-text="viewParts().gapText"></span><template x-if="viewParts().overLimit"><strong class="tk__over" data-over-limit x-text="`, ${overLimitText}`"></strong></template></dd></div>
+              </dl>
+            </template>
                 <!-- The judge's advice on the session whose swarm recommendation
                      the table carries, and the way to the judgement. -->
                 <template x-if="published() && averageRows().length">

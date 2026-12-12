@@ -96,6 +96,28 @@ test("property: a single member's vector is that member's vector, normalized", (
   }
 });
 
+// Issue 1811: a view's optimizer, limit and reasons change nothing in the
+// average. Every view counts equally, a view far over its own limit included.
+test("the view fields leave the equal-weight average unchanged, a view over its own limit included", () => {
+  const a = [{ bucket: BUCKETS[0]!, weight: 0.7 }, { bucket: BUCKETS[1]!, weight: 0.3 }];
+  const b = [{ bucket: BUCKETS[0]!, weight: 0.1 }, { bucket: BUCKETS[1]!, weight: 0.9 }];
+  const plain = meanTakeWeights([take(a), take(b)]);
+  const fields = (limitPp: number, mix: { bucket: string; weight: number }[]) => ({
+    optimizer: { key: "naive", riskOnShare: 0.5, mix },
+    limitPp,
+    reasoningWeights: { data: 1, preferences: 0, context: 0, feelings: 0 },
+    feelings: [{ label: "fear", score: 1 }],
+    findings: [],
+  });
+  // `b` is 80 pp from its stated mix against a 1 pp limit: over it, and still counted once.
+  const withViews = meanTakeWeights([
+    { payload: { weights: a, ...fields(50, a) } },
+    { payload: { weights: b, ...fields(1, a) } },
+  ]);
+  expect(withViews).toEqual(plain!);
+  expect(plain).toEqual([{ bucket: BUCKETS[1]!, weight: 0.6 }, { bucket: BUCKETS[0]!, weight: 0.4 }]);
+});
+
 test("near-ties and long tails still close to exactly 1", () => {
   // Three members a hair apart across four buckets: the case where naive
   // rounding leaves a 1e-8 hole in the published vector.
