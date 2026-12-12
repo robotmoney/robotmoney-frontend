@@ -48,6 +48,7 @@ import {
   inputsDigest,
   JUDGE_PROMPT_HASH,
   JUDGE_PROMPT_TEMPLATE,
+  parseJudgeResponse,
   renderJudgePrompt,
   type JudgeInput,
 } from "../../../backend/src/swarm/judge.ts";
@@ -313,6 +314,30 @@ describe("a judgement that lands is SIGNED with the judge's own key", () => {
     expect(await crypto.subtle.verify(
       { name: "Ed25519" }, keyPair.publicKey, Buffer.from(body.signature, "base64"), new TextEncoder().encode(forged),
     )).toBe(false);
+  });
+
+  test("attributed concerns are submitted as the model wrote them, and the API reads both them and plain strings (issue 1803)", async () => {
+    // The prompt the judge hands its model asks each concern to name its views.
+    expect(JUDGE_PROMPT_TEMPLATE).toContain('"concerns": [{ "text": string, "about": "session" | [string] }]');
+
+    const attributed = JSON.stringify({
+      rationale: "the reasoning holds", disagreements: [],
+      release_safety: { release: "hold", concerns: [{ text: "A leans on one print.", about: ["m-a"] }, { text: "No brief answer.", about: "session" }] },
+    });
+    const { outcome, posts } = await judgeWith({ kind: "ok", body: attributed });
+    expect(outcome.kind).toBe("submitted");
+    expect((posts[0]!.body as Record<string, string>).opinion).toBe(attributed);
+    // The API's parser, over the same served input, keeps the attribution.
+    expect(parseJudgeResponse(attributed, INPUT).release_safety.concerns).toEqual([
+      { text: "A leans on one print.", about: ["m-a"] },
+      { text: "No brief answer.", about: "session" },
+    ]);
+
+    // An outside judge still sending plain strings is accepted, naming no member.
+    const plain = JSON.stringify({ rationale: "r", disagreements: [], release_safety: { release: "hold", concerns: ["a plain concern"] } });
+    const legacy = await judgeWith({ kind: "ok", body: plain });
+    expect((legacy.posts[0]!.body as Record<string, string>).opinion).toBe(plain);
+    expect(parseJudgeResponse(plain, INPUT).release_safety.concerns).toEqual(["a plain concern"]);
   });
 
   test("the model call's usage is sent with the judgement, outside the signed bytes (D55 (3))", async () => {

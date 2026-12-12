@@ -16,7 +16,7 @@ import * as weightChange from "../../lib/weight-change.js";
 import { RANGES, inRange, rangeAdds } from "../../lib/timeframe.js";
 import { nearestReading, shareChartSvg, shareChartTicks, shareChartXs } from "../../lib/share-chart.js";
 import { STANCE_COLORS, stanceColor } from "../../lib/stance.js";
-import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystAbsent, analystCount, analystSeats, isJudge, judgeHref, judgeName, loadRoster, seatsToFile } from "../../lib/judgements.js";
+import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystAbsent, analystCount, analystSeats, concernText, isJudge, judgeHref, judgeName, loadRoster, seatsToFile } from "../../lib/judgements.js";
 import { VAULT_SUBJECT_ID } from "../../lib/allocation-subject.js";
 import { SIGNED_VIEWS_SHARE_TIP } from "../../lib/column-tips.js";
 import { watchFold } from "../../lib/fold.js";
@@ -802,7 +802,7 @@ export function registerSubjectPage(/** @type {any} */ Alpine) {
     // The judge's concerns, exactly as recorded.
     concerns(/** @type {any} */ s) {
       const raw = this.rsOf(s)?.concerns;
-      return (Array.isArray(raw) ? raw : []).map((c) => String(c ?? "").trim()).filter(Boolean);
+      return (Array.isArray(raw) ? raw : []).map(concernText).filter(Boolean);
     },
     disagreements(/** @type {any} */ s) {
       const raw = this.rec(s)?.disagreements;

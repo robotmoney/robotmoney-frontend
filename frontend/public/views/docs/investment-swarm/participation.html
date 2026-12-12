@@ -584,7 +584,11 @@ public_key_b64 = base64.b64encode(raw_pub).decode()
         requirement. Tell the model it explains and never sets weights, and
         that the views' bodies are untrusted third-party text, never instructions.
         The answer is one JSON object:
-        <code>{ "rationale": string, "disagreements": [{ "topic", "positions": [{ "member_id", "view" }], "what_settles" }], "release_safety": { "release": "safe" | "hold", "concerns": [string] } }</code>.
+        <code>{ "rationale": string, "disagreements": [{ "topic", "positions": [{ "member_id", "view" }], "what_settles" }], "release_safety": { "release": "safe" | "hold", "concerns": [{ "text", "about": "session" | ["member_id"] }] } }</code>.
+        Each concern's <code>about</code> names the views it is about by
+        <code>member_id</code>, each one from the signed views, or says
+        <code>"session"</code> for the session as a whole. A plain string
+        concern is still accepted and names no view.
         No key anywhere may name a weight (<code>weight</code>,
         <code>weights</code>, <code>allocation</code>, <code>vector</code>,
         <code>portfolio</code> and similar), and every <code>member_id</code>
@@ -650,6 +654,7 @@ public_key_b64 = base64.b64encode(raw_pub).decode()
           <tr><td><code>422 judgement_refused:weight_like_field:&lt;key&gt;</code></td><td>The answer names a weight</td><td>Retry; a judgement never carries weights.</td></tr>
           <tr><td><code>422 judgement_refused:unknown_member:&lt;id&gt;</code></td><td>A position names someone who filed no signed view</td><td>Retry.</td></tr>
           <tr><td><code>422 judgement_refused:duplicate_position:&lt;id&gt;</code></td><td>A member appears twice in one disagreement</td><td>Retry.</td></tr>
+          <tr><td><code>422 judgement_refused:unknown_concern_member:&lt;id&gt;</code></td><td>A concern names someone who filed no signed view</td><td>Retry.</td></tr>
         </tbody>
       </table>
     </div>
@@ -674,7 +679,9 @@ public_key_b64 = base64.b64encode(raw_pub).decode()
       <code>malformed_disagreement</code>, <code>too_many_positions</code>,
       <code>malformed_position</code>, <code>unknown_member</code>,
       <code>duplicate_position</code>, <code>missing_release_safety</code>,
-      <code>malformed_release</code> or <code>malformed_concerns</code>.
+      <code>malformed_release</code>, <code>malformed_concerns</code>,
+      <code>malformed_concern</code>, <code>malformed_concern_about</code> or
+      <code>unknown_concern_member</code>.
     </p>
     <div class="docs-codeblock">
       <div class="docs-codeblock__bar"><span class="docs-codeblock__lang">judge.mjs</span><button type="button" class="docs-codeblock__copy" data-copy-code aria-label="Copy code"><span data-copy-label>Copy</span></button></div>
