@@ -91,6 +91,7 @@ Every number on this site is served by these endpoints. They answer a plain GET 
 - `https://robotmoney.network/api/swarm/brief?session={id}`: The brief a session published. About 5 KB; about 990 KB with `&include=researchSignals`.
 - `https://robotmoney.network/api/swarm/subjects/{id}`: One swarm subject. About 2 KB.
 - `https://robotmoney.network/api/swarm/subjects/{id}/snapshots`: Portfolio snapshots for a subject. About 115 KB for a long-running subject.
+- `https://robotmoney.network/api/swarm/subjects/{id}/track-record`: The model portfolio's paper track record. About 10 KB.
 - `https://robotmoney.network/api/swarm/memos/{id}`: One long-form member memo. Varies.
 - [https://robotmoney.network/api/dashboards/overview](https://robotmoney.network/api/dashboards/overview): Summary of the THIRD-PARTY agent economy Robot Money tracks. About 1 KB.
 - [https://robotmoney.network/api/dashboards/entities](https://robotmoney.network/api/dashboards/entities): Unified directory of the third-party agents, coins, vaults and wallets tracked. About 640 KB.

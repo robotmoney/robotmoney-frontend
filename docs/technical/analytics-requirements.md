@@ -259,6 +259,20 @@ Running those schedules through `simulatePortfolio` (with `REFERENCE_CALENDARS`)
 - Sourcing prices for assets.
 - The command line and any file format.
 
+### 5.8 Paper track record
+
+Method version: `track-record-v1`.
+
+`GET /api/swarm/subjects/:id/track-record` serves two daily paper portfolios for the model portfolio subject (`robotmoney-allocation`; any other subject is a 404). Issue 1772 added them. `swarm-average` moves to each published session's swarm average. `swarm-average-on-update` moves to a session's swarm average only when the session's drawn judgement advised Update (`release_safety.release` is `safe`); otherwise it holds its weights. A held session publishes no average, so neither portfolio moves on it.
+
+- **Start.** Both start at 100 on 4 Nov 2026 (`TRACK_RECORD_START`, 2026-11-04) on the targets in force that day. The targets in force come from the last entry of `allocation_target_changes` on or before that day; before the record's first entry, from the `reference_allocation` of the session brief. Sessions dated before 4 Nov 2026 are left out, and no earlier history is served: their Small Cap Tokens sleeve has no price series in the model portfolio inventory.
+- **Proxies.** Each sleeve is valued by the series the model portfolio inventory (`packages/analyst-sdk/inventory/model-portfolio.json`) names. Conservative DeFi Yield is cash at the 3-month T-bill rate (`fred:DTB3`, stored as `backtest:DTB3`, discount basis), the cash leg of section 5.3; the SDK has no lending-yield path. Protocol Tokens is BTC and ETH half each (`research:BTC-USD`, `backtest:ETH-USD`). Real World Assets is the S&P 500 (`yahoo:^GSPC`, stored as `backtest:^GSPC`). Hard Assets is gold (`yahoo:GLD`). Each price is the archive's head value for its day, carried forward over days with none. A weight vector that names another sleeve is not valued, and that session moves neither portfolio.
+- **Cost and timing.** A trade costs 10 bps of one-sided turnover (`BACKTEST_COST_PER_REBALANCE`). A session's weights are known on the UTC day it was published and trade no earlier than the next day's close (`lagSessions` 1), on each asset's own calendar. No value reads a weight or a price from after its date.
+- **Figures.** One value per calendar day from the start to the as-of day, the latest price day the archive holds. Each portfolio serves its cumulative return, annualised volatility (sample standard deviation of daily net returns times the square root of 365), largest drawdown, Sharpe ratio against 3-month T-bills (section 5.4, excess basis), summed one-sided turnover, rebalance count, the weight sets it moved to, its as-of date and the method version.
+- **Reproducibility.** The figures are recomputed at each read from published sessions, judgements, the target change record and the price archive, with no stored result. `trackRecordSeries` (`packages/analyst-sdk/src/analyze/track-record.ts`) runs `simulatePortfolio` and `periodStats`; it is a pure function, so the same inputs give the same figures.
+
+The targets-in-force series itself, with its S&P 500 and T-bill benchmarks, is issue 1812.
+
 ## 6. Reproducibility
 
 - **As-of runs.** `runRegime` takes `asof`. Source data dated after it is ignored. Missing values are forward-filled, capped at `MAX_FORWARD_FILL_DAYS` (120). Semantics are in `regime-engine.md` section 8.1.

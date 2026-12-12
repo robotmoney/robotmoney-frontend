@@ -46,6 +46,7 @@ export const ROUTES: {
     memberAvatar: string;
     subject: string;
     subjectSnapshots: string;
+    subjectTrackRecord: string;
     sessions: string;
     session: string;
     sessionById: string;

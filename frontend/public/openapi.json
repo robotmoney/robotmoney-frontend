@@ -1730,6 +1730,55 @@
         }
       }
     },
+    "/api/swarm/subjects/{id}/track-record": {
+      "get": {
+        "operationId": "getSwarmSubjectTrackRecord",
+        "summary": "The model portfolio's paper track record",
+        "description": "Two daily paper portfolios from 100 on 4 Nov 2026: one that moves to each published swarm average, one that moves only when the judge advised Update. Each carries its daily values, cumulative return, annualised volatility, largest drawdown, Sharpe ratio against 3-month T-bills, turnover, rebalance count, as-of date and method version. Recomputed at each read. Only robotmoney-allocation has one; any other subject is a 404.\n\nResponse size: about 10 KB.\n\nResponse type: `SwarmTrackRecordResponse` (see https://github.com/robotmoney/robotmoney-frontend/tree/main/contract/src).",
+        "tags": [
+          "public-read"
+        ],
+        "x-backs-pages": [
+          "https://robotmoney.network/swarm"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Subject id.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "robotmoney-allocation"
+          }
+        ],
+        "x-contract-type": "SwarmTrackRecordResponse",
+        "responses": {
+          "200": {
+            "description": "The model portfolio's paper track record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "SwarmTrackRecordResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/swarm/memos/{id}": {
       "get": {
         "operationId": "getSwarmMemo",

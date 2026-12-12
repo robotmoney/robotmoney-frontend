@@ -31,6 +31,10 @@ import { buildReport, runRegime as runRegimeOutcome, requireComplete, parseRawHi
 const runRegime = (...a: Parameters<typeof runRegimeOutcome>) => requireComplete(runRegimeOutcome(...a));
 import shippedJson from "../inventory/model-portfolio.json";
 import researchJson from "../inventory/research-series.json";
+import { TRACK_RECORD_COST_BPS, TRACK_RECORD_START, sleeveHoldings, trackRecordSeries } from "../src/analyze/track-record.ts";
+import { dateAxis } from "../src/analyze/backtest-portfolio.ts";
+import { dailyCashRate, discountToYield } from "../src/analyze/backtest.ts";
+import { periodicRate } from "../src/transform/exact.ts";
 
 afterEach(() => { configureHttp({}); });
 
@@ -363,5 +367,49 @@ describe("the SDK input file in the source-data form (date,series,value)", () =>
     expect(() => parseRawHistory(h + "2026-03-02,GLD,1\n")).toThrow(/series must be a source id/);
     expect(() => parseRawHistory(h + "2026-03-02,yahoo:GLD,1,x\n")).toThrow(/expected 3 fields, got 4/);
     expect(parseRawHistory(h + "2026-03-02,yahoo:GLD,-1.5e2\n")).toEqual([{ date: "2026-03-02", indicator: "yahoo:GLD", value: -150, source: "" }]);
+  });
+});
+
+// Issue 1772 (analytics requirements section 5.8): the schedule-to-series
+// function of the paper track record, on a fixed fixture with known figures.
+describe("trackRecordSeries: a dated list of sleeve weights to a daily series from 100", () => {
+  const days = (from: string, to: string) => dateAxis(from, to);
+  const flat = (from: string, to: string, v: number) => days(from, to).map((date) => ({ date, value: v }));
+  const window = { start: TRACK_RECORD_START, asof: "2026-11-08" };
+  // The S&P 500 is flat to 6 Nov, then 90 on 7 Nov and 99 on 8 Nov.
+  const sp500 = [...flat("2026-10-01", "2026-11-06", 100), { date: "2026-11-07", value: 90 }, { date: "2026-11-08", value: 99 }];
+  const prices = (cash: number) => ({ btc: flat("2026-10-01", "2026-11-08", 50_000), eth: flat("2026-10-01", "2026-11-08", 3_000), sp500, gld: flat("2026-10-01", "2026-11-08", 200), cash: flat("2026-10-01", "2026-11-08", cash) });
+
+  test("a move from cash to the S&P 500 gives the known return, drawdown and turnover, and pays 10 bps of one-sided turnover", () => {
+    const r = trackRecordSeries({ conservative_defi_yield: 1 }, [{ date: "2026-11-05", weights: { real_world_assets: 1 } }], prices(0), window);
+    // Known on 5 Nov, traded at 6 Nov's close: 100 x (1 - 0.001), then -10%, then +10%.
+    const expected = [100, 100, 99.9, 89.91, 98.901];
+    expect(r.values.map((p) => p.date)).toEqual(days("2026-11-04", "2026-11-08"));
+    r.values.forEach((p, i) => expect(p.value).toBeCloseTo(expected[i]!, 9));
+    expect(TRACK_RECORD_COST_BPS).toBe(10);
+    expect(r.cumulativeReturn).toBeCloseTo(98.901 / 100 - 1, 12);
+    expect(r.maxDrawdown).toBeCloseTo(89.91 / 100 - 1, 12);
+    expect(r.turnover).toBeCloseTo(1, 12);
+    expect(r.rebalances).toBe(1);
+    expect(r.annualisedVolatility).toBeGreaterThan(0);
+    expect(r.sharpe).not.toBeNull();
+  });
+
+  test("Conservative DeFi Yield earns the fred:DTB3 cash rate on the discount basis", () => {
+    const r = trackRecordSeries({ conservative_defi_yield: 1 }, [], prices(3.65), window);
+    const daily = dailyCashRate(3.65, "discount");
+    expect(daily).toBeCloseTo(periodicRate(discountToYield(3.65) / 100, 365), 15);
+    r.values.forEach((p, i) => expect(p.value).toBeCloseTo(100 * (1 + daily) ** i, 9));
+    expect(r.rebalances).toBe(0);
+    expect(r.turnover).toBe(0);
+  });
+
+  test("a change dated before the start or after the as-of day changes no figure, and an unpriced sleeve is refused", () => {
+    const base = trackRecordSeries({ conservative_defi_yield: 1 }, [], prices(0), window);
+    const pre = trackRecordSeries({ conservative_defi_yield: 1 }, [{ date: "2026-11-03", weights: { protocol_tokens: 1 } }, { date: "2026-11-09", weights: { hard_assets: 1 } }], prices(0), window);
+    expect(JSON.stringify(pre)).toBe(JSON.stringify(base));
+    expect(sleeveHoldings({ protocol_tokens: 0.5, small_cap_tokens: 0.5 })).toBeNull();
+    expect(sleeveHoldings({ protocol_tokens: 0.5, real_world_assets: 0.5 })).toEqual({ cash: 0, btc: 0.25, eth: 0.25, sp500: 0.5, gld: 0 });
+    expect(() => trackRecordSeries({ small_cap_tokens: 1 }, [], prices(0), window)).toThrow(/no proxy/);
   });
 });

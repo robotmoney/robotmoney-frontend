@@ -375,7 +375,7 @@ const PUBLIC = new Set([
   "health", "version", "apiVersion", "status.maintenance",
   "projects.list", "projects.detail",
   "swarm.members", "swarm.waitlist", "swarm.member", "swarm.memberTakes", "swarm.memberJudgements",
-  "swarm.memberAvatar", "swarm.subject", "swarm.subjectSnapshots", "swarm.sessions", "swarm.session",
+  "swarm.memberAvatar", "swarm.subject", "swarm.subjectSnapshots", "swarm.subjectTrackRecord", "swarm.sessions", "swarm.session",
   "swarm.sessionById", "swarm.sessionConsensusReceipt", "swarm.sessionConsensusReceiptCanonical",
   "swarm.sessionJudgements", "swarm.take", "swarm.takePermalink", "swarm.judgement", "swarm.openSession", "swarm.openSessions",
   "swarm.brief", "swarm.signingPayload", "swarm.memo", "swarm.apply", "swarm.applyStatus",

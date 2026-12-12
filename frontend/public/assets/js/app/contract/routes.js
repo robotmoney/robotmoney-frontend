@@ -155,6 +155,9 @@ export const ROUTES = {
     memberAvatar: "/api/swarm/members/:id/avatar",
     subject: "/api/swarm/subjects/:id", // GET
     subjectSnapshots: "/api/swarm/subjects/:id/snapshots", // GET
+    // GET — the model portfolio's paper track record (issue 1772): two daily
+    // paper portfolios from 4 Nov 2026; 404 for any other subject.
+    subjectTrackRecord: "/api/swarm/subjects/:id/track-record",
     // GET ?state=&limit=&cursor= — light index rows (no regimeSummary/synthesis/
     // subjectSnapshotTotalValueUsd) + an opaque nextCursor (null when exhausted).
     // ?full=1 reproduces the pre-#243 unpaginated/unprojected response for
