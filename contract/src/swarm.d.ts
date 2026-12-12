@@ -387,8 +387,17 @@ export interface SwarmReleaseSafety {
   thinly_supported: boolean;
   take_count: number;
   min_takes: number;
-  concerns: string[];
+  concerns: SwarmJudgeConcern[];
 }
+
+/**
+ * One judge concern (issue 1803, D102). An object names what it is about: the
+ * members whose views it concerns, each of whom filed a final take in the
+ * session, or `"session"` for the session as a whole. A plain string is the
+ * legacy shape (judgements written before attribution, and outside judges
+ * still submitting strings): it names no member.
+ */
+export type SwarmJudgeConcern = string | { text: string; about: "session" | string[] };
 
 /**
  * The fingerprint of the judgement a session adopted, written beside the

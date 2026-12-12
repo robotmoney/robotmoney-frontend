@@ -262,6 +262,47 @@ test("a session's public judgements: enforce, applied and published only, one pe
   expect((await sessionJudgements("not-a-uuid")).status).toBe(404);
 });
 
+// ── concerns name the views they are about (issue 1803) ────────────────────
+
+test("a legacy judgement's string concerns read back unchanged, naming no member, beside an attributed one (issue 1803)", async () => {
+  const j = await seatJudge({ prefix: "concern_about" });
+  const s = await judging("concern_about");
+
+  // A row written before attribution: plain string concerns.
+  const legacy = { release: "hold", thinly_supported: true, take_count: 2, min_takes: 3,
+    concerns: ["Thinly supported: 2 takes submitted, below the minimum of 3 for this session.", "a legacy concern"] };
+  const [row] = await sql`
+    INSERT INTO swarm_session_judgements
+      (session_id, mode, source, model, prompt_hash, inputs_digest, take_count, min_takes, applied, opinion, judged_by)
+    VALUES (${s.sessionId}, 'enforce', 'model', 'test/judge', ${"a".repeat(64)}, ${"b".repeat(64)}, 2, 3, true,
+            ${sql.json({ rationale: "Written before attribution.", disagreements: [], release_safety: legacy })}, ${IN_HOUSE})
+    RETURNING id`;
+  const legacyId = String(row!.id);
+
+  // A judge that names the views: one concern about both takes.
+  const takers = (await ic.judgeInputFromFrozen((await ic.loadFrozenTakeSet(s.sessionId))!, 3)).takes.map((t) => t.member_id);
+  expect(takers.length).toBe(2);
+  const raw = JSON.stringify({
+    rationale: "Both views lean on one print.", disagreements: [],
+    release_safety: { release: "hold", concerns: [{ text: "Both lean on one print.", about: takers }] },
+  });
+  const submitted = await submitSigned(j, s.sessionId, raw);
+  expect(submitted.ok, JSON.stringify(submitted)).toBe(true);
+  await publish(s.sessionId);
+
+  const legacyRead = await judgementById(legacyId);
+  expect(legacyRead.status).toBe(200);
+  expect(legacyRead.body.releaseSafety).toEqual(legacy);
+
+  const list = (await sessionJudgements(s.sessionId)).body.judgements as any[];
+  const attributed = list.find((x) => x.judgedBy === j.id);
+  expect(attributed.releaseSafety.concerns).toEqual([
+    { text: "Thinly supported: 2 takes submitted, below the minimum of 3 for this session.", about: "session" },
+    { text: "Both lean on one print.", about: takers },
+  ]);
+  expect(list.find((x) => x.id === legacyId).releaseSafety).toEqual(legacy);
+});
+
 test("a judgement on a weights session says its recommendation set weights: its call has a target to update", async () => {
   const subjectId = rid("weights");
   await ic.ensureSubject(subjectId, "weights subject");

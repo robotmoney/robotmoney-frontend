@@ -1392,7 +1392,7 @@ export function registerStaticViews(Alpine) {
     // The judge's concerns, word for word as recorded.
     concerns() {
       return (Array.isArray(this.judgement?.releaseSafety?.concerns) ? this.judgement.releaseSafety.concerns : [])
-        .map((c) => String(c ?? "").trim()).filter(Boolean);
+        .map(tkJudge.concernText).filter(Boolean);
     },
     concernsHead() {
       const n = this.concerns().length;

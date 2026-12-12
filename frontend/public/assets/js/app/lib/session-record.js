@@ -19,7 +19,7 @@ import { holdsLine, fmtDay, fmtDayShort, modelSession, targetRecord, lastChangeL
 import { weightMap, turnover, recommendationTenths, meanOfViews } from "./swarm-average.js";
 import { mixRows } from "./mix-bars.js";
 import { weightDelta, changeLabel, changeClass, fmtPctTrim, diffScale, diffBarStyle } from "./weight-change.js";
-import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, adviceOf, analystAbsent, analystSeats, isJudge } from "./judgements.js";
+import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, adviceOf, analystAbsent, analystSeats, concernText, isJudge } from "./judgements.js";
 import { SWARM_VIEW_TIP, ANALYST_STANCE_TIP } from "./stance.js";
 import { operatorName, isHouseOperator, HOUSE_OPERATOR } from "./operator.js";
 import { quoteOf } from "./view-sections.js";
@@ -824,7 +824,7 @@ export function sessionRecord() {
         const one = a?.reason && !a.concerns.length ? a.reason : "";
         return { line: "", concerns: one ? [one] : (a?.concerns || []), thin: false };
       }
-      const concerns = (Array.isArray(rs.concerns) ? rs.concerns : []).map((/** @type {unknown} */ c) => String(c ?? "").trim()).filter(Boolean);
+      const concerns = (Array.isArray(rs.concerns) ? rs.concerns : []).map(concernText).filter(Boolean);
       return { line: "", concerns, thin: false };
     },
     concernsLead() {

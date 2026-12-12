@@ -21,7 +21,7 @@ import { helpers, camelSession, camelTake, loadArchiveSession, takeHref } from "
 import { sessionSummary, bucketHue, bucketLabel, bucketRank, isRetiredBucket, BUCKET_ORDER } from "../../lib/session-summary.js";
 import { sessionTakes } from "../../lib/session-takes.js";
 import { stanceColor, ANALYST_STANCE_TIP } from "../../lib/stance.js";
-import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystAbsent, analystSeats, isJudge, judgeHref, judgeName, loadRoster } from "../../lib/judgements.js";
+import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystAbsent, analystSeats, concernText, isJudge, judgeHref, judgeName, loadRoster } from "../../lib/judgements.js";
 import { shareChartSvg, shareChartXs, nearestReading } from "../../lib/share-chart.js";
 import { RANGES, rangeAdds, rangeStart } from "../../lib/timeframe.js";
 import { changeClass, changeLabel, diffBarStyle, diffScale, fmtPctTrim, weightDelta } from "../../lib/weight-change.js";
@@ -353,7 +353,7 @@ export function registerSubjectAllocation(Alpine) {
     /** @param {any} row */
     concerns(row) {
       const c = this.rec(row)?.release_safety?.concerns;
-      return (Array.isArray(c) ? c : []).map((x) => String(x ?? "").trim()).filter(Boolean);
+      return (Array.isArray(c) ? c : []).map(concernText).filter(Boolean);
     },
     /** @param {any} row */
     judgeName(row) { return judgeName(this.rec(row)?.judge, this.roster); },

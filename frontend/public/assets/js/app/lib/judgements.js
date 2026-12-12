@@ -205,6 +205,18 @@ export function judgeWroteRationale(s) {
 // count, and records a hold with no reason as a sentence saying so. The line
 // states both already, so neither is listed under it.
 const THIN_CONCERN = /^thinly supported\b/i;
+
+/**
+ * A concern's words, whichever shape it was stored in (issue 1803): a plain
+ * string (judgements written before attribution), or `{ text, about }`, where
+ * `about` names the members whose views it concerns or "session".
+ * @param {unknown} c
+ * @returns {string}
+ */
+export function concernText(c) {
+  const text = c !== null && typeof c === "object" ? /** @type {any} */ (c).text : c;
+  return String(text ?? "").trim();
+}
 const UNNAMED_CONCERN = /^judge withheld release without naming a specific concern\.?$/i;
 
 /**
@@ -223,7 +235,7 @@ export function adviceOf(rs) {
   const counted = Number.isFinite(n) && Number.isFinite(min);
   const thin = rs.thinly_supported === true || rs.thinlySupported === true || (counted && n < min);
   const concerns = (Array.isArray(rs.concerns) ? rs.concerns : [])
-    .map((/** @type {unknown} */ c) => String(c ?? "").trim())
+    .map(concernText)
     .filter((/** @type {string} */ c) => c && !UNNAMED_CONCERN.test(c) && !(thin && THIN_CONCERN.test(c)));
   const parts = ["Advises: Hold"];
   if (thin && counted) parts.push(`${n} ${n === 1 ? "signed view" : "signed views"}, below the minimum of ${min}`);
