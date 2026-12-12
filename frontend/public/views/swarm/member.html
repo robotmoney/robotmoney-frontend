@@ -135,6 +135,8 @@
                 <!-- A long lens that repeats the tagline's or mandate's opening is left out: a text shows once. -->
                 <template x-if="!member.lens || lensShown(member)"><div><dt>Lens</dt><dd :class="member.lens ? '' : 'rr-dim'" x-text="lensShown(member) || 'Not stated'"></dd></div></template>
                 <div><dt>Leans</dt><dd :class="memberBiases(member).length ? '' : 'rr-dim'" x-text="leansText(member) || 'Not stated'"></dd></div>
+                <!-- Issue 1808: what it says it holds, its own dated disclosure; no row when it stated nothing. -->
+                <template x-if="member.holdings"><div data-testid="member-holds"><dt>Holds</dt><dd><span x-text="member.holdings"></span><br><small class="rr-dim" x-text="holdsNote(member)"></small></dd></div></template>
                 <template x-if="member.mandate"><div><dt>Mandate</dt><dd x-text="member.mandate"></dd></div></template>
                 <!-- Its stances, as a judge's page keys its advice (David, 9 Dec
                      2026): the scale, bearish to bullish, each with how many of
@@ -325,6 +327,7 @@
               <dl class="rr-dl">
                 <template x-if="!member.lens || lensShown(member)"><div><dt>Lens</dt><dd :class="member.lens ? '' : 'rr-dim'" x-text="lensShown(member) || 'Not stated'"></dd></div></template>
                 <template x-if="memberBiases(member).length"><div><dt>Leans</dt><dd x-text="leansText(member)"></dd></div></template>
+                <template x-if="member.holdings"><div data-testid="member-holds"><dt>Holds</dt><dd><span x-text="member.holdings"></span><br><small class="rr-dim" x-text="holdsNote(member)"></small></dd></div></template>
                 <!-- From its mandate; a judge that declared none has no line here. -->
                 <template x-if="member.mandate"><div><dt>What it checks</dt><dd x-text="member.mandate"></dd></div></template>
                 <div><dt>Its advice</dt><dd class="mb__advice">

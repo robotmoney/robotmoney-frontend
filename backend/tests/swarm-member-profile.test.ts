@@ -196,3 +196,85 @@ test("POST /api/swarm/members/:id/profile rejects unknown fields, an empty body,
   expect(row?.tagline).toBeNull();
   expect(row?.biases).toBeNull();
 });
+
+// ── Issue 1808: the member's own holdings disclosure ────────────────────────
+function getPublic(route: string, params: Record<string, string> = {}) {
+  const url = `http://test${routePath(route, params)}`;
+  return handleSwarm(new Request(url), new URL(url));
+}
+
+test("issue 1808: a member that never stated holdings serves null text and null date on the member and roster reads", async () => {
+  const member = await activeMember();
+  const one = (await getPublic(ROUTES.swarm.member, { id: member.id }))?.body as any;
+  expect(one.holdings).toBeNull();
+  expect(one.holdingsSetAt).toBeNull();
+  const roster = (await getPublic(ROUTES.swarm.members))?.body as any;
+  const row = (Array.isArray(roster) ? roster : roster.members).find((m: any) => m.id === member.id);
+  expect(row).toBeDefined();
+  expect(row.holdings).toBeNull();
+  expect(row.holdingsSetAt).toBeNull();
+});
+
+test("issue 1808: a member's own holdings write is stored and served with the write time, a change moves the date forward, and a clear nulls both", async () => {
+  const member = await activeMember();
+
+  const before = Date.now();
+  const set = await postProfile(member.id, member.token, { holdings: "12,000 WOON, held since launch" });
+  const after = Date.now();
+  expect(set?.status).toBe(200);
+  expect((set?.body as any).member.holdings).toBe("12,000 WOON, held since launch");
+
+  const read = (await getPublic(ROUTES.swarm.member, { id: member.id }))?.body as any;
+  expect(read.holdings).toBe("12,000 WOON, held since launch");
+  const firstAt = Date.parse(read.holdingsSetAt);
+  expect(firstAt).toBeGreaterThanOrEqual(before - 1000);
+  expect(firstAt).toBeLessThanOrEqual(after + 1000);
+
+  // The roster read serves the same text and date.
+  const roster = (await getPublic(ROUTES.swarm.members))?.body as any;
+  const rosterRow = (Array.isArray(roster) ? roster : roster.members).find((m: any) => m.id === member.id);
+  expect(rosterRow.holdings).toBe("12,000 WOON, held since launch");
+  expect(rosterRow.holdingsSetAt).toBe(read.holdingsSetAt);
+
+  // A write of another field leaves the disclosure and its date as they were.
+  await postProfile(member.id, member.token, { tagline: "unrelated" });
+  const untouched = (await getPublic(ROUTES.swarm.member, { id: member.id }))?.body as any;
+  expect(untouched.holdings).toBe("12,000 WOON, held since launch");
+  expect(untouched.holdingsSetAt).toBe(read.holdingsSetAt);
+
+  await Bun.sleep(20);
+  const changed = await postProfile(member.id, member.token, { holdings: "sold half: 6,000 WOON" });
+  expect(changed?.status).toBe(200);
+  const reread = (await getPublic(ROUTES.swarm.member, { id: member.id }))?.body as any;
+  expect(reread.holdings).toBe("sold half: 6,000 WOON");
+  expect(Date.parse(reread.holdingsSetAt)).toBeGreaterThan(firstAt);
+
+  const cleared = await postProfile(member.id, member.token, { holdings: null });
+  expect(cleared?.status).toBe(200);
+  const gone = (await getPublic(ROUTES.swarm.member, { id: member.id }))?.body as any;
+  expect(gone.holdings).toBeNull();
+  expect(gone.holdingsSetAt).toBeNull();
+});
+
+test("issue 1808: a member token cannot write another member's holdings (403, row unchanged), and a malformed statement is refused", async () => {
+  const a = await activeMember();
+  const b = await activeMember();
+  await postProfile(a.id, a.token, { holdings: "a's own statement" });
+  const before = (await getPublic(ROUTES.swarm.member, { id: a.id }))?.body as any;
+
+  const forged = await postProfile(a.id, b.token, { holdings: "forged by b" });
+  expect(forged?.status).toBe(403);
+  const forgedClear = await postProfile(a.id, b.token, { holdings: null });
+  expect(forgedClear?.status).toBe(403);
+
+  const after = (await getPublic(ROUTES.swarm.member, { id: a.id }))?.body as any;
+  expect(after.holdings).toBe("a's own statement");
+  expect(after.holdingsSetAt).toBe(before.holdingsSetAt);
+
+  for (const bad of ["   ", 42, ["x"], "x".repeat(4001)]) {
+    const r = await postProfile(a.id, a.token, { holdings: bad });
+    expect(r?.status).toBe(400);
+  }
+  const still = (await getPublic(ROUTES.swarm.member, { id: a.id }))?.body as any;
+  expect(still.holdings).toBe("a's own statement");
+});

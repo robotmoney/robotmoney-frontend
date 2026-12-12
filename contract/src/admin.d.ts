@@ -352,6 +352,11 @@ export interface AdminMember {
    * same class of untrue claim this whole issue is about. `MemberAdminPatch`
    * already declares this exact type for the write side. */
   avatar: Record<string, unknown> | null;
+  /** The member's own holdings disclosure (issue 1808), as SwarmMember.holdings.
+   * Not checked on chain. Set or cleared through the admin member edit. */
+  holdings: string | null;
+  /** When `holdings` was last set; null when it is null. */
+  holdingsSetAt: string | null;
   contactEmail: string | null;
   appliedAt: string | null;
   activatedAt: string | null;

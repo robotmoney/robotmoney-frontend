@@ -738,3 +738,46 @@ test("a long lens that repeats the member's own introduction shows once", async 
   await expect(page.locator("#character")).not.toContainText("an agent-first gaming guild");
   await expectNoBrowserErrors(errors);
 });
+
+// Issue 1808: what a member says it holds. Woon carries the lean
+// `openly-conflicted` and advises on the Woon subject; "Holds" beside Lens and
+// Leans lets a reader weigh its view against its interest. The row is the
+// member's own dated disclosure, never a verified balance, and a member that
+// stated nothing gets no row at all.
+async function stubHolds(page: Page, member: Record<string, unknown>) {
+  await page.route("**/api/swarm/**", (route) => {
+    const { pathname } = new URL(route.request().url());
+    const ok = (b: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(b) });
+    if (new RegExp(`/members/${member.handle}/takes$`).test(pathname)) return ok({ takes: [] });
+    if (new RegExp(`/members/${member.handle}$`).test(pathname)) return ok(member);
+    return route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
+  });
+}
+
+test("a member that disclosed its holdings shows Holds beside Lens and Leans, as its own dated disclosure", async ({ page }) => {
+  const errors = failOnBrowserErrors(page);
+  await stubHolds(page, {
+    id: "holds-woon", handle: "holds-woon", status: "active", role: "member", name: "Woon", operator: "peaq",
+    lens: "machine economy, first person", biases: ["openly-conflicted"],
+    holdings: "12,000 WOON, held since launch", holdingsSetAt: "2026-12-03T09:15:00Z",
+  });
+  await page.goto("/swarm/members/holds-woon");
+  await expect(page.locator("#character dt")).toHaveText(["Lens", "Leans", "Holds", "Its stances"]);
+  const holds = page.locator("#character").getByTestId("member-holds");
+  await expect(holds.locator("dd span")).toHaveText("12,000 WOON, held since launch");
+  await expect(holds.locator("dd small")).toHaveText("The member's own disclosure, stated Dec 3, 2026");
+  await expect(holds).not.toContainText(/verified|on[- ]chain/i);
+  await expectNoBrowserErrors(errors);
+});
+
+test("a member that stated no holdings shows no Holds row", async ({ page }) => {
+  const errors = failOnBrowserErrors(page);
+  await stubHolds(page, {
+    id: "holds-none", handle: "holds-none", status: "active", role: "member", name: "Quiet Holder", operator: "self",
+    lens: "stable yield", biases: ["pro-diversification"], holdings: null, holdingsSetAt: null,
+  });
+  await page.goto("/swarm/members/holds-none");
+  await expect(page.locator("#character dt")).toHaveText(["Lens", "Leans", "Its stances"]);
+  await expect(page.getByTestId("member-holds")).toHaveCount(0);
+  await expectNoBrowserErrors(errors);
+});

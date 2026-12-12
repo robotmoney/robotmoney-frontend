@@ -445,6 +445,7 @@ test("members: update writes every editable field, bumps version, and the projec
     mode: "self-advocacy",
     operator: "peaq",
     avatar: { path: "/img/woon.png" },
+    holdings: "WOON, since launch",
   });
   expect(res?.status).toBe(200);
 
@@ -460,6 +461,8 @@ test("members: update writes every editable field, bumps version, and the projec
   expect(row.mode).toBe("self-advocacy");
   expect(row.operator).toBe("peaq");
   expect(row.avatar).toEqual({ path: "/img/woon.png" });
+  expect(row.holdings).toBe("WOON, since launch");
+  expect(row.holdings_set_at).not.toBeNull();
   expect(Number(row.version)).toBe(2);
 
   // The admin projection must carry every editable field or the edit form
@@ -486,6 +489,9 @@ test("members: update writes every editable field, bumps version, and the projec
     mode: "self-advocacy",
     operator: "peaq",
     avatar: { path: "/img/woon.png" },
+    // Issue 1808: the disclosure the patch set, stamped with the write time.
+    holdings: "WOON, since launch",
+    holdingsSetAt: member.holdingsSetAt,
     contactEmail: "woon@peaq.test",
     appliedAt: member.appliedAt,
     activatedAt: member.activatedAt,
@@ -580,6 +586,54 @@ test("members: stale expectedVersion → 409 and nothing is written; missing →
 
   const absent = await updateMember(rid("nosuch"), { expectedVersion: 1, name: "x" });
   expect(absent?.status).toBe(404);
+});
+
+test("issue 1808: an admin edit sets, changes and clears the holdings disclosure, stamping its date, under the version check", async () => {
+  const { id } = await seatMember();
+  expect((await rowOf(id)).holdings).toBeNull();
+  expect((await rowOf(id)).holdings_set_at).toBeNull();
+
+  const before = Date.now();
+  const set = await updateMember(id, { expectedVersion: 1, holdings: "on the member's behalf: 500 PEAQ" });
+  const after = Date.now();
+  expect(set?.status).toBe(200);
+  const setMember = (set!.body as any).member;
+  expect(setMember.holdings).toBe("on the member's behalf: 500 PEAQ");
+  const firstAt = new Date(setMember.holdingsSetAt).getTime();
+  expect(firstAt).toBeGreaterThanOrEqual(before - 1000);
+  expect(firstAt).toBeLessThanOrEqual(after + 1000);
+  expect((await rowOf(id)).holdings).toBe("on the member's behalf: 500 PEAQ");
+
+  // A stale version is refused and writes nothing.
+  const stale = await updateMember(id, { expectedVersion: 1, holdings: "should not land" });
+  expect(stale?.status).toBe(409);
+  expect((stale!.body as any).error).toBe("stale_version");
+  expect((await rowOf(id)).holdings).toBe("on the member's behalf: 500 PEAQ");
+  expect(new Date((await rowOf(id)).holdings_set_at).getTime()).toBe(firstAt);
+
+  // An edit of another field leaves the disclosure and its date alone.
+  expect((await updateMember(id, { expectedVersion: 2, tagline: "unrelated" }))?.status).toBe(200);
+  expect(new Date((await rowOf(id)).holdings_set_at).getTime()).toBe(firstAt);
+
+  await Bun.sleep(20);
+  const changed = await updateMember(id, { expectedVersion: 3, holdings: "now 800 PEAQ" });
+  expect(changed?.status).toBe(200);
+  expect((changed!.body as any).member.holdings).toBe("now 800 PEAQ");
+  expect(new Date((changed!.body as any).member.holdingsSetAt).getTime()).toBeGreaterThan(firstAt);
+
+  const cleared = await updateMember(id, { expectedVersion: 4, holdings: null });
+  expect(cleared?.status).toBe(200);
+  expect((cleared!.body as any).member.holdings).toBeNull();
+  expect((cleared!.body as any).member.holdingsSetAt).toBeNull();
+  const row = await rowOf(id);
+  expect(row.holdings).toBeNull();
+  expect(row.holdings_set_at).toBeNull();
+
+  // Malformed values are refused with no write.
+  for (const bad of ["  ", 7, "x".repeat(4001)]) {
+    expect((await updateMember(id, { expectedVersion: 5, holdings: bad }))?.status).toBe(400);
+  }
+  expect(Number((await rowOf(id)).version)).toBe(5);
 });
 
 test("members: a rejected patch (unknown key, bad email, bad biases) → 400 and no write", async () => {
