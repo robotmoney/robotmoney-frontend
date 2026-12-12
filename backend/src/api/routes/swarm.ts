@@ -214,12 +214,18 @@ export async function handleSwarm(req: Request, url: URL): Promise<{ status: num
 
   // get_signing_payload: return the exact canonical bytes the member must sign.
   if (m === "POST" && p === C.signingPayload) {
-    const res = validateSigningDraft(await readJsonObject(req));
+    const raw = await readJsonObject(req);
+    const res = validateSigningDraft(raw);
     if (!res.ok) return { status: 400, body: { error: res.error } };
     // The same weights rule submit applies (ic.weightsRefusal), so a draft this
     // route signs is not one submit then refuses for its weights.
     const refused = await ic.weightsRefusal(res.data.subjectId, res.data.date, res.data.weights);
     if (refused) return { status: refused.status, body: { error: refused.error } };
+    // …and the same view rule (issue 1811), against the session the draft
+    // names, or the day's brief when it names none.
+    const sessionId = typeof raw?.sessionId === "string" ? raw.sessionId.trim().toLowerCase() : undefined;
+    const viewRefused = await ic.viewRefusal({ ...res.data, sessionId });
+    if (viewRefused) return { status: viewRefused.status, body: { error: viewRefused.error } };
     return { status: 200, body: { canonical: canonicalizeSubmission(res.data) } };
   }
 

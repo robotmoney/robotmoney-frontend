@@ -31,6 +31,27 @@ export function demoAttends(memberId: string): boolean;
  */
 export function stanceFor(composite: number, bias?: number): { stance: Stance; confidence: number };
 
+/** The six optimizers a signed view can start from (issue 1811). */
+export const TAKE_VIEW_OPTIMIZER_KEYS: readonly SwarmOptimizerKey[];
+/** The risk-on share each regime label sets (OPTIMIZERS_PRESET.weightingRules.riskOnShare). */
+export const TAKE_VIEW_RISK_ON_SHARE: Readonly<Record<"risk_off" | "neutral" | "risk_on", number>>;
+/** The five view fields a schema 2.1 take signs, in their signed order. */
+export const TAKE_VIEW_FIELDS: readonly ["optimizer", "limitPp", "reasoningWeights", "feelings", "findings"];
+/** The four parts of a view's reasoning, in their signed order. */
+export const TAKE_VIEW_REASONING_KEYS: readonly ["data", "preferences", "context", "feelings"];
+/**
+ * The one rule for a take's view fields (submit, dry run, signing payload and
+ * the house participant): the refusal, or null when they pass or none is named.
+ */
+export function takeViewRefusal(
+  take: Record<string, unknown>,
+  ctx: { weightsAllowed: boolean; bucketOrder: readonly string[]; regimeLabel?: string | null },
+): { code: string; error: string } | null;
+/** True for an https:// address. */
+export function isHttpsUrl(v: unknown): boolean;
+/** The served view of a stored take payload, with gapPp and overLimit; null when it carries none. */
+export function takeViewOf(payload: Record<string, unknown> | null | undefined): SwarmTakeView | null;
+
 // ── DTOs ────────────────────────────────────────────────────────────────────
 
 export type MemberStatus = "active" | "inactive" | "applied";
@@ -152,6 +173,12 @@ export interface SwarmTake {
   memoUrl?: string | null;
   weights?: SwarmBucketWeight[] | null;
   cites?: string[];
+  /**
+   * How the view was built (issue 1811, schema 2.1): the five signed fields as
+   * filed, plus `gapPp` and `overLimit` worked out at read time. Absent on a
+   * take filed without them.
+   */
+  view?: SwarmTakeView;
   verified: boolean;
   /**
    * True when this take is v0 pre-launch archive content rather than a member
@@ -184,13 +211,13 @@ export interface SwarmTake {
  * One check POST /api/swarm/submit runs, as POST /api/swarm/submit/dry-run
  * reports it (RM-178). In submit's order: `fields`, `token`, `nonce`,
  * `session`, `date`, `window`, `reportSnapshot`, `roster`, `amendmentCap`,
- * `weights`, `signature`. A check that could not run (no session to check
+ * `weights`, `view`, `signature`. A check that could not run (no session to check
  * against, no key to verify with) is left out.
  */
 export interface SwarmTakeCheck {
   check:
     | "fields" | "token" | "nonce" | "session" | "date" | "window"
-    | "reportSnapshot" | "roster" | "amendmentCap" | "weights" | "signature";
+    | "reportSnapshot" | "roster" | "amendmentCap" | "weights" | "view" | "signature";
   ok: boolean;
   /**
    * The check depends on when the take is sent or whether the member is
@@ -347,6 +374,61 @@ export interface SwarmRecommendedAction {
 export interface SwarmBucketWeight {
   bucket: string;
   weight: number;
+}
+
+/**
+ * The six optimizers a view can start from, by the keys /optimizers uses
+ * (WEIGHTING_RULE_KEYS in packages/analyst-sdk/src/allocate/weighting-rules.ts).
+ */
+export type SwarmOptimizerKey = "naive" | "inverse_vol" | "equal_risk" | "risk_budget" | "min_variance" | "markowitz";
+
+/** The optimizer a view starts from, and that optimizer's mix as the analyst states it on the session's sleeves. */
+export interface SwarmTakeOptimizer {
+  key: SwarmOptimizerKey;
+  /** The risk-on share the session's regime sets (OPTIMIZERS_PRESET.weightingRules.riskOnShare). */
+  riskOnShare: number;
+  /** Exactly the session's sleeves once each, in the session's bucket order. */
+  mix: SwarmBucketWeight[];
+}
+
+/** How much each part of a view's reasoning counted: each in [0, 1], summing to 1. */
+export interface SwarmReasoningWeights {
+  data: number;
+  preferences: number;
+  context: number;
+  feelings: number;
+}
+
+export interface SwarmFeeling {
+  label: string;
+  score: number;
+}
+
+export interface SwarmFinding {
+  claim: string;
+  /** `https://` addresses, 1 to 10. */
+  citations: string[];
+}
+
+/**
+ * The five fields a schema 2.1 take signs after `weights` (issue 1811), in
+ * this order. All or nothing, and only on a take that carries weights.
+ */
+export interface SwarmTakeViewFields {
+  optimizer: SwarmTakeOptimizer;
+  /** The largest total gap from its own `mix` the view allows itself, in percentage points, in (0, 200]. */
+  limitPp: number;
+  reasoningWeights: SwarmReasoningWeights;
+  feelings: SwarmFeeling[];
+  findings: SwarmFinding[];
+}
+
+/** A served view: the signed fields, plus two figures worked out at read time and never signed. */
+export interface SwarmTakeView extends SwarmTakeViewFields {
+  /** 100 times the summed absolute gap between the normalised weights and the normalised mix, to 2 decimals. */
+  gapPp: number;
+  /** True when `gapPp` is greater than `limitPp`. */
+  overLimit: boolean;
 }
 
 // The rich swarm_recommendation object the backend aggregateSession builds:
@@ -713,6 +795,57 @@ export interface SwarmBriefBody {
       items: {
         bucket: { type: "string"; enum: string[] };
         weight: { type: "number"; minimum: 0 };
+      };
+    };
+    /**
+     * How the view was built (issue 1811, take schema 2.1): optional, all five
+     * or none, and only beside weights on a bucket_weights subject. Absent on
+     * a brief published before they existed. `optimizer.riskOnShare` is the
+     * share the brief's regime label sets, null when it carries none.
+     */
+    optimizer?: {
+      type: "object";
+      optional: true;
+      requires: "weights";
+      key: { type: "string"; enum: SwarmOptimizerKey[] };
+      riskOnShare: number | null;
+      riskOnShares: Record<string, number>;
+      mix: {
+        type: "array";
+        buckets: string[];
+        items: {
+          bucket: { type: "string"; enum: string[] };
+          weight: { type: "number"; minimum: 0 };
+        };
+      };
+    };
+    limitPp?: { type: "number"; optional: true; requires: "weights"; exclusiveMinimum: 0; maximum: 200 };
+    reasoningWeights?: {
+      type: "object";
+      optional: true;
+      requires: "weights";
+      keys: string[];
+      items: { type: "number"; minimum: 0; maximum: 1 };
+      sum: 1;
+    };
+    feelings?: {
+      type: "array";
+      optional: true;
+      requires: "weights";
+      maxItems: 8;
+      items: {
+        label: { type: "string"; minLength: 1; maxLength: 40 };
+        score: { type: "number"; minimum: 0; maximum: 1 };
+      };
+    };
+    findings?: {
+      type: "array";
+      optional: true;
+      requires: "weights";
+      maxItems: 20;
+      items: {
+        claim: { type: "string"; minLength: 1; maxLength: 500 };
+        citations: { type: "array"; minItems: 1; maxItems: 10; items: { type: "string"; format: "https"; maxLength: 2048 } };
       };
     };
     cites: {

@@ -2,7 +2,7 @@ import type { ApplyInput, MemberProfilePatch, SubmissionInput } from "../swarm/d
 // Type-only (erased at runtime, no cycle): the admin patch shape is owned by
 // the domain module that writes it, the same way MemberProfilePatch is.
 import type { MemberAdminPatch } from "../swarm/admin.ts";
-import { RECEIPT_CANONICAL_BUCKET_ORDER, RECEIPT_HARD_ASSETS_BUCKET_ORDER, STANCES, type canonicalizeSubmission } from "@robotmoney/contract";
+import { RECEIPT_CANONICAL_BUCKET_ORDER, RECEIPT_HARD_ASSETS_BUCKET_ORDER, STANCES, TAKE_VIEW_FIELDS, type canonicalizeSubmission, type SwarmTakeViewFields } from "@robotmoney/contract";
 // Runtime (not type-only) and safe: signing.ts imports nothing from this
 // module — its only import is @robotmoney/contract — so there is no cycle.
 import { isRegistrablePublicKey, PUBLIC_KEY_REFUSAL } from "../lib/signing.ts";
@@ -22,6 +22,7 @@ const SIGNING_KEYS = new Set([
   "memoUrl",
   "reportSnapshotId",
   "weights",
+  ...TAKE_VIEW_FIELDS,
   "sessionId",
 ]);
 
@@ -36,6 +37,7 @@ const SUBMISSION_KEYS = new Set([
   "memoUrl",
   "reportSnapshotId",
   "weights",
+  ...TAKE_VIEW_FIELDS,
   "sessionId",
   "signature",
 ]);
@@ -167,6 +169,16 @@ export function parseOptionalWeights(body: JsonObject): WeightsParse {
   return { ok: true, weights };
 }
 
+// Issue 1811: the five view fields pass through as sent. Their rule needs the
+// session (its sleeves, its brief's regime label), so it runs one layer up
+// (swarm/domain.ts viewRefusal) as the dry run's own `view` check, on submit,
+// the dry run and the signing payload alike.
+function viewFieldsAsSent(body: JsonObject): Partial<SwarmTakeViewFields> {
+  const out: Record<string, unknown> = {};
+  for (const f of TAKE_VIEW_FIELDS) if (body[f] !== undefined) out[f] = body[f];
+  return out as Partial<SwarmTakeViewFields>;
+}
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function isEmail(email: string): boolean {
   return EMAIL_RE.test(email);
@@ -273,6 +285,7 @@ export function validateSubmission(
       memoUrl: optionalString(body, "memoUrl", 2000),
       reportSnapshotId,
       weights,
+      ...viewFieldsAsSent(body),
       sessionId,
     },
   };
@@ -358,6 +371,7 @@ export function validateSigningDraft(
       memoUrl: optionalString(body, "memoUrl", 2000),
       reportSnapshotId,
       weights,
+      ...viewFieldsAsSent(body),
     },
   };
 }

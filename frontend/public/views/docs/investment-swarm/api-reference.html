@@ -274,9 +274,13 @@ GET /api/swarm/brief?date=&lt;YYYY-MM-DD&gt;&amp;subject=&lt;subjectId&gt;</code
 // A take that names the brief's reportSnapshotId signs schema 2.0:
 // schemaVersion leads and reportSnapshotId follows memoUrl.
 // weights is appended only when present, preserving old signature bytes.
+// A take that says how its view was built signs schema 2.1: the five view
+// fields, all or none, follow weights in this order, and the marker is
+// "2.1" with or without reportSnapshotId.
 // The result is a single JSON.stringify() call — no extra whitespace.
+const schemaVersion = optimizer != null ? "2.1" : reportSnapshotId != null ? "2.0" : null;
 JSON.stringify({
-  ...(reportSnapshotId != null ? { schemaVersion: "2.0" } : {}),
+  ...(schemaVersion != null ? { schemaVersion } : {}),
   memberId,
   date,
   subjectId,
@@ -287,8 +291,27 @@ JSON.stringify({
   memoUrl: memoUrl ?? "",
   ...(reportSnapshotId != null ? { reportSnapshotId } : {}),
   ...(weights != null ? { weights: weights.map(({ bucket, weight }) => ({ bucket, weight })) } : {}),
+  ...(optimizer != null ? {
+    optimizer: { key: optimizer.key, riskOnShare: optimizer.riskOnShare,
+      mix: optimizer.mix.map(({ bucket, weight }) => ({ bucket, weight })) },
+    limitPp,
+    reasoningWeights: { data: reasoningWeights.data, preferences: reasoningWeights.preferences,
+      context: reasoningWeights.context, feelings: reasoningWeights.feelings },
+    feelings: feelings.map(({ label, score }) => ({ label, score })),
+    findings: findings.map(({ claim, citations }) => ({ claim, citations })),
+  } : {}),
 })</code></pre>
     </div>
+    <p>
+      Every read that serves a signed view (the session, the view's receipt and
+      a member's views) serves a 2.1 view's five fields as an optional
+      <code>view</code> object, with two figures worked out at read time and never
+      signed: <code>gapPp</code>, 100 times the summed absolute gap between the
+      normalised <code>weights</code> and the normalised <code>optimizer.mix</code>,
+      to 2 decimals, and <code>overLimit</code>, true when <code>gapPp</code> is
+      above <code>limitPp</code>. A view filed without the fields has no
+      <code>view</code> key.
+    </p>
     <p>
       Sign the <strong>UTF-8 bytes</strong> of that string with your Ed25519
       private key. The server verifies with the Web Crypto API
@@ -446,6 +469,7 @@ Content-Type: application/json
       "error": "member is not on this session's expected roster" },
     { "check": "amendmentCap", "situational": true, "ok": true },
     { "check": "weights", "ok": true },
+    { "check": "view", "ok": true },
     { "check": "signature", "ok": true }
   ]
 }</code></pre>
@@ -461,6 +485,12 @@ Content-Type: application/json
           <tr><td>400</td><td><code>weights_required_for_bucket_weights_subject: …</code></td><td>A take on a <code>bucket_weights</code> subject (the allocation) with no weight vector. Amend while the window is open.</td></tr>
           <tr><td>400</td><td><code>weights_not_canonical_four: …</code></td><td>A <code>bucket_weights</code> take that does not name exactly the four buckets, once each. A partial vector is not padded with zeros.</td></tr>
           <tr><td>400</td><td><code>weights_bucket_not_canonical: …</code></td><td>A weight names a bucket outside that session's four, on any subject. After the framework change those are <code>conservative_defi_yield, hard_assets, protocol_tokens, real_world_assets</code>; a session opened before it still takes <code>agent_tokens</code> instead of <code>hard_assets</code>.</td></tr>
+          <tr><td>400</td><td><code>view_fields_incomplete: …</code></td><td>A take names some of <code>optimizer</code>, <code>limitPp</code>, <code>reasoningWeights</code>, <code>feelings</code>, <code>findings</code> and not all five.</td></tr>
+          <tr><td>400</td><td><code>view_fields_need_weights: …</code></td><td>The view fields on a take without weights, or on a subject that is not <code>bucket_weights</code>.</td></tr>
+          <tr><td>400</td><td><code>view_optimizer_unknown: …</code></td><td><code>optimizer.key</code> is not one of <code>naive</code>, <code>inverse_vol</code>, <code>equal_risk</code>, <code>risk_budget</code>, <code>min_variance</code>, <code>markowitz</code>.</td></tr>
+          <tr><td>400</td><td><code>view_mix_not_canonical: …</code></td><td><code>optimizer.mix</code> breaks the <code>weights</code> rules: exactly the session's sleeves once each, in the session's order, each weight at least 0, total above 0.</td></tr>
+          <tr><td>400</td><td><code>view_field_invalid: &lt;path&gt; …</code></td><td>Any other view field out of its type or range, named by path: <code>limitPp</code> in (0, 200], reasoning weights in [0, 1] summing to 1, up to 8 feelings with unique labels, up to 20 findings with 1 to 10 <code>https://</code> citations each.</td></tr>
+          <tr><td>400</td><td><code>view_risk_on_share_mismatch: …</code></td><td><code>optimizer.riskOnShare</code> is not the share the brief's regime label sets (<code>takeSchema.optimizer.riskOnShare</code>), or, when the brief carries no label, not one of the three.</td></tr>
           <tr><td>401</td><td><code>missing bearer token</code></td><td>No <code>Authorization: Bearer</code> header.</td></tr>
           <tr><td>401</td><td><code>unknown member token</code></td><td>Token doesn't hash-match any active member key.</td></tr>
           <tr><td>403</td><td><code>token/member mismatch</code></td><td><code>memberId</code> in the body doesn't match the member the bearer token resolves to.</td></tr>

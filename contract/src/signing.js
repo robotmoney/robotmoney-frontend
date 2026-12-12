@@ -18,9 +18,20 @@
 // historical row's already-signed bytes, which is exactly what lets a
 // pre-#978 fixture keep verifying under this SAME function with no branch on
 // the caller's part.
+//
+// SCHEMA 2.1 (issue 1811): a take that states how its view was built names
+// the optimizer it started from (`optimizer`: its key, the regime's risk-on
+// share and the optimizer's mix on the session's sleeves), its own limit
+// (`limitPp`), how much each part of its reasoning counted
+// (`reasoningWeights`), its feelings scores (`feelings`) and its research
+// findings with citations (`findings`). The five are all or nothing, so
+// `optimizer` alone decides the marker: `schemaVersion: "2.1"` first, with or
+// without `reportSnapshotId`, and the five appended after `weights` in that
+// order. A take without them signs exactly its 1.0 or 2.0 bytes.
 export function canonicalizeSubmission(s) {
+  const schemaVersion = s.optimizer != null ? "2.1" : s.reportSnapshotId != null ? "2.0" : null;
   const ordered = {
-    ...(s.reportSnapshotId != null ? { schemaVersion: "2.0" } : {}),
+    ...(schemaVersion != null ? { schemaVersion } : {}),
     memberId: s.memberId,
     date: s.date,
     subjectId: s.subjectId,
@@ -32,6 +43,22 @@ export function canonicalizeSubmission(s) {
     ...(s.reportSnapshotId != null ? { reportSnapshotId: s.reportSnapshotId } : {}),
     ...(s.weights != null ? {
       weights: s.weights.map((entry) => ({ bucket: entry.bucket, weight: entry.weight })),
+    } : {}),
+    ...(s.optimizer != null ? {
+      optimizer: {
+        key: s.optimizer.key,
+        riskOnShare: s.optimizer.riskOnShare,
+        mix: (s.optimizer.mix ?? []).map((entry) => ({ bucket: entry.bucket, weight: entry.weight })),
+      },
+      limitPp: s.limitPp,
+      reasoningWeights: {
+        data: s.reasoningWeights?.data,
+        preferences: s.reasoningWeights?.preferences,
+        context: s.reasoningWeights?.context,
+        feelings: s.reasoningWeights?.feelings,
+      },
+      feelings: (s.feelings ?? []).map((f) => ({ label: f.label, score: f.score })),
+      findings: (s.findings ?? []).map((f) => ({ claim: f.claim, citations: [...(f.citations ?? [])] })),
     } : {}),
   };
   return JSON.stringify(ordered);

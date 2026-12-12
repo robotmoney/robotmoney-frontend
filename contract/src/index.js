@@ -51,7 +51,21 @@ export {
   receiptSemanticErrors,
   validateReceipt,
 } from "./consensus-receipt.js";
-export { STANCES, SWARM_ROSTER_CAP, SWARM_TAKE_REVISION_CAP, DEMO_NO_SHOWS, demoAttends, stanceFor } from "./swarm.js";
+export {
+  STANCES,
+  SWARM_ROSTER_CAP,
+  SWARM_TAKE_REVISION_CAP,
+  DEMO_NO_SHOWS,
+  demoAttends,
+  stanceFor,
+  TAKE_VIEW_FIELDS,
+  TAKE_VIEW_OPTIMIZER_KEYS,
+  TAKE_VIEW_REASONING_KEYS,
+  TAKE_VIEW_RISK_ON_SHARE,
+  isHttpsUrl,
+  takeViewOf,
+  takeViewRefusal,
+} from "./swarm.js";
 export {
   canonicalizeApplication,
   buildOnboardingPrompt,

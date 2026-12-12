@@ -181,6 +181,15 @@
           <!-- One table on the session and the model portfolio's pages (the
                views part, views/_parts.html, David, 9 Dec 2026). -->
           <div x-part:views="viewsTable()"></div>
+          <!-- Each view that says how it was built (#1811): its optimizer, and
+               its gap from that optimizer's mix against its own limit. -->
+          <template x-if="viewOptimizers().length">
+            <ul class="rr-note sn__optimizers" data-view-optimizers>
+              <template x-for="v in viewOptimizers()" :key="v.key">
+                <li><a class="rr-lnk" :href="v.href" x-text="v.name"></a>: <span x-text="v.optimizer"></span>, <span class="rr-mono" x-text="v.gapText"></span><template x-if="v.overLimit"><strong class="tk__over" data-over-limit x-text="`, ${overLimitText}`"></strong></template></li>
+              </template>
+            </ul>
+          </template>
 
 
 

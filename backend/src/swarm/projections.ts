@@ -7,10 +7,11 @@ import type {
   SwarmSessionListItem,
   SwarmSubject,
   SwarmTake,
+  SwarmTakeView,
   RegimeSummaryListItem,
   SubjectSnapshot,
 } from "@robotmoney/contract";
-import { path as routePath, ROUTES } from "@robotmoney/contract";
+import { path as routePath, ROUTES, takeViewOf } from "@robotmoney/contract";
 import { verifyStoredSubmissionSignature } from "../lib/signing.ts";
 import { isV0ArchiveNonce } from "./v0-archive.ts";
 import { normalizedTakeWeights, takeRevision } from "./domain.ts";
@@ -172,6 +173,11 @@ function toReferenceAllocation(raw: unknown): SwarmSessionListItem["referenceAll
   return buckets.length ? { asof: a.asof == null ? null : String(a.asof), buckets } : null;
 }
 
+function withView(payload: unknown): { view?: SwarmTakeView } {
+  const view = takeViewOf(payload && typeof payload === "object" ? payload as Record<string, unknown> : null);
+  return view ? { view } : {};
+}
+
 export function toTake(row: Row): SwarmTake {
   return {
     id: row.id,
@@ -188,6 +194,10 @@ export function toTake(row: Row): SwarmTake {
     memoUrl: row.memo_url ?? null,
     weights: normalizedTakeWeights(row.payload?.weights) ?? null,
     ...(Array.isArray(row.payload?.cites) ? { cites: row.payload.cites } : {}),
+    // Issue 1811: how the view was built, as signed, with its gap from its own
+    // mix against its own limit worked out here. No key for a take filed
+    // without the fields.
+    ...withView(row.payload),
     verified: Boolean(row.verified),
     // WHY `verified` ALONE IS NOT ENOUGH. It answers one question — "did this
     // member's signature check out against their registered key" — and the

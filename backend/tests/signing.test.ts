@@ -281,3 +281,30 @@ test("honest keys and honest signatures still verify — the fix does not over-r
   expect(await isValidEd25519PublicKey(legacyPublicKeyB64)).toBe(true);
   expect(await verifySubmissionSignature(legacySubmission, legacySignatureB64, legacyPublicKeyB64)).toBe(true);
 });
+
+// ---------------------------------------------------------------------------
+// Issue 1811 — schema 2.1 appends five view fields after `weights`. A take
+// without them signs exactly its 1.0 or 2.0 bytes: each fixture below is the
+// same pinned string as before, and the recorded 1.0 signature still verifies.
+// ---------------------------------------------------------------------------
+
+test("1.0 and 2.0 fixtures sign the same bytes as before 2.1 existed, and still verify", async () => {
+  const weighted2 = { ...v2Fixture, weights: [{ bucket: "hard_assets", weight: 1 }] };
+  const pinned: [Record<string, unknown>, string][] = [
+    [legacySubmission, '{"memberId":"legacy-member","date":"2026-07-20","subjectId":"legacy-subject","nonce":"legacy-nonce","stance":"neutral","confidence":0.625,"body":"legacy signed body","memoUrl":"https://example.test/memo"}'],
+    [v1Fixture, '{"memberId":"m1","date":"2026-08-01","subjectId":"subj","nonce":"n-v1","stance":"neutral","confidence":0.5,"body":"v1 body","memoUrl":""}'],
+    [v2Fixture, '{"schemaVersion":"2.0","memberId":"m1","date":"2026-08-01","subjectId":"subj","nonce":"n-v2","stance":"neutral","confidence":0.5,"body":"v1 body","memoUrl":"","reportSnapshotId":"42"}'],
+    [weighted2, '{"schemaVersion":"2.0","memberId":"m1","date":"2026-08-01","subjectId":"subj","nonce":"n-v2","stance":"neutral","confidence":0.5,"body":"v1 body","memoUrl":"","reportSnapshotId":"42","weights":[{"bucket":"hard_assets","weight":1}]}'],
+  ];
+  for (const [fixture, bytes] of pinned) {
+    expect(canonicalizeSubmission(fixture as any)).toBe(bytes);
+    // Undefined view fields (a client that sends none) change nothing either.
+    expect(canonicalizeSubmission({ ...fixture, optimizer: undefined, limitPp: undefined, reasoningWeights: undefined, feelings: undefined, findings: undefined } as any)).toBe(bytes);
+  }
+  expect(await verifySubmissionSignature(legacySubmission, legacySignatureB64, legacyPublicKeyB64)).toBe(true);
+  const identity = await generateKeyPair();
+  for (const [fixture] of pinned.slice(1)) {
+    const signature = await signMessage(canonicalizeSubmission(fixture as any), identity.privateKey);
+    expect(await verifySubmissionSignature(fixture as any, signature, identity.publicKeyB64)).toBe(true);
+  }
+});

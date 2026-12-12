@@ -19,7 +19,7 @@ useCleanDatabasePerTest(import.meta.file);
 
 const SUBMIT_ORDER: SwarmTakeCheck["check"][] = [
   "fields", "token", "nonce", "session", "date", "window",
-  "reportSnapshot", "roster", "amendmentCap", "weights", "signature",
+  "reportSnapshot", "roster", "amendmentCap", "weights", "view", "signature",
 ];
 
 /** An epoch: its roster is frozen at open, seating every member active then. */

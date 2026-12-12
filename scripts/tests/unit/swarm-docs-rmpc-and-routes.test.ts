@@ -435,6 +435,8 @@ function serverRefusalCodes(): string[] {
   // A take: the codes recorded as `rejected_take`, the weights refusals and the judge-role refusal.
   for (const m of domain.matchAll(/rejectedTake: "([a-z_]+)"/g)) codes.add(m[1]!);
   for (const m of domain.matchAll(/error: `(weights_[a-z_]+):/g)) codes.add(m[1]!);
+  // The view-field refusals (issue 1811): one rule, the contract's takeViewRefusal.
+  for (const m of read("contract/src/swarm.js").matchAll(/refuse\(\s*"(view_[a-z_]+)"/g)) codes.add(m[1]!);
   codes.add("judge_role_cannot_submit_takes");
   return [...codes].sort();
 }
@@ -447,7 +449,9 @@ describe("the skill and participation docs agree with the server on the judging 
   test("the server's window and codes are read out of its files", () => {
     expect(windowSeconds).toBe(900);
     for (const known of ["signature_invalid", "nothing_to_judge", "usage_malformed", "unknown_member", "not_json",
-      "submission_window_closed", "amendment_cap_reached", "weights_not_canonical_four", "judgement_refused"]) {
+      "submission_window_closed", "amendment_cap_reached", "weights_not_canonical_four", "judgement_refused",
+      "view_fields_incomplete", "view_fields_need_weights", "view_optimizer_unknown", "view_mix_not_canonical",
+      "view_field_invalid", "view_risk_on_share_mismatch"]) {
       expect(codes).toContain(known);
     }
   });

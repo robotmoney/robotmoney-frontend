@@ -34,13 +34,16 @@ import {
   IN_HOUSE_PERSONAS,
   judgeShortfalls,
   parseStanceFromBody,
+  parseViewFromBody,
   parseWeightsFromBody,
   promptFor,
   regimeFromBrief,
   sleeveTargetsFromBrief,
+  viewAskFromBrief,
   type Persona,
   type RegimeContext,
   type SleeveTarget,
+  type TakeViewAsk,
   type TakeWeight,
 } from "./take-prompt.ts";
 import { TAKE_DRAFT_TAG } from "./take-runner.ts";
@@ -88,6 +91,8 @@ export interface TakeContext {
   targets: SleeveTarget[];
   task?: string;
   reportSnapshotId?: string;
+  /** The brief's view ask (issue 1811): its sleeves and risk-on share. Absent when the brief hands none. */
+  view?: TakeViewAsk;
 }
 
 /**
@@ -123,6 +128,7 @@ export async function readTakeContext(cfg: AuthorTakeEnv, fetchImpl: typeof fetc
     if (subjectRes.ok) recommendationType = ((await subjectRes.json()) as { recommendationType?: string | null }).recommendationType ?? null;
   }
   const reportSnapshotId = typeof brief?.reportSnapshotId === "string" && brief.reportSnapshotId !== "" ? brief.reportSnapshotId : undefined;
+  const view = recommendationType === "bucket_weights" ? viewAskFromBrief(brief?.body) : null;
   return {
     persona: { memberId: cfg.memberId, name: cfg.memberName, lens, bias: known?.bias ?? 0 },
     regime,
@@ -130,6 +136,7 @@ export async function readTakeContext(cfg: AuthorTakeEnv, fetchImpl: typeof fetc
     targets: sleeveTargetsFromBrief(brief?.body),
     ...(task === undefined ? {} : { task }),
     ...(reportSnapshotId === undefined ? {} : { reportSnapshotId }),
+    ...(view === null ? {} : { view }),
   };
 }
 
@@ -139,6 +146,7 @@ export function takePrompt(cfg: AuthorTakeEnv, context: TakeContext): string {
     requireWeights: context.requireWeights,
     targets: context.targets,
     task: context.task,
+    view: context.view ?? null,
   });
 }
 
@@ -161,6 +169,15 @@ export function parseTakeAnswer(
   // saying something else entirely: it throws here and is not re-sampled.
   const parsed = parseStanceFromBody(answer);
   let body = parsed.body;
+  // How the view was built (issue 1811): read and removed first, wherever the
+  // model put it. A missing or invalid line files the take without the fields.
+  let view: ReturnType<typeof parseViewFromBody>["view"] = null;
+  if (context.requireWeights && context.view) {
+    const withView = parseViewFromBody(body, context.view);
+    body = withView.body;
+    view = withView.view;
+    if (!view) console.error(`take filed without its view fields: ${withView.problem}`);
+  }
   let weights: TakeWeight[] | undefined;
   if (context.requireWeights) {
     try {
@@ -186,6 +203,7 @@ export function parseTakeAnswer(
     body,
   };
   if (weights) draft.weights = weights;
+  if (weights && view) Object.assign(draft, view);
   if (context.reportSnapshotId !== undefined) draft.reportSnapshotId = context.reportSnapshotId;
   return draft;
 }

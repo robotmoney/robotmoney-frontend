@@ -16,6 +16,11 @@ import {
   STANCES,
   type SwarmSubmitDryRunResult,
   type SwarmTakeCheck,
+  type SwarmTakeViewFields,
+  takeViewRefusal,
+  TAKE_VIEW_OPTIMIZER_KEYS,
+  TAKE_VIEW_REASONING_KEYS,
+  TAKE_VIEW_RISK_ON_SHARE,
 } from "@robotmoney/contract";
 import { testSeamArmed } from "../test-seam.ts";
 import { ALLOCATION_FRAMEWORK_SEED } from "../chain/allocation-framework.ts";
@@ -1468,6 +1473,13 @@ export interface SubmissionInput {
   // one that does not match the session's OWN brief.
   reportSnapshotId?: string;
   weights?: { bucket: string; weight: number }[];
+  // Issue 1811: how the view was built, signed after `weights` as schema 2.1.
+  // All five or none; checked by viewRefusal.
+  optimizer?: SwarmTakeViewFields["optimizer"];
+  limitPp?: number;
+  reasoningWeights?: SwarmTakeViewFields["reasoningWeights"];
+  feelings?: SwarmTakeViewFields["feelings"];
+  findings?: SwarmTakeViewFields["findings"];
   cites?: string[];
   // Issue #1249: the session whose brief this take was authored from. Optional
   // and OUTSIDE the signed bytes (canonicalizeSubmission never reads it). When
@@ -1635,6 +1647,12 @@ export function briefTaskText(t: {
   ].join(" ");
 }
 
+/** The risk-on share a brief's regime label sets (issue 1811), or null when it carries none the preset knows. */
+export function briefRiskOnShare(label: unknown): number | null {
+  const shares: Readonly<Record<string, number>> = TAKE_VIEW_RISK_ON_SHARE;
+  return typeof label === "string" && Object.hasOwn(shares, label) ? shares[label]! : null;
+}
+
 export async function bucketOrderForSession(sessionAsOf: string, h: DbHandle = sql): Promise<readonly string[]> {
   return bucketOrderForAsOf(sessionAsOf, await frameworkAsOf(h));
 }
@@ -1676,6 +1694,34 @@ export async function weightsRefusal(
     };
   }
   return null;
+}
+
+/**
+ * The view fields' rule (issue 1811), as ONE function for submit, the dry run
+ * and the signing payload: all five or none, only on a take that carries
+ * weights for a `bucket_weights` subject, the mix on this session's sleeves in
+ * order, and the risk-on share the session's brief's regime label sets (any of
+ * the preset's three when the brief carries no label). The rule itself is the
+ * contract's `takeViewRefusal`, which the house participant also applies.
+ * Returns the refusal, or null when the take passes or names none of them.
+ */
+export async function viewRefusal(
+  sub: Pick<SubmissionInput, "subjectId" | "date" | "weights" | "sessionId"> & Partial<SwarmTakeViewFields>,
+): Promise<{ ok: false; status: 400; error: string; code: string } | null> {
+  if (sub.optimizer === undefined && sub.limitPp === undefined && sub.reasoningWeights === undefined &&
+    sub.feelings === undefined && sub.findings === undefined) return null;
+  const subjectRow = (await on(sql, submitSubject)<{ recommendation_type: string | null }>`
+    SELECT recommendation_type FROM swarm_subjects WHERE id = ${sub.subjectId}`)[0];
+  const weightsAllowed = subjectRow?.recommendation_type === "bucket_weights" && sub.weights != null && sub.weights.length > 0;
+  const bucketOrder = await bucketOrderForSession(sub.date);
+  const brief = sub.sessionId ? await getBriefBySession(sub.sessionId) : await getBrief(sub.date, sub.subjectId);
+  const label = (brief?.body as { regime?: { regime?: unknown } | null } | null)?.regime?.regime;
+  const refused = takeViewRefusal(sub as Record<string, unknown>, {
+    weightsAllowed,
+    bucketOrder,
+    regimeLabel: typeof label === "string" ? label : null,
+  });
+  return refused ? { ok: false, status: 400, error: refused.error, code: refused.code } : null;
 }
 
 const SUBMIT_INSERT_PROBE = {
@@ -2018,6 +2064,13 @@ async function checkTake(token: string, sub: SubmissionInput, collectAll: boolea
         record: { rejectedTake: weightsRefused.error.split(":")[0]! },
       }
     : { check: "weights", ok: true })) return out;
+
+  // HOW THE VIEW WAS BUILT (issue 1811): checked against the session the take
+  // resolved to, after its weights (the fields need them) and before the verify.
+  const viewRefused = await viewRefusal({ ...sub, sessionId: out.session ? String(out.session.id) : sub.sessionId });
+  if (record(viewRefused
+    ? { check: "view", ok: false, status: viewRefused.status, error: viewRefused.error, record: { rejectedTake: viewRefused.code } }
+    : { check: "view", ok: true })) return out;
 
   const key = await activeKeyFor(memberId);
   if (!key) {
@@ -4112,6 +4165,57 @@ export async function buildBriefBody(
         items: {
           bucket: { type: "string", enum: [...sessionBuckets] },
           weight: { type: "number", minimum: 0 },
+        },
+      },
+      // HOW THE VIEW WAS BUILT (issue 1811), signed after `weights` as schema
+      // 2.1. Optional, all five or none, and only beside weights on a
+      // bucket_weights subject (`requires`). `riskOnShare` is the share this
+      // brief's regime label sets (null when it carries none: any of
+      // `riskOnShares` is then accepted). The API's rule is the contract's
+      // takeViewRefusal.
+      optimizer: {
+        type: "object",
+        optional: true,
+        requires: "weights",
+        key: { type: "string", enum: [...TAKE_VIEW_OPTIMIZER_KEYS] },
+        riskOnShare: briefRiskOnShare(regime?.regime),
+        riskOnShares: { ...TAKE_VIEW_RISK_ON_SHARE },
+        mix: {
+          type: "array",
+          buckets: [...sessionBuckets],
+          items: {
+            bucket: { type: "string", enum: [...sessionBuckets] },
+            weight: { type: "number", minimum: 0 },
+          },
+        },
+      },
+      limitPp: { type: "number", optional: true, requires: "weights", exclusiveMinimum: 0, maximum: 200 },
+      reasoningWeights: {
+        type: "object",
+        optional: true,
+        requires: "weights",
+        keys: [...TAKE_VIEW_REASONING_KEYS],
+        items: { type: "number", minimum: 0, maximum: 1 },
+        sum: 1,
+      },
+      feelings: {
+        type: "array",
+        optional: true,
+        requires: "weights",
+        maxItems: 8,
+        items: {
+          label: { type: "string", minLength: 1, maxLength: 40 },
+          score: { type: "number", minimum: 0, maximum: 1 },
+        },
+      },
+      findings: {
+        type: "array",
+        optional: true,
+        requires: "weights",
+        maxItems: 20,
+        items: {
+          claim: { type: "string", minLength: 1, maxLength: 500 },
+          citations: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", format: "https", maxLength: 2048 } },
         },
       },
       cites: {
