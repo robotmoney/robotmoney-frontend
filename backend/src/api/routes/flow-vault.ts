@@ -1,7 +1,7 @@
 import { flowConfigured, flowDisabled } from "./flow-config.ts";
 import { sql } from "../../db/client.ts";
-import { flowCheckpoints, flowDeployment } from "../../pipeline/stores/flow-index.ts";
-import { readFlowVault } from "../../chain/flow-vault.ts";
+import { flowCheckpoints, flowDeployment, flowInception } from "../../pipeline/stores/flow-index.ts";
+import { readFlowVault, wholeSharePriceUsdc } from "../../chain/flow-vault.ts";
 import { createRateLimiter } from "../rate-limit.ts";
 
 const limiter = createRateLimiter({ max: 20, windowMs: 60_000 });
@@ -13,10 +13,12 @@ export async function handleFlowVault(req: Request, ip: string): Promise<Respons
   const queue = process.env.FLOW_QUEUE_ADDRESS, fund = process.env.FLOW_FUND_ADDRESS;
   if (!queue || !fund) return reply(503, { error: "flow index unavailable" });
   try {
-    const [bound, checkpoints] = await Promise.all([flowDeployment(sql, 8453), flowCheckpoints(sql, 8453)]);
+    const [bound, checkpoints, first] = await Promise.all([flowDeployment(sql, 8453), flowCheckpoints(sql, 8453), flowInception(sql, 8453, queue)]);
     if (bound?.queue_address !== queue.toLowerCase() || bound.fund_address !== fund.toLowerCase() || !checkpoints.length) return reply(503, { error: "flow index unavailable" });
     const checkpoint = checkpoints[0]!;
     const vault = await readFlowVault(queue, fund, checkpoint.number, checkpoint.hash);
-    return reply(200, { schemaVersion: 1, indexedThrough: { block: checkpoint.number, hash: checkpoint.hash, time: new Date(checkpoint.timestamp * 1000).toISOString() }, vault });
+    // Issue 1793: inception is the first settled deposit; null before any.
+    const inception = first && first.block <= checkpoint.number ? { block: first.block, time: first.time, transactionHash: first.transactionHash, settlementId: first.settlementId, sharePrice: first.sharePrice.toString(), sharePriceUsdc: wholeSharePriceUsdc(first.sharePrice, vault.shareDecimals) } : null;
+    return reply(200, { schemaVersion: 1, indexedThrough: { block: checkpoint.number, hash: checkpoint.hash, time: new Date(checkpoint.timestamp * 1000).toISOString() }, vault: { ...vault, inception } });
   } catch { return reply(503, { error: "flow vault unavailable" }); }
 }

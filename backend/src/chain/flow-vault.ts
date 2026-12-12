@@ -1,5 +1,35 @@
 import { config } from "../config.ts";
-import { encodeUint256Arg, rpcBatchRequest } from "./base-rpc-client.ts";
+import { encodeDecimalsCall, encodeUint256Arg, rpcBatchRequest } from "./base-rpc-client.ts";
+
+const SYMBOL_CALL = "0x95d89b41"; // symbol()
+/** Settlement prices are USDC base units per share base unit, scaled by 10^36. */
+export const PRICE_SCALE = 10n ** 36n;
+
+/** An ERC-20 decimals() word, or null when unread or out of range. */
+function decodeDecimals(raw: string | null): number | null {
+  if (!raw || !/^0x[0-9a-fA-F]{64}$/.test(raw)) return null;
+  const value = BigInt(raw);
+  return value <= 255n ? Number(value) : null;
+}
+/** An ERC-20 symbol(): an ABI string, or a bytes32 on older tokens. Null when unreadable. */
+function decodeSymbol(raw: string | null): string | null {
+  if (!raw || !/^0x(?:[0-9a-fA-F]{64})+$/.test(raw)) return null;
+  const hex = raw.slice(2);
+  let bytes: string;
+  if (hex.length === 64) bytes = hex.replace(/(?:00)+$/, "");
+  else {
+    if (BigInt(`0x${hex.slice(0, 64)}`) !== 32n) return null;
+    const length = BigInt(`0x${hex.slice(64, 128)}`);
+    if (length > 64n || hex.length < 128 + Number(length) * 2) return null;
+    bytes = hex.slice(128, 128 + Number(length) * 2);
+  }
+  const text = Buffer.from(bytes, "hex").toString("utf8");
+  return text.length > 0 && /^[\x20-\x7e]+$/.test(text) ? text : null;
+}
+/** USDC base units for one whole share, from a PRICE_SCALE price; null without share decimals. */
+export function wholeSharePriceUsdc(sharePrice: bigint, shareDecimals: number | null): string | null {
+  return shareDecimals === null ? null : (sharePrice * 10n ** BigInt(shareDecimals) / PRICE_SCALE).toString();
+}
 
 /** Read the deployed fund and queue at the same indexed block. */
 export async function readFlowVault(queue: string, fund: string, block: number, expectedHash: string, batch = rpcBatchRequest<unknown>) {
@@ -26,18 +56,29 @@ export async function readFlowVault(queue: string, fund: string, block: number, 
   const holdings = Array.from({ length: count }, (_, i) => {
     const a = assetsRaw!.slice(2 + i * 11, 2 + (i + 1) * 11);
     if (a[1] !== 0n && a[1] !== 1n) throw new Error("invalid asset active flag");
-    return { index: i, kind: a[0]!.toString(), active: a[1] === 1n, capBps: a[2]!.toString(), adapter: address(a[3]!), token: address(a[4]!), pool: address(a[5]!), held: heldRaw![3 + i]!.toString(), targetBps: targetsRaw![2 + i]!.toString() };
+    return { index: i, kind: a[0]!.toString(), active: a[1] === 1n, capBps: a[2]!.toString(), adapter: address(a[3]!), token: address(a[4]!), pool: address(a[5]!), held: heldRaw![3 + i]!.toString(), targetBps: targetsRaw![2 + i]!.toString(), symbol: null as string | null, decimals: null as number | null };
   });
-  const [settle, priceRaw] = await read([{ to: queue, data: `0x648c691a${encodeUint256Arg(epoch![0]!)}` }, { to: fund, data: `0x07a2d13a${encodeUint256Arg(1_000_000n)}` }], [1]);
-  const price = priceRaw === null || priceRaw === "0x" ? null : words(priceRaw);
-  if (price && price.length !== 1) throw new Error("invalid price result");
+  // Issue 1793: the fund's own decimals() and each holding's symbol and
+  // decimals are optional reads beside the epoch cutoff. A failed read serves
+  // null, never a guessed scale or zero.
+  const tokenCalls = holdings.flatMap((h) => [{ to: h.token, data: SYMBOL_CALL }, { to: h.token, data: encodeDecimalsCall() }]);
+  const second = [{ to: queue, data: `0x648c691a${encodeUint256Arg(epoch![0]!)}` }, { to: fund, data: `0x07a2d13a${encodeUint256Arg(1_000_000n)}` }, { to: fund, data: encodeDecimalsCall() }, ...tokenCalls];
+  const [settle, priceRaw, decimalsRaw, ...tokens] = await read(second, second.map((_, i) => i).slice(1));
+  const fundDecimals = decodeDecimals(decimalsRaw ?? null);
+  const shareDecimals = fundDecimals !== null && fundDecimals <= 77 ? fundDecimals : null;
+  holdings.forEach((h, i) => { h.symbol = decodeSymbol(tokens[2 * i] ?? null); h.decimals = decodeDecimals(tokens[2 * i + 1] ?? null); });
+  const single = (raw: string | null) => { if (raw === null || raw === "0x") return null; const value = words(raw); if (value.length !== 1) throw new Error("invalid price result"); return value[0]!; };
+  const price = single(priceRaw ?? null);
+  // One whole share is 10^decimals share base units, read at the same block.
+  const wholeRaw = shareDecimals === null ? null : (await read([{ to: fund, data: `0x07a2d13a${encodeUint256Arg(10n ** BigInt(shareDecimals))}` }], [0]))[0] ?? null;
+  const whole = wholeRaw && /^0x[0-9a-fA-F]{64}$/.test(wholeRaw) ? BigInt(wholeRaw) : null;
   const settleWords = words(settle);
   if (settleWords.length !== 1 || settleWords[0]! < params![1]! + params![18]!) throw new Error("invalid epoch cutoff");
   const navValue = nav![0]!, cap = fundConfig![0]!;
   return {
     navUsdc: navValue.toString(), navObservedAt: nav![1]!.toString(), totalShares: supply![0]!.toString(),
     tvlCapUsdc: cap.toString(), roomAtLastGoodNavUsdc: (cap > navValue ? cap - navValue : 0n).toString(), perDepositCapUsdc: fundConfig![1]!.toString(), exitFeeBps: fundConfig![2]!.toString(),
-    pricePerMillionSharesUsdc: price?.[0]?.toString() ?? null, priceBinding: false, idleUsdc: heldRaw![0]!.toString(), holdings,
+    shareDecimals, sharePriceUsdc: whole?.toString() ?? null, pricePerMillionSharesUsdc: price?.toString() ?? null, priceBinding: false, idleUsdc: heldRaw![0]!.toString(), holdings,
     keeperConfigured: live![0] === 1n, queuePaused: live![1] === 1n, queuePausedUntil: live![2]!.toString(), depositsStopped: live![3] === 1n, windDown: live![4] === 1n,
     epoch: epoch![0]!.toString(), settleableAt: settleWords[0]!.toString(), cancelCutoff: (settleWords[0]! - params![1]! - params![18]!).toString(),
   };
