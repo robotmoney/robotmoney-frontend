@@ -1,10 +1,12 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { readFlowVault, wholeSharePriceUsdc } from "../src/chain/flow-vault.ts";
 import { sql } from "../src/db/client.ts";
-import { flowBindDeployment, flowInception, flowRecord, flowRewind } from "../src/pipeline/stores/flow-index.ts";
+import { flowBindDeployment, flowDeployment, flowInception, flowRecord, flowRewind } from "../src/pipeline/stores/flow-index.ts";
 import { handleFlowVault } from "../src/api/routes/flow-vault.ts";
 import { flowEventTopic } from "../src/chain/flow-events.ts";
 import { useCleanDatabase } from "./support/clean-db.ts";
+import { VENUES, apyBpsFromPerSecond, venueApyBps, wholeTokenPriceUsdc } from "../src/chain/flow-venue-rates.ts";
+import { config } from "../src/config.ts";
 
 useCleanDatabase(import.meta.file);
 
@@ -200,4 +202,156 @@ test("inception is the first settled deposit, dated and priced, and null before 
   // A reorg that orphans every minting settlement leaves no inception.
   await sql.begin(async (tx) => { await flowRewind(tx, CHAIN, 105); });
   expect(await flowInception(sql, CHAIN, QUEUE)).toBeNull();
+});
+
+// Issue 1790: each holding's value, price and yield, and the gap between NAV
+// and what the holdings add up to, read at the indexed block. The fund, the
+// tokens and the venues are stubbed at fetch, keyed by address and selector.
+describe("vault holdings priced at the indexed block (issue 1790)", () => {
+  const queue = "0xbb414d1536fef6c240e984a24f777ca0958e5439";
+  const fund = "0xb2c17a384b6fc03d96d77f39e016ad7b9e34af2b";
+  const AAVE = "0x1ccaa5fd0cd17df9f1e4c278bf372476dd86be55", MOONWELL = "0x74d61d7417a47bd4f15ea7338383c86527bda065", COMPOUND = "0x1420381b3bf85a669a9be73bc5ec14c76a73ca24";
+  const UNKNOWN = `0x${"d".repeat(40)}`, USDC = config.vault.usdc.toLowerCase();
+  const AAVE_POOL = `0x${"a1".repeat(20)}`, COMET = `0x${"c1".repeat(20)}`, MTOKEN = `0x${"e1".repeat(20)}`, OTHER_POOL = `0x${"f1".repeat(20)}`;
+  const WETH_TOKEN = "0x4200000000000000000000000000000000000006", CBBTC = "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf";
+  const ZERO_ADDR = `0x${"0".repeat(40)}`;
+  // index: kind, adapter, token, pool, held, assetValue
+  const book: [bigint, string, string, string, bigint, bigint][] = [
+    [0n, AAVE, USDC, AAVE_POOL, 1_000_000_000n, 1_000_500_000n],
+    [0n, COMPOUND, USDC, COMET, 500_000_000n, 500_000_000n],
+    [0n, MOONWELL, USDC, MTOKEN, 250_000_000n, 250_000_000n],
+    [1n, ZERO_ADDR, WETH_TOKEN, ZERO_ADDR, 2n * 10n ** 18n, 6_000_123_456n],
+    [1n, ZERO_ADDR, CBBTC, ZERO_ADDR, 0n, 0n],
+    [0n, UNKNOWN, USDC, OTHER_POOL, 100_000_000n, 100_000_000n],
+  ];
+  const idle = 7n, nav = 7_850_700_000n;
+  const params = Array.from({ length: 21 }, () => 0n); params[1] = 10n; params[18] = 5n;
+  const n = BigInt(book.length);
+  const aaveReserve = [0n, 10n ** 27n, 5n * 10n ** 25n, ...Array.from({ length: 12 }, () => 0n)]; // currentLiquidityRate 5% a year, ray
+  // Each stubbed read; `fail` names the ones that revert in a given request.
+  const view = (to: string, data: string, fail: Set<string>): string | null => {
+    const sel = data.slice(0, 10), key = `${to.toLowerCase()}:${sel}`;
+    if (fail.has(key) || fail.has(`${key}:${data.slice(10)}`)) return null;
+    const fixed: Record<string, string> = {
+      "0x2d39d674": encoded(nav, 90n), "0x18160ddd": encoded(80n), "0x79502c55": encoded(10n ** 12n, 50n, 25n, 0n),
+      "0x6ad0690a": encoded(1n, 0n, 0n, 0n, 0n, 5n, 100n), "0x76671808": encoded(3n), "0x71d53fe4": encoded(...params),
+      "0x9f163905": encoded(32n, n, ...book.map(() => 1000n)),
+      "0x7d53d9c1": encoded(32n, n, ...book.flatMap(([kind, adapter, token, pool]) => [kind, 1n, 5000n, BigInt(adapter), BigInt(token), BigInt(pool), 3000n, 60n, 0n, 4n, 60n])),
+      "0x2eee90e3": encoded(idle, 64n, n, ...book.map((b) => b[4])), "0x648c691a": encoded(100n),
+      "0x60da3e83": encoded(0n), "0x55b39798": encoded(0n),
+    };
+    if (to.toLowerCase() === fund && sel === "0x57e937c5") { const i = Number(BigInt(`0x${data.slice(10)}`)); return book[i] ? encoded(book[i]![5]) : null; } // assetValue(uint256)
+    if (to.toLowerCase() === fund && sel === "0x07a2d13a") return encoded(123n);
+    if (to.toLowerCase() === fund && sel === "0x313ce567") return encoded(24n);
+    if (fixed[sel]) return fixed[sel]!;
+    if (to.toLowerCase() === WETH_TOKEN && sel === "0x313ce567") return encoded(18n);
+    if (to.toLowerCase() === CBBTC && sel === "0x313ce567") return encoded(8n);
+    if (to.toLowerCase() === AAVE_POOL && data === `0x35ea6a75${word(BigInt(USDC))}`) return encoded(...aaveReserve); // getReserveData(USDC)
+    if (to.toLowerCase() === COMET && sel === "0x7eb71131") return encoded(8n * 10n ** 17n); // getUtilization(): 80%
+    if (to.toLowerCase() === COMET && data === `0xd955759d${word(8n * 10n ** 17n)}`) return encoded(1_268_391_679n); // getSupplyRate(0.8e18), per second
+    if (to.toLowerCase() === MTOKEN && sel === "0xd3bd2c72") return encoded(951_293_759n); // supplyRatePerTimestamp()
+    if (to.toLowerCase() === OTHER_POOL) return encoded(10n ** 18n); // never read: the adapter is not a known venue
+    return null;
+  };
+  let recorded = false;
+  const TIME = 1_764_000_100, AT = new Date(TIME * 1000).toISOString();
+  async function serve(fail: string[] = []) {
+    const failing = new Set(fail);
+    const realFetch = globalThis.fetch;
+    const oldQueue = process.env.FLOW_QUEUE_ADDRESS, oldFund = process.env.FLOW_FUND_ADDRESS;
+    process.env.FLOW_QUEUE_ADDRESS = queue; process.env.FLOW_FUND_ADDRESS = fund;
+    const seen: string[] = [];
+    globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
+      const calls = JSON.parse(String(init?.body)) as { id: number; method: string; params: [{ to: string; data: string }] }[];
+      return Response.json(calls.map((c) => {
+        if (c.method === "eth_getBlockByNumber") return { jsonrpc: "2.0", id: c.id, result: { hash: "0xpriced" } };
+        seen.push(`${c.params[0].to.toLowerCase()}:${c.params[0].data.slice(0, 10)}`);
+        const result = view(c.params[0].to, c.params[0].data, failing);
+        return result === null ? { jsonrpc: "2.0", id: c.id, error: { code: 3, message: "execution reverted" } } : { jsonrpc: "2.0", id: c.id, result };
+      }));
+    }) as unknown as typeof fetch;
+    try {
+      // The tests above bind this deployment in the file's database; a later block is this test's indexed block.
+      if (!recorded) {
+        await sql.begin(async (tx) => {
+          if (!(await flowDeployment(tx, 8453))) await flowBindDeployment(tx, 8453, queue, fund);
+          await flowRecord(tx, 8453, [{ number: 100, hash: "0xpriced", timestamp: TIME }], []);
+        });
+        recorded = true;
+      }
+      const response = await handleFlowVault(new Request("http://localhost/api/public/flow/vault"), `flow-vault-priced-${fail.join(",")}`);
+      expect(response.status).toBe(200);
+      return { body: await response.json(), seen };
+    } finally {
+      globalThis.fetch = realFetch;
+      if (oldQueue === undefined) delete process.env.FLOW_QUEUE_ADDRESS; else process.env.FLOW_QUEUE_ADDRESS = oldQueue;
+      if (oldFund === undefined) delete process.env.FLOW_FUND_ADDRESS; else process.env.FLOW_FUND_ADDRESS = oldFund;
+    }
+  }
+  const figures = (h: Record<string, unknown>) => ({ valueUsdc: h.valueUsdc, priceUsdc: h.priceUsdc, priceAt: h.priceAt, apyBps: h.apyBps, apyAt: h.apyAt });
+  // No served figure is "0" unless the holding itself is empty.
+  const noZeroInPlaceOfAFailure = (holdings: Record<string, unknown>[]) => holdings.forEach((h, i) => {
+    if (book[i]![4] !== 0n) for (const f of ["valueUsdc", "priceUsdc"] as const) expect(h[f]).not.toBe("0");
+    expect(h.apyBps).not.toBe(0);
+  });
+
+  test("each holding serves its value, price, yield and their times", async () => {
+    const { body, seen } = await serve();
+    expect(body.vault.holdings.map(figures)).toEqual([
+      { valueUsdc: "1000500000", priceUsdc: "1", priceAt: AT, apyBps: 513, apyAt: AT }, // Aave
+      { valueUsdc: "500000000", priceUsdc: "1", priceAt: AT, apyBps: 408, apyAt: AT }, // Compound
+      { valueUsdc: "250000000", priceUsdc: "1", priceAt: AT, apyBps: 305, apyAt: AT }, // Moonwell
+      { valueUsdc: "6000123456", priceUsdc: "3000.061728", priceAt: AT, apyBps: null, apyAt: null }, // WETH, a token: no APY
+      { valueUsdc: "0", priceUsdc: null, priceAt: AT, apyBps: null, apyAt: null }, // nothing held
+      { valueUsdc: "100000000", priceUsdc: "1", priceAt: AT, apyBps: null, apyAt: null }, // an adapter not in VENUES
+    ]);
+    // The unknown adapter's pool is never asked for a rate.
+    expect(seen.some((s) => s.startsWith(OTHER_POOL))).toBe(false);
+    // navGapUsdc = navUsdc - sum(valueUsdc) - idleUsdc, exactly.
+    const sum = book.reduce((t, b) => t + (b[4] === 0n ? 0n : b[5]), 0n);
+    expect(body.vault.navGapUsdc).toBe((nav - sum - idle).toString());
+    expect(body.vault.navGapUsdc).toBe("76537");
+  });
+
+  test("each venue's raw rate compounds per second over a year, rounded to whole bps", () => {
+    expect(venueApyBps("Aave", 5n * 10n ** 25n)).toBe(513); // 5% a year as a ray
+    expect(venueApyBps("Compound", 1_268_391_679n)).toBe(408); // per second, 1e18
+    expect(venueApyBps("Moonwell", 951_293_759n)).toBe(305); // per second, 1e18
+    expect(apyBpsFromPerSecond(0)).toBe(0);
+    expect(apyBpsFromPerSecond(-1)).toBeNull();
+    expect(wholeTokenPriceUsdc(6_000_123_456n, 2n * 10n ** 18n, 18)).toBe("3000.061728");
+    expect(wholeTokenPriceUsdc(5n, 0n, 18)).toBeNull();
+  });
+
+  test("the venue map matches the deposit manifest's VENUES", async () => {
+    const manifest = await import("../../frontend/public/assets/js/app/lib/deposit/manifest.js" as string);
+    expect({ ...VENUES }).toEqual({ ...manifest.VENUES });
+  });
+
+  test("a failed assetValue serves that value and price null, and navGapUsdc null; the feed still answers", async () => {
+    const { body } = await serve([`${fund}:0x57e937c5:${word(3n)}`]);
+    expect(figures(body.vault.holdings[3])).toEqual({ valueUsdc: null, priceUsdc: null, priceAt: AT, apyBps: null, apyAt: null });
+    expect(body.vault.holdings[0].valueUsdc).toBe("1000500000");
+    expect(body.vault.navGapUsdc).toBeNull();
+    noZeroInPlaceOfAFailure(body.vault.holdings);
+  });
+
+  test("a failed token decimals() serves that price null and keeps its value", async () => {
+    const { body } = await serve([`${WETH_TOKEN}:0x313ce567`]);
+    expect(figures(body.vault.holdings[3])).toEqual({ valueUsdc: "6000123456", priceUsdc: null, priceAt: AT, apyBps: null, apyAt: null });
+    expect(body.vault.navGapUsdc).toBe("76537");
+    noZeroInPlaceOfAFailure(body.vault.holdings);
+  });
+
+  test("a failed rate read serves that APY null and its time null", async () => {
+    for (const fail of [`${AAVE_POOL}:0x35ea6a75`, `${COMET}:0x7eb71131`, `${COMET}:0xd955759d`, `${MTOKEN}:0xd3bd2c72`]) {
+      const { body } = await serve([fail]);
+      const i = fail.startsWith(AAVE_POOL) ? 0 : fail.startsWith(COMET) ? 1 : 2;
+      expect(body.vault.holdings[i].apyBps).toBeNull();
+      expect(body.vault.holdings[i].apyAt).toBeNull();
+      expect(body.vault.holdings[i].valueUsdc).toBe(book[i]![5].toString());
+      expect(body.vault.holdings.filter((_: unknown, j: number) => j !== i && j < 3).every((h: { apyBps: unknown }) => typeof h.apyBps === "number")).toBe(true);
+      noZeroInPlaceOfAFailure(body.vault.holdings);
+    }
+  });
 });
