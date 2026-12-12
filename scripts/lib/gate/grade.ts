@@ -36,6 +36,8 @@ export interface SessionRow {
   judged: boolean;
   /** A consensus receipt exists. */
   receipt: boolean;
+  /** Finalize held the session below its minimum (issue 1805): no swarm average, no receipt owed. */
+  held?: boolean;
 }
 
 /** Grace past a session's own deadline before it counts as stuck: aggregation and judging settle within minutes of it. */
@@ -104,6 +106,8 @@ export function evaluateSessions(
     if (r.state === "published") {
       if (r.outcome === "no_consensus") {
         warnings.push(`session ${r.id} (${r.subject}) published no_consensus: an acceptable outcome, not counted as a good session`);
+      } else if (r.held) {
+        warnings.push(`session ${r.id} (${r.subject}) was held below its minimum takes: an acceptable outcome with no receipt owed, not counted as a good session`);
       } else {
         if (r.outcome !== "judged") failures.push(`session ${r.id} (${r.subject}) published unjudged (judging outcome '${r.outcome ?? "none"}')`);
         if (!r.judged) failures.push(`session ${r.id} (${r.subject}) published without a judged model/enforce answer (applied or drawn)`);

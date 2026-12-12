@@ -9,7 +9,7 @@ import { config } from "../src/config.ts";
 import { sql } from "../src/db/client.ts";
 import { flowBindDeployment, flowRecord, flowRewind } from "../src/pipeline/stores/flow-index.ts";
 import type { FlowHeader, FlowLog } from "../src/chain/flow-indexer.ts";
-import { handleFlowHealth, FLOW_MAX_AGE_SECONDS } from "../src/api/routes/flow-health.ts";
+import { handleFlowHealth, FLOW_MAX_AGE_SECONDS, FLOW_SETTLEMENT_GRACE_SECONDS } from "../src/api/routes/flow-health.ts";
 import { handleFlowVault } from "../src/api/routes/flow-vault.ts";
 import { handleFlowPosition } from "../src/api/routes/flow-position.ts";
 import { handleFlowRequest } from "../src/api/routes/flow-request.ts";
@@ -39,6 +39,11 @@ const TOPIC = {
   Settled: "0x8ecc624c6f11fc84fecb7269245980bab9d25af8b2548d1d47212d16e53de860",
   SharesDelivered: "0xdfe275799fb4d958ef7eb4fa3c86cdca5a4999fd0b8941d39653fd13f1c22bae",
   CreditAdded: "0x4a39100d222c6c07af4e59c449c4643191784bcc65a9b1427f7c6e0018a75b3e",
+  RedeemRequested: "0x4e6558a3f3bfe9109a9a42f577ad5068d47c1e903f1f059cd8844db8d524d879",
+  RedeemFilled: "0xd7dbaf45fbec328ec24a3c08dafc1b7c75feac8d794d5aec21e037a7f1b7c59c",
+  RequestCancelled: "0x3796cd2bbde8f185a2341d1c3fb8207b168febf5cd44d360661956cfdc70a177",
+  ExpiredWithdrawn: "0x066294ba3615e1cb93ebe7f2cfc0998fa7724d5e6bc72a87d28b9eb586272b0d",
+  RedemptionNoticeReturned: "0xb31625e6e63202241576224e28929307cae3c1da174b626b0a6e48938b2a01a5",
 };
 const log = (blockNumber: number, logIndex: number, topics: string[], data: string): FlowLog => ({ blockNumber, blockHash: blockHash(blockNumber), logIndex, transactionHash: `0x${word(BigInt(blockNumber * 10 + logIndex))}`, address: QUEUE, topics, data });
 const LOGS = [
@@ -109,7 +114,7 @@ const nextIp = () => `deposit-queue-api-${ip++}`;
 
 test("health reports the indexed watermark and turns stale past the freshness budget", async () => {
   const now = (TIME + 2000 + 30) * 1000;
-  expect(await get((req) => handleFlowHealth(req, nextIp(), () => now), "/api/public/flow/health")).toEqual({ schemaVersion: 1, status: "ok", indexedThrough: freshness, ageSeconds: 30, maxAgeSeconds: FLOW_MAX_AGE_SECONDS });
+  expect(await get((req) => handleFlowHealth(req, nextIp(), () => now), "/api/public/flow/health")).toEqual({ schemaVersion: 1, status: "ok", indexedThrough: freshness, ageSeconds: 30, maxAgeSeconds: FLOW_MAX_AGE_SECONDS, settlement: { status: "ok", lastSettledAt: timeOf(995), oldestOpenRequestAt: null, graceSeconds: FLOW_SETTLEMENT_GRACE_SECONDS } });
   const late = now + (FLOW_MAX_AGE_SECONDS + 1) * 1000;
   expect((await get((req) => handleFlowHealth(req, nextIp(), () => late), "/api/public/flow/health")).status).toBe("stale");
 });
@@ -121,7 +126,9 @@ test("vault and holdings are read at the indexed block", async () => {
   expect(body.indexedThrough).toEqual(freshness);
   expect([...blockTags]).toEqual(["0x3e8"]);
   expect(body.vault).toMatchObject({ navUsdc: "100", navObservedAt: "90", totalShares: "80", tvlCapUsdc: "200", roomAtLastGoodNavUsdc: "100", perDepositCapUsdc: "50", exitFeeBps: "25", idleUsdc: "7", epoch: "3", settleableAt: "100", cancelCutoff: "85", pricePerMillionSharesUsdc: "123", priceBinding: false });
-  expect(body.vault.holdings).toEqual([{ index: 0, kind: "0", active: true, capBps: "5000", adapter: `0x${word(1n).slice(24)}`, token: `0x${word(2n).slice(24)}`, pool: `0x${word(3n).slice(24)}`, held: "33", targetBps: "5000" }]);
+  expect(body.vault.holdings).toEqual([{ index: 0, kind: "0", active: true, capBps: "5000", adapter: `0x${word(1n).slice(24)}`, token: `0x${word(2n).slice(24)}`, pool: `0x${word(3n).slice(24)}`, held: "33", targetBps: "5000", symbol: null, decimals: null }]);
+  // Issue 1793: the fake node has no decimals() view, so the whole-share prices are null, never zero.
+  expect(body.vault).toMatchObject({ shareDecimals: null, sharePriceUsdc: null, inception: { block: 995, time: timeOf(995), transactionHash: LOGS[2]!.transactionHash, settlementId: "2", sharePrice: (10n ** 36n).toString(), sharePriceUsdc: null } });
 });
 
 test("owner position reports claimable, credit and held shares", async () => {
@@ -171,9 +178,56 @@ test("allocation and claim history are deterministic and survive a replay unchan
 test("an unconfigured or rebound index serves no state", async () => {
   process.env.FLOW_FUND_ADDRESS = `0x${"9".repeat(40)}`;
   try {
-    expect((await get((req) => handleFlowHealth(req, nextIp()), "/api/public/flow/health", 503)).status).toBe("unavailable");
+    expect(await get((req) => handleFlowHealth(req, nextIp()), "/api/public/flow/health", 503)).toMatchObject({ status: "unavailable", settlement: { status: "unknown", lastSettledAt: null, oldestOpenRequestAt: null, graceSeconds: FLOW_SETTLEMENT_GRACE_SECONDS } });
     await get((req) => handleFlowVault(req, nextIp()), "/api/public/flow/vault", 503);
     await get((req) => handleFlowRequest(req, "7", nextIp()), "/api/public/flow/requests/7", 503);
     await get((req, url) => handleFlowOwnerClaims(req, url, OWNER, nextIp()), `/api/public/flow/owners/${OWNER}/claims`, 503);
   } finally { process.env.FLOW_FUND_ADDRESS = FUND; }
+});
+
+// Runs last: it adds requests, a reorged Settled log and blocks past the fixture's watermark (issue 1825).
+test("settlement turns late when an open request outlives the grace period with no later Settled log", async () => {
+  expect(FLOW_SETTLEMENT_GRACE_SECONDS).toBe(7_200);
+  const id = (n: bigint) => `0x${word(n)}`, OTHER = `0x${"5".repeat(40)}`;
+  // Request 8 (block 999) stays open. Requests 9 to 12 (blocks 996, 997) are closed by a cancel, an expiry, a notice
+  // return and a redeem fill, so they never count as open even though they are older.
+  const watermark: FlowHeader = { number: 1001, hash: blockHash(1001), timestamp: TIME + 1998 + FLOW_SETTLEMENT_GRACE_SECONDS + 100 };
+  await sql.begin((tx) => flowRecord(tx, 8453, [watermark], [
+    log(996, 0, [TOPIC.RedeemRequested, id(9n), `0x${word(OTHER)}`, `0x${word(OTHER)}`], encoded(5n, 3n)),
+    log(996, 1, [TOPIC.DepositRequested, id(10n), `0x${word(OTHER)}`, `0x${word(OTHER)}`], encoded(5n, 3n)),
+    log(996, 2, [TOPIC.RedeemRequested, id(11n), `0x${word(OTHER)}`, `0x${word(OTHER)}`], encoded(5n, 3n)),
+    log(997, 0, [TOPIC.RedeemRequested, id(12n), `0x${word(OTHER)}`, `0x${word(OTHER)}`], encoded(5n, 3n)),
+    log(999, 0, [TOPIC.DepositRequested, id(8n), `0x${word(OTHER)}`, `0x${word(OTHER)}`], encoded(5n, 3n)),
+    log(999, 1, [TOPIC.RequestCancelled, id(9n), `0x${word(OTHER)}`], encoded(5n)),
+    log(999, 2, [TOPIC.ExpiredWithdrawn, id(10n), `0x${word(OTHER)}`], encoded(5n)),
+    log(999, 3, [TOPIC.RedemptionNoticeReturned, id(11n), `0x${word(OTHER)}`], encoded(5n)),
+    log(999, 4, [TOPIC.RedeemFilled, id(12n), id(2n), id(3n)], encoded(5n, 5n)),
+  ]));
+  const health = (nowSeconds: number) => get((req) => handleFlowHealth(req, nextIp(), () => nowSeconds * 1000), "/api/public/flow/health");
+  const openAt = TIME + 1998, fresh = watermark.timestamp + 10;
+  const late = { status: "late", lastSettledAt: timeOf(995), oldestOpenRequestAt: timeOf(999), graceSeconds: FLOW_SETTLEMENT_GRACE_SECONDS };
+  // Within the grace period the open request is not late yet.
+  expect((await health(openAt + FLOW_SETTLEMENT_GRACE_SECONDS)).settlement).toEqual({ ...late, status: "ok" });
+  // Past it with no later Settled log: late, while the index itself stays fresh and the top-level status ok.
+  const body = await health(fresh);
+  expect(body.status).toBe("ok");
+  expect(body.settlement).toEqual(late);
+  // A Settled log that a reorg orphaned is ignored.
+  await sql.begin(async (tx) => {
+    await flowRecord(tx, 8453, [{ number: 1002, hash: blockHash(1002), timestamp: watermark.timestamp + 2 }], [log(1002, 0, [TOPIC.Settled, id(3n), `0x${word(KEEPER)}`], encoded(10n ** 36n, 0n, 0n, 5n, 5n, 0n, 0n))]);
+    await flowRewind(tx, 8453, 1001);
+  });
+  expect((await health(fresh)).settlement).toEqual(late);
+  // A canonical Settled log after the oldest open request's block: ok, even though request 8 is still open.
+  await sql.begin((tx) => flowRecord(tx, 8453, [], [log(1001, 0, [TOPIC.Settled, id(3n), `0x${word(KEEPER)}`], encoded(10n ** 36n, 0n, 0n, 5n, 5n, 0n, 0n))]));
+  const settled = await health(fresh);
+  expect(settled.status).toBe("ok");
+  expect(settled.settlement).toEqual({ status: "ok", lastSettledAt: new Date(watermark.timestamp * 1000).toISOString(), oldestOpenRequestAt: timeOf(999), graceSeconds: FLOW_SETTLEMENT_GRACE_SECONDS });
+  // The keeper then stops. Request 8 stays open before that Settled log, as an expired deposit nobody withdrew
+  // would, and must not mask request 13, opened after it and left past the grace period.
+  const newer: FlowHeader = { number: 1003, hash: blockHash(1003), timestamp: watermark.timestamp + 4 };
+  await sql.begin((tx) => flowRecord(tx, 8453, [newer], [log(1003, 0, [TOPIC.DepositRequested, id(13n), `0x${word(OTHER)}`, `0x${word(OTHER)}`], encoded(5n, 3n))]));
+  const stopped = { status: "late", lastSettledAt: new Date(watermark.timestamp * 1000).toISOString(), oldestOpenRequestAt: timeOf(999), graceSeconds: FLOW_SETTLEMENT_GRACE_SECONDS };
+  expect((await health(newer.timestamp + FLOW_SETTLEMENT_GRACE_SECONDS)).settlement).toEqual({ ...stopped, status: "ok" });
+  expect((await health(newer.timestamp + FLOW_SETTLEMENT_GRACE_SECONDS + 1)).settlement).toEqual(stopped);
 });

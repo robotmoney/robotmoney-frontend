@@ -183,7 +183,7 @@
                     <p><strong>Rationale:</strong> <span x-text="j.opinion?.rationale || '—'"></span></p>
                     <p><strong>Release safety:</strong> <span x-text="j.opinion?.release_safety?.release || '—'"></span></p>
                     <ul class="adm-bullet-list">
-                      <template x-for="c in (j.opinion?.release_safety?.concerns || [])" :key="c"><li x-text="c"></li></template>
+                      <template x-for="(c, ci) in (j.opinion?.release_safety?.concerns || [])" :key="ci"><li x-text="typeof c === 'string' ? c : c?.text"></li></template>
                     </ul>
                     <p><strong>Disagreements:</strong> <span x-text="(j.opinion?.disagreements || []).length"></span></p>
                     <p class="adm-dim"><strong>prompt_hash</strong> <span x-text="j.promptHash"></span> · <strong>inputs_digest</strong> <span x-text="j.inputsDigest"></span></p>

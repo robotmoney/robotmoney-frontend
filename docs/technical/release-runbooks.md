@@ -831,7 +831,7 @@ a red control (`scripts/tests/unit/standing-soak.test.ts`). The runner records t
 | R8.e | Writers record only real changes: no noise-only revisions, no `unchanged` rows | script | |
 | R8.f | Parity sweeps: none dead, longest under 60 s, p50 at or under 5 s. The sweep runs once a day at 04:47 UTC, one request per domain (issue 1375), so a soak shorter than a day may see none: that is INFO, not a failure. The schedule parity check also fails unless `analytics.parity_sweep` is scheduled exactly once, at `47 4 * * *` | script | |
 | R8.g | Website server errors: none, or only warned | script | |
-| R8.h, R8.i | Quorum excludes the judge. Every published session has takes, a judgement and a receipt | script | |
+| R8.h, R8.i | Quorum excludes the judge. Every published session has takes, a judgement and a receipt | script | A session held below its minimum takes (issue 1805) owes no receipt: R8.i leaves it out of the receipt count and names how many were held |
 | R8.j | No session wedged past its window plus grace | script | |
 | R8.k, R8.k2 | Every ledger guard armed. The old payload table stays gone | script | |
 | R8.l | Newest vintage: run lengths add up to the member count | script | |

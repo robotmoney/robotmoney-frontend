@@ -21,6 +21,7 @@ export interface ConsensusReceiptReleaseSafety {
   thinly_supported: boolean;
   take_count: number;
   min_takes: number;
+  /** Concern text only, in order: a stored concern's attribution is not signed (D102). */
   concerns: string[];
 }
 

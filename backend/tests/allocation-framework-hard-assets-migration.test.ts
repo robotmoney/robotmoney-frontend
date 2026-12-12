@@ -18,6 +18,8 @@ async function apply(): Promise<void> {
   try {
     await db.begin(async (tx) => {
       await tx.unsafe("SET LOCAL ROLE rm_owner");
+      // On a database past 0140 a rewrite of the row is recorded, signed.
+      await tx.unsafe("SELECT set_config('rm.target_change_signer', 'migration 0129', true)");
       await tx.unsafe(M0129);
     });
   } finally {
@@ -37,7 +39,10 @@ const row = async () =>
     SELECT asof, buckets FROM allocation_framework WHERE id = 1`)[0]!;
 
 test("an old row is rewritten to 50/7/29/14, asof lands after the newest session, a second run changes nothing, sessions stay", async () => {
-  await fixtureDb`UPDATE allocation_framework SET asof = '2026-06-02', buckets = ${fixtureDb.json(OLD_BUCKETS)} WHERE id = 1`;
+  await fixtureDb.begin(async (tx) => {
+    await tx`SELECT set_config('rm.target_change_signer', 'test', true)`;
+    await tx`UPDATE allocation_framework SET asof = '2026-06-02', buckets = ${tx.json(OLD_BUCKETS)} WHERE id = 1`;
+  });
   await fixtureDb`INSERT INTO swarm_subjects (id, status, name) VALUES ('mig-1496', 'active', 'mig')`;
   await fixtureDb`INSERT INTO swarm_sessions (subject_id, subject_name, state) VALUES ('mig-1496', 'mig', 'scheduled')`;
   const [{ d }] = await fixtureDb<{ d: string }[]>`SELECT max(date)::text AS d FROM swarm_sessions`;

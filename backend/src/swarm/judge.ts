@@ -106,6 +106,29 @@ export interface JudgeDisagreement {
 }
 
 /**
+ * A concern that names what it is about (issue 1803, D102): the members whose
+ * views it concerns, each of whom filed a final take in the session, or
+ * `"session"` for the session as a whole. `text` is the judge's words as
+ * written.
+ */
+export interface JudgeAttributedConcern {
+  text: string;
+  about: "session" | string[];
+}
+
+/**
+ * One concern as stored and served. A plain string is the legacy shape: rows
+ * written before issue 1803, and outside judges still submitting strings. It
+ * names no member.
+ */
+export type JudgeConcern = string | JudgeAttributedConcern;
+
+/** The words of a concern, whichever shape it was stored in. */
+export function concernText(concern: JudgeConcern): string {
+  return typeof concern === "string" ? concern : concern.text;
+}
+
+/**
  * The release-safety opinion. `release: "hold"` is ADVICE, not a lock — nothing
  * in the lifecycle refuses to publish on it. It is the field a human (and, in a
  * later phase, a signer) reads before acting on a session.
@@ -115,7 +138,7 @@ export interface JudgeReleaseSafety {
   thinly_supported: boolean;
   take_count: number;
   min_takes: number;
-  concerns: string[];
+  concerns: JudgeConcern[];
 }
 
 export interface JudgeOpinion {
@@ -211,7 +234,7 @@ export const JUDGE_PROMPT_TEMPLATE = [
   "{",
   '  "rationale": string,',
   '  "disagreements": [{ "topic": string, "positions": [{ "member_id": string, "view": string }], "what_settles": string }],',
-  '  "release_safety": { "release": "safe" | "hold", "concerns": [string] }',
+  '  "release_safety": { "release": "safe" | "hold", "concerns": [{ "text": string, "about": "session" | [string] }] }',
   "}",
   "",
   "A take may carry the member's OWN proposed weights. Those numbers are",
@@ -251,6 +274,9 @@ export const JUDGE_PROMPT_TEMPLATE = [
   "takes are too few or too thin to stand behind, when they contradict each",
   "other without resolution, or when the brief was not addressed. `concerns` is",
   "a short list of specific reasons; an empty list is only valid with \"safe\".",
+  "Each concern's `about` names the views it is about: a list of member ids from",
+  "the take set, every member it concerns, or \"session\" when it is about the",
+  "session as a whole rather than any one view.",
 ].join("\n");
 
 export const JUDGE_PROMPT_HASH = sha256(JUDGE_PROMPT_TEMPLATE);
@@ -427,15 +453,17 @@ export function renderJudgePrompt(input: JudgeInput): string {
 export function releaseSafety(
   input: JudgeInput,
   modelRelease: JudgeReleaseSafety["release"],
-  modelConcerns: string[],
+  modelConcerns: JudgeConcern[],
 ): JudgeReleaseSafety {
   const takeCount = input.takes.length;
   const thin = takeCount < input.minTakes;
   const concerns = [...modelConcerns];
   if (thin) {
-    concerns.unshift(
-      `Thinly supported: ${takeCount} take${takeCount === 1 ? "" : "s"} submitted, below the minimum of ${input.minTakes} for this session.`,
-    );
+    // About the session as a whole: the count, not any one view (issue 1803).
+    concerns.unshift({
+      text: `Thinly supported: ${takeCount} take${takeCount === 1 ? "" : "s"} submitted, below the minimum of ${input.minTakes} for this session.`,
+      about: "session",
+    });
   }
   return {
     release: thin || modelRelease === "hold" ? "hold" : "safe",
@@ -644,15 +672,47 @@ export function parseJudgeResponse(raw: string, input: JudgeInput, drops: JudgeD
   if (safety.release !== "safe" && safety.release !== "hold") throw new JudgeResponseError("malformed_release");
   const rawConcerns = safety.concerns ?? [];
   if (!Array.isArray(rawConcerns) || rawConcerns.length > MAX_CONCERNS) throw new JudgeResponseError("malformed_concerns");
-  const concerns: string[] = [];
-  for (const c of rawConcerns) {
-    const concern = boundedString(c, MAX_FIELD_CHARS);
-    if (!concern) throw new JudgeResponseError("malformed_concerns");
-    concerns.push(concern);
-  }
+  const concerns: JudgeConcern[] = rawConcerns.map((c) => parseConcern(c, memberIds));
   // The model may say "hold" on its own reasoning even with no concerns listed;
   // record that as a concern rather than dropping the signal.
-  if (safety.release === "hold" && concerns.length === 0) concerns.push("Judge withheld release without naming a specific concern.");
+  if (safety.release === "hold" && concerns.length === 0) {
+    concerns.push({ text: "Judge withheld release without naming a specific concern.", about: "session" });
+  }
 
   return { rationale, disagreements, release_safety: releaseSafety(input, safety.release, concerns) };
+}
+
+/**
+ * One concern out of a judge's answer (issue 1803, D102). A plain string is
+ * the legacy shape and stays a string: it names no member, and an outside
+ * judge that has not caught up is still accepted. An object carries its text
+ * and what it is about: `"session"`, or the members whose views it concerns.
+ *
+ * A NAMED MEMBER FILED A FINAL TAKE IN THIS SESSION, exactly as a
+ * disagreement position must (see the positions loop above). The judge does
+ * not get to pin a concern on a member who is not in the frozen take set. A
+ * repeated id says nothing more, so it is kept once.
+ */
+function parseConcern(raw: unknown, memberIds: Set<string>): JudgeConcern {
+  if (typeof raw === "string") {
+    const text = boundedString(raw, MAX_FIELD_CHARS);
+    if (!text) throw new JudgeResponseError("malformed_concerns");
+    return text;
+  }
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new JudgeResponseError("malformed_concerns");
+  const c = raw as Record<string, unknown>;
+  const text = boundedString(c.text, MAX_FIELD_CHARS);
+  if (!text) throw new JudgeResponseError("malformed_concern");
+  if (c.about === "session") return { text, about: "session" };
+  if (!Array.isArray(c.about) || c.about.length === 0 || c.about.length > MAX_POSITIONS) {
+    throw new JudgeResponseError("malformed_concern_about");
+  }
+  const about: string[] = [];
+  for (const m of c.about) {
+    const memberId = boundedString(m, 200);
+    if (!memberId) throw new JudgeResponseError("malformed_concern_about");
+    if (!memberIds.has(memberId)) throw new JudgeResponseError(`unknown_concern_member:${memberId}`);
+    if (!about.includes(memberId)) about.push(memberId);
+  }
+  return { text, about };
 }

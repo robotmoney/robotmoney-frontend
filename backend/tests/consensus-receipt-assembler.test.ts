@@ -452,3 +452,27 @@ test("verification uses the EMBEDDED key, so a receipt survives a rotation of it
   const embedded = (receipt.analyst_signatures as any[]).find((s) => s.member_id === rotatedMember);
   expect(embedded.public_key).toBe(retired.publicKeyB64);
 });
+
+// ── A CONCERN'S ATTRIBUTION IS NOT SIGNED (issue 1803, D102) ────────────────
+//
+// A stored concern may name the members whose views it is about. The receipt
+// keeps schema 1.0: one string per concern, in order. So a judgement written
+// before attribution and the same judgement written after it sign the same
+// bytes, and both verify.
+test("the receipt carries concern text only: a legacy and an attributed judgement assemble the same verifying bytes", async () => {
+  const withConcerns = (concerns: ConsensusReceiptAssemblyInput["opinion"]["release_safety"]["concerns"]): ConsensusReceiptAssemblyInput => {
+    const base = input();
+    return { ...base, opinion: { ...base.opinion, release_safety: { ...base.opinion.release_safety, release: "hold", concerns } } };
+  };
+  const legacy = assembleConsensusReceipt(withConcerns(["Alpha and Beta lean on one print.", "The brief went unanswered."]));
+  const attributed = assembleConsensusReceipt(withConcerns([
+    { text: "Alpha and Beta lean on one print.", about: ["analyst-alpha", "analyst-beta"] },
+    { text: "The brief went unanswered.", about: "session" },
+  ]));
+  expect((attributed.receipt as any).judge.release_safety.concerns).toEqual(["Alpha and Beta lean on one print.", "The brief went unanswered."]);
+  expect(attributed.canonicalBytes).toBe(legacy.canonicalBytes);
+  expect(attributed.canonicalBytes).not.toContain('"about"');
+  for (const { receipt, canonicalBytes } of [legacy, attributed]) {
+    expect((await verifyAssembledReceipt(receipt, canonicalBytes)).unverifiedReasons).toEqual([]);
+  }
+});

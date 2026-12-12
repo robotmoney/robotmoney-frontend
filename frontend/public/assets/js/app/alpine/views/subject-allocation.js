@@ -21,13 +21,13 @@ import { helpers, camelSession, camelTake, loadArchiveSession, takeHref } from "
 import { sessionSummary, bucketHue, bucketLabel, bucketRank, isRetiredBucket, BUCKET_ORDER } from "../../lib/session-summary.js";
 import { sessionTakes } from "../../lib/session-takes.js";
 import { stanceColor, ANALYST_STANCE_TIP } from "../../lib/stance.js";
-import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystAbsent, analystSeats, isJudge, judgeHref, judgeName, loadRoster } from "../../lib/judgements.js";
+import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystAbsent, analystSeats, concernText, isJudge, judgeHref, judgeName, loadRoster } from "../../lib/judgements.js";
 import { shareChartSvg, shareChartXs, nearestReading } from "../../lib/share-chart.js";
 import { RANGES, rangeAdds, rangeStart } from "../../lib/timeframe.js";
 import { changeClass, changeLabel, diffBarStyle, diffScale, fmtPctTrim, weightDelta } from "../../lib/weight-change.js";
 import { timeLeft } from "../../lib/relative-time.js";
 import { weightMap, bucketKeys, biggestMoves, largestMove, weightlessRuns, recommendationTenths, meanOfViews } from "../../lib/swarm-average.js";
-import { dateTicks, fmtDayTime, lastChangeLink, modelSession } from "../../lib/model-portfolio.js";
+import { dateTicks, fmtDayTime, lastChangeLink, modelSession, signerLabel, targetRecord } from "../../lib/model-portfolio.js";
 import * as tips from "../../lib/column-tips.js";
 
 const SUBJECT_ID = "robotmoney-allocation";
@@ -156,6 +156,9 @@ export function registerSubjectAllocation(Alpine) {
     targets: /** @type {Record<string, number> | null} */ (null),
     targetOrder: /** @type {string[]} */ ([]),
     targetsAsOf: "",
+    // The record of applied target changes the allocation route serves,
+    // oldest first (#1786, lib/model-portfolio.js targetRecord).
+    targetChanges: /** @type {any[]} */ ([]),
     latestRow: /** @type {any} */ (null),
     // A session's signed views, and whether they could not be read.
     latestTakes: /** @type {any[]} */ ([]),
@@ -305,6 +308,7 @@ export function registerSubjectAllocation(Alpine) {
       this.targets = order.length ? out : null;
       this.targetOrder = order;
       this.targetsAsOf = dayOf(alloc?.asOf);
+      this.targetChanges = targetRecord(alloc);
     },
 
     // ── shared formatting ───────────────────────────────────────────────
@@ -353,7 +357,7 @@ export function registerSubjectAllocation(Alpine) {
     /** @param {any} row */
     concerns(row) {
       const c = this.rec(row)?.release_safety?.concerns;
-      return (Array.isArray(c) ? c : []).map((x) => String(x ?? "").trim()).filter(Boolean);
+      return (Array.isArray(c) ? c : []).map(concernText).filter(Boolean);
     },
     /** @param {any} row */
     judgeName(row) { return judgeName(this.rec(row)?.judge, this.roster); },
@@ -765,7 +769,17 @@ export function registerSubjectAllocation(Alpine) {
         };
       }).filter(Boolean);
     },
-    hasLane() { return this.brackets().length > 0; },
+    hasLane() { return this.brackets().length > 0 || this.targetMarks().length > 0; },
+    // Each applied change to the targets in force inside the shown span, with
+    // who signed it: a rule through the bands and its line in the lane.
+    targetMarks() {
+      return this.targetChanges.map((c, i) => {
+        const left = this.leftOf(c.date);
+        if (left == null) return null;
+        const signer = signerLabel(c.signer);
+        return { key: `t-${c.date}-${i}`, left, signer, short: fmtShort(c.date), label: `Targets ${c.from ? "changed" : "set"} ${fmtDay(c.date)}, signed by ${signer}` };
+      }).filter(Boolean);
+    },
 
     // ── the biggest moves ───────────────────────────────────────────────
     // The sessions where the swarm recommendation moved most, within the timeframe:

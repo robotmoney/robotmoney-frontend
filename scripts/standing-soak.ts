@@ -151,10 +151,10 @@ export async function runStandingChecks(io: StandingIo, o: StandingOpts): Promis
     const r = attempt("R8.h", "quorum vs analysts", out, () => q(`SELECT count(*)::int AS published, (count(*) FILTER (WHERE (swarm_recommendation->'quorum'->>'active')::int <> ${active}))::int AS bad_quorum FROM swarm_sessions WHERE state = 'published' AND published_at >= '${since}'::timestamptz`)[0]);
     if (r !== FAILED) out.push(evalQuorum(r && { published: num(r.published), badQuorum: num(r.bad_quorum) }, active));
   }
-  const comp = attempt("R8.i", "published sessions complete", out, () => q(`SELECT count(*)::int AS published, (count(*) FILTER (WHERE t < 1))::int AS no_takes, (count(*) FILTER (WHERE j < 1))::int AS no_judgement, (count(*) FILTER (WHERE c < 1))::int AS no_receipt
-      FROM (SELECT (SELECT count(*) FROM swarm_recommendations r WHERE r.session_id = s.id) t, (SELECT count(*) FROM swarm_session_judgements j WHERE j.session_id = s.id) j, (SELECT count(*) FROM swarm_consensus_receipts c WHERE c.session_id = s.id) c
+  const comp = attempt("R8.i", "published sessions complete", out, () => q(`SELECT count(*)::int AS published, (count(*) FILTER (WHERE t < 1))::int AS no_takes, (count(*) FILTER (WHERE j < 1))::int AS no_judgement, (count(*) FILTER (WHERE c < 1 AND NOT held))::int AS no_receipt, (count(*) FILTER (WHERE held))::int AS held
+      FROM (SELECT (SELECT count(*) FROM swarm_recommendations r WHERE r.session_id = s.id) t, (SELECT count(*) FROM swarm_session_judgements j WHERE j.session_id = s.id) j, (SELECT count(*) FROM swarm_consensus_receipts c WHERE c.session_id = s.id) c, (s.swarm_recommendation -> 'held') IS NOT NULL AS held
               FROM swarm_sessions s WHERE s.state = 'published' AND s.published_at >= '${since}'::timestamptz) x`)[0]);
-  if (comp !== FAILED) out.push(evalSessionsComplete(comp && { published: num(comp.published), noTakes: num(comp.no_takes), noJudgement: num(comp.no_judgement), noReceipt: num(comp.no_receipt) }));
+  if (comp !== FAILED) out.push(evalSessionsComplete(comp && { published: num(comp.published), noTakes: num(comp.no_takes), noJudgement: num(comp.no_judgement), noReceipt: num(comp.no_receipt), held: num(comp.held) }));
   const wedged = attempt("R8.j", "no wedged session", out, () => num(q("SELECT count(*)::int AS n FROM swarm_sessions WHERE state IN ('scheduled', 'collecting') AND window_closes_at < now() - interval '30 minutes'")[0]?.n));
   if (wedged !== FAILED) out.push(evalWedged(wedged));
 

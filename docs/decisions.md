@@ -7009,3 +7009,22 @@ This amendment replaces items 2, 3, 9 and 10, and the first rejection, for the p
 **Why.** D42's rule set `hold` whenever any concern was listed. The model's own `release` was validated and then dropped. Readers saw a rationale that recommends release under "Advice: Hold": from 13 to 25 Nov 2026 the judge advised Hold on 10 of 13 model portfolio sessions.
 
 **Rejected.** Letting some concern kinds override the call: no kind is defined, and the owner has not named one. Changing the prompt to say concerns may accompany `safe`: it moves the prompt hash every judgement row records, for no change in what is parsed.
+
+## D102 — Each judge concern names the views it is about; the signed receipt keeps concern text only (issue 1803)
+
+**Status:** proposed. Drafted by the agent with issue 1803 (pr 1847) from Linear RM-225. The request left the shape and the receipt to the backend; both take the smaller default. `backend/src/swarm/judge.ts` (`JudgeConcern`, `concernText()`, `parseConcern()`, `releaseSafety()`, `JUDGE_PROMPT_TEMPLATE`), `backend/src/swarm/consensus-receipt.ts` (`assembleConsensusReceipt`), `contract/src/swarm.d.ts` (`SwarmJudgeConcern`), `frontend/public/assets/js/app/lib/judgements.js` (`concernText`).
+
+**Decision.**
+
+1. **A concern is `{ text, about }`.** `about` is `"session"`, or a non-empty list of member ids, one per view the concern is about. `text` is the judge's words, trimmed, as a string concern always was.
+2. **A named member filed a final take in the session.** A concern naming any other id refuses the judgement as `unknown_concern_member:<id>`, as a disagreement position outside the take set is refused. A repeated id is kept once. A concern with no text, or an `about` that is neither `"session"` nor a non-empty list of ids, refuses as `malformed_concern` or `malformed_concern_about`.
+3. **A plain string is still a concern.** It is the legacy shape. Rows stored before this change keep it, and an outside judge (Bouncer, AllScale) that still sends strings is accepted. It names no member. Reads serve every row as stored and never rewrite it.
+4. **The generated concerns are about the session.** The thin-support concern from `releaseSafety()` and the bare-hold sentence are `about: "session"`.
+5. **The judge prompt asks for the attributed shape.** `JUDGE_PROMPT_TEMPLATE` changes, so `JUDGE_PROMPT_HASH` moves to `34f570e0…` on every judgement written afterwards.
+6. **The signed receipt keeps schema 1.0.** `assembleConsensusReceipt` writes each concern's text, in order, into `judge.release_safety.concerns`. A judgement written before attribution and the same judgement written after it sign the same bytes. No receipt schema bump is needed.
+
+**Why.** Pages need to tie a Hold to the views it rests on (RM-225). The member's name inside the prose cannot do that. Reusing the disagreement rule for member ids keeps one rule for "who did the judge talk about".
+
+**Rejected.** Putting `about` into the signed receipt: it needs a receipt minor bump and a new fixture set, for a field no verifier asks for yet. A parallel `concern_about` array beside `concerns`: two lists that must stay in step. Rewriting legacy string rows on read: a stored judgement is append-only history.
+
+**Release order.** A site older than this change prints an attributed concern as `[object Object]`. Ship the web release that carries `concernText` with or before the API release that writes attributed concerns.

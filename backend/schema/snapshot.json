@@ -140,7 +140,9 @@
     "0136_regime_beside_snapshots.sql",
     "0137_portfolio_backtests_artifact.sql",
     "0138_vault_subject_rmfund.sql",
-    "0139_swarm_member_holdings.sql"
+    "0139_swarm_member_holdings.sql",
+    "0140_allocation_target_changes.sql",
+    "0141_only_model_portfolio_convenes.sql"
   ],
   "exclusions": {
     "roles": [
@@ -153,7 +155,7 @@
       "plpgsql"
     ]
   },
-  "contentHash": "4a18606dcd810133ed23a07167bd3dc79f82167eaf211cda2f81e70ec74570b7",
+  "contentHash": "6af3d84a3b7f4e888176f9443514aff97655d15f8654ca778ff664d0654e6d76",
   "fingerprint": {
     "column public.admin_credential.claimed_at": {
       "type": "timestamp with time zone",
@@ -401,6 +403,32 @@
     "column public.allocation_framework.vault_contract": {
       "type": "text",
       "notnull": "no"
+    },
+    "column public.allocation_target_changes.buckets": {
+      "type": "jsonb",
+      "notnull": "yes"
+    },
+    "column public.allocation_target_changes.effective_date": {
+      "type": "date",
+      "notnull": "yes"
+    },
+    "column public.allocation_target_changes.id": {
+      "type": "bigint",
+      "notnull": "yes",
+      "identity": "always"
+    },
+    "column public.allocation_target_changes.recorded_at": {
+      "type": "timestamp with time zone",
+      "notnull": "yes",
+      "default": "now()"
+    },
+    "column public.allocation_target_changes.session_id": {
+      "type": "uuid",
+      "notnull": "no"
+    },
+    "column public.allocation_target_changes.signer": {
+      "type": "text",
+      "notnull": "yes"
     },
     "column public.analytics_artifacts.analytics_run_id": {
       "type": "uuid",
@@ -4065,6 +4093,18 @@
     "constraint public.allocation_framework.allocation_framework_pkey": {
       "definition": "PRIMARY KEY (id)"
     },
+    "constraint public.allocation_target_changes.allocation_target_changes_pkey": {
+      "definition": "PRIMARY KEY (id)"
+    },
+    "constraint public.allocation_target_changes.allocation_target_changes_session_id_fkey": {
+      "definition": "FOREIGN KEY (session_id) REFERENCES public.swarm_sessions(id)"
+    },
+    "constraint public.allocation_target_changes.allocation_target_changes_session_id_key": {
+      "definition": "UNIQUE (session_id)"
+    },
+    "constraint public.allocation_target_changes.allocation_target_changes_signer_check": {
+      "definition": "CHECK ((signer <> ''::text))"
+    },
     "constraint public.analytics_artifacts.analytics_artifacts_analytics_run_id_fkey": {
       "definition": "FOREIGN KEY (analytics_run_id) REFERENCES public.analytics_runs(id) ON DELETE CASCADE"
     },
@@ -5103,6 +5143,10 @@
     "default privileges for rm_owner in schema public on tables": {
       "privileges": "rm_app=r/rm_owner,rm_readonly=r/rm_owner"
     },
+    "function public.rm_allocation_target_changes_immutable()": {
+      "owner": "rm_owner",
+      "definition": "CREATE OR REPLACE FUNCTION public.rm_allocation_target_changes_immutable()\n RETURNS trigger\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'pg_temp'\nAS $function$\nBEGIN\n  RAISE EXCEPTION 'allocation target changes are immutable: % is not permitted on %', TG_OP, TG_TABLE_NAME\n    USING ERRCODE = 'feature_not_supported';\nEND;\n$function$\n"
+    },
     "function public.rm_analytics_cutover_immutable()": {
       "owner": "rm_owner",
       "definition": "CREATE OR REPLACE FUNCTION public.rm_analytics_cutover_immutable()\n RETURNS trigger\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'pg_temp'\nAS $function$\nBEGIN\n  RAISE EXCEPTION 'analytics cutover ledger is immutable: % is not permitted on %', TG_OP, TG_TABLE_NAME\n    USING ERRCODE = 'feature_not_supported';\nEND;\n$function$\n"
@@ -5142,6 +5186,10 @@
     "function public.rm_json_bytes_hash(bytea)": {
       "owner": "rm_owner",
       "definition": "CREATE OR REPLACE FUNCTION public.rm_json_bytes_hash(body_bytes bytea)\n RETURNS bigint\n LANGUAGE plpgsql\n IMMUTABLE PARALLEL SAFE\n SET search_path TO 'pg_catalog', 'pg_temp'\nAS $function$\nBEGIN\n  RETURN jsonb_hash_extended(convert_from(body_bytes, 'UTF8')::jsonb, 0);\nEXCEPTION WHEN others THEN\n  RETURN NULL;\nEND;\n$function$\n"
+    },
+    "function public.rm_record_allocation_target_change()": {
+      "owner": "rm_owner",
+      "definition": "CREATE OR REPLACE FUNCTION public.rm_record_allocation_target_change()\n RETURNS trigger\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'pg_catalog', 'pg_temp'\nAS $function$\nDECLARE\n  v_signer text := nullif(current_setting('rm.target_change_signer', true), '');\n  v_session text := nullif(current_setting('rm.target_change_session', true), '');\nBEGIN\n  IF TG_OP = 'UPDATE' AND NEW.asof IS NOT DISTINCT FROM OLD.asof AND NEW.buckets IS NOT DISTINCT FROM OLD.buckets THEN\n    RETURN NULL;\n  END IF;\n  IF v_signer IS NULL THEN\n    RAISE EXCEPTION 'a change to the targets in force needs a signer: set rm.target_change_signer in the same transaction'\n      USING ERRCODE = 'insufficient_privilege';\n  END IF;\n  INSERT INTO public.allocation_target_changes (effective_date, buckets, signer, session_id)\n  VALUES (coalesce(NEW.asof, (now() AT TIME ZONE 'UTC')::date), NEW.buckets, v_signer, v_session::uuid);\n  RETURN NULL;\nEND;\n$function$\n"
     },
     "function public.rm_source_ledger_immutable()": {
       "owner": "rm_owner",
@@ -5227,6 +5275,12 @@
     },
     "index public.allocation_framework_pkey": {
       "definition": "CREATE UNIQUE INDEX allocation_framework_pkey ON public.allocation_framework USING btree (id)"
+    },
+    "index public.allocation_target_changes_pkey": {
+      "definition": "CREATE UNIQUE INDEX allocation_target_changes_pkey ON public.allocation_target_changes USING btree (id)"
+    },
+    "index public.allocation_target_changes_session_id_key": {
+      "definition": "CREATE UNIQUE INDEX allocation_target_changes_session_id_key ON public.allocation_target_changes USING btree (session_id)"
     },
     "index public.analytics_artifacts_key_created_idx": {
       "definition": "CREATE INDEX analytics_artifacts_key_created_idx ON public.analytics_artifacts USING btree (artifact_key, created_at DESC)"
@@ -5939,6 +5993,16 @@
     "schema public": {
       "owner": "rm_owner"
     },
+    "sequence public.allocation_target_changes_id_seq": {
+      "owner": "rm_owner",
+      "type": "bigint",
+      "start": "1",
+      "increment": "1",
+      "min": "1",
+      "max": "9223372036854775807",
+      "cache": "1",
+      "cycle": "no"
+    },
     "sequence public.analytics_artifacts_id_seq": {
       "owner": "rm_owner",
       "type": "bigint",
@@ -6373,6 +6437,9 @@
     "table public.allocation_framework": {
       "owner": "rm_owner"
     },
+    "table public.allocation_target_changes": {
+      "owner": "rm_owner"
+    },
     "table public.analytics_artifacts": {
       "owner": "rm_owner"
     },
@@ -6646,6 +6713,18 @@
     },
     "trigger public.agent_activity_log.agent_activity_log_append_only_row": {
       "definition": "CREATE TRIGGER agent_activity_log_append_only_row BEFORE DELETE ON public.agent_activity_log FOR EACH ROW EXECUTE FUNCTION public.rm_append_only_guard()",
+      "fires": "always"
+    },
+    "trigger public.allocation_framework.allocation_framework_records_change": {
+      "definition": "CREATE TRIGGER allocation_framework_records_change AFTER INSERT OR UPDATE OF asof, buckets ON public.allocation_framework FOR EACH ROW EXECUTE FUNCTION public.rm_record_allocation_target_change()",
+      "fires": "always"
+    },
+    "trigger public.allocation_target_changes.allocation_target_changes_immutable": {
+      "definition": "CREATE TRIGGER allocation_target_changes_immutable BEFORE DELETE OR UPDATE OR TRUNCATE ON public.allocation_target_changes FOR EACH STATEMENT EXECUTE FUNCTION public.rm_allocation_target_changes_immutable()",
+      "fires": "always"
+    },
+    "trigger public.allocation_target_changes.allocation_target_changes_immutable_row": {
+      "definition": "CREATE TRIGGER allocation_target_changes_immutable_row BEFORE DELETE OR UPDATE ON public.allocation_target_changes FOR EACH ROW EXECUTE FUNCTION public.rm_allocation_target_changes_immutable()",
       "fires": "always"
     },
     "trigger public.analytics_data_vintages.analytics_data_vintages_immutable": {

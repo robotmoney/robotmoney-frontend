@@ -21,6 +21,7 @@ import { expect, test } from "bun:test";
 import * as admin from "../src/swarm/admin.ts";
 import * as ic from "../src/swarm/domain.ts";
 import { sql } from "../src/db/client.ts";
+import { handleSwarm } from "../src/api/routes/swarm.ts";
 import { generateKeyPair, signMessage } from "../src/lib/signing.ts";
 import { canonicalizeSubmission } from "@robotmoney/contract";
 import { useCleanDatabasePerTest } from "./support/clean-db.ts";
@@ -160,6 +161,63 @@ test("an excused member leaves the roster entirely: not seated, not absent, not 
   expect(rollup.quorum).toMatchObject({ active: 2, submitted: 1, absent: 1 });
   expectAttendanceConsistent(rollup);
   expect(await absentEvents(sessionId)).toEqual([noShow.id]);
+});
+
+// ── The collecting session names its seats (issue #1802) ────────────────────
+// The public record of a collecting session carries the seated members and the
+// ones still to file, from the same frozen roster publish counts.
+async function servedSession(sessionId: string) {
+  const url = new URL(`http://x/api/swarm/sessions/${sessionId}`);
+  const r = await handleSwarm(new Request(url), url);
+  expect(r?.status).toBe(200);
+  return (r!.body as any).session;
+}
+
+test("a collecting session names its seated members, and a filed member is not still to file", async () => {
+  const subjectId = await epochSubject("seated", 3600);
+  const filer = await activeMember("seat-filer");
+  const waiting1 = await activeMember("seat-waiting-1");
+  const waiting2 = await activeMember("seat-waiting-2");
+  const excused = await activeMember("seat-excused");
+
+  const { sessionId, date } = await openedEpoch(subjectId);
+  expect((await admin.rosterExcuseAdmin(sessionId, excused.id, admin.ADMIN_ACTOR, { force: true })).status).toBe(200);
+  await submit(filer, date, subjectId);
+
+  const session = await servedSession(sessionId);
+  expect(session.state).toBe("collecting");
+  const handles = new Map(
+    (await sql<{ id: string; handle: string }[]>`SELECT id, handle FROM swarm_members`).map((r) => [r.id, r.handle]),
+  );
+  const h = (m: { id: string }) => handles.get(m.id)!;
+  expect(session.seated.map((s: any) => s.handle).sort()).toEqual([h(filer), h(waiting1), h(waiting2)].sort());
+  expect(session.stillToFile.map((s: any) => s.handle).sort()).toEqual([h(waiting1), h(waiting2)].sort());
+  expect(session.stillToFile.map((s: any) => s.handle)).not.toContain(h(filer));
+  expect(session.seated.find((s: any) => s.handle === h(filer)).name).toBe("seat-filer");
+  // Handle and display name only: no lens, status or excuse reason.
+  for (const seat of [...session.seated, ...session.stillToFile]) {
+    expect(Object.keys(seat).sort()).toEqual(["handle", "name"]);
+  }
+  // The seated set is the non-excused roster rows, exactly.
+  const roster = (await admin.getSessionRoster(sessionId)).filter((r: any) => r.status !== "excused");
+  expect(session.seated.length).toBe(roster.length);
+
+  // Publish counts the same seats: submitted plus absent equals the seated count.
+  const seatedCount = session.seated.length;
+  const rollup = await turnOverAndAggregate(subjectId, sessionId);
+  expect(rollup.quorum.submitted + rollup.quorum.absent).toBe(seatedCount);
+  expect(rollup.quorum.submitted + rollup.absent.length).toBe(seatedCount);
+  await setJudgeMode("off");
+  const finalized = await ic.finalizeEpoch(sessionId);
+  expect(finalized.ok, JSON.stringify(finalized)).toBe(true);
+
+  // A published session reads as it did before: no seat fields.
+  const published = await servedSession(sessionId);
+  expect(published.state).toBe("published");
+  expect("seated" in published).toBe(false);
+  expect("stillToFile" in published).toBe(false);
+  const rec = published.swarmRecommendation;
+  expect(rec.quorum.submitted + rec.quorum.absent).toBe(seatedCount);
 });
 
 // ── The smoke/e2e (openSession) path — the shape that filed #501 ────────────

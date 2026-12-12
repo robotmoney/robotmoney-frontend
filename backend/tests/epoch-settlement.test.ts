@@ -285,11 +285,16 @@ test("enforce: after the deadline with no consensus, no_consensus publishes and 
   expect(beforeCounts.receipts).toBe(0);
   expect(beforeCounts.judgements).toBe(0);
 
-  // The session row: ONLY the publish columns moved. The aggregate — the
-  // rollup and its prose — is published unchanged, with no judge block.
+  // The session row: ONLY the publish columns moved, plus the hold (issue
+  // 1805): zero takes is below the minimum, so the recommendation gains `held`
+  // and nothing else. The aggregate — the rollup and its prose — is published
+  // otherwise unchanged, with no judge block.
   const s = await sessionRow(sessionId);
   const changed = Object.keys(s).filter((k) => JSON.stringify(s[k]) !== JSON.stringify(beforeRow[k])).sort();
-  expect(changed).toEqual(["judging_outcome", "published_at", "state", "version"]);
+  expect(changed).toEqual(["judging_outcome", "published_at", "state", "swarm_recommendation", "version"]);
+  const { held, ...rest } = s.swarm_recommendation as Record<string, unknown>;
+  expect(held).toEqual({ submitted: 0, minimum: 3 });
+  expect(rest).toEqual(beforeRow.swarm_recommendation as Record<string, unknown>);
   expect(s.state).toBe("published");
   expect(s.judging_outcome).toBe("no_consensus");
   expect(s.consensus_recorded_at).toBeNull();

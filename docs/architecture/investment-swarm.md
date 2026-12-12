@@ -154,8 +154,11 @@ and records `judged` only as its outcome ([D71](../decisions.md#d71), §9.7).
   a retry or a stale timer never closes the successor (§4.3). Only the
   scheduler turns an epoch over; there is no operator early turnover, and the
   operator admin token is refused on every epoch lifecycle route
-  ([D55](../decisions.md#d55)). Only an admin deactivates a subject, as a
-  subject edit; the scheduler never does. The deactivation closes no epoch:
+  ([D55](../decisions.md#d55)). The scheduler never deactivates a subject.
+  On production the deactivation ships as a migration that sets the subject's
+  `status` to `inactive` ([D66](../decisions.md#d66); the first is issue
+  1830's, which leaves only the model portfolio convening); on an ephemeral
+  stack it is an admin subject edit. Either way it closes no epoch:
   the open window runs to its close, the scheduler's turnover at that boundary
   opens no successor, and the scheduler settles the closed epoch (§4.5).
 - **Settlement** of N is independent of N+1's window and of every other
@@ -168,6 +171,19 @@ and records `judged` only as its outcome ([D71](../decisions.md#d71), §9.7).
   and is one of `judged`, `no_consensus`, `not_judged`. It is recorded on the session
   separately from the lifecycle state, which ends at `published` in every case.
   Nothing is fabricated for a missing consensus.
+- **Held below the minimum** (issue 1805). When finalize publishes a session
+  with fewer final signed takes than the minimum in force for it, the session
+  is **held**: its recommendation records `held: { submitted, minimum }` (for
+  example "2 of 3") and carries no swarm average, so `weights` is absent. The
+  minimum in force is the `release_safety.min_takes` the drawn judgement was
+  formed under, or today's `swarm_judge_config.min_takes` when no judgement
+  reached the session. The takes stay public, signed and verifiable. A held
+  session is never advice: no reader takes it as the subject's latest
+  recommendation, and it owes no consensus receipt (the receipt is refused
+  `session_held`, an expected refusal), so neither the missing-receipt alert
+  nor the standing check R8.i reports it. The judging outcome is decided as
+  before and is independent of the hold. Sessions published before this rule
+  are served unchanged; nothing relabels them.
 - **Recovery.** The scheduler is either provably current (live stream, no
   sequence gap) or rebuilding from a full read; a missed boundary fires once
   on rebuild, never replayed into the past (§§3, 6).

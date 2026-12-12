@@ -29,6 +29,7 @@ import {
   appendBriefRevision,
   applyOpinion,
   buildBriefBody,
+  holdThinSession,
   IN_HOUSE_OPERATOR,
   IN_HOUSE_SEAT_HANDLES,
   recordAbsencesTx,
@@ -1078,6 +1079,9 @@ export type FinalizeResult = {
  *   at or after it, with none    : outcome `no_consensus`, nothing made up;
  *   mode `off`                   : outcome `not_judged`.
  *
+ * Whatever the outcome, a session with fewer final takes than its minimum is
+ * HELD before it publishes (`domain.holdThinSession`, issue 1805).
+ *
  * ONE CLOCK READING (§4.2). `readPresent` is read once, on the locked row, and
  * reused for the deadline test (inclusive: finalize is accepted AT the
  * deadline), for the draw's `drawn_at` and for `published_at`.
@@ -1188,6 +1192,11 @@ export async function finalizeEpoch(sessionId: string): Promise<FinalizeResult |
         }
       }
     }
+
+    // HELD (issue 1805): fewer final takes than the minimum in force, and the
+    // session records it and publishes no swarm average. After the draw, so a
+    // judged session is held against the minimum its judgement was formed under.
+    await holdThinSession(tx, sessionId);
 
     await on(tx, publishSession)`UPDATE swarm_sessions
                 SET state = 'published',
