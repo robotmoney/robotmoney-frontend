@@ -49,6 +49,18 @@ const framework = () => ({
     { key: "hard-assets", label: "Hard Assets", items: [{ label: "Gold", targetPct: 100 }] },
   ],
   asOf: "2026-11-04",
+  // The record of applied target changes (#1786), oldest first: 95/5/0/0
+  // from 2 Jun, then 50/7/29/14 from 4 Nov, which no session applied.
+  changes: [
+    { effectiveDate: "2026-06-02", weights: { "defi-yield": 95, "agent-tokens": 5, "protocol-tokens": 0, rwa: 0 }, from: null, signer: "seed", sessionId: null },
+    {
+      effectiveDate: "2026-11-04",
+      weights: { "defi-yield": 50, "protocol-tokens": 7, rwa: 29, "hard-assets": 14 },
+      from: { "defi-yield": 95, "agent-tokens": 5, "protocol-tokens": 0, rwa: 0 },
+      signer: "migration 0129",
+      sessionId: null,
+    },
+  ] as unknown[],
   source: "live",
   managed: true,
 });
@@ -251,7 +263,7 @@ test("the facts strip reads the latest session, its advice and its regime", asyn
   await expect(fact(page, "Inception").locator("b")).toHaveText("Jun 2, 2026");
 });
 
-test("target history steps between the changes the briefs record, with the judge's advice over it", async ({ page }) => {
+test("target history steps between the changes the served record holds, with the judge's advice over it", async ({ page }) => {
   await stub(page);
   await page.route("**/api/dashboards/regime-snapshots**", (route) => route.fulfill({
     status: 200, contentType: "application/json",
@@ -295,14 +307,15 @@ test("target history steps between the changes the briefs record, with the judge
 
   // Each change is a date tab with a rule through the bands. No change opens
   // under its row (David, 9 Dec 2026): a tab or a row marks the change, and
-  // the row's day links to the session that shows it in full.
+  // the row's day links to the session that applied it, when one did.
   const marks = hist.locator(".mpf__mark");
   await expect(marks).toHaveText(["Jun 2", "Nov 4"]);
   await expect(hist.locator('.mpf__mark[aria-pressed="true"]')).toHaveCount(0);
   await expect(page.locator(".mpf__chg, .mpf__detailrow, .mpf__rowpick")).toHaveCount(0);
   const nov4 = hist.locator(".mpf__changes tr.mpf__chgrow").filter({ hasText: "Nov 4, 2026" });
   await expect(nov4.locator("td.q")).toHaveText(["50.0%", "–", "7.0%", "29.0%", "14.0%"]);
-  await expect(nov4.locator("th a")).toHaveAttribute("href", /^\/swarm\//);
+  // Set by migration 0129, not by a session: nothing to link to.
+  await expect(nov4.locator("th a")).toHaveCount(0);
   await nov4.locator("td").first().click();
   await expect(nov4).toHaveClass(/is-on/);
   await expect(marks.nth(1)).toHaveAttribute("aria-pressed", "true");
@@ -352,11 +365,11 @@ test("target history steps between the changes the briefs record, with the judge
   // session are gone (David, 4 Dec).
   const rows = hist.locator(".mpf__changes tbody tr");
   await expect(hist.locator(".mpf__changes thead th")).toHaveText([
-    "In force from", "Risk-off assets", "Small Cap Tokens", "Crypto", "US equities", "Gold", /^Regime/,
+    "In force from", "Signed by", "Risk-off assets", "Small Cap Tokens", "Crypto", "US equities", "Gold", /^Regime/,
   ]);
   await expect(rows).toHaveText([
-    /Nov 4, 2026\s*50\.0%\s*–\s*7\.0%\s*29\.0%\s*14\.0%\s*Risk-off\s*$/,
-    /Jun 2, 2026\s*95\.0%\s*5\.0%\s*0\.0%\s*0\.0%\s*–\s*Neutral\s*$/,
+    /Nov 4, 2026\s*Migration 0129\s*50\.0%\s*–\s*7\.0%\s*29\.0%\s*14\.0%\s*Risk-off\s*$/,
+    /Jun 2, 2026\s*Seed\s*95\.0%\s*5\.0%\s*0\.0%\s*0\.0%\s*–\s*Neutral\s*$/,
   ]);
   // A regime is a reading: a round dot in its regime's hue.
   const regDot = await rows.nth(0).locator(".mpf__regcell i").evaluate((e) => [getComputedStyle(e).borderRadius, getComputedStyle(e).backgroundColor]);
@@ -459,7 +472,7 @@ test("the latest data unavailable: the last good data stays, with Try again", as
   await expect(note).toHaveCount(0);
 });
 
-test("the sessions down: history and changes say so, never a partial record", async ({ page }) => {
+test("the sessions down: the history and the changes still read the served record (#1786)", async ({ page }) => {
   await stub(page, { rows: null });
   await page.goto("/index.html");
   await page.evaluate(() => localStorage.removeItem("rm.model-portfolio.v1"));
@@ -467,12 +480,75 @@ test("the sessions down: history and changes say so, never a partial record", as
   await expect(page.locator(".mpf__targets tbody tr").first()).toBeVisible();
   await expect(page.locator(".mpf__status--row")).toContainText("The latest data could not be loaded.");
   const hist = page.locator("#history");
+  await hist.locator(".rm-chip", { hasText: "Since inception" }).click();
+  await expect(hist.locator(".mpf__mark")).toHaveText(["Jun 2", "Nov 4"]);
+  await expect(hist.locator(".mpf__changes tbody tr")).toHaveCount(2);
+  await expect(fact(page, "Inception").locator("b")).toHaveText("Jun 2, 2026");
+});
+
+test("no record served: history and changes say so, never a record derived from the briefs (#1786)", async ({ page }) => {
+  await stub(page, { dto: { ...framework(), changes: [] } });
+  await page.goto("/index.html");
+  await page.evaluate(() => localStorage.removeItem("rm.model-portfolio.v1"));
+  await navigate(page, "/model-portfolio");
+  await expect(page.locator(".mpf__targets tbody tr").first()).toBeVisible();
+  const hist = page.locator("#history");
   await expect(hist.locator(".rm-nodata")).toContainText("The target history could not be loaded");
   await expect(hist.locator(".rm-nodata .rr-btn")).toHaveText("Try again");
   await expect(hist.locator(".mpf__mark")).toHaveCount(0);
   await expect(hist.locator(".mpf__changes tbody tr")).toHaveText(["The changes could not be loaded"]);
   await expect(page.locator("section.mpf")).not.toContainText("First targets");
   await expect(fact(page, "Inception").locator("b")).toHaveText("–");
+});
+
+test("a two-entry record: the history, the change rows, the markers and the date in force show both, with their signers (#1786)", async ({ page }) => {
+  const sessionId = "8f0d6c21-4a5e-4a1c-9f2b-7c1de2a41201";
+  const dto = {
+    ...framework(),
+    asOf: "2026-12-01",
+    strategy: [
+      { label: "Conservative DeFi Yield", targetPct: 55 },
+      { label: "Protocol Tokens", targetPct: 7 },
+      { label: "Real World Assets", targetPct: 29 },
+      { label: "Hard Assets", targetPct: 9 },
+    ],
+    changes: [
+      { effectiveDate: "2026-11-04", weights: { "defi-yield": 50, "protocol-tokens": 7, rwa: 29, "hard-assets": 14 }, from: null, signer: "migration 0129", sessionId: null },
+      {
+        effectiveDate: "2026-12-01",
+        weights: { "defi-yield": 55, "protocol-tokens": 7, rwa: 29, "hard-assets": 9 },
+        from: { "defi-yield": 50, "protocol-tokens": 7, rwa: 29, "hard-assets": 14 },
+        signer: "swarm-update",
+        sessionId,
+      },
+    ],
+  };
+  await stub(page, { dto });
+  await open(page);
+  const hist = page.locator("#history");
+  // Under a month long, the record shows whole: one range, already picked.
+  await expect(hist.locator('.rm-chip[aria-pressed="true"]')).toHaveText("Since inception");
+  // The target history: two steps, one band per sleeve held.
+  await expect(hist.locator('.rr-area__svg polygon[data-mark="series"]')).toHaveCount(4);
+  // The markers: one a change, each naming who signed it.
+  const marks = hist.locator(".mpf__mark");
+  await expect(marks).toHaveText(["Nov 4", "Dec 1"]);
+  await expect(marks.nth(0)).toHaveAttribute("aria-label", "Targets set Nov 4, 2026, signed by Migration 0129");
+  await expect(marks.nth(1)).toHaveAttribute("aria-label", "Targets changed Dec 1, 2026, signed by Swarm Update");
+  // The change rows, newest first, each with its signer; the one a session
+  // applied links to that session.
+  const rows = hist.locator(".mpf__changes tbody tr.mpf__chgrow");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText("Dec 1, 2026");
+  await expect(rows.nth(0).locator("td.mpf__signer")).toHaveText("Swarm Update");
+  await expect(rows.nth(0).locator("th a")).toHaveAttribute("href", `/swarm/sessions/${sessionId}`);
+  await expect(rows.nth(1)).toContainText("Nov 4, 2026");
+  await expect(rows.nth(1).locator("td.mpf__signer")).toHaveText("Migration 0129");
+  await expect(rows.nth(1).locator("th a")).toHaveCount(0);
+  // The targets in force since the record's latest change.
+  await expect(fact(page, "Last weights change").locator("b, a").first()).toHaveText("Dec 1, 2026");
+  await expect(page.locator(".mpf__perfempty .rr-empty__t")).toHaveText("Weights in force since Dec 1, 2026");
+  await expect(fact(page, "Inception").locator("b")).toHaveText("Nov 4, 2026");
 });
 
 test("arrow keys on a marker move the selection and the focus together", async ({ page }) => {
@@ -591,7 +667,7 @@ test("on a phone what a sleeve holds folds under its name, a change opens from i
   // No stepping buttons and no change opened under a row (David, 9 Dec
   // 2026): the table fits its column.
   await expect(page.locator(".mpf__step")).toHaveCount(0);
-  await expect(page.locator("#history .mpf__changes thead th:visible")).toHaveText(["In force from", /^Regime/]);
+  await expect(page.locator("#history .mpf__changes thead th:visible")).toHaveText(["In force from", "Signed by", /^Regime/]);
   const tableOverflow = await page.locator("#history .mpf__block > .rr-tablewrap").evaluate((e) => e.scrollWidth - e.clientWidth);
   expect(tableOverflow).toBeLessThanOrEqual(1);
   for (const wrap of await page.locator(".mpf .rr-tablewrap:visible").all()) await expectReachable(wrap);

@@ -9,7 +9,9 @@
 // vault once put a $229 vault inside a "Total AUM" figure.
 //
 // Reads (lib/model-portfolio.js says what each field is):
-//   GET /api/dashboards/allocation   the targets in force and their asOf
+//   GET /api/dashboards/allocation   the targets in force, their asOf, and
+//                                    `changes`: the record of every applied
+//                                    change, its signer and its session (#1786)
 //   GET /api/swarm/sessions          the allocation's published sessions,
 //                                    back to asOf: swarm recommendation, the judge's
 //                                    calls, the regime each was briefed with
@@ -57,6 +59,7 @@ import {
   recordBuckets,
   regimeHue,
   regimeReading,
+  signerLabel,
   stepChange,
   targetRecord,
   targetRows,
@@ -155,8 +158,8 @@ export function registerAllocationView(Alpine) {
     // Target changes table; null until read.
     regimeDays: /** @type {[string, string][] | null} */ (null),
     // The sessions answered once (this visit, or the copy saved in this
-    // browser). The target record is derived from them, never from the
-    // targets alone: a partial record would read as the whole history.
+    // browser): the swarm recommendation, the judge's calls and the regime.
+    // The target record is the allocation route's own (record()).
     sessionsLoaded: false,
     // The views the newest swarm recommendation averages, those with
     // weights, read from its session's record: { id, count, only }.
@@ -215,7 +218,13 @@ export function registerAllocationView(Alpine) {
     // ── what is known ─────────────────────────────────────────────────────
     ready() { return !!this.dto; },
     failed() { return !this.loading && !this.dto; },
-    asOf() { return this.dto?.asOf ? String(this.dto.asOf).slice(0, 10) : null; },
+    // The day the targets in force took effect: the record's latest change,
+    // else the served asOf.
+    asOf() {
+      const r = this.record();
+      const last = r.length ? r[r.length - 1].date : null;
+      return last ?? (this.dto?.asOf ? String(this.dto.asOf).slice(0, 10) : null);
+    },
     rows() { return targetRows(this.dto); },
     latest() { return this.sessions[0] ?? null; },
     averaged() { return latestWithAverage(this.sessions); },
@@ -335,11 +344,13 @@ export function registerAllocationView(Alpine) {
     changedScale() { return diffScale((this.changed()?.rows ?? []).map((r) => r.diff)); },
 
     // ── target history ────────────────────────────────────────────────────
-    // The applied targets, derived from the sessions' briefs (targetRecord).
+    // The applied targets: the record the allocation route serves (targetRecord).
     record() {
-      if (!this.sessionsLoaded) return [];
-      return memo(cache, "record", [this.sessions, this.dto], () => targetRecord(this.sessions, this.dto));
+      if (!this.dto) return [];
+      return memo(cache, "record", [this.dto], () => targetRecord(this.dto));
     },
+    // Who signed a change, as the page words it.
+    signerOf(/** @type {any} */ c) { return signerLabel(c?.signer); },
     // The date the first targets on record took effect.
     inception() { return this.record()[0]?.date ?? null; },
     recordBuckets,
@@ -488,11 +499,10 @@ export function registerAllocationView(Alpine) {
       const on = shown.some((c) => c.i === this.selected) ? this.selected : shown[shown.length - 1]?.i;
       return i === on ? 0 : -1;
     },
-    // Where a change is shown in full: the session whose Update made it, else
-    // the first session briefed with those weights. None for weights no
-    // session has been handed yet.
+    // Where a change is shown in full: the session the record says applied
+    // it. None for a change no session made.
     changeHref(/** @type {any} */ c) {
-      return changeSession(this.sessions, c?.date, c?.weights)?.href ?? c?.session?.href ?? null;
+      return c?.session?.href ?? null;
     },
     // The changes table: newest first.
     tableBuckets() { return recordBuckets(this.record()); },

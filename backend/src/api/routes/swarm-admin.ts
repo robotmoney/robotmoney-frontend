@@ -80,6 +80,9 @@ const EXPECTED_RECEIPT_REFUSALS = new Set([
   // Judging was requested and no eligible consensus was recorded by the
   // deadline: §4.4 publishes the session with no certificate, by design.
   "no_consensus",
+  // Fewer final takes than the minimum: finalize held the session (issue
+  // 1805), it published no swarm average, and no receipt is owed for it.
+  "session_held",
   // Judgements are on file but none reached the session: the session published
   // with no drawn judgement (`no_consensus`, or judging `off`), or the answers
   // came after publication (late evidence). A DRAWN session is not here: see

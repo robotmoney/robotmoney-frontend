@@ -17,7 +17,8 @@ CSV/JSON, Upstash Redis (comments), and GitHub-as-DB (swarm). Full schema in
 `backend/migrations/`; the groups:
 
 - **Backends**: `comments`; the single-row `allocation_framework` (shared by
-  the allocation dashboard and the IC); and the swarm tables, which the schema
+  the allocation dashboard and the IC), with `allocation_target_changes`, the
+  append-only record of every applied change to it (issue 1786); and the swarm tables, which the schema
   snapshot (`backend/schema/snapshot.sql`) declares as `swarm_members`,
   `swarm_member_keys`, `swarm_member_avatars`, `swarm_applications`,
   `swarm_claim_challenges`, `swarm_waitlist`, `swarm_subjects`,

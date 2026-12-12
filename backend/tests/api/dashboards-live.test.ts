@@ -518,12 +518,66 @@ test("allocation: with the row absent, getAllocation falls back to the swarm see
     expect(r.strategy.find((s) => s.label === "Conservative DeFi Yield")!.targetPct).toBe(50);
   } finally {
     // Restore the swarm seed row (id=1) exactly as db/seed.ts wrote it.
-    await fixtureDb`
-      INSERT INTO allocation_framework (id, asof, vault_contract, buckets)
-      VALUES (1, ${ALLOCATION_FRAMEWORK_SEED.asof}, ${ALLOCATION_FRAMEWORK_SEED.vault_contract},
-              ${fixtureDb.json(jsonValue(ALLOCATION_FRAMEWORK_SEED.buckets))})
-      ON CONFLICT (id) DO NOTHING
-    `;
+    // Signed, as every write of the targets in force must be (migration 0140).
+    await fixtureDb.begin(async (tx) => {
+      await tx`SELECT set_config('rm.target_change_signer', 'seed', true)`;
+      await tx`
+        INSERT INTO allocation_framework (id, asof, vault_contract, buckets)
+        VALUES (1, ${ALLOCATION_FRAMEWORK_SEED.asof}, ${ALLOCATION_FRAMEWORK_SEED.vault_contract},
+                ${tx.json(jsonValue(ALLOCATION_FRAMEWORK_SEED.buckets))})
+        ON CONFLICT (id) DO NOTHING
+      `;
+    });
+    resetCaches();
+  }
+});
+
+test("allocation: `changes` serves the record of applied target changes oldest first, each with the weights it replaced, its signer and its session (issue 1786)", async () => {
+  await fixtureDb`INSERT INTO swarm_subjects (id, status, name) VALUES ('atc-1786', 'active', 'atc') ON CONFLICT (id) DO NOTHING`;
+  const [{ id: sessionId }] = await fixtureDb<{ id: string }[]>`
+    INSERT INTO swarm_sessions (subject_id, subject_name, state) VALUES ('atc-1786', 'atc', 'scheduled')
+    RETURNING id::text AS id`;
+  const before = await fixtureDb<{ asof: string; buckets: unknown }[]>`SELECT asof::text AS asof, buckets FROM allocation_framework WHERE id = 1`;
+  const changed = ALLOCATION_FRAMEWORK_SEED.buckets.map((b) => ({
+    ...b,
+    target_weight: b.id === "conservative_defi_yield" ? 0.55 : b.id === "hard_assets" ? 0.09 : b.target_weight,
+  }));
+  const write = async (asof: string, buckets: unknown, signer: string, session?: string) =>
+    fixtureDb.begin(async (tx) => {
+      await tx`SELECT set_config('rm.target_change_signer', ${signer}, true)`;
+      if (session) await tx`SELECT set_config('rm.target_change_session', ${session}, true)`;
+      await tx`UPDATE allocation_framework SET asof = ${asof}, buckets = ${tx.json(jsonValue(buckets))} WHERE id = 1`;
+    });
+  try {
+    await write("2099-12-01", changed, "swarm-update", sessionId);
+    resetCaches();
+    const r = await getAllocation();
+    const changes = r.changes;
+    expect(changes.length).toBeGreaterThanOrEqual(2);
+    // Oldest first.
+    const dates = changes.map((c) => c.effectiveDate);
+    expect([...dates].sort()).toEqual(dates);
+    for (const c of changes) expect(Object.keys(c).sort()).toEqual(["effectiveDate", "from", "sessionId", "signer", "weights"]);
+    // The first entry is the seed's, with nothing before it and no session.
+    expect(changes[0]).toEqual({
+      effectiveDate: ALLOCATION_FRAMEWORK_SEED.asof,
+      weights: { "defi-yield": 50, "protocol-tokens": 7, rwa: 29, "hard-assets": 14 },
+      from: null,
+      signer: "seed",
+      sessionId: null,
+    });
+    // Each later entry carries the weights of the one before it.
+    for (let i = 1; i < changes.length; i++) expect(changes[i]!.from).toEqual(changes[i - 1]!.weights);
+    expect(changes[changes.length - 1]).toEqual({
+      effectiveDate: "2099-12-01",
+      weights: { "defi-yield": 55, "protocol-tokens": 7, rwa: 29, "hard-assets": 9 },
+      from: { "defi-yield": 50, "protocol-tokens": 7, rwa: 29, "hard-assets": 14 },
+      signer: "swarm-update",
+      sessionId,
+    });
+  } finally {
+    // The row as it was; the record keeps every change, this one included.
+    await write(before[0]!.asof, before[0]!.buckets, "test");
     resetCaches();
   }
 });

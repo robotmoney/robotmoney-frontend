@@ -661,7 +661,7 @@ around it is tolerated):
   "disagreements": [
     { "topic": "…", "positions": [{ "member_id": "<from the takes>", "view": "…" }], "what_settles": "a checkable future observation" }
   ],
-  "release_safety": { "release": "safe", "concerns": [] }
+  "release_safety": { "release": "hold", "concerns": [{ "text": "…", "about": ["<from the takes>"] }] }
 }
 ```
 
@@ -674,6 +674,10 @@ around it is tolerated):
   advice is `hold` whenever any concern is listed or the session has fewer
   takes than `input.minTakes`; the server adds that thin-support concern
   itself.
+- Each concern is `{ "text", "about" }`. `about` lists the `member_id` of
+  every view the concern is about, each from `input.takes`, or is `"session"`
+  for the session as a whole. A plain string concern is still accepted and
+  names no view.
 
 **3. Compute the two hashes.** Both are lowercase sha256 hex.
 - `promptHash`: sha256 of your prompt template, without the session data. It
@@ -753,6 +757,7 @@ is expected and not an error.
 | `422 judgement_refused:weight_like_field:<key>` | the answer names a weight | retry; never send weights |
 | `422 judgement_refused:unknown_member:<id>` | a `member_id` not in the takes | retry |
 | `422 judgement_refused:duplicate_position:<id>` | a member twice in one disagreement | retry |
+| `422 judgement_refused:unknown_concern_member:<id>` | a concern names a `member_id` not in the takes | retry |
 
 A `422` writes nothing, so retry with backoff until `judgingDeadlineAt`.
 
@@ -769,8 +774,9 @@ of these reasons: `empty_response`, `not_json`, `malformed_json`,
 `not_an_object`, `weight_like_field`, `missing_rationale`,
 `missing_disagreements`, `too_many_disagreements`, `malformed_disagreement`,
 `too_many_positions`, `malformed_position`, `unknown_member`,
-`duplicate_position`, `missing_release_safety`, `malformed_release` or
-`malformed_concerns`.
+`duplicate_position`, `missing_release_safety`, `malformed_release`,
+`malformed_concerns`, `malformed_concern`, `malformed_concern_about` or
+`unknown_concern_member`.
 
 **When the model fails.** Submit nothing; never send a placeholder opinion.
 Report it instead, so the operators can see why the session went unjudged:

@@ -257,7 +257,8 @@ describe("v0.5.1 applies 0061 and 0063; 0062 was recorded before it", () => {
     "0137_portfolio_backtests_artifact.sql",
     "0138_vault_subject_rmfund.sql",
     "0139_swarm_member_holdings.sql",
-    "0140_only_model_portfolio_convenes.sql",
+    "0140_allocation_target_changes.sql",
+    "0141_only_model_portfolio_convenes.sql",
   ];
 
   test("the job ledger 0088 created is dropped by a later file, never by deleting 0088 (criterion 105)", () => {

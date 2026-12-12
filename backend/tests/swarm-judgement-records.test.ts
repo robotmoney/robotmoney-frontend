@@ -26,10 +26,12 @@ import { sql } from "../src/db/client.ts";
 import * as admin from "../src/swarm/admin.ts";
 import * as ic from "../src/swarm/domain.ts";
 import { toMember } from "../src/swarm/projections.ts";
+import type { JudgeReleaseSafety } from "../src/swarm/judge.ts";
 import { seedLiveRoster } from "../src/swarm/roster-seed.ts";
 import { handleSwarm } from "../src/api/routes/swarm.ts";
 import { generateKeyPair, signMessage } from "../src/lib/signing.ts";
 import { useCleanDatabasePerTest } from "./support/clean-db.ts";
+import { setJudgeConfig } from "../src/swarm/judge-config.ts";
 import { drawNow, requestJudgingFor, seatJudge, STUB_JUDGE_MODEL, submitSigned, type TestJudge, enforceJudging } from "./support/stub-judge.ts";
 import { ensureProseSubject } from "./support/prose-subject.ts";
 
@@ -98,12 +100,16 @@ async function publish(sessionId: string, random = 0) {
 }
 
 /** Plant a historical judgement row the current writer cannot produce. */
-async function plantHistorical(sessionId: string, o: { mode: "enforce" | "shadow"; applied: boolean; rationale: string }) {
+async function plantHistorical(
+  sessionId: string,
+  o: { mode: "enforce" | "shadow"; applied: boolean; rationale: string; releaseSafety?: JudgeReleaseSafety },
+) {
+  const releaseSafety: JudgeReleaseSafety = o.releaseSafety ?? { release: "safe", thinly_supported: true, take_count: 2, min_takes: 3, concerns: [] };
   const [row] = await sql`
     INSERT INTO swarm_session_judgements
       (session_id, mode, source, model, prompt_hash, inputs_digest, take_count, min_takes, applied, opinion, judged_by)
     VALUES (${sessionId}, ${o.mode}, 'model', 'test/judge', ${"a".repeat(64)}, ${"b".repeat(64)}, 2, 3, ${o.applied},
-            ${sql.json({ rationale: o.rationale, disagreements: [], release_safety: { release: "safe", thinly_supported: true, take_count: 2, min_takes: 3, concerns: [] } })},
+            ${sql.json({ rationale: o.rationale, disagreements: [], release_safety: { ...releaseSafety } } as never)},
             ${IN_HOUSE})
     RETURNING id`;
   return String(row!.id);
@@ -262,6 +268,73 @@ test("a session's public judgements: enforce, applied and published only, one pe
   expect((await sessionJudgements("not-a-uuid")).status).toBe(404);
 });
 
+// ── a stored advice is served as stored (issue 1771, D101) ─────────────────
+
+test("a judgement stored under the old release rule is served with its stored advice, not re-derived", async () => {
+  const j = await seatJudge({ prefix: "stored_advice" });
+  const s = await judging("stored_advice");
+  // Before D101 a model `safe` with a concern was stored as `hold`. Under the
+  // new rule the same answer would read `safe`; the stored row must not move.
+  const oldRule: JudgeReleaseSafety = {
+    release: "hold", thinly_supported: false, take_count: 3, min_takes: 3,
+    concerns: ["one dissent unresolved"],
+  };
+  const planted = await plantHistorical(s.sessionId, {
+    mode: "enforce", applied: true, rationale: "I recommend releasing.", releaseSafety: oldRule,
+  });
+  await judgeWith(j, s.sessionId, "A seated judge's opinion.");
+  await publish(s.sessionId);
+
+  const stored = (await sql`SELECT opinion FROM swarm_session_judgements WHERE id = ${planted}`)[0] as any;
+  expect(stored.opinion.release_safety).toEqual(oldRule);
+  const byId = await judgementById(planted);
+  expect(byId.status).toBe(200);
+  expect(byId.body.releaseSafety).toEqual(oldRule);
+  const listed = (await sessionJudgements(s.sessionId)).body.judgements.find((x: any) => x.id === planted);
+  expect(listed.releaseSafety).toEqual(oldRule);
+});
+
+// ── concerns name the views they are about (issue 1803) ────────────────────
+
+test("a legacy judgement's string concerns read back unchanged, naming no member, beside an attributed one (issue 1803)", async () => {
+  const j = await seatJudge({ prefix: "concern_about" });
+  const s = await judging("concern_about");
+
+  // A row written before attribution: plain string concerns.
+  const legacy = { release: "hold", thinly_supported: true, take_count: 2, min_takes: 3,
+    concerns: ["Thinly supported: 2 takes submitted, below the minimum of 3 for this session.", "a legacy concern"] };
+  const [row] = await sql`
+    INSERT INTO swarm_session_judgements
+      (session_id, mode, source, model, prompt_hash, inputs_digest, take_count, min_takes, applied, opinion, judged_by)
+    VALUES (${s.sessionId}, 'enforce', 'model', 'test/judge', ${"a".repeat(64)}, ${"b".repeat(64)}, 2, 3, true,
+            ${sql.json({ rationale: "Written before attribution.", disagreements: [], release_safety: legacy })}, ${IN_HOUSE})
+    RETURNING id`;
+  const legacyId = String(row!.id);
+
+  // A judge that names the views: one concern about both takes.
+  const takers = (await ic.judgeInputFromFrozen((await ic.loadFrozenTakeSet(s.sessionId))!, 3)).takes.map((t) => t.member_id);
+  expect(takers.length).toBe(2);
+  const raw = JSON.stringify({
+    rationale: "Both views lean on one print.", disagreements: [],
+    release_safety: { release: "hold", concerns: [{ text: "Both lean on one print.", about: takers }] },
+  });
+  const submitted = await submitSigned(j, s.sessionId, raw);
+  expect(submitted.ok, JSON.stringify(submitted)).toBe(true);
+  await publish(s.sessionId);
+
+  const legacyRead = await judgementById(legacyId);
+  expect(legacyRead.status).toBe(200);
+  expect(legacyRead.body.releaseSafety).toEqual(legacy);
+
+  const list = (await sessionJudgements(s.sessionId)).body.judgements as any[];
+  const attributed = list.find((x) => x.judgedBy === j.id);
+  expect(attributed.releaseSafety.concerns).toEqual([
+    { text: "Thinly supported: 2 takes submitted, below the minimum of 3 for this session.", about: "session" },
+    { text: "Both lean on one print.", about: takers },
+  ]);
+  expect(list.find((x) => x.id === legacyId).releaseSafety).toEqual(legacy);
+});
+
 test("a judgement on a weights session says its recommendation set weights: its call has a target to update", async () => {
   const subjectId = rid("weights");
   await ic.ensureSubject(subjectId, "weights subject");
@@ -275,6 +348,9 @@ test("a judgement on a weights session says its recommendation set weights: its 
   ];
   for (const voter of [await member("wv_a"), await member("wv_b")]) await submit(voter, date, subjectId, "a weighted take", weights);
   await enforceJudging();
+  // Two takes: a minimum of 2 keeps the session from being held (issue 1805),
+  // which would withhold the weights this test is about.
+  await setJudgeConfig({ minTakes: 2 });
   await ic.closeWindow(session.id);
   await ic.aggregateSession(session.id);
   expect((await recOf(String(session.id))).type).toBe("bucket_weights");

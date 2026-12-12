@@ -96,7 +96,7 @@ const LATEST_TAKES = [
 ];
 const LIVE_TAKES = [take("l1", ROSTER[0], "cautious", [0.5, 0.07, 0.29, 0.14], "2026-11-30T13:00:00Z"), take("l2", ROSTER[2], "neutral", [0.52, 0.06, 0.28, 0.14], "2026-11-30T13:05:00Z")];
 
-async function stub(page: Page, list: { fail?: () => "503" | "empty" | ""; live?: boolean; rows?: Row[]; liveTakes?: unknown[] } = {}) {
+async function stub(page: Page, list: { fail?: () => "503" | "empty" | ""; live?: boolean; rows?: Row[]; liveTakes?: unknown[]; allocation?: unknown } = {}) {
   const rows = list.rows ?? ROWS;
   await page.route("**/api/**", (route: Route) => {
     const u = new URL(route.request().url());
@@ -112,7 +112,7 @@ async function stub(page: Page, list: { fail?: () => "503" | "empty" | ""; live?
     if (u.pathname === `/api/swarm/sessions/${ROWS[0].id}`) return json({ session: rows[0], takes: LATEST_TAKES });
     if (u.pathname === `/api/swarm/sessions/${LIVE_ID}`) return json({ session: LIVE, takes: list.liveTakes ?? LIVE_TAKES });
     if (u.pathname === "/api/swarm/members") return json({ members: ROSTER });
-    if (u.pathname === "/api/dashboards/allocation") return json(ALLOCATION);
+    if (u.pathname === "/api/dashboards/allocation") return json(list.allocation ?? ALLOCATION);
     return json({ error: "not stubbed" }, 404);
   });
 }
@@ -126,7 +126,7 @@ function collectErrors(page: Page): string[] {
   return errors;
 }
 
-async function open(page: Page, opts: { live?: boolean } = {}) {
+async function open(page: Page, opts: { live?: boolean; allocation?: unknown } = {}) {
   await stub(page, opts);
   await page.goto("/index.html");
   await navigate(page, PATH);
@@ -526,3 +526,36 @@ for (const mode of ["503", "empty"] as const) {
     await expect(page.locator(".sma__readerr")).toHaveCount(0);
   });
 }
+
+// The record of applied target changes the allocation route serves (#1786):
+// each change is a rule through the session history's bands and a line in the
+// lane under it, naming the day and who signed it.
+test("the session history marks each applied target change from the served record, with its signer", async ({ page }) => {
+  const sessionId = ROWS[9].id as string;
+  const allocation = {
+    ...ALLOCATION,
+    asOf: "2026-11-20",
+    changes: [
+      { effectiveDate: "2026-11-04", weights: { "defi-yield": 50, "protocol-tokens": 7, rwa: 29, "hard-assets": 14 }, from: null, signer: "migration 0129", sessionId: null },
+      {
+        effectiveDate: "2026-11-20",
+        weights: { "defi-yield": 52, "protocol-tokens": 5, rwa: 28, "hard-assets": 15 },
+        from: { "defi-yield": 50, "protocol-tokens": 7, rwa: 29, "hard-assets": 14 },
+        signer: "swarm-update",
+        sessionId,
+      },
+    ],
+  };
+  await open(page, { live: false, allocation });
+  const history = page.locator("#history");
+  await history.locator(".rm-chip", { hasText: "Since inception" }).click();
+  const rules = history.locator(".mpf__rule[data-target-change]");
+  await expect(rules).toHaveCount(2);
+  await expect(rules.nth(0)).toHaveAttribute("title", "Targets set Nov 4, 2026, signed by Migration 0129");
+  await expect(rules.nth(1)).toHaveAttribute("title", "Targets changed Nov 20, 2026, signed by Swarm Update");
+  const lane = history.locator("[data-target-change-mark]");
+  await expect(lane).toHaveText(["Targets Nov 4, Migration 0129", "Targets Nov 20, Swarm Update"]);
+  // In date order, left to right.
+  const [a, b] = await Promise.all([0, 1].map((i) => rules.nth(i).evaluate((e) => e.getBoundingClientRect().left)));
+  expect(a).toBeLessThan(b);
+});

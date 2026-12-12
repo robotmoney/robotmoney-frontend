@@ -350,8 +350,10 @@ test("a judgement signed over a DIFFERENT take set is refused as stale — the d
   expect(await judgementCount(session.id)).toBe(0);
 });
 
-test("JUDGE_PROMPT_HASH equals the value v0.5.1 to v0.5.4 recorded (one position per member per disagreement)", () => {
-  expect(JUDGE_PROMPT_HASH).toBe("7765d57eede1ce88906fa4f44944351caec7d94cccc77db50efe0573317a3beb");
+// v0.5.1 to v0.5.4 recorded 7765d57e… (one position per member per
+// disagreement). Issue 1803 moved it: each concern names the views it is about.
+test("JUDGE_PROMPT_HASH equals the value recorded since each concern names its views (issue 1803)", () => {
+  expect(JUDGE_PROMPT_HASH).toBe("34f570e0336bce83cb2659842462a2d748512a5570b8464173d71fa6a59b0e2a");
 });
 
 test("promptHash pins the instructions and inputsDigest pins exactly the takes and brief consumed", async () => {
@@ -591,10 +593,39 @@ test("a two-take session is flagged thinly supported even when the model says it
   expect(safety.release).toBe("hold");
   expect(safety.take_count).toBe(2);
   expect(safety.min_takes).toBe(3);
-  expect(safety.concerns[0]).toContain("Thinly supported");
+  // About the whole session, not any one view (issue 1803).
+  expect(safety.concerns[0].text).toContain("Thinly supported");
+  expect(safety.concerns[0].about).toBe("session");
   expect(Number(row.min_takes)).toBe(3);
   expect(Number(row.take_count)).toBe(2);
   expect((await recOf(session.id)).release_safety.thinly_supported).toBe(true);
+});
+
+test("a submitted judgement's concerns name the views they are about, plain strings still land, and a stranger is refused (issue 1803)", async () => {
+  const { session, members } = await judgingSession("judge-concern-about");
+  const judge = await seatJudge();
+  const [a, b] = [members[0]!.id, members[1]!.id];
+  const answer = (concerns: unknown[]) => JSON.stringify({ ...JSON.parse(goodAnswer(a, b, "hold")), release_safety: { release: "hold", concerns } });
+
+  // A concern about a member outside the take set is refused, and nothing is written.
+  const refused = await refusedJudgement(judge, session.id, answer([{ text: "x", about: ["not-a-member"] }]));
+  expect(refused).toMatchObject({ status: 422, error: "judgement_refused:unknown_concern_member:not-a-member" });
+
+  // Attributed concerns and a legacy string, side by side, served as written.
+  const result = await submitSigned(judge, session.id, answer([
+    { text: "  Both bulls lean on one print.  ", about: [a, b] },
+    { text: "The brief went unanswered.", about: "session" },
+    "A legacy concern.",
+  ]));
+  expect(result.ok, JSON.stringify(result)).toBe(true);
+  expect((await drawNow(session.id)).ok).toBe(true);
+  const expected = [
+    { text: "Both bulls lean on one print.", about: [a, b] },
+    { text: "The brief went unanswered.", about: "session" },
+    "A legacy concern.",
+  ];
+  expect((await latestRow(session.id)).opinion.release_safety.concerns).toEqual(expected);
+  expect((await recOf(session.id)).release_safety.concerns).toEqual(expected);
 });
 
 // ── 5. Stance-only takes (issue #773) ───────────────────────────────────────
@@ -1555,6 +1586,90 @@ test("parseJudgeResponse accepts a fenced answer and refuses an over-long or emp
   expect(() => parseJudgeResponse("", input)).toThrow("empty_response");
   const longRationale = JSON.stringify({ rationale: "x".repeat(5000), disagreements: [], release_safety: { release: "safe", concerns: [] } });
   expect(() => parseJudgeResponse(longRationale, input)).toThrow("missing_rationale");
+});
+
+test("the published advice is the judge's own call: concerns ride beside it, only thin support overrides it (issue 1771, D101)", () => {
+  const take = (id: string) => ({ member_id: id, member_name: id.toUpperCase(), revision: 1, stance: "bullish", confidence: 0.5, body: "b" });
+  const input: JudgeInput = {
+    sessionId: "s", date: "2026-11-25", subjectId: "subj", subjectLabel: "Subj",
+    brief: null, minTakes: 3, byStance: {}, meanConfidence: null, regimeSummary: null,
+    takes: [take("a"), take("b"), take("c")],
+  };
+  const answer = (release: "safe" | "hold", concerns: string[]) =>
+    JSON.stringify({ rationale: "I recommend releasing.", disagreements: [], release_safety: { release, concerns } });
+
+  // `safe` with concerns, at the minimum: safe, every concern kept in order.
+  const safe = parseJudgeResponse(answer("safe", ["one dissent unresolved", "brief only partly addressed"]), input).release_safety;
+  expect(safe).toEqual({
+    release: "safe", thinly_supported: false, take_count: 3, min_takes: 3,
+    concerns: ["one dissent unresolved", "brief only partly addressed"],
+  });
+
+  // `hold` stays hold; with no concern it carries the withheld-release sentence.
+  const heldBare = parseJudgeResponse(answer("hold", []), input).release_safety;
+  expect(heldBare.release).toBe("hold");
+  expect(heldBare.thinly_supported).toBe(false);
+  expect(heldBare.concerns).toEqual([{ text: "Judge withheld release without naming a specific concern.", about: "session" }]);
+  const heldNamed = parseJudgeResponse(answer("hold", ["takes contradict"]), input).release_safety;
+  expect(heldNamed).toMatchObject({ release: "hold", concerns: ["takes contradict"] });
+
+  // Below the minimum: hold, thin, the thin concern first, whatever the model said.
+  const thinInput: JudgeInput = { ...input, takes: [take("a"), take("b")] };
+  const thin = parseJudgeResponse(answer("safe", ["one dissent unresolved"]), thinInput).release_safety;
+  expect(thin.release).toBe("hold");
+  expect(thin.thinly_supported).toBe(true);
+  expect(thin.concerns[0]).toEqual({ text: "Thinly supported: 2 takes submitted, below the minimum of 3 for this session.", about: "session" });
+  expect(thin.concerns.slice(1)).toEqual(["one dissent unresolved"]);
+});
+
+test("parseJudgeResponse reads each concern's members, or the whole session, and refuses a member outside the take set (issue 1803)", () => {
+  const take = (id: string) => ({ member_id: id, member_name: id.toUpperCase(), revision: 1, stance: "bullish", confidence: 0.5, body: "b" });
+  const input: JudgeInput = {
+    sessionId: "s", date: "2026-12-12", subjectId: "subj", subjectLabel: "Subj",
+    brief: null, minTakes: 2, byStance: {}, meanConfidence: null, regimeSummary: null,
+    takes: [take("a"), take("b"), take("c")],
+  };
+  const answer = (concerns: unknown) =>
+    JSON.stringify({ rationale: "r", disagreements: [], release_safety: { release: "hold", concerns } });
+  const concernsOf = (raw: string, i = input) => parseJudgeResponse(raw, i).release_safety.concerns;
+
+  // One member, two members (each named, a repeat kept once), the whole session.
+  expect(concernsOf(answer([
+    { text: "A's numbers argue against A's prose.", about: ["a"] },
+    { text: "A and B lean on the same stale print.", about: ["a", "b", "a"] },
+    { text: "The brief was not addressed.", about: "session" },
+  ]))).toEqual([
+    { text: "A's numbers argue against A's prose.", about: ["a"] },
+    { text: "A and B lean on the same stale print.", about: ["a", "b"] },
+    { text: "The brief was not addressed.", about: "session" },
+  ]);
+
+  // The text reads as the judge wrote it (trimmed, as a string concern always was).
+  expect(concernsOf(answer([{ text: "  Exactly these words.  ", about: ["c"] }]))).toEqual([{ text: "Exactly these words.", about: ["c"] }]);
+
+  // A plain string is the legacy shape: kept as a string, naming no member.
+  expect(concernsOf(answer(["one dissent unresolved", { text: "c is alone", about: ["c"] }]))).toEqual([
+    "one dissent unresolved", { text: "c is alone", about: ["c"] },
+  ]);
+
+  // A member with no final take in the session is refused by name.
+  expect(() => parseJudgeResponse(answer([{ text: "x", about: ["a", "zed"] }]), input)).toThrow("unknown_concern_member:zed");
+  // A concern with no text, or with nothing it is about, is malformed.
+  expect(() => parseJudgeResponse(answer([{ about: ["a"] }]), input)).toThrow("malformed_concern");
+  expect(() => parseJudgeResponse(answer([{ text: "x" }]), input)).toThrow("malformed_concern_about");
+  expect(() => parseJudgeResponse(answer([{ text: "x", about: [] }]), input)).toThrow("malformed_concern_about");
+  expect(() => parseJudgeResponse(answer([{ text: "x", about: "everyone" }]), input)).toThrow("malformed_concern_about");
+  expect(() => parseJudgeResponse(answer([{ text: "x", about: [7] }]), input)).toThrow("malformed_concern_about");
+  expect(() => parseJudgeResponse(answer([["x"]]), input)).toThrow("malformed_concerns");
+
+  // The generated concerns are about the session: a bare hold, and thin support.
+  expect(concernsOf(answer([]))).toEqual([{ text: "Judge withheld release without naming a specific concern.", about: "session" }]);
+  const thin = parseJudgeResponse(answer([{ text: "b is alone", about: ["b"] }]), { ...input, takes: [take("b")] }).release_safety;
+  expect(thin.thinly_supported).toBe(true);
+  expect(thin.concerns).toEqual([
+    { text: "Thinly supported: 1 take submitted, below the minimum of 2 for this session.", about: "session" },
+    { text: "b is alone", about: ["b"] },
+  ]);
 });
 
 // ── 13. An absent judge is named per SESSION, from the session's own record ──
