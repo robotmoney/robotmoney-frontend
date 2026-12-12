@@ -12,6 +12,9 @@
 //             release_safety.release (the judge's call), regimeSummary.regime,
 //             quorum.submitted, referenceAllocation (the targets the session
 //             was briefed with).
+//   record    GET /api/dashboards/allocation `changes`: every applied
+//             change to the targets in force, oldest first, with its signer
+//             and the session it applied (#1786, targetRecord).
 //   inception the date the first targets on record took effect (the first
 //             change in targetRecord).
 //   regime    GET /api/dashboards/regime-snapshots?range=1, used only when it
@@ -19,10 +22,9 @@
 //             latest.date, the regime the targets' risk-on share follows.
 //             Else the latest session's regimeSummary.regime.
 //
-// No record of applied target changes is served (#1786). The record here is
-// derived from what is: every session carries referenceAllocation, the targets
-// it was briefed with. Each distinct set of weights, in session order, is a
-// change (targetRecord). Signers and reasons are not served and not shown.
+// The record of target changes is the served one (#1786), never derived from
+// the sessions' briefs: a brief says what a session was handed, not when the
+// targets changed or who changed them.
 import { api, ROUTES } from "./api.js";
 import { ALLOCATION_SUBJECT_ID } from "./allocation-subject.js";
 import { BUCKET_ORDER, bucketHue, bucketLabel, bucketRank, retiredAndEmpty, assetLabel, assetList } from "./session-summary.js";
@@ -347,8 +349,9 @@ export function rangeChips(first, end, allLabel) {
 // ── the target record ───────────────────────────────────────────────────────
 
 /**
- * @typedef {{ date: string, source: "asof" | "session" | "served", weights: Record<string, number>,
- *   from: Record<string, number> | null, session: { date: string, href: string | null } | null }} TargetChange
+ * @typedef {{ date: string, source: "asof" | "record", weights: Record<string, number>,
+ *   from: Record<string, number> | null, session: { date: string, href: string | null } | null,
+ *   signer?: string, sessionId?: string | null }} TargetChange
  */
 
 /** @param {Record<string, number>} a @param {Record<string, number>} b */
@@ -393,48 +396,70 @@ export function weightsInForce(dto) {
   return out;
 }
 
-// The applied targets over time, oldest first. Each distinct set of weights
-// the sessions were briefed with (referenceAllocation), in session order, is a
-// change: a set that returns after another counts again; a session with no
-// brief on record is skipped, not a change. Its date is the set's own as-of
-// date when it carries one ("asof"), else the first session briefed with it
-// ("session"). The targets the API serves now close the record: if they differ
-// from the last brief they are a change of their own, dated by their asOf
-// ("served").
-/** @param {ModelSession[]} sessions any order @param {any} dto @returns {TargetChange[]} */
-export function targetRecord(sessions, dto) {
-  /** @type {TargetChange[]} */
-  const out = [];
-  const asc = sessions.slice().sort((a, b) => a.date.localeCompare(b.date));
-  for (const s of asc) {
-    const w = s.ref?.weights;
-    if (!w || !Object.keys(w).length) continue;
-    const last = out[out.length - 1];
-    if (last && sameWeights(last.weights, w)) continue;
-    const asOf = s.ref?.asOf ? String(s.ref.asOf).slice(0, 10) : null;
-    // The as-of date when it falls between the last change and this session;
-    // a set that came back carries an old as-of, so it takes the session's.
-    const ok = asOf && asOf <= s.date && (!last || asOf > last.date);
-    out.push({
-      date: ok ? /** @type {string} */ (asOf) : s.date,
-      source: ok ? "asof" : "session",
-      weights: { ...w },
-      from: last ? last.weights : null,
-      session: { date: s.date, href: s.href },
-    });
-  }
-  const rows = targetRows(dto);
-  if (rows.length && dto?.asOf) {
-    /** @type {Record<string, number>} */
-    const now = {};
-    for (const r of rows) now[r.bucket] = r.target;
-    const last = out[out.length - 1];
-    if (!last || !sameWeights(last.weights, now)) {
-      const asOf = String(dto.asOf).slice(0, 10);
-      out.push({ date: last && asOf <= last.date ? last.date : asOf, source: "served", weights: now, from: last ? last.weights : null, session: null });
-    }
+// The served route's sleeve keys (backend chain/allocation-framework.ts
+// BUCKET_KEYS) by the sleeve each names.
+/** @type {Record<string, string>} */
+const SERVED_SLEEVE = {
+  "defi-yield": "conservative_defi_yield",
+  "agent-tokens": "agent_tokens",
+  "protocol-tokens": "protocol_tokens",
+  rwa: "real_world_assets",
+  "hard-assets": "hard_assets",
+};
+
+// A served weights map, keyed by the page's sleeve ids.
+/** @param {unknown} w @returns {Record<string, number> | null} */
+function recordWeights(w) {
+  if (!w || typeof w !== "object") return null;
+  /** @type {Record<string, number>} */
+  const out = {};
+  for (const [k, v] of Object.entries(w)) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) continue;
+    const rank = bucketRank(SERVED_SLEEVE[k] ?? k);
+    out[rank < BUCKET_ORDER.length ? BUCKET_ORDER[rank] : k] = n;
   }
   return out;
+}
+
+// The applied targets over time, oldest first: the record the allocation
+// route serves as `changes` (#1786). Each entry is the day the change took
+// effect, its weights and the weights it replaced, who signed it, and the
+// session it applied when one did. No record served is no record: the
+// sessions' briefs are never read for it.
+/** @param {any} dto @returns {TargetChange[]} */
+export function targetRecord(dto) {
+  const changes = Array.isArray(dto?.changes) ? dto.changes : [];
+  /** @type {TargetChange[]} */
+  const out = [];
+  for (const c of changes) {
+    const weights = recordWeights(c?.weights);
+    const date = c?.effectiveDate ? String(c.effectiveDate).slice(0, 10) : "";
+    if (!weights || !date) continue;
+    const sessionId = c.sessionId ? String(c.sessionId) : null;
+    out.push({
+      date,
+      source: "record",
+      weights,
+      from: recordWeights(c.from),
+      signer: c.signer ? String(c.signer) : "",
+      sessionId,
+      session: sessionId ? { date, href: `/swarm/sessions/${sessionId}` } : null,
+    });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+// Who made a change, as the page words it: the migration or the seed that
+// set the targets, else an applied Update.
+/** @param {string | null | undefined} signer */
+export function signerLabel(signer) {
+  const s = String(signer ?? "").trim();
+  if (!s) return "–";
+  if (s === "swarm-update") return "Swarm Update";
+  if (s === "seed") return "Seed";
+  const m = /^migration (\d+)$/.exec(s);
+  return m ? `Migration ${m[1]}` : s;
 }
 
 // ── the history's geometry ──────────────────────────────────────────────────

@@ -95,7 +95,7 @@
               <!-- Each change is a tab on the chart with a rule through the bands. -->
               <div class="mpf__marks" role="group" aria-label="Changes to the weights in force">
                 <template x-for="c in changes()" :key="c.date">
-                  <button type="button" class="mpf__mark" :class="c.left < 6 ? 'is-start' : c.left > 94 ? 'is-end' : ''" :data-change="c.i" :tabindex="markTab(c.i)" :aria-pressed="selected === c.i ? 'true' : 'false'" :aria-label="`Targets ${record()[c.i].from ? 'changed' : 'set'} ${fmtDay(c.date)}`" :style="`left:${c.left}%`" @click="pick(c.i)" @keydown="keyStep($event)" x-text="fmtDayShort(c.date)"></button>
+                  <button type="button" class="mpf__mark" :class="c.left < 6 ? 'is-start' : c.left > 94 ? 'is-end' : ''" :data-change="c.i" :tabindex="markTab(c.i)" :aria-pressed="selected === c.i ? 'true' : 'false'" :aria-label="`Targets ${record()[c.i].from ? 'changed' : 'set'} ${fmtDay(c.date)}, signed by ${signerOf(record()[c.i])}`" :title="`Signed by ${signerOf(record()[c.i])}`" :style="`left:${c.left}%`" @click="pick(c.i)" @keydown="keyStep($event)" x-text="fmtDayShort(c.date)"></button>
                 </template>
               </div>
               <div class="rr-area__y" aria-hidden="true"><span style="top:0%">100%</span><span style="top:25%">75%</span><span style="top:50%">50%</span><span style="top:75%">25%</span><span style="top:100%">0%</span></div>
@@ -130,6 +130,7 @@
         <div class="rr-tablewrap rr-tablewrap--tips"><table class="rr-table mpf__changes">
           <thead><tr>
             <th scope="col">In force from</th>
+            <th scope="col">Signed by</th>
             <template x-for="b in tableBuckets()" :key="b.bucket"><th scope="col" class="q rm-wide"><i data-mark="series" aria-hidden="true" :style="`background:${b.hue}`"></i><span x-text="b.name"></span></th></template>
             <th scope="col"><span class="rm-tip rm-tip--label rm-tip--end"><button type="button" class="rm-tip__btn rm-tip__btn--text">Regime</button><span class="rm-tip__bub" role="tooltip">The market regime on the day these weights took effect.</span></span></th>
           </tr></thead>
@@ -140,13 +141,14 @@
             <tbody>
               <tr class="mpf__chgrow" :id="`chg-${r.i}`" :class="selected === r.i ? 'is-on' : ''" @click="rowClick($event, r.i)">
                 <th scope="row"><template x-if="changeHref(r.c)"><a class="rr-lnk" :href="changeHref(r.c)" x-text="fmtDay(r.c.date)"></a></template><template x-if="!changeHref(r.c)"><span x-text="fmtDay(r.c.date)"></span></template></th>
+                <td class="mpf__signer" x-text="signerOf(r.c)"></td>
                 <template x-for="b in tableBuckets()" :key="b.bucket"><td class="q rm-wide" :class="r.c.weights[b.bucket] == null ? 'is-empty' : ''" x-text="r.c.weights[b.bucket] == null ? '–' : fmtPct1(r.c.weights[b.bucket])"></td></template>
                 <td class="mpf__regcell"><template x-if="regimeOn(r.c.date)"><span><i aria-hidden="true" :style="`background:${regimeHue(regimeOn(r.c.date))}`"></i><span x-text="regimeName(regimeOn(r.c.date))"></span></span></template><template x-if="!regimeOn(r.c.date)"><span class="mpf__muted">–</span></template></td>
               </tr>
             </tbody>
           </template>
           <template x-if="!record().length">
-            <tbody><tr><td class="rr-table__empty" colspan="7"><span class="rr-empty__t" x-text="loading ? 'Loading' : 'The changes could not be loaded'"></span></td></tr></tbody>
+            <tbody><tr><td class="rr-table__empty" colspan="8"><span class="rr-empty__t" x-text="loading ? 'Loading' : 'The changes could not be loaded'"></span></td></tr></tbody>
           </template>
         </table></div>
       </div>

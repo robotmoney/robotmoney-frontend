@@ -131,10 +131,14 @@ describe("issue 1695: every member reads the same readings and task from the bri
     await swarmDomain.ensureSubject(subjectId, "Issue 1695 Subject");
     if (framework) {
       await sql`UPDATE swarm_subjects SET source = ${sql.json({ type: "framework" })}, recommendation_type = 'bucket_weights' WHERE id = ${subjectId}`;
-      await fixtureDb`INSERT INTO allocation_framework (id, asof, vault_contract, buckets)
-                VALUES (1, '2026-06-02', ${ALLOCATION_FRAMEWORK_SEED.vault_contract},
-                        ${fixtureDb.json(JSON.parse(JSON.stringify(ALLOCATION_FRAMEWORK_SEED.buckets)))})
-                ON CONFLICT (id) DO UPDATE SET asof = EXCLUDED.asof, buckets = EXCLUDED.buckets`;
+      // Signed, as every write of the targets in force must be (migration 0140).
+      await fixtureDb.begin(async (tx) => {
+        await tx`SELECT set_config('rm.target_change_signer', 'test', true)`;
+        await tx`INSERT INTO allocation_framework (id, asof, vault_contract, buckets)
+                  VALUES (1, '2026-06-02', ${ALLOCATION_FRAMEWORK_SEED.vault_contract},
+                          ${tx.json(JSON.parse(JSON.stringify(ALLOCATION_FRAMEWORK_SEED.buckets)))})
+                  ON CONFLICT (id) DO UPDATE SET asof = EXCLUDED.asof, buckets = EXCLUDED.buckets`;
+      });
     }
     const session = await swarmDomain.openSession(subjectId);
     await swarmDomain.publishBrief(session.id, 60);

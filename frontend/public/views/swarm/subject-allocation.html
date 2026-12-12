@@ -129,6 +129,8 @@
                      @pointermove="chartMove($event)" @pointerdown="chartMove($event)" @pointerleave="chartAt = null" @blur="chartAt = null" @keydown="plotKey($event)">
                   <div class="rr-area__svg mpf__bands" x-html="chartSvg()"></div>
                   <template x-for="m in marks()" :key="`r-${m.i}`"><span class="mpf__rule" :class="m.on ? 'is-on' : ''" :style="`left:${m.left}%`" aria-hidden="true"></span></template>
+                  <!-- Each applied change to the targets in force (#1786): a rule through the bands. -->
+                  <template x-for="t in targetMarks()" :key="`r-${t.key}`"><span class="mpf__rule is-on" data-target-change :title="t.label" :style="`left:${t.left}%`" aria-hidden="true"></span></template>
                   <template x-if="chartTip()">
                     <div aria-hidden="true">
                       <span class="rr-area__cross" :style="`left:${chartTip().left}%`"></span>
@@ -152,6 +154,9 @@
                 <div class="sma__lane">
                   <template x-for="b in brackets()" :key="b.key">
                     <div class="sma__bracket" :style="`left:${b.left}%;width:${b.width}%`"><span x-text="b.text"></span></div>
+                  </template>
+                  <template x-for="t in targetMarks()" :key="t.key">
+                    <div class="sma__bracket" data-target-change-mark :style="`left:${t.left}%;width:0`"><span :aria-label="t.label" x-text="`Targets ${t.short}, ${t.signer}`"></span></div>
                   </template>
                 </div>
               </template>

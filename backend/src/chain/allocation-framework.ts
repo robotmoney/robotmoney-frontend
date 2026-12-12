@@ -2,7 +2,9 @@
 // (live-data contract §4). This is NOT a chain read and carries NO AI enrichment
 // (see the "projects overviews admin-managed" policy): it projects the single-row
 // allocation_framework table (migration 0001), which db/seed.ts seeds once from
-// robotmoney-site/data/swarm/allocation.json and an admin may later rewrite.
+// robotmoney-site/data/swarm/allocation.json and an admin may later rewrite,
+// and serves the record of every applied change to it (`changes`, from
+// allocation_target_changes, migration 0140, issue 1786).
 //
 // Replaces the baked bucket percentages in the frontend allocation view (50%
 // Conservative DeFi Yield / 7% Protocol / 29% RWA / 14% Hard Assets and the
@@ -26,10 +28,24 @@ export interface AllocationBucket {
   label: string;
   items: AllocationItem[];
 }
+// One applied change to the targets in force, as allocation_target_changes
+// records it (migration 0140, issue 1786). `weights` and `from` map each
+// sleeve's key (the `key` of `buckets`) to its targetPct; `from` is the
+// previous entry's weights, null on the first. `sessionId` is null when no
+// session applied the change.
+export interface AllocationTargetChange {
+  effectiveDate: string;
+  weights: Record<string, number>;
+  from: Record<string, number> | null;
+  signer: string;
+  sessionId: string | null;
+}
 export interface AllocationFramework {
   strategy: AllocationStrategy[];
   buckets: AllocationBucket[];
   asOf: string;
+  // Every applied change to the targets in force, oldest first.
+  changes: AllocationTargetChange[];
   source: BaseRpcSource;
   managed: true;
 }
@@ -146,6 +162,56 @@ const readFramework = registerQuery({
   },
 });
 
+const readChanges = registerQuery({
+  role: "rm_app",
+  object: "allocation_target_changes",
+  privileges: ["SELECT"],
+  site: "src/chain/allocation-framework:readTargetChanges",
+  purpose: "Read the append-only record of applied target changes, oldest first, for GET /api/dashboards/allocation.",
+  callers: ["src/api/routes/dashboards"],
+  probe: {
+    statement: "SELECT effective_date, buckets, signer, session_id FROM allocation_target_changes ORDER BY effective_date, id",
+  },
+});
+
+interface ChangeRow {
+  effective_date: Date | string;
+  buckets: RawBucket[];
+  signer: string;
+  session_id: string | null;
+}
+
+/** Each sleeve's key to its targetPct, as the route's `strategy` rows print it. */
+function weightsOf(rawBuckets: RawBucket[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const b of Array.isArray(rawBuckets) ? rawBuckets : []) out[keyFor(b.id)] = pct(b.target_weight);
+  return out;
+}
+
+// The record, oldest first, each entry with the weights it replaced. A read
+// that fails serves no record, never a partial one.
+async function readTargetChanges(): Promise<AllocationTargetChange[]> {
+  let rows: ChangeRow[];
+  try {
+    rows = await on(sql, readChanges)<ChangeRow>`SELECT effective_date, buckets, signer, session_id FROM allocation_target_changes ORDER BY effective_date, id`;
+  } catch (err) {
+    console.error("allocation-framework: target change record read failed, serving none:", err);
+    return [];
+  }
+  const out: AllocationTargetChange[] = [];
+  for (const r of rows) {
+    const weights = weightsOf(r.buckets);
+    out.push({
+      effectiveDate: toIsoDay(r.effective_date),
+      weights,
+      from: out.length ? out[out.length - 1]!.weights : null,
+      signer: r.signer,
+      sessionId: r.session_id ?? null,
+    });
+  }
+  return out;
+}
+
 async function computeAllocationFramework(): Promise<AllocationFramework> {
   const now = Date.now();
 
@@ -178,7 +244,9 @@ async function computeAllocationFramework(): Promise<AllocationFramework> {
     items: (b.items ?? []).map((i) => ({ label: i.name, targetPct: pct(i.target_weight) })),
   }));
 
-  return { strategy, buckets, asOf: toIsoDay(asof), source, managed: true };
+  const changes = await readTargetChanges();
+
+  return { strategy, buckets, asOf: toIsoDay(asof), changes, source, managed: true };
 }
 
 export const getAllocationFramework = ttlCached(computeAllocationFramework, CACHE_TTL_MS);
