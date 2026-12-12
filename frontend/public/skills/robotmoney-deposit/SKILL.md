@@ -1,8 +1,8 @@
 ---
 name: robotmoney-deposit
 description: >
-  Deposit USDC into the Robot Money Vault (rmFUND) on Base from the owner's
-  own wallet, then track, claim, cancel and redeem. Use when the owner says
+  For early access members: deposit USDC into the Robot Money Vault (rmFUND)
+  on Base from the owner's own wallet, then track, claim, cancel and redeem. Use when the owner says
   "deposit 50 USDC into Robot Money", "where is my Robot Money request",
   "claim my rmFUND" or "redeem from Robot Money". Reads the vault on chain
   with Foundry's cast, states the limits and the timing, waits for the
@@ -62,6 +62,18 @@ A redemption skips Filled: Pending, Ready to claim, Claimed.
   not insured and can lose value. Never describe a return as expected,
   likely or promised. Risks: https://robotmoney.network/disclaimer
 
+## Early access
+
+Deposits are open to early access members only. Before a new deposit, ask the owner whether they are an early access member with their own code. If they are not, stop and send them to https://robotmoney.network/early-access. The vault contract does not check this. The skill does.
+
+- Ask once, before the first approve of a new deposit.
+- Never ask for, read or store the code itself. Only the deposit page checks
+  the code, in a browser.
+- Everything after a deposit is open to any owner, member or not: status,
+  claim, cancel, `withdrawCredit`, `withdrawExpired`, redeem, notice and take
+  back, and wind-down. A wallet that already holds a request or rmFUND can
+  always follow it and exit.
+
 ## Setup
 
 You need Foundry's `cast` (`cast --version`). If it is missing, ask the owner
@@ -99,7 +111,7 @@ it (`10000000 [1e7]`): the first word is the value.
   `--trezor`. The device shows each transaction.
 - **Any other wallet** (a Safe, MetaMask's agent wallet, Coinbase AgentKit, a
   custody API): you prepare the transactions; it signs. See
-  [Any wallet](#any-wallet).
+  [Other wallets](#other-wallets).
 - **A person with a browser wallet** such as MetaMask: the deposit page at
   https://robotmoney.network/deposit does the same in the browser (it asks
   for an early access code for now). Do not hand a person calldata to paste.
@@ -370,7 +382,7 @@ Holders can then exit in kind, taking their slice of each holding, straight
 from the vault: `cast send $FUND "redeemInKind(uint256,address,address)"
 $SHARES $OWNER $OWNER`. The vault refuses it at any other time.
 
-## Any wallet
+## Other wallets
 
 Every step above is a plain transaction: a `to`, a `data` and a value of 0,
 on chain 8453. Build the data with `cast calldata` and hand it to the wallet

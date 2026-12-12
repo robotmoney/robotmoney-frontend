@@ -5,6 +5,8 @@
 // ids from, the redemption's gas, and the stage words of stages.js. When an
 // upgrade moves the pins in manifest.js, this fails until the skill moves too.
 // It proves what the skill SAYS; the fork run on the PR proves the calls work.
+// Deposits are for early access members only (owner decision, 2026-12-11), so
+// it also pins that wording in the skill and in every line of copy about it.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,6 +22,7 @@ const root = join(import.meta.dir, "..", "..", "..");
 const lib = join(root, "frontend/public/assets/js/app/lib/deposit");
 const skill = readFileSync(join(root, "frontend/public/skills/robotmoney-deposit/SKILL.md"), "utf8");
 const constant = (name: string) => skill.match(new RegExp(`^${name}=(0x[0-9a-fA-F]+)`, "m"))?.[1];
+const view = (name: string) => readFileSync(join(root, `frontend/public/${name}`), "utf8");
 const section = (heading: string) => {
   const start = skill.indexOf(`\n## ${heading}\n`);
   const end = skill.indexOf("\n## ", start + 1);
@@ -89,5 +92,63 @@ describe("robotmoney-deposit SKILL.md", () => {
   test("never takes a key, and has no em dash", () => {
     expect(skill).not.toContain("--private-key");
     expect(skill).not.toContain("\u2014");
+  });
+});
+
+const CHANGELOG_LINE =
+  '<li>Early access members\' agents deposit too. The <a href="/skills">deposit skill</a> takes an agent through a deposit into the Robot Money Vault, the claim and a redemption, from the member\'s own wallet on Base.</li>';
+const FAQ_ROW =
+  '<details class="dp__faqrow" id="faq-agent"><summary>Can my agent deposit?</summary><div class="dp__faqa">Yes, if you are an early access member. The <a href="/skills/robotmoney-deposit/SKILL.md">deposit skill</a> lets your agent deposit, follow the request, claim and redeem from your own wallet on Base. The wallet signs every step.</div></details>';
+
+describe("the deposit skill is for early access members", () => {
+  const skills = view("views/skills.html");
+  const card = skills.slice(skills.indexOf('<article class="skx" id="robotmoney-deposit"'), skills.indexOf("</article>", skills.indexOf('id="robotmoney-deposit"')));
+  const llms = view("llms.txt").split("\n").find((l) => l.startsWith("- [robotmoney-deposit]("))!;
+
+  test("the skill says so before its deposit steps, and the contract does not check it", () => {
+    const early = section("Early access");
+    expect(skill.indexOf("\n## Early access\n")).toBeGreaterThan(0);
+    expect(skill.indexOf("\n## Early access\n")).toBeLessThan(skill.indexOf("\n## Deposit\n"));
+    expect(early).toContain(
+      "Deposits are open to early access members only. Before a new deposit, ask the owner whether they are an early access member with their own code. If they are not, stop and send them to https://robotmoney.network/early-access. The vault contract does not check this. The skill does.",
+    );
+    expect(early).toContain("early access members only");
+    expect(early).toContain("https://robotmoney.network/early-access");
+    expect(skill).not.toMatch(/^## Any wallet$/m);
+    expect(skill).toMatch(/^## Other wallets$/m);
+  });
+
+  test("the changelog carries its line, and /deposit its FAQ row after the contracts row", () => {
+    expect(view("views/changelog.html")).toContain(CHANGELOG_LINE);
+    const deposit = view("views/deposit.html");
+    expect(deposit).toContain(FAQ_ROW);
+    expect(deposit.indexOf('id="faq-agent"')).toBeGreaterThan(deposit.indexOf('id="faq-contracts"'));
+  });
+
+  test("the /skills card and the llms.txt line say early access members", () => {
+    expect(card).toMatch(/<p class="skx__what">\s*For early access members\./);
+    expect(card).toContain('href="/early-access"');
+    expect(card).toContain("early access members");
+    expect(llms).toContain(
+      "(https://robotmoney.network/skills/robotmoney-deposit/SKILL.md): for early access members, deposit USDC into the Robot Money Vault (rmFUND) on Base from the member's own wallet",
+    );
+    expect(llms).toContain("early access members");
+    expect(view("llms.txt")).toMatch(/^- \[Agent skills\]\(https:\/\/robotmoney\.network\/skills\): .*swarm onboarding.*regime read.*deposit skill/m);
+  });
+
+  test("no copy about it says any wallet", () => {
+    for (const [where, text] of Object.entries({ CHANGELOG_LINE, FAQ_ROW, card, llms, skill })) {
+      expect(text.toLowerCase(), where).not.toContain("any wallet");
+    }
+    const header = skills.slice(0, skills.indexOf("-->"));
+    expect(header.toLowerCase()).not.toContain("any wallet");
+    expect(header).not.toContain("off the site");
+    expect(header).toContain("early access members");
+  });
+
+  test("/skills shows the three skills side by side, and does not link the gated /deposit", () => {
+    for (const id of ["swarm-onboarding", "robotmoney-regime-read", "robotmoney-deposit"]) expect(skills).toContain(`id="${id}"`);
+    expect(skills).toContain('href="/skills/robotmoney-regime-read/SKILL.md"');
+    expect(skills).not.toContain('href="/deposit"');
   });
 });

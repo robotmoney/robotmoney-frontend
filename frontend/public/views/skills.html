@@ -1,7 +1,8 @@
 <!-- /skills: the index of Robot Money's agent skills (RM-129). One entry per
      skill: what it does, how it installs, where to read more. The deposit
-     skill (RM-147) works from any wallet on Base, so it needs no early access
-     code; the deposit page still does, so nothing here links to /deposit
+     skill (RM-147) is for early access members: the agent asks the owner
+     before a new deposit and sends anyone else to /early-access. The deposit
+     page checks the code itself, so nothing here links to /deposit
      (scripts/tests/unit/site-nav.test.ts).
 
      The hero band is the one every nav page shares (components.css pins its
@@ -76,12 +77,14 @@
       <p class="skx__id">robotmoney-deposit</p>
       <h2 class="skx__name" id="skx-deposit-h">Deposit skill</h2>
       <p class="skx__what">
+        For early access members. If you are not one yet,
+        <a href="/early-access">ask for early access</a>.
         Deposits USDC into the Robot Money Vault from a wallet you already hold on Base,
         follows the request through its batch and claims the rmFUND. It redeems the same
         way.
       </p>
       <p class="skx__what">
-        Bring your own wallet: a keystore or a Ledger through Foundry's cast, a Safe,
+        Your own wallet signs: a keystore or a Ledger through Foundry's cast, a Safe,
         MetaMask's agent wallet or Coinbase AgentKit. The skill never sees a private key
         and approves only the exact amount. It reads the vault's limits and batch times
         from Base and waits for your yes before anything is sent.

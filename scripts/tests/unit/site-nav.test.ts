@@ -178,8 +178,8 @@ describe("the nav markup", () => {
 // deposit page back behind early access. Since 4 Dec 2026 (David, RM-224) the
 // site's calls to action read Deposit and lead there: the deposit page asks for
 // an early access code, or takes a request for one.
-// RM-147: /skills lists the rmFUND deposit skill next to the swarm skill; it
-// works from any wallet, so it links to its SKILL.md, not to the gated page.
+// RM-147: /skills lists the rmFUND deposit skill for early access members. Its
+// card links its SKILL.md and /early-access, never the gated deposit page.
 describe("deposits wait for the vaults", () => {
   const skills = readFileSync(join(pub, "views/skills.html"), "utf8");
 
@@ -198,6 +198,7 @@ describe("deposits wait for the vaults", () => {
     expect(skills).toContain('id="robotmoney-deposit"');
     expect(skills).toContain('href="/skills/robotmoney-deposit/SKILL.md"');
     expect(existsSync(join(pub, "skills/robotmoney-deposit/SKILL.md"))).toBe(true);
+    expect(skills).not.toContain('href="/deposit"');
   });
 
   test("the calls to action lead to the deposit page, and nothing links the deposit skill's docs", () => {
