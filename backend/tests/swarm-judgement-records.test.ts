@@ -109,7 +109,7 @@ async function plantHistorical(
     INSERT INTO swarm_session_judgements
       (session_id, mode, source, model, prompt_hash, inputs_digest, take_count, min_takes, applied, opinion, judged_by)
     VALUES (${sessionId}, ${o.mode}, 'model', 'test/judge', ${"a".repeat(64)}, ${"b".repeat(64)}, 2, 3, ${o.applied},
-            ${sql.json({ rationale: o.rationale, disagreements: [], release_safety: { ...releaseSafety } })},
+            ${sql.json({ rationale: o.rationale, disagreements: [], release_safety: { ...releaseSafety } } as never)},
             ${IN_HOUSE})
     RETURNING id`;
   return String(row!.id);
