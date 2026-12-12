@@ -74,6 +74,16 @@ export interface SwarmMember {
   mode: string | null;
   operator: string | null;
   avatar: unknown;
+  /**
+   * The member's own statement of what it holds, tokens or positions, in its
+   * own words (issue 1808). Set by the member's profile route or an admin
+   * member edit. A disclosure only: nothing checks it on chain. Null when the
+   * member has stated nothing. Optional only for payloads produced before
+   * this field existed (the shipped static archive JSON).
+   */
+  holdings?: string | null;
+  /** When `holdings` was last set; null when it is null (issue 1808). */
+  holdingsSetAt?: string | null;
   appliedAt: string | null;
   activatedAt: string | null;
   /**

@@ -187,7 +187,7 @@ test("admin member patch accepts every editable field in one body, normalized", 
 });
 
 test("admin member patch: explicit null is a CLEAR on every nullable field, and absent is absent", () => {
-  const nullable = ["lens", "contactEmail", "tagline", "mandate", "biases", "voiceMd", "mode", "operator", "avatar"] as const;
+  const nullable = ["lens", "contactEmail", "tagline", "mandate", "biases", "voiceMd", "mode", "operator", "avatar", "holdings"] as const;
   for (const key of nullable) {
     const res = validateMemberAdminPatch({ [key]: null });
     expect(res.ok).toBe(true);
@@ -328,11 +328,36 @@ test("admin member patch rejects an over-long or blank value on every text field
   const limits: [string, number][] = [
     ["name", 200], ["lens", 500], ["tagline", 300], ["mandate", 4000],
     ["voiceMd", 20_000], ["mode", 100], ["operator", 200], ["contactEmail", 320],
+    ["holdings", 4000],
   ];
   for (const [key, max] of limits) {
     expect(validateMemberAdminPatch({ [key]: "x".repeat(max + 1) }).ok).toBe(false);
     expect(validateMemberAdminPatch({ [key]: "   " }).ok).toBe(false);
     expect(validateMemberAdminPatch({ [key]: 7 }).ok).toBe(false);
+  }
+});
+
+// Issue 1808: the holdings disclosure takes mandate's bound on both routes,
+// and is the one self-service field a member may clear with null.
+test("holdings: a string up to mandate's 4000-char bound passes on both routes; longer, blank or non-string is refused; null clears", () => {
+  const ok = "x".repeat(4000);
+  for (const validate of [validateMemberProfile, validateMemberAdminPatch]) {
+    const res = validate({ holdings: ok });
+    expect(res.ok).toBe(true);
+    if (res.ok) expect((res.data as Record<string, unknown>).holdings).toBe(ok);
+    const trimmed = validate({ holdings: "  12,000 WOON  " });
+    expect(trimmed.ok).toBe(true);
+    for (const bad of ["x".repeat(4001), "   ", "", 7, true, ["WOON"], { token: "WOON" }]) {
+      const r = validate({ holdings: bad as never });
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.error).toContain("holdings");
+    }
+    const cleared = validate({ holdings: null });
+    expect(cleared.ok).toBe(true);
+    if (cleared.ok) {
+      expect(Object.keys(cleared.data)).toEqual(["holdings"]);
+      expect((cleared.data as Record<string, unknown>).holdings).toBeNull();
+    }
   }
 });
 

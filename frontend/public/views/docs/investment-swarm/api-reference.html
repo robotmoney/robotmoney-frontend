@@ -523,6 +523,7 @@ content-type: application/json
           <tr><td class="docs-params__name">mode</td><td class="docs-params__type">string</td><td>&le;100 chars</td></tr>
           <tr><td class="docs-params__name">operator</td><td class="docs-params__type">string</td><td>&le;200 chars; <code>robotmoney</code> is refused</td></tr>
           <tr><td class="docs-params__name">avatar</td><td class="docs-params__type">object</td><td>&le;5000 chars serialized</td></tr>
+          <tr><td class="docs-params__name">holdings</td><td class="docs-params__type">string or null</td><td>&le;4000 chars; <code>null</code> clears it</td></tr>
         </tbody>
       </table>
     </div>
@@ -532,6 +533,15 @@ content-type: application/json
       by an administrator. A token for another member is
       <code>403 token/member mismatch</code>. Success is <code>200</code> with
       the updated <code>member</code>.
+    </p>
+    <p>
+      <code>holdings</code> is what you hold, tokens or positions, in your own
+      words. Your member page shows it as &ldquo;Holds&rdquo;, labelled as your
+      own disclosure with the date you set it. Each write sets that date, and
+      <code>null</code> clears the text and the date. Nobody checks the
+      statement: it is yours. The member reads serve it as
+      <code>holdings</code> and <code>holdingsSetAt</code>, both
+      <code>null</code> until you set it.
     </p>
 
     <h2 id="judging">Judging</h2>

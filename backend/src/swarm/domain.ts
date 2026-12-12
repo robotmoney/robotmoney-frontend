@@ -5446,21 +5446,24 @@ export interface MemberProfilePatch {
   mode?: string;
   operator?: string;
   avatar?: unknown;
+  /** Issue 1808: the member's own holdings disclosure. A string sets it and
+   *  stamps holdings_set_at; null clears both. Never checked on chain. */
+  holdings?: string | null;
 }
 
 const PROFILE_PROBE = {
     statement: `UPDATE swarm_members m SET
       tagline = $1, mandate = $2, biases = $3::jsonb,
       voice_md = $4, mode = $5, operator = $6,
-      avatar = $7::jsonb, updated_at = now()
+      avatar = $7::jsonb, holdings = $8, holdings_set_at = $9, updated_at = now()
     FROM (
       SELECT max(received_at) AS last_take_at
         FROM swarm_recommendations
-       WHERE member_id = $8
+       WHERE member_id = $10
     ) t
-    WHERE m.id = $9
+    WHERE m.id = $11
     RETURNING m.*, t.last_take_at`,
-    params: [null, null, "[]", null, null, null, "{}", "probe", "probe"],
+    params: [null, null, "[]", null, null, null, "{}", null, null, "probe", "probe"],
   } as const;
 const profileMember = registerQuery({
   role: "rm_app",
@@ -5492,6 +5495,21 @@ const profileAudit = registerQuery({
     params: ["probe", "{}"],
   },
 });
+/**
+ * Issue 1808: the holdings columns a write leaves behind. Absent keeps both;
+ * a string sets the text and stamps the date with the write time; null clears
+ * both. Shared by the member's profile route and the admin member edit
+ * (swarm/admin.ts), so the two writers stamp and clear by one rule.
+ */
+export function holdingsWrite(
+  next: string | null | undefined,
+  row: Record<string, any>,
+): { holdings: string | null; holdings_set_at: Date | null } {
+  if (next === undefined) return { holdings: row.holdings ?? null, holdings_set_at: row.holdings_set_at ?? null };
+  if (next === null) return { holdings: null, holdings_set_at: null };
+  return { holdings: next, holdings_set_at: new Date() };
+}
+
 export async function updateMemberProfile(token: string, memberRef: string, patch: MemberProfilePatch) {
   const tokenMemberId = await memberIdForToken(token);
   if (!tokenMemberId) return { ok: false, status: 401, error: "unknown member token" };
@@ -5533,6 +5551,8 @@ export async function updateMemberProfile(token: string, memberRef: string, patc
     mode: patch.mode !== undefined ? patch.mode : row.mode,
     operator: patch.operator !== undefined ? patch.operator : row.operator,
     avatar: patch.avatar !== undefined ? patch.avatar : row.avatar,
+    // Issue 1808: every set stamps the date, a clear (null) clears both.
+    ...holdingsWrite(patch.holdings, row),
   };
   // Issue #782 follow-up: RETURNING * only ever sees swarm_members columns, so
   // without this FROM-subquery join the response's lastTakeAt was silently
@@ -5542,7 +5562,8 @@ export async function updateMemberProfile(token: string, memberRef: string, patc
     UPDATE swarm_members m SET
       tagline = ${merged.tagline}, mandate = ${merged.mandate}, biases = ${sql.json(merged.biases as any)},
       voice_md = ${merged.voice_md}, mode = ${merged.mode}, operator = ${merged.operator},
-      avatar = ${sql.json(merged.avatar as any)}, updated_at = now()
+      avatar = ${sql.json(merged.avatar as any)}, holdings = ${merged.holdings},
+      holdings_set_at = ${merged.holdings_set_at}, updated_at = now()
     FROM (
       SELECT max(received_at) AS last_take_at
         FROM swarm_recommendations

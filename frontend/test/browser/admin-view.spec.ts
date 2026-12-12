@@ -1128,6 +1128,26 @@ test("swarm admin: member profile edit posts only the changed fields, with the r
   });
 });
 
+// Issue 1808: an admin sets the member's holdings disclosure on its behalf
+// through the same versioned edit; the server stamps the date.
+test("swarm admin: member profile edit sets the holdings disclosure", async ({ page }) => {
+  await mockSwarmApi(page);
+  await signIn(page, "/admin/swarm/members/athena");
+  await expect(page.getByRole("heading", { name: /Member athena/ })).toBeVisible();
+
+  let captured: unknown = null;
+  await page.route(/\/api\/swarm\/admin\/members\/athena\/update$/, async (route) => {
+    captured = route.request().postDataJSON();
+    return route.fulfill(jsonReply({ ok: true, status: 200, member: { ...MEMBER_ACTIVE, version: 3 } }));
+  });
+
+  await page.getByTestId("member-edit-toggle").click();
+  await page.getByTestId("edit-member-holdings").fill("  500 PEAQ, held since launch  ");
+  await page.getByTestId("edit-member-submit").click();
+  await expect(page.getByTestId("member-edit-form")).not.toBeVisible();
+  expect(captured).toEqual({ expectedVersion: 2, holdings: "500 PEAQ, held since launch" });
+});
+
 // AC (#567): an emptied field is a CLEAR, sent as an explicit null, and a form
 // with no change at all never reaches the network.
 test("swarm admin: member profile edit clears with null and refuses an empty save", async ({ page }) => {

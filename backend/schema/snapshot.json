@@ -139,7 +139,8 @@
     "0135_drop_vintage_members_vintage_idx.sql",
     "0136_regime_beside_snapshots.sql",
     "0137_portfolio_backtests_artifact.sql",
-    "0138_vault_subject_rmfund.sql"
+    "0138_vault_subject_rmfund.sql",
+    "0139_swarm_member_holdings.sql"
   ],
   "exclusions": {
     "roles": [
@@ -152,7 +153,7 @@
       "plpgsql"
     ]
   },
-  "contentHash": "650feb06dfc31a6a83a306c90613512e7e9dcb49246265352015aa88ad905852",
+  "contentHash": "4a18606dcd810133ed23a07167bd3dc79f82167eaf211cda2f81e70ec74570b7",
   "fingerprint": {
     "column public.admin_credential.claimed_at": {
       "type": "timestamp with time zone",
@@ -2661,6 +2662,14 @@
     "column public.swarm_members.handle": {
       "type": "text",
       "notnull": "yes"
+    },
+    "column public.swarm_members.holdings": {
+      "type": "text",
+      "notnull": "no"
+    },
+    "column public.swarm_members.holdings_set_at": {
+      "type": "timestamp with time zone",
+      "notnull": "no"
     },
     "column public.swarm_members.id": {
       "type": "text",
