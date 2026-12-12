@@ -722,6 +722,36 @@ export async function getNextSwarmSession(): Promise<{ sessionId: string; subjec
   return row ? { sessionId: String(row.id), subjectId: row.subject_id, at: instant(row.window_closes_at)! } : null;
 }
 
+/**
+ * The same instant for ONE subject (#1831): the earliest close among that
+ * subject's own open windows, or null when it has none. The swarm-wide value
+ * above can name another subject's window; a page about one portfolio needs
+ * its own.
+ */
+const nextSubjectSession = registerQuery({
+  role: "rm_app",
+  object: "swarm_sessions",
+  privileges: ["SELECT"],
+  site: "src/swarm/domain:getNextSubjectSessionAt",
+  purpose: "Find the open window of one subject that closes first, that subject's next session (#1831).",
+  callers: [SWARM_ROUTE],
+  probe: {
+    statement: `SELECT window_closes_at
+      FROM swarm_sessions
+     WHERE subject_id = $1 AND state = 'collecting' AND window_closes_at IS NOT NULL
+     ORDER BY window_closes_at, id LIMIT 1`,
+    params: ["probe"],
+  },
+});
+export async function getNextSubjectSessionAt(subjectId: string): Promise<string | null> {
+  const [row] = await on(sql, nextSubjectSession)<{ window_closes_at: Date }>`
+    SELECT window_closes_at
+      FROM swarm_sessions
+     WHERE subject_id = ${subjectId} AND state = 'collecting' AND window_closes_at IS NOT NULL
+     ORDER BY window_closes_at, id LIMIT 1`;
+  return row ? instant(row.window_closes_at) : null;
+}
+
 const SESSIONS_FULL_PROBE = { statement: `SELECT *, (SELECT min(rv.created_at) FROM swarm_brief_revisions rv WHERE rv.session_id = swarm_sessions.id) AS opened_at FROM swarm_sessions ORDER BY date DESC, generated_at DESC, id DESC` } as const;
 const SESSIONS_PAGE_PROBE = {
   statement: `SELECT *, generated_at::text AS cursor_generated_at,
@@ -852,6 +882,8 @@ export async function listSessions(opts: ListSessionsOptions = {}) {
     sessions: page.map(toSessionListItem),
     nextCursor: hasMore ? encodeSessionsCursor(page[page.length - 1]) : (null as string | null),
     nextSessionAt,
+    // Only with a subject filter: it answers for that subject alone (#1831).
+    ...(subject ? { subjectNextSessionAt: await getNextSubjectSessionAt(subject) } : {}),
   };
 }
 

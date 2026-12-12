@@ -110,6 +110,7 @@ export function registerSwarmView(Alpine) {
     },
     members: [],
     sessions: [],
+    modelNextSessionAt: /** @type {string | null} */ (null),
     published: [],
     subjectCache: {},
     sessionsTruncated: false,
@@ -162,6 +163,7 @@ export function registerSwarmView(Alpine) {
         const [memberData, sessionData] = await Promise.all([
           api.get(ROUTES.swarm.members).catch(() => this.archiveMembers()),
           this.loadAllSessions().catch(() => this.archiveSessions()),
+          this.loadModelNextSession(),
         ]);
         this.members = memberData.members || [];
         // Only the subjects the site lists (lib/allocation-subject.js): the
@@ -200,6 +202,14 @@ export function registerSwarmView(Alpine) {
       // silently presenting a partial set as the total.
       this.sessionsTruncated = true;
       return rows;
+    },
+    // The model portfolio's own next session, as the sessions route serves
+    // it for one subject (#1831). No date without it: the archive has none.
+    async loadModelNextSession() {
+      try {
+        const res = await api.get(ROUTES.swarm.sessions, { subject: ALLOCATION_SUBJECT_ID, limit: "1" });
+        this.modelNextSessionAt = typeof res?.subjectNextSessionAt === "string" ? res.subjectNextSessionAt : null;
+      } catch (_) { this.modelNextSessionAt = null; }
     },
     // ── the shipped archive, when there is no API ─────────────────────────
     async archiveMembers() {
@@ -518,10 +528,9 @@ export function registerSwarmView(Alpine) {
     },
     // The strip's two dates (David, 9 Dec 2026). The latest published
     // session, and the model portfolio's next one. The sessions route's
-    // nextSessionAt is the next session of ANY subject, so it is not used
-    // (#1831 serves the model portfolio's own). A model portfolio session
-    // opens as the one before it closes, so the next opens when the one
-    // collecting now closes; with none collecting, no date is shown.
+    // nextSessionAt is the next session of ANY subject, so it is not used:
+    // the route's subjectNextSessionAt for the model portfolio is (#1831).
+    // With none collecting it is null, and no date is shown.
     latestPublished() { return this.publishedSessions()[0] || null; },
     // The strip, as the facts part draws it on every page (views/_parts.html).
     stripFacts() {
@@ -536,7 +545,7 @@ export function registerSwarmView(Alpine) {
       return out;
     },
     nextModelSessionAt() {
-      const at = this.modelLive()?.windowClosesAt;
+      const at = this.modelNextSessionAt;
       const t = at ? Date.parse(at) : NaN;
       return Number.isFinite(t) && t > this.now ? at : null;
     },
