@@ -14,9 +14,12 @@
 //
 // NO PORTFOLIO MATH HERE (D57): trackRecordSeries in the analyst SDK values
 // each schedule. This module only reads the rows and builds the schedules.
-import { sql, type DbHandle } from "../db/client.ts";
-import { on, registerQuery } from "../db/registry.ts";
-import { PORTFOLIO_PRICE_KEYS, type PortfolioPriceName } from "./portfolio-backtests.ts";
+// It lives in report/ because it reads the database: the analytics persistence
+// boundary (issue 106, backend/tests/analytics-api-boundary.test.ts) lets only
+// the API-owned store/, report/ and cutover/ projections hold SQL.
+import { sql, type DbHandle } from "../../db/client.ts";
+import { on, registerQuery } from "../../db/registry.ts";
+import { PORTFOLIO_PRICE_KEYS, type PortfolioPriceName } from "../portfolio-price-keys.ts";
 import {
   TRACK_RECORD_BASE,
   TRACK_RECORD_COST_BPS,
@@ -27,8 +30,8 @@ import {
   type SleeveChange,
   type SleeveWeights,
   type TrackRecordFigures,
-} from "../../../packages/analyst-sdk/src/analyze/track-record.ts";
-import type { Point } from "./types.ts";
+} from "../../../../packages/analyst-sdk/src/analyze/track-record.ts";
+import type { Point } from "../types.ts";
 
 export { TRACK_RECORD_METHOD_VERSION };
 
@@ -86,7 +89,7 @@ const readSessions = registerQuery({
   role: "rm_app",
   object: "swarm_sessions",
   privileges: ["SELECT"],
-  site: "src/analytics/track-record:readSessions",
+  site: "src/analytics/report/track-record:readSessions",
   purpose: "Read the model portfolio's published sessions from the track record's start: publish day, swarm average and the drawn judgement's advice.",
   callers: CALLERS,
   probe: SESSIONS_PROBE,
@@ -95,7 +98,7 @@ const readSessionBriefs = registerQuery({
   role: "rm_app",
   object: "swarm_briefs",
   privileges: ["SELECT"],
-  site: "src/analytics/track-record:readSessions.briefs",
+  site: "src/analytics/report/track-record:readSessions.briefs",
   purpose: "Read the targets in force each session's own brief carried, for the track record's starting weights.",
   callers: CALLERS,
   probe: SESSIONS_PROBE,
@@ -104,7 +107,7 @@ const readChanges = registerQuery({
   role: "rm_app",
   object: "allocation_target_changes",
   privileges: ["SELECT"],
-  site: "src/analytics/track-record:readTargetChanges",
+  site: "src/analytics/report/track-record:readTargetChanges",
   purpose: "Read the record of applied target changes, oldest first, for the targets in force on the track record's start.",
   callers: CALLERS,
   probe: { statement: "SELECT effective_date::text AS effective_date, buckets FROM allocation_target_changes ORDER BY effective_date, id" },
@@ -113,7 +116,7 @@ const readPrices = registerQuery({
   role: "rm_app",
   object: "source_value_versions",
   privileges: ["SELECT"],
-  site: "src/analytics/track-record:readPrices",
+  site: "src/analytics/report/track-record:readPrices",
   purpose: "Read the head value per day of the five series the track record marks with, from a month before its start.",
   callers: CALLERS,
   probe: {

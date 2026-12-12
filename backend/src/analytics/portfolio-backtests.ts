@@ -17,7 +17,8 @@
 // its rows and its reference backtest unchanged, still succeeds, and freezes
 // no portfolio_backtests artifact.
 import { cutAtAsof } from "./prepare.ts";
-import { LEDGER_EXTRA_KEYS, PORTFOLIO_INPUT_IDS } from "./extras.ts";
+import { PORTFOLIO_PRICE_KEYS, type PortfolioPriceName } from "./portfolio-price-keys.ts";
+export { PORTFOLIO_PRICE_KEYS, type PortfolioPriceName };
 import { REGIME_PORTFOLIO_BACKTESTS, type PortfolioBacktestsRow, type RegimeVersion } from "./analyze/regime-versions.ts";
 import { buildOutputArtifact } from "./output-snapshots.ts";
 import { labelStrategyCurves, carryForward, type CurveGroup } from "../../../packages/analyst-sdk/src/analyze/equity-curves.ts";
@@ -39,17 +40,6 @@ export const portfolioBacktestsSeams = {
   weightingRuleViolations,
   compute: (input: PortfolioBacktestsStageInput, row: PortfolioBacktestsRow): PortfolioBacktestsElement => computePortfolioBacktests(input, row),
 };
-
-/** The five prices the stage reads, each under the storage key the run's committed read returned it from. */
-export const PORTFOLIO_PRICE_KEYS = Object.freeze({
-  btc: { storageKey: "research:BTC-USD", inputId: PORTFOLIO_INPUT_IDS.btc },
-  eth: { storageKey: LEDGER_EXTRA_KEYS.eth.ledgerKey, inputId: LEDGER_EXTRA_KEYS.eth.inputId },
-  sp500: { storageKey: LEDGER_EXTRA_KEYS.spx.ledgerKey, inputId: LEDGER_EXTRA_KEYS.spx.inputId },
-  gld: { storageKey: "yahoo:GLD", inputId: PORTFOLIO_INPUT_IDS.gld },
-  cash: { storageKey: LEDGER_EXTRA_KEYS.tbill3m.ledgerKey, inputId: LEDGER_EXTRA_KEYS.tbill3m.inputId },
-} as const);
-
-export type PortfolioPriceName = keyof typeof PORTFOLIO_PRICE_KEYS;
 
 /** What the stage computes from: the run's kept record and its committed prices. */
 export interface PortfolioBacktestsStageInput {

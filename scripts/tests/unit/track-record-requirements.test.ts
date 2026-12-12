@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TRACK_RECORD_COST_BPS, TRACK_RECORD_METHOD_VERSION, TRACK_RECORD_START } from "../../../packages/analyst-sdk/src/analyze/track-record.ts";
 
-const backend = readFileSync(join(import.meta.dir, "../../../backend/src/analytics/track-record.ts"), "utf8");
+const backend = readFileSync(join(import.meta.dir, "../../../backend/src/analytics/report/track-record.ts"), "utf8");
 const doc = readFileSync(join(import.meta.dir, "../../../docs/technical/analytics-requirements.md"), "utf8");
 const at = doc.indexOf("\n### 5.8 Paper track record\n");
 const section = at < 0 ? "" : doc.slice(at + 1, doc.indexOf("\n## ", at + 1));
@@ -34,7 +34,7 @@ describe("analytics requirements section 5.8, the paper track record", () => {
     expect(m?.[1]).toBe(TRACK_RECORD_METHOD_VERSION);
     expect(TRACK_RECORD_METHOD_VERSION).toBe("track-record-v1");
     // The backend serves the SDK's constant on the response and on each portfolio, and defines no version of its own.
-    expect(backend).toMatch(/TRACK_RECORD_METHOD_VERSION,[\s\S]*from "\.\.\/\.\.\/\.\.\/packages\/analyst-sdk\/src\/analyze\/track-record\.ts"/);
+    expect(backend).toMatch(/TRACK_RECORD_METHOD_VERSION,[\s\S]*from "\.\.\/\.\.\/\.\.\/\.\.\/packages\/analyst-sdk\/src\/analyze\/track-record\.ts"/);
     expect(backend.match(/methodVersion: TRACK_RECORD_METHOD_VERSION/g)?.length).toBe(2);
     expect(backend).not.toMatch(/track-record-v\d/);
   });

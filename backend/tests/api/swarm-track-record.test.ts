@@ -13,7 +13,7 @@ import { sql } from "../../src/db/client.ts";
 import { handleSwarm } from "../../src/api/routes/swarm.ts";
 import { ensureSubject } from "../../src/swarm/domain.ts";
 import { PORTFOLIO_PRICE_KEYS } from "../../src/analytics/portfolio-backtests.ts";
-import { TRACK_RECORD_METHOD_VERSION } from "../../src/analytics/track-record.ts";
+import { TRACK_RECORD_METHOD_VERSION } from "../../src/analytics/report/track-record.ts";
 import { useCleanDatabasePerTest } from "../support/clean-db.ts";
 
 useCleanDatabasePerTest(import.meta.file);

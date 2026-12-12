@@ -10,7 +10,7 @@ import { isRegistrablePublicKey, isValidEd25519PublicKey, PUBLIC_KEY_REFUSAL } f
 import { saveRegimeSnapshots } from "../../analytics/store/regime-store.ts";
 import { SERVED_REGIME_LINE, ledgerPublishedRegimeDays } from "../../analytics/cutover/ledger-current.ts";
 import { parseSnapshots } from "./analytics.ts";
-import { TRACK_RECORD_SUBJECT, TrackRecordUnavailable, getTrackRecord } from "../../analytics/track-record.ts";
+import { TRACK_RECORD_SUBJECT, TrackRecordUnavailable, getTrackRecord } from "../../analytics/report/track-record.ts";
 import { bearer, hasAnalyticsProviderRole, isPrivileged } from "../auth.ts";
 import {
   CONTACT_EMAIL_RE,
