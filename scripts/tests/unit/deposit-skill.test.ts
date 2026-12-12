@@ -10,12 +10,14 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { encodeFunctionData, parseAbiItem } from "viem";
 // Imported by a computed path, as optimizers-view-data.test.ts does, so the
 // repo's strict type check does not pull in the deposit core's JavaScript.
 const LIB = "../../../frontend/public/assets/js/app/lib/deposit/";
 const { MANIFEST } = await import(LIB + "manifest.js");
 const { QUEUE_ABI, FUND_ABI, ERC20_ABI, REQUEST_TOPICS } = await import(LIB + "abi.js");
-const { REDEEM_GAS } = await import(LIB + "builder.js");
+const B = await import(LIB + "builder.js");
+const { REDEEM_GAS } = B;
 const { STAGE } = await import(LIB + "stages.js");
 
 const root = join(import.meta.dir, "..", "..", "..");
@@ -81,6 +83,38 @@ describe("robotmoney-deposit SKILL.md", () => {
 
   test("sends a redemption request with the page's fixed gas", () => {
     expect(section("Redeem")).toContain(`requestRedeem(uint256,address)" $SHARES $OWNER --gas-limit ${REDEEM_GAS}`);
+  });
+
+  test("each send's calldata, from the skill's own signature, matches builder.js byte for byte", () => {
+    const owner = "0x000000000000000000000000000000000000bEEF";
+    const calls = [
+      ...B.buildDeposit({ usdc: "50", owner }),
+      ...B.buildRedeem({ shares: "2.5", owner }),
+      ...B.buildCancel(13),
+      ...B.buildWithdrawCredit(),
+      ...B.buildWithdrawExpired(13),
+      ...B.buildClaimShares(50_000_000n, owner),
+      ...B.buildClaimUsdc(2_500_000_000_000_000_000_000_000n, owner),
+      ...B.buildGiveNotice(13),
+      ...B.buildTakeBackNotice(13),
+      ...B.buildReleaseWindDown(owner),
+      ...B.buildExitInKind("2.5", owner),
+    ];
+    const byAddress: Record<string, string> = { [MANIFEST.usdc.toLowerCase()]: "USDC", [MANIFEST.fund.toLowerCase()]: "FUND", [MANIFEST.queue.toLowerCase()]: "QUEUE" };
+    const sends = [...skill.matchAll(/cast send \$(QUEUE|FUND|USDC) "((\w+)\([^)]*\))"/g)];
+    const names = new Set<string>();
+    for (const call of calls) {
+      const contract = byAddress[call.to.toLowerCase()];
+      const sig = sends.find(([, c, , name]) => c === contract && name === call.functionName)?.[2];
+      expect(sig, `${contract}.${call.functionName}`).toBeDefined();
+      const fromSkill = encodeFunctionData({ abi: [parseAbiItem(`function ${sig}`)], args: call.args });
+      expect(fromSkill, sig).toBe(encodeFunctionData({ abi: call.abi, functionName: call.functionName, args: call.args }));
+      names.add(`${contract}.${call.functionName}`);
+    }
+    // approve (USDC and rmFUND), requestDeposit, requestRedeem, cancel,
+    // withdrawCredit, withdrawExpired, deposit, redeem, giveRedemptionNotice,
+    // claimNoticeReturn, releaseWindDown and redeemInKind.
+    expect(names.size).toBe(13);
   });
 
   test("names every stage in stages.js's words, and no others", () => {
