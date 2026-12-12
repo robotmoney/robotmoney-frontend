@@ -120,18 +120,20 @@ test("serves a null whole-share price, never zero, when the fund's decimals cann
 
 test("inception is the first settled deposit, dated and priced, and null before any", async () => {
   const QUEUE = `0x${"1".repeat(40)}`, KEEPER = `0x${"4".repeat(40)}`, SETTLED = "0x8ecc624c6f11fc84fecb7269245980bab9d25af8b2548d1d47212d16e53de860";
+  // Its own chain id: the rmFUND test above binds 8453 in this file's database.
+  const CHAIN = 84532;
   const hash = (n: number) => `0x${word(BigInt(n))}`, TIME = 1_700_000_000;
   const header = (n: number) => ({ number: n, hash: hash(n), timestamp: TIME + n });
   const settled = (block: number, id: bigint, price: bigint, minted: bigint) => ({ blockNumber: block, blockHash: hash(block), logIndex: 0, transactionHash: `0x${word(BigInt(block * 10))}`, address: QUEUE, topics: [SETTLED, `0x${word(id)}`, `0x${word(BigInt(KEEPER))}`], data: encoded(price, 0n, 0n, 0n, minted, 0n, 0n) });
-  await sql.begin(async (tx) => { await flowBindDeployment(tx, 8453, QUEUE, `0x${"2".repeat(40)}`); });
-  expect(await flowInception(sql, 8453, QUEUE)).toBeNull();
+  await sql.begin(async (tx) => { await flowBindDeployment(tx, CHAIN, QUEUE, `0x${"2".repeat(40)}`); });
+  expect(await flowInception(sql, CHAIN, QUEUE)).toBeNull();
   // A settlement that minted nothing is not a deposit; the first that minted is inception.
-  await sql.begin(async (tx) => { await flowRecord(tx, 8453, [header(100), header(110), header(120)], [settled(100, 1n, 10n ** 18n, 0n), settled(110, 2n, 125n * 10n ** 16n, 55n), settled(120, 3n, 2n * 10n ** 18n, 9n)]); });
-  const inception = await flowInception(sql, 8453, QUEUE);
+  await sql.begin(async (tx) => { await flowRecord(tx, CHAIN, [header(100), header(110), header(120)], [settled(100, 1n, 10n ** 18n, 0n), settled(110, 2n, 125n * 10n ** 16n, 55n), settled(120, 3n, 2n * 10n ** 18n, 9n)]); });
+  const inception = await flowInception(sql, CHAIN, QUEUE);
   expect(inception).toEqual({ block: 110, time: new Date((TIME + 110) * 1000).toISOString(), transactionHash: `0x${word(1100n)}`, settlementId: "2", sharePrice: 125n * 10n ** 16n });
   // A 1.25e18 price (10^36 scale) is 1.25 USDC for one whole 24-decimal share.
   expect(wholeSharePriceUsdc(inception!.sharePrice, 24)).toBe("1250000");
   // A reorg that orphans every minting settlement leaves no inception.
-  await sql.begin(async (tx) => { await flowRewind(tx, 8453, 105); });
-  expect(await flowInception(sql, 8453, QUEUE)).toBeNull();
+  await sql.begin(async (tx) => { await flowRewind(tx, CHAIN, 105); });
+  expect(await flowInception(sql, CHAIN, QUEUE)).toBeNull();
 });
