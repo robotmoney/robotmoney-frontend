@@ -55,8 +55,27 @@ describe("vaultModel", () => {
     expect(m.cashPct).toBeCloseTo(33.33, 1);
     expect((m.holdings[0] as any).weight).toBeNull();
     expect((m.holdings[0] as any).value).toBeNull();
-    expect(m.holdings[0]!.qty).toBeNull(); // what a venue owes is a value the API does not serve
+    expect(m.holdings[0]!.qty).toBeNull(); // what a venue owes is its valueUsdc, not units
     expect(m.sleeves[0]!.weight).toBeNull();
+  });
+
+  // Issue 1790: the vault feed serves each holding's valueUsdc (USDC base
+  // units), priceUsdc (USDC per whole token) and apyBps (lending only).
+  test("reads each holding's served value, price and APY, and keeps a null field null", () => {
+    const served = (h: ReturnType<typeof holding>, f: Record<string, unknown>) => ({ ...h, priceAt: "2026-11-26T10:00:00.000Z", apyAt: f.apyBps == null ? null : "2026-11-26T10:00:00.000Z", ...f });
+    const m = vaultModel(fund({ navUsdc: "4000000000", idleUsdc: "1000000000", holdings: [
+      served(holding(0, "0", AAVE, ZERO, "2000000000", "5000"), { valueUsdc: "2000000000", priceUsdc: "1", apyBps: 513 }),
+      served(holding(1, "0", COMPOUND, ZERO, "1", "1000"), { valueUsdc: null, priceUsdc: null, apyBps: null }),
+      served(holding(2, "1", ZERO, WETH, "333333333333333333", "4000"), { valueUsdc: "1000000000", priceUsdc: "3000.061728", apyBps: null }),
+    ] }));
+    const [aave, compound, weth] = m.holdings as any[];
+    expect([aave.value, aave.apy, aave.weight]).toEqual([2000, 5.13, 50]);
+    expect([weth.value, weth.price, weth.weight, weth.apy]).toEqual([1000, 3000.061728, 25, null]);
+    expect([compound.value, compound.apy, compound.weight]).toEqual([null, null, null]);
+    expect(m.sleeves[0]!.apy).toBe(5.13); // value-weighted over the lending holdings with a served APY
+    // A null price on a token is not invented from anything else.
+    const unpriced = vaultModel(fund({ holdings: [served(holding(0, "1", ZERO, WETH, "1000000000000000000", "4000"), { valueUsdc: null, priceUsdc: null, apyBps: null })] }));
+    expect([(unpriced.holdings[0] as any).price, (unpriced.holdings[0] as any).value]).toEqual([null, null]);
   });
 });
 

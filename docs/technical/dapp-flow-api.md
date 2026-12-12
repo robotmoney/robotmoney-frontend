@@ -65,6 +65,33 @@ Public GET routes under `/api/public/flow/`:
   `null` before any deposit settles. A value that cannot be read
   (`shareDecimals`, `sharePriceUsdc`, a token's `symbol` or `decimals`) is
   `null`, never zero, and the feed still answers 200.
+- `vault` holding figures (issue 1790), all read at the indexed block. Each
+  `holdings` entry also carries:
+  - `valueUsdc`: decimal string, USDC base units (6 decimals), the fund's own
+    `assetValue(index)`. `"0"` when `held` is zero.
+  - `priceUsdc`: decimal string, USDC per one whole token, at most 6 decimal
+    places (floored). Kind `0` (USDC lent through an adapter) is `"1"`, par.
+    Kind `1` (a token held in the vault) is `valueUsdc` over `held` in whole
+    tokens, using the token's `decimals()`, so it agrees with the fund's NAV;
+    no spot price source is used. `null` when `held` is zero.
+  - `priceAt`: ISO time of the indexed block.
+  - `apyBps`: integer basis points, kind `0` only, or `null`. The venue is the
+    `adapter` matched to `VENUES` (`frontend/public/assets/js/app/lib/deposit/manifest.js`),
+    read at the asset's `pool`: Aave `getReserveData(USDC).currentLiquidityRate`
+    (ray, a yearly rate, divided by 31,536,000 for a per-second rate),
+    Compound `getSupplyRate(getUtilization())` and Moonwell
+    `supplyRatePerTimestamp()` (per second, scaled by 10^18). The per-second
+    rate compounds each second over 31,536,000 seconds and rounds to whole bps.
+    A token holding, an adapter not in `VENUES` or a failed rate read is `null`.
+  - `apyAt`: ISO time of the indexed block, or `null` with `apyBps`.
+
+  `vault.navGapUsdc` is a signed decimal string in USDC base units:
+  `navUsdc` minus the sum of every holding's `valueUsdc` minus `idleUsdc`. It is
+  `null` when any `valueUsdc` is `null`. No tolerance applies: `navUsdc` is the
+  fund's last good NAV (`navObservedAt`), which can be older than the indexed
+  block, so a non-zero gap is expected between NAV updates. A value, price or
+  yield that cannot be read is `null`, never `"0"`, and the feed still answers
+  200. Code: `backend/src/chain/flow-venue-rates.ts`.
 - `owners/{address}`: paginated request-creation events for an owner.
 - `owners/{address}/claims`: paginated owner-level `SharesDelivered`,
   `RedeemClaimed`, `CreditAdded`, `CreditWithdrawn` and `WindDownReleased`

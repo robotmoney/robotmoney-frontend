@@ -126,7 +126,10 @@ test("vault and holdings are read at the indexed block", async () => {
   expect(body.indexedThrough).toEqual(freshness);
   expect([...blockTags]).toEqual(["0x3e8"]);
   expect(body.vault).toMatchObject({ navUsdc: "100", navObservedAt: "90", totalShares: "80", tvlCapUsdc: "200", roomAtLastGoodNavUsdc: "100", perDepositCapUsdc: "50", exitFeeBps: "25", idleUsdc: "7", epoch: "3", settleableAt: "100", cancelCutoff: "85", pricePerMillionSharesUsdc: "123", priceBinding: false });
-  expect(body.vault.holdings).toEqual([{ index: 0, kind: "0", active: true, capBps: "5000", adapter: `0x${word(1n).slice(24)}`, token: `0x${word(2n).slice(24)}`, pool: `0x${word(3n).slice(24)}`, held: "33", targetBps: "5000", symbol: null, decimals: null }]);
+  expect(body.vault.holdings).toEqual([{ index: 0, kind: "0", active: true, capBps: "5000", adapter: `0x${word(1n).slice(24)}`, token: `0x${word(2n).slice(24)}`, pool: `0x${word(3n).slice(24)}`, held: "33", targetBps: "5000", symbol: null, decimals: null,
+    // Issue 1790: the fake node has no assetValue() or venue rate, so value, price and yield are null, never zero.
+    valueUsdc: null, priceUsdc: null, priceAt: freshness.time, apyBps: null, apyAt: null }]);
+  expect(body.vault.navGapUsdc).toBeNull();
   // Issue 1793: the fake node has no decimals() view, so the whole-share prices are null, never zero.
   expect(body.vault).toMatchObject({ shareDecimals: null, sharePriceUsdc: null, inception: { block: 995, time: timeOf(995), transactionHash: LOGS[2]!.transactionHash, settlementId: "2", sharePrice: (10n ** 36n).toString(), sharePriceUsdc: null } });
 });

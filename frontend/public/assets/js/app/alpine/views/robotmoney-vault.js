@@ -7,8 +7,9 @@
 // SOURCES, and only these (D97 keeps dashboards off browser chain reads, so
 // nothing here reads Base; lib/deposit/chain.js is the deposit wallet's):
 //   GET /api/public/flow/vault   the fund at the indexed block: net assets,
-//                                shares, caps, holdings with their targets,
-//                                liveness. 404 {"enabled":false} while the flow
+//                                shares, caps, holdings with their targets
+//                                and each one's value, price and lending
+//                                APY (#1790), liveness. 404 {"enabled":false} while the flow
 //                                feature is off; every block keeps its frame.
 //   GET /api/public/flow/health  how fresh the index is (ok, stale).
 //   GET /api/dashboards/allocation  the model portfolio's targets in force.
@@ -19,7 +20,7 @@
 //                                the return figures, holdings over time. Not
 //                                served yet; while it fails those draw empty.
 // Not served yet, so drawn as empty states and never as sample figures:
-// rebalances and pause history, and each holding's price, value and APY.
+// rebalances and pause history.
 //
 // Holding colours: each holding takes its SLEEVE's hue (bucketHue), so a
 // colour means one thing on the page; holdings inside a sleeve read apart by
@@ -78,8 +79,9 @@ export const fmtUsd2 = (n) => (n == null || !Number.isFinite(n) ? DASH : n.toLoc
 export const fmtPct1 = (n) => (n == null || !Number.isFinite(n) ? DASH : `${n.toFixed(1)}%`);
 /** A token amount, up to six places. @param {number | null | undefined} n */
 const fmtQty = (n) => (n == null || !Number.isFinite(n) ? DASH : n === 0 ? "0" : n.toLocaleString("en-US", { maximumFractionDigits: 6 }));
-/** A decimal string in base units as a number. @param {unknown} s @param {number} decimals */
+/** A decimal string in base units as a number; null stays null, never 0 (#1790). @param {unknown} s @param {number} decimals */
 const units = (s, decimals) => {
+  if (s == null) return null;
   const n = Number(s);
   return Number.isFinite(n) ? n / 10 ** decimals : null;
 };
@@ -122,12 +124,13 @@ export function vaultModel(v, st) {
         venue: lending ? VENUES[/** @type {keyof typeof VENUES} */ (String(h?.adapter || "").toLowerCase())] ?? shortAddr(h?.adapter) : "In the vault",
         zero,
         // Units are known for cash and for a listed token; what a lending
-        // venue owes is a value the API does not serve.
+        // venue owes is its served valueUsdc, not an amount of units.
         /** @type {number | null} */
         qty: zero ? 0 : !lending && tok ? units(h?.held, tok.decimals) : null,
-        // Each holding's value, price and yield (#1790, not served yet; the
-        // names are PROVISIONAL and read only here): valueUsdc in USDC units,
-        // priceUsdc per whole token, apyBps for a lending venue.
+        // Each holding's value, price and yield as the vault feed serves them
+        // (#1790, docs/technical/dapp-flow-api.md): valueUsdc in USDC base
+        // units, priceUsdc in USDC per whole token, apyBps for a lending
+        // venue. A null field is a read that failed: it stays null here.
         /** @type {number | null} */
         served: zero ? 0 : units(h?.valueUsdc, USDC_DECIMALS),
         /** @type {number | null} */
