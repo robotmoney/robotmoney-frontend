@@ -39,12 +39,15 @@ Public GET routes under `/api/public/flow/`:
   It is read from canonical indexed logs only, with no RPC call. `lastSettledAt`
   is the block time of the newest `Settled` log, or null. `oldestOpenRequestAt`
   is the block time of the oldest request with no fill, cancel, expiry or
-  notice-return log, or null. `settlement.status` is `ok` when no request is
-  open, or a `Settled` log follows that request's block (a partial fill counts).
-  It is `late` once that request is older than `graceSeconds`
-  (`FLOW_SETTLEMENT_GRACE_SECONDS`, 7,200 s, two hourly batches, baked in code)
-  with no later `Settled` log. It is `unknown` on the 503 answers for an index
-  bound to other contracts or empty. An unconfigured index answers 200
+  notice-return log, or null. `settlement.status` is `late` once an open
+  request with no later `Settled` log is older than `graceSeconds`
+  (`FLOW_SETTLEMENT_GRACE_SECONDS`, 7,200 s, two hourly batches, baked in code).
+  That is the oldest open request at or after the newest `Settled` block, or
+  any open request when there is no `Settled` log. An older request left open,
+  such as an expired deposit nobody withdrew, never masks a stopped keeper.
+  Otherwise it is `ok` (a partial fill counts). It is `unknown` on the 503
+  answers for an index bound to other contracts or empty, and when the
+  settlement read itself fails. An unconfigured index answers 200
   `enabled: false` with no `settlement` block. `settlement` never changes the
   top-level `status`, so readiness probes and the vault page read as before.
 - `vault`: fund NAV, supply, caps, current holdings and target weights, queue

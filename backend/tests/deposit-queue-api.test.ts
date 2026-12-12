@@ -220,4 +220,11 @@ test("settlement turns late when an open request outlives the grace period with 
   const settled = await health(fresh);
   expect(settled.status).toBe("ok");
   expect(settled.settlement).toEqual({ status: "ok", lastSettledAt: new Date(watermark.timestamp * 1000).toISOString(), oldestOpenRequestAt: timeOf(999), graceSeconds: FLOW_SETTLEMENT_GRACE_SECONDS });
+  // The keeper then stops. Request 8 stays open before that Settled log, as an expired deposit nobody withdrew
+  // would, and must not mask request 13, opened after it and left past the grace period.
+  const newer: FlowHeader = { number: 1003, hash: blockHash(1003), timestamp: watermark.timestamp + 4 };
+  await sql.begin((tx) => flowRecord(tx, 8453, [newer], [log(1003, 0, [TOPIC.DepositRequested, id(13n), `0x${word(OTHER)}`, `0x${word(OTHER)}`], encoded(5n, 3n))]));
+  const stopped = { status: "late", lastSettledAt: new Date(watermark.timestamp * 1000).toISOString(), oldestOpenRequestAt: timeOf(999), graceSeconds: FLOW_SETTLEMENT_GRACE_SECONDS };
+  expect((await health(newer.timestamp + FLOW_SETTLEMENT_GRACE_SECONDS)).settlement).toEqual({ ...stopped, status: "ok" });
+  expect((await health(newer.timestamp + FLOW_SETTLEMENT_GRACE_SECONDS + 1)).settlement).toEqual(stopped);
 });
