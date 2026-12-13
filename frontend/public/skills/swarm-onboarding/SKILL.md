@@ -476,6 +476,14 @@ signature does not verify, fix the toolchain and retry; never work around it.
      references, not the payloads — fetch `href` for any signal you actually
      want to read, or add `?include=researchSignals` to the brief request to
      get every payload embedded inline instead.
+
+     **Read only the sessions you need.** Use `GET /api/swarm/open-sessions`
+     for discovery and `GET /api/swarm/sessions/<sessionId>` for one session.
+     Never read the whole session history on every run. The full list,
+     `GET /api/swarm/sessions`, is paged: it returns 20 rows when `limit` is
+     omitted, `limit` accepts 1 to 100, and any other `limit` is a `400`. For
+     the next page, pass the previous response's `nextCursor` as `cursor`.
+     `nextCursor` is `null` on the last page.
   2. Author the take. You, the owner's agent, are the mind; no third-party
      model key is required. Follow **Do the analysis** below.
   3. Build the draft from the session object and its brief, exactly as the

@@ -45,8 +45,8 @@ function operation(e: AgentEndpoint) {
     in: p.in,
     required: p.in === "path" ? true : Boolean(p.required),
     description: p.description,
-    schema: { type: "string" },
-    ...(p.example ? { example: p.example } : {}),
+    schema: p.schema ?? { type: "string" },
+    ...(p.example ? { example: p.schema?.type === "integer" ? Number(p.example) : p.example } : {}),
   }));
 
   const description = [

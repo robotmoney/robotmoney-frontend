@@ -1120,17 +1120,20 @@
             "name": "limit",
             "in": "query",
             "required": false,
-            "description": "Page size.",
+            "description": "Page size: 20 rows when omitted, at most 100. Any value that is not an integer from 1 to 100 is a 400.",
             "schema": {
-              "type": "string"
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
             },
-            "example": "20"
+            "example": 20
           },
           {
             "name": "cursor",
             "in": "query",
             "required": false,
-            "description": "Opaque cursor from the previous response's nextCursor.",
+            "description": "Opaque cursor: pass the previous response's nextCursor to get the next page. nextCursor is null on the last page.",
             "schema": {
               "type": "string"
             }

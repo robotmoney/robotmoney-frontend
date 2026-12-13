@@ -862,6 +862,44 @@ test("GET /api/swarm/sessions: malformed cursor and out-of-range limit are 400s 
   }
 });
 
+// Issue 1266: the docs promise a plain GET returns SESSIONS_LIST_DEFAULT_LIMIT
+// rows and a cursor to the rest. Hold the server to that promise.
+test("GET /api/swarm/sessions with no limit returns exactly the default page and a cursor that reaches the rest without overlap", async () => {
+  const created: string[] = [];
+  for (let i = 0; i < ic.SESSIONS_LIST_DEFAULT_LIMIT + 5; i++) {
+    const subj = rid(`defpage${i}`);
+    await ensureProseSubject(subj, `Default Page Subject ${i}`);
+    created.push((await ic.openSession(subj)).id);
+  }
+  expect(ic.SESSIONS_LIST_DEFAULT_LIMIT).toBe(20);
+  expect(ic.SESSIONS_LIST_MAX_LIMIT).toBe(100);
+
+  const firstReq = new Request("http://test/api/swarm/sessions");
+  const firstRes = await handleSwarm(firstReq, new URL(firstReq.url));
+  expect(firstRes?.status).toBe(200);
+  const first = firstRes!.body as { sessions: { id: string }[]; nextCursor: string | null };
+  expect(first.sessions.length).toBe(ic.SESSIONS_LIST_DEFAULT_LIMIT);
+  expect(first.nextCursor).not.toBeNull();
+
+  const seen = new Set(first.sessions.map((s) => s.id));
+  expect(seen.size).toBe(first.sessions.length);
+  let cursor: string | null = first.nextCursor;
+  for (let page = 0; cursor && page < 50; page++) {
+    const req = new Request(`http://test/api/swarm/sessions?cursor=${encodeURIComponent(cursor)}`);
+    const res = await handleSwarm(req, new URL(req.url));
+    expect(res?.status).toBe(200);
+    const body = res!.body as { sessions: { id: string }[]; nextCursor: string | null };
+    expect(body.sessions.length).toBeLessThanOrEqual(ic.SESSIONS_LIST_DEFAULT_LIMIT);
+    for (const s of body.sessions) {
+      expect(seen.has(s.id)).toBe(false); // no overlap with any earlier page
+      seen.add(s.id);
+    }
+    cursor = body.nextCursor;
+  }
+  expect(cursor).toBeNull();
+  for (const id of created) expect(seen.has(id)).toBe(true);
+});
+
 // ── Issue #783: nextSessionAt on the sessions envelope ──────────────────────
 //
 // RE-SOURCED FROM THE EPOCH MODEL (issue #1026 W4). The field used to report

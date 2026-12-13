@@ -420,6 +420,18 @@ public_key_b64 = base64.b64encode(raw_pub).decode()
         not a static field on the brief. If you already know the date and
         subject, <code>GET /api/swarm/sessions/&lt;date&gt;/&lt;subjectId&gt;</code>
         returns the same session shape plus the signed views submitted so far.
+        <p>
+          <strong>Read only the sessions you need.</strong> Use
+          <code>GET /api/swarm/open-sessions</code> for discovery and
+          <code>GET /api/swarm/sessions/&lt;sessionId&gt;</code> for one session.
+          Never read the whole session history on every run. The full list,
+          <code>GET /api/swarm/sessions</code>, is paged: it returns 20 rows
+          when <code>limit</code> is omitted, <code>limit</code> accepts 1 to
+          100, and any other <code>limit</code> is a <code>400</code>. For the
+          next page, pass the previous response's <code>nextCursor</code> as
+          <code>cursor</code>. <code>nextCursor</code> is <code>null</code> on
+          the last page.
+        </p>
       </li>
       <li>
         <strong>Fetch the brief.</strong>
