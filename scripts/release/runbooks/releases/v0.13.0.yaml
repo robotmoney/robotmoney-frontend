@@ -18,13 +18,13 @@ notes: |
   Cut (issue 1860). releases-0.13.x was cut from main at the scope commit 67ee4b5f (PR 1871, which holds PR 1858 at
   f4d8b7dd and PR 1859, issue 1838), never from releases-0.12.x. The QA branch qa/0.13.x-2026-12-13 is cut from that
   tip and carries PR 1870's commits cherry-picked (-x). The only release-line commit not on main, the v0.12.0 squash
-  6913eb99, touches 51 files; 36 are identical on main and the other 15 are on main at a later revision. Its scope is
-  complete: every PR from v0.12.0 to 67ee4b5f is listed and every migration in range has a check.
+  6913eb99, touches 51 files; 36 are identical on main and the other 15 are on main at a later revision.
+  Its scope is complete: every PR from v0.12.0 to 67ee4b5f is listed and every migration in range has a check.
 
   Identity. From v0.12.0 (tag v0.12.0 at 6913eb99, running on production with api contract 0.5.15 at
   6913eb99238434a82e7efdbe96086b074870cc9e, and the site web-client 0.5.1 at 1858445d, web-v0.5.1) to v0.13.0 at the
-  commit the rc tag names, in a new checkout (/root/rm-0130). The target files' `release` reads v0.13.0 and prod's `checkout` names
-  the new folder. Tracking issue 1860 (label release:v0.13.0).
+  commit the rc tag names, in a new checkout (/root/rm-0130). The target files' `release` reads v0.13.0 and prod's
+  `checkout` names the new folder. Tracking issue 1860 (label release:v0.13.0).
 
   Template: kitchen-sink. This release changes the api (contract 0.5.15 to 0.5.25), the database (eight additive
   migrations, 0138 to 0145), the swarm, the vault feed and the site, so it is a full-stack
@@ -75,8 +75,8 @@ notes: |
   (web-v0.5.1): one commit ports concernText() and points the concern call sites at it, one adds the cutover render
   test scripts/tests/unit/judgements-cutover-shapes.test.ts (also on this line, where it covers web 0.6.0), and one
   sets frontend/package.json to 0.5.2. web/releases-0.5.x was fast-forwarded onto it at e869dc76 before the
-  cut (web-client CI green on that head): Q13c-interim-site-bundle packs and signs origin's head of web/releases-0.5.x, never the review branch, so a
-  stage run started before the fast-forward refuses at Q13b or Q13c. Q13b/P08b-interim-concern-text
+  cut (web-client CI green on that head). Q13c-interim-site-bundle packs and signs origin's head of
+  web/releases-0.5.x, never the review branch. Q13b/P08b-interim-concern-text
   (version-checks/v0.13.0/interim-concern-text.ts) refuses that head unless its diff from web-v0.5.1 touches only
   frontend/package.json's version line (to 0.5.2), lib/judgements.js, view lines that mention concernText, and test
   paths.
