@@ -62,7 +62,8 @@ describe("frontend/package.json declares an API range that admits this tree's co
     // Issue 1788: the vault history route is additive within 0.5.x, so the served site accepts 0.5.22 and the API before it.
     // Issue 1772: the swarm track-record route is additive within 0.5.x, so the served site accepts 0.5.23 and the API before it.
     // Issue 1689: the archive backups listing is removed; the served site never called it, so it accepts 0.5.24 and the API before it.
-    expect(version).toBe("0.5.24");
+    // Issue 1363: each coin's liquidityUsd is additive within 0.5.x, so the served site accepts 0.5.25 and the API before it.
+    expect(version).toBe("0.5.25");
     for (const v of ["0.5.14", "0.5.15"]) expect(apiVersionInRange(v, range), v).toBe(true);
   });
 

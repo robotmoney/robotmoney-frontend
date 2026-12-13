@@ -69,6 +69,23 @@ test("market: dexScreenerBest picks the base-token, base-chain, top-liquidity pa
   if (res.status === "ok") expect(res.values).toEqual(DEX_GAME_GROUND_TRUTH);
 });
 
+test("market: dexScreenerBest returns the selected pair's liquidity, never a quote-side pair's (issue 1363)", () => {
+  // GAME's fixture carries a 9,999,999 pair where GAME is only the quote token
+  // and a 100,000 ethereum pair; the selected base-chain base pair has 500,000.
+  const res = dexScreenerBest(DEXSCREENER_TOKENS[GAME], { contract_address: GAME, chain: "base" });
+  expect(res).toMatchObject({ status: "ok", liquidity_usd: 500_000 });
+  // Only the quote-side decoy: no qualifying pair, so no liquidity at all.
+  const quoteOnly = { pairs: DEXSCREENER_TOKENS[GAME].pairs!.filter((p) => p.baseToken?.address !== GAME) };
+  expect(quoteOnly.pairs.length).toBe(1);
+  expect(dexScreenerBest(quoteOnly, { contract_address: GAME, chain: "base" })).toEqual({ status: "failed" });
+  // A thin pool under the floor is skipped for price but keeps its real liquidity.
+  const thin = { pairs: [{ chainId: "base", baseToken: { address: GAME }, liquidity: { usd: 496 }, priceUsd: "0.01" }] };
+  expect(dexScreenerBest(thin, { contract_address: GAME, chain: "base" })).toEqual({ status: "skipped", liquidity_usd: 496 });
+  // A pair with no liquidity figure reports null (unknown), not 0.
+  const noLiq = { pairs: [{ chainId: "base", baseToken: { address: GAME }, priceUsd: "0.01" }] };
+  expect(dexScreenerBest(noLiq, { contract_address: GAME, chain: "base" })).toEqual({ status: "skipped", liquidity_usd: null });
+});
+
 test("revenue: virtualsRevenueRow = top-liquidity base 24h volume × 0.006", () => {
   for (const [token, expected] of Object.entries(VIRTUALS_REVENUE_GROUND_TRUTH)) {
     const row = virtualsRevenueRow(DEXSCREENER_TOKENS[token], { agent_id: "a", date: "2026-07-09" });

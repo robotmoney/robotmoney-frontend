@@ -24,7 +24,7 @@ import {
 import type { DiscoveredVault, ProjectsDataSource } from "../src/projects/access/data-source.ts";
 import { loadV0RosterWithManifest } from "../src/projects/seed/roster-seed.ts";
 import { fetchProjectDetail } from "../src/projects/profile-projections.ts";
-import { getProjectDetail } from "../src/api/routes/projects.ts";
+import { getProjectDetail, getProjects } from "../src/api/routes/projects.ts";
 import { failingSource, uniqueSlugSource } from "./support/projects-fixture-source.ts";
 import {
   _resetRpcConcurrencyForTests,
@@ -177,6 +177,81 @@ test("a forced extractor failure leaves last-persisted rows intact and reports n
     SELECT market_cap::float8 AS after FROM lobster_coins c JOIN projects p ON p.id = c.project_id
     WHERE p.slug = ${prefix + "-virtuals-protocol"} AND c.ticker = 'VIRTUAL'`;
   expect(after).toBe(before); // last-persisted value untouched
+});
+
+// ── Issue 1363: each token reports its onchain liquidity ─────────────────────
+// Fixture coins: GAME (DexScreener-priced, best base pair liquidity 500,000
+// beside a 9,999,999 quote-side decoy), VIRTUAL (CoinGecko-priced at 1.5 with a
+// contract address whose base pair has 2,500,000 liquidity and a 1.49 price),
+// AIXBT (CoinGecko-priced, no contract address).
+async function coinLiquidity(prefix: string) {
+  const rows = await sql<{ ticker: string; liq: number | null; price: number | null }[]>`
+    SELECT c.ticker, c.liquidity_usd::float8 AS liq, c.price_usd::float8 AS price
+    FROM lobster_coins c JOIN projects p ON p.id = c.project_id WHERE p.slug LIKE ${prefix + "-%"}`;
+  return new Map(rows.map((r) => [r.ticker, { liq: r.liq, price: r.price }]));
+}
+
+test("refreshCoins persists liquidity_usd and GET /api/projects and /api/projects/:slug serve liquidityUsd (number and null)", async () => {
+  const prefix = `wkliq_${crypto.randomUUID().slice(0, 8)}`;
+  const src = uniqueSlugSource(prefix);
+  await discover({}, src);
+  expect((await refreshCoins({}, src)).status).toBe("ok");
+  await refreshWallets({}, src);
+  await fetchVaults({}, src);
+  const ids = await projectIds(prefix);
+  await snapshotDaily({ project_ids: ids });
+  await syncRevenue({}, src);
+  await recomputeCoverage({ project_ids: ids });
+
+  const persisted = await coinLiquidity(prefix);
+  expect(persisted.get("GAME")).toEqual({ liq: 500_000, price: 0.045 });
+  // CoinGecko price kept; only the liquidity comes from DexScreener.
+  expect(persisted.get("VIRTUAL")).toEqual({ liq: 2_500_000, price: 1.5 });
+  // No contract address: unknown, never 0.
+  expect(persisted.get("AIXBT")).toEqual({ liq: null, price: 0.32 });
+
+  const slug = `${prefix}-virtuals-protocol`;
+  const { projects } = await getProjects();
+  const listed = projects.find((p) => p.slug === slug);
+  expect(listed).toBeTruthy();
+  const listedCoins = new Map(listed!.coins.map((c) => [c.ticker, c]));
+  expect(listedCoins.get("GAME")!.liquidityUsd).toBe(500_000);
+  expect(listedCoins.get("VIRTUAL")!.liquidityUsd).toBe(2_500_000);
+  expect(listedCoins.get("VIRTUAL")!.priceUsd).toBe(1.5);
+
+  const detail = await getProjectDetail(slug);
+  const detailCoins = new Map(detail!.coins.map((c) => [c.ticker, c]));
+  expect(detailCoins.get("GAME")!.liquidityUsd).toBe(500_000);
+  expect(detailCoins.get("VIRTUAL")!.liquidityUsd).toBe(2_500_000);
+  expect(detailCoins.get("GAME")!.refreshedAt).not.toBeNull();
+
+  const aixbt = await getProjectDetail(`${prefix}-aixbt`);
+  expect(aixbt!.coins[0]!.ticker).toBe("AIXBT");
+  expect(aixbt!.coins[0]!.liquidityUsd).toBeNull();
+});
+
+test("refreshCoins: a DexScreener failure degrades the run and writes no coin, CoinGecko-priced ones included", async () => {
+  const prefix = `wkliqf_${crypto.randomUUID().slice(0, 8)}`;
+  const src = uniqueSlugSource(prefix);
+  await discover({}, src);
+  await refreshCoins({}, src);
+  const before = await coinLiquidity(prefix);
+  const ids = await projectIds(prefix);
+  await fixtureDb`UPDATE lobster_coins SET price_usd = 7 WHERE project_id IN ${fixtureDb(ids)} AND coingecko_id IS NOT NULL`;
+
+  const dexDown: ProjectsDataSource = {
+    ...src,
+    async dexScreenerTokens() {
+      throw new Error("dexscreener 503");
+    },
+  };
+  const res = await refreshCoins({}, dexDown);
+  expect(res).toMatchObject({ ok: false, status: "degraded", updated: 0 });
+
+  const after = await coinLiquidity(prefix);
+  expect(after.get("GAME")).toEqual(before.get("GAME"));
+  expect(after.get("VIRTUAL")).toEqual({ liq: 2_500_000, price: 7 });
+  expect(after.get("AIXBT")).toEqual({ liq: null, price: 7 });
 });
 
 // ── Issue #1047: the paid CoinGecko key never leaks through a degraded run ────

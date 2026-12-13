@@ -228,33 +228,37 @@ export async function refreshCoins(
   if (!coins.length) return { ok: true, status: "ok", updated: 0 };
 
   const cg = coins.filter((c) => c.coingecko_id);
-  const dex = coins.filter((c) => !c.coingecko_id && c.contract_address);
+  // Issue 1363: every coin with a contract address is read from DexScreener,
+  // CoinGecko-priced ones included, for its liquidity. A CoinGecko coin keeps
+  // its CoinGecko price; only the selected pair's liquidity comes from here.
+  const withAddress = coins.filter((c) => c.contract_address);
 
   // Extract first; a single failure degrades the whole run (no partial writes).
   const updates: CoinMarketUpdate[] = [];
   try {
-    if (cg.length) {
-      const rows = await source.coinGeckoMarkets(cg.map((c) => c.coingecko_id as string));
-      const byId = new Map(rows.map((r) => [r.id, r]));
-      for (const c of cg) {
-        const r = byId.get(c.coingecko_id as string);
-        if (r) updates.push({ id: c.id, f: coinGeckoFields(r) });
-      }
-    }
+    const cgRows = cg.length ? await source.coinGeckoMarkets(cg.map((c) => c.coingecko_id as string)) : [];
+    const cgById = new Map(cgRows.map((r) => [r.id, r]));
     // Issue 1810: one batched read per chain (no chain means base); a coin
     // gets only its own pairs on its own chain, never another chain's.
     const byChain = new Map<string, string[]>();
-    for (const c of dex) {
+    for (const c of withAddress) {
       const chain = c.chain || "base";
       byChain.set(chain, [...(byChain.get(chain) ?? []), c.contract_address as string]);
     }
     const pairsByChain = new Map<string, Map<string, DexPayload>>();
     for (const [chain, addresses] of byChain) pairsByChain.set(chain, await dexScreenerPairsByToken(source, chain, addresses));
-    for (const c of dex) {
-      const address = c.contract_address as string;
-      const payload = pairsByChain.get(c.chain || "base")?.get(address.toLowerCase()) ?? { pairs: [] };
-      const res = dexScreenerBest(payload, { contract_address: address, chain: c.chain });
-      if (res.status === "ok") updates.push({ id: c.id, f: res.values });
+    for (const c of coins) {
+      const address = c.contract_address;
+      const own = address ? pairsByChain.get(c.chain || "base")?.get(address.toLowerCase()) : undefined;
+      const res = address ? dexScreenerBest(own ?? { pairs: [] }, { contract_address: address, chain: c.chain }) : null;
+      // NULL (unknown), never 0: no contract address or no qualifying pair.
+      const liquidity_usd = res && res.status !== "failed" ? res.liquidity_usd : null;
+      if (c.coingecko_id) {
+        const r = cgById.get(c.coingecko_id);
+        if (r) updates.push({ id: c.id, f: { ...coinGeckoFields(r), liquidity_usd } });
+      } else if (res?.status === "ok") {
+        updates.push({ id: c.id, f: { ...res.values, liquidity_usd } });
+      }
     }
   } catch (err) {
     return degraded("refresh_coins", err, { updated: 0 });

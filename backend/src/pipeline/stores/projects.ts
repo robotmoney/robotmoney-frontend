@@ -166,9 +166,10 @@ const updateCoin = registerQuery({
   probe: {
     statement: `UPDATE lobster_coins SET
         price_usd = $1::numeric, market_cap = $2::numeric, fdv = $3::numeric,
-        volume_24h = $4::numeric, percent_change_24h = $5::numeric, refreshed_at = now()
-        WHERE id = $6::uuid`,
-    params: [1, 1, 1, 1, 1, "00000000-0000-0000-0000-000000000000"],
+        volume_24h = $4::numeric, percent_change_24h = $5::numeric,
+        liquidity_usd = $6::numeric, refreshed_at = now()
+        WHERE id = $7::uuid`,
+    params: [1, 1, 1, 1, 1, 1, "00000000-0000-0000-0000-000000000000"],
   },
 });
 
@@ -698,10 +699,17 @@ export async function activeCoins(db: RegistryDb): Promise<{ id: string; coingec
     SELECT id, coingecko_id, contract_address, chain FROM lobster_coins WHERE is_active = true`];
 }
 
-/** One coin's refreshed market fields. */
+/** One coin's refreshed market fields. `liquidity_usd` null means unknown, never 0 (issue 1363). */
 export interface CoinMarketUpdate {
   id: string;
-  f: { price_usd: number | null; market_cap: number | null; fdv: number | null; volume_24h: number | null; percent_change_24h: number | null };
+  f: {
+    price_usd: number | null;
+    market_cap: number | null;
+    fdv: number | null;
+    volume_24h: number | null;
+    percent_change_24h: number | null;
+    liquidity_usd: number | null;
+  };
 }
 
 /** Write refreshed market fields (`projects.update_coins`). Returns how many coins it updated. */
@@ -709,7 +717,8 @@ export async function updateCoins(tx: RegistryDb, updates: readonly CoinMarketUp
   for (const u of updates) {
     await on(tx, updateCoin)`UPDATE lobster_coins SET
       price_usd = ${u.f.price_usd}, market_cap = ${u.f.market_cap}, fdv = ${u.f.fdv},
-      volume_24h = ${u.f.volume_24h}, percent_change_24h = ${u.f.percent_change_24h}, refreshed_at = now()
+      volume_24h = ${u.f.volume_24h}, percent_change_24h = ${u.f.percent_change_24h},
+      liquidity_usd = ${u.f.liquidity_usd}, refreshed_at = now()
       WHERE id = ${u.id}`;
   }
   return updates.length;

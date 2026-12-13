@@ -846,6 +846,8 @@ export interface CoinListItem {
   marketCap: number | null;
   volume24h: number | null;
   percentChange24h: number | null;
+  // Issue 1363: same meaning as ProjectCoin.liquidityUsd; null is unknown, never 0.
+  liquidityUsd: number | null;
   chain: string | null;
   refreshedAt: string | null;
   stale: boolean;

@@ -44,7 +44,7 @@ const directoryCoins = registerQuery({
   purpose: "Read the listed projects' active coins.",
   callers: [PROJECTS_ROUTE],
   probe: {
-    statement: `SELECT id, project_id, name, ticker, market_cap, fdv, percent_change_24h, price_usd, volume_24h, refreshed_at
+    statement: `SELECT id, project_id, name, ticker, market_cap, fdv, percent_change_24h, price_usd, volume_24h, liquidity_usd, refreshed_at
       FROM lobster_coins WHERE project_id IN ($1::uuid) AND is_active = true`,
     params: [SAMPLE_ID],
   },
@@ -205,7 +205,7 @@ export async function fetchProjects(): Promise<ProjectsResponse> {
   const ids = projects.map((p) => p.id as string);
 
   const [coins, wallets, agents, vaults] = await Promise.all([
-    on(sql, directoryCoins)`SELECT id, project_id, name, ticker, market_cap, fdv, percent_change_24h, price_usd, volume_24h, refreshed_at
+    on(sql, directoryCoins)`SELECT id, project_id, name, ticker, market_cap, fdv, percent_change_24h, price_usd, volume_24h, liquidity_usd, refreshed_at
         FROM lobster_coins WHERE project_id IN ${sql(ids)} AND is_active = true`,
     on(sql, directoryWallets)`SELECT id, project_id, label, balance_usd, chain, refreshed_at
         FROM tracked_wallets WHERE project_id IN ${sql(ids)} AND is_active = true`,
@@ -252,6 +252,7 @@ export async function fetchProjects(): Promise<ProjectsResponse> {
       percentChange24h: num(c.percent_change_24h),
       priceUsd: num(c.price_usd),
       volume24h: num(c.volume_24h),
+      liquidityUsd: num(c.liquidity_usd),
       refreshedAt: refreshedAt ? refreshedAt.toISOString() : null,
       stale: isStale(refreshedAt, COIN_REFRESH_FRESHNESS_BUDGET_MS),
     });

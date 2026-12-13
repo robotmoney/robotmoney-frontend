@@ -54,10 +54,13 @@ export interface DexPayload {
   pairs?: DexPair[] | null;
 }
 
+// Issue 1363: `liquidity_usd` is the selected pair's liquidity.usd, null when
+// the pair carries none. It is kept apart from `values` so `values` stays the
+// legacy transform's exact output. A skipped pair still has a real liquidity.
 export type DexResult =
   | { status: "failed" }
-  | { status: "skipped" }
-  | { status: "ok"; values: CoinMarketFields };
+  | { status: "skipped"; liquidity_usd: number | null }
+  | { status: "ok"; values: CoinMarketFields; liquidity_usd: number | null };
 
 // Legacy refreshDexOne(): pick the highest-liquidity pair where THIS token is the
 // base token (never the quote token — a quote-side pair describes the other
@@ -77,9 +80,11 @@ export function dexScreenerBest(
   const best = sorted[0];
   if (!best) return { status: "failed" };
   const liq = best.liquidity?.usd || 0;
-  if (liq < MIN_LIQUIDITY_USD) return { status: "skipped" };
+  const liquidity_usd = typeof best.liquidity?.usd === "number" ? best.liquidity.usd : null;
+  if (liq < MIN_LIQUIDITY_USD) return { status: "skipped", liquidity_usd };
   return {
     status: "ok",
+    liquidity_usd,
     values: {
       price_usd: best.priceUsd ? parseFloat(best.priceUsd) : 0,
       market_cap: best.marketCap || best.fdv || 0,

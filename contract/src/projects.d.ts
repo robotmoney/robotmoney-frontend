@@ -14,6 +14,11 @@ export interface ProjectCoin {
   // market-refresh pipeline (CoinGecko / DexScreener). Null until first refresh.
   priceUsd: number | null;
   volume24h: number | null;
+  // Issue 1363: onchain liquidity in USD of the DexScreener pair the market
+  // refresh selects (highest-liquidity pair with this token as base token,
+  // preferring its chain). Shares refreshedAt and stale with price. Null is
+  // unknown (no contract address, no qualifying pair, never refreshed), never 0.
+  liquidityUsd: number | null;
   // Issue #346 (the D24 pattern applied to the coin facet): the real timestamp
   // of the last successful projects.refresh_coins sample for this row, and
   // whether it is older than the freshness budget (or has never been

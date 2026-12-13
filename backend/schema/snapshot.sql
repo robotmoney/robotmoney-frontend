@@ -1913,7 +1913,8 @@ CREATE TABLE public.lobster_coins (
     chain text,
     price_usd numeric,
     volume_24h numeric,
-    refreshed_at timestamp with time zone
+    refreshed_at timestamp with time zone,
+    liquidity_usd numeric
 );
 
 

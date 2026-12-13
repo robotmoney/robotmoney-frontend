@@ -262,6 +262,7 @@ describe("v0.5.1 applies 0061 and 0063; 0062 was recorded before it", () => {
     "0142_allocation_bucket_switch_date.sql",
     "0143_flow_vault_samples.sql",
     "0144_model_portfolio_operator_notes.sql",
+    "0145_lobster_coins_liquidity.sql",
   ];
 
   test("the job ledger 0088 created is dropped by a later file, never by deleting 0088 (criterion 105)", () => {
