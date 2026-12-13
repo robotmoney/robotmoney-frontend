@@ -893,9 +893,18 @@ describe("the release's own site bundle: the web key and the webRelease steps (i
       // The api boots after the interim bundle and after every step before it; the rolling boot's own body is the template's.
       expect(get("C10-rolling-boot").cmds).toEqual(step("C10-rolling-boot").cmds);
       // The interim bundle is built after the release's own on stage and checked after it in preflight, and the server image is built before any swap.
-      expect(at("Q13b-interim-site-bundle")).toBe(at("Q13a-site-bundle") + 1);
-      expect(get("Q13b-interim-site-bundle").after).toEqual(["Q13a-site-bundle"]);
-      expect(at("P08b-interim-site-bundle")).toBe(at("P08a-site-bundle") + 1);
+      // Right before each build, the check that web 0.5.2 changes only the concern reader reads the same head.
+      expect(at("Q13b-interim-concern-text")).toBe(at("Q13a-site-bundle") + 1);
+      expect(at("Q13c-interim-site-bundle")).toBe(at("Q13b-interim-concern-text") + 1);
+      expect(get("Q13b-interim-concern-text").after).toEqual(["Q13a-site-bundle"]);
+      expect(get("Q13c-interim-site-bundle").after).toEqual(["Q13a-site-bundle", "Q13b-interim-concern-text"]);
+      expect(at("P08b-interim-concern-text")).toBe(at("P08a-site-bundle") + 1);
+      expect(at("P08c-interim-site-bundle")).toBe(at("P08b-interim-concern-text") + 1);
+      for (const id of ["Q13b-interim-concern-text", "P08b-interim-concern-text"]) {
+        expect(get(id).added, id).toBe("v0.13.0");
+        expect(get(id).host, id).toBe("control");
+        expect(get(id).cmds[0]!.slice(4, 6), id).toEqual(["--check", "interim-concern-text"]);
+      }
       expect(at("Q16b-server-image-build")).toBeLessThan(at("Q21a-interim-site-bundle-deploy"));
       expect(at("C03b-server-image-build")).toBeLessThan(at("C09a-interim-site-bundle-deploy"));
       // red: the QA and production orders must agree, so a production interim deploy moved after the boot is refused.

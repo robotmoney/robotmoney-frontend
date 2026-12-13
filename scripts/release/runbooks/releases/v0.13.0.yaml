@@ -4,7 +4,8 @@
 # A full copy of the kitchen-sink template's steps: Q for stage, P and C for production, each production step with a
 # stage twin. A release only ADDS: every template step stays, unchanged and in order, and each step this release adds
 # carries `added: v0.13.0` (scripts/release/runbook.ts checks it).
-# Added (added: v0.13.0): the interim web 0.5.2 bundle (Q13b/P08b-interim-site-bundle, then
+# Added (added: v0.13.0): the interim web 0.5.2 bundle (Q13b/P08b-interim-concern-text, which refuses a 0.5.2 head
+# that changes more than the concern reader, then Q13c/P08c-interim-site-bundle, then
 # Q21a/C09a-interim-site-bundle-deploy and Q21b/C09b-interim-site-check, before the rolling boot), the csvb install on
 # the control machine (Q16a/C03a-csvb-install), the server image build on the target (Q16b/C03b-server-image-build),
 # issue 1829's stage proof (Q34a-analytics-load-check, stage only) and the version checks Q38 to Q46 with their
@@ -63,15 +64,25 @@ notes: |
   Web 0.5.1, now in production, coerces a judge concern to a string, so it would show [object Object] once the new
   api serves the object concerns of PR 1847. So web 0.5.2 is cut on web/releases-0.5.x before stage: web 0.5.1 plus
   only the concernText() reader from frontend/public/assets/js/app/lib/judgements.js, which renders both the string
-  and the object shape. Q13b-interim-site-bundle builds and signs it at stage time on the control machine, the way
+  and the object shape. Q13c-interim-site-bundle builds and signs it at stage time on the control machine, the way
   Q13a does (platform-bundle.ts build --interim web/releases-0.5.x, store bundles/v0.13.0/interim-0.5.x/).
   Q21a/Q21b deploy and check it before Q22-rolling-boot; C09a/C09b do the same before C10-rolling-boot, inside the
-  one go run, with P08b refusing any bytes stage did not pass. Every window is covered: web 0.5.2 on api 0.5.15
+  one go run, with P08c refusing any bytes stage did not pass. Every window is covered: web 0.5.2 on api 0.5.15
   (C09a to C10), web 0.5.2 on api 0.5.24 (C10 to C12b), and web 0.6.0 on api 0.5.24 (from C12b). From C05-migrate to
   C10 the old api runs on the new schema: every migration is additive, an older image never names the new columns,
   and 0141's retired subjects finish the window open at migrate time. The rolling boot replaces the api before the
   producer and the workers. No web-v0.5.2 tag or GitHub release is cut: the interim bytes live in the control
   machine's store and the image labels name web-v0.5.2. Nothing in this runbook starts an analytics run by hand.
+
+  The 0.5.2 review branch. Web 0.5.2 is fix/1860-web-0.5.2-concern-text, cut from web/releases-0.5.x at 1858445d
+  (web-v0.5.1): one commit ports concernText() and points the concern call sites at it, one adds the cutover render
+  test scripts/tests/unit/judgements-cutover-shapes.test.ts (also on this line, where it covers web 0.6.0), and one
+  sets frontend/package.json to 0.5.2. The coordinator fast-forwards web/releases-0.5.x onto that branch before
+  stage: Q13c-interim-site-bundle packs and signs origin's head of web/releases-0.5.x, never the review branch, so a
+  stage run started before the fast-forward refuses at Q13b or Q13c. Q13b/P08b-interim-concern-text
+  (version-checks/v0.13.0/interim-concern-text.ts) refuses that head unless its diff from web-v0.5.1 touches only
+  frontend/package.json's version line (to 0.5.2), lib/judgements.js, view lines that mention concernText, and test
+  paths.
 
   Version checks. Q38 to Q46 (C26 to C34) read the live stack through the public origin after the site check and
   through rm_readonly: api-contract (0.5.24, contract/package.json at the release commit; the unit test holds them
@@ -340,7 +351,22 @@ steps:
     after: ["Q01-lockfile"]
     afterSince: "v0.12.0"
     maxMinutes: 30
-  - id: "Q13b-interim-site-bundle"
+  - id: "Q13b-interim-concern-text"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "qa"
+    added: "v0.13.0"
+    webRelease: true
+    description: "Web 0.5.2 changes only the concern reader (owner rule 2026-12-13: no page renders [object Object]; tracking issue 1860), on the control machine, right before the interim build packs and signs origin's head of web/releases-0.5.x: version-checks/v0.13.0/interim-concern-text.ts fetches origin's web heads and tags and refuses unless that head descends from web-v0.5.1 and its diff from web-v0.5.1 touches only frontend/package.json's version line (to 0.5.2), frontend/public/assets/js/app/lib/judgements.js (which gains concernText()), view files under frontend/public/ whose every added line mentions concernText, and test paths under scripts/tests/ or frontend/test/. Reads only; it prints its receipt. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "interim-concern-text", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "-"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q13a-site-bundle"]
+    maxMinutes: 5
+  - id: "Q13c-interim-site-bundle"
     standing: ["SC.5"]
     host: "control"
     phase: "qa"
@@ -353,7 +379,7 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "stage"
-    after: ["Q13a-site-bundle"]
+    after: ["Q13a-site-bundle", "Q13b-interim-concern-text"]
     maxMinutes: 30
   - id: "Q14-backup"
     standing: ["SP.2"]
@@ -1216,7 +1242,22 @@ steps:
     irreversible: false
     onlyFor: "prod"
     maxMinutes: 30
-  - id: "P08b-interim-site-bundle"
+  - id: "P08b-interim-concern-text"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "preflight"
+    added: "v0.13.0"
+    webRelease: true
+    description: "Web 0.5.2 changes only the concern reader (owner rule 2026-12-13: no page renders [object Object]; tracking issue 1860), on the control machine, right before the interim build packs and signs origin's head of web/releases-0.5.x: version-checks/v0.13.0/interim-concern-text.ts fetches origin's web heads and tags and refuses unless that head descends from web-v0.5.1 and its diff from web-v0.5.1 touches only frontend/package.json's version line (to 0.5.2), frontend/public/assets/js/app/lib/judgements.js (which gains concernText()), view files under frontend/public/ whose every added line mentions concernText, and test paths under scripts/tests/ or frontend/test/. Reads only; it prints its receipt. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "interim-concern-text", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "-"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    after: ["P08a-site-bundle"]
+    maxMinutes: 5
+  - id: "P08c-interim-site-bundle"
     standing: ["SC.5"]
     host: "control"
     phase: "preflight"
@@ -1229,7 +1270,7 @@ steps:
     receipts: []
     irreversible: false
     onlyFor: "prod"
-    after: ["P08a-site-bundle"]
+    after: ["P08a-site-bundle", "P08b-interim-concern-text"]
     maxMinutes: 30
   # ── The paid CoinGecko account's credit (issue 1664), from release v0.9.2 (since): production
   # alone holds the key, so this step has no QA twin (runbook.ts PROD_ONLY_NAMES).
