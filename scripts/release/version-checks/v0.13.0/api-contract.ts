@@ -1,9 +1,9 @@
 // Q38-api-contract/C26-api-contract (tracking issue 1860): the running api speaks this release's contract. From v0.12.0
-// (0.5.15) the range moves contract/package.json to 0.5.24: the allocation changes record (PR 1841), the vault feed's
+// (0.5.15) the range moves contract/package.json to 0.5.25: the allocation changes record (PR 1841), the vault feed's
 // whole-share price and holdings (PR 1845), the holdings disclosure (PR 1849), the vault rebalances route (PR 1852),
-// the vault history route (PR 1854), the paper track record (PR 1857) and the fields beside them. `GET /api/version`
-// names that number as `api` (backend/src/ops/api-version.ts) and the image's build commit as `commit`. Read-only:
-// one GET through the public origin.
+// the vault history route (PR 1854), the paper track record (PR 1857), each coin's liquidityUsd (PR 1871) and the fields
+// beside them. `GET /api/version` names that number as `api` (backend/src/ops/api-version.ts) and the image's build
+// commit as `commit`. Read-only: one GET through the public origin.
 //
 // WHAT IT REQUIRES:
 //   - /api/version answers 200 with JSON;
@@ -13,7 +13,7 @@ import type { VersionCheck } from "../../version-check.ts";
 import { jsonOf } from "./_ledger.ts";
 
 /** The contract version this release ships (contract/package.json at the release commit). */
-export const EXPECTED_CONTRACT = "0.5.24";
+export const EXPECTED_CONTRACT = "0.5.25";
 
 /** PURE. Why the answer is not this release's api; empty when it is. */
 export function apiContractProblems(res: { status: number; text: string }, commit: string | undefined): { problems: string[]; api: string | null; commit: string | null } {
