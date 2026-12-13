@@ -851,6 +851,66 @@ describe("the release's own site bundle: the web key and the webRelease steps (i
       expect(stepListHash(rb.steps.map((s) => (s.id === "Q24b-site-bundle-deploy" ? { ...s, cmds: [["true"]] } : s)))).not.toBe(h);
     });
   });
+
+  // The v0.13.0 pre-cut draft (tracking issue 1860): web 0.6.0 ships under web: release, and the interim web 0.5.2
+  // bundle goes live before the api boot on both targets, so no cutover window renders [object Object].
+  describe("v0.13.0 (issue 1860)", () => {
+    const rb = loadReleaseRunbook("v0.13.0");
+    const rbIds = rb.steps.map((s) => s.id);
+    const at = (id: string) => rbIds.indexOf(id);
+    const get = (id: string) => rb.steps.find((s) => s.id === id)!;
+    test("loads, sets web: release, names kitchen-sink and only adds to it, twins command-identical", () => {
+      expect(rb.web).toBe("release");
+      expect(rb.template).toBe("kitchen-sink");
+      expect(checkAddOnly(template, rb)).toEqual([]);
+      expect(twinProblems(rb.steps, "v0.13.0")).toEqual([]);
+    });
+    test("carries the eight webRelease steps of the template, unchanged and in the template's order", () => {
+      for (const id of NEW) {
+        const s = rb.steps.find((x) => x.id === id);
+        expect(s, id).toBeDefined();
+        expect(s!.webRelease, id).toBe(true);
+        expect(s!.added, id).toBeUndefined();
+        expect(s!.cmds, id).toEqual(step(id).cmds);
+      }
+      expect(NEW.map(at)).toEqual([...NEW.map(at)].sort((a, b) => a - b));
+    });
+    test("the interim web 0.5.2 deploy and check come before C10-rolling-boot, and their stage twins before Q22-rolling-boot", () => {
+      for (const [deploy, check, boot] of [["Q21a-interim-site-bundle-deploy", "Q21b-interim-site-check", "Q22-rolling-boot"], ["C09a-interim-site-bundle-deploy", "C09b-interim-site-check", "C10-rolling-boot"]] as const) {
+        expect(at(deploy), deploy).toBeGreaterThan(0);
+        expect(at(deploy), `${deploy} before ${check}`).toBeLessThan(at(check));
+        expect(at(check), `${check} before ${boot}`).toBeLessThan(at(boot));
+        expect(get(deploy).after, deploy).toBeUndefined();
+        expect(get(check).after, check).toBeUndefined();
+        for (const id of [deploy, check]) {
+          expect(get(id).added, id).toBe("v0.13.0");
+          expect(get(id).webRelease, id).toBe(true);
+          expect(get(id).cmds[0]!.slice(-2), id).toEqual(["--interim", "web/releases-0.5.x"]);
+        }
+        expect(get(deploy).cmds[0]![2]).toBe("deploy");
+        expect(get(check).cmds[0]![2]).toBe("check");
+      }
+      // The api boots after the interim bundle and after every step before it; the rolling boot's own body is the template's.
+      expect(get("C10-rolling-boot").cmds).toEqual(step("C10-rolling-boot").cmds);
+      // The interim bundle is built after the release's own on stage and checked after it in preflight, and the server image is built before any swap.
+      expect(at("Q13b-interim-site-bundle")).toBe(at("Q13a-site-bundle") + 1);
+      expect(get("Q13b-interim-site-bundle").after).toEqual(["Q13a-site-bundle"]);
+      expect(at("P08b-interim-site-bundle")).toBe(at("P08a-site-bundle") + 1);
+      expect(at("Q16b-server-image-build")).toBeLessThan(at("Q21a-interim-site-bundle-deploy"));
+      expect(at("C03b-server-image-build")).toBeLessThan(at("C09a-interim-site-bundle-deploy"));
+      // red: the QA and production orders must agree, so a production interim deploy moved after the boot is refused.
+      const late = [...rb.steps.filter((x) => x.id !== "C09a-interim-site-bundle-deploy")];
+      late.splice(late.findIndex((x) => x.id === "C10-rolling-boot") + 1, 0, get("C09a-interim-site-bundle-deploy"));
+      expect(twinProblems(late, "v0.13.0").join()).toContain("different order");
+    });
+    test("issue 1829's stage proof waits for the analytics load step and has no production twin", () => {
+      const s = get("Q34a-analytics-load-check") as RunbookStep & { stageOnly?: boolean };
+      expect(s.stageOnly).toBe(true);
+      expect(s.after).toEqual(["Q23-ready", "Q34a-analytics-load"]);
+      expect(at("Q34a-analytics-load-check")).toBe(at("Q34a-analytics-load") + 1);
+      expect(rbIds.some((id) => /^C\d{2}[a-z]?-analytics-load-check$/.test(id))).toBe(false);
+    });
+  });
 });
 
 // Issue 1785 (owner, 2026-11-30: "update this on the qa branch ... as we are optimizing the runbook"): independent steps run
