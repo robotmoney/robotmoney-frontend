@@ -1,6 +1,7 @@
 // Live projects data source — hits the real providers the legacy edge functions
-// used: CoinGecko /coins/markets (refresh-lobster-coins), DexScreener /tokens
-// (refresh-lobster-coins + sync-agent-revenue-virtuals), and the Base JSON-RPC
+// used: CoinGecko /coins/markets (refresh-lobster-coins), DexScreener
+// /tokens/v1 (refresh-lobster-coins + sync-agent-revenue-virtuals, batched by
+// issue 1810), and the Base JSON-RPC
 // ERC-4626 read (fetch-vault-data). Selected ONLY when a deployer sets
 // PROJECTS_SOURCE=live; NEVER on the per-PR graph (hermeticity AC). Its drift is
 // swept nightly by tests/projects-fetchers-live.test.ts (nightly-fetchers.yml).
@@ -28,8 +29,9 @@ import {
 } from "../../chain/base-rpc-client.ts";
 import { readChainAmountsBatched } from "../../chain/wallet-valuation.ts";
 import { persistedFallbackWalletPriceReader } from "../../worker/persisted-price.ts";
-import type { CoinGeckoMarketRow, DexPayload } from "../transforms.ts";
+import type { CoinGeckoMarketRow, DexPair, DexPayload } from "../transforms.ts";
 import {
+  DEXSCREENER_MAX_ADDRESSES,
   PermanentVaultReadError,
   type DiscoveredProject,
   type Erc4626Read,
@@ -86,6 +88,31 @@ function coinGeckoEndpoint(rawKey: string | undefined = process.env.COINGECKO_AP
 }
 
 const DEX_BASE = "https://api.dexscreener.com/latest/dex/tokens";
+// Issue 1810: the batched token read. /tokens/v1/<chain>/<addresses> takes up
+// to 30 comma-separated addresses and returns a bare array of pairs, one per
+// requested token. DexScreener documents 300 requests a minute for it; starts
+// spaced 250 ms apart stay at 240.
+const DEX_TOKENS_V1 = "https://api.dexscreener.com/tokens/v1";
+export const DEXSCREENER_MIN_SPACING_MS = 250;
+let dexLastStartAt = Number.NEGATIVE_INFINITY;
+let dexTurn: Promise<unknown> = Promise.resolve();
+
+// Start `request` at least DEXSCREENER_MIN_SPACING_MS after the previous
+// DexScreener request in this process started. Callers queue in order, so two
+// handlers running at once still never start two requests inside one window.
+// The queue moves on once a request has started, not when it answers.
+function dexScreenerSpaced<T>(request: () => Promise<T>): Promise<T> {
+  const started = dexTurn.then(async () => {
+    for (let wait = dexLastStartAt + DEXSCREENER_MIN_SPACING_MS - Date.now(); wait > 0; wait = dexLastStartAt + DEXSCREENER_MIN_SPACING_MS - Date.now()) {
+      await Bun.sleep(wait);
+    }
+    const pending = request();
+    dexLastStartAt = Date.now();
+    return { pending };
+  });
+  dexTurn = started.catch(() => undefined);
+  return started.then((s) => s.pending);
+}
 
 // Hard per-request timeout for every live provider fetch (mirrors the
 // analytics extract/http.ts fetchJson/fetchText discipline). Without it a
@@ -189,10 +216,17 @@ export const liveProjectsDataSource: ProjectsDataSource = {
     }
   },
 
-  async dexScreenerToken(address: string): Promise<DexPayload> {
-    const r = await timedFetch(`${DEX_BASE}/${address}`, { headers: { accept: "application/json" } });
+  async dexScreenerTokens(chain: string, addresses: string[]): Promise<DexPayload> {
+    if (addresses.length > DEXSCREENER_MAX_ADDRESSES) {
+      throw new Error(`dexscreener tokens/v1 takes at most ${DEXSCREENER_MAX_ADDRESSES} addresses, got ${addresses.length}`);
+    }
+    const r = await dexScreenerSpaced(() =>
+      timedFetch(`${DEX_TOKENS_V1}/${chain}/${addresses.join(",")}`, { headers: { accept: "application/json" } }),
+    );
     if (!r.ok) throw new Error(`dexscreener ${r.status}`);
-    return (await r.json()) as DexPayload;
+    const pairs = (await r.json()) as unknown;
+    if (!Array.isArray(pairs)) throw new Error("dexscreener tokens/v1 answer is not an array");
+    return { pairs: pairs as DexPair[] };
   },
 
   async vaultErc4626Read(vaultAddress: string, chain: string): Promise<Erc4626Read> {

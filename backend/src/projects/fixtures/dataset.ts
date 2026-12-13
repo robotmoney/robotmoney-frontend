@@ -184,17 +184,18 @@ export const DEXSCREENER_TOKENS: Record<string, DexPayload> = {
     ],
   },
   // Virtuals revenue token for the G.A.M.E. agent: highest-liquidity base pair
-  // sets the 24h volume.
+  // sets the 24h volume. Each pair names the token as its base token, as a
+  // /tokens/v1 answer does: the handlers assign pairs by base token (issue 1810).
   "0xvirt00000000000000000000000000000000game": {
     pairs: [
-      { chainId: "base", liquidity: { usd: 3_000_000 }, volume: { h24: 10_000_000 } },
-      { chainId: "base", liquidity: { usd: 1_000_000 }, volume: { h24: 99_999_999 } },
-      { chainId: "ethereum", liquidity: { usd: 5_000_000 }, volume: { h24: 88_888_888 } },
+      { chainId: "base", baseToken: { address: "0xvirt00000000000000000000000000000000game" }, liquidity: { usd: 3_000_000 }, volume: { h24: 10_000_000 } },
+      { chainId: "base", baseToken: { address: "0xvirt00000000000000000000000000000000game" }, liquidity: { usd: 1_000_000 }, volume: { h24: 99_999_999 } },
+      { chainId: "ethereum", baseToken: { address: "0xvirt00000000000000000000000000000000game" }, liquidity: { usd: 5_000_000 }, volume: { h24: 88_888_888 } },
     ],
   },
   // Virtuals revenue token for the aixbt agent.
   "0xaixbt0000000000000000000000000000000tok": {
-    pairs: [{ chainId: "base", liquidity: { usd: 2_000_000 }, volume: { h24: 5_000_000 } }],
+    pairs: [{ chainId: "base", baseToken: { address: "0xaixbt0000000000000000000000000000000tok" }, liquidity: { usd: 2_000_000 }, volume: { h24: 5_000_000 } }],
   },
 };
 

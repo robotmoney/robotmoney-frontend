@@ -548,6 +548,17 @@ jobs:
         run: >-
           bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
           tests/projects-pipelines-fidelity.test.ts:14
+      # Issue 1810: projects.sync_revenue and projects.refresh_coins read
+      # DexScreener 30 addresses per request, in sequence, with a red control;
+      # the live source asks /tokens/v1, refuses 31 addresses, throws on a 429
+      # and spaces request starts 250 ms apart. Absent, short or skipped is red.
+      - name: DexScreener batched read proofs ran (issue 1810)
+        if: steps.proof.outputs.hit != 'true'
+        shell: bash
+        run: >-
+          bun scripts/checks/assert-junit-suites.ts "$RUNNER_TEMP/shards"
+          tests/projects-dexscreener-batched.test.ts:6
+          tests/projects-dexscreener-live-source.test.ts:4
       - name: Record this tree's proof
         if: success() && steps.proof.outputs.hit != 'true'
         uses: ./.github/actions/tree-proof

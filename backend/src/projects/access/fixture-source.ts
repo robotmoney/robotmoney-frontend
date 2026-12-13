@@ -3,7 +3,7 @@
 // CI/tests/smoke so the per-PR suite never opens a live socket (issue #87
 // hermeticity AC). A missing key throws loudly rather than fabricating data.
 import type { CoinGeckoMarketRow, DexPayload } from "../transforms.ts";
-import type { DiscoveredProject, Erc4626Read, ProjectsDataSource, WalletBalanceRead } from "./data-source.ts";
+import { DEXSCREENER_MAX_ADDRESSES, type DiscoveredProject, type Erc4626Read, type ProjectsDataSource, type WalletBalanceRead } from "./data-source.ts";
 import {
   COINGECKO_MARKETS,
   DEXSCREENER_TOKENS,
@@ -24,9 +24,13 @@ export const fixtureProjectsDataSource: ProjectsDataSource = {
     return ids.map((id) => COINGECKO_MARKETS[id]).filter((r): r is CoinGeckoMarketRow => r != null);
   },
 
-  async dexScreenerToken(address: string): Promise<DexPayload> {
-    const payload = DEXSCREENER_TOKENS[address.toLowerCase()];
-    return payload ?? { pairs: [] };
+  // Every requested token's vendored pairs in one list, as /tokens/v1 answers.
+  // Same address limit as the live source; no spacing (nothing to throttle).
+  async dexScreenerTokens(_chain: string, addresses: string[]): Promise<DexPayload> {
+    if (addresses.length > DEXSCREENER_MAX_ADDRESSES) {
+      throw new Error(`dexscreener tokens/v1 takes at most ${DEXSCREENER_MAX_ADDRESSES} addresses, got ${addresses.length}`);
+    }
+    return { pairs: addresses.flatMap((a) => DEXSCREENER_TOKENS[a.toLowerCase()]?.pairs ?? []) };
   },
 
   async vaultErc4626Read(vaultAddress: string): Promise<Erc4626Read> {

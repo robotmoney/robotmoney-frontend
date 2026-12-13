@@ -125,6 +125,39 @@ from this repo's own tables and pipelines instead of Supabase.
     address. The roster seed no longer lists either vault, and the discover
     upsert never sets `is_active`, so no discovery run brings them back. The
     Bankr project keeps its BNKR coin and its wallet.
+  - **DexScreener batched read** (issue 1810): `projects.sync_revenue` and
+    `projects.refresh_coins` read DexScreener through
+    `GET https://api.dexscreener.com/tokens/v1/<chain>/<addresses>`, at most
+    30 comma-separated addresses per request (`DEXSCREENER_MAX_ADDRESSES`;
+    31 answers 400, and the sources refuse it before any request). The
+    answer is a bare array of pairs. Addresses are deduplicated ignoring case
+    first, so the 545 production agent tokens cost 19 requests instead of
+    545 (every daily production run from 2026-10-10 to 2026-11-30 failed with
+    `dexscreener 429` on the one-request-per-token loop). `sync_revenue`
+    reads chain `base`. `refresh_coins` groups its coins without a CoinGecko
+    id by chain (no chain means `base`) and splits each group. Requests run
+    one after another, and the live source starts them at least 250 ms apart
+    (`DEXSCREENER_MIN_SPACING_MS`: 240 a minute, under the documented 300).
+    The fixture sources do not wait. The 8 s per-request timeout is
+    unchanged. Each pair belongs to the requested token equal to its
+    `baseToken.address` (ignoring case) on the requested chain; any other
+    pair is dropped. A token with no assigned pair gets no revenue row and no
+    coin update. Agents sharing a token each get their own row from that
+    token's pairs. Any failed request (429, other status, timeout) degrades
+    the whole run as before: nothing is written, the last-persisted rows
+    stay, and no later request is sent. The shared helper is
+    `dexScreenerPairsByToken(source, chain, addresses)`
+    (`backend/src/worker/handlers/projects.ts`), over the pure
+    `dexAddressChunks` and `assignDexPairs` (`backend/src/projects/transforms.ts`).
+    **Pair choice changed on purpose**: the pair is now the one DexScreener
+    returns on `/tokens/v1`, which is not always the highest-liquidity pair
+    the old `/latest/dex/tokens` read saw (it differed for 3 of 6 large Base
+    tokens and 1 of 13 roster coins, measured 2026-12-01). A pair where the
+    token is only the quote side no longer feeds Virtuals revenue, and
+    `refresh_coins` no longer falls back to a pair on another chain than the
+    coin's. `virtualsRevenueRow` and `dexScreenerBest` are unchanged. The
+    vault underlying price read (`dexPriceUsd`) still uses
+    `/latest/dex/tokens`.
   - A fresh deploy with no `PROJECTS_SOURCE=live` opt-in serves an empty
     directory (`{ projects: [] }`), not synthetic data — `selectProjectsDataSource()`
     (`backend/src/projects/access/select.ts`) serves the hermetic fixture

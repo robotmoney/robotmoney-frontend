@@ -171,8 +171,10 @@ test("the batched run's rows deep-equal the rows built by reading each of the 54
   expect(alone.calls.length).toBe(545);
 
   expect(batched).toEqual(expected);
-  // Tokens with no pairs get no row on either path.
-  const noPairs = tokens.filter((_, i) => i % 7 === 0).length;
+  // Tokens with no Base pair of their own get no row on either path.
+  const withPairs = new Set(pairs.filter((p) => p.chainId === "base").map((p) => lower(p.baseToken?.address ?? "")));
+  const noPairs = tokens.filter((t) => !withPairs.has(lower(t))).length;
+  expect(noPairs).toBeGreaterThan(50);
   expect(batched.length).toBe(545 - noPairs);
 });
 

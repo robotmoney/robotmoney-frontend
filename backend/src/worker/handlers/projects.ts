@@ -23,21 +23,25 @@ import type { CoinMarketUpdate } from "../../pipeline/stores/projects.ts";
 import { classifySlot, declineReplayedSlot } from "./slot.ts";
 import { selectProjectsDataSource } from "../../projects/access/select.ts";
 import {
+  DEXSCREENER_MAX_ADDRESSES,
   PermanentVaultReadError,
   type DiscoveredProject,
   type ProjectsDataSource,
   type WalletBalanceRead,
 } from "../../projects/access/data-source.ts";
 import {
+  assignDexPairs,
   coinGeckoFields,
   computeCoverage,
   coinSnapshotRow,
+  dexAddressChunks,
   dexScreenerBest,
   vaultTvlErc4626,
   virtualsRevenueRow,
   x402RevenueRows,
   type AgentSnapshot,
   type CoverageInputs,
+  type DexPayload,
   type RevenueRow,
   type SourceConfidence,
 } from "../../projects/transforms.ts";
@@ -192,6 +196,27 @@ export async function discover(
   return { ok: true, status: "ok", projects: upserted, deactivated, shrinkRefusal };
 }
 
+// ── DexScreener batched read (issue 1810) ───────────────────────────────────
+// Every token's DexScreener pairs on one chain, keyed by the LOWERCASED
+// address. Addresses are deduplicated ignoring case and requested at most
+// DEXSCREENER_MAX_ADDRESSES at a time, one request after another (the live
+// source spaces their starts). Each pair goes to the requested token that is
+// its base token (assignDexPairs). Any failed request throws and no later
+// request is sent, so a caller that writes only after this returns writes
+// nothing on a failed run. 545 tokens cost 19 requests, not 545.
+export async function dexScreenerPairsByToken(
+  source: ProjectsDataSource,
+  chain: string,
+  addresses: readonly string[],
+): Promise<Map<string, DexPayload>> {
+  const out = new Map<string, DexPayload>();
+  for (const chunk of dexAddressChunks(addresses, DEXSCREENER_MAX_ADDRESSES)) {
+    const payload = await source.dexScreenerTokens(chain, chunk);
+    for (const [address, own] of assignDexPairs(chunk, payload.pairs ?? [], chain)) out.set(address, own);
+  }
+  return out;
+}
+
 // ── Market refresh ───────────────────────────────────────────────────────────
 export async function refreshCoins(
   _payload: Record<string, unknown> = {},
@@ -216,9 +241,19 @@ export async function refreshCoins(
         if (r) updates.push({ id: c.id, f: coinGeckoFields(r) });
       }
     }
+    // Issue 1810: one batched read per chain (no chain means base); a coin
+    // gets only its own pairs on its own chain, never another chain's.
+    const byChain = new Map<string, string[]>();
     for (const c of dex) {
-      const payload = await source.dexScreenerToken(c.contract_address as string);
-      const res = dexScreenerBest(payload, { contract_address: c.contract_address as string, chain: c.chain });
+      const chain = c.chain || "base";
+      byChain.set(chain, [...(byChain.get(chain) ?? []), c.contract_address as string]);
+    }
+    const pairsByChain = new Map<string, Map<string, DexPayload>>();
+    for (const [chain, addresses] of byChain) pairsByChain.set(chain, await dexScreenerPairsByToken(source, chain, addresses));
+    for (const c of dex) {
+      const address = c.contract_address as string;
+      const payload = pairsByChain.get(c.chain || "base")?.get(address.toLowerCase()) ?? { pairs: [] };
+      const res = dexScreenerBest(payload, { contract_address: address, chain: c.chain });
       if (res.status === "ok") updates.push({ id: c.id, f: res.values });
     }
   } catch (err) {
@@ -326,12 +361,19 @@ export async function syncRevenue(
   );
 
   const rows: RevenueRow[] = [];
+  // Issue 1810: every agent token on Base in batches of 30, read once each;
+  // agents sharing a token each get their own row from that token's pairs.
+  const tokenOf = (a: { virtuals_agent_id: string | null; wallet_address: string | null }) => a.virtuals_agent_id || a.wallet_address;
   try {
+    const pairs = await dexScreenerPairsByToken(
+      source,
+      "base",
+      virtualsAgents.map(tokenOf).filter((t): t is string => !!t),
+    );
     for (const a of virtualsAgents) {
-      const token = a.virtuals_agent_id || a.wallet_address;
+      const token = tokenOf(a);
       if (!token) continue;
-      const payload = await source.dexScreenerToken(token);
-      const row = virtualsRevenueRow(payload, { agent_id: a.id, date: day });
+      const row = virtualsRevenueRow(pairs.get(token.toLowerCase()) ?? { pairs: [] }, { agent_id: a.id, date: day });
       if (row) rows.push(row);
     }
   } catch (err) {
