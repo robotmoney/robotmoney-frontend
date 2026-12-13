@@ -97,6 +97,7 @@ function servedRegimeFigures(r: Record<string, unknown>): ServedComposite {
 import { deriveMemberHandle, handleIsUnset } from "./handle.ts";
 import { dormancyThresholdSessions, silentSessionsByMember } from "./dormancy.ts";
 import { refusalsForMember } from "./judge-refusals.ts";
+import { SESSIONS_LIST_DEFAULT_LIMIT, SESSIONS_LIST_MAX_LIMIT } from "./sessions-list-limits.ts";
 import {
   day,
   instant,
@@ -590,9 +591,9 @@ export async function getSubjectSnapshots(id: string, opts: { limit?: number; be
 // sessions views) that still need every field. synthesis rejoined the light
 // row in issue #358 (bounded, see projections.ts) once #323 made it a short
 // sentence rather than a take-body dump; regimeSummary/
-// subjectSnapshotTotalValueUsd stay full-only.
-const SESSIONS_LIST_DEFAULT_LIMIT = 20;
-const SESSIONS_LIST_MAX_LIMIT = 100;
+// subjectSnapshotTotalValueUsd stay full-only. The page size lives in
+// sessions-list-limits.ts so the docs-parity test can read it without a database.
+export { SESSIONS_LIST_DEFAULT_LIMIT, SESSIONS_LIST_MAX_LIMIT };
 // A search is a literal phrase, not a pattern, and a short one.
 const SESSIONS_SEARCH_MAX_LENGTH = 200;
 

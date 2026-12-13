@@ -35,6 +35,8 @@ export interface EndpointParam {
   required?: boolean;
   description: string;
   example?: string;
+  /** Typed schema for the parameter. Omitted means `{ type: "string" }`. */
+  schema?: { type: "integer"; minimum?: number; maximum?: number; default?: number };
 }
 
 export interface AgentEndpoint {
@@ -417,8 +419,16 @@ export const PUBLIC_ENDPOINTS: AgentEndpoint[] = [
       { name: "subject", in: "query", description: "One subject's sessions, filtered before the page is cut. Cannot be combined with full=1.", example: "robotmoney-allocation" },
       { name: "search", in: "query", description: "Case-insensitive literal phrase matched against the date, the recommendation's rationale and the synthesis; at most 200 characters. Cannot be combined with full=1." },
       { name: "state", in: "query", description: "Filter by lifecycle state, for example published.", example: "published" },
-      { name: "limit", in: "query", description: "Page size.", example: "20" },
-      { name: "cursor", in: "query", description: "Opaque cursor from the previous response's nextCursor." },
+      {
+        name: "limit",
+        in: "query",
+        description: "Page size: 20 rows when omitted, at most 100. Any value that is not an integer from 1 to 100 is a 400.",
+        example: "20",
+        // Mirrors SESSIONS_LIST_DEFAULT_LIMIT and SESSIONS_LIST_MAX_LIMIT in
+        // backend/src/swarm/domain.ts; swarm-sessions-paging-docs.test.ts fails on drift.
+        schema: { type: "integer", minimum: 1, maximum: 100, default: 20 },
+      },
+      { name: "cursor", in: "query", description: "Opaque cursor: pass the previous response's nextCursor to get the next page. nextCursor is null on the last page." },
       { name: "full", in: "query", description: "Set to 1 to return every field rather than the light index projection.", example: "1" },
     ],
     contractType: "SwarmSessionListResponse",
