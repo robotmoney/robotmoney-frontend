@@ -642,7 +642,7 @@ steps:
     host: "control"
     phase: "qa"
     since: "v0.7.0"
-    description: "The public archive routes answer 200 with format 1 (the backups listing and the first backup's record), not 404"
+    description: "The newest sealed backup's record (its id derived from the date with format 1's cut rule, one step back to the previous day on a 404) answers 200 with format 1 and its own id, and GET archive/backups answers 404 because the listing was removed (issue 1689)"
     cmds:
       - ["bun", "scripts/release/sdk-check.ts", "--check", "archive-routes", "--origin", "{publicOrigin}"]
     expectExit: 0
@@ -1315,7 +1315,7 @@ steps:
     host: "control"
     phase: "cutover"
     since: "v0.7.0"
-    description: "The public archive routes answer 200 with format 1 (the backups listing and the first backup's record), not 404"
+    description: "The newest sealed backup's record (its id derived from the date with format 1's cut rule, one step back to the previous day on a 404) answers 200 with format 1 and its own id, and GET archive/backups answers 404 because the listing was removed (issue 1689)"
     cmds:
       - ["bun", "scripts/release/sdk-check.ts", "--check", "archive-routes", "--origin", "{publicOrigin}"]
     expectExit: 0
