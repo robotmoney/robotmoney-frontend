@@ -1,6 +1,6 @@
 # scripts/release/runbooks/releases/v0.13.0.yaml — the v0.13.0 release runbook (D70; tracking issue 1860, owner
 # 2026-12-13: "a release of 0.13.0 kitchen sink with all the latest web changes as well (concurrent web release)").
-# PRE-CUT DRAFT: written on main before releases-0.13.x is cut. The QA branch completes it (see notes).
+# Written on main before releases-0.13.x is cut; its scope is complete at main 67ee4b5f (see notes).
 # A full copy of the kitchen-sink template's steps: Q for stage, P and C for production, each production step with a
 # stage twin. A release only ADDS: every template step stays, unchanged and in order, and each step this release adds
 # carries `added: v0.13.0` (scripts/release/runbook.ts checks it).
@@ -8,26 +8,25 @@
 # that changes more than the concern reader, then Q13c/P08c-interim-site-bundle, then
 # Q21a/C09a-interim-site-bundle-deploy and Q21b/C09b-interim-site-check, before the rolling boot), the csvb install on
 # the control machine (Q16a/C03a-csvb-install), the server image build on the target (Q16b/C03b-server-image-build),
-# issue 1829's stage proof (Q34a-analytics-load-check, stage only) and the version checks Q38 to Q46 with their
-# production twins C26 to C34 (scripts/release/version-checks/v0.13.0/). Every added step after READY declares
+# issue 1829's stage proof (Q34a-analytics-load-check, stage only) and the version checks Q38 to Q47 with their
+# production twins C26 to C35 (scripts/release/version-checks/v0.13.0/). Every added step after READY declares
 # `after` (issue 1684). `web: release`: the release ships its own signed site bundle, web 0.6.0, through the
 # template's webRelease steps (D81 amendment 2026-11-30). The policy is docs/technical/release-runbooks.md.
 release: v0.13.0
 web: release
 notes: |
-  PRE-CUT DRAFT (issue 1860). This file was written on main before releases-0.13.x is cut. It loads, and its
-  version checks are tested, but it is not the runbook stage runs yet. The QA branch completes it: the scope entries
-  marked "TODO pending merge" become real entries once their PRs merge (or are dropped if they miss the scope
-  commit), the scope commit and the QA branch name are filled in below, and the target files' release and checkout
-  are set there (not here: they need the final checkout).
+  PRE-CUT DRAFT (issue 1860). This file was written on main before releases-0.13.x is cut. Its scope is complete:
+  every PR from v0.12.0 to main 67ee4b5f is listed, 1858 and 1871 included, and every migration in range has a check.
+  The QA branch fills in the scope commit and the QA branch name below, and sets the target files' release and
+  checkout there (not here: they need the final checkout).
 
   Identity. From v0.12.0 (tag v0.12.0 at 6913eb99, running on production with api contract 0.5.15 at
   6913eb99238434a82e7efdbe96086b074870cc9e, and the site web-client 0.5.1 at 1858445d, web-v0.5.1) to v0.13.0 at the
   commit the rc tag names, in a new checkout. The target files' `release` reads v0.13.0 and prod's `checkout` names
   the new folder. Tracking issue 1860 (label release:v0.13.0).
 
-  Template: kitchen-sink. This release changes the api (contract 0.5.15 to 0.5.24), the database (six additive
-  migrations on main, more from the pending PRs), the swarm, the vault feed and the site, so it is a full-stack
+  Template: kitchen-sink. This release changes the api (contract 0.5.15 to 0.5.25), the database (eight additive
+  migrations, 0138 to 0145), the swarm, the vault feed and the site, so it is a full-stack
   release. The Analyst SDK's version does not move in the range (PR 1857 adds its track-record module without a
   bump), so no SDK release goes with it (release-runbooks.md section 11).
 
@@ -40,14 +39,11 @@ notes: |
   production P08a-site-bundle refuses any other bytes, C06a-web-tag cuts web/releases-0.6.x and web-v0.6.0 at the rc
   commit, C12b and C12c deploy and check it, and C12d-web-release publishes it.
 
-  Scope status. On main (63c0026d when this draft was last updated) the range v0.12.0..main carries the main commits of 39
-  PRs, each listed below (1862, issue 1359, merged while the draft was written; 1867, issue 1810, merged after it at
-  63c0026d). Two open PRs are scope dependencies of issue 1860 and are listed with a what that starts "TODO pending
-  merge": 1858 (issue 1829, the slow analytics routes; Q34a-analytics-load-check is its stage proof) and 1871 (issue
-  1363, which adds migration 0145_lobster_coins_liquidity).
-  scope.ts refuses a scope entry that no commit in the range carries, so Q05-scope fails until each merges: that is
-  the intended flag. No version check is written for them in this draft. The scope commit is the main commit that
-  holds them all; releases-0.13.x is cut there, never from releases-0.12.x.
+  Scope status. The range v0.12.0..main 67ee4b5f carries the main commits of 41 PRs, each listed below. The last two
+  were scope dependencies of issue 1860 and merged before the cut: 1858 (issue 1829, the slow analytics routes, at
+  f4d8b7dd; Q34a-analytics-load-check is its stage proof) and 1871 (issue 1363, migration 0145_lobster_coins_liquidity
+  and contract 0.5.25, at 67ee4b5f; Q47-coin-liquidity checks it). Neither is pending any more. The scope
+  commit is the main commit that holds them all; releases-0.13.x is cut there, never from releases-0.12.x.
 
   Migrations (every one compat: additive; none creates or alters a role or creates an extension, checked file by
   file; no `breaking:` list, the rolling upgrade applies):
@@ -58,7 +54,7 @@ notes: |
     0142_allocation_bucket_switch_date (PR 1853): one column on allocation_framework, filled from asof. Q43.
     0143_flow_vault_samples (PR 1854): the append-only samples table and the hourly flow.vault_sample schedule. Q45.
     0144_model_portfolio_operator_notes (PR 1859): robotmoney-allocation's notes. Q42.
-  0145 (PR 1871, pending) is checked the same way on the QA branch before it joins this list.
+    0145_lobster_coins_liquidity (PR 1871): one nullable numeric column on lobster_coins, catalog only. Q47.
 
   Rolling window. Rule (owner, 2026-12-13): no page ever renders [object Object], at any point in the cutover.
   Web 0.5.1, now in production, coerces a judge concern to a string, so it would show [object Object] once the new
@@ -68,7 +64,7 @@ notes: |
   Q13a does (platform-bundle.ts build --interim web/releases-0.5.x, store bundles/v0.13.0/interim-0.5.x/).
   Q21a/Q21b deploy and check it before Q22-rolling-boot; C09a/C09b do the same before C10-rolling-boot, inside the
   one go run, with P08c refusing any bytes stage did not pass. Every window is covered: web 0.5.2 on api 0.5.15
-  (C09a to C10), web 0.5.2 on api 0.5.24 (C10 to C12b), and web 0.6.0 on api 0.5.24 (from C12b). From C05-migrate to
+  (C09a to C10), web 0.5.2 on api 0.5.25 (C10 to C12b), and web 0.6.0 on api 0.5.25 (from C12b). From C05-migrate to
   C10 the old api runs on the new schema: every migration is additive, an older image never names the new columns,
   and 0141's retired subjects finish the window open at migrate time. The rolling boot replaces the api before the
   producer and the workers. No web-v0.5.2 tag or GitHub release is cut: the interim bytes live in the control
@@ -84,13 +80,13 @@ notes: |
   frontend/package.json's version line (to 0.5.2), lib/judgements.js, view lines that mention concernText, and test
   paths.
 
-  Version checks. Q38 to Q46 (C26 to C34) read the live stack through the public origin after the site check and
-  through rm_readonly: api-contract (0.5.24, contract/package.json at the release commit; the unit test holds them
+  Version checks. Q38 to Q47 (C26 to C35) read the live stack through the public origin after the site check and
+  through rm_readonly: api-contract (0.5.25, contract/package.json at the release commit; the unit test holds them
   equal), flow-settlement (PR 1844, written on main before this file), judge-concerns (PR 1847, and web 0.6.0
   served), collecting-session (PR 1846), model-portfolio-only (PRs 1848, 1855 and 1859, migrations 0141 and 0144),
   allocation-target-changes (PRs 1841 and 1853, migrations 0140 and 0142), member-holdings (PR 1849, migration
-  0139), vault-routes (PRs 1842, 1845, 1852, 1854 and 1856, migrations 0138 and 0143) and paper-track-record (PR
-  1857). Q34a-analytics-load-check is issue 1829's stage proof: it reads the receipt of the template's
+  0139), vault-routes (PRs 1842, 1845, 1852, 1854 and 1856, migrations 0138 and 0143) paper-track-record (PR
+  1857) and coin-liquidity (PR 1871, migration 0145). Q34a-analytics-load-check is issue 1829's stage proof: it reads the receipt of the template's
   Q34a-analytics-load, in the same run directory, and passes only when the scheduled run it followed logged 0
   requests of 5 s or more to raw-history, committed-inputs and vintages. It has no production twin because
   Q34a-analytics-load has none; production's log verdict and soak grade the same slow-request lines.
@@ -106,7 +102,7 @@ notes: |
   Exceptions: none. Q34a-analytics-load-check is stageOnly (no production twin).
 recovery: |
   Before C05-migrate, stop and correct the failing step: nothing has changed, and v0.12.0 with the site web-v0.5.1
-  keeps serving. A failed C05-migrate resumes at C05-migrate. Every migration of the range (0138 to 0144) is additive:
+  keeps serving. A failed C05-migrate resumes at C05-migrate. Every migration of the range (0138 to 0145) is additive:
   no column, table, row or grant is removed, and an older image never names the new columns or tables, so rolling
   the application back to the v0.12.0 images needs no schema change. After C05-migrate, fix forward on the next patch
   version (v0.13.1), or restore the C01-backup dump with the write loss it implies. The version tags stay either way
@@ -163,9 +159,9 @@ scope:
   - {pr: 1865, what: "The maintenance status route answers 200 while the database is under migrate load", none: "the new api boots after C05-migrate, so no step of this release reads the route under migrate load; covered by the backend maintenance tests"}
   - {pr: 1864, what: "The public archive/backups listing is removed, and csvb and the release checks derive each backup id from the date (issue 1689)", check: "Q35-archive-routes"}
   - {pr: 1862, what: "A wallet's balance counts everything it holds, not only native ETH (issue 1359)", none: "the projects wallet sync reads balances on its own schedule, which no stage step waits for; covered by the backend projects tests"}
-  - {pr: 1858, what: "TODO pending merge: raw-history, committed-inputs and vintages answer within 5 s at the scheduled analytics run (issue 1829)", check: "Q34a-analytics-load-check"}
+  - {pr: 1858, what: "Raw-history, committed-inputs and vintages answer within 5 s at the scheduled analytics run, and a request cut off at the 10 s limit is an R8.u FAIL (issue 1829)", check: "Q34a-analytics-load-check"}
   - {pr: 1867, what: "projects.sync_revenue and projects.refresh_coins read DexScreener tokens up to 30 per call (issue 1810)", none: "the projects sync jobs run on their own schedule, which no stage step waits for; covered by the backend projects tests, and no migration or api shape changes"}
-  - {pr: 1871, what: "TODO pending merge: each token reports its onchain liquidity (issue 1363), with migration 0145_lobster_coins_liquidity", none: "pending: the QA branch adds a check for migration 0145 once the PR merges (every migration in scope carries a check); no version check is written before then"}
+  - {pr: 1871, what: "Each token reports its onchain liquidity (issue 1363): migration 0145_lobster_coins_liquidity, liquidityUsd on GET /api/dashboards/coins and GET /api/projects, contract 0.5.25", check: "Q47-coin-liquidity"}
 template: kitchen-sink
 steps:
   # ── QA: stage only, as often as needed. Every step here runs on the stage target and
@@ -993,7 +989,7 @@ steps:
     host: "target"
     phase: "qa"
     added: "v0.13.0"
-    description: "The api speaks contract 0.5.24 (PRs 1841, 1845, 1849, 1852, 1854, 1857 and the rest of the range): GET /api/version through the public origin reports api 0.5.24, contract/package.json at the release commit, and the release commit. Reads only"
+    description: "The api speaks contract 0.5.25 (PRs 1841, 1845, 1849, 1852, 1854, 1857, 1871 and the rest of the range): GET /api/version through the public origin reports api 0.5.25, contract/package.json at the release commit, and the release commit. Reads only"
     cmds:
       - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "api-contract", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}", "--commit", "{commit}"]
     expectExit: 0
@@ -1119,6 +1115,21 @@ steps:
     expectExit: 0
     receipts:
       - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-paper-track-record.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q23-ready", "Q24c-site-check"]
+    maxMinutes: 5
+  - id: "Q47-coin-liquidity"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "qa"
+    added: "v0.13.0"
+    description: "Each token reports its onchain liquidity (PR 1871, issue 1363; migration 0145, compat: additive): the ledger records 0145; lobster_coins.liquidity_usd is numeric and never negative; GET /api/dashboards/coins serves one row per active coin and GET /api/projects every project coin, each with liquidityUsd a number >= 0 or null, equal to its row when the served refreshedAt is the row's. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "coin-liquidity", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-coin-liquidity.json", "required": true}
     irreversible: false
     onlyFor: "stage"
     after: ["Q23-ready", "Q24c-site-check"]
@@ -1866,7 +1877,7 @@ steps:
     host: "target"
     phase: "cutover"
     added: "v0.13.0"
-    description: "The api speaks contract 0.5.24 (PRs 1841, 1845, 1849, 1852, 1854, 1857 and the rest of the range): GET /api/version through the public origin reports api 0.5.24, contract/package.json at the release commit, and the release commit. Reads only"
+    description: "The api speaks contract 0.5.25 (PRs 1841, 1845, 1849, 1852, 1854, 1857, 1871 and the rest of the range): GET /api/version through the public origin reports api 0.5.25, contract/package.json at the release commit, and the release commit. Reads only"
     cmds:
       - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "api-contract", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}", "--commit", "{commit}"]
     expectExit: 0
@@ -1992,6 +2003,21 @@ steps:
     expectExit: 0
     receipts:
       - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-paper-track-record.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C11-ready", "C12c-site-check"]
+    maxMinutes: 5
+  - id: "C35-coin-liquidity"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "cutover"
+    added: "v0.13.0"
+    description: "Each token reports its onchain liquidity (PR 1871, issue 1363; migration 0145, compat: additive): the ledger records 0145; lobster_coins.liquidity_usd is numeric and never negative; GET /api/dashboards/coins serves one row per active coin and GET /api/projects every project coin, each with liquidityUsd a number >= 0 or null, equal to its row when the served refreshedAt is the row's. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "coin-liquidity", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-coin-liquidity.json", "required": true}
     irreversible: false
     onlyFor: "prod"
     after: ["C11-ready", "C12c-site-check"]

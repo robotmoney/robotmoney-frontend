@@ -1,4 +1,4 @@
-// v0.13.0 version checks Q38 to Q46 (C26 to C34) and Q34a-analytics-load-check (scripts/release/version-checks/v0.13.0/,
+// v0.13.0 version checks Q38 to Q47 (C26 to C35) and Q34a-analytics-load-check (scripts/release/version-checks/v0.13.0/,
 // tracking issue 1860): each check runs against a fixture context (its database and HTTP answers) with a passing case
 // (exit 0: no problem) and a red control (exit 1: a problem), and its pure decisions are tested. flow-settlement keeps
 // its own file (flow-settlement-check.test.ts). Then the runbook's scope and added steps.
@@ -10,6 +10,7 @@ import type { VersionCheckContext, VersionCheckResult } from "../../release/vers
 import allocationTargetChanges, { percentsOf, recordProblems, servedProblems as allocationServedProblems, type AllocationRead } from "../../release/version-checks/v0.13.0/allocation-target-changes.ts";
 import analyticsLoadCheck, { routeProblems, ROUTES_1829 } from "../../release/version-checks/v0.13.0/analytics-load-check.ts";
 import apiContract, { apiContractProblems, EXPECTED_CONTRACT } from "../../release/version-checks/v0.13.0/api-contract.ts";
+import coinLiquidity, { liquidityProblems, servedCoinProblem, type LiquidityRead } from "../../release/version-checks/v0.13.0/coin-liquidity.ts";
 import collectingSession, { seatProblems } from "../../release/version-checks/v0.13.0/collecting-session.ts";
 import judgeConcerns, { concernProblem, siteProblems, storedProblems, WEB_VERSION } from "../../release/version-checks/v0.13.0/judge-concerns.ts";
 import memberHoldings, { holdingsProblems } from "../../release/version-checks/v0.13.0/member-holdings.ts";
@@ -51,7 +52,7 @@ function ctxOf(f: Fixture): VersionCheckContext {
 const json = (body: unknown, status = 200): Answer => ({ status, text: JSON.stringify(body) });
 /** A SQL matcher: the first key the statement contains names the rows it answers. */
 const sql = (table: [string, unknown[]][]) => (text: string) => table.find(([k]) => text.includes(k))?.[1] ?? [];
-const LEDGER = ["0137_portfolio_backtests_artifact", "0138_vault_subject_rmfund", "0139_swarm_member_holdings", "0140_allocation_target_changes", "0141_only_model_portfolio_convenes", "0142_allocation_bucket_switch_date", "0143_flow_vault_samples", "0144_model_portfolio_operator_notes"].map((name) => ({ name }));
+const LEDGER = ["0137_portfolio_backtests_artifact", "0138_vault_subject_rmfund", "0139_swarm_member_holdings", "0140_allocation_target_changes", "0141_only_model_portfolio_convenes", "0142_allocation_bucket_switch_date", "0143_flow_vault_samples", "0144_model_portfolio_operator_notes", "0145_lobster_coins_liquidity"].map((name) => ({ name }));
 
 describe("Q38-api-contract/C26-api-contract", () => {
   test("the expected contract is contract/package.json on this branch (the QA tip carries it to the release commit)", () => {
@@ -283,6 +284,52 @@ describe("Q46-paper-track-record/C34-paper-track-record (PR 1857)", () => {
   });
 });
 
+describe("Q47-coin-liquidity/C35-coin-liquidity (PR 1871, migration 0145)", () => {
+  const AT = "2026-12-13T06:00:00.000Z";
+  const db = sql([
+    ["FROM schema_migrations", LEDGER],
+    ["information_schema.columns", [{ type: "numeric" }]],
+    ["FROM lobster_coins", [
+      { id: "c1", liquidity: "125000.50", refreshedAt: AT, active: true },
+      { id: "c2", liquidity: null, refreshedAt: null, active: true },
+      { id: "c3", liquidity: "9", refreshedAt: AT, active: false },
+    ]],
+  ]);
+  const coin = (id: string, liquidityUsd: unknown, refreshedAt: string | null = AT) => ({ id, name: id, liquidityUsd, refreshedAt, stale: false });
+  const coins = (c1: unknown = 125000.5) => json({ coins: [coin("c1", c1), coin("c2", null, null)] });
+  const projects = (c1: Record<string, unknown> = coin("c1", 125000.5)) => json({ projects: [{ slug: "alpha", coins: [c1, coin("c2", null, null)] }] });
+  test("exit 0: 0145 recorded, the numeric column, every served coin's liquidityUsd its row's (null stays null)", async () => {
+    const r = await coinLiquidity(ctxOf({ db, http: { "/api/dashboards/coins": coins(), "/api/projects": projects() } }));
+    expect(r.problems).toEqual([]);
+    expect(exitOf(r)).toBe(0);
+    // a coin the worker refreshed between the two reads is not compared
+    const read: LiquidityRead = { ledger: LEDGER.map((l) => l.name), columnType: "numeric", rows: { c1: { liquidity: "1", refreshedAt: AT } }, negative: [] };
+    expect(servedCoinProblem("x", coin("c1", 2, "2026-12-13T07:00:00.000Z"), read.rows)).toBeNull();
+  });
+  test("exit 1: an api before PR 1871, a value that is not the row's, a 0 for unknown, a missing migration and column", async () => {
+    const before = await coinLiquidity(ctxOf({ db, http: { "/api/dashboards/coins": json({ coins: [{ id: "c1", refreshedAt: AT }, coin("c2", null, null)] }), "/api/projects": projects() } }));
+    expect(exitOf(before)).toBe(1);
+    expect(before.problems.join()).toContain("older than PR 1871");
+    const wrong = await coinLiquidity(ctxOf({ db, http: { "/api/dashboards/coins": coins(), "/api/projects": projects(coin("c1", 99)) } }));
+    expect(exitOf(wrong)).toBe(1);
+    expect(wrong.problems.join()).toContain("GET /api/projects (alpha): coin c1's liquidityUsd 99 is not its row's 125000.50");
+    const zero = await coinLiquidity(ctxOf({ db, http: { "/api/dashboards/coins": json({ coins: [coin("c1", 125000.5), coin("c2", 0, null)] }), "/api/projects": projects() } }));
+    expect(zero.problems.join()).toContain("coin c2's liquidityUsd 0 is not its row's null");
+    expect(exitOf(await coinLiquidity(ctxOf({ db, http: { "/api/dashboards/coins": coins("lots"), "/api/projects": projects() } })))).toBe(1);
+    const none: LiquidityRead = { ledger: ["0144_model_portfolio_operator_notes"], columnType: null, rows: {}, negative: [] };
+    const p = liquidityProblems(none, { status: 503, text: "" }, { status: 200, text: "<html>" }).join();
+    expect(p).toContain("does not record 0145_lobster_coins_liquidity.sql");
+    expect(p).toContain("no column liquidity_usd");
+    expect(p).toContain("answered 503");
+    expect(p).toContain("/api/projects is not JSON");
+    const neg: LiquidityRead = { ledger: LEDGER.map((l) => l.name), columnType: "double precision", rows: { c1: { liquidity: "1", refreshedAt: AT } }, negative: ["c9"] };
+    const q = liquidityProblems(neg, json({ coins: [] }), json({ projects: [] })).join();
+    expect(q).toContain("is double precision, not numeric");
+    expect(q).toContain("coin c9: stored liquidity_usd is negative");
+    expect(q).toContain("serves 0 coin(s), lobster_coins has 1 active");
+  });
+});
+
 describe("Q13b-interim-concern-text/P08b-interim-concern-text: web 0.5.2 changes only concernText() (issue 1860)", () => {
   // The 0.5.2 review branch's diff from web-v0.5.1, as `git diff --no-renames --unified=0` prints it.
   const PASS = [
@@ -421,22 +468,25 @@ describe("Q34a-analytics-load-check (issue 1829, PR 1858)", () => {
 
 describe("the v0.13.0 runbook's scope and added steps (issue 1860)", () => {
   const rb = loadReleaseRunbook("v0.13.0");
-  test("the scope names every migration added to backend/migrations since v0.12.0, each with a check", () => {
+  test("the scope names every migration added to backend/migrations since v0.12.0, 0145 included, each with a check", () => {
     const at0120 = 137; // the newest migration v0.12.0 shipped: 0137_portfolio_backtests_artifact
     const pending = readdirSync(join(repoRoot, "backend/migrations")).filter((f) => /^\d{4}_.*\.sql$/.test(f) && Number(f.slice(0, 4)) > at0120).map((f) => f.replace(/\.sql$/, "")).sort();
-    expect(pending.length).toBeGreaterThanOrEqual(7);
-    expect(pending.slice(0, 7)).toEqual([
+    expect(pending.length).toBeGreaterThanOrEqual(8);
+    expect(pending.slice(0, 8)).toEqual([
       "0138_vault_subject_rmfund", "0139_swarm_member_holdings", "0140_allocation_target_changes", "0141_only_model_portfolio_convenes",
-      "0142_allocation_bucket_switch_date", "0143_flow_vault_samples", "0144_model_portfolio_operator_notes",
+      "0142_allocation_bucket_switch_date", "0143_flow_vault_samples", "0144_model_portfolio_operator_notes", "0145_lobster_coins_liquidity",
     ]);
+    expect(rb.scope.find((e) => e.pr === 1871)!.check).toBe("Q47-coin-liquidity");
+    // Every migration in range is additive: the rolling upgrade applies and an older image never names the new column.
+    for (const m of pending) expect(readFileSync(join(repoRoot, "backend/migrations", `${m}.sql`), "utf8"), m).toMatch(/^-- compat: additive$/m);
     for (const m of pending) expect(rb.scope.some((e) => e.what.includes(m) && e.check !== undefined), m).toBe(true);
     // No migration in range needs the production admin.
     for (const m of pending) expect(readFileSync(join(repoRoot, "backend/migrations", `${m}.sql`), "utf8"), m).not.toMatch(/create role|alter role|create extension/i);
   });
-  test("the scope lists the 39 PRs from v0.12.0 to main and the two pending ones; every check names a step, every none a reason", () => {
-    const pendingPrs = [1858, 1871];
-    expect(rb.scope.filter((e) => e.what.startsWith("TODO pending merge:")).map((e) => e.pr).sort()).toEqual(pendingPrs);
-    expect(rb.scope.length).toBe(39 + pendingPrs.length);
+  test("the scope lists the 41 PRs from v0.12.0 to main 67ee4b5f, none pending; every check names a step, every none a reason", () => {
+    expect(rb.scope.filter((e) => /TODO|pending merge/i.test(e.what) || /^pending/.test(e.none ?? "")).map((e) => e.pr)).toEqual([]);
+    expect(rb.scope.length).toBe(41);
+    expect(new Set(rb.scope.map((e) => e.pr)).size).toBe(41);
     const ids = new Set(rb.steps.map((s) => s.id));
     for (const e of rb.scope) {
       if (e.check !== undefined) expect(ids.has(e.check), `${e.pr} ${e.check}`).toBe(true);
@@ -451,11 +501,11 @@ describe("the v0.13.0 runbook's scope and added steps (issue 1860)", () => {
       "Q13b-interim-concern-text", "Q13c-interim-site-bundle", "Q16a-csvb-install", "Q16b-server-image-build", "Q21a-interim-site-bundle-deploy", "Q21b-interim-site-check",
       "Q34a-analytics-load-check",
       "Q38-api-contract", "Q39-flow-settlement", "Q40-judge-concerns", "Q41-collecting-session", "Q42-model-portfolio-only", "Q43-allocation-target-changes",
-      "Q44-member-holdings", "Q45-vault-routes", "Q46-paper-track-record",
+      "Q44-member-holdings", "Q45-vault-routes", "Q46-paper-track-record", "Q47-coin-liquidity",
       "P08b-interim-concern-text", "P08c-interim-site-bundle",
       "C03a-csvb-install", "C03b-server-image-build", "C09a-interim-site-bundle-deploy", "C09b-interim-site-check",
       "C26-api-contract", "C27-flow-settlement", "C28-judge-concerns", "C29-collecting-session", "C30-model-portfolio-only", "C31-allocation-target-changes",
-      "C32-member-holdings", "C33-vault-routes", "C34-paper-track-record",
+      "C32-member-holdings", "C33-vault-routes", "C34-paper-track-record", "C35-coin-liquidity",
     ]);
     for (const s of added) expect(s.added, s.id).toBe("v0.13.0");
     expect(sideBySideProblems(rb)).toEqual([]);
@@ -475,8 +525,9 @@ describe("the v0.13.0 runbook's scope and added steps (issue 1860)", () => {
       expect(s.after, s.id).toContain(s.phase === "qa" ? "Q24c-site-check" : "C12c-site-check");
     }
   });
-  test("the notes mark a pre-cut draft and record the interim bundle and the [object Object] rule; the recovery covers the interim site", () => {
-    for (const s of ["PRE-CUT DRAFT", "TODO pending merge", "[object Object]", "web 0.5.2", "concernText()", "0.5.15", "6913eb99", "1858445d", "web 0.6.0"]) expect(rb.notes ?? "", s).toContain(s);
+  test("the notes mark a pre-cut draft with a complete scope and record the interim bundle and the [object Object] rule; the recovery covers the interim site", () => {
+    expect(rb.notes ?? "").not.toContain("TODO pending merge");
+    for (const s of ["PRE-CUT DRAFT", "Its scope is complete", "67ee4b5f", "41 PRs", "0145_lobster_coins_liquidity", "0.5.25", "[object Object]", "web 0.5.2", "concernText()", "0.5.15", "6913eb99", "1858445d", "web 0.6.0"]) expect(rb.notes ?? "", s).toContain(s);
     for (const s of ["C09a-interim-site-bundle-deploy", "C09b-interim-site-check", "--rollback", "C10-rolling-boot"]) expect(rb.recovery, s).toContain(s);
   });
 });
