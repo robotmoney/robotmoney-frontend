@@ -5,6 +5,7 @@
 import { ROUTES } from "@robotmoney/contract";
 import { config, API_IDLE_TIMEOUT_SECONDS, assertNoVaultAddressCollision, warnIfStrategyVaultsUnconfigured } from "../config.ts";
 import { withRequestTiming } from "./request-timing.ts";
+import { notePhase } from "../lib/request-waits.ts";
 import { closeDb, dbPoolTelemetry, runOnBatchPool } from "../db/client.ts";
 import { configureApiPoolsFromServer, databaseAnswers } from "../db/connection-check.ts";
 import { describeConnectionBudget } from "../db/connection-budget.ts";
@@ -510,7 +511,16 @@ async function route(req: Request, url: URL, pathname: string, clientIp: string)
     // pool while every public and member route keeps its connections.
     if (pathname.startsWith("/api/analytics/")) {
       const r = await runOnBatchPool(() => handleAnalytics(req, url));
-      if (r) return json(r.body, r.status);
+      if (r) {
+        // The JSON body is the handler's last phase (issue 1829): committed-inputs
+        // answers about 33 MB, and the slow-request line names it encode_ms.
+        const started = performance.now();
+        const res = json(r.body, r.status);
+        if (req.method === "GET" && r.status === 200 && (pathname === ROUTES.analytics.rawHistory || pathname === ROUTES.analytics.committedInputs)) {
+          notePhase("encode", performance.now() - started);
+        }
+        return res;
+      }
     }
 
     // Admin task-queue dashboard (read-only over jobs/job_schedules/job_runs).

@@ -23,7 +23,7 @@
 import { ROUTES } from "@robotmoney/contract";
 import { sql } from "../../db/client.ts";
 import { bearer, hasAnalyticsProviderRole } from "../auth.ts";
-import { requestWaits } from "../../lib/request-waits.ts";
+import { notePhase, requestWaits } from "../../lib/request-waits.ts";
 import { ANALYTICS_CONCURRENCY, createLimiter } from "../../lib/analytics-concurrency.ts";
 import type { RawIndicatorHistory } from "../../analytics/types.ts";
 import type { RegimeSnapshotRow } from "../../analytics/report/regime-projection.ts";
@@ -695,8 +695,13 @@ async function handleAnalyticsUnbounded(req: Request, url: URL): Promise<{ statu
     return { status: 200, body: { ok: true, role: "analytics-provider" } };
   }
 
+  // The slow-request line names where the time went (issue 1829): read_ms is
+  // the statement and its decoding, encode_ms (api/index.ts) the JSON body.
   if (m === "GET" && p === A.rawHistory) {
-    return { status: 200, body: { history: await loadRawIndicatorHistory() } };
+    const started = performance.now();
+    const history = await loadRawIndicatorHistory();
+    notePhase("read", performance.now() - started);
+    return { status: 200, body: { history } };
   }
 
   if (m === "POST" && p === A.sourceAcquisitions) {
@@ -853,7 +858,10 @@ async function handleAnalyticsUnbounded(req: Request, url: URL): Promise<{ statu
     if (methodologies.some((m) => !isRegimeVersion(m))) {
       return { status: 400, body: { error: `methodology must be one of ${REGIME_VERSIONS.join(", ")}` } };
     }
+    // Issue 1829: read_ms on the slow-request line, encode_ms the JSON body (api/index.ts).
+    const started = performance.now();
     const read = await loadCommittedInputs(regimeStorageKeysForAll(methodologies), asof, undefined, knownBy ?? undefined);
+    notePhase("read", performance.now() - started);
     // Issue 1785: the run sends these versionIds back to POST vintages; the freeze takes their rows from here.
     rememberCommittedRead(read);
     return { status: 200, body: read };
