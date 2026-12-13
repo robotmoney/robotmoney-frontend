@@ -7,7 +7,8 @@
 // DOM: macro/onchain panel indices, per-indicator panel WEIGHTS, and the new
 // research gauges (Top-7 basket vs SPY / Stablecoin vs QQQ flow) with their
 // values + read labels. Selectors/classes match the shipped views (rv__panel*, rs__*).
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./no-object-object.ts";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
