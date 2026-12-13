@@ -40,11 +40,11 @@ notes: |
   production P08a-site-bundle refuses any other bytes, C06a-web-tag cuts web/releases-0.6.x and web-v0.6.0 at the rc
   commit, C12b and C12c deploy and check it, and C12d-web-release publishes it.
 
-  Scope status. On main (ec07ac55 when this draft was written) the range v0.12.0..main carries the main commits of 38
-  PRs, each listed below (1862, issue 1359, merged while the draft was written). Three open PRs are scope dependencies
-  of issue 1860 and are listed with a what that starts "TODO pending merge": 1858 (issue 1829, the slow analytics
-  routes; Q34a-analytics-load-check is its stage proof), 1867 (issue 1810) and 1871 (issue 1363, which adds migration
-  0145_lobster_coins_liquidity).
+  Scope status. On main (63c0026d when this draft was last updated) the range v0.12.0..main carries the main commits of 39
+  PRs, each listed below (1862, issue 1359, merged while the draft was written; 1867, issue 1810, merged after it at
+  63c0026d). Two open PRs are scope dependencies of issue 1860 and are listed with a what that starts "TODO pending
+  merge": 1858 (issue 1829, the slow analytics routes; Q34a-analytics-load-check is its stage proof) and 1871 (issue
+  1363, which adds migration 0145_lobster_coins_liquidity).
   scope.ts refuses a scope entry that no commit in the range carries, so Q05-scope fails until each merges: that is
   the intended flag. No version check is written for them in this draft. The scope commit is the main commit that
   holds them all; releases-0.13.x is cut there, never from releases-0.12.x.
@@ -164,7 +164,7 @@ scope:
   - {pr: 1864, what: "The public archive/backups listing is removed, and csvb and the release checks derive each backup id from the date (issue 1689)", check: "Q35-archive-routes"}
   - {pr: 1862, what: "A wallet's balance counts everything it holds, not only native ETH (issue 1359)", none: "the projects wallet sync reads balances on its own schedule, which no stage step waits for; covered by the backend projects tests"}
   - {pr: 1858, what: "TODO pending merge: raw-history, committed-inputs and vintages answer within 5 s at the scheduled analytics run (issue 1829)", check: "Q34a-analytics-load-check"}
-  - {pr: 1867, what: "TODO pending merge: projects.sync_revenue and projects.refresh_coins read DexScreener tokens up to 30 per call (issue 1810)", none: "the projects sync jobs run on their own schedule, which no stage step waits for; covered by the backend projects tests. No version check until it merges"}
+  - {pr: 1867, what: "projects.sync_revenue and projects.refresh_coins read DexScreener tokens up to 30 per call (issue 1810)", none: "the projects sync jobs run on their own schedule, which no stage step waits for; covered by the backend projects tests, and no migration or api shape changes"}
   - {pr: 1871, what: "TODO pending merge: each token reports its onchain liquidity (issue 1363), with migration 0145_lobster_coins_liquidity", none: "pending: the QA branch adds a check for migration 0145 once the PR merges (every migration in scope carries a check); no version check is written before then"}
 template: kitchen-sink
 steps:

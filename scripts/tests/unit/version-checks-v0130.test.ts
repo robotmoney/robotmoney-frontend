@@ -433,10 +433,10 @@ describe("the v0.13.0 runbook's scope and added steps (issue 1860)", () => {
     // No migration in range needs the production admin.
     for (const m of pending) expect(readFileSync(join(repoRoot, "backend/migrations", `${m}.sql`), "utf8"), m).not.toMatch(/create role|alter role|create extension/i);
   });
-  test("the scope lists the 38 PRs from v0.12.0 to main and the three pending ones; every check names a step, every none a reason", () => {
-    const pendingPrs = [1858, 1867, 1871];
+  test("the scope lists the 39 PRs from v0.12.0 to main and the two pending ones; every check names a step, every none a reason", () => {
+    const pendingPrs = [1858, 1871];
     expect(rb.scope.filter((e) => e.what.startsWith("TODO pending merge:")).map((e) => e.pr).sort()).toEqual(pendingPrs);
-    expect(rb.scope.length).toBe(38 + pendingPrs.length);
+    expect(rb.scope.length).toBe(39 + pendingPrs.length);
     const ids = new Set(rb.steps.map((s) => s.id));
     for (const e of rb.scope) {
       if (e.check !== undefined) expect(ids.has(e.check), `${e.pr} ${e.check}`).toBe(true);
