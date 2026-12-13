@@ -61,6 +61,20 @@ describe("parseApiLog", () => {
     });
   });
 
+  test("reads the read_ms and encode_ms split of raw-history and committed-inputs (issue 1829)", () => {
+    const lines = [
+      `${T("00:09")} [api] slow request: GET /api/analytics/raw-history took 9.3s status=200 limiter_wait_ms=0 pool_wait_ms=1 handler_ms=9276 read_ms=8900 encode_ms=370 ${ua}`,
+      `${T("01:03")} [api] request ran past the 10s limit, so the client was cut off: GET /api/analytics/committed-inputs took 11.8s status=200 limiter_wait_ms=536 pool_wait_ms=0 handler_ms=11310 read_ms=10400 encode_ms=900 ${ua}`,
+    ];
+    const [raw, committed] = parseApiLog(lines.join("\n")).requests;
+    expect(raw).toEqual({
+      at: T("00:09"), method: "GET", path: "/api/analytics/raw-history", ms: 9300, status: "200",
+      limiterMs: 0, poolMs: 1, handlerMs: 9276, phases: { read: 8900, encode: 370 },
+    });
+    expect(committed!.path).toBe("/api/analytics/committed-inputs");
+    expect(committed!.phases).toEqual({ read: 10400, encode: 900 });
+  });
+
   test("reads a db_saturated refusal in both forms, with its gate, and ignores a 503 that is not one", () => {
     const parsed = parseApiLog([CLAIM_SATURATED_OLD, CLAIM_SATURATED_NEW, TIMEOUT_503].join("\n"));
     expect(parsed.saturated).toEqual([

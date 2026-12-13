@@ -25,7 +25,12 @@ const readFloor = registerQuery({
   site: "src/analytics/store/raw-history-store:loadRawIndicatorHistory",
   purpose: "Read the whole persisted raw-indicator floor, grouped by indicator, for the orchestrator's merge.",
   callers: ["src/api/routes/analytics"],
-  probe: { statement: "SELECT indicator, date::text AS date, value FROM raw_indicator_history ORDER BY indicator, date" },
+  probe: {
+    statement: `SELECT indicator, string_agg(date::text || E'\t' || value::text, E'\n' ORDER BY date) AS points
+    FROM raw_indicator_history
+    GROUP BY indicator
+    ORDER BY indicator`,
+  },
 });
 
 const readFloorForIndicators = registerQuery({
@@ -68,14 +73,26 @@ export type { RawIndicatorHistory };
 // Load the whole persisted floor, grouped by indicator id and sorted by date
 // ascending. `date::text` yields a clean 'YYYY-MM-DD' string (postgres.js would
 // otherwise hand back a JS Date).
+//
+// Issue 1829: one text value per indicator, not one row per point. The producer
+// reads the whole floor every tick (117k rows on production), and decoding a row
+// per point ran on the api's one thread beside every other request of the tick;
+// the read took 7 to 9 s there. The text is the columns' own output (date as
+// ::text, value as float8 text, which round-trips exactly, as in the freeze's
+// head read since issue 1514), and indicators come in the same ORDER BY
+// indicator order, so the history is the one the row form returned.
 export async function loadRawIndicatorHistory(db: DbHandle = sql): Promise<RawIndicatorHistory> {
-  const rows = await on(db, readFloor)<{ indicator: string; date: string; value: number }>`
-    SELECT indicator, date::text AS date, value
+  const rows = await on(db, readFloor)<{ indicator: string; points: string }>`
+    SELECT indicator, string_agg(date::text || E'\t' || value::text, E'\n' ORDER BY date) AS points
     FROM raw_indicator_history
-    ORDER BY indicator, date`;
+    GROUP BY indicator
+    ORDER BY indicator`;
   const out: RawIndicatorHistory = {};
   for (const r of rows) {
-    (out[r.indicator] ??= []).push({ date: r.date, value: Number(r.value) });
+    out[r.indicator] = r.points.split("\n").map((line) => {
+      const tab = line.indexOf("\t");
+      return { date: line.slice(0, tab), value: Number(line.slice(tab + 1)) };
+    });
   }
   return out;
 }

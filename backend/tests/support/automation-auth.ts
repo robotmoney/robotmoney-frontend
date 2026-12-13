@@ -78,6 +78,8 @@ const backendDir = join(import.meta.dir, "..", "..");
 export interface ApiProcess {
   readonly base: string;
   stop(): void;
+  /** Everything the api wrote to stderr so far (its warn and error lines, the slow-request line among them). */
+  stderr(): string;
 }
 
 function freePort(): Promise<number> {
@@ -121,10 +123,17 @@ export async function bootApi(opts: { env?: Record<string, string>; preload?: st
     stderr: "pipe",
   });
   const base = `http://127.0.0.1:${port}`;
+  // Drained as it is written, so a test can read the api's log lines (issue 1829).
+  let stderr = "";
+  const drained = (async () => {
+    const decoder = new TextDecoder();
+    for await (const chunk of proc.stderr as ReadableStream<Uint8Array>) stderr += decoder.decode(chunk, { stream: true });
+  })();
   const deadline = Date.now() + 60_000;
   for (;;) {
     if (proc.exitCode !== null) {
-      throw new Error(`api exited with ${proc.exitCode}:\n${await new Response(proc.stderr as ReadableStream).text()}`);
+      await drained;
+      throw new Error(`api exited with ${proc.exitCode}:\n${stderr}`);
     }
     try {
       if ((await fetch(`${base}/health`)).ok) break;
@@ -137,7 +146,7 @@ export async function bootApi(opts: { env?: Record<string, string>; preload?: st
     }
     await Bun.sleep(100);
   }
-  return { base, stop: () => proc.kill() };
+  return { base, stop: () => proc.kill(), stderr: () => stderr };
 }
 
 /**

@@ -225,14 +225,21 @@ const selectCommittedInputs = registerQuery({
   probe: {
     statement: `WITH c AS (SELECT clock_timestamp() AS t)
     SELECT to_char(c.t AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cutoff,
-      h.id, h.source_key, h.market_date, h.value
+      h.source_key, h.points
     FROM c LEFT JOIN LATERAL (
-      SELECT DISTINCT ON (v.source_key, v.market_date) v.id, v.source_key, v.market_date::text AS market_date, v.value
-      FROM source_value_versions v
-      WHERE v.source_key = ANY($1::text[])
-        AND v.knowledge_time <= c.t
-        AND v.market_date IS NOT NULL AND v.market_date <= $2::date
-      ORDER BY v.source_key, v.market_date, v.knowledge_time DESC, v.id DESC
+      SELECT heads.source_key, string_agg(
+          heads.id::text || E'\t' || heads.market_date::text || E'\t' || heads.value::text,
+          E'\n' ORDER BY heads.market_date) AS points
+      FROM (
+        SELECT DISTINCT ON (v.source_key, v.market_date) v.id, v.source_key, v.market_date, v.value
+        FROM source_value_versions v
+        WHERE v.source_key = ANY($1::text[])
+          AND v.knowledge_time <= c.t
+          AND v.market_date IS NOT NULL AND v.market_date <= $2::date
+        ORDER BY v.source_key, v.market_date, v.market_instant, v.knowledge_time DESC, v.id DESC
+      ) heads
+      GROUP BY heads.source_key
+      ORDER BY heads.source_key
     ) h ON true`,
     params: ["{}", "2000-01-01"],
   },
@@ -662,24 +669,53 @@ export async function loadCommittedInputs(
         (v.knowledge_time < c.day_end) DESC,
         CASE WHEN v.knowledge_time < c.day_end THEN v.knowledge_time END DESC NULLS LAST,
         v.knowledge_time ASC, v.id DESC
-    ) h ON true` : await on(db, selectCommittedInputs)<{ cutoff: string; id: string | number | null; source_key: string | null; market_date: string | null; value: number | null }>`
+    ) h ON true` : null;
+  if (rows) {
+    const values: CommittedInputs["values"] = [];
+    for (const r of rows) {
+      if (r.id === null) continue;
+      values.push({ versionId: String(r.id), sourceKey: r.source_key!, marketDate: r.market_date!, value: Number(r.value) });
+    }
+    return { knowledgeTimeCutoff: rows[0]!.cutoff, values };
+  }
+  // Issue 1829: the heads read in the heads index's own order, so nothing is
+  // sorted. The index is (source_key, market_date, market_instant, knowledge_time
+  // DESC, id DESC); the old ORDER BY skipped market_instant, so Postgres sorted
+  // every row it read (about 466k for the v5 keys) to find each head. A dated row
+  // has a NULL market_instant (the table's CHECK sets exactly one of the two), so
+  // ordering by it too changes no head. And, as the freeze's head read does
+  // (issue 1514), it ships one tab-separated text value per series instead of a
+  // row per head: 323k rows of client decoding on the api's one thread became 62.
+  // The text is the columns' own output, so the values are the ones the row form
+  // returned, in the same order (source_key, then market_date).
+  const series = await on(db, selectCommittedInputs)<{ cutoff: string; source_key: string | null; points: string | null }>`
     WITH c AS (SELECT clock_timestamp() AS t)
     SELECT to_char(c.t AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cutoff,
-      h.id, h.source_key, h.market_date, h.value
+      h.source_key, h.points
     FROM c LEFT JOIN LATERAL (
-      SELECT DISTINCT ON (v.source_key, v.market_date) v.id, v.source_key, v.market_date::text AS market_date, v.value
-      FROM source_value_versions v
-      WHERE v.source_key = ANY(${[...sourceKeys]}::text[])
-        AND v.knowledge_time <= c.t
-        AND v.market_date IS NOT NULL AND v.market_date <= ${marketTimeCutoff}::date
-      ORDER BY v.source_key, v.market_date, v.knowledge_time DESC, v.id DESC
+      SELECT heads.source_key, string_agg(
+          heads.id::text || E'\t' || heads.market_date::text || E'\t' || heads.value::text,
+          E'\n' ORDER BY heads.market_date) AS points
+      FROM (
+        SELECT DISTINCT ON (v.source_key, v.market_date) v.id, v.source_key, v.market_date, v.value
+        FROM source_value_versions v
+        WHERE v.source_key = ANY(${[...sourceKeys]}::text[])
+          AND v.knowledge_time <= c.t
+          AND v.market_date IS NOT NULL AND v.market_date <= ${marketTimeCutoff}::date
+        ORDER BY v.source_key, v.market_date, v.market_instant, v.knowledge_time DESC, v.id DESC
+      ) heads
+      GROUP BY heads.source_key
+      ORDER BY heads.source_key
     ) h ON true`;
   const values: CommittedInputs["values"] = [];
-  for (const r of rows) {
-    if (r.id === null) continue;
-    values.push({ versionId: String(r.id), sourceKey: r.source_key!, marketDate: r.market_date!, value: Number(r.value) });
+  for (const r of series) {
+    if (r.source_key === null || r.points === null) continue;
+    for (const line of r.points.split("\n")) {
+      const [id, marketDate, value] = line.split("\t");
+      values.push({ versionId: id!, sourceKey: r.source_key, marketDate: marketDate!, value: Number(value) });
+    }
   }
-  return { knowledgeTimeCutoff: rows[0]!.cutoff, values };
+  return { knowledgeTimeCutoff: series[0]!.cutoff, values };
 }
 
 export interface FreezeVintageInput {
@@ -726,7 +762,7 @@ export class VintageMembersInvalidError extends Error {
   }
 }
 
-// Issue 1785: the committed read the api served last, kept for the freeze that
+// Issue 1785: the committed read the api served, kept for the freeze that
 // follows it. A regime run reads its inputs (GET committed-inputs), computes,
 // then sends the versionIds of that read back to POST vintages with the read's
 // own knowledgeTimeCutoff. Reading those rows again by id was the largest part
@@ -749,23 +785,36 @@ interface CommittedReadIndex {
   /** The read's rows as frozen members (no market_instant, see above). */
   members: FrozenSourceValue[];
 }
-let committedRead: { read: CommittedInputs; index: CommittedReadIndex | null; timer: ReturnType<typeof setTimeout> } | null = null;
+// Issue 1829: the last COMMITTED_READS_KEPT reads, newest last, not only the
+// last one. Two runs whose reads and freezes interleave (read A, read B, freeze
+// A) found A replaced by B, so freeze A read its 323k members by id from the
+// database again while B's freeze ran beside it: in that shape a freeze took
+// 5.6 to 6 s through the api. The bound is the analytics routes' concurrency,
+// so no more reads are kept than can be served at once.
+const COMMITTED_READS_KEPT = 2;
+type KeptRead = { read: CommittedInputs; index: CommittedReadIndex | null; timer: ReturnType<typeof setTimeout> };
+let committedReads: KeptRead[] = [];
 
-/** Keep `read` (the newest committed read this process served) for the freeze that follows it. */
+function forget(kept: KeptRead): void {
+  clearTimeout(kept.timer);
+  committedReads = committedReads.filter((k) => k !== kept);
+}
+
+/** Keep `read` (a committed read this process served) for the freeze that follows it. */
 export function rememberCommittedRead(read: CommittedInputs): void {
-  if (committedRead) clearTimeout(committedRead.timer);
-  const timer = setTimeout(() => {
-    if (committedRead?.read === read) committedRead = null;
-  }, COMMITTED_READ_KEEP_MS);
+  const timer = setTimeout(() => forget(kept), COMMITTED_READ_KEEP_MS);
   (timer as { unref?: () => void }).unref?.();
-  const kept: NonNullable<typeof committedRead> = { read, index: null, timer };
-  committedRead = kept;
+  const kept: KeptRead = { read, index: null, timer };
+  // One read per cutoff: a read at a cutoff already kept replaces it.
+  for (const old of committedReads.filter((k) => k.read.knowledgeTimeCutoff === read.knowledgeTimeCutoff)) forget(old);
+  committedReads.push(kept);
+  while (committedReads.length > COMMITTED_READS_KEPT) forget(committedReads[0]!);
   // Index the read after its answer is on the wire, not inside the freeze
   // (about 0.4 s for 323k rows on stage): the run computes for seconds to
   // minutes between the read and the freeze. The freeze indexes it itself if it
   // comes first.
   const later = setTimeout(() => {
-    if (committedRead === kept && !kept.index) kept.index = indexCommittedRead(read);
+    if (committedReads.includes(kept) && !kept.index) kept.index = indexCommittedRead(read);
   }, 1_000);
   (later as { unref?: () => void }).unref?.();
 }
@@ -780,10 +829,9 @@ function indexCommittedRead(read: CommittedInputs): CommittedReadIndex {
   return { at, members };
 }
 
-/** Forget the kept read (tests). */
+/** Forget every kept read (tests). */
 export function _forgetCommittedReadForTests(): void {
-  if (committedRead) clearTimeout(committedRead.timer);
-  committedRead = null;
+  for (const kept of [...committedReads]) forget(kept);
 }
 
 /**
@@ -798,8 +846,8 @@ export function regimeMembersFromCommittedRead(
   marketTimeCutoff: string,
   storageKeys: readonly string[],
 ): FrozenSourceValue[] | null {
-  const kept = committedRead;
-  if (!kept || kept.read.knowledgeTimeCutoff !== knowledgeTimeCutoff) return null;
+  const kept = committedReads.find((k) => k.read.knowledgeTimeCutoff === knowledgeTimeCutoff);
+  if (!kept) return null;
   if (!kept.index) kept.index = indexCommittedRead(kept.read);
   const { at, members: all } = kept.index;
   const regimeKeys = new Set(storageKeys);

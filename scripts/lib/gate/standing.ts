@@ -336,13 +336,18 @@ export function evalWebsite(lines: readonly string[] | null): StandingCheck {
   return n5 === 0 && ne === 0 ? mk("R8.g", title, "PASS", "0") : n5 <= 10 ? mk("R8.g", title, "WARN", d) : mk("R8.g", title, "FAIL", d);
 }
 
-/** R8.u / R8.u2. The api: no cut-off at the request limit, and every slow request is listed. */
+/**
+ * R8.u / R8.u2. The api: no cut-off at the request limit, and every slow request is listed.
+ * A request that ran past the 10 s limit was cut off, so its client never got the answer: that is
+ * an R8.u FAIL, not only an R8.u2 WARN (issue 1829). A slow request under the limit stays a WARN.
+ */
 export function evalApiLogs(lines: readonly string[] | null): StandingCheck[] {
   if (lines === null) return [mk("R8.u", "api cut-offs", "WARN", "no api container: UNVERIFIED")];
   const to = lines.filter((l) => l.includes("timed out after")).length;
   const slow = lines.filter((l) => l.includes("[api] slow request"));
   const past = lines.filter((l) => l.includes("[api] request ran past"));
-  const out: StandingCheck[] = [to === 0 ? mk("R8.u", "api cut-offs", "PASS", "0 'timed out after'") : mk("R8.u", "api cut-offs", "FAIL", `${to} 'timed out after' line(s)`)];
+  const cut = [to > 0 ? `${to} 'timed out after' line(s)` : "", past.length > 0 ? `${past.length} request(s) ran past the limit` : ""].filter(Boolean).join(", ");
+  const out: StandingCheck[] = [cut === "" ? mk("R8.u", "api cut-offs", "PASS", "0 'timed out after', 0 ran past the limit") : mk("R8.u", "api cut-offs", "FAIL", cut)];
   if (slow.length + past.length === 0) out.push(mk("R8.u2", "api slow requests", "PASS", "0 over 5 s"));
   else {
     const paths = new Map<string, number>();

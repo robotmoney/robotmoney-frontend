@@ -439,6 +439,11 @@ describe("pure evaluators: pass and red control", () => {
     const w = evalApiLogs(["[api] slow request GET /api/a took 6s", "[api] request ran past POST /api/b"]);
     expect(w[1]!.status).toBe("WARN");
     expect(w[1]!.detail[0]).toContain("GET /api/a");
+    // Issue 1829: a request cut off at the 10 s limit fails R8.u; a slow one under it stays an R8.u2 WARN.
+    const past = "[api] request ran past the 10s limit, so the client was cut off: POST /api/analytics/vintages took 21.9s status=200 limiter_wait_ms=0 pool_wait_ms=0 handler_ms=21900 ua=x";
+    expect(evalApiLogs([past]).map((c) => c.status)).toEqual(["FAIL", "WARN"]);
+    expect(evalApiLogs([past])[0]!.detail[0]).toContain("1 request(s) ran past the limit");
+    expect(evalApiLogs(["[api] slow request: GET /api/analytics/raw-history took 9.3s status=200 ua=x"]).map((c) => c.status)).toEqual(["PASS", "WARN"]);
   });
   test("R8.v tolerates a 413 that was halved", () => {
     expect(evalBuyback(["answered HTTP 413, halving"]).status).toBe("PASS");
