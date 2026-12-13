@@ -106,6 +106,37 @@ describe("GET /api/status/maintenance", () => {
   });
 });
 
+// Issue 1764: under migrate load the read fails or times out. The route then
+// answers the last state read (200), never a 503. A non-database error stays a bug.
+describe("GET /api/status/maintenance while the database read fails", () => {
+  const dbError = (code: string) => async () => {
+    throw Object.assign(new Error(`database failure ${code}`), { code });
+  };
+
+  test("a failing or timed-out read answers a valid body: none when none was read", async () => {
+    expect(await maintenanceStatus()).toEqual({ state: "none", startsAt: null, expectedEnd: null, message: null });
+    for (const code of ["57014", "55P03", "08006", "ECONNREFUSED"]) {
+      const status = await maintenanceStatus(dbError(code));
+      expect(isMaintenanceStatus(status)).toBe(true);
+      expect(status.state).toBe("none");
+    }
+    await expect(maintenanceStatus(async () => { throw new Error("handler bug"); })).rejects.toThrow("handler bug");
+  });
+
+  test("an active readable window answers active, and a failed read after it keeps the active answer", async () => {
+    const sched = await post(ROUTES.admin.maintenanceSchedule, { startsAt: hours(0), expectedEnd: hours(1), message: "Migrating", reason: REASON }, OPERATOR);
+    const id: string = sched!.body.windowId;
+    expect((await post(`/api/admin/maintenance/${id}/start`, { reason: REASON }, OPERATOR))?.status).toBe(200);
+    const active = await maintenanceStatus();
+    expect(active.state).toBe("active");
+    const during = await maintenanceStatus(dbError("57014"));
+    expect(isMaintenanceStatus(during)).toBe(true);
+    expect(during).toEqual(active);
+    expect((await post(`/api/admin/maintenance/${id}/end`, { reason: REASON }, OPERATOR))?.status).toBe(200);
+    expect((await maintenanceStatus()).state).toBe("none");
+  });
+});
+
 describe("isMaintenanceStatus", () => {
   test("accepts the public shapes and refuses anything else", () => {
     expect(isMaintenanceStatus({ state: "none", startsAt: null, expectedEnd: null, message: null })).toBe(true);
