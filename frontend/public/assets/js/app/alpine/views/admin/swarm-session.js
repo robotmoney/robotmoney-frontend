@@ -42,6 +42,7 @@
 // from the list endpoint at all.
 import { api, ROUTES, path } from "../../../lib/api.js";
 import { adminAuthState, fmtUtc, fmtLocal } from "./shared.js";
+import { concernText } from "../../../lib/judgements.js";
 
 // THE EPOCH LIFECYCLE, in order (system-scheduler-spec.md §4; the transitions
 // admin-surface.md US-C4 tabulates). Each step is one the scheduler makes;
@@ -101,6 +102,7 @@ export function registerAdminSwarmSession(Alpine) {
     members: [],
 
     fmtUtc, fmtLocal,
+    concernText,
 
     async init() {
       this.sessionId = location.pathname.split("/").filter(Boolean).pop();
