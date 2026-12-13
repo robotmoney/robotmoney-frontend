@@ -221,7 +221,7 @@ beforeAll(async () => {
            '${FIRST_DAY} 00:20:00+00'::timestamptz + make_interval(secs => g * 25.92)
       FROM generate_series(0, 199999) g ORDER BY g`);
   const visible = await vacuumAnalyzeAsOwner("source_value_versions", "analytics_overwrite_events", "analytics_vintage_members", "analytics_data_vintages");
-  expect(visible.every((v) => v.allVisible === 1)).toBe(true);
+  expect(visible.filter((v) => v.allVisible !== 1)).toEqual([]);
   const [counts] = await fixtureDb<{ svv: number; ovw: number; mem: number; vin: number; ovw_bytes: number }[]>`
     SELECT (SELECT count(*) FROM source_value_versions)::int AS svv, (SELECT count(*) FROM analytics_overwrite_events)::int AS ovw,
            (SELECT count(*) FROM analytics_vintage_members)::int AS mem, (SELECT count(*) FROM analytics_data_vintages)::int AS vin,
