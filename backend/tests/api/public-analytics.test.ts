@@ -38,7 +38,8 @@ const P = ROUTES.publicAnalytics;
 // Every route that answers a bare GET with a JSON page. archiveFiles is a
 // prefix, not a route: what sits under it is a backup's files
 // (tests/api/public-analytics-archives.test.ts).
-const LIST_ROUTES = [P.rawHistory, P.assetPrices, P.vintages, P.overwriteEvents, P.sourceVersions, P.reports, P.archiveBackups];
+// archive/backups was removed (issue 1689): public-analytics-archives.test.ts proves its 404.
+const LIST_ROUTES = [P.rawHistory, P.assetPrices, P.vintages, P.overwriteEvents, P.sourceVersions, P.reports];
 const CONTRACT_SRC = join(import.meta.dir, "..", "..", "..", "contract", "src");
 
 function schemaFor(route: string): Record<string, any> {

@@ -137,14 +137,21 @@ a run interrupted after staging.
 Anyone can fill a backup repo from the public archive routes, with no credentials (issue 1436):
 
 ```
-bun run csvb backup --source api --repo ~/robotmoney-archives/api-copy [--api https://robotmoney.network] [--max-requests 500]
+bun run csvb backup --source api --repo ~/robotmoney-archives/api-copy [--api https://robotmoney.network] [--from YYYY-MM-DDT000000Z] [--max-requests 500]
 bun run csvb verify --repo ~/robotmoney-archives/api-copy
 ```
 
 `--source` is `db` (the default, the replica backup above) or `api`. The API source reads only
-`GET /api/public/analytics/archive/backups`, paged by `nextCursor`, and `GET /api/public/analytics/archive/<path>`. It
-fetches each listed backup the repo lacks, oldest first: the record, then every file the record lists. The repo must
-hold a prefix of the served list. A backup id the list does not contain stops the run before any body is fetched.
+`GET /api/public/analytics/archive/<path>`. There is no listing (issue 1689): it derives the candidate backup ids from
+the date with format 1's `planCuts`, from `--from <YYYY-MM-DDT000000Z>` (default `FIRST_DAY_ID`, the first day the
+public archive serves) into an empty repo, else after the repo's newest backup, through the newest sealed UTC day, with
+the legacy junction between the day cuts it falls between. It prints the candidate count before the first request, then
+fetches each candidate oldest first: the record, then every file the record lists. A local backup id that is neither a
+day cut nor a legacy backup stops the run before any request. A 404 for the newest candidate ends the run cleanly (the
+server has not sealed it yet), a 404 for the junction skips it (no rows follow it), and a 404 for any other candidate
+fails the run (a gap in the server's chain). Each record must chain from the local copy (each table's
+`watermark_before` equals the previous `watermark_after`), or the run fails before any of its files is fetched.
+`--from` is refused with `--source db`.
 Like the database source, it refuses a `--repo` inside a robotmoney-frontend checkout. It writes files only and never
 runs git. The replica options (`--env-file`, `--statement-timeout-s`, `--part-mb`, `--only`, `--pause-ms`,
 `--max-seconds`, `--max-rss-mb`) are refused with `--source api`, and `--api` and `--max-requests` with `--source db`
@@ -159,7 +166,7 @@ runs git. The replica options (`--env-file`, `--statement-timeout-s`, `--part-mb
   run resumes at the first missing backup.
 - **Pacing.** One request at a time, starts at least 1 second apart, and within the public budgets of
   `@robotmoney/contract` in any minute: `PUBLIC_ANALYTICS_TOKENS_PER_MINUTE` (an archive body costs
-  `PUBLIC_ANALYTICS_HEAVY_COST`, the list and a record `PUBLIC_ANALYTICS_LIST_COST`) and
+  `PUBLIC_ANALYTICS_HEAVY_COST`, a record `PUBLIC_ANALYTICS_LIST_COST`) and
   `PUBLIC_ANALYTICS_BYTES_PER_MINUTE`. A request that would pass a budget waits. Every request carries the User-Agent
   `csvb/<package version>`.
 - **Retries.** A 429 or 503 waits its `Retry-After`. A network error or another 5xx waits a full-jitter backoff of 1 to
@@ -168,7 +175,7 @@ runs git. The replica options (`--env-file`, `--statement-timeout-s`, `--part-mb
   request that would pass it, keeps every complete backup, prints how many backups remain and exits 3. Run it again
   to continue.
 
-Exit codes: 0 the repo holds every served backup, 1 a failure (earlier complete backups stay), 2 a refused option,
+Exit codes: 0 the repo holds every sealed backup the server serves, 1 a failure (earlier complete backups stay), 2 a refused option,
 3 the request cap stopped the run. The API source needs the `contract` folder beside `packages/` (it reads the
 budgets there), so a sparse clone adds `packages/csvb contract`. The scheduled backup image holds no `contract` and runs
 only the database source.

@@ -9,7 +9,9 @@
 // (scripts/lib/restore-container.ts, withSmokeTwinContainer: loopback bind,
 // generated password, always torn down), has Postgres log every statement over
 // 500 ms, then times this checkout's own recordFor for the named backups (the
-// first and the newest sealed backup when none is named). Every statement of a
+// first and the newest sealed backup when none is named, their ids derived with
+// format 1's planCuts from production's first day: the routes serve no listing,
+// issue 1689). Every statement of a
 // build runs under publicRead's 5 s timeout, as on the api. It prints one JSON
 // result on stdout: each build's time, size and SHA-256 or its error, and the
 // slow or cancelled statement lines. It touches no database but its own
@@ -18,10 +20,11 @@
 // Exit codes: 0 every build succeeded; 1 a build failed (or there is no sealed
 // backup to build); 2 the probe could not run (missing files, a failed restore).
 import { withSmokeTwinContainer } from "../lib/restore-container.ts";
+import { backupInstantMs, planCuts } from "../../packages/analyst-sdk/src/archive/format1.ts";
+import { FIRST_DAY_ID, LEGACY_JUNCTION } from "../../packages/analyst-sdk/src/archive/format1-legacy.ts";
 
 /** What the probe needs of backend/src/analytics/store/public-archive-store.ts. */
 export interface ProbeStore {
-  listBackupIds(): Promise<string[]>;
   recordFor(id: string): Promise<{ bytes: Uint8Array; sha256: string }>;
 }
 
@@ -45,13 +48,23 @@ export interface ProbeDeps {
   log: (m: string) => void;
   /** The slow or cancelled statement lines the server logged, read once the builds end. */
   slowStatements: () => string[];
+  /** The build timer. */
   now?: () => number;
+  /** The clock the sealed backups are derived from; default Date.now(). */
+  nowMs?: number;
+  /** The first backup day; default production's (FIRST_DAY_ID). */
+  firstDay?: string;
+}
+
+/** The sealed backup ids, oldest first, by format 1's cut rule (planCuts) with the junction. */
+export function sealedIds(firstDay: string, nowMs: number): string[] {
+  return planCuts({ firstDayMs: backupInstantMs(firstDay), nowMs, junction: LEGACY_JUNCTION, rowsFollowJunction: true }).map((c) => c.id);
 }
 
 /** Build each named record once, in order, and report what happened. A failed build never stops the next one. */
 export async function probeRecords(deps: ProbeDeps): Promise<ProbeReport> {
   const now = deps.now ?? (() => Date.now());
-  const all = await deps.store.listBackupIds();
+  const all = sealedIds(deps.firstDay ?? FIRST_DAY_ID, deps.nowMs ?? Date.now());
   deps.log(`${all.length} sealed backups${all.length ? `: ${all[0]} .. ${all.at(-1)}` : ""}`);
   const want = deps.ids.length ? [...deps.ids] : [...new Set([all[0], all.at(-1)].filter((x): x is string => !!x))];
   const builds: ProbeBuild[] = [];

@@ -1,10 +1,18 @@
 // `csvb backup --source api` (issue 1436): fill a backup repo from the public archive routes, for anyone without
-// read replica credentials. It reads only `GET /api/public/analytics/archive/backups` (the sealed backups, paged by
-// `nextCursor`, oldest first) and `GET /api/public/analytics/archive/<path>` (a backup's record, then every file it
-// lists). It writes files only and never runs git.
+// read replica credentials. It reads only `GET /api/public/analytics/archive/<path>` (a backup's record, then every
+// file it lists). It writes files only and never runs git.
 //
-//   * The local copy must be a prefix of the served list. A local backup id the list lacks stops the run before any
-//     body is fetched.
+//   * Which backups (issue 1689: the routes serve no listing). The candidate ids come from format 1's own cut rule,
+//     planCuts, with the legacy junction: every UTC day from the first day through the newest sealed one, after the
+//     newest backup held. An empty copy starts at production's first day (FIRST_DAY_ID, format1-legacy.ts), or at
+//     `--from <backup id>` for another origin. A held id that is neither a day cut nor a legacy id stops the run
+//     before any request. The number of candidates is logged before the first request.
+//   * A 404 on a candidate: on the newest, the server has not sealed that day yet (clock skew within the settle
+//     hour), so the run ends complete; on the legacy junction id, the junction does not apply on that server, so it
+//     is skipped; on any other, it is a gap, and the run fails naming it (exit 1), keeping every earlier backup.
+//   * Each record must chain from the copy: per append-only table, its watermark_before is the held watermark_after
+//     (format 1's selectBackups over the held records plus the new one). A break fails naming the backup and the
+//     table, before any of its files is fetched.
 //   * Each file is verified before it is kept (gzip size against `bytes_gz` when the record carries it, inflated size,
 //     inflated SHA-256 and row count). A backup is assembled in `<repo>/.api-fill` and renamed to `csv/<id>` only after
 //     every file verifies, so no partial backup directory ever exists under `csv/`. The record is kept byte for byte.
@@ -17,7 +25,7 @@
 // The budgets are read from the contract package beside this one. The scheduled backup image copies only
 // packages/csvb and packages/analyst-sdk, so cli.ts loads this module only for `--source api`.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import {
@@ -26,6 +34,8 @@ import {
   PUBLIC_ANALYTICS_LIST_COST,
   PUBLIC_ANALYTICS_TOKENS_PER_MINUTE,
 } from "../../../contract/src/public-analytics.js";
+import { backupInstantMs, DAY_CUT_ID_RE, DAY_MS, planCuts, selectBackups, type Junction } from "@robotmoney/analyst-sdk/src/archive/format1.ts";
+import { FIRST_DAY_ID, LEGACY_BACKUP_IDS, LEGACY_JUNCTION } from "@robotmoney/analyst-sdk/src/archive/format1-legacy.ts";
 import pkg from "../package.json" with { type: "json" };
 import { BACKUP_ID_RE, CSV_DIR } from "./model.ts";
 import { frontendCheckoutAround } from "./repo.ts";
@@ -52,6 +62,10 @@ export interface ApiFillOptions {
   /** Base URL of the site, e.g. https://robotmoney.network. */
   api?: string;
   maxRequests?: number;
+  /** The first backup of an empty copy (`--from`): a day-cut id. Default FIRST_DAY_ID, production's first day. */
+  from?: string;
+  /** The legacy junction. Tests only: plant a synthetic junction, or null for none. */
+  junction?: Junction | null;
   fetch?: Fetch;
   /** Milliseconds; a fake clock in tests. */
   now?: () => number;
@@ -65,9 +79,9 @@ export interface ApiFillOptions {
 export interface ApiFillResult {
   /** Backups added by this run, oldest first. */
   added: string[];
-  /** "capped": the request cap stopped the run with `remaining` backups still to fetch (null: the list was not read). */
+  /** "capped": the request cap stopped the run with `remaining` candidate backups still to fetch. */
   status: "complete" | "capped";
-  remaining: number | null;
+  remaining: number;
 }
 
 /** The run stopped before a request that would pass `--max-requests`. */
@@ -222,8 +236,11 @@ export async function apiFill(o: ApiFillOptions): Promise<ApiFillResult> {
   const pacer = new Pacer(now, sleep);
   let sent = 0;
 
-  /** GET one archive route, with pacing, retries and the cap. `check` refuses a body (counted as a failure). */
-  async function get(rel: string, tokens: number, bytes: number, check?: (body: Uint8Array) => string | null): Promise<Uint8Array> {
+  /**
+   * GET one archive route, with pacing, retries and the cap. `check` refuses a body (counted as a failure). A 404
+   * answers null when `notFound` is set, else fails like any other 4xx.
+   */
+  async function get(rel: string, tokens: number, bytes: number, check?: (body: Uint8Array) => string | null, notFound = false): Promise<Uint8Array | null> {
     let failures = 0;
     for (;;) {
       if (aborted()) throw new Interrupted("interrupted");
@@ -244,6 +261,8 @@ export async function apiFill(o: ApiFillOptions): Promise<ApiFillResult> {
           const bad = check?.(body) ?? null;
           if (bad === null) return body;
           why = bad;
+        } else if (res.status === 404 && notFound) {
+          return null;
         } else if (res.status === 429 || res.status === 503) {
           why = `HTTP ${res.status}`;
           wait = retryAfterMs(res.headers.get("retry-after"), now()) ?? backoff();
@@ -266,49 +285,68 @@ export async function apiFill(o: ApiFillOptions): Promise<ApiFillResult> {
     }
   }
 
+  const junction = o.junction === undefined ? LEGACY_JUNCTION : o.junction;
+  // The copy held: day cuts and legacy ids only.
+  const local = localIds(repo);
+  const legacy = new Set<string>([...LEGACY_BACKUP_IDS, ...(junction ? [junction.id] : [])]);
+  for (const id of local) {
+    if (!DAY_CUT_ID_RE.test(id) && !legacy.has(id)) throw new Error(`the local copy holds backup ${id}, which is neither a UTC day cut (YYYY-MM-DDT000000Z) nor a legacy backup; nothing was fetched`);
+  }
+  const newest = local.at(-1) ?? null;
+  const from = o.from ?? FIRST_DAY_ID;
+  if (!DAY_CUT_ID_RE.test(from)) throw new Error(`--from must be a day-cut backup id (YYYY-MM-DDT000000Z), got ${JSON.stringify(from)}`);
+  // The candidates, oldest first: an empty copy from its first day, a held copy from the day of its newest backup.
+  const firstDayMs = newest === null ? backupInstantMs(from) : Math.floor(backupInstantMs(newest) / DAY_MS) * DAY_MS;
+  const todo = planCuts({ firstDayMs, nowMs: now(), junction, rowsFollowJunction: true, after: newest }).map((c) => c.id);
+  const held: Record<string, string> = {};
+  for (const id of local) held[id] = readFileSync(join(repo, CSV_DIR, id, "backup.json"), "utf8");
+  log(`${todo.length} candidate backup(s)${todo.length ? ` from ${todo[0]} to ${todo.at(-1)}` : ""}, ${local.length} held${newest ? ` (newest ${newest})` : ""}`);
+
   const tmp = join(repo, TMP_DIR);
   rmSync(tmp, { recursive: true, force: true }); // left by a killed run
   const added: string[] = [];
-  let todo: string[] | null = null;
+  let at = 0;
   try {
-    // The served list, oldest first.
-    const served: string[] = [];
-    let cursor: string | null = null;
-    do {
-      const q: string = `backups?limit=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-      const page = JSON.parse(new TextDecoder().decode(await get(q, PUBLIC_ANALYTICS_LIST_COST, 0))) as { backups?: { backup?: unknown }[]; nextCursor?: unknown };
-      for (const b of page.backups ?? []) {
-        if (typeof b.backup !== "string" || !BACKUP_ID_RE.test(b.backup)) throw new Error(`the backups list names a bad backup id ${JSON.stringify(b.backup)}`);
-        if (served.length && b.backup <= served[served.length - 1]!) throw new Error(`the backups list is not in order at ${b.backup}`);
-        served.push(b.backup);
-      }
-      cursor = typeof page.nextCursor === "string" ? page.nextCursor : null;
-    } while (cursor !== null);
-
-    // The local copy must be a prefix of it.
-    const local = localIds(repo);
-    for (const id of local) if (!served.includes(id)) throw new Error(`the local copy holds backup ${id}, which the archive does not serve; nothing was fetched`);
-    for (const [i, id] of local.entries()) {
-      if (served[i] !== id) throw new Error(`the local copy is not a prefix of the served backups: it lacks ${served[i]} before ${id}; nothing was fetched`);
-    }
-    todo = served.slice(local.length);
-    log(`${served.length} backup(s) served, ${local.length} held, ${todo.length} to fetch`);
-
-    for (const id of todo) {
+    for (; at < todo.length; at++) {
+      const id = todo[at]!;
       const recRel = `csv/${id}/backup.json`;
       let files: FileEntry[] = [];
-      const recBytes = await get(recRel, PUBLIC_ANALYTICS_LIST_COST, 0, (b) => {
-        try {
-          files = filesOf(id, JSON.parse(new TextDecoder().decode(b)));
-          return null;
-        } catch (e) {
-          return (e as Error).message;
+      const recBytes = await get(
+        recRel,
+        PUBLIC_ANALYTICS_LIST_COST,
+        0,
+        (b) => {
+          try {
+            files = filesOf(id, JSON.parse(new TextDecoder().decode(b)));
+            return null;
+          } catch (e) {
+            return (e as Error).message;
+          }
+        },
+        true,
+      );
+      if (recBytes === null) {
+        if (at === todo.length - 1) {
+          log(`${id} is not sealed on the server yet: it serves through ${at > 0 ? todo[at - 1] : (newest ?? "no backup")}`);
+          break;
         }
-      });
+        if (junction !== null && id === junction.id) {
+          log(`${id}: the legacy junction does not apply on this server; skipped`);
+          continue;
+        }
+        throw new Error(`backup ${id} answered 404, but a later day is due: the server's chain has a gap at ${id}`);
+      }
+      // The record must continue the copy, before any of its files is fetched.
+      const recText = new TextDecoder().decode(recBytes);
+      try {
+        selectBackups({ ...held, [id]: recText });
+      } catch (e) {
+        throw new Error(`backup ${id} does not chain from the local copy: ${(e as Error).message}; none of its files was fetched`);
+      }
       rmSync(tmp, { recursive: true, force: true });
       mkdirSync(join(tmp, id), { recursive: true });
       for (const f of files) {
-        const gz = await get(f.path, PUBLIC_ANALYTICS_HEAVY_COST, f.bytes_raw, (b) => checkFile(f, b));
+        const gz = (await get(f.path, PUBLIC_ANALYTICS_HEAVY_COST, f.bytes_raw, (b) => checkFile(f, b)))!;
         const to = join(tmp, f.path.slice(`${CSV_DIR}/`.length));
         mkdirSync(dirname(to), { recursive: true });
         writeFileSync(to, gz);
@@ -316,14 +354,15 @@ export async function apiFill(o: ApiFillOptions): Promise<ApiFillResult> {
       writeFileSync(join(tmp, id, "backup.json"), recBytes);
       mkdirSync(join(repo, CSV_DIR), { recursive: true });
       renameSync(join(tmp, id), join(repo, CSV_DIR, id));
+      held[id] = recText;
       added.push(id);
       log(`added backup ${id} (${files.length} file(s))`);
     }
     return { added, status: "complete", remaining: 0 };
   } catch (e) {
     if (e instanceof CapReached) {
-      const remaining = todo === null ? null : todo.length - added.length;
-      log(`stopped at the request cap (${maxRequests}): ${added.length} backup(s) added, ${remaining ?? "an unknown number of"} backup(s) remain; run again to continue`);
+      const remaining = todo.length - at;
+      log(`stopped at the request cap (${maxRequests}): ${added.length} backup(s) added, ${remaining} candidate backup(s) remain; run again to continue`);
       return { added, status: "capped", remaining };
     }
     throw e;

@@ -50,7 +50,7 @@ The two steps join: the repo's snapshot-time chain and the API's day-cut chain m
 
 | Fill | When | How |
 | ---- | ---- | --- |
-| API only | No access to the repo. This is the path for outside analysts. | `csvb backup --source api` into an empty directory fetches every archive from the public API, within the client rules in section 6. |
+| API only | No access to the repo. This is the path for outside analysts. | `csvb backup --source api` into an empty directory fetches every archive from the public API, within the client rules in section 6. There is no listing (issue 1689): the backup ids are derived from the date, starting at `--from` (a day cut, default the first day the public archive serves). |
 | Replica | Operators only. | `csvb backup`. Reading the database is the default source. |
 | Original sources | To audit the API. | The source clients in `src/extract/` fetch source data directly and return it to the caller. They write no archives. |
 
@@ -110,6 +110,9 @@ The download client is a polite, resumable reader. It fetches archives under the
 - **Estimate first.** Print the number of requests before the first one. Refuse a plan over `--max-requests` (default 500).
 - **Resumable.** An interrupted download adds no partial archive. The next run starts from the last committed watermark.
 - **Verified.** Each archive is checked against its served checksum before it joins the local copy.
+- **Derived ids.** There is no listing route (issue 1689). The client derives the candidate backup ids with format 1's `planCuts`: from `--from` (or the first served day) for an empty copy, else after the newest local backup, through the newest day sealed one settle hour after its boundary, with the legacy junction between the day cuts it falls between. It prints the candidate count before the first request.
+- **404 rules.** A 404 for the newest candidate means the server has not sealed it yet: the run stops cleanly. A 404 for the junction id means no rows follow it: the run skips it. A 404 for any other candidate while a later day is due is a gap in the server's chain: the run fails naming the id.
+- **Chain check.** Each new `backup.json` must chain from the local copy (each table's `watermark_before` equals the previous backup's `watermark_after`). A record that does not chain fails the run before any of its files is fetched.
 
 ## 7. Command line
 

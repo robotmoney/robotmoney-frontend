@@ -278,6 +278,16 @@ const order: QueryDeclaration[] = [];
 /** Site id → its runner, so a re-registration is resolved rather than duplicated. */
 const bySite = new Map<string, RegisteredQuery>();
 
+let siteObserver: ((site: string) => void) | null = null;
+/**
+ * Tests only: `fn` sees the site id of every statement a registered query or object-less statement issues, before it runs (null stops). It
+ * observes; it cannot change or stop a statement. Lets a test assert which statements a path issues, or that it
+ * issues none (issue 1689).
+ */
+export function _observeRegisteredQueriesForTests(fn: ((site: string) => void) | null): void {
+  siteObserver = fn;
+}
+
 export function registerQuery(declaration: QueryDeclaration): RegisteredQuery {
   if (!RM_ROLES.includes(declaration.role)) {
     throw new Error(
@@ -314,6 +324,7 @@ export function registerQuery(declaration: QueryDeclaration): RegisteredQuery {
   const query: RegisteredQuery = {
     declaration: frozen,
     run<T = unknown>(db: RegistryDb, strings: TemplateStringsArray, ...values: readonly unknown[]): Promise<RegistryRows<T>> {
+      siteObserver?.(frozen.site);
       // postgres.js's tagged template, called with the caller's own strings and
       // values, so a registered site costs nothing but the declaration. The
       // handle is never exposed back to the call site.
@@ -779,6 +790,7 @@ export function onStatement(db: RegistryDb, statement: RegisteredStatement) {
     } else if (values.some(isVettedVerifierLiteral)) {
       throw new Error(`registry: site ${site} passed a verifier literal to ${statement.declaration.shape}, which has no password slot (D61).`);
     }
+    siteObserver?.(site);
     return (db as unknown as (s: TemplateStringsArray, ...v: readonly unknown[]) => Promise<RegistryRows<T>>)(strings, ...bound);
   };
 }

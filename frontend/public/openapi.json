@@ -784,51 +784,6 @@
         }
       }
     },
-    "/api/public/analytics/archive/backups": {
-      "get": {
-        "operationId": "getPublicArchiveBackups",
-        "summary": "The sealed format 1 archive backups",
-        "description": "One backup per UTC day, oldest first, listed once the day is an hour past. Each names its record, `csv/<backup id>/backup.json`, served under /api/public/analytics/archive/ with every archive it lists (gzipped Postgres COPY CSV, at most 64 MB uncompressed, named `<table>.<start>_<end>.csv.gz`). Records and archives never change: their ETag is their SHA-256. An archive body costs 10 of the 100 tokens a minute and its full size from the 50 MB a minute per client.\n\nResponse size: about 80 B a backup.\n\nResponse type: `PublicArchiveBackupsResponse` (see https://github.com/robotmoney/robotmoney-frontend/tree/main/contract/src).",
-        "tags": [
-          "public-read"
-        ],
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "description": "Backups per page, 1 to 1000 (default 100; a larger value is clamped).",
-            "schema": {
-              "type": "string"
-            },
-            "example": "100"
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "description": "The previous page's `nextCursor`; omit for the first page.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "x-contract-type": "PublicArchiveBackupsResponse",
-        "responses": {
-          "200": {
-            "description": "The sealed format 1 archive backups",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "description": "PublicArchiveBackupsResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/dashboards/research-signals/{key}": {
       "get": {
         "operationId": "getResearchSignal",

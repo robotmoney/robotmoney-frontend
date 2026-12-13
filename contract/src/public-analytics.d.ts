@@ -122,16 +122,6 @@ export interface PublicReportsResponse extends PublicAnalyticsPage {
   reports: PublicReportEntry[];
 }
 
-export interface PublicArchiveBackupEntry {
-  backup: string;
-  /** Path of the backup's record under ROUTES.publicAnalytics.archiveFiles. */
-  record: string;
-}
-export interface PublicArchiveBackupsResponse extends PublicAnalyticsPage {
-  format: 1;
-  backups: PublicArchiveBackupEntry[];
-}
-
 export interface ArchiveFileRecord {
   path: string;
   rows: number;

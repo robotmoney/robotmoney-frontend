@@ -127,7 +127,6 @@ export const ROUTES: {
     overwriteEvents: string;
     sourceVersions: string;
     reports: string;
-    archiveBackups: string;
     archiveFiles: string;
   };
   flow: {

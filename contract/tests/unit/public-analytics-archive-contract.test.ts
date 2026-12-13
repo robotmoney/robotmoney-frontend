@@ -34,15 +34,28 @@ const load = (rel: string) => JSON.parse(readFileSync(join(src, rel), "utf8"));
 const H = "a".repeat(64);
 
 describe("routes", () => {
-  test("the six record routes and the two archive routes live under /api/public/analytics/", () => {
-    for (const key of ["rawHistory", "assetPrices", "sourceVersions", "vintages", "reports", "overwriteEvents", "archiveBackups", "archiveFiles"]) {
+  test("the six record routes and the archive prefix live under /api/public/analytics/", () => {
+    for (const key of ["rawHistory", "assetPrices", "sourceVersions", "vintages", "reports", "overwriteEvents", "archiveFiles"]) {
       const v = (P as Record<string, string>)[key];
       expect(v, key).toBeTruthy();
       expect(v.startsWith("/api/public/analytics/"), key).toBe(true);
     }
     expect(P.archiveFiles.endsWith("/")).toBe(true);
     const dts = readFileSync(join(src, "routes.d.ts"), "utf8");
-    for (const key of ["sourceVersions", "reports", "archiveBackups", "archiveFiles"]) expect(dts).toContain(`${key}: string;`);
+    for (const key of ["sourceVersions", "reports", "archiveFiles"]) expect(dts).toContain(`${key}: string;`);
+  });
+
+  test("the archive/backups listing is gone (issue 1689): no route key, no schema, no response type; archiveFiles remains", () => {
+    expect("archiveBackups" in P).toBe(false);
+    expect(Object.values(P)).not.toContain("/api/public/analytics/archive/backups");
+    expect(Object.keys(PUBLIC_ANALYTICS_SCHEMAS)).not.toContain("/api/public/analytics/archive/backups");
+    expect(existsSync(join(src, "schemas/public-analytics-archive-backups.schema.json"))).toBe(false);
+    expect(readFileSync(join(src, "routes.d.ts"), "utf8")).not.toContain("archiveBackups");
+    expect(readFileSync(join(src, "routes.js"), "utf8")).not.toContain("archiveBackups");
+    const types = readFileSync(join(src, "public-analytics.d.ts"), "utf8");
+    expect(types).not.toContain("PublicArchiveBackupsResponse");
+    expect(types).not.toContain("PublicArchiveBackupEntry");
+    expect(P.archiveFiles).toBe("/api/public/analytics/archive/");
   });
 
   test("every JSON list route has a schema requiring schemaVersion 1; the archive record has its own", () => {
@@ -92,13 +105,6 @@ describe("executable fixtures", () => {
     reports: [{ report_id: 1, run_key: "11111111-1111-4111-8111-111111111111", asof: "2026-09-30", checksum: H, byte_length: 1234, created_at: "2026-09-30T23:31:00.000Z" }],
     nextCursor: "WyIxIl0",
   };
-  const backups = {
-    schemaVersion: 1,
-    limit: 100,
-    format: 1,
-    backups: [{ backup: "2026-10-01T000000Z", record: "csv/2026-10-01T000000Z/backup.json" }],
-    nextCursor: null,
-  };
   const file = {
     path: "csv/2026-10-01T000000Z/data/source_value_versions.2026-09-30T010000Z_2026-09-30T230000Z.csv.gz",
     rows: 3, bytes_raw: 300, sha256_raw: H, id_min: "1", id_max: "3", sum_id: "6",
@@ -126,14 +132,12 @@ describe("executable fixtures", () => {
   test("each new body validates against its schema", () => {
     expect(validateJsonSchema(load(PUBLIC_ANALYTICS_SCHEMAS[P.sourceVersions]!), sourceVersions)).toEqual([]);
     expect(validateJsonSchema(load(PUBLIC_ANALYTICS_SCHEMAS[P.reports]!), reports)).toEqual([]);
-    expect(validateJsonSchema(load(PUBLIC_ANALYTICS_SCHEMAS[P.archiveBackups]!), backups)).toEqual([]);
     expect(validateJsonSchema(load(ARCHIVE_BACKUP_RECORD_SCHEMA), record)).toEqual([]);
   });
 
   test("RED CONTROL: a malformed body of each shape is refused", () => {
     expect(validateJsonSchema(load(PUBLIC_ANALYTICS_SCHEMAS[P.sourceVersions]!), { ...sourceVersions, rows: [{ ...sourceVersions.rows[0], revision_kind: "guess" }] })).not.toEqual([]);
     expect(validateJsonSchema(load(PUBLIC_ANALYTICS_SCHEMAS[P.reports]!), { ...reports, reports: [{ ...reports.reports[0], checksum: "nope" }] })).not.toEqual([]);
-    expect(validateJsonSchema(load(PUBLIC_ANALYTICS_SCHEMAS[P.archiveBackups]!), { ...backups, backups: [{ backup: "2026-10-01", record: "x" }] })).not.toEqual([]);
     const badPath = structuredClone(record);
     (badPath.append_only.source_value_versions.files[0] as { path: string }).path = "csv/2026-10-01T000000Z/data/../../etc.csv.gz";
     expect(validateJsonSchema(load(ARCHIVE_BACKUP_RECORD_SCHEMA), badPath)).not.toEqual([]);

@@ -5,8 +5,10 @@
 //
 //   bun run csvb backup  [--repo DIR] [--source db] [--part-mb 64] [--pause-ms 50] [--max-seconds 3600] [--statement-timeout-s 90]
 //                        [--max-rss-mb 1500] [--only table,table] [--env-file PATH]
-//   bun run csvb backup  --source api [--repo DIR] [--api https://robotmoney.network] [--max-requests 500]
-//                        (issue 1436: fill from the public archive routes, no credentials; exit 3 at the request cap)
+//   bun run csvb backup  --source api [--repo DIR] [--api https://robotmoney.network] [--max-requests 500] [--from ID]
+//                        (issue 1436: fill from the public archive routes, no credentials; exit 3 at the request cap;
+//                        issue 1689: the backup ids come from the date, an empty copy starts at --from, default
+//                        production's first day; CSVB_NOW, an ISO time, starts the clock there for tests of a recording)
 //   bun run csvb serve   [--repo DIR] [--remote URL] [--branch main] [--once] [--env-file PATH] [--max-rss-mb 3000] [--pause-ms 250] [--max-seconds 1800]
 //                        [--stale-days 3] [--interval-s 3600] [--health-port 8091] [--push-key PATH]
 //                        (the scheduled backup, issue 1608: fast-forward the clone, cut every sealed UTC boundary,
@@ -105,17 +107,21 @@ async function main(): Promise<number> {
         for (const f of ["--env-file", "--statement-timeout-s", "--part-mb", "--only", "--pause-ms", "--max-seconds", "--max-rss-mb"]) {
           if (a.flags.has(f)) throw new UsageError(`${f} reads the replica; it is refused with --source api`);
         }
-        known(a, ["--repo", "--source", "--api", "--max-requests"]);
+        known(a, ["--repo", "--source", "--api", "--max-requests", "--from"]);
         const maxRequests = num(a, "--max-requests", 500);
         if (!(Number.isSafeInteger(maxRequests) && maxRequests >= 1)) throw new UsageError("--max-requests must be a whole number of at least 1");
         // Loaded only here: it reads the contract's budgets, which the scheduled backup image does not hold.
         const { apiFill } = await import("./api-fill.ts");
         const ac = new AbortController();
         for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => ac.abort(sig));
-        const r = await apiFill({ repo, api: one(a, "--api"), maxRequests, signal: ac.signal });
+        const fixed = process.env.CSVB_NOW ? Date.parse(process.env.CSVB_NOW) : null;
+        if (fixed !== null && Number.isNaN(fixed)) throw new UsageError(`CSVB_NOW must be an ISO time, not ${process.env.CSVB_NOW}`);
+        // The clock starts at CSVB_NOW and runs on: the pacing waits on it.
+        const skew = fixed === null ? 0 : fixed - Date.now();
+        const r = await apiFill({ repo, api: one(a, "--api"), maxRequests, from: one(a, "--from"), signal: ac.signal, now: () => Date.now() + skew });
         return r.status === "capped" ? 3 : 0;
       }
-      for (const f of ["--api", "--max-requests"]) if (a.flags.has(f)) throw new UsageError(`${f} is for --source api; it is refused with --source db`);
+      for (const f of ["--api", "--max-requests", "--from"]) if (a.flags.has(f)) throw new UsageError(`${f} is for --source api; it is refused with --source db`);
       known(a, ["--repo", "--source", "--part-mb", "--pause-ms", "--max-seconds", "--statement-timeout-s", "--max-rss-mb", "--only", "--env-file"]);
       const partMb = num(a, "--part-mb", 64);
       if (!(partMb >= 1 && partMb <= 90)) throw new Error("--part-mb must be 1..90 (GitHub rejects files over 100 MB)");

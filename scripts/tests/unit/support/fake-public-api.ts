@@ -1,9 +1,10 @@
 // A fake of the public analytics API for the release SDK checks (issue 1476):
-// it serves the committed recording of the real archive routes
+// it serves the committed recording of the real archive routes, with no
+// listing (issue 1689: archive/backups answers 404 like the real routes)
 // (packages/analyst-sdk/tests/fixtures/archive/api-recorded/) with the headers
 // the real routes send, a reports list and a report's bytes. Options plant the
 // failures the checks must catch.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { sha256Hex, type Net } from "../../../release/public-analytics-read.ts";
@@ -19,6 +20,13 @@ export interface FakeOptions {
   reports?: { run_key: string; asof: string; bytes: Uint8Array }[];
   /** Plant: answer the archive routes with this status. */
   archiveStatus?: number;
+  /** Plant: answer the removed listing archive/backups with this status (default 404, like the real routes). */
+  listingStatus?: number;
+  /**
+   * Serve the removed listing, built from the recording's backup directories, for the v0.7.0 version check
+   * (version-checks/v0.7.0/archive-integrity.ts), a past release's check that read it.
+   */
+  legacyListing?: boolean;
   /** Plant: the ETag is the sha256 of the gzip, not of the content. */
   etagOfGzip?: boolean;
   /** Plant: the ETag differs between gzip and identity. */
@@ -51,11 +59,15 @@ export function fakeNet(opts: FakeOptions = {}): Net & { requests: string[] } {
     if (p.startsWith(`${API}/archive/`)) {
       if (opts.archiveStatus) return json({ error: "x" }, opts.archiveStatus);
       const rel = p.slice(`${API}/archive/`.length);
-      const file = join(opts.recording ?? RECORDING, rel === "backups" ? "backups.json" : rel);
-      if (!existsSync(file) || rel.includes("..")) return json({ error: "not found" }, 404);
+      if (rel === "backups" && opts.listingStatus) return json({ schemaVersion: 1, format: 1, backups: [] }, opts.listingStatus);
+      if (rel === "backups" && opts.legacyListing) {
+        const ids = readdirSync(join(opts.recording ?? RECORDING, "csv")).sort();
+        return json({ schemaVersion: 1, limit: 1000, format: 1, backups: ids.map((backup) => ({ backup, record: `csv/${backup}/backup.json` })), nextCursor: null });
+      }
+      const file = join(opts.recording ?? RECORDING, rel);
+      if (!existsSync(file) || rel.includes("..")) return json({ error: "no such backup or archive" }, 404);
       const raw = readFileSync(file);
       const content = rel.endsWith(".gz") ? gunzipSync(raw) : raw;
-      if (rel === "backups") return json(JSON.parse(raw.toString()), 200);
       const sha = sha256Hex(content);
       const etagSha = opts.etagOfGzip ? sha256Hex(raw) : opts.etagByEncoding && enc.includes("gzip") ? sha256Hex("other") : sha;
       return new Response(raw, { status: 200, headers: { ETag: `"${etagSha}"`, "X-Content-SHA256": sha } });

@@ -109,7 +109,7 @@ jobs:
         if: steps.proof.outputs.hit != 'true'
         working-directory: packages/analyst-sdk
         run: |
-          for f in tests/fixtures/raw-indicator-history.csv tests/fixtures/raw-indicator-history.json tests/golden/regime-report.json tests/fixtures/archive/facts.json tests/fixtures/archive/api-recorded/backups.json tests/reference/backtest-pre-refactor.ts tests/fixtures/lex-equity-golden/runs.json.gz tests/fixtures/lex-equity-golden/outputs.json tests/fixtures/lex-equity-golden/manifest.json tests/fixtures/optimizers-page/prices.json tests/fixtures/optimizers-page/reference-optimizers.json tests/fixtures/optimizers-page/manifest.json; do
+          for f in tests/fixtures/raw-indicator-history.csv tests/fixtures/raw-indicator-history.json tests/golden/regime-report.json tests/fixtures/archive/facts.json tests/fixtures/archive/api-recorded/csv/2001-01-03T000000Z/backup.json tests/reference/backtest-pre-refactor.ts tests/fixtures/lex-equity-golden/runs.json.gz tests/fixtures/lex-equity-golden/outputs.json tests/fixtures/lex-equity-golden/manifest.json tests/fixtures/optimizers-page/prices.json tests/fixtures/optimizers-page/reference-optimizers.json tests/fixtures/optimizers-page/manifest.json; do
             test -s "$f" || { echo "::error::$f is missing: an SDK fixture is absent"; exit 1; }
           done
           bun run archive-fixture:regenerate --check

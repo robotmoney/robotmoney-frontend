@@ -16,7 +16,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _resetPublicAnalyticsCacheForTests, _resetPublicAnalyticsRateLimitForTests, handlePublicAnalytics } from "../src/api/routes/public-analytics.ts";
-import { _resetArchiveForTests, _setArchiveClockForTests, _setArchiveJunctionForTests, listBackupIds, recordFor } from "../src/analytics/store/public-archive-store.ts";
+import { _resetArchiveForTests, _setArchiveClockForTests, _setArchiveJunctionForTests, recordFor } from "../src/analytics/store/public-archive-store.ts";
+import { backupInstantMs, planCuts } from "../../packages/analyst-sdk/src/archive/format1.ts";
 import { APPEND_ONLY_TABLES } from "../../packages/analyst-sdk/src/archive/format1.ts";
 import { parseRawHistory } from "../../packages/analyst-sdk/src/input/load.ts";
 import { apiFill } from "../../packages/csvb/src/api-fill.ts";
@@ -99,7 +100,8 @@ beforeAll(async () => {
   _setArchiveJunctionForTests(null);
   await seed();
   // Build every record before the fill, so no request meets a 503 while one is prepared.
-  for (const id of await listBackupIds()) await recordFor(id);
+  // The ids from format 1's planCuts, from the seed's first day (there is no listing, issue 1689).
+  for (const { id } of planCuts({ firstDayMs: backupInstantMs(IDS[0]!), nowMs: NOW, junction: null, rowsFollowJunction: false })) await recordFor(id);
   server = Bun.serve({
     port: 0,
     async fetch(req) {
@@ -147,6 +149,8 @@ describe("csvb's API fill and a replica backup of the same database", () => {
       const fill = await apiFill({
         repo: apiRepo,
         api: `http://127.0.0.1:${server.port}`,
+        from: IDS[0],
+        junction: null,
         now: () => t,
         sleep: async (ms) => {
           t += ms;

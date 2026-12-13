@@ -23,7 +23,7 @@ const contractRoutes: string[] = Object.values(ROUTES.publicAnalytics);
 /**
  * Every distinct /api/public/analytics/ route the text names: the path, or for
  * a path under a prefix route (one ending in `/`, such as `archive/`) that
- * prefix. Issue 1422 added nested routes (`archive/backups`, `archive/csv/...`).
+ * prefix. Issue 1422 added nested routes under `archive/` (`archive/csv/...`); issue 1689 removed `archive/backups`.
  */
 function listedRoutes(text: string, routes: readonly string[] = contractRoutes): string[] {
   const prefixes = routes.filter((r) => r.endsWith("/"));
@@ -45,7 +45,8 @@ function linkProblems(text: string, routes: readonly string[]): string[] {
 
 describe("packages/analyst-sdk/README.md", () => {
   test("lists exactly the contract's public analytics routes, each with a curl example", () => {
-    expect(contractRoutes.length).toBe(8);
+    expect(contractRoutes.length).toBe(7);
+    expect(contractRoutes.some((r) => r.endsWith("/archive/backups"))).toBe(false); // removed, issue 1689
     expect(linkProblems(README, contractRoutes)).toEqual([]);
   });
 

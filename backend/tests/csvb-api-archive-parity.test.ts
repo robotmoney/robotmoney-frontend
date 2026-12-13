@@ -23,11 +23,10 @@ import {
   _setArchivePartBytesForTests,
   archiveBodyStream,
   fileIn,
-  listBackupIds,
   recordFor,
   type BuiltRecord,
 } from "../src/analytics/store/public-archive-store.ts";
-import { APPEND_ONLY_TABLES, type Junction } from "../../packages/analyst-sdk/src/archive/format1.ts";
+import { APPEND_ONLY_TABLES, backupInstantMs, planCuts, type Junction } from "../../packages/analyst-sdk/src/archive/format1.ts";
 import { APPEND_ONLY } from "../../packages/csvb/src/config.ts";
 import { defaultOptions, runBackup } from "../../packages/csvb/src/backup.ts";
 import type { BackupRecord } from "../../packages/csvb/src/model.ts";
@@ -84,10 +83,14 @@ async function seed(): Promise<void> {
   }
 }
 
-/** The API's records for every sealed backup. */
-async function apiRecords(): Promise<Map<string, BuiltRecord>> {
+/**
+ * The API's records for every sealed backup, the ids derived with format 1's planCuts from the seed's first day
+ * (the day after its first row, 2002-03-01) and the junction planted in the store: there is no listing (issue 1689).
+ */
+async function apiRecords(junction: Junction | null = null): Promise<Map<string, BuiltRecord>> {
   const out = new Map<string, BuiltRecord>();
-  for (const id of await listBackupIds()) out.set(id, await recordFor(id));
+  const cuts = planCuts({ firstDayMs: backupInstantMs("2002-03-02T000000Z"), nowMs: NOW, junction, rowsFollowJunction: junction !== null });
+  for (const { id } of cuts) out.set(id, await recordFor(id));
   return out;
 }
 
@@ -185,7 +188,7 @@ describe("csvb and the archive store write one format 1", () => {
     const junction: Junction = { id: "2002-03-02T130000Z", watermarks };
     _setArchiveJunctionForTests(junction);
     try {
-      const api = await apiRecords();
+      const api = await apiRecords(junction);
       expect([...api.keys()]).toEqual(["2002-03-02T000000Z", "2002-03-02T130000Z", "2002-03-03T000000Z", "2002-03-04T000000Z"]);
       const { repo, records } = await csvbBackups(junction);
       expect(records.map((r) => r.backup)).toEqual([...api.keys()]);

@@ -7,8 +7,9 @@
 // deterministically, from the append-only tables themselves:
 //
 //   - One backup per UTC day boundary t, named `YYYY-MM-DDT000000Z`. A backup
-//     is listed and served only once it is SEALED: t is at least the settle
-//     hour in the past.
+//     is served only once it is SEALED: t is at least the settle hour in the
+//     past. There is no listing (issue 1689): isServedBackup decides from the
+//     id with bounded probes (each table's first row, the junction's follows).
 //   - Per table, its watermark is the largest existing id, after the previous
 //     backup's watermark, below the first row whose time column is at or after
 //     t (or below nothing, when no such row exists yet). It always names a row
@@ -71,12 +72,14 @@ import {
   APPEND_ONLY_TABLES,
   BACKUP_ID_RE,
   backupInstantMs,
+  DAY_CUT_ID_RE,
   DataFileNamer,
   dataPath,
   dbTimeText,
   encodeCsvRow,
   firstBoundaryMs,
   junctionApplies,
+  lastSealedDayMs,
   parseDbTime,
   planCuts,
   startsNewPart,
@@ -160,6 +163,8 @@ interface ArchiveTable {
   step(tx: Tx, after: string, boundary: string, vintages: string, prevVintages: string): Promise<ChainStep[]>;
   /** Whether step(tx, after, boundary, vintages, prevVintages) names a watermark (wm not null), from one row read. */
   follows(tx: Tx, after: string, boundary: string, vintages: string, prevVintages: string): Promise<{ follows: boolean }[]>;
+  /** The time of the table's first row by id (none when the table is empty), from one row read. */
+  first(tx: Tx): Promise<{ t: string }[]>;
   page(tx: Tx, after: string, through: string, limit: number): Promise<Row[]>;
 }
 
@@ -582,6 +587,99 @@ const memFollows = registerQuery({
   probe: { statement: MEM_FOLLOWS, params: [0, 0, 0] },
 });
 
+// ── The first-row probe (issue 1689) ────────────────────────────────────────
+// loadFirstDay needs only the time of each table's first row by id: one row read
+// through the primary key, never a step. The members' time is their vintage's.
+const OUT_FIRST = `SELECT created_at::text AS t FROM analytics_output_snapshots ORDER BY id LIMIT 1`;
+const outFirst = registerQuery({
+  role: "rm_app",
+  object: "analytics_output_snapshots",
+  privileges: ["SELECT"],
+  site: "src/analytics/store/public-archive-store:analytics_output_snapshots.first",
+  purpose: "Read the time of this table's first row by id, where the format 1 archive's first backup day starts: one row read (issue 1689).",
+  callers: [ROUTE],
+  probe: { statement: OUT_FIRST, params: [] },
+});
+const REP_FIRST = `SELECT created_at::text AS t FROM analytics_report_snapshots ORDER BY id LIMIT 1`;
+const repFirst = registerQuery({
+  role: "rm_app",
+  object: "analytics_report_snapshots",
+  privileges: ["SELECT"],
+  site: "src/analytics/store/public-archive-store:analytics_report_snapshots.first",
+  purpose: "Read the time of this table's first row by id, where the format 1 archive's first backup day starts: one row read (issue 1689).",
+  callers: [ROUTE],
+  probe: { statement: REP_FIRST, params: [] },
+});
+const SVV_FIRST = `SELECT knowledge_time::text AS t FROM source_value_versions ORDER BY id LIMIT 1`;
+const svvFirst = registerQuery({
+  role: "rm_app",
+  object: "source_value_versions",
+  privileges: ["SELECT"],
+  site: "src/analytics/store/public-archive-store:source_value_versions.first",
+  purpose: "Read the time of this table's first row by id, where the format 1 archive's first backup day starts: one row read (issue 1689).",
+  callers: [ROUTE],
+  probe: { statement: SVV_FIRST, params: [] },
+});
+const RUNS_FIRST = `SELECT created_at::text AS t FROM analytics_ledger_runs ORDER BY id LIMIT 1`;
+const runsFirst = registerQuery({
+  role: "rm_app",
+  object: "analytics_ledger_runs",
+  privileges: ["SELECT"],
+  site: "src/analytics/store/public-archive-store:analytics_ledger_runs.first",
+  purpose: "Read the time of this table's first row by id, where the format 1 archive's first backup day starts: one row read (issue 1689).",
+  callers: [ROUTE],
+  probe: { statement: RUNS_FIRST, params: [] },
+});
+const METH_FIRST = `SELECT created_at::text AS t FROM analytics_ledger_methodology_versions ORDER BY id LIMIT 1`;
+const methFirst = registerQuery({
+  role: "rm_app",
+  object: "analytics_ledger_methodology_versions",
+  privileges: ["SELECT"],
+  site: "src/analytics/store/public-archive-store:analytics_ledger_methodology_versions.first",
+  purpose: "Read the time of this table's first row by id, where the format 1 archive's first backup day starts: one row read (issue 1689).",
+  callers: [ROUTE],
+  probe: { statement: METH_FIRST, params: [] },
+});
+const VIN_FIRST = `SELECT created_at::text AS t FROM analytics_data_vintages ORDER BY id LIMIT 1`;
+const vinFirst = registerQuery({
+  role: "rm_app",
+  object: "analytics_data_vintages",
+  privileges: ["SELECT"],
+  site: "src/analytics/store/public-archive-store:analytics_data_vintages.first",
+  purpose: "Read the time of this table's first row by id, where the format 1 archive's first backup day starts: one row read (issue 1689).",
+  callers: [ROUTE],
+  probe: { statement: VIN_FIRST, params: [] },
+});
+const OVW_FIRST = `SELECT recorded_at::text AS t FROM analytics_overwrite_events ORDER BY id LIMIT 1`;
+const ovwFirst = registerQuery({
+  role: "rm_app",
+  object: "analytics_overwrite_events",
+  privileges: ["SELECT"],
+  site: "src/analytics/store/public-archive-store:analytics_overwrite_events.first",
+  purpose: "Read the time of this table's first row by id, where the format 1 archive's first backup day starts: one row read (issue 1689).",
+  callers: [ROUTE],
+  probe: { statement: OVW_FIRST, params: [] },
+});
+const MEM_FIRST = `SELECT v.created_at::text AS t FROM analytics_vintage_members m JOIN analytics_data_vintages v ON v.id = m.vintage_id ORDER BY m.id LIMIT 1`;
+const memFirst = registerQuery({
+  role: "rm_app",
+  object: "analytics_vintage_members",
+  privileges: ["SELECT"],
+  site: "src/analytics/store/public-archive-store:analytics_vintage_members.first",
+  purpose: "Read the time of this table's first row by id, where the format 1 archive's first backup day starts: one row read (issue 1689).",
+  callers: [ROUTE],
+  probe: { statement: MEM_FIRST, params: [] },
+});
+const memFirstVintages = registerQuery({
+  role: "rm_app",
+  object: "analytics_data_vintages",
+  privileges: ["SELECT"],
+  site: "src/analytics/store/public-archive-store:analytics_vintage_members.first.vintages",
+  purpose: "Read the time of this table's first row by id, where the format 1 archive's first backup day starts: one row read (issue 1689).",
+  callers: [ROUTE],
+  probe: { statement: MEM_FIRST, params: [] },
+});
+
 // The table order of a csvb record (config.ts APPEND_ONLY), less the two not served.
 export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
   {
@@ -601,6 +699,7 @@ export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
     (SELECT coalesce(sum(id), 0) FROM analytics_output_snapshots WHERE id > ${a}::bigint AND id <= w.wm)::text AS s
   FROM w`,
     follows: (tx, a, b) => on(tx, outFollows)<{ follows: boolean }>`SELECT EXISTS (SELECT 1 FROM (SELECT created_at AS t FROM analytics_output_snapshots WHERE id > ${a}::bigint ORDER BY id LIMIT 1) f WHERE f.t < ${b}::timestamptz) AS follows`,
+    first: (tx) => on(tx, outFirst)<{ t: string }>`SELECT created_at::text AS t FROM analytics_output_snapshots ORDER BY id LIMIT 1`,
     page: (tx, a, t, n) => on(tx, outPage)<Row>`SELECT id::text AS id, created_at::text AS t, id::text AS c_id, run_id::text AS run_id, artifact_kind, checksum,
     byte_length::text AS byte_length, created_at::text AS created_at, convert_from(payload_bytes, 'UTF8') AS payload_json,
     encode(sha256(payload_bytes), 'hex') AS payload_sha256
@@ -623,6 +722,7 @@ export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
     (SELECT coalesce(sum(id), 0) FROM analytics_report_snapshots WHERE id > ${a}::bigint AND id <= w.wm)::text AS s
   FROM w`,
     follows: (tx, a, b) => on(tx, repFollows)<{ follows: boolean }>`SELECT EXISTS (SELECT 1 FROM (SELECT created_at AS t FROM analytics_report_snapshots WHERE id > ${a}::bigint ORDER BY id LIMIT 1) f WHERE f.t < ${b}::timestamptz) AS follows`,
+    first: (tx) => on(tx, repFirst)<{ t: string }>`SELECT created_at::text AS t FROM analytics_report_snapshots ORDER BY id LIMIT 1`,
     page: (tx, a, t, n) => on(tx, repPage)<Row>`SELECT id::text AS id, created_at::text AS t, id::text AS c_id, run_id::text AS run_id, asof::text AS asof, checksum,
     byte_length::text AS byte_length, created_at::text AS created_at, convert_from(report_bytes, 'UTF8') AS report_json,
     encode(sha256(report_bytes), 'hex') AS report_sha256
@@ -645,6 +745,7 @@ export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
     (SELECT coalesce(sum(id), 0) FROM source_value_versions WHERE id > ${a}::bigint AND id <= w.wm)::text AS s
   FROM w`,
     follows: (tx, a, b) => on(tx, svvFollows)<{ follows: boolean }>`SELECT EXISTS (SELECT 1 FROM (SELECT knowledge_time AS t FROM source_value_versions WHERE id > ${a}::bigint ORDER BY id LIMIT 1) f WHERE f.t < ${b}::timestamptz) AS follows`,
+    first: (tx) => on(tx, svvFirst)<{ t: string }>`SELECT knowledge_time::text AS t FROM source_value_versions ORDER BY id LIMIT 1`,
     page: (tx, a, t, n) => on(tx, svvPage)<Row>`SELECT id::text AS id, knowledge_time::text AS t, id::text AS c_id, acquisition_id::text AS acquisition_id,
     source_key, market_date::text AS market_date, market_instant::text AS market_instant, value::text AS value,
     prior_version_id::text AS prior_version_id, revision_kind, knowledge_time::text AS knowledge_time, provenance
@@ -667,6 +768,7 @@ export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
     (SELECT coalesce(sum(id), 0) FROM analytics_ledger_runs WHERE id > ${a}::bigint AND id <= w.wm)::text AS s
   FROM w`,
     follows: (tx, a, b) => on(tx, runsFollows)<{ follows: boolean }>`SELECT EXISTS (SELECT 1 FROM (SELECT created_at AS t FROM analytics_ledger_runs WHERE id > ${a}::bigint ORDER BY id LIMIT 1) f WHERE f.t < ${b}::timestamptz) AS follows`,
+    first: (tx) => on(tx, runsFirst)<{ t: string }>`SELECT created_at::text AS t FROM analytics_ledger_runs ORDER BY id LIMIT 1`,
     page: (tx, a, t, n) => on(tx, runsPage)<Row>`SELECT id::text AS id, created_at::text AS t, id::text AS c_id, run_key, asof::text AS asof, tool_id, source_label,
     methodology_version_id::text AS methodology_version_id, build_identity, job_id::text AS job_id, created_at::text AS created_at
   FROM analytics_ledger_runs WHERE id > ${a}::bigint AND id <= ${t}::bigint ORDER BY analytics_ledger_runs.id LIMIT ${n}`,
@@ -688,6 +790,7 @@ export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
     (SELECT coalesce(sum(id), 0) FROM analytics_ledger_methodology_versions WHERE id > ${a}::bigint AND id <= w.wm)::text AS s
   FROM w`,
     follows: (tx, a, b) => on(tx, methFollows)<{ follows: boolean }>`SELECT EXISTS (SELECT 1 FROM (SELECT created_at AS t FROM analytics_ledger_methodology_versions WHERE id > ${a}::bigint ORDER BY id LIMIT 1) f WHERE f.t < ${b}::timestamptz) AS follows`,
+    first: (tx) => on(tx, methFirst)<{ t: string }>`SELECT created_at::text AS t FROM analytics_ledger_methodology_versions ORDER BY id LIMIT 1`,
     page: (tx, a, t, n) => on(tx, methPage)<Row>`SELECT id::text AS id, created_at::text AS t, id::text AS c_id, tool_id, version_label, config::text AS config,
     config_digest, created_at::text AS created_at
   FROM analytics_ledger_methodology_versions WHERE id > ${a}::bigint AND id <= ${t}::bigint ORDER BY analytics_ledger_methodology_versions.id LIMIT ${n}`,
@@ -709,6 +812,7 @@ export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
     (SELECT coalesce(sum(id), 0) FROM analytics_data_vintages WHERE id > ${a}::bigint AND id <= w.wm)::text AS s
   FROM w`,
     follows: (tx, a, b) => on(tx, vinFollows)<{ follows: boolean }>`SELECT EXISTS (SELECT 1 FROM (SELECT created_at AS t FROM analytics_data_vintages WHERE id > ${a}::bigint ORDER BY id LIMIT 1) f WHERE f.t < ${b}::timestamptz) AS follows`,
+    first: (tx) => on(tx, vinFirst)<{ t: string }>`SELECT created_at::text AS t FROM analytics_data_vintages ORDER BY id LIMIT 1`,
     page: (tx, a, t, n) => on(tx, vinPage)<Row>`SELECT id::text AS id, created_at::text AS t, id::text AS c_id, run_id::text AS run_id, tool_id,
     knowledge_time_cutoff::text AS knowledge_time_cutoff, market_time_cutoff::text AS market_time_cutoff,
     methodology_version_id::text AS methodology_version_id, build_identity, manifest::text AS manifest, manifest_digest,
@@ -730,6 +834,7 @@ export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
     (SELECT coalesce(sum(id), 0) FROM analytics_vintage_members WHERE id > ${a}::bigint AND id <= w.wm)::text AS s
   FROM w`,
     follows: (tx, a, _b, vin, prevVin) => on(tx, memFollows)<{ follows: boolean }>`SELECT EXISTS (SELECT 1 FROM (SELECT m.id FROM analytics_vintage_members m WHERE m.vintage_id > ${prevVin}::bigint AND m.vintage_id <= ${vin}::bigint AND m.id > ${a}::bigint ORDER BY m.vintage_id, m.id LIMIT 1) f) AS follows`,
+    first: (tx) => on(tx, memFirst, memFirstVintages)<{ t: string }>`SELECT v.created_at::text AS t FROM analytics_vintage_members m JOIN analytics_data_vintages v ON v.id = m.vintage_id ORDER BY m.id LIMIT 1`,
     page: (tx, a, t, n) => on(tx, memPage, memPageVintages)<Row>`SELECT m.id::text AS id, v.created_at::text AS t, m.id::text AS c_id, m.vintage_id::text AS vintage_id,
     m.source_value_version_id::text AS source_value_version_id, m.source_key,
     m.last_source_value_version_id::text AS last_source_value_version_id
@@ -753,6 +858,7 @@ export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
     (SELECT coalesce(sum(id), 0) FROM analytics_overwrite_events WHERE id > ${a}::bigint AND id <= w.wm)::text AS s
   FROM w`,
     follows: (tx, a, b) => on(tx, ovwFollows)<{ follows: boolean }>`SELECT EXISTS (SELECT 1 FROM (SELECT recorded_at AS t FROM analytics_overwrite_events WHERE id > ${a}::bigint ORDER BY id LIMIT 1) f WHERE f.t < ${b}::timestamptz) AS follows`,
+    first: (tx) => on(tx, ovwFirst)<{ t: string }>`SELECT recorded_at::text AS t FROM analytics_overwrite_events ORDER BY id LIMIT 1`,
     page: (tx, a, t, n) => on(tx, ovwPage)<Row>`SELECT id::text AS id, recorded_at::text AS t, id::text AS c_id, table_name, operation, natural_key::text AS natural_key,
     previous_row::text AS previous_row, replacement_row::text AS replacement_row, recorded_at::text AS recorded_at
   FROM analytics_overwrite_events WHERE id > ${a}::bigint AND id <= ${t}::bigint ORDER BY analytics_overwrite_events.id LIMIT ${n}`,
@@ -800,15 +906,18 @@ let firstDayMs: number | null = null;
 let rowsFollowJunction: boolean | null = null;
 let chainBusy: Promise<void> | null = null;
 
-/** The first backup boundary: the UTC midnight after the earliest first row of any served table. */
+/**
+ * The first backup boundary: the UTC midnight after the earliest first row of any served table. Each table's
+ * first row by id and its time only: one row read per table, no step (issue 1689).
+ */
 async function loadFirstDay(): Promise<number | null> {
   if (firstDayMs !== null) return firstDayMs;
   let earliest: bigint | null = null;
   await publicRead(async (tx) => {
     for (const t of ARCHIVE_TABLES) {
-      const [r] = await t.step(tx, "0", "0001-01-01T00:00:00Z", "0", "0");
-      if (r?.first_time) {
-        const us = parseDbTime(r.first_time);
+      const [r] = await t.first(tx);
+      if (r?.t) {
+        const us = parseDbTime(r.t);
         if (earliest === null || us < earliest) earliest = us;
       }
     }
@@ -843,11 +952,6 @@ async function sealedCuts(): Promise<Cut[]> {
   const now = clock();
   const follow = first !== null && junctionApplies(junction, now, true) ? await loadRowsFollowJunction() : false;
   return planCuts({ firstDayMs: first, nowMs: now, junction, rowsFollowJunction: follow });
-}
-
-/** Every sealed backup id, oldest first. */
-export async function listBackupIds(): Promise<string[]> {
-  return (await sealedCuts()).map((c) => c.id);
 }
 
 /** One day cut: each table's step, one bounded public read. */
@@ -1069,10 +1173,23 @@ async function buildRecord(id: string): Promise<BuiltRecord> {
   return { record, bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
 
-/** Is `id` a sealed backup this API serves? */
+/**
+ * Is `id` a sealed backup this API serves? Decided from the id and two cached facts, never a step (issue 1689): a
+ * day cut is served from the first day through the newest sealed day; the junction id when the junction applies
+ * (a sealed day lies past it and rows follow it). The same ids planCuts names, so ensureChain finds every one.
+ */
 export async function isServedBackup(id: string): Promise<boolean> {
   if (!BACKUP_ID_RE.test(id)) return false;
-  return (await listBackupIds()).includes(id);
+  const day = DAY_CUT_ID_RE.test(id);
+  if (!day && id !== junction.id) return false;
+  const first = await loadFirstDay();
+  if (first === null) return false;
+  const now = clock();
+  if (day) {
+    const boundary = backupInstantMs(id);
+    return boundary >= first && boundary <= lastSealedDayMs(now);
+  }
+  return junctionApplies(junction, now, true) && (await loadRowsFollowJunction());
 }
 
 /** The record already built, or null. Reads nothing: what a conditional request needs. */
