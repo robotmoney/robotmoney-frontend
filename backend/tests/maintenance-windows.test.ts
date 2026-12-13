@@ -1,15 +1,18 @@
 // Maintenance windows (issue 1220, scope item (a)): the append-only table, the
 // public status route's answer and the audited admin routes. Real Postgres from
 // the preload; if it is absent the preload throws, so nothing here skips.
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { ROUTES } from "@robotmoney/contract";
 import { fixtureDb } from "./support/fixture-db.ts";
 import { useCleanDatabase } from "./support/clean-db.ts";
-import { provisionOperatorToken } from "./support/automation-auth.ts";
+import { bootApi, provisionOperatorToken, type ApiProcess } from "./support/automation-auth.ts";
 import { handleAdmin } from "../src/api/routes/admin.ts";
 import { isMaintenanceStatus, maintenanceStatus, type MaintenanceStatus } from "../src/ops/maintenance.ts";
 
 useCleanDatabase(import.meta.file);
+
+const spawned: ApiProcess[] = [];
+afterAll(() => { for (const p of spawned) p.stop(); });
 
 let OPERATOR = "";
 beforeAll(async () => {
@@ -104,6 +107,77 @@ describe("GET /api/status/maintenance", () => {
     expect((await post(ROUTES.admin.maintenanceSchedule, { startsAt: hours(1), expectedEnd: hours(2), reason: "no" }, OPERATOR))?.status).toBe(400);
     expect((await auditRows(id)).map((r) => r.action)).toEqual(["maintenance_schedule", "maintenance_cancel"]);
   });
+});
+
+// Issue 1764: under migrate load the read fails or times out. The route then
+// answers the last state read (200), never a 503. A non-database error stays a bug.
+describe("GET /api/status/maintenance while the database read fails", () => {
+  const dbError = (code: string) => async () => {
+    throw Object.assign(new Error(`database failure ${code}`), { code });
+  };
+
+  test("a failing or timed-out read answers a valid body: none when none was read", async () => {
+    expect(await maintenanceStatus()).toEqual({ state: "none", startsAt: null, expectedEnd: null, message: null });
+    for (const code of ["57014", "55P03", "08006", "ECONNREFUSED"]) {
+      const status = await maintenanceStatus(dbError(code));
+      expect(isMaintenanceStatus(status)).toBe(true);
+      expect(status.state).toBe("none");
+    }
+    await expect(maintenanceStatus(async () => { throw new Error("handler bug"); })).rejects.toThrow("handler bug");
+  });
+
+  test("an active readable window answers active, and a failed read after it keeps the active answer", async () => {
+    const sched = await post(ROUTES.admin.maintenanceSchedule, { startsAt: hours(0), expectedEnd: hours(1), message: "Migrating", reason: REASON }, OPERATOR);
+    const id: string = sched!.body.windowId;
+    expect((await post(`/api/admin/maintenance/${id}/start`, { reason: REASON }, OPERATOR))?.status).toBe(200);
+    const active = await maintenanceStatus();
+    expect(active.state).toBe("active");
+    const during = await maintenanceStatus(dbError("57014"));
+    expect(isMaintenanceStatus(during)).toBe(true);
+    expect(during).toEqual(active);
+    expect((await post(`/api/admin/maintenance/${id}/end`, { reason: REASON }, OPERATOR))?.status).toBe(200);
+    expect((await maintenanceStatus()).state).toBe("none");
+  });
+
+  // The real route on the running api (bootApi): a second session holds an
+  // ACCESS EXCLUSIVE lock on maintenance_windows, as a migrate does, so the
+  // request pool's lock timeout (shortened to 1 s here) fires as 55P03. The
+  // route must still answer 200 with the last state it read.
+  test("the running api answers 200 with the last known state while a migrate-style lock blocks the read", async () => {
+    const sched = await post(ROUTES.admin.maintenanceSchedule, { startsAt: hours(0), expectedEnd: hours(1), message: "Locked read", reason: REASON }, OPERATOR);
+    const id: string = sched!.body.windowId;
+    expect((await post(`/api/admin/maintenance/${id}/start`, { reason: REASON }, OPERATOR))?.status).toBe(200);
+
+    const api = await bootApi({ env: { PG_REQUEST_LOCK_TIMEOUT_MS: "1000", PG_REQUEST_STATEMENT_TIMEOUT_MS: "2000" } });
+    spawned.push(api);
+    const get = () => fetch(`${api.base}${ROUTES.status.maintenance}`, { signal: AbortSignal.timeout(8_000) });
+
+    const before = await get();
+    expect(before.status).toBe(200);
+    const known = await before.json();
+    expect(known).toEqual({ state: "active", startsAt: known.startsAt, expectedEnd: known.expectedEnd, message: "Locked read" });
+
+    // The owner login: rm_app may not LOCK the table; a migrate runs as the owner.
+    const locker = await fixtureDb.reserve();
+    try {
+      await locker`BEGIN`;
+      await locker`LOCK TABLE maintenance_windows IN ACCESS EXCLUSIVE MODE`;
+      const started = performance.now();
+      const res = await get();
+      const elapsed = performance.now() - started;
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(isMaintenanceStatus(body)).toBe(true);
+      expect(body).toEqual(known);
+      // Control: the read really waited on the lock until the timeout fired.
+      expect(elapsed).toBeGreaterThanOrEqual(900);
+    } finally {
+      await locker`ROLLBACK`.catch(() => {});
+      locker.release();
+    }
+
+    expect((await post(`/api/admin/maintenance/${id}/end`, { reason: REASON }, OPERATOR))?.status).toBe(200);
+  }, 60_000);
 });
 
 describe("isMaintenanceStatus", () => {

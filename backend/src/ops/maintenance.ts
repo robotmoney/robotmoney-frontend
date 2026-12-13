@@ -11,7 +11,7 @@
 // is refused until the first has ended or been cancelled.
 import { on, registerQuery } from "../db/registry.ts";
 import type { DbHandle } from "../db/client.ts";
-import { sql } from "../db/client.ts";
+import { classifyDbFailure, sql } from "../db/client.ts";
 
 export type MaintenanceEvent = "scheduled" | "started" | "ended" | "cancelled";
 export type MaintenanceState = "none" | "scheduled" | "active";
@@ -120,9 +120,22 @@ export async function appendWindowEvent(
     VALUES (${e.windowId}::uuid, ${e.event}, ${e.startsAt}::timestamptz, ${e.expectedEnd}::timestamptz, ${e.message}, ${e.actor})`;
 }
 
-/** GET /api/status/maintenance: no credential, one small body. */
-export async function maintenanceStatus(): Promise<MaintenanceStatus> {
-  return statusOf(await liveWindow());
+/** The last answer read from the database, served while a read fails (issue 1764). */
+let lastKnown: MaintenanceStatus = NO_MAINTENANCE;
+
+/**
+ * GET /api/status/maintenance: no credential, one small body. A database
+ * failure or timeout (a migrate holding locks, a refused connection) answers
+ * the last state read, or "none" if none was read yet, never a 503 (issue
+ * 1764). Any other error is a bug and still throws.
+ */
+export async function maintenanceStatus(read: () => Promise<MaintenanceWindowRow | undefined> = liveWindow): Promise<MaintenanceStatus> {
+  try {
+    lastKnown = statusOf(await read());
+  } catch (err) {
+    if (classifyDbFailure(err) === null) throw err;
+  }
+  return lastKnown;
 }
 
 /** True when `value` is a well-formed public answer (what maintenance.json must hold). */
