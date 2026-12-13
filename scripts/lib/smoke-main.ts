@@ -51,7 +51,6 @@ import {
   makeCommandRunner,
   PortUnavailableError,
   resolveStackEnvironment,
-  testOwnerComposeEnv,
   stackProjectName,
   stalePortEnvWarnings,
   STAGE_COMPOSE_FILE,
@@ -845,9 +844,6 @@ function makeStackConfig(): StackConfig {
       ...homeEnvComposeEnv(homeEnv), // the ~/.env CoinGecko key only; shell wins
       ...smokePassthroughEnv(process.env),
       ...inferenceComposeEnv,
-      // The test run that started this boot, when one did (issue 1868): its
-      // owner label goes on every container, volume, network and image.
-      ...testOwnerComposeEnv(process.env),
     },
   };
   dockerEnv = {

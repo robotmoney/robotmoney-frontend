@@ -34,6 +34,13 @@ describe("checkout-.env settings have a delivery path", () => {
     for (const key of DEMO_COMPOSE_PASSTHROUGH) expect(compose).toContain("${" + key + ":-");
   });
 
+  test("the test run's owner is forwarded, so the boot labels what it creates (issue 1868)", () => {
+    expect(smokePassthroughEnv({ RM_STACK_TEST_OWNER: "host:42:1234" })).toEqual({ RM_STACK_TEST_OWNER: "host:42:1234" });
+    expect(smokePassthroughEnv({ RM_STACK_TEST_OWNER: "" })).toEqual({});
+    const compose = readFileSync(join(import.meta.dir, "..", "..", "..", "docker-compose.yml"), "utf8");
+    expect(compose).toContain("${RM_STACK_TEST_OWNER:-");
+  });
+
   test("the handle-namespace weakening flag is not forwarded", () => {
     expect(DEMO_COMPOSE_PASSTHROUGH as readonly string[]).not.toContain("RM_ALLOW_HANDLE_NAMESPACE_VIOLATION");
   });
