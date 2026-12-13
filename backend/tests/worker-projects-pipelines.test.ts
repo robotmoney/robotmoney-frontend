@@ -8,7 +8,7 @@
 import { test, expect, setSystemTime } from "bun:test";
 import { sql } from "../src/db/client.ts";
 import { fixtureDb } from "./support/fixture-db.ts";
-import { config } from "../src/config.ts";
+import { config, resolveTrackedAssets } from "../src/config.ts";
 import { getHandler, handlers } from "../src/worker/handlers/index.ts";
 import { processOneJob } from "../src/worker/loop.ts";
 import { liveProjectsDataSource } from "../src/projects/access/live-source.ts";
@@ -476,16 +476,27 @@ test("refreshWallets still logs an error and degrades for a base wallet whose re
 // the shared 0.25 calls/s Base RPC bucket: 52 min per attempt. These tests run
 // the REAL live source and transport over 785 Base wallets, with fetch mocked
 // only at the process boundary, and count what goes on the wire.
+//
+// Issue 1359: each wallet is read for every Base native/erc20 tracked asset
+// (ETH, USDC, WETH, ROBOTMONEY, BNKR), one sub-call per (wallet, asset).
 const PROD_BASE_WALLETS = 785;
 const GET_ETH_BALANCE = "0x4d2301cc";
+const BALANCE_OF = "0x70a08231";
+const VALUED = resolveTrackedAssets().filter((a) => a.valuationKind === "native" || a.valuationKind === "erc20");
+const TOKEN_SYMBOL = new Map(VALUED.filter((a) => a.valuationKind === "erc20").map((a) => [a.address!.toLowerCase(), a.symbol]));
 
 interface CountingTransport {
-  posts: string[][]; // the wallets each Base RPC POST asked for
+  posts: string[][]; // the distinct wallets each Base RPC POST asked for
+  legs: number; // (wallet, asset) sub-calls across every POST
   priceReads: number;
 }
 
-function countingTransport(opts: { revert?: string; failPostWith?: string } = {}): CountingTransport {
-  const t: CountingTransport = { posts: [], priceReads: 0 };
+// Every wallet holds 1 ETH (priced $2000) and `usdcRaw` USDC (6 dp); nothing
+// else. `revert` reverts one wallet's ETH sub-call; `failPostWith` fails every
+// POST carrying that wallet. Any other URL is answered 404 and not counted.
+function countingTransport(opts: { revert?: string; failPostWith?: string; usdcRaw?: bigint } = {}): CountingTransport {
+  const t: CountingTransport = { posts: [], legs: 0, priceReads: 0 };
+  const raw = (symbol: string): bigint => (symbol === "ETH" ? 10n ** 18n : symbol === "USDC" ? (opts.usdcRaw ?? 0n) : 0n);
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     const u = String(url);
     if (u.includes("geckoterminal.com")) {
@@ -494,18 +505,26 @@ function countingTransport(opts: { revert?: string; failPostWith?: string } = {}
       const token_prices = Object.fromEntries(addrs.map((a) => [a, "2000"]));
       return new Response(JSON.stringify({ data: { attributes: { token_prices } } }), { status: 200 });
     }
+    if (u !== config.baseRpcUrl) return new Response("not found", { status: 404 });
     const body = JSON.parse(String(init?.body)) as { id?: number; method: string; params: [{ to: string; data: string }, string] };
     expect(body.method).toBe("eth_call");
     expect(body.params[0].to).toBe(MULTICALL3_ADDRESS);
-    const calls = decodeAggregate3Calls(body.params[0].data);
-    for (const c of calls) expect(c.callData.slice(0, 10)).toBe(GET_ETH_BALANCE);
-    const wallets = calls.map((c) => "0x" + c.callData.slice(-40));
+    const legs = decodeAggregate3Calls(body.params[0].data).map((c) => {
+      const sel = c.callData.slice(0, 10);
+      const symbol = sel === GET_ETH_BALANCE ? "ETH" : sel === BALANCE_OF ? TOKEN_SYMBOL.get(c.target.toLowerCase()) : undefined;
+      if (!symbol) throw new Error(`unexpected sub-call ${sel} on ${c.target}`);
+      return { wallet: "0x" + c.callData.slice(-40), symbol };
+    });
+    const wallets = [...new Set(legs.map((l) => l.wallet))];
     t.posts.push(wallets);
+    t.legs += legs.length;
     if (opts.failPostWith && wallets.includes(opts.failPostWith)) {
       return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id ?? 1, error: { code: -32000, message: "forced chunk failure" } }), { status: 200 });
     }
-    const results: Aggregate3Result[] = wallets.map((w) =>
-      w === opts.revert ? { success: false, returnData: "0x" } : { success: true, returnData: "0x" + (10n ** 18n).toString(16).padStart(64, "0") },
+    const results: Aggregate3Result[] = legs.map((l) =>
+      l.wallet === opts.revert && l.symbol === "ETH"
+        ? { success: false, returnData: "0x" }
+        : { success: true, returnData: "0x" + raw(l.symbol).toString(16).padStart(64, "0") },
     );
     return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id ?? 1, result: encodeAggregate3Result(results) }), { status: 200 });
   }) as unknown as typeof fetch;
@@ -550,7 +569,7 @@ async function withLiveTransport<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-test("refreshWallets over 785 Base wallets issues at most 10 Base RPC POSTs and one ETH price read, and updates every wallet", async () => {
+test("refreshWallets over 785 Base wallets issues at most 40 Base RPC POSTs (5 legs each) and one price request, and updates every wallet", async () => {
   const tag = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
   const { projectId, rows } = await seedBaseWallets(tag);
   const ids = rows.map((r) => r.id);
@@ -560,11 +579,33 @@ test("refreshWallets over 785 Base wallets issues at most 10 Base RPC POSTs and 
       const res = await withOnlyWallets(ids, () => refreshWallets({}, liveProjectsDataSource));
 
       expect(res).toEqual({ ok: true, status: "ok", updated: PROD_BASE_WALLETS, failed: 0, unsupported: 0 });
-      expect(t.posts.length).toBeLessThanOrEqual(10);
+      expect(VALUED.length).toBe(5);
+      expect(t.posts.length).toBeLessThanOrEqual(40);
       expect(t.priceReads).toBe(1);
-      expect(t.posts.flat().length).toBe(PROD_BASE_WALLETS); // every wallet asked for once
+      expect(t.legs).toBe(PROD_BASE_WALLETS * VALUED.length); // every (wallet, asset) asked for once
+      expect(new Set(t.posts.flat()).size).toBe(PROD_BASE_WALLETS);
       const after = await balancesById(ids);
       for (const id of ids) expect(after.get(id)).toEqual({ balance: 2000, refreshed: true });
+    });
+  } finally {
+    await fixtureDb`DELETE FROM projects WHERE id = ${projectId}`;
+  }
+});
+
+// Issue 1359: tracked_wallets.balance_usd is the wallet's multi-asset sum, not
+// its native ETH alone: 1 ETH @ $2000 + 2,500 USDC persists as 4,500.
+test("refreshWallets persists the multi-asset sum (ETH + USDC) to tracked_wallets.balance_usd", async () => {
+  const tag = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+  const { projectId, rows } = await seedBaseWallets(tag);
+  const ids = rows.map((r) => r.id);
+  try {
+    await withLiveTransport(async () => {
+      countingTransport({ usdcRaw: 2_500n * 10n ** 6n });
+      const res = await withOnlyWallets(ids, () => refreshWallets({}, liveProjectsDataSource));
+
+      expect(res).toEqual({ ok: true, status: "ok", updated: PROD_BASE_WALLETS, failed: 0, unsupported: 0 });
+      const after = await balancesById(ids);
+      for (const id of ids) expect(after.get(id)).toEqual({ balance: 4500, refreshed: true });
     });
   } finally {
     await fixtureDb`DELETE FROM projects WHERE id = ${projectId}`;

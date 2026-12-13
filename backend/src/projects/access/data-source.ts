@@ -102,12 +102,14 @@ export interface ProjectsDataSource {
   // gap never reads as a failure. A wallet that IS supported and still fails
   // to read is a real failure and degrades the run.
   supportsWallet(address: string, chain: string): boolean;
-  // Wallet bucket: summed USD balance for a tracked address.
+  // Wallet bucket: summed USD balance for a tracked address, across every
+  // asset the source values (issue 1359: on Base, ETH plus the erc20 tracked
+  // assets).
   walletBalanceUsd(address: string, chain: string): Promise<number>;
   // Wallet bucket, batched (issue 1373): every address's USD balance on one
   // chain in one call, keyed by the LOWERCASED address. refreshWallets uses
-  // this, so a run costs a few Multicall3 POSTs and one price read instead of
-  // one of each per wallet. Each address carries its own result: one failed
+  // this, so a run costs a few Multicall3 POSTs and one price read per asset
+  // instead of one of each per wallet. Each address carries its own result: one failed
   // read fails only that address.
   walletBalancesUsd(addresses: string[], chain: string): Promise<Map<string, WalletBalanceRead>>;
 }

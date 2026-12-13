@@ -228,10 +228,10 @@ export const liveProjectsDataSource: ProjectsDataSource = {
     return { totalAssetsRaw: totalAssets.toString(), decimals, assetPriceUsd };
   },
 
-  // Issue 1275: the live provider reads native ETH on Base only, so a wallet
-  // on any other chain, or whose address is not 0x plus 40 hex digits (a
-  // Solana address, a placeholder), has no live path. refreshWallets skips
-  // those instead of logging the same expected failure every run.
+  // Issue 1275: the live provider reads Base only, so a wallet on any other
+  // chain, or whose address is not 0x plus 40 hex digits (a Solana address, a
+  // placeholder), has no live path. refreshWallets skips those instead of
+  // logging the same expected failure every run.
   supportsWallet(address: string, chain: string): boolean {
     return chain === "base" && /^0x[0-9a-fA-F]{40}$/.test(address);
   },
@@ -239,10 +239,11 @@ export const liveProjectsDataSource: ProjectsDataSource = {
   // Issue #346: reuses the SAME batched-Multicall3 + keyless-price + persisted-
   // fallback valuation machinery the prop-wallet feeds share
   // (chain/wallet-valuation.ts) instead of the never-built legacy Alchemy
-  // token-balance-scan port. Scope is deliberately narrow — native-ETH balance
-  // on Base only. The discovery roster's wallets that are NOT on "base" have no
-  // live RPC wired at all in this codebase yet, so they fail rather than
-  // fabricate a number; refreshWallets skips them first (supportsWallet).
+  // token-balance-scan port. Base only (issue 1359 widened it from native ETH
+  // to every native/erc20 tracked asset, see walletBalancesUsd). The discovery
+  // roster's wallets that are NOT on "base" have no live RPC wired at all in
+  // this codebase yet, so they fail rather than fabricate a number;
+  // refreshWallets skips them first (supportsWallet).
   async walletBalanceUsd(address: string, chain: string): Promise<number> {
     const read = (await this.walletBalancesUsd([address], chain)).get(address.toLowerCase());
     if (!read) throw new Error(`live wallet-balance read returned nothing for ${address}`);
@@ -250,12 +251,18 @@ export const liveProjectsDataSource: ProjectsDataSource = {
     return read.balanceUsd;
   },
 
-  // Issue 1373: every wallet in ONE readChainAmountsBatched call. Each address
-  // is a Multicall3 getEthBalance sub-call, and multicall3Aggregate3 splits
-  // them into MULTICALL3_MAX_SUBCALLS_PER_POST-sized POSTs, so 785 wallets cost
-  // 8 Base RPC POSTs, not 785. The ETH price is read ONCE for the whole batch.
-  // A failed sub-call, or a chunk whose POST threw, fails only its own
-  // addresses; a failed price read fails every address (nothing to value with).
+  // Issue 1373: every wallet in ONE readChainAmountsBatched call, split by
+  // multicall3Aggregate3 into MULTICALL3_MAX_SUBCALLS_PER_POST-sized POSTs.
+  //
+  // Issue 1359: a wallet's balance is what it holds, not its native ETH alone.
+  // Each wallet gets one keyed leg per Base tracked asset whose valuationKind is
+  // `native` or `erc20` (ETH, USDC, WETH, ROBOTMONEY, BNKR), so 785 wallets x 5
+  // legs cost 40 POSTs. Each asset is priced ONCE per run (USDC through its
+  // `usdc` price kind). An asset whose price read fails is left out of every
+  // wallet's total and logged once at warn level: never a guessed price. A
+  // wallet fails only when its ETH leg's chain read fails, or when the ETH
+  // price read fails (which is also the only way every price read can fail,
+  // since USDC is pinned). Any other leg whose chain read fails is left out.
   async walletBalancesUsd(addresses: string[], chain: string): Promise<Map<string, WalletBalanceRead>> {
     const keys = [...new Set(addresses.map((a) => a.toLowerCase()))];
     const out = new Map<string, WalletBalanceRead>();
@@ -273,26 +280,53 @@ export const liveProjectsDataSource: ProjectsDataSource = {
       );
     }
     if (keys.length === 0) return out;
-    const ethAsset = resolveTrackedAssets().find((a) => a.symbol === "ETH");
-    if (!ethAsset) return failAll(new Error("native ETH tracked asset is not configured (resolveTrackedAssets)"));
-    // Keyed by address, one wallet per key, so nothing sums across wallets
-    // (duplicate addresses were collapsed above).
+    const assets = resolveTrackedAssets().filter((a) => a.valuationKind === "native" || a.valuationKind === "erc20");
+    if (!assets.some((a) => a.symbol === "ETH")) {
+      return failAll(new Error("native ETH tracked asset is not configured (resolveTrackedAssets)"));
+    }
+    // One leg per (wallet, asset), wallet-major so a wallet's legs share a POST.
+    // Each key reads one wallet, so nothing sums across wallets (duplicate
+    // addresses were collapsed above).
+    const legKey = (wallet: string, symbol: string): string => `${wallet}:${symbol}`;
     const amounts = await readChainAmountsBatched(
-      keys.map((k) => ({ key: k, asset: ethAsset, wallets: [k] })),
+      keys.flatMap((k) => assets.map((asset) => ({ key: legKey(k, asset.symbol), asset, wallets: [k] }))),
       "projects.walletBalancesUsd",
     );
     if (![...amounts.values()].some((a) => a.ok)) {
       return failAll(new Error("ETH chain read unavailable"));
     }
-    let priceUsd: number;
-    try {
-      priceUsd = (await persistedFallbackWalletPriceReader.read(ethAsset, resolveBaseRpcSource(), resolvePriceSource())).priceUsd;
-    } catch (err) {
-      return failAll(err);
-    }
+    const priced = await Promise.allSettled(
+      assets.map((a) => persistedFallbackWalletPriceReader.read(a, resolveBaseRpcSource(), resolvePriceSource())),
+    );
+    // A failed ETH price fails every wallet, as before issue 1359: USDC is
+    // pinned to $1 and never fails, so without this a GeckoTerminal outage
+    // would persist a USDC-only total as a fresh balance. Every other failed
+    // price leaves just its asset out.
+    const ethIndex = assets.findIndex((a) => a.symbol === "ETH");
+    const ethPrice = priced[ethIndex]!;
+    if (ethPrice.status === "rejected") return failAll(ethPrice.reason);
+    const prices = new Map<string, number>();
+    priced.forEach((p, i) => {
+      const symbol = assets[i]!.symbol;
+      if (p.status === "fulfilled") {
+        prices.set(symbol, p.value.priceUsd);
+        return;
+      }
+      const reason = p.reason instanceof Error ? p.reason.message : String(p.reason);
+      console.warn(`[projects.walletBalancesUsd] ${symbol} price read failed, left out of every wallet's balance: ${reason}`);
+    });
     for (const k of keys) {
-      const a = amounts.get(k);
-      out.set(k, a?.ok ? { ok: true, balanceUsd: a.amount * priceUsd } : { ok: false, error: new Error("ETH chain read unavailable") });
+      if (!amounts.get(legKey(k, "ETH"))?.ok) {
+        out.set(k, { ok: false, error: new Error("ETH chain read unavailable") });
+        continue;
+      }
+      let balanceUsd = 0;
+      for (const asset of assets) {
+        const a = amounts.get(legKey(k, asset.symbol));
+        const price = prices.get(asset.symbol);
+        if (a?.ok && price !== undefined) balanceUsd += a.amount * price;
+      }
+      out.set(k, { ok: true, balanceUsd });
     }
     return out;
   },

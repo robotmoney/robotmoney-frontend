@@ -42,7 +42,8 @@ from this repo's own tables and pipelines instead of Supabase.
     `x-cg-pro-api-key` header, and unset or blank keeps the keyless public
     host — the worker logs the tier and host, never the key, issue #1047), Virtuals/x402 revenue sync, ERC-4626
     vault TVL reads (Base RPC), coverage-score recomputation, and (issue #346)
-    per-wallet native-ETH balance on chain `"base"` — reusing the SAME
+    per-wallet balance on chain `"base"` (issue 1359: native ETH plus every
+    Base `erc20` tracked asset, see **Wallet balance covers** below) — reusing the SAME
     batched-Multicall3 + GeckoTerminal-priced + persisted-fallback valuation
     machinery the prop-wallet feeds share (`chain/wallet-valuation.ts`), not a
     bespoke port (`backend/src/projects/access/live-source.ts`).
@@ -70,20 +71,35 @@ from this repo's own tables and pipelines instead of Supabase.
     The rule is `classifySlot(payload, "daily") === "past-bucket"`
     (`backend/src/worker/handlers/slot.ts`). Project `history` and the
     directory `sparkline` read these rows.
-  - **Refresh cost per run** (issue 1373): `refreshWallets` reads every
+  - **Wallet balance covers** (issue 1359): a Base wallet's `balance_usd`
+    is the USD value of every Base tracked asset (`resolveTrackedAssets()`,
+    `backend/src/config.ts`) whose `valuationKind` is `native` or `erc20`:
+    today ETH, USDC, WETH, ROBOTMONEY and BNKR. Strategy and config legs are
+    not wallet holdings and are not read, and no token-list scan discovers
+    other holdings. Each asset is priced once per run through the persisted-
+    fallback price reader (USDC is pinned $1 by its `usdc` price kind). An
+    asset whose price read fails is left out of every wallet's total and
+    logged once at warn level: a token with no reliable price is left out,
+    never guessed. A wallet fails (and keeps its last-persisted
+    `balance_usd`) only when its ETH chain read fails or the ETH price read
+    fails; since USDC never fails, the ETH price is the price whose failure
+    fails the run, as before. `refreshed_at` and `stale` keep their meaning.
+  - **Refresh cost per run** (issues 1373, 1359): `refreshWallets` reads every
     supported wallet through ONE batched source call,
     `walletBalancesUsd(addresses, chain)`. The live source builds one
-    Multicall3 `getEthBalance` sub-call per wallet through
-    `readChainAmountsBatched`, and `multicall3Aggregate3` sends them in POSTs
-    of at most `MULTICALL3_MAX_SUBCALLS_PER_POST` (100) sub-calls
-    (`backend/src/chain/base-rpc-client.ts`). The ETH USD price is read once
-    per run. So the 785 production Base wallets cost 8 Base RPC POSTs and one
-    price read: at most 32 s against the shared 0.25 calls/s budget even from
-    an empty bucket (about 12 s from a full burst of 5),
-    where one POST per wallet took 52 min per attempt (production capture
-    2026-10-14). A reverted sub-call fails only its wallet. A chunk whose POST
-    throws fails only that chunk's wallets. Each failed wallet keeps its
-    last-persisted `balance_usd` and degrades the run as above.
+    Multicall3 sub-call per (wallet, asset) leg (`getEthBalance` for ETH,
+    `balanceOf` for each ERC-20) through `readChainAmountsBatched`, and
+    `multicall3Aggregate3` sends them in POSTs of at most
+    `MULTICALL3_MAX_SUBCALLS_PER_POST` (100) sub-calls
+    (`backend/src/chain/base-rpc-client.ts`). Each asset's USD price is read
+    once per run, in one GeckoTerminal request. So the 785 production Base
+    wallets x 5 legs cost at most 40 Base RPC POSTs (3,925 / 100) and one
+    price request: at most 160 s against the shared 0.25 calls/s budget from
+    an empty bucket, where one POST per wallet took 52 min per attempt
+    (production capture 2026-10-14). A reverted ETH sub-call fails only its
+    wallet. A chunk whose POST throws fails only that chunk's wallets. Each
+    failed wallet keeps its last-persisted `balance_usd` and degrades the
+    run as above.
   - **Per-vault isolation** (issue 1291): `fetchVaults` reads each active
     live vault on its own. A vault whose read throws logs one error line,
     keeps its last-persisted `tvl_usd`, and gets `last_refresh_status =
