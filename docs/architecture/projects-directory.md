@@ -134,8 +134,10 @@ from this repo's own tables and pipelines instead of Supabase.
     first, so the 545 production agent tokens cost 19 requests instead of
     545 (every daily production run from 2026-10-10 to 2026-11-30 failed with
     `dexscreener 429` on the one-request-per-token loop). `sync_revenue`
-    reads chain `base`. `refresh_coins` groups its coins without a CoinGecko
-    id by chain (no chain means `base`) and splits each group. Requests run
+    reads chain `base`. `refresh_coins` groups every coin with a contract
+    address by chain (no chain means `base`) and splits each group. Issue
+    1363 widened this from coins without a CoinGecko id to every coin with a
+    contract address (see **Coin liquidity** below). Requests run
     one after another, and the live source starts them at least 250 ms apart
     (`DEXSCREENER_MIN_SPACING_MS`: 240 a minute, under the documented 300).
     The fixture sources do not wait. The 8 s per-request timeout is
@@ -158,6 +160,24 @@ from this repo's own tables and pipelines instead of Supabase.
     coin's. `virtualsRevenueRow` and `dexScreenerBest` are unchanged. The
     vault underlying price read (`dexPriceUsd`) still uses
     `/latest/dex/tokens`.
+  - **Coin liquidity** (issue 1363): `lobster_coins.liquidity_usd`
+    (migration 0145, `numeric NULL`) is served as `liquidityUsd` on every
+    `ProjectCoin` (`GET /api/projects`, `GET /api/projects/:slug`) and on
+    each `GET /api/dashboards/coins` row. It is the USD liquidity of the pair
+    `dexScreenerBest` selects: the highest-liquidity pair where the coin is
+    the base token, on the coin's chain. `refresh_coins` reads DexScreener
+    for every active coin with a `contract_address`, CoinGecko-priced coins
+    included. A CoinGecko-priced coin keeps CoinGecko's price, market cap,
+    volume and change; only its liquidity comes from DexScreener. A coin with
+    no contract address, or with no pair where it is the base token, stores
+    NULL (unknown), never 0. A CoinGecko-priced coin whose pair sits under
+    the 1,000 USD floor still stores that pair's real liquidity. A coin
+    priced only by DexScreener whose pair sits under the floor is not
+    updated at all, as before: no price, no liquidity. Liquidity is written
+    in the same `UPDATE` as price and market cap, so it shares
+    `refreshedAt` and `stale`. A DexScreener failure degrades the whole run
+    with no writes, CoinGecko prices included. `daily_coin_snapshots` keeps
+    no liquidity history.
   - A fresh deploy with no `PROJECTS_SOURCE=live` opt-in serves an empty
     directory (`{ projects: [] }`), not synthetic data — `selectProjectsDataSource()`
     (`backend/src/projects/access/select.ts`) serves the hermetic fixture

@@ -28,7 +28,7 @@ const coinsList = registerQuery({
   purpose: "Read every active coin, market cap first, for GET /api/dashboards/coins.",
   callers: [DASHBOARDS],
   probe: {
-    statement: `SELECT id, name, ticker, market_cap, price_usd, volume_24h, percent_change_24h, chain, refreshed_at
+    statement: `SELECT id, name, ticker, market_cap, price_usd, volume_24h, liquidity_usd, percent_change_24h, chain, refreshed_at
       FROM lobster_coins WHERE is_active = true ORDER BY market_cap DESC NULLS LAST`,
   },
 });
@@ -127,7 +127,7 @@ function iso(v: unknown): string | null {
 // the Alpine view re-sorts interactively over this same array.
 export async function fetchCoinsList(): Promise<CoinsListResponse> {
   const rows = await on(sql, coinsList)`
-    SELECT id, name, ticker, market_cap, price_usd, volume_24h, percent_change_24h, chain, refreshed_at
+    SELECT id, name, ticker, market_cap, price_usd, volume_24h, liquidity_usd, percent_change_24h, chain, refreshed_at
     FROM lobster_coins
     WHERE is_active = true
     ORDER BY market_cap DESC NULLS LAST
@@ -143,6 +143,7 @@ export async function fetchCoinsList(): Promise<CoinsListResponse> {
         marketCap: num(r.market_cap),
         volume24h: num(r.volume_24h),
         percentChange24h: num(r.percent_change_24h),
+        liquidityUsd: num(r.liquidity_usd),
         chain: (r.chain as string | null) ?? null,
         refreshedAt: iso(refreshedAt),
         stale: isStale(refreshedAt, COIN_REFRESH_FRESHNESS_BUDGET_MS),

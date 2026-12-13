@@ -96,7 +96,7 @@ const detailCoins = registerQuery({
   purpose: "Read the project's active coins.",
   callers: [PROJECTS_ROUTE],
   probe: {
-    statement: `SELECT id, name, ticker, market_cap, fdv, percent_change_24h, price_usd, volume_24h, chain, refreshed_at
+    statement: `SELECT id, name, ticker, market_cap, fdv, percent_change_24h, price_usd, volume_24h, liquidity_usd, chain, refreshed_at
       FROM lobster_coins WHERE project_id = $1::uuid AND is_active = true`,
     params: [SAMPLE_ID],
   },
@@ -255,7 +255,7 @@ export async function fetchProjectDetail(slug: string): Promise<ProjectDetail | 
                x402_volume_usd, productivity_score, is_active
         FROM openclaw_agents WHERE project_id = ${pid} AND is_active = true`,
     on(sql, detailCoins)<ChainRow>`SELECT id, name, ticker, market_cap, fdv, percent_change_24h, price_usd, volume_24h,
-               chain, refreshed_at
+               liquidity_usd, chain, refreshed_at
         FROM lobster_coins WHERE project_id = ${pid} AND is_active = true`,
     on(sql, detailWallets)<ChainRow>`SELECT id, label, chain, balance_usd, address, last_tx_at, refreshed_at
         FROM tracked_wallets WHERE project_id = ${pid} AND is_active = true`,
@@ -455,6 +455,7 @@ export async function fetchProjectDetail(slug: string): Promise<ProjectDetail | 
       percentChange24h: num(c.percent_change_24h),
       priceUsd: num(c.price_usd),
       volume24h: num(c.volume_24h),
+      liquidityUsd: num(c.liquidity_usd),
       refreshedAt: refreshedAt ? refreshedAt.toISOString() : null,
       stale: isStale(refreshedAt, COIN_REFRESH_FRESHNESS_BUDGET_MS),
       chain: (c.chain as string | null) ?? null,

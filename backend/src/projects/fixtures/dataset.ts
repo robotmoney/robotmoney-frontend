@@ -32,7 +32,15 @@ export const DISCOVERY_DATASET: DiscoveredProject[] = [
       },
     ],
     coins: [
-      { name: "Virtuals Protocol", ticker: "VIRTUAL", coingecko_id: "virtual-protocol", chain: "base" },
+      // Issue 1363: CoinGecko-priced and carrying a contract address, so its
+      // liquidity comes from DexScreener while its price stays CoinGecko's.
+      {
+        name: "Virtuals Protocol",
+        ticker: "VIRTUAL",
+        coingecko_id: "virtual-protocol",
+        contract_address: "0xvirtual000000000000000000000000000000coin",
+        chain: "base",
+      },
       { name: "G.A.M.E. by Virtuals", ticker: "GAME", contract_address: "0xgame00000000000000000000000000000000coin", chain: "base" },
     ],
     wallets: [{ label: "Virtuals DAO Treasury", chain: "base", address: "0xwallet0000000000000000000000000000000aaa" }],
@@ -180,6 +188,22 @@ export const DEXSCREENER_TOKENS: Record<string, DexPayload> = {
         fdv: 110_000_000,
         volume: { h24: 900_000 },
         priceChange: { h24: 2.0 },
+      },
+    ],
+  },
+  // VIRTUAL coin (CoinGecko-priced, issue 1363): its base pair's liquidity is
+  // stored; its DexScreener price (1.49) must never replace CoinGecko's 1.5.
+  "0xvirtual000000000000000000000000000000coin": {
+    pairs: [
+      {
+        chainId: "base",
+        baseToken: { address: "0xvirtual000000000000000000000000000000coin" },
+        liquidity: { usd: 2_500_000 },
+        priceUsd: "1.49",
+        marketCap: 1_490_000_000,
+        fdv: 1_990_000_000,
+        volume: { h24: 40_000_000 },
+        priceChange: { h24: 5.0 },
       },
     ],
   },
