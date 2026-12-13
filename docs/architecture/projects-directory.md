@@ -61,6 +61,15 @@ from this repo's own tables and pipelines instead of Supabase.
     `projects.refresh_wallets` run still updates (issue #346 also fixed a bug
     where one bad wallet used to abort the whole run instead of degrading
     alone).
+  - **Late daily snapshot slot** (issue 1361): `projects.snapshot_daily`
+    rolls the current persisted coin, agent, wallet and vault rows into
+    today's `daily_*_snapshots` rows. A slot that starts late on the same UTC
+    day still writes today's rows, since current state is honest for today.
+    A slot whose UTC day has closed declines with `status: "skipped"` and
+    writes nothing, since current state would mislabel a past day (D16).
+    The rule is `classifySlot(payload, "daily") === "past-bucket"`
+    (`backend/src/worker/handlers/slot.ts`). Project `history` and the
+    directory `sparkline` read these rows.
   - **Refresh cost per run** (issue 1373): `refreshWallets` reads every
     supported wallet through ONE batched source call,
     `walletBalancesUsd(addresses, chain)`. The live source builds one

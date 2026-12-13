@@ -89,8 +89,9 @@ export function classifySlot(
 }
 
 /** Convenience boolean for handlers with no same-bucket catch-up path (no
- *  provenance column to tag a 'backfilled' row distinctly, e.g. vault/
- *  projects-daily) — any replay, same-bucket or not, declines. Still fully
+ *  provenance column to tag a 'backfilled' row distinctly, e.g. vault) — any
+ *  replay, same-bucket or not, declines. (projects.snapshot_daily used this
+ *  too; it now declines only a past-bucket slot, issue 1361.) Still fully
  *  D16-honest: it is simply the more conservative of the two valid choices
  *  classifySlot's same-bucket-catchup case allows. */
 export function isReplayedSlot(payload: Record<string, unknown>, now: Date = new Date()): boolean {
