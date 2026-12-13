@@ -16,6 +16,7 @@ import memberHoldings, { holdingsProblems } from "../../release/version-checks/v
 import modelPortfolioOnly, { OPERATOR_NOTES, portfolioProblems, type PortfolioRead } from "../../release/version-checks/v0.13.0/model-portfolio-only.ts";
 import paperTrackRecord, { trackRecordProblems } from "../../release/version-checks/v0.13.0/paper-track-record.ts";
 import vaultRoutes, { dbProblems, FUND, historyProblems, QUEUE, rebalancesProblems, vaultProblems } from "../../release/version-checks/v0.13.0/vault-routes.ts";
+import { BASE_TAG, INTERIM_VERSION, interimDiffProblems, parseDiff, READER_FILE } from "../../release/version-checks/v0.13.0/interim-concern-text.ts";
 import { NO_REGIME_ASOF } from "../../release/analytics-load-check.ts";
 import { loadReleaseRunbook, loadTemplate, READY_STEPS, sideBySideProblems } from "../../release/runbook.ts";
 
@@ -282,6 +283,100 @@ describe("Q46-paper-track-record/C34-paper-track-record (PR 1857)", () => {
   });
 });
 
+describe("Q13b-interim-concern-text/P08b-interim-concern-text: web 0.5.2 changes only concernText() (issue 1860)", () => {
+  // The 0.5.2 review branch's diff from web-v0.5.1, as `git diff --no-renames --unified=0` prints it.
+  const PASS = [
+    "diff --git a/frontend/package.json b/frontend/package.json",
+    "index ab4e7fa56..89a825dc1 100644",
+    "--- a/frontend/package.json",
+    "+++ b/frontend/package.json",
+    "@@ -3 +3 @@",
+    '-  "version": "0.5.1",',
+    '+  "version": "0.5.2",',
+    "diff --git a/frontend/public/assets/js/app/alpine/views/admin/swarm-session.js b/frontend/public/assets/js/app/alpine/views/admin/swarm-session.js",
+    "--- a/frontend/public/assets/js/app/alpine/views/admin/swarm-session.js",
+    "+++ b/frontend/public/assets/js/app/alpine/views/admin/swarm-session.js",
+    "@@ -43,0 +44 @@",
+    '+import { concernText } from "../../../lib/judgements.js";',
+    "@@ -105,0 +107 @@",
+    "+    concernText,",
+    `diff --git a/${READER_FILE} b/${READER_FILE}`,
+    `--- a/${READER_FILE}`,
+    `+++ b/${READER_FILE}`,
+    "@@ -207,0 +208,12 @@",
+    "+/**",
+    "+ * A concern's words, whichever shape it was stored in.",
+    "+ */",
+    "+export function concernText(c) {",
+    '+  const text = c !== null && typeof c === "object" ? c.text : c;',
+    '+  return String(text ?? "").trim();',
+    "+}",
+    "@@ -226 +238 @@",
+    '-    .map((c) => String(c ?? "").trim())',
+    "+    .map(concernText)",
+    "diff --git a/frontend/public/views/admin/swarm-session.html b/frontend/public/views/admin/swarm-session.html",
+    "--- a/frontend/public/views/admin/swarm-session.html",
+    "+++ b/frontend/public/views/admin/swarm-session.html",
+    "@@ -186 +186 @@",
+    '-  <template x-for="c in concerns" :key="c"><li x-text="c"></li></template>',
+    '+  <template x-for="(c, ci) in concerns" :key="ci"><li x-text="concernText(c)"></li></template>',
+    "diff --git a/frontend/test/unit.list b/frontend/test/unit.list",
+    "--- a/frontend/test/unit.list",
+    "+++ b/frontend/test/unit.list",
+    "@@ -43,0 +44 @@",
+    "+scripts/tests/unit/judgements-cutover-shapes.test.ts",
+    "diff --git a/scripts/tests/unit/judgements-cutover-shapes.test.ts b/scripts/tests/unit/judgements-cutover-shapes.test.ts",
+    "new file mode 100644",
+    "--- /dev/null",
+    "+++ b/scripts/tests/unit/judgements-cutover-shapes.test.ts",
+    "@@ -0,0 +1,2 @@",
+    '+import { test } from "bun:test";',
+    "+test.todo(\"anything\");",
+    "",
+  ].join("\n");
+  const without = (path: string) => parseDiff(PASS).filter((f) => f.path !== path);
+
+  test("the review branch's diff passes: the version line, the reader, concernText call sites and tests", () => {
+    expect(BASE_TAG).toBe("web-v0.5.1");
+    expect(INTERIM_VERSION).toBe("0.5.2");
+    const files = parseDiff(PASS);
+    expect(files.map((f) => f.path)).toEqual([
+      "frontend/package.json",
+      "frontend/public/assets/js/app/alpine/views/admin/swarm-session.js",
+      READER_FILE,
+      "frontend/public/views/admin/swarm-session.html",
+      "frontend/test/unit.list",
+      "scripts/tests/unit/judgements-cutover-shapes.test.ts",
+    ]);
+    expect(files.find((f) => f.path === "scripts/tests/unit/judgements-cutover-shapes.test.ts")!.status).toBe("added");
+    expect(interimDiffProblems(files)).toEqual([]);
+  });
+  test("refuses a head that is still 0.5.1, or names another version, or changes more of the manifest", () => {
+    expect(interimDiffProblems(without("frontend/package.json")).join()).toContain("frontend/package.json is unchanged");
+    expect(interimDiffProblems(parseDiff(PASS.replace('+  "version": "0.5.2",', '+  "version": "0.5.3",'))).join()).toContain("names version 0.5.3, not 0.5.2");
+    expect(interimDiffProblems(parseDiff(PASS.replace('+  "version": "0.5.2",', '+  "version": "0.5.2",\n+  "apiRange": "^0.6.0",'))).join()).toContain("changes more than its version line");
+  });
+  test("refuses a head without the reader", () => {
+    expect(interimDiffProblems(without(READER_FILE)).join()).toContain("does not gain export function concernText(");
+  });
+  test("refuses a view line that is not a concernText call site, and a view that loses lines", () => {
+    const extra = PASS.replace("+    concernText,", "+    concernText,\n+    showVaultPage: true,");
+    expect(interimDiffProblems(parseDiff(extra)).join()).toContain("swarm-session.js adds 1 line(s) that do not mention concernText");
+    const lost = PASS.replace("@@ -105,0 +107 @@", "@@ -104,3 +107 @@\n-    error: null,\n-    fmtUtc,\n-    fmtLocal,");
+    expect(interimDiffProblems(parseDiff(lost)).join()).toContain("removes 3 line(s) and adds 2");
+  });
+  test("refuses any other file, and a deletion outside the tests", () => {
+    const other = `${PASS}diff --git a/backend/src/swarm/judge.ts b/backend/src/swarm/judge.ts\n--- a/backend/src/swarm/judge.ts\n+++ b/backend/src/swarm/judge.ts\n@@ -1 +1 @@\n-a\n+concernText\n`;
+    expect(interimDiffProblems(parseDiff(other)).join()).toContain("backend/src/swarm/judge.ts changes");
+    const css = `${PASS}diff --git a/frontend/public/assets/css/app.css b/frontend/public/assets/css/app.css\n--- a/frontend/public/assets/css/app.css\n+++ b/frontend/public/assets/css/app.css\n@@ -1 +1 @@\n-a\n+b\n`;
+    expect(interimDiffProblems(parseDiff(css)).join()).toContain("app.css changes");
+    const gone = `${PASS}diff --git a/frontend/public/views/swarm/vault.html b/frontend/public/views/swarm/vault.html\ndeleted file mode 100644\n--- a/frontend/public/views/swarm/vault.html\n+++ /dev/null\n@@ -1 +0,0 @@\n-concernText\n`;
+    expect(interimDiffProblems(parseDiff(gone)).join()).toContain("vault.html is deleted");
+    const testGone = `${PASS}diff --git a/scripts/tests/unit/old.test.ts b/scripts/tests/unit/old.test.ts\ndeleted file mode 100644\n--- a/scripts/tests/unit/old.test.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n`;
+    expect(interimDiffProblems(parseDiff(testGone))).toEqual([]);
+  });
+});
+
 describe("Q34a-analytics-load-check (issue 1829, PR 1858)", () => {
   const row = (route: string, count: number, saturated = 0) => ({ route, count, p50Ms: 6000, p95Ms: 6000, maxMs: count ? 6900 : 0, saturated, gates: [] });
   const receipt = (rows: unknown[], over: Record<string, unknown> = {}) => ({ step: "analytics-load-check", window: { since: "2026-12-14T00:15:00Z", until: "2026-12-14T00:40:00Z" }, rows, problems: [], ok: true, ...over });
@@ -353,11 +448,11 @@ describe("the v0.13.0 runbook's scope and added steps (issue 1860)", () => {
     const template = new Set(loadTemplate().steps.map((s) => s.id));
     const added = rb.steps.filter((s) => !template.has(s.id));
     expect(added.map((s) => s.id)).toEqual([
-      "Q13b-interim-site-bundle", "Q16a-csvb-install", "Q16b-server-image-build", "Q21a-interim-site-bundle-deploy", "Q21b-interim-site-check",
+      "Q13b-interim-concern-text", "Q13c-interim-site-bundle", "Q16a-csvb-install", "Q16b-server-image-build", "Q21a-interim-site-bundle-deploy", "Q21b-interim-site-check",
       "Q34a-analytics-load-check",
       "Q38-api-contract", "Q39-flow-settlement", "Q40-judge-concerns", "Q41-collecting-session", "Q42-model-portfolio-only", "Q43-allocation-target-changes",
       "Q44-member-holdings", "Q45-vault-routes", "Q46-paper-track-record",
-      "P08b-interim-site-bundle",
+      "P08b-interim-concern-text", "P08c-interim-site-bundle",
       "C03a-csvb-install", "C03b-server-image-build", "C09a-interim-site-bundle-deploy", "C09b-interim-site-check",
       "C26-api-contract", "C27-flow-settlement", "C28-judge-concerns", "C29-collecting-session", "C30-model-portfolio-only", "C31-allocation-target-changes",
       "C32-member-holdings", "C33-vault-routes", "C34-paper-track-record",
@@ -376,7 +471,7 @@ describe("the v0.13.0 runbook's scope and added steps (issue 1860)", () => {
     for (const f of files) expect(thisFile + flowTest, f).toContain(`version-checks/v0.13.0/${f}`);
   });
   test("every check through the public origin waits for the release's own site check", () => {
-    for (const s of rb.steps.filter((x) => x.added === "v0.13.0" && x.cmds[0]?.includes("--origin") && x.cmds[0]?.includes("scripts/release/version-check.ts") && x.id !== "Q34a-analytics-load-check")) {
+    for (const s of rb.steps.filter((x) => x.added === "v0.13.0" && x.cmds[0]?.includes("--origin") && x.cmds[0]?.includes("scripts/release/version-check.ts") && x.id !== "Q34a-analytics-load-check" && !x.id.endsWith("-interim-concern-text"))) {
       expect(s.after, s.id).toContain(s.phase === "qa" ? "Q24c-site-check" : "C12c-site-check");
     }
   });
