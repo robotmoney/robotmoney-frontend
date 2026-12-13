@@ -38,8 +38,10 @@ test("isReplayedSlot: the flat convenience boolean matches classifySlot's on-tim
   const yesterday = new Date(NOW.getTime() - 3 * 86_400_000).toISOString();
   expect(isReplayedSlot({ slotAt: yesterday }, NOW)).toBe(true);
   const earlierToday = new Date("2026-08-10T00:05:00Z").toISOString();
-  // Same-bucket-catchup is STILL "replayed" under the flat boolean — vault/
-  // projects-daily (no provenance column to tag distinctly) intentionally
-  // stay conservative and decline any replay, same-bucket or not.
+  // Same-bucket-catchup is STILL "replayed" under the flat boolean — vault
+  // (no provenance column to tag distinctly) intentionally stays
+  // conservative and declines any replay, same-bucket or not.
+  // projects.snapshot_daily no longer uses this boolean: it declines only a
+  // past-bucket slot (issue 1361).
   expect(isReplayedSlot({ slotAt: earlierToday }, NOW)).toBe(true);
 });
