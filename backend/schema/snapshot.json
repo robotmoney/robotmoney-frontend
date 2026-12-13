@@ -145,7 +145,8 @@
     "0141_only_model_portfolio_convenes.sql",
     "0142_allocation_bucket_switch_date.sql",
     "0143_flow_vault_samples.sql",
-    "0144_model_portfolio_operator_notes.sql"
+    "0144_model_portfolio_operator_notes.sql",
+    "0145_lobster_coins_liquidity.sql"
   ],
   "exclusions": {
     "roles": [
@@ -158,7 +159,7 @@
       "plpgsql"
     ]
   },
-  "contentHash": "36c720ebd11390a14683ff1be348fc1bd8e6e0a09ed35d0ad20d7675a3f6f785",
+  "contentHash": "a6cb1f699608e573c26bda5ae6b1b91b61b2bb771637d59d98820575125650fc",
   "fingerprint": {
     "column public.admin_credential.claimed_at": {
       "type": "timestamp with time zone",
@@ -1698,6 +1699,10 @@
       "type": "boolean",
       "notnull": "yes",
       "default": "true"
+    },
+    "column public.lobster_coins.liquidity_usd": {
+      "type": "numeric",
+      "notnull": "no"
     },
     "column public.lobster_coins.logo_url": {
       "type": "text",
