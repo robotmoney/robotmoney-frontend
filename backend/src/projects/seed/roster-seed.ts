@@ -13,7 +13,7 @@
 // DiscoveredProject/DiscoveredAgent/DiscoveredCoin/DiscoveredWallet/
 // DiscoveredVault shape in ../access/data-source.ts. Every VOLATILE metric
 // (market cap, FDV, 24h %, wallet USD balance, vault TVL, revenue) is fetched
-// LIVE elsewhere in live-source.ts (coinGeckoMarkets/dexScreenerToken/
+// LIVE elsewhere in live-source.ts (coinGeckoMarkets/dexScreenerTokens/
 // vaultErc4626Read/walletBalanceUsd) and is NEVER baked into this seed as a
 // point-in-time snapshot masquerading as current data.
 //

@@ -72,6 +72,10 @@ export class PermanentVaultReadError extends Error {
   override name = "PermanentVaultReadError";
 }
 
+// DexScreener /tokens/v1/<chain>/<addresses> takes at most 30 addresses per
+// request (DexScreener openapi-spec.yml; 31 answers 400).
+export const DEXSCREENER_MAX_ADDRESSES = 30;
+
 export interface Erc4626Read {
   totalAssetsRaw: string;
   decimals: number;
@@ -93,7 +97,11 @@ export interface ProjectsDataSource {
   // Market bucket: CoinGecko markets batch (listed coins) + DexScreener token
   // pairs (on-chain-only coins and Virtuals revenue).
   coinGeckoMarkets(ids: string[]): Promise<CoinGeckoMarketRow[]>;
-  dexScreenerToken(address: string): Promise<DexPayload>;
+  // DexScreener pairs for up to DEXSCREENER_MAX_ADDRESSES tokens on one chain
+  // in one request (issue 1810), all pairs in one list. More addresses throw
+  // before any request. Callers split the work and assign each pair to its
+  // token with dexScreenerPairsByToken (worker/handlers/projects.ts).
+  dexScreenerTokens(chain: string, addresses: string[]): Promise<DexPayload>;
   // Vault bucket: ERC-4626 totalAssets()/decimals + underlying USD price.
   vaultErc4626Read(vaultAddress: string, chain: string): Promise<Erc4626Read>;
   // Wallet bucket: whether this source has a live read path for the wallet at

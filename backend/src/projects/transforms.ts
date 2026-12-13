@@ -90,6 +90,37 @@ export function dexScreenerBest(
   };
 }
 
+// ── DexScreener batching (issue 1810) ────────────────────────────────────────
+// The token addresses to request, deduplicated ignoring case (first spelling
+// kept, empty dropped) and split into requests of at most `size` addresses.
+export function dexAddressChunks(addresses: readonly string[], size: number): string[][] {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const a of addresses) {
+    const key = a.toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    unique.push(a);
+  }
+  const chunks: string[][] = [];
+  for (let i = 0; i < unique.length; i += size) chunks.push(unique.slice(i, i + size));
+  return chunks;
+}
+
+// Each pair belongs to the requested token equal to its baseToken.address,
+// ignoring case, on the requested chain. A pair whose base token was not
+// requested (the token is only the quote side) or that sits on another chain is
+// discarded. Keyed by the LOWERCASED address; every requested address is present,
+// with an empty list when no pair was assigned.
+export function assignDexPairs(requested: readonly string[], pairs: readonly DexPair[], chain: string): Map<string, DexPayload> {
+  const out = new Map<string, DexPayload>(requested.map((a) => [a.toLowerCase(), { pairs: [] }]));
+  for (const p of pairs) {
+    if (p?.chainId !== chain) continue;
+    out.get((p.baseToken?.address ?? "").toLowerCase())?.pairs?.push(p);
+  }
+  return out;
+}
+
 // Directory aggregation the projection applies over a project's coins.
 export function maxAcross<T>(rows: T[], pick: (r: T) => number | null | undefined): number {
   return Math.max(0, ...rows.map((r) => pick(r) ?? 0));

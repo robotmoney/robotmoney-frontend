@@ -27,7 +27,7 @@ export function failingSource(prefix: string): ProjectsDataSource {
       return structuredClone(DISCOVERY_DATASET).map((p) => ({ ...p, slug: `${prefix}-${p.slug}` }));
     },
     coinGeckoMarkets: boom,
-    dexScreenerToken: boom,
+    dexScreenerTokens: boom,
     vaultErc4626Read: boom,
     supportsWallet: () => true,
     walletBalanceUsd: boom,

@@ -1,7 +1,7 @@
 // Live provider drift test for the projects pipelines (issue #87). Hits the two
 // NEW keyless HTTP providers the ported pipelines added — CoinGecko
-// /coins/markets (refresh-lobster-coins) and DexScreener /tokens
-// (refresh-lobster-coins + sync-agent-revenue-virtuals) — and asserts the shape
+// /coins/markets (refresh-lobster-coins) and DexScreener /tokens/v1, batched
+// (refresh-lobster-coins + sync-agent-revenue-virtuals, issue 1810) — and asserts the shape
 // the transforms depend on is still present, FAILING LOUDLY on real drift.
 //
 // Gating: runs ONLY when RUN_LIVE_FETCHERS=1 (nightly-fetchers.yml), NOT plain
@@ -11,7 +11,7 @@
 // already swept by tests/vault-rpc-live.test.ts, so it needs no new entry here.
 import { test, expect } from "bun:test";
 import { liveProjectsDataSource } from "../src/projects/access/live-source.ts";
-import { coinGeckoFields, dexScreenerBest } from "../src/projects/transforms.ts";
+import { assignDexPairs, coinGeckoFields, dexScreenerBest } from "../src/projects/transforms.ts";
 
 const LIVE = process.env.RUN_LIVE_FETCHERS === "1";
 const t = LIVE ? test : test.skip;
@@ -44,8 +44,9 @@ if (!LIVE) {
   });
 }
 
-// USDC on Base — a permanent, high-liquidity token that will always have pairs.
+// USDC and WETH on Base — permanent, high-liquidity tokens that will always have pairs.
 const USDC_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
+const WETH_BASE = "0x4200000000000000000000000000000000000006";
 
 t("CoinGecko /coins/markets returns the fields refresh-lobster-coins reads", async () => {
   const rows = await liveProjectsDataSource.coinGeckoMarkets(["ethereum"]);
@@ -55,10 +56,13 @@ t("CoinGecko /coins/markets returns the fields refresh-lobster-coins reads", asy
   expect(f.price_usd).toBeGreaterThan(0);
 }, 30_000);
 
-t("DexScreener /tokens returns base-token pairs dexScreenerBest can select", async () => {
-  const payload = await liveProjectsDataSource.dexScreenerToken(USDC_BASE);
-  expect((payload.pairs ?? []).length).toBeGreaterThan(0);
-  const res = dexScreenerBest(payload, { contract_address: USDC_BASE, chain: "base" });
-  // USDC is deep-liquidity on Base, so a base-token pair must clear the floor.
-  expect(res.status).toBe("ok");
+t("DexScreener /tokens/v1 returns a base-token pair per requested token that dexScreenerBest can select", async () => {
+  const payload = await liveProjectsDataSource.dexScreenerTokens("base", [USDC_BASE, WETH_BASE]);
+  const byToken = assignDexPairs([USDC_BASE, WETH_BASE], payload.pairs ?? [], "base");
+  for (const token of [USDC_BASE, WETH_BASE]) {
+    const own = byToken.get(token)!;
+    expect((own.pairs ?? []).length).toBeGreaterThan(0);
+    // Both are deep-liquidity on Base, so the assigned pair must clear the floor.
+    expect(dexScreenerBest(own, { contract_address: token, chain: "base" }).status).toBe("ok");
+  }
 }, 30_000);
