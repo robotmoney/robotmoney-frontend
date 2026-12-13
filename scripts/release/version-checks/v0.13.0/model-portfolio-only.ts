@@ -17,7 +17,7 @@ import { type Db, jsonOf, ledgerHas, ledgerProblems, lit, readLedger } from "./_
 
 export const MIGRATION = "0141_only_model_portfolio_convenes.sql";
 export const NOTES_MIGRATION = "0144_model_portfolio_operator_notes.sql";
-export const MODEL_PORTFOLIO = "robotmoney-allocation";
+export const PORTFOLIO_SUBJECT = "robotmoney-allocation";
 export const RETIRED = ["robotmoney-vault", "robotmoney-treasury", "woon"] as const;
 /** 0144's notes, verbatim. */
 export const OPERATOR_NOTES = [
@@ -42,10 +42,10 @@ export interface PortfolioRead {
 export function portfolioProblems(r: PortfolioRead, sessions: { status: number; text: string }): string[] {
   const out = ledgerProblems(r.ledger, [MIGRATION, NOTES_MIGRATION]);
   for (const id of RETIRED) if (r.statuses[id] === "active") out.push(`${id} is still active: 0141 retires it`);
-  if (r.statuses[MODEL_PORTFOLIO] !== "active") out.push(`${MODEL_PORTFOLIO} is ${r.statuses[MODEL_PORTFOLIO] ?? "absent"}, not active`);
+  if (r.statuses[PORTFOLIO_SUBJECT] !== "active") out.push(`${PORTFOLIO_SUBJECT} is ${r.statuses[PORTFOLIO_SUBJECT] ?? "absent"}, not active`);
   for (const s of r.lateSessions) out.push(`a retired subject opened a session after 0141: ${s}`);
-  if (JSON.stringify(r.notes) !== JSON.stringify(OPERATOR_NOTES)) out.push(`${MODEL_PORTFOLIO}'s structural_notes are not 0144's four notes: ${JSON.stringify(r.notes)}`);
-  const where = `GET /api/swarm/sessions?subject=${MODEL_PORTFOLIO}`;
+  if (JSON.stringify(r.notes) !== JSON.stringify(OPERATOR_NOTES)) out.push(`${PORTFOLIO_SUBJECT}'s structural_notes are not 0144's four notes: ${JSON.stringify(r.notes)}`);
+  const where = `GET /api/swarm/sessions?subject=${PORTFOLIO_SUBJECT}`;
   const body = sessions.status === 200 ? jsonOf<Record<string, unknown>>(sessions.text) : null;
   if (sessions.status !== 200) out.push(`${where} answered ${sessions.status}, not 200`);
   else if (body === null) out.push(`${where} is not JSON`);
@@ -53,14 +53,14 @@ export function portfolioProblems(r: PortfolioRead, sessions: { status: number; 
   else {
     const got = body.subjectNextSessionAt;
     const same = got === null ? r.nextClose === null : typeof got === "string" && r.nextClose !== null && Date.parse(got) === Date.parse(r.nextClose);
-    if (!same) out.push(`${where} reports subjectNextSessionAt ${JSON.stringify(got)}, the earliest collecting window of ${MODEL_PORTFOLIO} closes at ${r.nextClose ?? "(none)"}`);
+    if (!same) out.push(`${where} reports subjectNextSessionAt ${JSON.stringify(got)}, the earliest collecting window of ${PORTFOLIO_SUBJECT} closes at ${r.nextClose ?? "(none)"}`);
   }
   return out;
 }
 
 export async function readPortfolio(db: Db): Promise<PortfolioRead> {
   const ledger = await readLedger(db);
-  const ids = [MODEL_PORTFOLIO, ...RETIRED].map(lit).join(", ");
+  const ids = [PORTFOLIO_SUBJECT, ...RETIRED].map(lit).join(", ");
   const subjects = await db.query<{ id: string; status: string; notes: unknown }>(`SELECT id, status, structural_notes AS notes FROM swarm_subjects WHERE id IN (${ids})`);
   const statuses = Object.fromEntries(subjects.map((s) => [s.id, s.status]));
   const name = ledgerHas(ledger, MIGRATION) ? (ledger.includes(MIGRATION) ? MIGRATION : MIGRATION.replace(/\.sql$/, "")) : null;
@@ -72,13 +72,13 @@ export async function readPortfolio(db: Db): Promise<PortfolioRead> {
   );
   const [next] = await db.query<{ at: string | null }>(
     `SELECT to_char(min(window_closes_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS at FROM swarm_sessions
-      WHERE subject_id = ${lit(MODEL_PORTFOLIO)} AND state = 'collecting' AND window_closes_at IS NOT NULL`,
+      WHERE subject_id = ${lit(PORTFOLIO_SUBJECT)} AND state = 'collecting' AND window_closes_at IS NOT NULL`,
   );
-  return { ledger, statuses, lateSessions: late.map((l) => `${l.subject} ${l.id}`), notes: subjects.find((s) => s.id === MODEL_PORTFOLIO)?.notes ?? null, nextClose: next?.at ?? null };
+  return { ledger, statuses, lateSessions: late.map((l) => `${l.subject} ${l.id}`), notes: subjects.find((s) => s.id === PORTFOLIO_SUBJECT)?.notes ?? null, nextClose: next?.at ?? null };
 }
 
 export default (async (ctx) => {
   const read = await readPortfolio(await ctx.db());
-  const sessions = await ctx.http(`/api/swarm/sessions?subject=${MODEL_PORTFOLIO}&limit=1&rm-v0130-portfolio=${Date.now()}`);
+  const sessions = await ctx.http(`/api/swarm/sessions?subject=${PORTFOLIO_SUBJECT}&limit=1&rm-v0130-portfolio=${Date.now()}`);
   return { found: { recorded: read.ledger.filter((m) => m.startsWith("0141") || m.startsWith("0144")), statuses: read.statuses, lateSessions: read.lateSessions, nextClose: read.nextClose, sessionsStatus: sessions.status }, problems: portfolioProblems(read, sessions) };
 }) satisfies VersionCheck;
