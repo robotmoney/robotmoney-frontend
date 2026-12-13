@@ -282,7 +282,7 @@ describe("Q44-regime-frozen/C32-regime-frozen (1646, issue 1182 release evidence
 
 describe("the first rollout's steps: the bundle is built on stage and production deploys only the stage-passed bytes", () => {
   const deployed: StageDeploy = { release: "v0.9.0", runTs: "20261115T000000Z", commit: "a".repeat(40), sha256: SHA, file: "/x/robotmoney-web-0.1.0-aaaaaaa.tar.gz", at: "t" };
-  const passed = { status: "passed" as const, tree: "T", commit: "b".repeat(40), commits: [{ commit: "a".repeat(40), tree: "T0", goSha256: "", fromStep: "", at: "" }, { commit: "b".repeat(40), tree: "T", goSha256: "", fromStep: "", at: "" }] };
+  const passed = { status: "passed" as const, tree: "T", commit: "b".repeat(40), commits: [{ commit: "a".repeat(40), tree: "T0", goSha256: "", fromStep: "", at: "" }, { commit: "b".repeat(40), tree: "T", goSha256: "", fromStep: "", at: "" }], steps: { "Q24c-site-check": { status: "ok" as const } } };
   test("production may deploy the bundle a passed stage run of the same tree deployed, with its digest unchanged", () => {
     expect(productionBundleProblems(deployed, passed, "T", SHA)).toEqual([]);
   });

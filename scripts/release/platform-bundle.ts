@@ -25,10 +25,12 @@
 //   scripts/static-assembly.sh, scripts/lib/web-bundle.ts pack and sign with ~/.ssh/robotmoney-web-bundle),
 //   verifies it against the commit's own website-server/allowed-signers and records its digest. A bundle
 //   already built for the same commit that still verifies is kept (a rerun). PRODUCTION: builds nothing. It
-//   refuses unless the store holds the bundle stage deployed, in a stage run that PASSED, whose tree equals
-//   the production commit's tree, and whose bytes still hash to the recorded digest and verify. So production
-//   deploys the stage-passed bytes or nothing (R13).
-// deploy. Resolves the same bundle (re-reading its sha256 just before the send), then runs
+//   refuses unless the store holds the bundle stage deployed, in a stage run that PASSED with Q24c-site-check
+//   recorded `ok` (an accepted failure is not a pass), whose tree equals the production commit's tree, whose
+//   bytes still hash to the recorded digest and verify, and whose web version the control machine's image
+//   journal for the stage instance (targets/stage.json) shows no rollback of. So production deploys the
+//   stage-passed bytes or nothing (R13). Every production mode resolves the bundle this way.
+// deploy. Resolves the same bundle (deploySite re-reads its sha256 just before the send), then runs
 //   `bun run smoke:web --host <h> --instance <i> --bundle <file> --server-image robotmoney-website-server:<i> --origin <o>`,
 //   the command a web release's W05 and W10 run. On a host's first rollout smoke:web keeps the nginx
 //   container, stopped, as `<name>-first-rollout`, the rollback target (§4). The same bundle already serving
@@ -38,8 +40,13 @@
 // check. The live check's checks 1 to 5 (§5.2, ./web-served.ts) against the deployed bundle: /version.json,
 //   the container's labels and health, the served bytes upstream of Cloudflare, the header table and the
 //   sitemap. Check 6 (unchanged api and workers) does not apply: a platform release restarts them on
-//   purpose. On any failure it runs `bun run smoke:web --rollback`, reads /version.json again, prints what
-//   now serves and exits 1.
+//   purpose. A read through the origin or upstream that throws or answers 5xx is retried up to 3 tries, 5 s
+//   apart, under a 60 s retry budget for the whole check; a 4xx or any mismatch fails at once. On any failure
+//   it reads the running website-server's labels again: only when they name this bundle's web-vA.B.C tag and
+//   sha256 does it run `bun run smoke:web --rollback` (once), read /version.json again, print what now serves
+//   and exit 1. Otherwise the site is not this bundle (a deploy that never swapped, a rollback already run): a
+//   rollback would move it onto another bundle, so it prints REFUSE with the labels it found and what
+//   /version.json reports, runs nothing and exits 1.
 // tag. PRODUCTION: creates web/releases-A.B.x at the rc commit (done when it already sits there, refused at
 //   any other commit, never a force push), then runs checkWebTag, pushes the annotated tag web-vA.B.C at the
 //   rc commit and waits for web-tag-guard.yml to pass for it. The tag is never moved or deleted.
@@ -55,14 +62,14 @@ import { checkWebTag, WEB_MANIFEST, WEB_TAG_PREFIX } from "../check-web-tag.ts";
 import { packBundle, signBundle, verifyBundle } from "../lib/web-bundle.ts";
 import { BUNDLE_MANIFEST_FILENAME, parseBundleFileName, parseBundleManifest, type BundleManifest } from "../lib/web-bundle-manifest.ts";
 import { sshHost } from "../lib/website-host.ts";
-import { journalRoot, type RunJournal } from "./journal.ts";
+import { journalRoot, type RunJournal, type StepStatus } from "./journal.ts";
 import { poll, type ExecResult } from "./sdk-release-lib.ts";
 import { loadTarget } from "./target.ts";
 import { WEB_SIGNING_KEY } from "./web-release.ts";
 import { stateRoot } from "../lib/smoke-state.ts";
 import {
   envCommand, imageJournal, imageReceiptDir, readHostWeb, readTagGuard, remoteWebTags, rollbackArgv, runTagStep, serverImageOf, wasRolledBack, webBranchOf, webTargetOf,
-  type Deps, type WebTarget,
+  type Deps, type HostWeb, type WebTarget,
 } from "./web-release-lib.ts";
 import { healthProblems, labelProblems, loopbackPortOf, pageProblems, readServedVersion, servedBundleProblems, servedFiles, settledHostWeb } from "./web-served.ts";
 
@@ -90,23 +97,33 @@ export interface StageDeploy {
 /** The store of one release's bundle on the control machine. */
 export const storeDir = (release: string, root: string = journalRoot()): string => join(root, "bundles", release);
 
+/** What production reads of the stage run that deployed the bundle: its status, tree, commits and step records. */
+export type StageRun = Pick<RunJournal, "status" | "tree" | "commit" | "commits"> & { readonly steps?: Readonly<Record<string, { readonly status: StepStatus }>> };
+
+/** The stage step whose `ok` proves the bundle served on stage and was never rolled back there. */
+const STAGE_SITE_CHECK = "Q24c-site-check";
+
 /**
  * PURE. Why production must not deploy the stage bundle; empty when it may. `run` is the stage run the
  * record names (undefined when its run.json could not be read); `prodTree` is the production commit's tree;
- * `actualSha` the bundle file's sha256 now (null when the file is missing).
+ * `actualSha` the bundle file's sha256 now (null when the file is missing); `stageSpent` the stage instance's
+ * spentProblem for the bundle's version (undefined when stage never rolled it back).
  */
-export function productionBundleProblems(deployed: StageDeploy | undefined, run: Pick<RunJournal, "status" | "tree" | "commit" | "commits"> | undefined, prodTree: string, actualSha: string | null): string[] {
+export function productionBundleProblems(deployed: StageDeploy | undefined, run: StageRun | undefined, prodTree: string, actualSha: string | null, stageSpent?: string): string[] {
   if (deployed === undefined) return ["no stage-deploy.json: stage has not deployed a bundle for this release, so production has nothing it may deploy"];
   const out: string[] = [];
   if (run === undefined) out.push(`the stage run ${deployed.runTs} that deployed the bundle has no readable run.json`);
   else {
     if (run.status !== "passed") out.push(`the stage run ${deployed.runTs} that deployed the bundle is ${run.status}, not passed`);
+    const check = run.steps?.[STAGE_SITE_CHECK]?.status;
+    if (check !== "ok") out.push(`the stage run ${deployed.runTs} recorded ${STAGE_SITE_CHECK} as ${check ?? "(no record)"}, not ok: production gets only a bundle stage's live check passed`);
     if (run.tree !== prodTree) out.push(`the stage run ${deployed.runTs} passed tree ${run.tree ?? "(none)"}, not the production commit's tree ${prodTree}`);
     const commits = new Set([run.commit, ...(run.commits ?? []).map((c) => c.commit)]);
     if (!commits.has(deployed.commit)) out.push(`the bundle was built at ${deployed.commit}, a commit the stage run ${deployed.runTs} never ran at`);
   }
   if (actualSha === null) out.push(`the stage-deployed bundle ${deployed.file} is gone from the store`);
   else if (actualSha !== deployed.sha256) out.push(`the bundle's sha256 is ${actualSha}, not the stage-passed digest ${deployed.sha256}`);
+  if (stageSpent !== undefined) out.push(stageSpent);
   return out;
 }
 
@@ -118,6 +135,9 @@ export function deployArgv(host: string, instance: string, bundle: string, origi
 const sha256Of = (path: string): string | null => (existsSync(path) ? createHash("sha256").update(readFileSync(path)).digest("hex") : null);
 const readJson = <T>(path: string): T | undefined => {
   try { return JSON.parse(readFileSync(path, "utf8")) as T; } catch { return undefined; }
+};
+const fileText = (path: string): string | undefined => {
+  try { return readFileSync(path, "utf8"); } catch { return undefined; }
 };
 const capture = (cmd: string, args: readonly string[], cwd?: string): ExecResult => {
   const r = spawnSync(cmd, [...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, cwd });
@@ -284,7 +304,13 @@ function stagePassed(release: string, commit: string): { file: string; sha256: s
   const deployed = readJson<StageDeploy>(join(dir, "stage-deploy.json"));
   const journal = deployed ? readJson<RunJournal>(join(journalRoot(), "stage", deployed.runTs, "run.json")) : undefined;
   const prodTree = git(["rev-parse", `${commit}^{tree}`]);
-  const problems = productionBundleProblems(deployed, journal, prodTree, deployed ? sha256Of(deployed.file) : null);
+  // The stage instance's image journal on this control machine: a version stage rolled back never reaches production.
+  const id = deployed ? parseBundleFileName(basename(deployed.file)) : null;
+  const stage = webTargetOf(loadTarget(join(import.meta.dir, "targets", "stage.json")));
+  const stageSpent = deployed === undefined ? undefined
+    : id === null ? `${deployed.file} is not a bundle file name, so stage's image journal cannot be read for its version`
+    : spentProblem(stage, id.version, stateRoot(process.env), { readFile: fileText });
+  const problems = productionBundleProblems(deployed, journal, prodTree, deployed ? sha256Of(deployed.file) : null, stageSpent);
   if (problems.length > 0 || deployed === undefined) return { problems };
   const v = verifyAt(deployed.file, commit);
   if (!v.ok) return { problems: [`the stage-passed bundle fails verification against the production commit's allowed-signers: ${v.reason}`] };
@@ -352,8 +378,37 @@ async function upstreamProblems(t: WebTarget, container: string, b: CheckBundle,
   }
 }
 
-/** Every way the site is not the deployed bundle (checks 1 to 5); empty when it is. */
-export async function siteCheckProblems(t: WebTarget, b: CheckBundle, deps: CheckDeps): Promise<string[]> {
+/** How often the live check tries a read that throws or answers 5xx, how long it waits between tries, and the most it waits in all. */
+export const READ_TRIES = 3;
+export const READ_RETRY_MS = 5_000;
+export const READ_RETRY_BUDGET_MS = 60_000;
+
+/**
+ * `deps` with http and httpBytes retried: a read that throws or answers 5xx is tried up to READ_TRIES times,
+ * READ_RETRY_MS apart, while the waits of every read through the returned deps stay within READ_RETRY_BUDGET_MS.
+ * Any other answer (a 4xx included) returns at once; the last try's throw or 5xx is the read's result.
+ */
+export function retryingReads<D extends Pick<Deps, "http" | "httpBytes" | "sleep">>(deps: D): D {
+  let slept = 0;
+  const retried = async <R extends { readonly status: number }>(read: () => Promise<R>): Promise<R> => {
+    for (let tries = 1; ; tries++) {
+      const last = tries >= READ_TRIES || slept + READ_RETRY_MS > READ_RETRY_BUDGET_MS;
+      try {
+        const r = await read();
+        if (r.status < 500 || last) return r;
+      } catch (e) {
+        if (last) throw e;
+      }
+      slept += READ_RETRY_MS;
+      await deps.sleep(READ_RETRY_MS);
+    }
+  };
+  return { ...deps, http: (url: string) => retried(() => deps.http(url)), httpBytes: (url: string) => retried(() => deps.httpBytes(url)) };
+}
+
+/** Every way the site is not the deployed bundle (checks 1 to 5); empty when it is. Reads are retried (retryingReads), one budget for the whole check. */
+export async function siteCheckProblems(t: WebTarget, b: CheckBundle, checkDeps: CheckDeps): Promise<string[]> {
+  const deps = retryingReads(checkDeps);
   const out: string[] = [];
   const tag = `${WEB_TAG_PREFIX}${b.version}`;
   // 1. /version.json through the origin.
@@ -375,8 +430,23 @@ export async function siteCheckProblems(t: WebTarget, b: CheckBundle, deps: Chec
 }
 
 /**
+ * PURE. Why the site must not be rolled back after a failed check; undefined when it may. A rollback swaps the
+ * `-previous` image on, so it is safe only when the running website-server is this bundle: a container runs and
+ * its labels name the bundle's web-vA.B.C tag and its sha256. Any other site (a deploy that never swapped, a
+ * rollback already run) would move onto some other bundle.
+ */
+export function rollbackRefusal(t: Pick<WebTarget, "host" | "instance">, b: Pick<CheckBundle, "version" | "sha256">, read: { web: HostWeb } | { error: string }): string | undefined {
+  const tag = `${WEB_TAG_PREFIX}${b.version}`;
+  if ("error" in read) return `the running website-server's labels could not be read (${read.error}), so it may not be ${tag}: nothing is rolled back`;
+  if (read.web.container === undefined) return `no website-server runs for ${t.instance} on ${t.host}, so none is ${tag}: nothing is rolled back`;
+  if (read.web.tag === tag && read.web.digest === b.sha256) return undefined;
+  return `the running website-server is not ${tag} with sha256 ${b.sha256}: its labels name ${read.web.tag ?? "(no tag)"}, sha256 ${read.web.digest ?? "(no digest)"}; a rollback would move the site onto another bundle, so nothing is rolled back`;
+}
+
+/**
  * The check step: 0 when checks 1 to 5 pass; otherwise roll the site back once, report what serves and return 1.
- * A version the image journal shows rolled back refuses first and rolls nothing back (spentProblem).
+ * A version the image journal shows rolled back refuses first and rolls nothing back (spentProblem). After a
+ * failure the labels are read again, and a site that is not this bundle is left as it is (rollbackRefusal).
  */
 export async function siteCheck(t: WebTarget, b: CheckBundle, deps: CheckDeps, controlStateRoot: string): Promise<number> {
   const spent = spentProblem(t, b.version, controlStateRoot, deps);
@@ -387,6 +457,13 @@ export async function siteCheck(t: WebTarget, b: CheckBundle, deps: CheckDeps, c
     return 0;
   }
   for (const p of problems) deps.log(`[platform-bundle] FAIL: ${p}`);
+  const refusal = rollbackRefusal(t, b, await readHostWeb(t, deps));
+  if (refusal !== undefined) {
+    deps.log(`[platform-bundle] REFUSE: ${refusal}`);
+    const now = await readServedVersion(t, deps);
+    deps.log(`[platform-bundle] ${"error" in now ? `${t.publicOrigin}/version.json could not be read (${now.error})` : `${t.publicOrigin}/version.json reports ${now.version}-${now.commit}`}; the site stays as it is`);
+    return 1;
+  }
   const argv = rollbackArgv(t);
   deps.log(`[platform-bundle] the live check failed: rolling the site back: ${argv.join(" ")}`);
   const r = deps.exec(argv);
@@ -396,6 +473,59 @@ export async function siteCheck(t: WebTarget, b: CheckBundle, deps: CheckDeps, c
     ? `[platform-bundle] rolled back (bun smoke:web --rollback: the previous image, or the first-rollout nginx container); ${serves}`
     : `[platform-bundle] THE ROLLBACK FAILED (exit ${r.status}: ${errText(r)}); ${serves}: run ${argv.join(" ")} from the control machine by hand`);
   return 1;
+}
+
+// ── deploy ───────────────────────────────────────────────────────────────────
+
+/** What deploy touches: smoke:web, the image journal, the bundle's bytes and the store. The CLI binds the real ones; the tests bind fakes. */
+export interface DeployDeps {
+  /** One command with inherited output; its exit status. */
+  exec(argv: readonly string[]): number;
+  readFile(path: string): string | undefined;
+  readBytes(path: string): Uint8Array | undefined;
+  writeFile(path: string, text: string): void;
+  log(line: string): void;
+  error(line: string): void;
+}
+
+/** What deploy sends where: the resolved bundle, the target's host, instance and origin, and the run that deploys it. */
+export interface DeployInput {
+  readonly release: string;
+  readonly runTs: string;
+  readonly commit: string;
+  /** Stage records stage-deploy.json after a success; production records nothing. */
+  readonly stage: boolean;
+  readonly host: string;
+  readonly instance: string;
+  readonly origin: string;
+  readonly bundle: { readonly file: string; readonly sha256: string };
+}
+
+/**
+ * Deploy the resolved bundle with smoke:web. Refuses a version the image journal shows rolled back on the
+ * instance (spent: never deployed again) and a bundle whose bytes no longer hash to its digest, both before
+ * smoke:web runs. On stage a success records stage-deploy.json.
+ */
+export function deploySite(input: DeployInput, controlStateRoot: string, deps: DeployDeps, root: string = journalRoot()): number {
+  const { bundle, host, instance } = input;
+  const id = parseBundleFileName(basename(bundle.file));
+  if (id === null) { deps.error(`[platform-bundle] REFUSE: ${bundle.file} is not a bundle file name`); return 1; }
+  const spent = spentProblem({ host, instance }, id.version, controlStateRoot, deps);
+  if (spent !== undefined) { deps.error(`[platform-bundle] REFUSE: ${spent}`); return 1; }
+  // The digest is read again just before the send: the bytes smoke:web sends are the bytes stage passed.
+  const bytes = deps.readBytes(bundle.file);
+  if (bytes === undefined || createHash("sha256").update(bytes).digest("hex") !== bundle.sha256) {
+    deps.error(`[platform-bundle] REFUSE: ${bundle.file} no longer hashes to ${bundle.sha256}`);
+    return 1;
+  }
+  const status = deps.exec(deployArgv(host, instance, bundle.file, input.origin));
+  if (status !== 0) return status;
+  if (input.stage) {
+    const record: StageDeploy = { release: input.release, runTs: input.runTs, commit: input.commit, sha256: bundle.sha256, file: bundle.file, at: new Date().toISOString() };
+    deps.writeFile(join(storeDir(input.release, root), "stage-deploy.json"), `${JSON.stringify(record, null, 2)}\n`);
+    deps.log(`[platform-bundle] recorded the stage deploy of sha256 ${bundle.sha256} in run ${input.runTs}; production deploys only these bytes, once that run passes`);
+  }
+  return 0;
 }
 
 // ── tag (production) ─────────────────────────────────────────────────────────
@@ -548,9 +678,7 @@ function realDeps(): CheckDeps {
       const r = await fetch(url, { signal: AbortSignal.timeout(30_000) });
       return { status: r.status, bytes: new Uint8Array(await r.arrayBuffer()) };
     },
-    readFile(path) {
-      try { return readFileSync(path, "utf8"); } catch { return undefined; }
-    },
+    readFile: fileText,
     readBytes(path) {
       try { return new Uint8Array(readFileSync(path)); } catch { return undefined; }
     },
@@ -648,25 +776,14 @@ async function main(): Promise<number> {
       console.error("[platform-bundle] deploy needs --host, --instance and --origin");
       return 2;
     }
-    // A version the image journal shows rolled back on this instance is spent: it is never deployed again.
-    const id = parseBundleFileName(basename(bundle.file));
-    if (id === null) { console.error(`[platform-bundle] REFUSE: ${bundle.file} is not a bundle file name`); return 1; }
-    const spent = spentProblem({ host, instance }, id.version, stateRoot(process.env), deps);
-    if (spent !== undefined) { console.error(`[platform-bundle] REFUSE: ${spent}`); return 1; }
-    // The digest is read again just before the send: the bytes smoke:web sends are the bytes stage passed.
-    if (sha256Of(bundle.file) !== bundle.sha256) {
-      console.error(`[platform-bundle] REFUSE: ${bundle.file} no longer hashes to ${bundle.sha256}`);
-      return 1;
-    }
-    const argv = deployArgv(host, instance, bundle.file, origin);
-    const r = spawnSync(argv[0]!, argv.slice(1), { stdio: "inherit" });
-    if (r.status !== 0) return r.status ?? 1;
-    if (target.rmEnv === "stage") {
-      const record: StageDeploy = { release, runTs, commit, sha256: bundle.sha256, file: bundle.file, at: new Date().toISOString() };
-      writeFileSync(join(storeDir(release), "stage-deploy.json"), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
-      console.log(`[platform-bundle] recorded the stage deploy of sha256 ${bundle.sha256} in run ${runTs}; production deploys only these bytes, once that run passes`);
-    }
-    return 0;
+    return deploySite({ release, runTs, commit, stage: target.rmEnv === "stage", host, instance, origin, bundle }, stateRoot(process.env), {
+      exec: (argv) => spawnSync(argv[0]!, argv.slice(1), { stdio: "inherit" }).status ?? 1,
+      readFile: deps.readFile,
+      readBytes: deps.readBytes,
+      writeFile: (path, text) => writeFileSync(path, text, { mode: 0o600 }),
+      log: (line) => console.log(line),
+      error: (line) => console.error(line),
+    });
   } catch (error) {
     console.error(`[platform-bundle] FAIL: ${error instanceof Error ? error.message : String(error)}`);
     return 1;

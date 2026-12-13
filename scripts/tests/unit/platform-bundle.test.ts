@@ -6,7 +6,12 @@
 //   - check runs the live check's checks 1 to 5 and rolls the site back once on any failure;
 //   - publish creates the GitHub release with exactly the three bundle files, never marked latest, and only
 //     for a bundle production serves;
-//   - a web version the image journal shows rolled back is spent: check refuses it and rolls nothing back.
+//   - a web version the image journal shows rolled back is spent: check refuses it and rolls nothing back;
+//   - check rolls back only a site whose fresh labels name this bundle's tag and sha256 (issue 1794), and
+//     retries a thrown or 5xx read up to 3 times under a 60 s budget shared by the whole check;
+//   - production refuses a bundle whose stage run did not record Q24c-site-check ok, or whose stage
+//     instance's image journal shows the version rolled back;
+//   - deploy (deploySite) refuses a spent version or changed bytes before smoke:web runs.
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -15,11 +20,12 @@ import { join } from "node:path";
 import { BUNDLE_MANIFEST_FORMAT, type BundleManifest } from "../../lib/web-bundle-manifest.ts";
 import { WEBSITE_HTML_CACHE, WEBSITE_SECURITY_HEADERS } from "../../lib/website-image.ts";
 import {
-  buildOnStage, publishWeb, renderPublishNotes, siteCheck, tagWeb, webVersionProblems,
-  type BuildDeps, type CheckBundle, type CheckDeps, type PublishInput,
+  buildOnStage, deploySite, deployArgv, productionBundleProblems, publishWeb, renderPublishNotes, siteCheck, siteCheckProblems, spentProblem, tagWeb, webVersionProblems,
+  type BuildDeps, type CheckBundle, type CheckDeps, type DeployDeps, type PublishInput, type StageDeploy, type StageRun,
 } from "../../release/platform-bundle.ts";
 import { rollbackArgv, type ExecResult, type HttpResult, type WebTarget } from "../../release/web-release-lib.ts";
 import { IMAGE_JOURNAL_FILE } from "../../lib/website-release.ts";
+import type { StepStatus } from "../../release/journal.ts";
 
 /** The control machine's smoke state root the tests name, and its image journal for an instance (`bun smoke:web`'s). */
 const STATE = "/state";
@@ -163,6 +169,10 @@ interface World {
   exec: string[][];
   written: Map<string, string>;
   logs: string[];
+  /** Every wait the check asked deps.sleep for, in ms. */
+  sleeps: number[];
+  /** Every URL read through http and httpBytes, in order. */
+  reads: string[];
 }
 
 function world(opts: {
@@ -173,19 +183,19 @@ function world(opts: {
   bytes?: (url: string) => { status: number; bytes: Uint8Array };
   files?: Record<string, string>;
 } = {}): World {
-  const w: World = { git: [], gh: [], exec: [], written: new Map(), logs: [], deps: undefined as unknown as CheckDeps };
+  const w: World = { git: [], gh: [], exec: [], written: new Map(), logs: [], sleeps: [], reads: [], deps: undefined as unknown as CheckDeps };
   let now = 0;
   w.deps = {
     git: (a) => { w.git.push(a); return opts.git ? opts.git(a) : no(); },
     gh: (a) => { w.gh.push(a); return opts.gh ? opts.gh(a) : no(); },
     exec: (argv) => { w.exec.push(argv); return ok(); },
     clock: () => now,
-    sleep: async (ms) => { now += ms; },
+    sleep: async (ms) => { w.sleeps.push(ms); now += ms; },
     writeFile: (path, text) => { w.written.set(path, text); },
     log: (l) => { w.logs.push(l); },
     ssh: async (host, remote) => (opts.ssh ? opts.ssh(host, remote) : no()),
-    http: async (url) => { if (!opts.http) throw new Error("no http"); return opts.http(url); },
-    httpBytes: async (url) => { if (!opts.bytes) throw new Error("no bytes"); return opts.bytes(url); },
+    http: async (url) => { w.reads.push(url); if (!opts.http) throw new Error("no http"); return opts.http(url); },
+    httpBytes: async (url) => { w.reads.push(url); if (!opts.bytes) throw new Error("no bytes"); return opts.bytes(url); },
     readFile: (path) => opts.files?.[path],
     readBytes: () => undefined,
     hostOrigin: async (_host, port) => ({ origin: `http://upstream:${port}`, close() {} }),
@@ -263,6 +273,8 @@ interface Site {
   versionJson: { version: string; commit: string };
   label: { tag: string; commit: string; digest: string };
   status: string;
+  /** How `docker ps` answers once the check has failed (the guard's fresh read): labels, no container, or an ssh failure. */
+  after?: { tag: string; commit: string; digest: string } | "none" | "ssh-fails";
   upstream: Record<string, string>;
   pages: Record<string, { status: number; headers: Record<string, string> }>;
 }
@@ -275,31 +287,48 @@ const goodSite = (): Site => ({
   pages: { "/": { status: 200, headers: PAGE_HEADERS }, "/about": { status: 200, headers: PAGE_HEADERS } },
 });
 
-function siteWorld(site: Site, files?: Record<string, string>): World {
-  return world({
+function siteWorld(site: Site, files?: Record<string, string>, over: { http?: (url: string) => HttpResult; bytes?: (url: string) => { status: number; bytes: Uint8Array } } = {}): World {
+  let ps = 0;
+  const w = world({
     files,
-    http: (url) => {
+    http: over.http ?? ((url) => {
       const path = url.slice(T.publicOrigin.length);
       if (path === "/version.json") return { status: 200, body: JSON.stringify(site.versionJson) };
       if (path === "/sitemap.xml") return { status: 200, body: `<urlset><url><loc>${T.publicOrigin}/</loc></url><url><loc>${T.publicOrigin}/about</loc></url></urlset>` };
       const page = site.pages[path];
       return page ? { status: page.status, body: "", headers: page.headers } : { status: 404, body: "" };
-    },
+    }),
     ssh: (_host, remote) => {
       if (remote.includes("docker port")) return ok("127.0.0.1:49153\n");
-      if (remote.includes("docker ps")) return ok(`serving\tcid123\timg\t${site.label.tag}\t${site.label.commit}\t${site.label.digest}\t${site.status}\n`);
+      if (remote.includes("docker ps")) {
+        // The first read is the check's own; the next is the rollback guard's, after the check failed.
+        const label = ps++ === 0 || site.after === undefined ? site.label : site.after;
+        if (label === "ssh-fails") return no("ssh: connect to host rm-prod port 22: Connection refused");
+        if (label === "none") return ok("");
+        return ok(`serving\tcid123\timg\t${label.tag}\t${label.commit}\t${label.digest}\t${site.status}\n`);
+      }
       return no();
     },
-    bytes: (url) => {
+    bytes: over.bytes ?? ((url) => {
       const u = new URL(url);
       expect(u.origin).toBe("http://upstream:49153");
       const path = decodeURIComponent(u.pathname);
       const file = path === "/" ? "index.html" : path === "/about" ? "about/index.html" : path.slice(1);
       const body = site.upstream[file];
       return body === undefined ? { status: 404, bytes: new Uint8Array() } : { status: 200, bytes: new TextEncoder().encode(body) };
-    },
+    }),
   });
+  return w;
 }
+
+/** The good site's answer to a URL through the origin (siteWorld's default http). */
+const goodHttp = (url: string): HttpResult => {
+  const path = url.slice(T.publicOrigin.length);
+  if (path === "/version.json") return { status: 200, body: JSON.stringify(goodSite().versionJson) };
+  if (path === "/sitemap.xml") return { status: 200, body: `<urlset><url><loc>${T.publicOrigin}/</loc></url><url><loc>${T.publicOrigin}/about</loc></url></urlset>` };
+  const page = goodSite().pages[path];
+  return page ? { status: page.status, body: "", headers: page.headers } : { status: 404, body: "" };
+};
 
 describe("check: the live check's checks 1 to 5, rolled back once on any failure", () => {
   test("every check passes on the fakes: exit 0, no rollback", async () => {
@@ -311,7 +340,6 @@ describe("check: the live check's checks 1 to 5, rolled back once on any failure
 
   const failures: [string, (s: Site) => void, string][] = [
     ["a /version.json mismatch (check 1)", (s) => { s.versionJson.commit = "bbbbbbbb"; }, "/version.json reports 0.5.0-bbbbbbbb"],
-    ["a label digest mismatch (check 2)", (s) => { s.label.digest = "9".repeat(64); }, "robotmoney.web.bundle-sha256"],
     ["a manifest sha mismatch upstream of Cloudflare (check 3)", (s) => { s.upstream["app.js"] = "tampered"; }, "serves sha256"],
     ["a missing security header (check 4)", (s) => { const { "content-security-policy": _csp, ...rest } = PAGE_HEADERS as Record<string, string>; s.pages["/about"] = { status: 200, headers: rest }; }, "/about: header content-security-policy"],
     ["a sitemap route answering 404 (check 5)", (s) => { delete s.pages["/about"]; }, "GET /about answered 404"],
@@ -328,6 +356,50 @@ describe("check: the live check's checks 1 to 5, rolled back once on any failure
       expect(w.logs.join("\n")).toContain("now serves");
     });
   }
+
+  test("a label digest mismatch (check 2): the running server is not this bundle, so the check refuses the rollback and exits 1", async () => {
+    const site = goodSite();
+    site.label.digest = "9".repeat(64);
+    const w = siteWorld(site);
+    expect(await siteCheck(T, BUNDLE, w.deps, STATE)).toBe(1);
+    expect(w.exec).toEqual([]);
+    const log = w.logs.join("\n");
+    expect(log).toContain("robotmoney.web.bundle-sha256");
+    expect(log).toContain("REFUSE: the running website-server is not web-v0.5.0");
+    expect(log).toContain("9".repeat(64));
+  });
+
+  test("a failed check whose fresh labels name another tag or another sha256 runs no command, exits 1 and says what it found and what /version.json reports", async () => {
+    const others = [
+      { tag: "web-v0.4.0", commit: "aaaaaaaa", digest: "d".repeat(64) },
+      { tag: "web-v0.5.0", commit: "aaaaaaaa", digest: "7".repeat(64) },
+    ];
+    for (const after of others) {
+      const site = goodSite();
+      site.versionJson.commit = "bbbbbbbb";
+      site.after = after;
+      const w = siteWorld(site);
+      expect(await siteCheck(T, BUNDLE, w.deps, STATE)).toBe(1);
+      expect(w.exec).toEqual([]);
+      const refuse = w.logs.find((l) => l.includes("REFUSE:"))!;
+      expect(refuse).toContain(after.tag);
+      expect(refuse).toContain(after.digest);
+      expect(w.logs.join("\n")).toContain("/version.json reports 0.5.0-bbbbbbbb");
+    }
+  });
+
+  test("a failed check where no website-server runs, or the label read errors, runs no command and exits 1", async () => {
+    for (const after of ["none", "ssh-fails"] as const) {
+      const site = goodSite();
+      site.versionJson.commit = "bbbbbbbb";
+      site.after = after;
+      const w = siteWorld(site);
+      expect(await siteCheck(T, BUNDLE, w.deps, STATE)).toBe(1);
+      expect(w.exec).toEqual([]);
+      const refuse = w.logs.find((l) => l.includes("REFUSE:"))!;
+      expect(refuse).toContain(after === "none" ? "no website-server runs" : "Connection refused");
+    }
+  });
 
   test("a version the image journal shows rolled back is spent: the rerun refuses with exit 1 and runs no rollback argv", async () => {
     const site = goodSite();
@@ -347,7 +419,142 @@ describe("check: the live check's checks 1 to 5, rolled back once on any failure
     site.status = "Up 2 minutes (unhealthy)";
     const w = siteWorld(site);
     expect(await siteCheck(T, BUNDLE, w.deps, STATE)).toBe(1);
-    expect(w.exec).toHaveLength(1);
+    expect(w.exec).toEqual([rollbackArgv(T)]);
+  });
+});
+
+// ── check: bounded retries of a thrown or 5xx read ───────────────────────────
+
+describe("check: a thrown or 5xx read is retried up to 3 times, 5 s apart, under a 60 s budget for the whole check", () => {
+  test("http throws twice, then answers: exit 0, no rollback, two 5000 ms waits", async () => {
+    let thrown = 0;
+    const w = siteWorld(goodSite(), undefined, { http: (url) => { if (thrown < 2) { thrown++; throw new Error("fetch failed"); } return goodHttp(url); } });
+    expect(await siteCheck(T, BUNDLE, w.deps, STATE)).toBe(0);
+    expect(w.exec).toEqual([]);
+    expect(w.sleeps).toEqual([5000, 5000]);
+  });
+
+  test("/version.json answering 503 every time is tried exactly 3 times before the check fails", async () => {
+    const http = (url: string) => (url.endsWith("/version.json") ? { status: 503, body: "" } : goodHttp(url));
+    const w = siteWorld(goodSite(), undefined, { http });
+    const problems = await siteCheckProblems(T, BUNDLE, w.deps);
+    expect(problems.join("\n")).toContain("/version.json answered 503");
+    expect(w.reads.filter((u) => u.endsWith("/version.json"))).toHaveLength(3);
+    expect(w.sleeps).toEqual([5000, 5000]);
+    const c = siteWorld(goodSite(), undefined, { http });
+    expect(await siteCheck(T, BUNDLE, c.deps, STATE)).toBe(1);
+    expect(c.exec).toEqual([rollbackArgv(T)]);
+  });
+
+  test("a 404 page or a manifest sha mismatch is read exactly once, with no sleep", async () => {
+    const page = goodSite();
+    delete page.pages["/about"];
+    const p = siteWorld(page);
+    expect((await siteCheckProblems(T, BUNDLE, p.deps)).join("\n")).toContain("GET /about answered 404");
+    expect(p.reads.filter((u) => u === `${T.publicOrigin}/about`)).toHaveLength(1);
+    expect(p.sleeps).toEqual([]);
+    const tampered = goodSite();
+    tampered.upstream["app.js"] = "tampered";
+    const m = siteWorld(tampered);
+    expect((await siteCheckProblems(T, BUNDLE, m.deps)).join("\n")).toContain("serves sha256");
+    expect(m.reads.filter((u) => u.includes("/app.js"))).toHaveLength(1);
+    expect(m.sleeps).toEqual([]);
+  });
+
+  test("when every read fails, the check's total sleep never exceeds 60000 ms", async () => {
+    // Twelve manifest files: unbounded, the retries alone would wait 15 reads x 10 s.
+    const files = Array.from({ length: 12 }, (_, i) => ({ path: `f${i}.js`, sha256: sha(String(i)), size: 1 }));
+    const big: CheckBundle = { ...BUNDLE, manifest: { format: BUNDLE_MANIFEST_FORMAT, files } };
+    for (const fail of ["throw", "503"] as const) {
+      const http = (): HttpResult => { if (fail === "throw") throw new Error("fetch failed"); return { status: 503, body: "" }; };
+      const bytes = () => { if (fail === "throw") throw new Error("fetch failed"); return { status: 503, bytes: new Uint8Array() }; };
+      const w = siteWorld(goodSite(), undefined, { http, bytes });
+      expect(await siteCheck(T, big, w.deps, STATE)).toBe(1);
+      const total = w.sleeps.reduce((a, b) => a + b, 0);
+      expect(total).toBeLessThanOrEqual(60000);
+      expect(total).toBeGreaterThan(0);
+    }
+  });
+});
+
+// ── production: the stage proof ──────────────────────────────────────────────
+
+describe("production: the bundle passed its stage run, Q24c-site-check ok, and stage never rolled it back", () => {
+  const DEPLOYED: StageDeploy = { release: "v0.12.0", runTs: "20261201T000000Z", commit: QA, sha256: "d".repeat(64), file: `/store/robotmoney-web-0.5.0-${QA}.tar.gz`, at: "2026-12-01T00:00:00Z" };
+  const run = (q24c?: StepStatus): StageRun => ({
+    status: "passed", tree: TREE, commit: QA, commits: [],
+    steps: q24c === undefined ? {} : { "Q24c-site-check": { status: q24c } },
+  });
+  const STAGE = { host: "rm-frontend-stage-2", instance: "stage_target" };
+
+  test("Q24c-site-check accepted, skipped or missing in a passed stage run is a problem; ok with every other input good is none", () => {
+    for (const status of ["accepted", "skipped", undefined] as const) {
+      const problems = productionBundleProblems(DEPLOYED, run(status), TREE, DEPLOYED.sha256, undefined);
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain("Q24c-site-check");
+    }
+    expect(productionBundleProblems(DEPLOYED, run("ok"), TREE, DEPLOYED.sha256, undefined)).toEqual([]);
+  });
+
+  test("the stage instance's image journal rolling web-v0.5.0 back is a problem; another version's rollback is none", () => {
+    const spent = spentProblem(STAGE, "0.5.0", STATE, { readFile: (p) => (p === journalPath("stage_target") ? rolledBackJournal("0.5.0") : undefined) });
+    expect(spent).toBeDefined();
+    expect(productionBundleProblems(DEPLOYED, run("ok"), TREE, DEPLOYED.sha256, spent)).toEqual([spent!]);
+    expect(spent).toContain(`${STATE}/web-image/stage_target`);
+    const other = spentProblem(STAGE, "0.5.0", STATE, { readFile: (p) => (p === journalPath("stage_target") ? rolledBackJournal("0.4.0") : undefined) });
+    expect(other).toBeUndefined();
+    expect(productionBundleProblems(DEPLOYED, run("ok"), TREE, DEPLOYED.sha256, other)).toEqual([]);
+  });
+});
+
+// ── deploy ───────────────────────────────────────────────────────────────────
+
+describe("deploy: deploySite refuses a spent version or changed bytes before smoke:web runs", () => {
+  const BYTES = new TextEncoder().encode("bundle bytes");
+  const FILE = `/store/robotmoney-web-0.5.0-${QA}.tar.gz`;
+  const deployWorld = (opts: { journal?: string; bytes?: Uint8Array; exit?: number } = {}) => {
+    const exec: string[][] = [];
+    const written = new Map<string, string>();
+    const logs: string[] = [];
+    const deps: DeployDeps = {
+      exec: (argv) => { exec.push([...argv]); return opts.exit ?? 0; },
+      readFile: (p) => (p === journalPath("rm_prod") && opts.journal !== undefined ? opts.journal : undefined),
+      readBytes: (p) => (p === FILE ? opts.bytes ?? BYTES : undefined),
+      writeFile: (p, text) => { written.set(p, text); },
+      log: (l) => { logs.push(l); },
+      error: (l) => { logs.push(l); },
+    };
+    return { deps, exec, written, logs };
+  };
+  const input = (stage: boolean) => ({ release: "v0.12.0", runTs: "20261201T000000Z", commit: QA, stage, host: "rm-prod", instance: "rm_prod", origin: "https://robotmoney.example", bundle: { file: FILE, sha256: sha("bundle bytes") } });
+
+  test("a spent version refuses with exit 1 and no exec", () => {
+    const w = deployWorld({ journal: rolledBackJournal("0.5.0") });
+    expect(deploySite(input(false), STATE, w.deps, "/journal")).toBe(1);
+    expect(w.exec).toEqual([]);
+    expect(w.logs.join("\n")).toContain("REFUSE: web-v0.5.0 was rolled back");
+  });
+
+  test("bytes that no longer hash to the recorded sha256 refuse with exit 1 and no exec", () => {
+    const w = deployWorld({ bytes: new TextEncoder().encode("other bytes") });
+    expect(deploySite(input(false), STATE, w.deps, "/journal")).toBe(1);
+    expect(w.exec).toEqual([]);
+    expect(w.logs.join("\n")).toContain(`no longer hashes to ${sha("bundle bytes")}`);
+  });
+
+  test("stage records stage-deploy.json with the run, commit and sha256 after a 0 exit; production writes none", () => {
+    const s = deployWorld();
+    expect(deploySite(input(true), STATE, s.deps, "/journal")).toBe(0);
+    expect(s.exec).toEqual([deployArgv("rm-prod", "rm_prod", FILE, "https://robotmoney.example")]);
+    const record = JSON.parse(s.written.get("/journal/bundles/v0.12.0/stage-deploy.json")!) as StageDeploy;
+    expect(record).toMatchObject({ release: "v0.12.0", runTs: "20261201T000000Z", commit: QA, sha256: sha("bundle bytes"), file: FILE });
+    const p = deployWorld();
+    expect(deploySite(input(false), STATE, p.deps, "/journal")).toBe(0);
+    expect(p.exec).toHaveLength(1);
+    expect(p.written.size).toBe(0);
+    const failed = deployWorld({ exit: 4 });
+    expect(deploySite(input(true), STATE, failed.deps, "/journal")).toBe(4);
+    expect(failed.written.size).toBe(0);
   });
 });
 

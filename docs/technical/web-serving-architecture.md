@@ -366,7 +366,7 @@ A platform release that declares `web: release` runs the same work as steps of t
 | Q13a/P08a-site-bundle | Stage: applies the web version rule, then packs and signs the bundle at the QA commit on the control machine. Production: builds nothing, refuses any bundle but the stage-passed one | W03 |
 | C06a-web-tag | Production only: creates `web/releases-A.B.x` at the rc commit, pushes `web-vA.B.C` there and waits for its guard | W02, W07, W08 |
 | Q24b/C12b-site-bundle-deploy | Re-reads the bundle's digest, then runs `bun smoke:web` with it. Stage records the digest it deployed | W05, W10 |
-| Q24c/C12c-site-check | Runs the live check's checks 1 to 5 (§5.2). On a failure it runs `bun smoke:web --rollback` and exits non-zero | W06, W11 |
+| Q24c/C12c-site-check | Runs the live check's checks 1 to 5 (§5.2), retrying a thrown or 5xx read up to 3 times within 60 s. On a failure it runs `bun smoke:web --rollback` only when the running website-server's labels name this bundle's tag and sha256, else refuses and leaves the site as it is; it exits non-zero either way | W06, W11 |
 | C12d-web-release | Production only: publishes the GitHub release with the bundle, its digest and its signature, never latest | W12 |
 
 ### 5.2 The live check
@@ -400,7 +400,8 @@ W06 and W11 run the same check:
   The release runbook names it with `web: release` (release-runbooks.md §5): Q13a-site-bundle builds and signs it
   at the QA commit, Q24b-site-bundle-deploy deploys it after the rolling boot and records its digest in
   `stage-deploy.json`, and Q24c-site-check runs the live check. On production P08a-site-bundle refuses any other
-  bytes, C12b-site-bundle-deploy deploys them, C12c-site-check runs the live check, and C06a-web-tag and
+  bytes, and refuses these unless that stage run recorded Q24c-site-check `ok` (an accepted failure is not a
+  pass) and the stage instance's image journal shows no rollback of the web version, C12b-site-bundle-deploy deploys them, C12c-site-check runs the live check, and C06a-web-tag and
   C12d-web-release tag `web-vA.B.C` at the rc commit and publish it. Under `web: serving` (or no key) these steps
   are recorded skipped and the site steps keep the serving bundle.
 - A platform release that changes the server image rebuilds `website-server` with the bundle already serving,

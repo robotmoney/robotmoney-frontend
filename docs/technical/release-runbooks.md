@@ -499,15 +499,22 @@ website down:
    smoke:web --host {host} --instance {instance} --bundle <that file> --server-image
    robotmoney-website-server:{instance} --origin {publicOrigin}` (its image mode, unchanged: the `apiRange`
    refusal, the pre-check copy, the 3 s gap cap and the self-revert). **C12c-site-check** runs the live check's
-   checks 1 to 5 (web-serving-architecture.md §5.2) against it, the served bytes read upstream of Cloudflare; on
-   any failure it runs `bun run smoke:web --host {host} --instance {instance} --rollback --origin
-   {publicOrigin}`, prints what now serves and exits 1. **C12d-web-release** (production only) then creates the
+   checks 1 to 5 (web-serving-architecture.md §5.2) against it, the served bytes read upstream of Cloudflare. A
+   read that throws or answers 5xx is retried up to 3 tries, 5 s apart, within 60 s for the whole check; a 4xx
+   or a mismatch fails at once. On any failure it reads the website-server's labels again. Only when they name
+   this bundle's `web-vA.B.C` and sha256 does it run `bun run smoke:web --host {host} --instance {instance}
+   --rollback --origin {publicOrigin}` once, print what now serves and exit 1. Otherwise (no container, an
+   unreadable label, another tag or digest) the site is not this bundle, and a rollback would move it onto
+   another one: it prints `REFUSE:` with the labels it found and what `/version.json` reports, runs nothing
+   and exits 1. **C12d-web-release** (production only) then creates the
    GitHub release for `web-vA.B.C` with the bundle, its `.sha256` and its `.sha256.sig`, never marked latest. A
    rolled-back site never reaches it, so no GitHub release is created for that tag: C12d refuses unless
    `/version.json` names the bundle's version and commit. A web version the control machine's image journal shows
    rolled back on the instance is spent: C12b, C12c and C12d refuse it, and a rerun of C12c rolls nothing back (a
    second `--rollback` would bring the failed bundle back); the fix ships as a new web version. Production deploys
-   only the bytes stage deployed in a passed stage run of the same tree (P08a-site-bundle refuses any other).
+   only the bytes stage deployed in a passed stage run of the same tree that recorded Q24c-site-check `ok`
+   (an accepted failure is not a pass), of a web version the stage instance's image journal shows no rollback
+   of (P08a-site-bundle refuses any other).
 7. **C13-probe-grade** stops the probe and fails the release on any answer that is not 200, or on any gap.
    The one excuse is a website-server swap's measured gap: a failed site answer asked inside a gap that
    a `bun smoke:web` receipt on the control machine recorded during the window passes, and nothing else
@@ -684,7 +691,9 @@ step list and step-list hash: the runner records the other path's steps skipped.
   A bundle already built for the same commit that still verifies is kept. The store is
   `<journal root>/bundles/<release>/`: `bundle.json`, and `stage-deploy.json`, the digest Q24b deployed in its
   stage run. P08a-site-bundle builds nothing: it refuses unless `stage-deploy.json` names a bundle that a passed
-  stage run with the rc commit's tree deployed, whose bytes still hash to that digest and verify. Q26/C14 then pass
+  stage run with the rc commit's tree deployed, that run recorded Q24c-site-check `ok`, the control machine's
+  image journal for the stage instance shows no rollback of its web version, and its bytes still hash to that
+  digest and verify. Q26/C14 then pass
   by the same-tree rule: the bundle names the QA commit, production runs the rc commit with the same tree.
 
 The web version rule: the web version is `frontend/package.json`'s `version` at the QA commit, set with one commit
