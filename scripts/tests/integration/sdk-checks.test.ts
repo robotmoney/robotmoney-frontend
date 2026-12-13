@@ -315,6 +315,20 @@ describe("Q36-sdk-quickstart/C24-sdk-quickstart: a minimal contract smoke", () =
     const r = await quickstartCheck(localDeps(fakeNet({ archiveStatus: 404 })), COMMIT);
     expect(r.problems).toEqual([`GET ${API}/archive/csv/2001-01-02T000000Z/backup.json answered 404, not 200`]);
   });
+  test("the default sdk-check- scratch folder is gone when the check ends, on a pass and on a failure (issue 1868)", async () => {
+    const made: string[] = [];
+    const withDefault = (f: ReturnType<typeof contractNet>) =>
+      ({ ...localDeps(f.net, spawnRunner, { now: () => f.now }), scratch: () => { const d = homeScratch(); made.push(d); return d; } });
+    const pass = await quickstartCheck(withDefault(contractNet()), COMMIT);
+    expect(pass.problems).toEqual([]);
+    const fail = await quickstartCheck(withDefault(contractNet({ members: 0 })), COMMIT);
+    expect(fail.problems.length).toBe(1);
+    expect(made.length).toBe(2);
+    for (const d of made) {
+      expect(d.split("/").at(-1)!.startsWith("sdk-check-")).toBe(true);
+      expect({ d, exists: existsSync(d) }).toEqual({ d, exists: false });
+    }
+  });
 });
 
 describe("post-seal: the full-archive replay (bun scripts/release/sdk-check.ts --check post-seal)", () => {

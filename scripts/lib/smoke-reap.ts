@@ -46,6 +46,17 @@
 //      env hash are never touched. The age threshold already covers them, but a
 //      clock skew must not be able to make a job reap its own stack.
 //
+// THE OWNER RULE (issue 1868). A test run stamps what it creates with
+// OWNER_LABEL (`<host>:<pid>:<start time>`, scripts/stack/naming.ts). A
+// resource whose owner process is still alive is never touched, at any age. A
+// resource whose owner is dead and that is older than the safe age is removed,
+// and G2 does not protect it: a test run's postgres publishes a host port by
+// design, so under G2 alone a killed run's container was kept for ever. A
+// resource with no owner label is a standing resource, and the owner rule does
+// not apply to it. Images enter the plan only through this rule: an owned image
+// is removed once its owner is dead, it is past the safe age, and no container
+// of its project is left.
+//
 // G2 deliberately does NOT extend to `robotmoney.env=ci` containers, and that is
 // the whole point rather than an oversight: a CI container cannot be a standing
 // smoke by construction, and the e2e job's own ceiling is 105 minutes, so a
@@ -53,12 +64,14 @@
 // threshold IS the leak — refusing to reap it because it looks healthy would
 // reproduce run 30406428674 exactly. Every such removal says so out loud.
 import { existsSync, readFileSync } from "node:fs";
+import { hostname } from "node:os";
 import {
   CI_PROJECT_PREFIX,
   ENV_CLASS_LABEL,
   ENV_HASH_LABEL,
   LOCAL_PROJECT_PREFIX,
   MANAGED_NETWORK_LABEL,
+  OWNER_LABEL,
   PROJECT_LABEL,
   ROLE_LABEL,
   TWIN_ROLE,
@@ -100,6 +113,8 @@ export interface ReapContainer {
    * it as proof of life would pin a dead project forever.
    */
   role: string | null;
+  /** robotmoney.test.owner — the test run that owns it, or null for a standing resource. */
+  owner: string | null;
   status: string;
 }
 
@@ -118,9 +133,28 @@ export interface ReapNetwork {
   envClass: string | null;
   envHash: string | null;
   managed: string | null;
+  /** robotmoney.test.owner, or null. */
+  owner: string | null;
   createdAt: Date | null;
   createdRaw: string;
   attachedContainerIds: string[];
+}
+
+/** An image carrying the owner label (only a test run's builds do). */
+export interface ReapImage {
+  id: string;
+  /** `repo:tag` references; removing every one removes the image. */
+  tags: string[];
+  project: string | null;
+  owner: string | null;
+  createdAt: Date | null;
+  createdRaw: string;
+}
+
+export interface ReapImageVerdict {
+  image: ReapImage;
+  reap: boolean;
+  reason: string;
 }
 
 export interface ReapNetworkVerdict {
@@ -138,6 +172,9 @@ export interface ReapPlan {
   networkVerdicts: ReapNetworkVerdict[];
   /** Managed networks safe to remove after doomed containers have gone. */
   doomedNetworks: ReapNetwork[];
+  imageVerdicts: ReapImageVerdict[];
+  /** Owned images to remove after the containers. */
+  doomedImages: ReapImage[];
 }
 
 export interface PlanOptions {
@@ -147,6 +184,52 @@ export interface PlanOptions {
   activeProjects?: string[];
   /** G3: this job's own env hash, under GitHub Actions only. */
   selfEnvHash?: string;
+  /**
+   * The owner rule: whether an owner process is still alive. Injected so the
+   * plan stays pure. Without it every owned resource is kept, since nothing can
+   * show its owner is dead.
+   */
+  ownerAlive?: (owner: string) => boolean;
+  /** The age an owned resource with a dead owner must reach. Defaults to olderThanMs. */
+  ownerSafeAgeMs?: number;
+}
+
+// ── Run owners ──────────────────────────────────────────────────────────────
+
+// Field 22 of /proc/<pid>/stat: the start time in clock ticks since boot. Read
+// after the last ")" because the command name may itself hold spaces.
+function procStartTime(pid: number): string | null {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    return fields[19] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The owner value for a process: `<host>:<pid>:<start time>` (OWNER_LABEL). */
+export function processOwner(pid: number = process.pid): string {
+  return `${hostname()}:${pid}:${procStartTime(pid) ?? "0"}`;
+}
+
+/**
+ * Whether the owner process still runs. An owner on another host, or one this
+ * cannot read, counts as alive: the rule removes only what it can show is dead.
+ */
+export function ownerAlive(owner: string): boolean {
+  const m = /^(.*):(\d+):(\d+)$/.exec(owner);
+  if (!m) return true;
+  const [, host, pidRaw, start] = m;
+  if (host !== hostname()) return true;
+  const pid = Number(pidRaw);
+  if (existsSync("/proc/self/stat")) return procStartTime(pid) === start;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== "ESRCH";
+  }
 }
 
 // ── Parsing ─────────────────────────────────────────────────────────────────
@@ -237,6 +320,7 @@ export function parseContainerLine(line: string): ReapContainer | null {
     healthy: /\(healthy\)/i.test(status),
     publishesHostPort: /:\d+->/.test(ports),
     role: labels.get(ROLE_LABEL) ?? null,
+    owner: labels.get(OWNER_LABEL) || null,
     status,
   };
 }
@@ -325,10 +409,52 @@ function inspectManagedNetwork(run: DockerRunner, id: string): ReapNetwork {
     envClass: labels.get(ENV_CLASS_LABEL) ?? null,
     envHash: labels.get(ENV_HASH_LABEL) ?? null,
     managed: labels.get(MANAGED_NETWORK_LABEL) ?? null,
+    owner: labels.get(OWNER_LABEL) || null,
     createdAt: parseDockerTimestamp(createdRaw),
     createdRaw,
     attachedContainerIds: attached,
   };
+}
+
+/**
+ * Every image carrying a non-empty owner label. `docker images` lists the
+ * candidates; inspect gives their labels and creation time. A Docker failure
+ * throws, as the other listings do.
+ */
+export function listOwnedImages(run: DockerRunner): ReapImage[] {
+  const listed = run(["images", "-q", "--no-trunc", "--filter", `label=${OWNER_LABEL}`]);
+  if (listed.exitCode !== 0) {
+    throw new Error(`docker images failed (exit ${listed.exitCode}): ${listed.stderr.trim() || listed.stdout.trim()}`);
+  }
+  const ids = [...new Set(listed.stdout.split("\n").map((l) => l.trim()).filter(Boolean))];
+  if (ids.length === 0) return [];
+  const inspected = run(["image", "inspect", ...ids]);
+  if (inspected.exitCode !== 0) {
+    throw new Error(`docker image inspect failed (exit ${inspected.exitCode}): ${inspected.stderr.trim() || inspected.stdout.trim()}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(inspected.stdout);
+  } catch {
+    throw new Error("docker image inspect returned invalid JSON");
+  }
+  const out: ReapImage[] = [];
+  for (const obj of Array.isArray(parsed) ? parsed : []) {
+    const record = obj as { Id?: unknown; RepoTags?: unknown; Created?: unknown; Config?: { Labels?: unknown } };
+    const labels = labelsFromRecord(record.Config?.Labels);
+    const owner = labels.get(OWNER_LABEL) || null;
+    if (!owner) continue;
+    const createdRaw = typeof record.Created === "string" ? record.Created : "";
+    out.push({
+      id: typeof record.Id === "string" ? record.Id : "",
+      tags: Array.isArray(record.RepoTags) ? record.RepoTags.filter((t): t is string => typeof t === "string" && !t.includes("<none>")) : [],
+      project: labels.get(PROJECT_LABEL) ?? null,
+      owner,
+      createdAt: parseDockerTimestamp(createdRaw),
+      createdRaw,
+    });
+  }
+  return out;
 }
 
 // ── G1 input: the active smoke ───────────────────────────────────────────────
@@ -380,8 +506,19 @@ function groupKey(c: ReapContainer): string {
  * reported just as loudly as removed ones, because "the reaper found nothing"
  * and "the reaper refused to act" are different facts and must read differently.
  */
-export function planReap(containers: ReapContainer[], opts: PlanOptions, networks: ReapNetwork[] = []): ReapPlan {
+export function planReap(containers: ReapContainer[], opts: PlanOptions, networks: ReapNetwork[] = [], images: ReapImage[] = []): ReapPlan {
   const active = new Set(opts.activeProjects ?? []);
+  const ownerSafeAgeMs = opts.ownerSafeAgeMs ?? opts.olderThanMs;
+  // The owner rule's verdict for a set of owners: null when none is set (the
+  // rule does not apply), else why the owned resource is kept, or "" when every
+  // owner is dead.
+  const ownerHold = (owners: (string | null)[]): string | null => {
+    const set = [...new Set(owners.filter((o): o is string => !!o))];
+    if (set.length === 0) return null;
+    if (!opts.ownerAlive) return `owner ${set.join(", ")} cannot be checked (no liveness check given) — kept`;
+    const alive = set.find((o) => opts.ownerAlive!(o));
+    return alive ? `owner run ${alive} is still alive — never touched at any age` : "";
+  };
   const groups = new Map<string, ReapContainer[]>();
   for (const c of containers) {
     const k = groupKey(c);
@@ -408,6 +545,27 @@ export function planReap(containers: ReapContainer[], opts: PlanOptions, network
     if (selfHash && members.some((m) => m.envHash === selfHash)) {
       for (const c of members) {
         byId.set(c.id, { container: c, reap: false, reason: `G3 this job's own environment (robotmoney.env.hash=${selfHash})` });
+      }
+      continue;
+    }
+
+    // The owner rule: a test run's resources. Its owner alive keeps them; its
+    // owner dead lifts G2 and applies the safe age instead.
+    const hold = ownerHold(members.map((m) => m.owner));
+    if (hold !== null) {
+      for (const c of members) {
+        if (hold) {
+          byId.set(c.id, { container: c, reap: false, reason: hold });
+          continue;
+        }
+        if (!c.createdAt) {
+          byId.set(c.id, { container: c, reap: false, reason: `unknown age — docker reported CreatedAt ${JSON.stringify(c.createdRaw)}; never guessing` });
+          continue;
+        }
+        const age = opts.now.getTime() - c.createdAt.getTime();
+        byId.set(c.id, age < ownerSafeAgeMs
+          ? { container: c, reap: false, reason: `owner run ${c.owner} is dead, but younger than the safe age (age ${formatAge(age)} < ${formatAge(ownerSafeAgeMs)})` }
+          : { container: c, reap: true, reason: `owner run ${c.owner} is dead and age ${formatAge(age)} >= ${formatAge(ownerSafeAgeMs)} — G2 does not protect an owned resource` });
       }
       continue;
     }
@@ -464,6 +622,9 @@ export function planReap(containers: ReapContainer[], opts: PlanOptions, network
     }
     // `docker ps` commonly reports a 12-character id while network inspect uses
     // the full id. Prefix equivalence is Docker's normal identity convention.
+    const hold = ownerHold([network.owner]);
+    if (hold) return { network, reap: false, reason: hold };
+    const threshold = hold === "" ? ownerSafeAgeMs : opts.olderThanMs;
     const attachmentIsDoomed = (id: string) => [...doomedIds].some((doomedId) =>
       id === doomedId || id.startsWith(doomedId) || doomedId.startsWith(id));
     const foreignAttachments = network.attachedContainerIds.filter((id) => !attachmentIsDoomed(id));
@@ -474,15 +635,37 @@ export function planReap(containers: ReapContainer[], opts: PlanOptions, network
       return { network, reap: false, reason: `unknown age — docker reported Created ${JSON.stringify(network.createdRaw)}, which this parser does not accept; never guessing` };
     }
     const age = opts.now.getTime() - network.createdAt.getTime();
-    if (age < opts.olderThanMs) {
-      return { network, reap: false, reason: `younger than the threshold (age ${formatAge(age)} < ${formatAge(opts.olderThanMs)})` };
+    if (age < threshold) {
+      return { network, reap: false, reason: `younger than the threshold (age ${formatAge(age)} < ${formatAge(threshold)})` };
     }
     const afterContainers = network.attachedContainerIds.length > 0
       ? `; ${network.attachedContainerIds.length} attached container(s) are selected for removal and zero attachments will be re-verified`
       : "; zero attached containers verified";
-    return { network, reap: true, reason: `managed network age ${formatAge(age)} >= ${formatAge(opts.olderThanMs)}${afterContainers}` };
+    return { network, reap: true, reason: `managed network age ${formatAge(age)} >= ${formatAge(threshold)}${afterContainers}` };
   });
   const doomedNetworks = networkVerdicts.filter((verdict) => verdict.reap).map((verdict) => verdict.network);
+  // A project still holding a container that is not being removed keeps its images.
+  const keptProjects = new Set(verdicts.filter((v) => !v.reap && v.container.project).map((v) => v.container.project!));
+  const imageVerdicts: ReapImageVerdict[] = images.map((image) => {
+    const hold = ownerHold([image.owner]);
+    if (hold === null) return { image, reap: false, reason: "no owner label — a standing stack's image, never reaped here" };
+    if (hold) return { image, reap: false, reason: hold };
+    if (image.project && active.has(image.project)) {
+      return { image, reap: false, reason: `G1 active smoke project (.agents/smoke-state.json names ${image.project})` };
+    }
+    if (image.project && keptProjects.has(image.project)) {
+      return { image, reap: false, reason: `project ${image.project} still has a container that is kept` };
+    }
+    if (!image.createdAt) {
+      return { image, reap: false, reason: `unknown age — docker reported Created ${JSON.stringify(image.createdRaw)}; never guessing` };
+    }
+    const age = opts.now.getTime() - image.createdAt.getTime();
+    if (age < ownerSafeAgeMs) {
+      return { image, reap: false, reason: `owner run ${image.owner} is dead, but younger than the safe age (age ${formatAge(age)} < ${formatAge(ownerSafeAgeMs)})` };
+    }
+    return { image, reap: true, reason: `owner run ${image.owner} is dead, age ${formatAge(age)} >= ${formatAge(ownerSafeAgeMs)}, and no container of its project is left` };
+  });
+  const doomedImages = imageVerdicts.filter((v) => v.reap).map((v) => v.image);
   const doomedProjects: string[] = [];
   for (const c of doomed) {
     if (c.project && !doomedProjects.includes(c.project)) doomedProjects.push(c.project);
@@ -491,7 +674,7 @@ export function planReap(containers: ReapContainer[], opts: PlanOptions, network
   // teardown intentionally preserves pgdata; discovering a leaked network is
   // not authorization to erase that persistent database. The historical
   // container-orphan path above retains its existing volume behavior.
-  return { verdicts, doomed, doomedProjects, networkVerdicts, doomedNetworks };
+  return { verdicts, doomed, doomedProjects, networkVerdicts, doomedNetworks, imageVerdicts, doomedImages };
 }
 
 function managedNetworkIdentityProblem(network: ReapNetwork): string | null {
@@ -520,6 +703,8 @@ export interface ReapOutcome {
   failedNetworks: { name: string; reason: string }[];
   removedVolumes: string[];
   skippedVolumes: { name: string; reason: string }[];
+  removedImages: string[];
+  failedImages: { name: string; reason: string }[];
   /** True when nothing was mutated because --dry-run was in force. */
   dryRun: boolean;
 }
@@ -552,6 +737,8 @@ export function executeReap(run: DockerRunner, plan: ReapPlan, opts: { dryRun?: 
     failedNetworks: [],
     removedVolumes: [],
     skippedVolumes: [],
+    removedImages: [],
+    failedImages: [],
     dryRun,
   };
 
@@ -562,8 +749,10 @@ export function executeReap(run: DockerRunner, plan: ReapPlan, opts: { dryRun?: 
     }
     // By ID, never by name: ids are unambiguous, and `-f` is correct here (unlike
     // for volumes) because the whole point is to stop a container that outlived
-    // the job that owned it.
-    const r = run(["rm", "-f", c.id]);
+    // the job that owned it. An owned container also loses its anonymous
+    // volumes (`-v`): the test postgres keeps its data in one, and nothing else
+    // can ever find it by label.
+    const r = run(c.owner ? ["rm", "-f", "-v", c.id] : ["rm", "-f", c.id]);
     if (r.exitCode === 0) out.removedContainers.push(c.name || c.id);
     else out.failedContainers.push({ name: c.name || c.id, reason: (r.stderr.trim() || r.stdout.trim()).replace(/\s+/g, " ") });
   }
@@ -616,6 +805,18 @@ export function executeReap(run: DockerRunner, plan: ReapPlan, opts: { dryRun?: 
     const res = removeSmokeVolumes(run, names);
     out.removedVolumes.push(...res.removed);
     out.skippedVolumes.push(...res.skipped);
+  }
+
+  // Images last: an image cannot be removed while a container still uses it.
+  for (const image of plan.doomedImages) {
+    const name = image.tags[0] ?? image.id;
+    if (dryRun) {
+      out.removedImages.push(name);
+      continue;
+    }
+    const r = run(["rmi", ...(image.tags.length > 0 ? image.tags : [image.id])]);
+    if (r.exitCode === 0) out.removedImages.push(name);
+    else out.failedImages.push({ name, reason: (r.stderr.trim() || r.stdout.trim()).replace(/\s+/g, " ") });
   }
 
   return out;

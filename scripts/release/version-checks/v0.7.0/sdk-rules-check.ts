@@ -5,7 +5,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { realNet } from "../../public-analytics-read.ts";
-import { realSdkDeps, type CheckResult, type SdkDeps } from "../../sdk-lib.ts";
+import { realSdkDeps, withScratch, type CheckResult, type SdkDeps } from "../../sdk-lib.ts";
 import type { VersionCheck } from "../../version-check.ts";
 
 /** PURE. Why the rule files are not all valid; empty when each exited 0. */
@@ -15,15 +15,18 @@ export function ruleProblems(results: readonly { file: string; code: number; std
 }
 
 export async function sdkRulesCheck(deps: SdkDeps, commit: string): Promise<CheckResult> {
-  const sdk = await deps.prepareSdk(commit, deps.scratch());
-  if ("problem" in sdk) return { found: { commit }, problems: [sdk.problem] };
-  const files = readdirSync(join(sdk.sdkDir, "rules")).filter((f) => f.endsWith(".json")).sort();
-  const results: { file: string; code: number; stderr: string }[] = [];
-  for (const f of files) {
-    const r = await deps.run(["bun", "run", "rules:check", join("rules", f)], { cwd: sdk.sdkDir });
-    results.push({ file: f, code: r.code, stderr: r.stderr });
-  }
-  return { found: { commit, files: results.map((r) => ({ file: r.file, exit: r.code })) }, problems: ruleProblems(results) };
+  // The scratch clone is removed when the check ends (issue 1868).
+  return withScratch(deps, async (scratch) => {
+    const sdk = await deps.prepareSdk(commit, scratch);
+    if ("problem" in sdk) return { found: { commit }, problems: [sdk.problem] };
+    const files = readdirSync(join(sdk.sdkDir, "rules")).filter((f) => f.endsWith(".json")).sort();
+    const results: { file: string; code: number; stderr: string }[] = [];
+    for (const f of files) {
+      const r = await deps.run(["bun", "run", "rules:check", join("rules", f)], { cwd: sdk.sdkDir });
+      results.push({ file: f, code: r.code, stderr: r.stderr });
+    }
+    return { found: { commit, files: results.map((r) => ({ file: r.file, exit: r.code })) }, problems: ruleProblems(results) };
+  });
 }
 
 export default (async (ctx) => {

@@ -76,6 +76,24 @@ export const TWIN_ROLE = "smoke-twin";
 export const ENV_CLASS_COMPOSE_VAR = "RM_STACK_ENV_CLASS";
 export const ENV_HASH_COMPOSE_VAR = "RM_STACK_ENV_HASH";
 
+// RUN OWNERSHIP (issue 1868). A test run stamps every container, volume,
+// network and image it creates with the process that owns it:
+// `<host>:<pid>:<process start time>`. The start time makes a reused pid read as
+// a different owner, and the host keeps a remote run's resources out of a local
+// liveness check. A resource with no owner label (or an empty one, which is what
+// compose writes for a stack an operator started) is a standing resource and
+// stays under the reaper's other guards. The test run scope
+// (scripts/tests/support/run-scope.ts) sets the compose variable, and every
+// child that starts a stack inherits it.
+export const OWNER_LABEL = "robotmoney.test.owner";
+export const OWNER_COMPOSE_VAR = "RM_STACK_TEST_OWNER";
+
+/** The owner compose variable, when the caller's environment carries one; else nothing. */
+export function testOwnerComposeEnv(env: Record<string, string | undefined>): Record<string, string> {
+  const owner = env[OWNER_COMPOSE_VAR];
+  return owner ? { [OWNER_COMPOSE_VAR]: owner } : {};
+}
+
 // The four GitHub Actions variables that together identify one JOB EXECUTION.
 // Order is part of the hash input, so it is fixed here rather than left to a
 // call site: changing it silently re-keys every CI container name.
@@ -169,12 +187,15 @@ export function stackProjectName(role: StackRole, environment: StackEnvironment)
  * keeps working exactly as before (smoke:clean scopes deletes by it); the two
  * env labels are what lets a reaper say "everything from CI job X" or
  * "everything NOT from this operator's current shell" without touching names.
+ * `owner` is the test run that owns the resource (OWNER_LABEL), when there is one.
  */
-export function stackLabels(environment: StackEnvironment, project: string): Record<string, string> {
+export function stackLabels(environment: StackEnvironment, project: string, owner?: string): Record<string, string> {
   return {
     [PROJECT_LABEL]: project,
     [ENV_CLASS_LABEL]: environment.class,
     [ENV_HASH_LABEL]: environment.hash,
+    // Only a test run passes an owner (issue 1868); a standing stack has none.
+    ...(owner ? { [OWNER_LABEL]: owner } : {}),
   };
 }
 
@@ -189,4 +210,18 @@ export function dockerLabelFlags(labels: Record<string, string>): string[] {
   return Object.entries(labels)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .flatMap(([k, v]) => ["--label", `${k}=${v}`]);
+}
+
+/**
+ * A `docker run --mount` value for an ANONYMOUS volume at `target` that carries
+ * `labels` (issue 1868). An image's own `VOLUME` would otherwise get a volume
+ * with no label at all, which no sweep can attribute to anything. Mounting at
+ * the image's VOLUME path replaces that unlabelled volume; `--rm` and
+ * `docker rm -v` still remove it, as they remove any anonymous volume.
+ */
+export function labelledVolumeMount(target: string, labels: Record<string, string>): string {
+  const pairs = Object.entries(labels)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([k, v]) => `volume-label=${k}=${v}`);
+  return ["type=volume", `dst=${target}`, ...pairs].join(",");
 }

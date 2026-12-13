@@ -10,6 +10,7 @@ import { afterAll, beforeAll, beforeEach } from "bun:test";
 // bundled into backend/Dockerfile.
 import {
   dockerLabelFlags,
+  labelledVolumeMount,
   resolveStackEnvironment,
   stackLabels,
   stackProjectName,
@@ -22,7 +23,12 @@ import {
 // the same backend -> scripts edge as the naming import above — both modules are
 // leaves (constants and node builtins, no side effects), which is what keeps
 // that edge one-way and cheap.
-import { POSTGRES_IMAGE, POSTGRES_MAJOR } from "../../scripts/lib/postgres-image.ts";
+import { POSTGRES_IMAGE, POSTGRES_MAJOR, POSTGRES_VOLUME_PATH } from "../../scripts/lib/postgres-image.ts";
+// THE RUN SCOPE (issue 1868), over the same edge: the owner label, the SIGINT and
+// SIGTERM teardown, a run-scoped TMPDIR and the start-of-run sweep of what a
+// killed run left. Started before anything else, so a signal at any later point
+// still removes the container.
+import { onTeardown, startRunScope } from "../../scripts/tests/support/run-scope.ts";
 import { _resetRateLimitStateForTests } from "../src/chain/gecko-rate-limit.ts";
 
 // SUITE-WIDE: the shared RPC token bucket is OFF unless a test asks for it.
@@ -80,6 +86,12 @@ function freePort(): Promise<number> {
   });
 }
 
+// The database pool must close BEFORE the run scope's teardown removes the
+// container, and bun runs preload-level afterAll hooks in registration order,
+// so this one is registered ahead of the scope's.
+let closeDbAtEnd: (() => Promise<void>) | undefined;
+afterAll(async () => { await closeDbAtEnd?.(); });
+const scope = startRunScope();
 const port = await freePort();
 // Environment-scoped name + labels: `rm_ci_pgtest_<job hash>` under GitHub
 // Actions, `rm_smoke_pgtest_<per-boot random>` locally. The host running these
@@ -92,7 +104,12 @@ const environment = resolveStackEnvironment(process.env);
 const name = stackProjectName("pgtest", environment);
 // This is a raw `docker run`, NOT compose, so the labels docker-compose.yml
 // applies to every other container must be passed explicitly here.
-const labelFlags = dockerLabelFlags(stackLabels(environment, name));
+// The owner label too: it is what lets the next run's sweep remove this
+// container if this run is killed with SIGKILL, even though it publishes a port.
+const labels = stackLabels(environment, name, scope.owner);
+// The data volume carries the same labels: an unlabelled anonymous volume is one
+// nothing can attribute.
+const labelFlags = [...dockerLabelFlags(labels), "--mount", labelledVolumeMount(POSTGRES_VOLUME_PATH, labels)];
 
 // THE CLUSTER'S KINDS OF LOGIN (smoke-production-spec.md §7.3, "CI
 // isomorphism"). The container's bootstrap superuser is this harness's
@@ -164,6 +181,10 @@ process.env.RM_TEST_PG_CONTAINER = name;
   process.env.PIPELINE_RETRY_DEADLINE_MS ??= "3000";
 }
 
+// Registered before the container exists, so a signal during the start still
+// removes it, and the scope's end-of-run hook removes it after a normal run.
+// `-v` takes the labelled data volume with it.
+onTeardown(() => { Bun.spawnSync(["docker", "rm", "-f", "-v", name], { stdout: "ignore", stderr: "ignore" }); });
 const up = Bun.spawnSync([
   "docker", "run", "-d", "--rm", "--name", name,
   ...labelFlags,
@@ -197,7 +218,6 @@ const up = Bun.spawnSync([
 if (up.exitCode !== 0) {
   throw new Error(`tests require Docker+Postgres but the container failed to start:\n${up.stderr.toString()}`);
 }
-process.on("exit", () => { try { Bun.spawnSync(["docker", "rm", "-f", "-v", name]); } catch { /* ignore */ } });
 
 // §7.3 CI ISOMORPHISM (issue #1026 W6 P2). "There is no superuser test
 // database. The local container's superuser does only what `doadmin` does in
@@ -409,7 +429,4 @@ beforeAll(async () => {
   }
 });
 
-afterAll(async () => {
-  await client.closeDb();
-  Bun.spawnSync(["docker", "rm", "-f", "-v", name]);
-});
+closeDbAtEnd = client.closeDb;

@@ -55,3 +55,5 @@ export const POSTGRES_MAJOR = 18;
  * time, which is the point of it being one constant.
  */
 export const POSTGRES_IMAGE = `postgres:${POSTGRES_MAJOR}`;
+/** The image's own `VOLUME` (Config.Volumes of postgres:18): where a labelled data volume is mounted (issue 1868). */
+export const POSTGRES_VOLUME_PATH = "/var/lib/postgresql";

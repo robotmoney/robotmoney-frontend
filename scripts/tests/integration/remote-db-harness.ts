@@ -18,8 +18,10 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { POSTGRES_IMAGE } from "../../lib/postgres-image.ts";
+import { POSTGRES_IMAGE, POSTGRES_VOLUME_PATH } from "../../lib/postgres-image.ts";
 import { instancePaths, SERVICE_TOKEN_HOLDERS } from "../../lib/smoke-state.ts";
+import { dockerLabelFlags, labelledVolumeMount, OWNER_COMPOSE_VAR, resolveStackEnvironment, stackLabels } from "../../stack/naming.ts";
+import { onTeardown } from "../support/run-scope.ts";
 
 export const repoRoot = join(import.meta.dir, "..", "..", "..");
 const BACKEND = join(repoRoot, "backend");
@@ -65,8 +67,13 @@ export async function startRemoteDb(label: string): Promise<RemoteDb> {
   };
   const host = sh(["docker", "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"]).out.trim();
   const container = `rm_it_remote_${label}_${randomBytes(4).toString("hex")}`;
+  // The run's owner and environment labels (issue 1868), and removal on SIGINT
+  // and SIGTERM through the run scope; close() below runs the same removal.
+  const ownedLabels = stackLabels(resolveStackEnvironment(process.env), container, process.env[OWNER_COMPOSE_VAR]);
+  const owned = [...dockerLabelFlags(ownedLabels), "--mount", labelledVolumeMount(POSTGRES_VOLUME_PATH, ownedLabels)];
+  const removeContainer = onTeardown(() => { sh(["docker", "rm", "-f", "-v", container]); });
   const run = sh([
-    "docker", "run", "-d", "--rm", "--name", container, "--label", `robotmoney.test=${label}`,
+    "docker", "run", "-d", "--rm", "--name", container, "--label", `robotmoney.test=${label}`, ...owned,
     "-e", `POSTGRES_PASSWORD=${SUPERUSER_PASSWORD}`, "-e", `POSTGRES_DB=${DB}`, "-p", `${host}::5432`, POSTGRES_IMAGE,
   ]);
   if (run.code !== 0) throw new Error(`docker run failed: ${run.out}`);
@@ -148,7 +155,7 @@ export async function startRemoteDb(label: string): Promise<RemoteDb> {
       return { env, home, root, roster };
     },
     close() {
-      sh(["docker", "rm", "-f", "-v", container]);
+      removeContainer();
       rmSync(work, { recursive: true, force: true });
     },
   };

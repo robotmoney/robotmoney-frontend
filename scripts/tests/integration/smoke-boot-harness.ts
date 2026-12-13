@@ -14,12 +14,15 @@
 //
 // Teardown is by the instance's own commands (`smoke:down --instance`, then
 // `smoke:clean --project`), so a test also exercises the path an operator uses.
+// Every harness is also registered with the run scope (issue 1868), so a test
+// process ended by SIGINT or SIGTERM still tears it down, images included.
 import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { instancePaths, readStackState, type InstancePaths } from "../../lib/smoke-state.ts";
 import { readJournal, type Journal } from "../../lib/smoke-journal.ts";
-import { resolveStackEnvironment, stackProjectName } from "../../stack/naming.ts";
+import { OWNER_COMPOSE_VAR, PROJECT_LABEL, resolveStackEnvironment, stackProjectName } from "../../stack/naming.ts";
+import { onTeardown } from "../support/run-scope.ts";
 
 export const repoRoot = join(import.meta.dir, "..", "..", "..");
 
@@ -48,13 +51,14 @@ export function harness(prefix: string, opts: { root?: string } = {}): BootHarne
   const root = opts.root ?? mkdtempSync(join(tmpdir(), `rm-${prefix}-`));
   const instance = `rm_it_${prefix.replace(/[^a-z0-9]/g, "")}_${Math.random().toString(16).slice(2, 8)}`;
   const env: Record<string, string> = { RM_SMOKE_STATE_ROOT: root, RM_ENV: "stage", AGENT_MODEL: "deepseek", OPENCODE_API_KEY: "sk-placeholder-never-forwarded" };
-  for (const key of ["PATH", "HOME", "TMPDIR", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT", "BUN_INSTALL", "BUN_INSTALL_CACHE_DIR"]) {
+  // OWNER_COMPOSE_VAR: the boot stamps this run's owner on what it creates.
+  for (const key of ["PATH", "HOME", "TMPDIR", OWNER_COMPOSE_VAR, "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT", "BUN_INSTALL", "BUN_INSTALL_CACHE_DIR"]) {
     const value = process.env[key];
     if (value !== undefined) env[key] = value;
   }
   const emptyRoster = join(root, `credential-${instance}.json`);
   writeFileSync(emptyRoster, JSON.stringify({ agents: {}, judges: {} }));
-  return {
+  const h: BootHarness = {
     root,
     ownsRoot: opts.root === undefined,
     instance,
@@ -63,7 +67,12 @@ export function harness(prefix: string, opts: { root?: string } = {}): BootHarne
     env,
     emptyRoster,
   };
+  live.set(h, { boots: [], dispose: onTeardown(() => teardownNow(h)) });
+  return h;
 }
+
+/** Each live harness's boots and its run-scope teardown (which runs teardownNow once). */
+const live = new WeakMap<BootHarness, { boots: Bun.Subprocess[]; dispose: () => void }>();
 
 export interface RunningBoot {
   readonly proc: Bun.Subprocess;
@@ -110,6 +119,7 @@ export function spawnBoot(
     stderr: "pipe",
     detached: opts.ownProcessGroup === true,
   });
+  live.get(h)?.boots.push(proc);
   let text = "";
   const pump = async (stream: ReadableStream<Uint8Array>) => {
     const decoder = new TextDecoder();
@@ -260,11 +270,22 @@ export function listTree(dir: string): string[] {
 /**
  * Stop and reclaim everything this harness's instance brought up: its stack
  * through `smoke:down --instance`, its volume through `smoke:clean --project`,
- * and a `docker compose down -v` backstop for a boot killed before it wrote a
- * stack record. Never throws: a teardown must not mask the test's own failure.
+ * a `docker compose down -v` backstop for a boot killed before it wrote a
+ * stack record, and the images its builds tagged. Never throws: a teardown
+ * must not mask the test's own failure. Safe to run more than once.
  */
 export function teardown(h: BootHarness, boot?: RunningBoot): void {
   try { boot?.proc.kill("SIGKILL"); } catch { /* already gone */ }
+  const entry = live.get(h);
+  // The first call runs through the run scope's entry, so a later signal does not repeat it.
+  if (entry) entry.dispose();
+  else teardownNow(h);
+}
+
+function teardownNow(h: BootHarness): void {
+  for (const proc of live.get(h)?.boots ?? []) {
+    try { proc.kill("SIGKILL"); } catch { /* already gone */ }
+  }
   try {
     if (readStackState(h.paths) !== null) runCommand(h, "smoke-down.ts", ["--instance", h.instance]);
   } catch { /* backstop below */ }
@@ -273,8 +294,21 @@ export function teardown(h: BootHarness, boot?: RunningBoot): void {
     { cwd: repoRoot, env: { ...h.env, RM_INSTANCE: h.instance, RM_INSTANCE_STATE_DIR: h.paths.dir, SMOKE_PROJECT: h.project, RM_STACK_ENV_CLASS: "local", RM_STACK_ENV_HASH: "teardown" }, stdout: "ignore", stderr: "ignore" },
   );
   Bun.spawnSync(["bun", "--no-env-file", "scripts/smoke-clean.ts", "--project", h.project], { cwd: repoRoot, env: h.env, stdout: "ignore", stderr: "ignore" });
+  removeProjectImages(h.project);
   if (h.ownsRoot) rmSync(h.root, { recursive: true, force: true });
   else rmSync(h.paths.dir, { recursive: true, force: true });
+}
+
+/** The images a build of `project` tagged, selected by their project label (docker-compose.yml build labels). */
+export function projectImages(project: string): string[] {
+  const r = Bun.spawnSync(["docker", "images", "-q", "--no-trunc", "--filter", `label=${PROJECT_LABEL}=${project}`], { stdout: "pipe", stderr: "pipe" });
+  return [...new Set(r.stdout.toString().split("\n").map((l) => l.trim()).filter(Boolean))];
+}
+
+function removeProjectImages(project: string): void {
+  const ids = projectImages(project);
+  // `-f`: one image may hold several tags; every container of the project is gone by now.
+  if (ids.length > 0) Bun.spawnSync(["docker", "rmi", "-f", ...ids], { stdout: "ignore", stderr: "ignore" });
 }
 
 /**

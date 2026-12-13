@@ -97,6 +97,9 @@ x-smoke-labels: &smoke-labels
   robotmoney.smoke.project: ${SMOKE_PROJECT:-}
   robotmoney.env: ${RM_STACK_ENV_CLASS:-}
   robotmoney.env.hash: ${RM_STACK_ENV_HASH:-}
+  # The test run that owns this stack (issue 1868, scripts/stack/naming.ts
+  # OWNER_LABEL); empty for a stack an operator started.
+  robotmoney.test.owner: ${RM_STACK_TEST_OWNER:-}
 
 x-logging: &default-logging
   driver: json-file
@@ -135,6 +138,9 @@ x-worker-base: &worker-base
   build:
     context: .
     dockerfile: backend/Dockerfile
+    # The image carries the project and owner labels too (issue 1868), so a
+    # test run's teardown and the reaper find the tags a build left.
+    labels: *smoke-labels
     args:
       AUM_PRODUCER_REVISION: ${AUM_PRODUCER_REVISION:-}
       RM_BUILD_COMMIT: ${RM_BUILD_COMMIT:-}
@@ -272,6 +278,9 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+      # The image carries the project and owner labels too (issue 1868), so a
+      # test run's teardown and the reaper find the tags a build left.
+      labels: *smoke-labels
       args:
         AUM_PRODUCER_REVISION: ${AUM_PRODUCER_REVISION:-}
         RM_BUILD_COMMIT: ${RM_BUILD_COMMIT:-}
@@ -466,6 +475,9 @@ services:
     build:
       context: ./website-server
       dockerfile: Dockerfile
+      # The image carries the project and owner labels too (issue 1868), so a
+      # test run's teardown and the reaper find the tags a build left.
+      labels: *smoke-labels
     labels:
       <<: *smoke-labels
       robotmoney.instance: ${RM_INSTANCE:?RM_INSTANCE is required; bun smoke sets it from the resolved instance}
@@ -558,6 +570,9 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+      # The image carries the project and owner labels too (issue 1868), so a
+      # test run's teardown and the reaper find the tags a build left.
+      labels: *smoke-labels
       args:
         AUM_PRODUCER_REVISION: ${AUM_PRODUCER_REVISION:-}
         RM_BUILD_COMMIT: ${RM_BUILD_COMMIT:-}
@@ -645,6 +660,9 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+      # The image carries the project and owner labels too (issue 1868), so a
+      # test run's teardown and the reaper find the tags a build left.
+      labels: *smoke-labels
       args:
         AUM_PRODUCER_REVISION: ${AUM_PRODUCER_REVISION:-}
         RM_BUILD_COMMIT: ${RM_BUILD_COMMIT:-}
@@ -722,6 +740,9 @@ services:
     build:
       context: .
       dockerfile: packages/csvb/Dockerfile
+      # The image carries the project and owner labels too (issue 1868), so a
+      # test run's teardown and the reaper find the tags a build left.
+      labels: *smoke-labels
     command: ["serve", "--repo", "/data/csv-backups"]
     labels:
       <<: *smoke-labels
@@ -779,6 +800,9 @@ services:
     build:
       context: .
       dockerfile: scripts/lib/member-agent/Dockerfile
+      # The image carries the project and owner labels too (issue 1868), so a
+      # test run's teardown and the reaper find the tags a build left.
+      labels: *smoke-labels
     profiles: ["member-agent"] # never started by `docker compose up` alone
     depends_on:
       - api

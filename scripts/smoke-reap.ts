@@ -22,6 +22,10 @@
 //   --older-than <dur>   only resources older than this. <int><s|m|h|d>, default 6h.
 //   --env-class <c>      ci | local | all (default all). `ci` can never match the
 //                        standing stage smoke or an operator's shell.
+//   --safe-age <dur>     the age a test run's resource (robotmoney.test.owner)
+//                        must reach once its owner process is dead, default 15m.
+//                        Such a resource is removed whatever G2 says; one whose
+//                        owner is alive is never removed (issue 1868).
 //   --dry-run            print the plan, mutate nothing.
 //   --instance <name>    only this deployment instance's compose project
 //                        (spec §1.1). Its own stack record does not protect it
@@ -44,6 +48,8 @@ import {
   formatAge,
   listLabeledContainers,
   listManagedNetworks,
+  listOwnedImages,
+  ownerAlive,
   parseDuration,
   planReap,
   readActiveProjects,
@@ -68,6 +74,18 @@ let olderThanMs: number;
 const olderThanRaw = flagValue("--older-than") ?? DEFAULT_OLDER_THAN;
 try {
   olderThanMs = parseDuration(olderThanRaw);
+} catch (err) {
+  console.error(`[smoke:reap] ${err instanceof Error ? err.message : err}`);
+  process.exit(2);
+}
+
+// A dead owner is the evidence; the safe age only covers the moments after its
+// exit, and a pid whose start time could not be read.
+const DEFAULT_SAFE_AGE = "15m";
+let safeAgeMs: number;
+const safeAgeRaw = flagValue("--safe-age") ?? DEFAULT_SAFE_AGE;
+try {
+  safeAgeMs = parseDuration(safeAgeRaw);
 } catch (err) {
   console.error(`[smoke:reap] ${err instanceof Error ? err.message : err}`);
   process.exit(2);
@@ -117,6 +135,7 @@ try {
 console.log(`[smoke:reap] ${dryRun ? "DRY RUN — nothing will be removed" : "REAPING"}`);
 console.log(`[smoke:reap]   scope:      robotmoney.env=${envClass === "all" ? "<any> (label present)" : envClass}`);
 console.log(`[smoke:reap]   threshold:  older than ${formatAge(olderThanMs)} (--older-than ${olderThanRaw})`);
+console.log(`[smoke:reap]   owned:      a test run's resource goes once its owner is dead and it is older than ${formatAge(safeAgeMs)} (--safe-age ${safeAgeRaw})`);
 console.log(`[smoke:reap]   ${active.note}`);
 if (selfEnvHash) console.log(`[smoke:reap]   G3 protects this job's own environment (robotmoney.env.hash=${selfEnvHash})`);
 
@@ -124,19 +143,21 @@ const run = makeDockerRunner();
 
 let containers;
 let networks;
+let images;
 try {
   containers = listLabeledContainers(run, envClass).filter((c) => scopedProject === undefined || c.project === scopedProject);
   // Deliberately independent of the container result: interrupted Compose
   // teardown commonly leaves `<project>_default` after every container is gone.
   networks = listManagedNetworks(run, envClass).filter((n) => scopedProject === undefined || n.project === scopedProject);
+  images = listOwnedImages(run).filter((i) => scopedProject === undefined || i.project === scopedProject);
 } catch (err) {
   // A dead daemon or incomplete discovery must never read as "no leaks".
   console.error(`[smoke:reap] could not enumerate managed resources: ${err instanceof Error ? err.message : err}`);
   process.exit(1);
 }
 
-if (containers.length === 0 && networks.length === 0) {
-  console.log("[smoke:reap] no labelled containers or managed networks in scope — nothing to consider.");
+if (containers.length === 0 && networks.length === 0 && images.length === 0) {
+  console.log("[smoke:reap] no labelled containers, managed networks or owned images in scope — nothing to consider.");
   process.exit(0);
 }
 
@@ -145,7 +166,9 @@ const plan = planReap(containers, {
   olderThanMs,
   activeProjects: active.projects,
   selfEnvHash,
-}, networks);
+  ownerAlive,
+  ownerSafeAgeMs: safeAgeMs,
+}, networks, images);
 
 // Loud on BOTH sides: every candidate is accounted for with a reason, so "the
 // reaper found nothing" and "the reaper refused to act" never look alike.
@@ -167,6 +190,11 @@ if (plan.doomedNetworks.length) {
     console.log(`  ✗ ${verdict.network.name} [${verdict.network.envClass ?? "?"}/${verdict.network.envHash ?? "?"}] project=${verdict.network.project ?? "<none>"} — ${verdict.reason}`);
   }
 }
+const keptImages = plan.imageVerdicts.filter((verdict) => !verdict.reap);
+console.log(`[smoke:reap] considered ${images.length} owned image(s): ${plan.doomedImages.length} to remove, ${keptImages.length} kept.`);
+for (const verdict of plan.imageVerdicts) {
+  console.log(`  ${verdict.reap ? "✗" : "·"} ${verdict.image.tags[0] ?? verdict.image.id} project=${verdict.image.project ?? "<none>"} — ${verdict.reason}`);
+}
 if (plan.doomed.length) {
   console.log(`[smoke:reap] ${dryRun ? "WOULD REMOVE" : "REMOVING"}:`);
   for (const v of plan.verdicts.filter((x) => x.reap)) {
@@ -185,7 +213,10 @@ if (outcome.removedNetworks.length) {
 if (outcome.removedVolumes.length) {
   console.log(`[smoke:reap] ${dryRun ? "would reclaim" : "reclaimed"} ${outcome.removedVolumes.length} volume(s): ${outcome.removedVolumes.join(", ")}`);
 }
-if (!outcome.removedContainers.length && !outcome.removedNetworks.length && !outcome.removedVolumes.length) {
+if (outcome.removedImages.length) {
+  console.log(`[smoke:reap] ${dryRun ? "would remove" : "removed"} ${outcome.removedImages.length} image(s): ${outcome.removedImages.join(", ")}`);
+}
+if (!outcome.removedContainers.length && !outcome.removedNetworks.length && !outcome.removedVolumes.length && !outcome.removedImages.length) {
   console.log("[smoke:reap] nothing to reap — every candidate was protected by a guard or is younger than the threshold.");
 }
 
@@ -196,6 +227,10 @@ for (const f of outcome.failedContainers) {
 }
 for (const f of outcome.failedNetworks) {
   console.error(`[smoke:reap] FAILED to remove network ${f.name} — ${f.reason}`);
+  failed++;
+}
+for (const f of outcome.failedImages) {
+  console.error(`[smoke:reap] FAILED to remove image ${f.name} — ${f.reason}`);
   failed++;
 }
 for (const s of outcome.skippedVolumes) {
