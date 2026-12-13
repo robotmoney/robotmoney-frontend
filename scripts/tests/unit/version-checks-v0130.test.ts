@@ -372,7 +372,7 @@ describe("Q13b-interim-concern-text/P08b-interim-concern-text: web 0.5.2 changes
     expect(interimDiffProblems(parseDiff(css)).join()).toContain("app.css changes");
     const gone = `${PASS}diff --git a/frontend/public/views/swarm/vault.html b/frontend/public/views/swarm/vault.html\ndeleted file mode 100644\n--- a/frontend/public/views/swarm/vault.html\n+++ /dev/null\n@@ -1 +0,0 @@\n-concernText\n`;
     expect(interimDiffProblems(parseDiff(gone)).join()).toContain("vault.html is deleted");
-    const testGone = `${PASS}diff --git a/scripts/tests/unit/old.test.ts b/scripts/tests/unit/old.test.ts\ndeleted file mode 100644\n--- a/scripts/tests/unit/old.test.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n`;
+    const testGone = `${PASS}diff --git a/frontend/test/browser/retired.spec.ts b/frontend/test/browser/retired.spec.ts\ndeleted file mode 100644\n--- a/frontend/test/browser/retired.spec.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n`;
     expect(interimDiffProblems(parseDiff(testGone))).toEqual([]);
   });
 });
