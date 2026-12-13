@@ -1,6 +1,8 @@
 // `csvb backup --source api` (issue 1436) against a fake public archive that replays the recording of the real
 // routes (packages/analyst-sdk/tests/fixtures/archive/api-recorded/). No database, no network: the fill gets an
 // in-process fetch and a fake clock, except the command-line cases, which spawn the CLI against a local HTTP server.
+// The routes serve no listing (issue 1689): the fill derives the ids from the clock and --from, and the fake answers
+// archive/backups with 404 like the real routes.
 import { afterAll, describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,7 +33,7 @@ const newRepo = (): string => {
   return join(d, "repo");
 };
 
-/** Every file of the recording, relative to it (backups.json excluded). */
+/** Every file of the recording, relative to it. */
 function recordedFiles(): string[] {
   return (readdirSync(join(RECORDING, "csv"), { recursive: true }) as string[]).map((f) => `csv/${f}`).filter((f) => /\.(gz|json)$/.test(f)).sort();
 }
@@ -44,8 +46,14 @@ interface Req {
   ua: string | null;
 }
 
+/** 2001-01-04 00:30 UTC: the newest sealed day (one settle hour past its midnight) is B2, the recording's newest backup. */
+const AFTER_B2 = Date.UTC(2001, 0, 4, 0, 30);
+/** 2001-01-05 00:30 UTC: one sealed day past the recording, which the fake does not serve. */
+const AFTER_NEXT = Date.UTC(2001, 0, 5, 0, 30);
+const NEXT = "2001-01-04T000000Z";
+
 /** A fake clock: `sleep` advances it. Records every sleep. */
-function fakeClock(start = Date.UTC(2026, 10, 19)) {
+function fakeClock(start = AFTER_B2) {
   let t = start;
   const sleeps: number[] = [];
   return {
@@ -87,7 +95,6 @@ function fakeArchive(clock: ReturnType<typeof fakeClock>, opts: { plant?: (path:
       if (planted) return planted;
       if (!u.pathname.startsWith(PREFIX)) return new Response("not found", { status: 404 });
       const rel = u.pathname.slice(PREFIX.length);
-      if (rel === "backups") return new Response(readFileSync(join(RECORDING, "backups.json")), { headers: { "Content-Type": "application/json" } });
       const file = join(RECORDING, rel);
       if (rel.includes("..") || !existsSync(file)) return new Response("not found", { status: 404 });
       if (rel.endsWith("backup.json") && opts.record) {
@@ -104,7 +111,7 @@ function fakeArchive(clock: ReturnType<typeof fakeClock>, opts: { plant?: (path:
 }
 
 function fill(repo: string, clock: ReturnType<typeof fakeClock>, server: ReturnType<typeof fakeArchive>, extra: Partial<ApiFillOptions> = {}) {
-  return apiFill({ repo, api: "http://archive.test", fetch: server.fetch, now: clock.now, sleep: clock.sleep, random: () => 0.5, log: () => {}, ...extra });
+  return apiFill({ repo, api: "http://archive.test", from: B1, fetch: server.fetch, now: clock.now, sleep: clock.sleep, random: () => 0.5, log: () => {}, ...extra });
 }
 
 const sameAsRecording = (repo: string, files: string[]) => {
@@ -117,7 +124,7 @@ describe("csvb backup --source api: the command line", () => {
     return { code: p.exitCode, stdout: p.stdout.toString(), stderr: p.stderr.toString() };
   };
 
-  test("--source api refuses each replica-only option, and --source db refuses --max-requests, with exit 2 naming the option", () => {
+  test("--source api refuses each replica-only option, and --source db refuses --max-requests and --from, with exit 2 naming the option", () => {
     const repo = newRepo();
     for (const [f, v] of [["--env-file", "x.env"], ["--statement-timeout-s", "9"], ["--part-mb", "4"], ["--only", "analytics_ledger_runs"]]) {
       const r = run(["--source", "api", "--repo", repo, f!, v!]);
@@ -127,6 +134,9 @@ describe("csvb backup --source api: the command line", () => {
     const db = run(["--source", "db", "--repo", repo, "--max-requests", "5"]);
     expect(db.code).toBe(2);
     expect(db.stderr).toContain("--max-requests");
+    const dbFrom = run(["--source", "db", "--repo", repo, "--from", B1]);
+    expect(dbFrom.code).toBe(2);
+    expect(dbFrom.stderr).toContain("--from");
     const bad = run(["--source", "ftp", "--repo", repo]);
     expect(bad.code).toBe(2);
     expect(existsSync(repo)).toBe(false);
@@ -158,7 +168,11 @@ describe("csvb backup --source api: the command line", () => {
     });
     try {
       const repo = newRepo();
-      const p = Bun.spawn(["bun", CLI, "backup", "--source", "api", "--repo", repo, "--api", `http://127.0.0.1:${srv.port}`, "--max-requests", "3"], { stdout: "pipe", stderr: "pipe" });
+      const p = Bun.spawn(["bun", CLI, "backup", "--source", "api", "--repo", repo, "--api", `http://127.0.0.1:${srv.port}`, "--from", B1, "--max-requests", "3"], {
+        env: { ...process.env, CSVB_NOW: new Date(AFTER_B2).toISOString() },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
       const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
       expect(code, out).toBe(3);
       expect(out).toContain("remain");
@@ -178,68 +192,84 @@ describe("csvb backup --source api: the command line", () => {
 });
 
 describe("csvb backup --source api: what it fetches", () => {
-  test("an empty repo fills every listed backup, byte for byte, and csvb verify passes", async () => {
+  test("an empty repo with --from fills every backup of the recording, byte for byte, csvb verify passes, and archive/backups is never requested", async () => {
     const repo = newRepo();
     const clock = fakeClock();
     const archive = fakeArchive(clock);
-    const r = await fill(repo, clock, archive);
+    const lines: { line: string; requests: number }[] = [];
+    const r = await fill(repo, clock, archive, { log: (line) => lines.push({ line, requests: archive.requests.length }) });
     expect(r).toEqual({ added: [B1, B2], status: "complete", remaining: 0 });
     expect(repoFiles(repo)).toEqual(recordedFiles());
     sameAsRecording(repo, recordedFiles());
     expect(await verifyRepo({ root: repo })).toEqual([]);
-    // Only the two archive routes: the list once, each record once, each file once.
-    expect(archive.requests.map((q) => q.path)).toEqual([`${PREFIX}backups?limit=1000`, ...[B1, B2].flatMap((id) => [`${PREFIX}csv/${id}/backup.json`, ...orderedFiles(id).map((f) => `${PREFIX}${f}`)])]);
+    // Only the derived records and their files: each record once, each file once, no listing.
+    expect(archive.requests.map((q) => q.path)).toEqual([B1, B2].flatMap((id) => [`${PREFIX}csv/${id}/backup.json`, ...orderedFiles(id).map((f) => `${PREFIX}${f}`)]));
+    expect(archive.requests.filter((q) => q.path.includes("archive/backups"))).toEqual([]);
+    // The estimate first: the candidate count is logged before the first request.
+    expect(lines[0]).toEqual({ line: `2 candidate backup(s) from ${B1} to ${B2}, 0 held`, requests: 0 });
     expect(existsSync(join(repo, TMP_DIR))).toBe(false);
-    // A second run fetches nothing but the list.
+    // A second run has no candidate: it sends nothing.
     const again = fakeArchive(clock);
     expect((await fill(repo, clock, again)).added).toEqual([]);
-    expect(again.requests.map((q) => q.path)).toEqual([`${PREFIX}backups?limit=1000`]);
+    expect(again.requests).toEqual([]);
   });
 
-  test("the list is paged by nextCursor, oldest first", async () => {
-    const repo = newRepo();
-    const clock = fakeClock();
+  test("an empty repo without --from starts at production's first day (FIRST_DAY_ID)", async () => {
+    const clock = fakeClock(Date.UTC(2026, 8, 24, 0, 30));
     const archive = fakeArchive(clock);
-    // Serve the list in two pages.
-    const paged = async (url: string, init: RequestInit) => {
-      const u = new URL(url);
-      if (u.pathname === `${PREFIX}backups`) {
-        archive.requests.push({ path: u.pathname + u.search, at: clock.now(), ua: null });
-        const cursor = u.searchParams.get("cursor");
-        const page = cursor === null ? { backups: [{ backup: B1, record: `csv/${B1}/backup.json` }], nextCursor: B1 } : { backups: [{ backup: B2, record: `csv/${B2}/backup.json` }], nextCursor: null };
-        return Response.json({ schemaVersion: 1, limit: 1000, format: 1, ...page });
-      }
-      return archive.fetch(url, init);
-    };
-    const r = await fill(repo, clock, archive, { fetch: paged });
-    expect(r.added).toEqual([B1, B2]);
-    expect(archive.requests.slice(0, 2).map((q) => q.path)).toEqual([`${PREFIX}backups?limit=1000`, `${PREFIX}backups?limit=1000&cursor=${B1}`]);
-    expect(await verifyRepo({ root: repo })).toEqual([]);
+    const lines: string[] = [];
+    // The recording holds no 2026 backup: the newest candidate's 404 ends the run complete, and the earlier one is a gap.
+    await expect(fill(newRepo(), clock, archive, { from: undefined, log: (l) => lines.push(l) })).rejects.toThrow("2026-09-22T000000Z");
+    expect(lines[0]).toBe("2 candidate backup(s) from 2026-09-22T000000Z to 2026-09-23T000000Z, 0 held");
+    expect(archive.requests.map((q) => q.path)).toEqual([`${PREFIX}csv/2026-09-22T000000Z/backup.json`]);
+    await expect(fill(newRepo(), clock, archive, { from: "2026-09-22T120000Z" })).rejects.toThrow(/--from must be a day-cut backup id/);
   });
 
-  test("a repo holding the first backup fetches only the later ones", async () => {
+  test("a repo holding the first backup fetches only the later ones, and logs the candidate count before the first request", async () => {
     const repo = newRepo();
     mkdirSync(join(repo, "csv"), { recursive: true });
     cpSync(join(RECORDING, "csv", B1), join(repo, "csv", B1), { recursive: true });
     const clock = fakeClock();
     const archive = fakeArchive(clock);
-    expect((await fill(repo, clock, archive)).added).toEqual([B2]);
+    const lines: { line: string; requests: number }[] = [];
+    expect((await fill(repo, clock, archive, { log: (line) => lines.push({ line, requests: archive.requests.length }) })).added).toEqual([B2]);
+    expect(lines[0]).toEqual({ line: `1 candidate backup(s) from ${B2} to ${B2}, 1 held (newest ${B1})`, requests: 0 });
     expect(archive.requests.filter((q) => q.path.includes(B1))).toEqual([]);
     expect(archive.requests.filter((q) => q.path.includes(`${B2}/data/`)).length).toBe(filesOfBackup(B2).length);
     expect(repoFiles(repo)).toEqual(recordedFiles());
     expect(await verifyRepo({ root: repo })).toEqual([]);
   });
 
-  test("a repo holding a backup id the list lacks exits 1 naming that id, with zero body requests", async () => {
+  test("a held backup id that is neither a day cut nor a legacy id is refused before any request", async () => {
     const repo = newRepo();
     mkdirSync(join(repo, "csv"), { recursive: true });
-    cpSync(join(RECORDING, "csv", B1), join(repo, "csv", "2000-12-31T000000Z"), { recursive: true });
+    cpSync(join(RECORDING, "csv", B1), join(repo, "csv", "2000-12-31T120000Z"), { recursive: true });
     const clock = fakeClock();
     const archive = fakeArchive(clock);
-    await expect(fill(repo, clock, archive)).rejects.toThrow("2000-12-31T000000Z");
-    expect(archive.bodies()).toEqual([]);
-    expect(archive.requests.map((q) => q.path)).toEqual([`${PREFIX}backups?limit=1000`]);
+    await expect(fill(repo, clock, archive)).rejects.toThrow("2000-12-31T120000Z");
+    expect(archive.requests).toEqual([]);
     expect(existsSync(join(repo, "csv", B1))).toBe(false);
+  });
+
+  test("a record whose watermark_before is not the held watermark_after exits 1 naming the backup and the table, before any data file is fetched", async () => {
+    const repo = newRepo();
+    mkdirSync(join(repo, "csv"), { recursive: true });
+    cpSync(join(RECORDING, "csv", B1), join(repo, "csv", B1), { recursive: true });
+    const clock = fakeClock();
+    const archive = fakeArchive(clock, {
+      record: (rec) => {
+        if (rec.backup === B2) rec.append_only.source_value_versions.watermark_before = "999999";
+      },
+    });
+    const err = await fill(repo, clock, archive).then(
+      () => null,
+      (e: Error) => e.message,
+    );
+    expect(err).toContain(`backup ${B2}`);
+    expect(err).toContain("source_value_versions");
+    expect(archive.requests.map((q) => q.path)).toEqual([`${PREFIX}csv/${B2}/backup.json`]);
+    expect(existsSync(join(repo, "csv", B2))).toBe(false);
+    expect(existsSync(join(repo, TMP_DIR))).toBe(false);
   });
 
   test("the fill refuses a --repo inside a robotmoney-frontend checkout", async () => {
@@ -328,6 +358,43 @@ describe("csvb backup --source api: verification and atomic writes", () => {
   });
 });
 
+describe("csvb backup --source api: a 404 on a candidate (issue 1689)", () => {
+  test("on the newest candidate, the server has not sealed it yet: the run ends complete", async () => {
+    const repo = newRepo();
+    const clock = fakeClock(AFTER_NEXT);
+    const archive = fakeArchive(clock);
+    const lines: string[] = [];
+    expect(await fill(repo, clock, archive, { log: (l) => lines.push(l) })).toEqual({ added: [B1, B2], status: "complete", remaining: 0 });
+    expect(archive.requests.at(-1)!.path).toBe(`${PREFIX}csv/${NEXT}/backup.json`);
+    expect(lines.join("\n")).toContain(`it serves through ${B2}`);
+    expect(repoFiles(repo)).toEqual(recordedFiles());
+  });
+
+  test("on the legacy junction id, the junction does not apply on that server: it is skipped", async () => {
+    const junction = { id: "2001-01-02T120000Z", watermarks: {} };
+    const repo = newRepo();
+    const clock = fakeClock();
+    const archive = fakeArchive(clock);
+    expect(await fill(repo, clock, archive, { junction })).toEqual({ added: [B1, B2], status: "complete", remaining: 0 });
+    const records = archive.requests.filter((q) => q.path.endsWith("backup.json")).map((q) => q.path);
+    expect(records).toEqual([B1, junction.id, B2].map((id) => `${PREFIX}csv/${id}/backup.json`));
+    expect(repoFiles(repo)).toEqual(recordedFiles());
+    expect(await verifyRepo({ root: repo })).toEqual([]);
+  });
+
+  test("on any earlier day candidate, a gap: exit 1 naming it, earlier backups kept, no .api-fill directory", async () => {
+    const repo = newRepo();
+    const clock = fakeClock(AFTER_NEXT);
+    const archive = fakeArchive(clock, { plant: (p) => (p.endsWith(`${B2}/backup.json`) ? new Response("not found", { status: 404 }) : undefined) });
+    await expect(fill(repo, clock, archive)).rejects.toThrow(`backup ${B2} answered 404`);
+    expect(archive.requests.filter((q) => q.path.endsWith(`${B2}/backup.json`)).length).toBe(1);
+    expect(archive.requests.filter((q) => q.path.includes(NEXT))).toEqual([]);
+    expect(repoFiles(repo)).toEqual(recordedFiles().filter((f) => f.startsWith(`csv/${B1}/`)));
+    expect(existsSync(join(repo, TMP_DIR))).toBe(false);
+    expect(await verifyRepo({ root: repo })).toEqual([]);
+  });
+});
+
 describe("csvb backup --source api: pacing and retries", () => {
   test("under a fake clock: one request in flight, starts at least 1 s apart, budgets never exceeded in any minute", async () => {
     const repo = newRepo();
@@ -409,12 +476,13 @@ describe("csvb backup --source api: pacing and retries", () => {
     expect(Math.max(...backoffs)).toBeGreaterThan(30_000);
   });
 
-  test("a 404 fails at once", async () => {
+  test("a 404 on a listed file fails at once", async () => {
     const clock = fakeClock();
-    const archive = fakeArchive(clock, { plant: statusCase(404) });
+    const file = orderedFiles(B1)[0]!;
+    const archive = fakeArchive(clock, { plant: (p) => (p === `${PREFIX}${file}` ? new Response("x", { status: 404 }) : undefined) });
     const repo = newRepo();
     await expect(fill(repo, clock, archive)).rejects.toThrow(/HTTP 404/);
-    expect(archive.requests.filter((q) => q.path.endsWith(`${B1}/backup.json`)).length).toBe(1);
+    expect(archive.requests.filter((q) => q.path === `${PREFIX}${file}`).length).toBe(1);
     expect(repoFiles(repo)).toEqual([]);
   });
 
@@ -434,9 +502,9 @@ describe("csvb backup --source api: pacing and retries", () => {
 
 describe("csvb backup --source api: the request cap", () => {
   test("below what the fill needs: no request past the cap (retries included), complete backups kept, no temporary directory, capped; a second run completes", async () => {
-    const total = 1 + recordedFiles().length; // the list, each record, each file
-    // The list, the record (one 503 then a 200), every file of B1, then the record of B2: B1 completes, B2 does not.
-    const cap = 1 + 2 + filesOfBackup(B1).length + 1;
+    const total = recordedFiles().length; // each record, each file
+    // The record (one 503 then a 200), every file of B1, then the record of B2: B1 completes, B2 does not.
+    const cap = 2 + filesOfBackup(B1).length + 1;
     const repo = newRepo();
     const clock = fakeClock();
     const archive = fakeArchive(clock, { plant: (p, n) => (p.endsWith(`${B1}/backup.json`) && n === 1 ? new Response("x", { status: 503, headers: { "Retry-After": "1" } }) : undefined) });

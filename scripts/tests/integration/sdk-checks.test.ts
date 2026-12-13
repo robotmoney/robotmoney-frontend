@@ -45,19 +45,40 @@ describe("the public read helpers", () => {
   });
 });
 
-describe("Q35-archive-routes/C23-archive-routes", () => {
-  test("passes against the recorded archive routes", async () => {
-    const r = await archiveRoutesCheck(fakeNet());
+// The recording's newest backup is 2001-01-03: one settle hour past the next midnight it is the newest sealed day.
+const RECORDED_NOW = Date.UTC(2001, 0, 4, 0, 30);
+/** The README fill against a recording: its first backup, and a clock past its newest (issue 1689: the ids come from the date). */
+const RECORDING_FILL = { FROM: "2001-01-02T000000Z", CSVB_NOW: "2001-01-04T00:30:00Z" };
+const MODEL_RUNS_FILL = { FROM: "2026-11-26T000000Z", CSVB_NOW: "2026-11-27T00:30:00Z" };
+
+describe("Q35-archive-routes/C23-archive-routes (issue 1689: the newest sealed record by derived id, and no listing)", () => {
+  const API = "/api/public/analytics";
+  test("passes against the recorded archive routes: the derived newest backup.json answers 200 and archive/backups answers 404", async () => {
+    const net = fakeNet();
+    const r = await archiveRoutesCheck(net, RECORDED_NOW);
     expect(r.problems).toEqual([]);
-    expect(r.found.firstRecord).toBe("csv/2001-01-02T000000Z/backup.json");
+    expect(r.found).toEqual({ backup: "2001-01-03T000000Z", recordStatus: 200, listingStatus: 404 });
+    expect(net.requests).toEqual([`${API}/archive/csv/2001-01-03T000000Z/backup.json`, `${API}/archive/backups`]);
   });
 
-  test("red: a 404 route, a record of another format and an empty listing each fail", async () => {
-    expect((await archiveRoutesCheck(fakeNet({ archiveStatus: 404 }))).problems.join()).toContain("answered 404, not 200");
-    expect(archiveRouteProblems({ status: 200, body: { format: 2, backups: [{}] } }, null).join()).toContain("format 2, not 1");
-    expect(archiveRouteProblems({ status: 200, body: { format: 1, backups: [] } }, null).join()).toContain("lists no sealed backup");
-    expect(archiveRouteProblems({ status: 200, body: { format: 1, backups: [{}] } }, { status: 404, body: null }).join()).toContain("record answered 404");
-    expect(archiveRouteProblems({ status: 200, body: { format: 1, backups: [{}] } }, { status: 200, body: { format: 1 } })).toEqual([]);
+  test("a 404 on the newest sealed day steps back one day", async () => {
+    const net = fakeNet();
+    const r = await archiveRoutesCheck(net, Date.UTC(2001, 0, 5, 0, 30));
+    expect(r.problems).toEqual([]);
+    expect(r.found.backup).toBe("2001-01-03T000000Z");
+    expect(net.requests.slice(0, 2)).toEqual([`${API}/archive/csv/2001-01-04T000000Z/backup.json`, `${API}/archive/csv/2001-01-03T000000Z/backup.json`]);
+  });
+
+  test("red: a record that answers 404 two days running, a listing that still answers, a record of another format or id each fail naming the path", async () => {
+    const gone = await archiveRoutesCheck(fakeNet(), Date.UTC(2001, 0, 6, 0, 30));
+    expect(gone.problems).toEqual([`GET ${API}/archive/csv/2001-01-04T000000Z/backup.json answered 404, not 200`]);
+    const listed = await archiveRoutesCheck(fakeNet({ listingStatus: 200 }), RECORDED_NOW);
+    expect(listed.problems).toEqual([`GET ${API}/archive/backups answered 200, not 404: the listing was removed (issue 1689)`]);
+    const rec = { backup: "2001-01-03T000000Z", path: `${API}/archive/csv/2001-01-03T000000Z/backup.json`, status: 200 };
+    const listing = { path: `${API}/archive/backups`, status: 404 };
+    expect(archiveRouteProblems({ ...rec, body: { format: 2, backup: rec.backup } }, listing)).toEqual([`GET ${rec.path} carries format 2, not 1`]);
+    expect(archiveRouteProblems({ ...rec, body: { format: 1, backup: "2001-01-02T000000Z" } }, listing).join()).toContain(`GET ${rec.path} names backup`);
+    expect(archiveRouteProblems({ ...rec, body: { format: 1, backup: rec.backup } }, listing)).toEqual([]);
   });
 });
 
@@ -80,8 +101,8 @@ describe("the README fill the checks run", () => {
 });
 
 // A dependency set whose "sparse clone" is a fresh export of the working tree's package.
-const localDeps = (net: SdkDeps["net"], run: SdkDeps["run"] = spawnRunner): SdkDeps => ({
-  net, run,
+const localDeps = (net: SdkDeps["net"], run: SdkDeps["run"] = spawnRunner, extra: Partial<SdkDeps> = {}): SdkDeps => ({
+  net, run, now: () => RECORDED_NOW, fillEnv: RECORDING_FILL, ...extra,
   scratch: () => homeScratch("sdk-check-test-"),
   prepareSdk: async () => { const dir = exportPackage("rm-sdk-check-"); cleanup.push(dir); return { sdkDir: dir }; },
 });
@@ -159,8 +180,8 @@ function recordingWithReportOnly(): string {
 }
 
 /**
- * An in-process fake of the routes the Q36/C24 contract smoke calls: a listing of `backups` sealed days whose
- * newest record lists two data files and a revision file (gzip of known content), a reports listing with one
+ * An in-process fake of the routes the Q36/C24 contract smoke calls: `backups` sealed days (no listing: archive/backups
+ * answers 404, issue 1689) whose newest record lists two data files and a revision file (gzip of known content), a reports listing with one
  * run, its bytes, and the run's vintage with members. Options plant one failure each. Every request is kept;
  * an include=members request without tool_id is answered 400, as the route does, and counted.
  */
@@ -189,7 +210,6 @@ function contractNet(o: { backups?: number; corruptPath?: string; tamperReport?:
     const u = new URL(url);
     requests.push(u.pathname + u.search);
     const p = u.pathname;
-    if (p === `${API}/archive/backups`) return json({ schemaVersion: 1, limit: 1000, format: 1, backups: ids.map((b) => ({ backup: b, record: `csv/${b}/backup.json` })), nextCursor: null });
     if (p.startsWith(`${API}/archive/`)) {
       const rel = p.slice(`${API}/archive/`.length);
       if (rel === `csv/${newest}/backup.json`) return json(record);
@@ -216,19 +236,23 @@ function contractNet(o: { backups?: number; corruptPath?: string; tamperReport?:
     }
     return json({ error: "not found" }, 404);
   };
-  return { net: { origin: "http://fake.invalid", fetch: fetchImpl, sleep: async () => {} }, requests, refused: () => refusedMembers, newest, ids, paths: Object.keys(contents) };
+  // One settle hour past the midnight after the newest: the newest is the newest sealed day.
+  const now = Date.UTC(2026, 8, 20 + ids.length, 0, 30);
+  return { net: { origin: "http://fake.invalid", fetch: fetchImpl, sleep: async () => {} }, requests, refused: () => refusedMembers, newest, ids, paths: Object.keys(contents), now };
 }
 
 describe("Q36-sdk-quickstart/C24-sdk-quickstart: a minimal contract smoke", () => {
   const API = "/api/public/analytics";
 
-  test("against a 44-backup listing it makes the seven calls in order: one record and only its files, one report, two vintages calls", async () => {
+  const deps = (f: ReturnType<typeof contractNet>) => localDeps(f.net, spawnRunner, { now: () => f.now });
+
+  test("against 44 sealed days it makes the calls in order: the derived newest record and only its files, one report, two vintages calls, never archive/backups", async () => {
     const f = contractNet();
-    const r = await quickstartCheck(localDeps(f.net), COMMIT);
+    const r = await quickstartCheck(deps(f), COMMIT);
     expect(r.problems).toEqual([]);
     expect(f.ids.length).toBe(44);
+    expect(f.requests.filter((q) => q.includes("archive/backups"))).toEqual([]);
     expect(f.requests).toEqual([
-      `${API}/archive/backups?limit=1000`,
       `${API}/archive/csv/${f.newest}/backup.json`,
       ...f.paths.map((p) => `${API}/archive/${p}`),
       `${API}/reports?limit=1000`,
@@ -244,14 +268,14 @@ describe("Q36-sdk-quickstart/C24-sdk-quickstart: a minimal contract smoke", () =
 
   test("the route refuses include=members without tool_id: the smoke never sends such a request", async () => {
     const f = contractNet();
-    expect((await quickstartCheck(localDeps(f.net), COMMIT)).problems).toEqual([]);
+    expect((await quickstartCheck(deps(f), COMMIT)).problems).toEqual([]);
     expect(f.refused()).toBe(0);
     expect(f.requests.filter((q) => q.includes("include=members") && !q.includes("tool_id="))).toEqual([]);
   });
 
   test("RED CONTROL: a listed file whose bytes do not match its sha256_raw fails, naming that path", async () => {
     const bad = contractNet().paths[1]!;
-    const r = await quickstartCheck(localDeps(contractNet({ corruptPath: bad }).net), COMMIT);
+    const r = await quickstartCheck(deps(contractNet({ corruptPath: bad })), COMMIT);
     expect(r.problems.length).toBe(1);
     expect(r.problems[0]).toContain(`GET ${API}/archive/${bad} does not verify`);
     expect(r.problems[0]).toContain("does not match the record's");
@@ -259,7 +283,7 @@ describe("Q36-sdk-quickstart/C24-sdk-quickstart: a minimal contract smoke", () =
 
   test("RED CONTROL: report bytes whose sha256 differs from the listing's checksum fail, naming the reports route", async () => {
     const f = contractNet({ tamperReport: true });
-    const r = await quickstartCheck(localDeps(f.net), COMMIT);
+    const r = await quickstartCheck(deps(f), COMMIT);
     expect(r.problems.length).toBe(1);
     expect(r.problems[0]).toContain(`GET ${API}/reports?run=${RUN_KEY}`);
     expect(r.problems[0]).toContain("is not the listing's checksum");
@@ -267,12 +291,12 @@ describe("Q36-sdk-quickstart/C24-sdk-quickstart: a minimal contract smoke", () =
   });
 
   test("RED CONTROL: a vintage with no members fails, naming the vintages route", async () => {
-    const r = await quickstartCheck(localDeps(contractNet({ members: 0 }).net), COMMIT);
+    const r = await quickstartCheck(deps(contractNet({ members: 0 })), COMMIT);
     expect(r.problems).toEqual([`GET ${API}/vintages?run_key=${RUN_KEY}&tool_id=regime&include=members lists no member for the vintage`]);
   });
 
   test("red: a target with no published run fails with the no-published-run message, never skips", async () => {
-    const r = await quickstartCheck(localDeps(contractNet({ reports: false }).net), COMMIT);
+    const r = await quickstartCheck(deps(contractNet({ reports: false })), COMMIT);
     expect(r.problems).toEqual([noRunMessage("the SDK quickstart")]);
     expect(r.problems[0]).toContain("no published run");
   });
@@ -284,17 +308,22 @@ describe("Q36-sdk-quickstart/C24-sdk-quickstart: a minimal contract smoke", () =
     expect(r.problems).toEqual([`GET ${API}/vintages?run_key=${RUN_KEY}: the vintage names no tool_id`]);
     expect(r.found.backup).toBe("2001-01-03T000000Z");
     expect(net.requests.filter((q) => q.endsWith("/backup.json"))).toEqual([`${API}/archive/csv/2001-01-03T000000Z/backup.json`]);
+    expect(net.requests.filter((q) => q.includes("archive/backups"))).toEqual([]);
   });
 
-  test("red: a 404 archive listing names the archive route", async () => {
+  test("red: a newest record that answers 404, after one step back, names the record route", async () => {
     const r = await quickstartCheck(localDeps(fakeNet({ archiveStatus: 404 })), COMMIT);
-    expect(r.problems).toEqual([`GET ${API}/archive/backups?limit=1000 answered 404, not 200`]);
+    expect(r.problems).toEqual([`GET ${API}/archive/csv/2001-01-02T000000Z/backup.json answered 404, not 200`]);
   });
 });
 
 describe("post-seal: the full-archive replay (bun scripts/release/sdk-check.ts --check post-seal)", () => {
+  // The fill of each recording starts at its first backup, under a clock past its newest (issue 1689).
+  const fills = new Map<string, Record<string, string>>();
+  const sealed = (net: SdkDeps["net"]) => localDeps(net, spawnRunner, { fillEnv: fills.get(net.origin) ?? RECORDING_FILL });
   const withApi = async (recording: string, reports: typeof MODEL_REPORTS, body: (net: SdkDeps["net"]) => Promise<void>) => {
     const api = fakeServer({ recording, reports });
+    fills.set(api.origin, readdirSync(join(recording, "csv")).sort()[0]!.startsWith("2001-") ? RECORDING_FILL : MODEL_RUNS_FILL);
     try {
       await body({ ...fakeNet(), origin: api.origin, fetch: (u: string, i?: RequestInit) => fetch(u, i) });
     } finally {
@@ -318,7 +347,7 @@ describe("post-seal: the full-archive replay (bun scripts/release/sdk-check.ts -
 
   test("issue 1791, end to end: the check replays the newest run of the served line (v5), its whole row matches, and both hashes are reported", async () => {
     await withApi(MODEL_RUNS, MODEL_REPORTS, async (net) => {
-      const r = await postSealCheck(localDeps(net), COMMIT);
+      const r = await postSealCheck(sealed(net), COMMIT);
       expect(r.found.newestPublishedRun).toBe(SERVED_RUN.runKey);
       expect(r.found).toMatchObject({ run_key: SERVED_RUN.runKey, asof: SERVED_RUN.asof, methodology: "v5", tier: "full", fixedProducer: true });
       expect(r.problems).toEqual([]);
@@ -330,12 +359,12 @@ describe("post-seal: the full-archive replay (bun scripts/release/sdk-check.ts -
   test("a run of the old producer fails naming the sealed days; a fixed run's tampered number fails naming the field and both hashes", async () => {
     const legacy = modelRunsWith("analytics_ledger_runs", (r) => (r.run_key === SERVED_RUN.runKey ? { ...r, build_identity: "pkg:0.1.0+bun:1.4.4" } : r));
     await withApi(legacy, MODEL_REPORTS, async (net) => {
-      const r = await postSealCheck(localDeps(net), COMMIT);
+      const r = await postSealCheck(sealed(net), COMMIT);
       expect(r.problems.join()).toContain("old producer");
       expect(r.problems.join()).toContain("sealed backups run through");
     });
     await withApi(modelRunsWith("analytics_output_snapshots", tamperServedAsof((row) => void (row.composite = 0.123456))), MODEL_REPORTS, async (net) => {
-      const r = await postSealCheck(localDeps(net), COMMIT);
+      const r = await postSealCheck(sealed(net), COMMIT);
       expect(r.found.tier).toBe("full");
       expect(r.problems.join()).toContain("differs from the published one in composite");
       expect(r.problems.join()).toContain("sha256 published");
@@ -344,39 +373,39 @@ describe("post-seal: the full-archive replay (bun scripts/release/sdk-check.ts -
 
   test("RED CONTROL: a label that differs fails", async () => {
     await withApi(modelRunsWith("analytics_output_snapshots", tamperServedAsof((row) => void (row.regime = "not-a-regime"))), MODEL_REPORTS, async (net) => {
-      expect((await postSealCheck(localDeps(net), COMMIT)).problems.join()).toContain("differs from the published one in regime");
+      expect((await postSealCheck(sealed(net), COMMIT)).problems.join()).toContain("differs from the published one in regime");
     });
   });
 
   test("RED CONTROL: a published payload that does not match its stored payload_sha256 fails, never compared", async () => {
     await withApi(modelRunsWith("analytics_output_snapshots", tamperServedAsof((row) => void (row.composite = 0.123456), false)), MODEL_REPORTS, async (net) => {
-      const r = await postSealCheck(localDeps(net), COMMIT);
+      const r = await postSealCheck(sealed(net), COMMIT);
       expect(r.problems.join()).toContain("does not match its stored payload_sha256");
     });
   });
 
   test("RED CONTROL: a run with no archived record fails with the missing-run message", async () => {
     await withApi(MODEL_RUNS, [{ run_key: "99999999-9999-4999-8999-999999999999", asof: "2026-10-27", bytes: new TextEncoder().encode("{}") }], async (net) => {
-      expect((await postSealCheck(localDeps(net), COMMIT)).problems.join()).toContain("no sealed backup holds a published run yet");
+      expect((await postSealCheck(sealed(net), COMMIT)).problems.join()).toContain("no sealed backup holds a published run yet");
     });
   });
 
   test("red: a published artifact with no row for the as-of day fails; a published run with no artifact in the copy fails", async () => {
     await withApi(modelRunsWith("analytics_output_snapshots", tamperServedAsof((row) => void (row.date = "2001-01-01"))), MODEL_REPORTS, async (net) => {
-      expect((await postSealCheck(localDeps(net), COMMIT)).problems.join()).toContain(`has no as-of row for ${SERVED_RUN.asof}`);
+      expect((await postSealCheck(sealed(net), COMMIT)).problems.join()).toContain(`has no as-of row for ${SERVED_RUN.asof}`);
     });
     // The run published (its report is in the copy) but its regime artifact is not: the served run's rows filed under another kind.
     const unfiled = modelRunsWith("analytics_output_snapshots", (o) => (o.run_id === MODEL_SERVED_ID && o.artifact_kind === REGIME_ARTIFACT_KIND.beside ? { ...o, artifact_kind: "warnings" } : o));
     await withApi(unfiled, MODEL_REPORTS, async (net) => {
-      expect((await postSealCheck(localDeps(net), COMMIT)).problems.join()).toContain(`has no ${REGIME_ARTIFACT_KIND.beside} artifact`);
+      expect((await postSealCheck(sealed(net), COMMIT)).problems.join()).toContain(`has no ${REGIME_ARTIFACT_KIND.beside} artifact`);
     });
     // A copy whose only published run is of another line (an unlabelled main-line run) holds no served-line run.
     await withApi(recordingWithReportOnly(), recordedReport, async (net) => {
-      expect((await postSealCheck(localDeps(net), COMMIT)).problems.join()).toContain("no sealed backup holds a published run yet");
+      expect((await postSealCheck(sealed(net), COMMIT)).problems.join()).toContain("no sealed backup holds a published run yet");
     });
     // A run that froze a vintage and published nothing (no report, no artifact) is no candidate (D-c).
     await withApi(RECORDING, recordedReport, async (net) => {
-      expect((await postSealCheck(localDeps(net), COMMIT)).problems.join()).toContain("no sealed backup holds a published run yet");
+      expect((await postSealCheck(sealed(net), COMMIT)).problems.join()).toContain("no sealed backup holds a published run yet");
     });
   });
 
@@ -403,7 +432,7 @@ describe("post-seal: the full-archive replay (bun scripts/release/sdk-check.ts -
     const api = fakeServer({ reports: recordedReport, archiveStatus: 404 });
     try {
       const net = { ...fakeNet(), origin: api.origin, fetch: (u: string, i?: RequestInit) => fetch(u, i) };
-      expect((await postSealCheck(localDeps(net), COMMIT)).problems.join()).toContain("fill api-copy exited");
+      expect((await postSealCheck(sealed(net), COMMIT)).problems.join()).toContain("fill api-copy exited");
     } finally {
       api.server.stop(true);
     }

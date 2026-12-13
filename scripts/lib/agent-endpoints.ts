@@ -330,21 +330,6 @@ export const PUBLIC_ENDPOINTS: AgentEndpoint[] = [
     sizeHint: "about 200 B a listed report; a report itself is its stored size",
   },
   {
-    id: "getPublicArchiveBackups",
-    method: "GET",
-    path: ROUTES.publicAnalytics.archiveBackups,
-    summary: "The sealed format 1 archive backups",
-    description:
-      "One backup per UTC day, oldest first, listed once the day is an hour past. Each names its record, `csv/<backup id>/backup.json`, served under /api/public/analytics/archive/ with every archive it lists (gzipped Postgres COPY CSV, at most 64 MB uncompressed, named `<table>.<start>_<end>.csv.gz`). Records and archives never change: their ETag is their SHA-256. An archive body costs 10 of the 100 tokens a minute and its full size from the 50 MB a minute per client.",
-    backs: [],
-    params: [
-      { name: "limit", in: "query", description: "Backups per page, 1 to 1000 (default 100; a larger value is clamped).", example: "100" },
-      { name: "cursor", in: "query", description: "The previous page's `nextCursor`; omit for the first page.", example: "" },
-    ],
-    contractType: "PublicArchiveBackupsResponse",
-    sizeHint: "about 80 B a backup",
-  },
-  {
     id: "getResearchSignal",
     method: "GET",
     path: ROUTES.dashboards.researchSignal,
@@ -803,7 +788,7 @@ export const EXCLUDED_ROUTES: Record<string, string> = {
   [ROUTES.swarm.regime]: "analytics-provider ingestion boundary",
   [ROUTES.swarm.memberAvatar]: "image bytes; linked from the member payload, not independently useful",
   [ROUTES.swarm.takePermalink]: "an HTML page, not an API resource; it is in sitemap.xml",
-  [ROUTES.publicAnalytics.archiveFiles]: "a prefix, not a route: a backup's record and archives, each linked from getPublicArchiveBackups and its record",
+  [ROUTES.publicAnalytics.archiveFiles]: "a prefix, not a route: a backup's record at csv/<YYYY-MM-DDT000000Z>/backup.json (one per sealed UTC day, derived from the date; there is no listing) and every archive it lists",
   [ROUTES.flow.prefix]: FLOW_NOT_LIVE,
   [ROUTES.flow.health]: FLOW_NOT_LIVE,
   [ROUTES.flow.vault]: FLOW_NOT_LIVE,

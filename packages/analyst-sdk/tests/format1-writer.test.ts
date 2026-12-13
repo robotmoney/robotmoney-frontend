@@ -28,7 +28,7 @@ import {
   startsNewPart,
   type Junction,
 } from "../src/archive/format1.ts";
-import { LEGACY_BACKUP_IDS, LEGACY_JUNCTION } from "../src/archive/format1-legacy.ts";
+import { FIRST_DAY_ID, LEGACY_BACKUP_IDS, LEGACY_JUNCTION } from "../src/archive/format1-legacy.ts";
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -213,5 +213,15 @@ describe("the table catalog and the legacy junction", () => {
     expect(LEGACY_JUNCTION.id as string).toBe(LEGACY_BACKUP_IDS[LEGACY_BACKUP_IDS.length - 1]!);
     expect(Object.keys(LEGACY_JUNCTION.watermarks).sort()).toEqual(APPEND_ONLY_TABLES.map((t) => t.name).sort());
     for (const wm of Object.values(LEGACY_JUNCTION.watermarks)) expect(wm).toMatch(/^[1-9]\d*$/);
+  });
+
+  test("production's first day (FIRST_DAY_ID, issue 1689) is a day cut before the junction, and planCuts from it puts the junction between the 2026-10-28 and 2026-10-29 day cuts", () => {
+    expect(DAY_CUT_ID_RE.test(FIRST_DAY_ID)).toBe(true);
+    expect(FIRST_DAY_ID < LEGACY_JUNCTION.id).toBe(true);
+    const ids = planCuts({ firstDayMs: backupInstantMs(FIRST_DAY_ID), nowMs: Date.UTC(2026, 10, 1, 2), junction: LEGACY_JUNCTION, rowsFollowJunction: true }).map((c) => c.id);
+    expect(ids[0]).toBe(FIRST_DAY_ID);
+    const at = ids.indexOf(LEGACY_JUNCTION.id);
+    expect(ids.slice(at - 1, at + 2)).toEqual(["2026-10-28T000000Z", LEGACY_JUNCTION.id, "2026-10-29T000000Z"]);
+    expect(ids.at(-1)).toBe("2026-11-01T000000Z");
   });
 });

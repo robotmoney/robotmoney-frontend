@@ -6,10 +6,12 @@
 //   bun scripts/release/sdk-check.ts --check quickstart      --origin <url> --commit <sha>
 //   bun scripts/release/sdk-check.ts --check package-tests   --origin <url> --commit <sha>
 //
-// Q35-archive-routes/C23-archive-routes: the public archive routes answer 200 with format 1.
+// Q35-archive-routes/C23-archive-routes: the newest sealed backup's record (its id derived from the date with
+//   format 1's cut rule, one step back to the previous day on a 404) answers 200 with format 1 and its own id, and
+//   the removed listing archive/backups answers 404 (issue 1689).
 // Q36-sdk-quickstart/C24-sdk-quickstart: a minimal contract smoke (issue 1566). With the SDK's own format 1
-//   code from a sparse clone of the release commit, one call per route the quickstart uses: the archive
-//   listing, the newest backup's record (parsed as format 1), each file it lists (inflated within bytes_raw,
+//   code from a sparse clone of the release commit, one call per route the quickstart uses: the newest sealed
+//   backup's record by derived id (parsed as format 1), each file it lists (inflated within bytes_raw,
 //   checked against sha256_raw), the reports listing, the newest run's report bytes (sha256 = the listing's
 //   checksum), the run's vintages (one tool_id) and that vintage's members. It exits 1 naming the first route
 //   that fails. It fetches one backup and replays nothing. A target with no published run FAILS.

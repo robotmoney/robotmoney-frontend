@@ -29,6 +29,8 @@ const REPORT = new TextEncoder().encode('{"asof":"2026-08-15","toolId":"regime",
 const withRun = { reports: [{ run_key: RUN_KEY, asof: "2026-08-15", bytes: REPORT }] };
 const localDeps = (net = fakeNet(), prepare?: (dir: string) => void): SdkDeps => ({
   net, run: spawnRunner, scratch: () => homeScratch("sdk-v070-test-"),
+  // The README fill of the recording: its first backup, under a clock past its newest (issue 1689: the ids come from the date).
+  fillEnv: { FROM: "2001-01-02T000000Z", CSVB_NOW: "2001-01-04T00:30:00Z" },
   prepareSdk: async () => { const dir = exportPackage("rm-sdk-v070-"); cleanup.push(dir); prepare?.(dir); return { sdkDir: dir }; },
 });
 
@@ -45,14 +47,15 @@ describe("Q38-archive-integrity/C26-archive-integrity (1461)", () => {
     expect(integrityProblems([{ ...good("p", "gzip"), status: 404 }]).join()).toContain("answered 404");
     expect(integrityProblems([]).join()).toContain("no archive was fetched");
   });
+  // v0.7.0's check read the listing, removed since (issue 1689): the fake serves it from the recording for this past check.
   test("against the recorded routes: the real files pass; an ETag of the gzip, or one that follows the encoding, fails", async () => {
-    const ok = await archiveSamples(fakeNet());
+    const ok = await archiveSamples(fakeNet({ legacyListing: true }));
     expect(ok.problems).toEqual([]);
     expect(ok.samples.length).toBe(4);
     expect(integrityProblems(ok.samples, ok.recorded)).toEqual([]);
-    const gz = await archiveSamples(fakeNet({ etagOfGzip: true }));
+    const gz = await archiveSamples(fakeNet({ etagOfGzip: true, legacyListing: true }));
     expect(integrityProblems(gz.samples, gz.recorded).join()).toContain("ETag is");
-    const enc = await archiveSamples(fakeNet({ etagByEncoding: true }));
+    const enc = await archiveSamples(fakeNet({ etagByEncoding: true, legacyListing: true }));
     expect(integrityProblems(enc.samples, enc.recorded).join()).toContain("must not depend on the encoding");
     expect((await archiveSamples(fakeNet({ archiveStatus: 404 }))).problems.join()).toContain("answered 404");
   });
@@ -195,8 +198,15 @@ describe("Q43-sdk-fill-parity/C31-sdk-fill-parity (SDK 0.2.0)", () => {
       api.server.stop(true);
     }
   });
-  test("red: a target whose archive list is a 404 fails; so does a README whose fill block is gone", async () => {
-    expect((await fillParityCheck(localDeps(fakeNet({ archiveStatus: 404 })), COMMIT)).problems.join()).toContain("answered 404");
+  test("red: a target whose archive answers 404 fails; so does a README whose fill block is gone", async () => {
+    const gone = fakeServer({ archiveStatus: 404 });
+    try {
+      const r = await fillParityCheck(localDeps({ ...fakeNet(), origin: gone.origin, fetch: (u, i) => fetch(u, i) }), COMMIT);
+      expect(r.problems.join()).toContain("fill api-copy exited 1");
+      expect(r.problems.join()).toContain("answered 404");
+    } finally {
+      gone.server.stop(true);
+    }
     const api = fakeServer();
     try {
       const noFill = localDeps({ ...fakeNet(), origin: api.origin, fetch: (u, i) => fetch(u, i) }, (dir) => {

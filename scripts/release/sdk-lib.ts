@@ -13,6 +13,7 @@ import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { getWithRetry, latestReport, listReports, noRunMessage, PUBLIC_API, sha256Hex, type Net, type ReportRow } from "./public-analytics-read.ts";
 import { loadReplaySdk, SDK_TOO_OLD, type ReplaySdk } from "./replay-row.ts";
+import { backupIdOfDay, DAY_MS, lastSealedDayMs } from "../../packages/analyst-sdk/src/archive/format1.ts";
 
 export interface RunResult {
   readonly code: number;
@@ -28,6 +29,10 @@ export interface SdkDeps {
   readonly scratch: () => string;
   /** The folder holding `packages/analyst-sdk` at `commit`; the default makes a sparse clone. */
   readonly prepareSdk: (commit: string, scratch: string, withRepoFiles?: boolean) => Promise<{ sdkDir: string } | { problem: string }>;
+  /** The clock the newest sealed backup id is derived from; default Date.now. */
+  readonly now?: () => number;
+  /** More environment for the README's `fill` (tests of a recording: FROM, CSVB_NOW). */
+  readonly fillEnv?: Record<string, string>;
 }
 
 export const text = (b: Uint8Array): string => new TextDecoder().decode(b);
@@ -110,7 +115,7 @@ export async function fillInto(deps: SdkDeps, sdkDir: string, folder: string): P
   const readme = readFileSync(join(sdkDir, "README.md"), "utf8");
   const script = fillScript(readme, folder);
   if (script === undefined) return "the SDK README at this commit no longer has the API-only `fill` block (<!-- readme-test: acquire -->) the check runs";
-  const env = { API: deps.net.origin, ARCHIVES: sdkDir, CSVB: CSVB_COMMAND };
+  const env = { API: deps.net.origin, ARCHIVES: sdkDir, CSVB: CSVB_COMMAND, ...deps.fillEnv };
   const r = await deps.run(["bash", "-euo", "pipefail", "-c", script], { cwd: sdkDir, env });
   return r.code === 0 ? null : `fill ${folder} exited ${r.code}: ${tail(r.stderr)}`;
 }
@@ -224,18 +229,26 @@ export function newestArchivedReport(reports: readonly ReportRow[], archived: Re
 
 type Format1 = typeof import("../../packages/analyst-sdk/src/archive/format1.ts");
 
-/** The record of the newest backup a listing names, or why the listing does not name one. */
-function newestListed(body: unknown): { backup: string; record: string } | string {
-  const b = body as { format?: unknown; backups?: { backup?: unknown; record?: unknown }[]; nextCursor?: unknown } | null;
-  if (b?.format !== 1) return `carries format ${JSON.stringify(b?.format)}, not 1`;
-  if (!Array.isArray(b.backups) || b.backups.length === 0) return "lists no sealed backup";
-  if (b.nextCursor !== null && b.nextCursor !== undefined) return "lists more than 1000 backups: the newest is not on the first page";
-  const newest = [...b.backups].sort((x, y) => String(x.backup).localeCompare(String(y.backup))).at(-1)!;
-  const { backup, record } = newest;
-  if (typeof backup !== "string" || typeof record !== "string" || record !== `csv/${backup}/backup.json` || !/^[A-Za-z0-9._-]+$/.test(backup)) {
-    return `names a newest backup that is not csv/<backup id>/backup.json (${JSON.stringify(newest)})`;
+/**
+ * The newest sealed backup's record, by id derived from the date with format 1's cut rule (`f1`: the release
+ * commit's own format 1 code; issue 1689, the routes serve no listing): the newest sealed UTC day, then the day
+ * before it when that answers 404 (the server's clock may sit just short of the settle hour). The last response.
+ */
+export async function newestSealedRecord(
+  net: Net,
+  f1: Pick<Format1, "backupIdOfDay" | "lastSealedDayMs" | "DAY_MS">,
+  nowMs: number,
+): Promise<{ backup: string; path: string; res: Response }> {
+  const day = f1.lastSealedDayMs(nowMs);
+  let out: { backup: string; path: string; res: Response } | null = null;
+  for (const d of [day, day - f1.DAY_MS]) {
+    const backup = f1.backupIdOfDay(d);
+    const path = `${PUBLIC_API}/archive/csv/${backup}/backup.json`;
+    // A sealed backup's record is built on first request after a boot and answers 503 + Retry-After until it is: wait longer than the default.
+    out = { backup, path, res: await getWithRetry(net, path, undefined, 15) };
+    if (out.res.status !== 404) break;
   }
-  return { backup, record };
+  return out!;
 }
 
 /**
@@ -260,8 +273,9 @@ export function parseOneRecord(f1: Format1, backup: string, recordText: string):
  * 2026-11-03: the SDK must minimally work with the APIs we advertise; issue 1566). It parses and verifies
  * with the SDK's own format 1 code (packages/analyst-sdk/src/archive/format1.ts) from a sparse clone of the
  * release commit, and calls each route the quickstart uses once, in order:
- *   1. archive/backups (the listing, format 1);
- *   2. the newest backup's backup.json, parsed as a format 1 record (selectBackups);
+ *   1-2. the newest sealed backup's backup.json, its id derived from the date with the release commit's format 1
+ *      code (the routes serve no listing, issue 1689; one step back on a 404), parsed as a format 1 record
+ *      (selectBackups);
  *   3. every file that record lists, inflated within its bytes_raw (inflateBounded) and checked against its
  *      sha256_raw (verifyFile);
  *   4. reports (the listing), newest published run picked;
@@ -288,21 +302,12 @@ export async function quickstartCheck(deps: SdkDeps, commit: string): Promise<Ch
   const bad = (path: string, r: { status: number; body: unknown }): string | null =>
     r.status !== 200 ? `GET ${path} answered ${r.status}, not 200` : r.body === undefined ? `GET ${path} is not JSON` : null;
 
-  // 1. The backup listing.
-  const listPath = `${PUBLIC_API}/archive/backups?limit=1000`;
-  const list = await json(listPath);
-  const listBad = bad(listPath, list);
-  if (listBad) return fail(listBad);
-  const newest = newestListed(list.body);
-  if (typeof newest === "string") return fail(`GET ${listPath} ${newest}`);
-  found.backup = newest.backup;
-
-  // 2. The newest backup's record, as format 1.
-  const recPath = `${PUBLIC_API}/archive/${newest.record}`;
-  const recRes = await getWithRetry(deps.net, recPath, undefined, 15);
+  // 1-2. The newest sealed backup's record, by derived id, as format 1.
+  const { backup, path: recPath, res: recRes } = await newestSealedRecord(deps.net, f1, (deps.now ?? Date.now)());
+  found.backup = backup;
   if (recRes.status !== 200) return fail(`GET ${recPath} answered ${recRes.status}, not 200`);
   let record: ReturnType<Format1["selectBackups"]>[number];
-  try { record = parseOneRecord(f1, newest.backup, await recRes.text()); } catch (e) { return fail(`GET ${recPath} is not a format 1 record: ${(e as Error).message}`); }
+  try { record = parseOneRecord(f1, backup, await recRes.text()); } catch (e) { return fail(`GET ${recPath} is not a format 1 record: ${(e as Error).message}`); }
 
   // 3. Every file the record lists, inflated within bytes_raw and hashed against sha256_raw.
   const files = f1.listedFiles([record]);
@@ -427,36 +432,36 @@ export async function packageTestsCheck(deps: SdkDeps, commit: string): Promise<
   return { found, problems: r.code === 0 ? [] : [`bun test in packages/analyst-sdk exited ${r.code}: ${tail(r.stderr)}`] };
 }
 
-/** PURE. Why the archive routes do not answer as format 1; empty when they do. */
-export function archiveRouteProblems(list: { status: number; body: unknown }, record: { status: number; body: unknown } | null): string[] {
+/**
+ * PURE. Why the archive routes do not answer as format 1; empty when they do. `record` is the newest sealed
+ * backup's record by derived id; `listing` is GET archive/backups, removed (issue 1689), so it must answer 404.
+ */
+export function archiveRouteProblems(record: { backup: string; path: string; status: number; body: unknown }, listing: { path: string; status: number }): string[] {
   const out: string[] = [];
-  const format = (b: unknown) => (typeof b === "object" && b !== null ? (b as { format?: unknown }).format : undefined);
-  if (list.status !== 200) out.push(`GET ${PUBLIC_API}/archive/backups answered ${list.status}, not 200`);
+  const b = typeof record.body === "object" && record.body !== null ? (record.body as { format?: unknown; backup?: unknown }) : {};
+  if (record.status !== 200) out.push(`GET ${record.path} answered ${record.status}, not 200`);
   else {
-    if (format(list.body) !== 1) out.push(`GET ${PUBLIC_API}/archive/backups carries format ${JSON.stringify(format(list.body))}, not 1`);
-    const backups = (list.body as { backups?: unknown }).backups;
-    if (!Array.isArray(backups) || backups.length === 0) out.push(`GET ${PUBLIC_API}/archive/backups lists no sealed backup`);
+    if (b.format !== 1) out.push(`GET ${record.path} carries format ${JSON.stringify(b.format)}, not 1`);
+    if (b.backup !== record.backup) out.push(`GET ${record.path} names backup ${JSON.stringify(b.backup)}, not ${record.backup}`);
   }
-  if (record !== null) {
-    if (record.status !== 200) out.push(`the first backup's record answered ${record.status}, not 200`);
-    else if (format(record.body) !== 1) out.push(`the first backup's record carries format ${JSON.stringify(format(record.body))}, not 1`);
-  }
+  if (listing.status !== 404) out.push(`GET ${listing.path} answered ${listing.status}, not 404: the listing was removed (issue 1689)`);
   return out;
 }
 
-/** Q35/C23: the public archive routes answer 200 with format 1. */
-export async function archiveRoutesCheck(net: Net): Promise<CheckResult> {
-  const json = async (path: string) => {
-    // A sealed backup's record is built on first request after a boot and answers 503 + Retry-After until it is: wait longer than the default.
-    const res = await getWithRetry(net, path, undefined, 15);
-    let body: unknown = null;
-    try { body = await res.json(); } catch { body = null; }
-    return { status: res.status, body };
+/**
+ * Q35/C23: the newest sealed backup's record (its id derived with format 1's cut rule, one step back on a 404)
+ * answers 200 with format 1 and its own id, and the removed listing answers 404.
+ */
+export async function archiveRoutesCheck(net: Net, nowMs = Date.now()): Promise<CheckResult> {
+  const { backup, path, res } = await newestSealedRecord(net, { backupIdOfDay, lastSealedDayMs, DAY_MS }, nowMs);
+  let body: unknown = null;
+  try { body = await res.json(); } catch { body = null; }
+  const listingPath = `${PUBLIC_API}/archive/backups`;
+  const listing = await getWithRetry(net, listingPath);
+  return {
+    found: { backup, recordStatus: res.status, listingStatus: listing.status },
+    problems: archiveRouteProblems({ backup, path, status: res.status, body }, { path: listingPath, status: listing.status }),
   };
-  const list = await json(`${PUBLIC_API}/archive/backups?limit=1`);
-  const first = (list.body as { backups?: { record?: string }[] } | null)?.backups?.[0]?.record;
-  const record = list.status === 200 && typeof first === "string" && /^csv\/[A-Za-z0-9._-]+\/backup\.json$/.test(first) ? await json(`${PUBLIC_API}/archive/${first}`) : null;
-  return { found: { listStatus: list.status, recordStatus: record?.status ?? null, firstRecord: first ?? null }, problems: archiveRouteProblems(list, record) };
 }
 
 /**
@@ -465,15 +470,15 @@ export async function archiveRoutesCheck(net: Net): Promise<CheckResult> {
  */
 export async function fillParityCheck(deps: SdkDeps, commit: string): Promise<CheckResult> {
   const found: Record<string, unknown> = { commit };
-  const list = await getWithRetry(deps.net, `${PUBLIC_API}/archive/backups?limit=1`);
-  if (list.status !== 200) return { found, problems: [`GET ${PUBLIC_API}/archive/backups answered ${list.status}`] };
-  const firstId = ((await list.json()) as { backups?: { backup?: string }[] }).backups?.[0]?.backup;
-  if (typeof firstId !== "string" || !/^[A-Za-z0-9._-]+$/.test(firstId)) return { found, problems: [`${PUBLIC_API}/archive/backups names no first backup`] };
-  found.firstBackup = firstId;
   const sdk = await deps.prepareSdk(commit, deps.scratch());
   if ("problem" in sdk) return { found, problems: [sdk.problem] };
   const api = await fillInto(deps, sdk.sdkDir, "api-copy");
   if (api !== null) return { found, problems: [api] };
+  // The first backup: the filled copy's oldest directory (the routes serve no listing, issue 1689).
+  const held = existsSync(join(sdk.sdkDir, "api-copy", "csv")) ? readdirSync(join(sdk.sdkDir, "api-copy", "csv")).sort() : [];
+  const firstId = held[0];
+  if (firstId === undefined) return { found, problems: ["the API-only fill produced an empty copy"] };
+  found.firstBackup = firstId;
   await copyFromFirstBackup(sdk.sdkDir, firstId);
   const repo = await fillInto(deps, sdk.sdkDir, "repo-copy");
   if (repo !== null) return { found, problems: [repo] };

@@ -73,8 +73,12 @@ writes into robotmoney/csv-backups and the public archive routes serve (see "Arc
 (format 1)"). The archive tool, csvb, lives beside this package in `packages/csvb`, and
 `csvb backup --source api` fills a local copy from the public archive routes, with no
 credentials. Add it to a sparse clone with `git sparse-checkout add packages/csvb contract`,
-then run `bun install` in `packages/csvb`. csvb lists the sealed backups and, for each one the
-copy lacks, fetches its record and every archive it lists. It checks each archive's size,
+then run `bun install` in `packages/csvb`. The routes serve no listing: csvb derives the backup
+ids from the date with format 1's cut rule (one per sealed UTC day, from production's first
+day, or from `--from <backup id>` for another origin) and, for each one the copy lacks,
+fetches its record and every archive it lists. A record must continue the copy's watermark
+chain before any of its archives is fetched. A 404 on the newest day means the server has not
+sealed it yet, and the run ends there. It checks each archive's size,
 `sha256_raw` (the hash of its uncompressed bytes, so any gzip encoder's output verifies) and
 row count, and moves a backup into the copy only once all of it verifies, so an interrupted
 backup is fetched again and never half-kept. It paces itself to the public rate limits,
@@ -91,7 +95,7 @@ fill() {
   local code=3
   while [ "$code" = 3 ]; do
     code=0
-    $CSVB backup --source api --api "$API" --repo "$ARCHIVES/$1" || code=$?
+    $CSVB backup --source api --api "$API" ${FROM:+--from "$FROM"} --repo "$ARCHIVES/$1" || code=$?
   done
   return "$code"
 }
@@ -1081,8 +1085,10 @@ as `ROUTES.publicAnalytics` and with a JSON schema per route in
 | `/api/public/analytics/overwrite-events` | every recorded revision of a stored row | `table_name` |
 | `/api/public/analytics/source-versions` | every collected version of source data, with the time it was observed | `series` (the storage key), `from`, `to`, `asof` (the versions in force then) |
 | `/api/public/analytics/reports` | each run's published report: a list, or with `run` or `vintage` the report's exact bytes | `run`, `vintage` |
-| `/api/public/analytics/archive/backups` | the sealed format 1 backups, oldest first | |
-| `/api/public/analytics/archive/` | a backup's `backup.json` and every archive it lists, at `archive/` + the record's `path` | |
+| `/api/public/analytics/archive/` | a backup's `backup.json` (`archive/csv/<backup id>/backup.json`, one per sealed UTC day) and every archive it lists, at `archive/` + the record's `path` | |
+
+There is no listing route: `archive/backups` was removed (owner, 2026-11-19, issue 1689) and
+answers 404. A client derives each backup id from the date (see "Archives (format 1)").
 
 ```sh
 API=https://robotmoney.network
@@ -1108,9 +1114,8 @@ curl -s "$API/api/public/analytics/source-versions?series=backtest:DTB3&asof=202
 curl -s "$API/api/public/analytics/reports?limit=5"
 curl -s -o report.json "$API/api/public/analytics/reports?run=<run_key>"
 
-# format 1 archives: the backups, one backup's record, and an archive it lists
-curl -s "$API/api/public/analytics/archive/backups"
-curl -s "$API/api/public/analytics/archive/csv/<backup id>/backup.json"
+# format 1 archives: one backup's record (its id is a sealed UTC day), and an archive it lists
+curl -s "$API/api/public/analytics/archive/csv/<YYYY-MM-DD>T000000Z/backup.json"
 curl -s -o x.csv.gz "$API/api/public/analytics/archive/csv/<backup id>/data/<table>.<start>_<end>.csv.gz"
 
 # regime outputs are NOT here: they stay on the dashboards endpoint
@@ -1161,13 +1166,16 @@ The archive routes serve format 1, the layout csvb writes into robotmoney/csv-ba
 through the same module (`src/archive/format1.ts`; one writer, D80). A backup is one UTC
 day: `<day>T000000Z` holds every row of the append-only tables (source data versions, the
 run ledger, vintages and their members, published outputs and reports, recorded revisions)
-stamped before that midnight and after the previous backup. A day is listed once it is an
-hour past. The one exception is the legacy junction, `2026-10-28T180400Z`: the newest
+stamped before that midnight and after the previous backup. A day is served once it is an
+hour past, from production's first day (`FIRST_DAY_ID`, `2026-09-22T000000Z`, in
+`src/archive/format1-legacy.ts`). The one exception is the legacy junction, `2026-10-28T180400Z`: the newest
 backup csvb wrote before the day cut, served between the day cuts around it so the repo's
 chain and the API's chain meet there. Its record, `backup.json`, lists each archive with its row count, id range,
 watermarks and SHA-256s; an archive is `<table>.<start>_<end>.csv.gz`, at most 64 MB
-uncompressed, the rows as Postgres COPY CSV text. A sealed backup never changes. List the
-backups, fetch each record past your watermark, then each archive it lists, and check
+uncompressed, the rows as Postgres COPY CSV text. A sealed backup never changes. There is
+no listing: derive the ids with format 1's `planCuts` (each UTC day after your newest
+backup through the newest sealed one, with the junction in its place), fetch each record,
+check that its `watermark_before` per table is your copy's `watermark_after`, then fetch each archive it lists, and check
 `sha256_raw`, the SHA-256 of the archive's uncompressed bytes, before you keep it. Gzip is only a transport encoding, so decompress first and hash the result. The revised tables (`raw_indicator_history`,
 `asset_prices`, `regime_snapshots`) have no revision archives here; read their current
 values from the list routes above.

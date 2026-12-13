@@ -2,8 +2,9 @@
 // routes (issue 1422), replayed by the analyst SDK.
 //
 // Two committed regime runs are seeded into the ephemeral Postgres with fixed
-// times. The test acquires them the way the README's API-only fill does: list
-// `archive/backups`, fetch each `backup.json`, then each archive it lists, and
+// times. The test acquires them the way the README's API-only fill does: derive
+// each backup id from the date with format 1's planCuts (there is no listing,
+// issue 1689), fetch each `backup.json`, then each archive it lists, and
 // check every archive's sha256_raw (the hash of its uncompressed bytes). It drives the real handler
 // (handlePublicAnalytics), as the issue 1422 archive tests do.
 //
@@ -11,8 +12,7 @@
 // packages/analyst-sdk/tests/fixtures/archive/api-recorded/, which the SDK's
 // unit and analyst-sdk jobs replay with no database and no private repository.
 // The recording therefore stays what the real routes serve, compared by
-// content under every runtime: backup.json and the list byte for byte (they
-// carry no gzip), each archive by the bytes it decompresses to. An archive's
+// content under every runtime: backup.json byte for byte (it carries no gzip), each archive by the bytes it decompresses to. An archive's
 // identity is its content, so the gzip bytes of the recording are not compared.
 // RECORD_ANALYST_SDK_ARCHIVE=1 rewrites the recording instead.
 //
@@ -32,7 +32,8 @@ import {
   _setArchiveClockForTests,
 } from "../src/analytics/store/public-archive-store.ts";
 import { parseInput, parseRawHistory, toHistory } from "../../packages/analyst-sdk/src/input/load.ts";
-import { seriesForStorageKey } from "../../packages/analyst-sdk/src/archive/format1.ts";
+import { backupInstantMs, planCuts, seriesForStorageKey } from "../../packages/analyst-sdk/src/archive/format1.ts";
+import { LEGACY_JUNCTION } from "../../packages/analyst-sdk/src/archive/format1-legacy.ts";
 import { buildReport, requireComplete, runRegime } from "../../packages/analyst-sdk/src/run.ts";
 import type { RawIndicatorHistory } from "../../packages/analyst-sdk/src/types.ts";
 import { useCleanDatabase } from "./support/clean-db.ts";
@@ -181,13 +182,12 @@ function sameContent(rel: string, committed: Uint8Array, served: Uint8Array): bo
 test(
   "the API-only acquisition from the real archive routes matches the committed recording, and the SDK replays it to the vintage's exact report",
   async () => {
-    // (1) Acquire: the backup list, each record, each archive it lists.
+    // (1) Acquire: the backup ids derived from the date (planCuts from the first day after the first row,
+    // 2001-01-01), each record, each archive it lists.
     const served = new Map<string, Uint8Array>();
-    const list = JSON.parse(new TextDecoder().decode(await get(`${P.archiveBackups}?limit=1000`)));
-    expect(list.nextCursor).toBeNull();
-    expect(list.backups.map((b: { backup: string }) => b.backup)).toEqual(["2001-01-02T000000Z", "2001-01-03T000000Z"]);
-    served.set("backups.json", await get(`${P.archiveBackups}?limit=1000`));
-    for (const { record } of list.backups as { record: string }[]) {
+    const ids = planCuts({ firstDayMs: backupInstantMs("2001-01-02T000000Z"), nowMs: NOW, junction: LEGACY_JUNCTION, rowsFollowJunction: true }).map((c) => c.id);
+    expect(ids).toEqual(["2001-01-02T000000Z", "2001-01-03T000000Z"]);
+    for (const record of ids.map((id) => `csv/${id}/backup.json`)) {
       const recBytes = await get(`${P.archiveFiles}${record}`);
       served.set(record, recBytes);
       const rec = JSON.parse(new TextDecoder().decode(recBytes));
@@ -218,7 +218,6 @@ test(
     // (3) The acquired local copy, through the SDK's real input command.
     const copy = join(TMP, "copy");
     for (const [rel, bytes] of served) {
-      if (rel === "backups.json") continue;
       mkdirSync(dirname(join(copy, rel)), { recursive: true });
       writeFileSync(join(copy, rel), bytes);
     }

@@ -75,7 +75,6 @@ export const PUBLIC_ANALYTICS_SCHEMAS = {
   "/api/public/analytics/overwrite-events": "schemas/public-analytics-overwrite-events.schema.json",
   "/api/public/analytics/source-versions": "schemas/public-analytics-source-versions.schema.json",
   "/api/public/analytics/reports": "schemas/public-analytics-reports.schema.json",
-  "/api/public/analytics/archive/backups": "schemas/public-analytics-archive-backups.schema.json",
 };
 
 /**

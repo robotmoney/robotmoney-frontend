@@ -196,11 +196,10 @@ describe("bytes through the handler: the byte budget charges the bytes the handl
 
   test("an archive is charged in full on admission, even when the download is cancelled; an exhausted budget is 429", async () => {
     const ip = "198.18.2.1";
-    const listing: any = await (await get(P.archiveBackups, ip)).json();
-    expect(listing.backups.length).toBeGreaterThan(0);
+    // The first sealed backup: the day after the seed's first row (2002-01-01). There is no listing (issue 1689).
     let rec: any = null;
     for (let i = 0; i < 40 && !rec; i++) {
-      const res = await get(`${P.archiveFiles}${listing.backups[0].record}`, ip);
+      const res = await get(`${P.archiveFiles}csv/2002-01-02T000000Z/backup.json`, ip);
       if (res.status === 200) rec = await res.json();
       else await Bun.sleep(250);
     }

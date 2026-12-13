@@ -402,11 +402,11 @@ export const ROUTES = {
     // Issue 1422: every collected version of source data, and each run's published report byte for byte.
     sourceVersions: "/api/public/analytics/source-versions", // GET ?series=&from=&to=&asof=&limit=&cursor= → source_value_versions rows
     reports: "/api/public/analytics/reports", // GET ?limit=&cursor= → report list; ?run=<run_key> or ?vintage=<id> → the exact report bytes
-    // Issue 1422: format 1 archives (the robotmoney/csv-backups layout). The
-    // listing names each sealed backup; a backup's `backup.json` and every file
-    // it lists are served at archiveFiles + the record's own `path`
-    // (csv/<backup id>/backup.json, csv/<backup id>/data/<table>.<start>_<end>.csv.gz).
-    archiveBackups: "/api/public/analytics/archive/backups", // GET ?limit=&cursor= → sealed backup ids
+    // Issue 1422: format 1 archives (the robotmoney/csv-backups layout). A
+    // backup's `backup.json` and every file it lists are served at archiveFiles +
+    // the record's own `path` (csv/<backup id>/backup.json,
+    // csv/<backup id>/data/<table>.<start>_<end>.csv.gz). There is no listing
+    // (issue 1689): a client derives each backup id from the date (format 1's planCuts).
     archiveFiles: "/api/public/analytics/archive/", // GET <prefix>csv/<backup id>/backup.json | <prefix>csv/<backup id>/data/<file>.csv.gz
   },
 

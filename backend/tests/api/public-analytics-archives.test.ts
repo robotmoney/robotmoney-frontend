@@ -8,7 +8,8 @@
 //     vintage, with its checksum as a strong ETag, and a conditional request is
 //     answered from the stored answer (the TOAST'd bytes are not read again);
 //   - vintages name their members and their published report;
-//   - the archive routes list sealed backups only, serve a format 1 record
+//   - the archive routes serve sealed backups only (there is no listing:
+//     archive/backups is a 404 that issues no statement, issue 1689), serve a format 1 record
 //     that validates against the contract, and serve every archive it lists
 //     byte for byte as Postgres COPY ... (FORMAT csv, HEADER) writes the same
 //     rows (what robotmoney/csv-backups writes), gzipped as csvb gzips them;
@@ -29,6 +30,7 @@ import { Transform } from "node:stream";
 import { createGzip, gunzipSync, gzipSync } from "node:zlib";
 import { ARCHIVE_BACKUP_RECORD_SCHEMA, ARCHIVE_PART_BYTES, PUBLIC_ANALYTICS_SCHEMAS, ROUTES } from "@robotmoney/contract";
 import { sql } from "../../src/db/client.ts";
+import { _observeRegisteredQueriesForTests } from "../../src/db/registry.ts";
 import { _resetPublicAnalyticsCacheForTests, _resetPublicAnalyticsRateLimitForTests, handlePublicAnalytics } from "../../src/api/routes/public-analytics.ts";
 import { publicQueryGate } from "../../src/api/public-analytics-limits.ts";
 import {
@@ -401,22 +403,32 @@ describe("vintages", () => {
   });
 });
 
-describe("archive: the backup list", () => {
-  test("sealed day boundaries only, from the first after the earliest row", async () => {
-    const res = await get(P.archiveBackups);
-    expect(res.status).toBe(200);
-    expect(res.headers.get("Cache-Control")).toBe("public, max-age=300");
-    const body: any = await res.json();
-    expect(validateJsonSchema(schema(P.archiveBackups), body)).toEqual([]);
-    expect(body.backups).toEqual(
-      ["2001-01-02T000000Z", "2001-01-03T000000Z", "2001-01-04T000000Z"].map((b) => ({ backup: b, record: `csv/${b}/backup.json` })),
-    );
-    const paged: any = await (await get(`${P.archiveBackups}?limit=2`)).json();
-    expect(paged.backups.length).toBe(2);
-    expect(paged.nextCursor).toBe("2001-01-03T000000Z");
-    const rest: any = await (await get(`${P.archiveBackups}?cursor=${paged.nextCursor}`)).json();
-    expect(rest.backups.map((b: any) => b.backup)).toEqual(["2001-01-04T000000Z"]);
-    expect((await get(`${P.archiveBackups}?cursor=../x`)).status).toBe(400);
+describe("archive: which backups are served (no listing, issue 1689)", () => {
+  test("archive/backups, with and without ?limit and ?cursor, answers 404 with no statement issued to the database", async () => {
+    // A cold store: nothing cached that a statement would otherwise fill.
+    _resetArchiveForTests();
+    _resetPublicAnalyticsCacheForTests();
+    const sites: string[] = [];
+    _observeRegisteredQueriesForTests((site) => sites.push(site));
+    try {
+      for (const q of ["", "?limit=2", "?cursor=2001-01-02T000000Z", "?limit=1000&cursor=2001-01-03T000000Z", "?cursor=../x"]) {
+        const res = await get(`${P.archiveFiles}backups${q}`);
+        expect(res.status, q).toBe(404);
+        expect(res.headers.get("Cache-Control")).toBe("no-store");
+        expect(((await res.json()) as { error: string }).error).toBe("no such backup or archive");
+      }
+    } finally {
+      _observeRegisteredQueriesForTests(null);
+    }
+    expect(sites).toEqual([]);
+    // Red control: the observer sees the statements a served record issues.
+    _observeRegisteredQueriesForTests((site) => sites.push(site));
+    try {
+      expect((await get(`${P.archiveFiles}csv/2001-01-02T000000Z/backup.json`)).status).not.toBe(404);
+    } finally {
+      _observeRegisteredQueriesForTests(null);
+    }
+    expect(sites.length).toBeGreaterThan(0);
   });
 
   test("an unsealed or unknown backup, and a path outside the layout, are 404s", async () => {
@@ -852,7 +864,7 @@ describe("committed persistence only", () => {
       const { body } = await record("2001-01-02T000000Z");
       const paths = [
         P.rawHistory, P.assetPrices, P.sourceVersions, P.vintages, P.overwriteEvents, P.reports,
-        `${P.reports}?run=${RUN_A}`, `${P.reports}?vintage=${vintageB}`, P.archiveBackups,
+        `${P.reports}?run=${RUN_A}`, `${P.reports}?vintage=${vintageB}`,
         `${P.archiveFiles}csv/2001-01-02T000000Z/backup.json`,
         `${P.archiveFiles}${body.append_only.analytics_output_snapshots.files[0].path}`,
       ];
@@ -904,9 +916,15 @@ describe("archive: the legacy junction", () => {
   async function served(): Promise<{ ids: string[]; records: Map<string, { body: any; bytes: Uint8Array }> }> {
     // The junction is boot configuration: each read here is a fresh api process's, with an empty answer store.
     _resetPublicAnalyticsCacheForTests();
-    const ids = ((await (await get(P.archiveBackups)).json()) as any).backups.map((b: any) => b.backup) as string[];
+    // No listing (issue 1689): every candidate id, the days around the seed and the junction, asked for by name.
+    const candidates = ["2001-01-01", "2001-01-02", "2001-01-03", "2001-01-04", "2001-01-05"].map((d) => `${d}T000000Z`).concat(JUNCTION).sort();
+    const ids: string[] = [];
     const records = new Map<string, { body: any; bytes: Uint8Array }>();
-    for (const id of ids) records.set(id, await record(id));
+    for (const id of candidates) {
+      if ((await get(`${P.archiveFiles}csv/${id}/backup.json`)).status === 404) continue;
+      ids.push(id);
+      records.set(id, await record(id));
+    }
     return { ids, records };
   }
 
@@ -920,7 +938,7 @@ describe("archive: the legacy junction", () => {
     _setArchiveJunctionForTests({ id: JUNCTION, watermarks: planted });
     try {
       const got = await served();
-      // The list: the day cuts, with the junction in its place.
+      // The served ids: the day cuts, with the junction in its place.
       expect(got.ids).toEqual([...base.ids, JUNCTION].sort());
       const at = got.ids.indexOf(JUNCTION);
       const before = got.ids[at - 1]!;

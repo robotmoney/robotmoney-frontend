@@ -84,6 +84,11 @@ describe("generated artefacts", () => {
     expect(r.exitCode).toBe(0);
   });
 
+  test("neither openapi.json nor llms.txt names the removed archive/backups listing (issue 1689)", () => {
+    for (const f of ["frontend/public/openapi.json", "frontend/public/llms.txt"]) expect(read(f), f).not.toContain("archive/backups");
+    expect(PUBLIC_ENDPOINTS.some((e) => e.id === "getPublicArchiveBackups")).toBe(false);
+  });
+
   test("openapi.json is a well-formed 3.1 document over an absolute origin", () => {
     const doc = JSON.parse(read("frontend/public/openapi.json"));
     expect(doc.openapi).toBe("3.1.0");

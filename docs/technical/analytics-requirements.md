@@ -103,6 +103,7 @@ The routes are:
 | `vintages` | One entry per run: run, methodology, cutoffs, digest, the source data versions it read (members), and its published report. |
 | `reports` | A run's published report, byte for byte, with its checksum. Filters: `run` or `vintage`. |
 | `overwrite-events` | Every recorded revision of a stored row, source data and reports alike. |
+| `archive/<path>` | Format 1 archives (section 4.6): `csv/<backup id>/backup.json` and every archive it lists. There is no listing route: `archive/backups` was removed (issue 1689) and answers 404. |
 
 The API never recomputes a calculated indicator. Calculated indicators reach the API only inside a published report. The current regime view stays at `/api/dashboards/regime-snapshots?include=backtest`.
 
@@ -125,7 +126,7 @@ The API serves archives in format 1. A client downloads archives and writes them
 
 - **Data archives.** Served as `<table>.<start>_<end>.csv.gz`, with the same columns and the same COPY CSV text as a backup.
 - **Revision archives.** Served with the `_backup` and `_op` columns.
-- **Backups.** Archives are grouped by backup id, and a `backup.json` describes each backup. A client lists the backups, then fetches only the archives past its watermark.
+- **Backups.** Archives are grouped by backup id, and a `backup.json` describes each backup. There is no listing (issue 1689). A client derives the backup ids from the date: one day cut (`YYYY-MM-DDT000000Z`) per sealed UTC day, from the first day the archive holds to the newest day sealed one settle hour after its boundary, with the legacy junction (D80) between the day cuts it falls between (format 1's `planCuts`). The server decides whether it serves an id from the id itself with bounded probes: a day cut from the first day through the newest sealed day, the junction only when rows follow it. Any other id answers 404. A client fetches only the archives past its watermark, and checks that each new `backup.json` chains from its local copy (each table's `watermark_before` equals the previous backup's `watermark_after`).
 - **Same content.** The API and the replica produce archives with byte-identical uncompressed content for the same state. Their gzip bytes may differ.
 - **Coverage.** Every report in a backup is served with full history. That includes the source data the correlations and the backtest read (`yahoo:^GSPC`, `yahoo:ETH-USD` and `fred:DTB3`).
 

@@ -47,3 +47,12 @@ export const LEGACY_JUNCTION = {
     analytics_parity_observations: "3463",
   } as Readonly<Record<string, string>>,
 } as const;
+
+/**
+ * Production's first day-cut backup: the UTC midnight after the earliest first row of any served table (the first
+ * row of source_value_versions, 2026-09-21 01:55Z; issue 1690), so production's chain of day cuts starts here (the
+ * removed listing named 2026-09-22 to 2026-10-28 on 2026-10-28, issue 1508). `csvb backup --source api` starts an
+ * empty copy from it, since the routes serve no listing (issue 1689); `--from` names another first day for another
+ * origin. A fact about production, like the junction: tests name their own first day.
+ */
+export const FIRST_DAY_ID = "2026-09-22T000000Z";

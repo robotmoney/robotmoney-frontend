@@ -12,12 +12,11 @@
 //
 // With RECORD_ANALYST_SDK_MODEL_RUNS=1 the test acquires the runs' archive
 // through the REAL public archive routes (handlePublicAnalytics), the way the
-// README's API-only fill does: list `archive/backups`, fetch each
-// `backup.json`, then each archive it lists, checking every archive's
-// sha256_raw. The archive clock is set past the UTC day the runs were written
-// in, so that day is sealed. It writes the copy to
-// packages/analyst-sdk/tests/fixtures/archive/model-runs/ (backups.json and
-// csv/...) with facts.json naming each run's key, as-of day and methodology
+// README's API-only fill does: derive the backup id from the date (there is
+// no listing, issue 1689), fetch its `backup.json`, then each archive it lists,
+// checking every archive's sha256_raw. The archive clock is set past the UTC
+// day the runs were written in, so that day is sealed. It writes the copy to
+// packages/analyst-sdk/tests/fixtures/archive/model-runs/ (csv/...) with facts.json naming each run's key, as-of day and methodology
 // label. The run keys are beginRun's random UUIDs. Record once and commit the
 // files. Never regenerate their payloads from the SDK: phase 1 compares the
 // SDK's published rows with these payloads, so an SDK-made copy would make that
@@ -42,7 +41,7 @@ import { _resetArchiveForTests, _setArchiveClockForTests } from "../src/analytic
 import { directAnalyticsPersistence } from "../src/analytics/store/direct.ts";
 import { REGIME_ARTIFACT_KIND } from "../src/analytics/output-snapshots.ts";
 import { openBackupsDir, type Archive } from "../../packages/analyst-sdk/bin/backups-dir.ts";
-import { DAY_MS, SETTLE_MS } from "../../packages/analyst-sdk/src/archive/format1.ts";
+import { backupIdOfDay, DAY_MS, lastSealedDayMs, SETTLE_MS } from "../../packages/analyst-sdk/src/archive/format1.ts";
 import { useCleanDatabase } from "./support/clean-db.ts";
 import { ASOF, DAYS, runRegime, sourceFor, v5Observations } from "./support/regime-v5.ts";
 
@@ -133,17 +132,17 @@ function committedPublished(copy: Archive, runKey: string): Published {
   return { fact: { runKey, asof: run.asof!, label: meth?.version_label ?? "" }, checksums, keptSha256: parsed.results?.regime?.kept?.sha256 ?? null };
 }
 
-/** Acquire the whole archive through the public routes, as the README's API-only fill does. */
-async function acquire(): Promise<Map<string, Uint8Array>> {
+/**
+ * Acquire the whole archive through the public routes, as the README's API-only fill does. Every row is written on
+ * one UTC day, so the archive is one backup: the newest sealed day at `nowMs` (derived from the date; there is no
+ * listing, issue 1689). The day before it is not served, so it is the first.
+ */
+async function acquire(nowMs: number): Promise<Map<string, Uint8Array>> {
   const served = new Map<string, Uint8Array>();
-  const listBytes = await get(`${P.archiveBackups}?limit=1000`);
-  const list = JSON.parse(new TextDecoder().decode(listBytes)) as { backups: { backup: string; record: string }[]; nextCursor: string | null };
-  expect(list.nextCursor).toBeNull();
-  expect(list.backups.length).toBeGreaterThan(0);
-  // Day cuts only: the test database never reaches the legacy junction's watermarks.
-  for (const b of list.backups) expect(b.backup, b.backup).toMatch(/^\d{4}-\d{2}-\d{2}T000000Z$/);
-  served.set("backups.json", listBytes);
-  for (const { record } of list.backups) {
+  const day = lastSealedDayMs(nowMs);
+  const first = new URL(`http://api.test${P.archiveFiles}csv/${backupIdOfDay(day - DAY_MS)}/backup.json`);
+  expect((await handlePublicAnalytics(new Request(first), first, "192.0.2.1")).status).toBe(404);
+  for (const record of [`csv/${backupIdOfDay(day)}/backup.json`]) {
     const recBytes = await get(`${P.archiveFiles}${record}`);
     served.set(record, recBytes);
     const rec = JSON.parse(new TextDecoder().decode(recBytes)) as { append_only: Record<string, { files: { path: string; sha256_raw: string }[] }> };
@@ -189,7 +188,7 @@ test(
       const sealed = Math.floor(Date.now() / DAY_MS) * DAY_MS + DAY_MS + SETTLE_MS + 60_000;
       _resetArchiveForTests();
       _setArchiveClockForTests(() => sealed);
-      const served = await acquire();
+      const served = await acquire(sealed);
       expect([...served.keys()].some((k) => k.includes("/data/source_value_versions."))).toBe(true);
       expect([...served.keys()].some((k) => k.includes("/data/analytics_output_snapshots."))).toBe(true);
       rmSync(RECORDING, { recursive: true, force: true });

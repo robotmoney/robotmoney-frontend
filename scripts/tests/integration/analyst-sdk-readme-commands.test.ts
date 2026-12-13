@@ -248,7 +248,8 @@ writeFileSync(join(DIR, "readme-fixtures.ts"), FIXTURES);
 
 const RECORDING = join(DIR, "tests/fixtures/archive/api-recorded");
 // The README's csvb, from this checkout, and where its copies go (the export: outside any checkout).
-const ENV = { CSVB: `bun run --cwd ${join(root, "packages/csvb")} csvb`, ARCHIVES: DIR };
+// The recording's first backup and a clock one settle hour past its newest (issue 1689: the ids come from the date).
+const ENV = { CSVB: `bun run --cwd ${join(root, "packages/csvb")} csvb`, ARCHIVES: DIR, FROM: "2001-01-02T000000Z", CSVB_NOW: "2001-01-04T00:30:00Z" };
 const served: string[] = [];
 const fake = Bun.serve({
   port: 0,
@@ -258,7 +259,7 @@ const fake = Bun.serve({
     const prefix = "/api/public/analytics/archive/";
     if (!path.startsWith(prefix)) return new Response("not found", { status: 404 });
     const rel = path.slice(prefix.length);
-    const file = rel === "backups" ? join(RECORDING, "backups.json") : join(RECORDING, rel);
+    const file = join(RECORDING, rel); // no listing (issue 1689): archive/backups is a 404
     if (rel.includes("..") || !existsSync(file)) return new Response("not found", { status: 404 });
     return new Response(readFileSync(file), { headers: { "Content-Type": rel.endsWith(".gz") ? "application/gzip" : "application/json" } });
   },
@@ -291,9 +292,10 @@ describe("README quickstart, executed", () => {
     const api = `http://127.0.0.1:${fake.port}`;
     const r = await sh(["bash", "-euo", "pipefail", "-c", acquire.join("\n")], DIR, { ...ENV, API: api });
     expect(r.code, r.stderr).toBe(0);
+    expect(served.filter((p) => p.endsWith("/archive/backups"))).toEqual([]);
     acquired = served.length;
     const files = (dir: string) => Bun.spawnSync(["find", dir, "-type", "f"], { cwd: DIR }).stdout.toString().trim().split("\n").map((f) => f.slice(dir.length + 1)).sort();
-    const recorded = files(RECORDING.slice(DIR.length + 1)).filter((f) => f !== "backups.json");
+    const recorded = files(RECORDING.slice(DIR.length + 1));
     expect(files("api-copy")).toEqual(recorded);
     expect(files("repo-copy")).toEqual(recorded);
     // The increment fetched only the backup the stand-in clone lacked.
@@ -318,9 +320,8 @@ describe("README quickstart, executed", () => {
       port: 0,
       fetch(req) {
         const rel = new URL(req.url).pathname.slice("/api/public/analytics/archive/".length);
-        const file = rel === "backups" ? undefined : join(bad, rel);
-        if (rel === "backups") return Response.json({ backups: [{ backup: rec, record: recPath }], nextCursor: null });
-        return file && existsSync(file) ? new Response(readFileSync(file)) : new Response("not found", { status: 404 });
+        const file = join(bad, rel);
+        return existsSync(file) ? new Response(readFileSync(file)) : new Response("not found", { status: 404 });
       },
     });
     try {

@@ -28,7 +28,8 @@
 //
 // Issue 1785: on the same rows, with a junction at day 30, each wide table's
 // junction follow probe reads at most two rows where the step it replaced
-// reads over 100k, and a cold backups listing runs no probe for 50 ms or more.
+// reads over 100k, and a cold isServedBackup of the junction id (the listing it
+// served was removed, issue 1689) runs no probe for 50 ms or more.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { gunzipSync } from "node:zlib";
 import { registeredSites } from "../src/db/registry.ts";
@@ -38,11 +39,12 @@ import {
   _setArchiveJunctionForTests,
   archiveBodyStream,
   fileIn,
-  listBackupIds,
+  isServedBackup,
   recordFor,
   type BuiltRecord,
 } from "../src/analytics/store/public-archive-store.ts";
 import { flatten, type ExplainResult, type PlanNode } from "../../scripts/release/jobs-query-plans.ts";
+import { backupInstantMs, planCuts } from "../../packages/analyst-sdk/src/archive/format1.ts";
 import { adminExec } from "./support/cluster.ts";
 import { useCleanDatabase } from "./support/clean-db.ts";
 import { fixtureDb } from "./support/fixture-db.ts";
@@ -160,7 +162,8 @@ async function body(built: BuiltRecord, path: string): Promise<Buffer> {
 /** Every sealed backup's backup.json bytes and ETag, and the archive bodies of the last two, from a cold chain. */
 async function buildAll(): Promise<{ records: Map<string, { sha256: string; bytes: string }>; bodies: Map<string, string> }> {
   _resetArchiveForTests();
-  const ids = await listBackupIds();
+  // The sealed ids from format 1's planCuts, from the day after the first row (there is no listing, issue 1689).
+  const ids = planCuts({ firstDayMs: backupInstantMs("2002-01-02T000000Z"), nowMs: NOW, junction: null, rowsFollowJunction: false }).map((c) => c.id);
   const records = new Map<string, { sha256: string; bytes: string }>();
   const bodies = new Map<string, string>();
   // The newest first: one cold build walks the whole chain.
@@ -218,7 +221,7 @@ beforeAll(async () => {
            '${FIRST_DAY} 00:20:00+00'::timestamptz + make_interval(secs => g * 25.92)
       FROM generate_series(0, 199999) g ORDER BY g`);
   const visible = await vacuumAnalyzeAsOwner("source_value_versions", "analytics_overwrite_events", "analytics_vintage_members", "analytics_data_vintages");
-  expect(visible.every((v) => v.allVisible === 1)).toBe(true);
+  expect(visible.filter((v) => v.allVisible !== 1)).toEqual([]);
   const [counts] = await fixtureDb<{ svv: number; ovw: number; mem: number; vin: number; ovw_bytes: number }[]>`
     SELECT (SELECT count(*) FROM source_value_versions)::int AS svv, (SELECT count(*) FROM analytics_overwrite_events)::int AS ovw,
            (SELECT count(*) FROM analytics_vintage_members)::int AS mem, (SELECT count(*) FROM analytics_data_vintages)::int AS vin,
@@ -288,7 +291,7 @@ describe("the archive day step at production size (issue 1690)", () => {
     });
   }
 
-  test("a cold backups listing past the junction runs no statement for 50 ms or more (issue 1785)", async () => {
+  test("a cold isServedBackup of the junction id runs no statement for 50 ms or more (issues 1785, 1689)", async () => {
     const [{ db }] = await fixtureDb<{ db: string }[]>`SELECT current_database() AS db`;
     await adminExec("CREATE EXTENSION IF NOT EXISTS pg_stat_statements", db);
     const watermarks: Record<string, string> = {};
@@ -300,8 +303,8 @@ describe("the archive day step at production size (issue 1690)", () => {
     _setArchiveJunctionForTests({ id: `${dayStart(30).slice(0, 10)}T120000Z`, watermarks });
     try {
       await adminExec("SELECT pg_stat_statements_reset()", db);
-      const ids = await listBackupIds();
-      expect(ids).toContain(`${dayStart(30).slice(0, 10)}T120000Z`);
+      _resetArchiveForTests();
+      expect(await isServedBackup(`${dayStart(30).slice(0, 10)}T120000Z`)).toBe(true);
       const [slowest] = await adminExec(
         `SELECT max(max_exec_time)::float8 AS ms, count(*)::int AS statements FROM pg_stat_statements
           WHERE dbid = (SELECT oid FROM pg_database WHERE datname = '${db}') AND query LIKE '%EXISTS%'`,

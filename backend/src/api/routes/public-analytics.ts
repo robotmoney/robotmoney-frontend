@@ -35,8 +35,11 @@
 // with the time it was observed; `asof` gives the versions in force then) and
 // `reports` (each run's published report, byte for byte, with its checksum;
 // `run` or `vintage` names one). The archive routes serve format 1 backups (the
-// robotmoney/csv-backups layout): `archive/backups` lists the sealed backups,
-// and every file a backup record lists is served at `archive/` + its path.
+// robotmoney/csv-backups layout): every file a backup record lists is served at
+// `archive/` + its path, the record itself at `archive/csv/<id>/backup.json`.
+// There is no listing (issue 1689, owner 2026-11-19: `archive/backups` was
+// removed): a client derives each backup id from the date with format 1's cut
+// rule (planCuts), and `archive/backups` answers 404 before any database read.
 // See analytics/store/public-archive-store.ts for what a backup is here.
 //
 // LOAD PROTECTION (issue 1422, see ../public-analytics-limits.ts). Every
@@ -83,12 +86,10 @@ import { on, registerQuery } from "../../db/registry.ts";
 import { classifyDbFailure } from "../../db/client.ts";
 import {
   archiveBodyStream,
-  BACKUP_ID_RE,
   type BuiltRecord,
   cachedRecord,
   fileIn,
   isServedBackup,
-  listBackupIds,
   recordFor,
 } from "../../analytics/store/public-archive-store.ts";
 import {
@@ -930,22 +931,6 @@ const LISTS: Record<string, (url: URL, tx: Tx) => Promise<unknown>> = {
 const RECORD_WAIT_MS = 4_000;
 const RECORD_RETRY_AFTER = "10";
 
-async function archiveBackups(url: URL): Promise<CachedAnswer> {
-  const limit = limitParam(url);
-  const after = url.searchParams.get("cursor");
-  if (after !== null && !BACKUP_ID_RE.test(after)) throw new BadRequest("cursor is not valid");
-  const all = await listBackupIds();
-  const rest = after === null ? all : all.filter((id) => id > after);
-  const page = rest.slice(0, limit);
-  return jsonAnswer({
-    schemaVersion: PUBLIC_ANALYTICS_SCHEMA_VERSION,
-    limit,
-    format: 1,
-    backups: page.map((backup) => ({ backup, record: `csv/${backup}/backup.json` })),
-    nextCursor: rest.length > limit ? page[page.length - 1]! : null,
-  });
-}
-
 /** The built record, waiting a bounded time for a build; null when it is still building. */
 async function awaitRecord(id: string) {
   const have = cachedRecord(id);
@@ -1036,7 +1021,6 @@ async function dispatch(req: Request, url: URL, clientIp: string): Promise<Sent 
     if (sel) return stored(req, url, () => reportAnswer(sel));
     return stored(req, url, async () => jsonAnswer(await publicRead((tx) => reportList(url, tx))));
   }
-  if (p === R.archiveBackups) return stored(req, url, () => archiveBackups(url));
   if (p.startsWith(R.archiveFiles)) {
     const path = p.slice(R.archiveFiles.length);
     if (path.endsWith("/backup.json")) return stored(req, url, () => backupRecord(path));
