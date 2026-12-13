@@ -9,7 +9,9 @@
 //   - §4.7: the deferred session grade's hand command passes --release;
 //   - decisions.md: D87 records the boot-anchored hourly stage schedule;
 //   - §5, §12, web-serving-architecture.md §5.3 and D81's 2026-11-30 amendment name `web: release` and
-//     its steps (issue 1783).
+//     its steps (issue 1783);
+//   - §4, §4.2 and §4.9: an agent records a stage acceptance and the baseline triage, each with an issue,
+//     and the production go's operator line is the report's sign-off (issue 1860).
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -90,5 +92,31 @@ describe("the release policy says what the runner does (issue 1684)", () => {
     for (const [name, text] of docs) {
       for (const fact of ["`web: release`", "C12b-site-bundle-deploy", "C12c-site-check", "C06a-web-tag"]) expect(flat(text), `${name} names ${fact}`).toContain(fact);
     }
+  });
+});
+
+describe("the owner's go is the only human step (issue 1860)", () => {
+  test("§4: an agent records an acceptance of a failed reversible stage step with a reason and an issue; irreversible steps never; P.stage reports it in the go-ready comment", () => {
+    const whole = section(policy, /^## 4\. The release workflow/);
+    const intro = flat(whole.slice(0, whole.indexOf("### 4.1.")));
+    expect(intro).toMatch(/an agent accepts a failed reversible stage step/);
+    expect(intro).toMatch(/An agent records the acceptance \(`--accept[^)]*--reason[^)]*--issue[^)]*\)/);
+    expect(intro).toContain("a reason and an issue number");
+    expect(intro).toContain("Irreversible steps are never accepted");
+    expect(intro).toMatch(/`P\.stage` reports each acceptance, and the go-ready comment/);
+    expect(intro).not.toMatch(/the owner accepts/);
+  });
+
+  test("§4.2: an agent writes the triage file for Q13/P08-log-baseline, one issue per entry; a baseline finding is the running release's own defect", () => {
+    const s = flat(section(policy, /^### 4\.2\. Preflight/));
+    expect(s).toMatch(/An agent writes the triage file \(`--triage <file>`/);
+    expect(s).toContain("Q13-log-baseline and P08-log-baseline, one issue per entry");
+    expect(s).toContain("A baseline finding is the running release's own defect");
+    expect(s).not.toMatch(/triaged by the owner/);
+    expect(flat(section(policy, /^### 4\.4\. Stage QA/))).toContain("one issue per entry");
+  });
+
+  test("§4.9: the production go's operator line is the production report's sign-off", () => {
+    expect(flat(section(policy, /^### 4\.9\. Production report/))).toContain("The production go's operator line is the production report's sign-off");
   });
 });

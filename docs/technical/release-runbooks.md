@@ -124,8 +124,11 @@ Consequences, stated because each looks like a mistake and none is:
 ## 4. The release workflow
 
 Each gate blocks. A failed gate stops the release until it passes, the owner records an exception
-in the release's YAML, or the owner accepts a failed reversible stage step (`--accept`, with a
-reason and an issue). An acceptance carries to production, where preflight reports it (§4.2).
+in the release's YAML, or an agent accepts a failed reversible stage step. An agent records the
+acceptance (`--accept <step> --reason "<why>" --issue <n>`): a reason and an issue number, every
+time. Irreversible steps are never accepted. An acceptance carries to production, where preflight
+reports it (§4.2). `P.stage` reports each acceptance, and the go-ready comment on the tracking
+issue lists them (§6).
 
 **Three phases (owner, 2026-10-16).** Every step of a runbook belongs to one phase and runs on one
 target. Its id names its phase: `Q` for stage, `P` and `C` for production. The phases run in this
@@ -179,8 +182,10 @@ install step runs; `host-identity.json` records each tool's version and that min
 records production's state through `rm_readonly`: the ledger and its reconciliation with
 `backend/migrations` ([D67](../decisions.md#d67)), identity, roles, row counts, the sessions in
 flight and the database size. It refuses any pending migration that is not `compat: additive`
-(§4.7). P08-log-baseline grades the running stack's logs; each finding there is triaged by the
-owner (`--triage <file>`). P09-coingecko-credit (from v0.9.2) runs `scripts/release/coingecko-credit.ts`
+(§4.7). P08-log-baseline grades the running stack's logs. An agent writes the triage file
+(`--triage <file>`, `scripts/release/triage.ts`) for Q13-log-baseline and P08-log-baseline, one
+issue per entry: each entry's reason names the issue filed for that finding. A baseline finding is
+the running release's own defect, since nothing of the new release runs yet. P09-coingecko-credit (from v0.9.2) runs `scripts/release/coingecko-credit.ts`
 with the key from production's `~/.env`: one `GET /key` and one paid `GET /ping`. Overage is
 authorized on the account (owner, 2026-11-21), so it goes red only when CoinGecko refuses the paid
 call (HTTP 429 or `error_code` 10006: the account is hitting its credit limit and overage is not
@@ -189,7 +194,7 @@ prints an `ADVISORY` line and stays green. It prints the used, remaining and mon
 the key (issue 1664).
 
 **An accepted stage step carries to production, reported (owner, 2026-11-19; issue 1684).** A
-stage step the owner accepted counts as done for SP.8. The v0.9.1 stage run's acceptance, as the
+stage step an agent accepted, with a reason and an issue, counts as done for SP.8. The v0.9.1 stage run's acceptance, as the
 runner records it:
 `bun run release:run --target stage --run 20261118T195749Z --accept Q34a-analytics-load --reason "<why>" --issue 1555`. `P.stage` stays green and appends
 `; accepted: <step> (issue <n>: <reason>)` for each acceptance, `preflight.json` records the list
@@ -277,8 +282,8 @@ the upgrade and the soak as production will run C01-backup to C22-collect-logs, 
 version checks follow. The run goes on past a failed step and ends with every failure listed (§4).
 After fixes, rerun the whole QA at the new QA tip: the run that counts passes every Q step at the
 final tip. `--run <ts> --from <step>` retries from one failed step while a fix is tried. A
-log-baseline finding that is the old release's own defect, fixed by this release, is triaged in a
-file passed with `--triage <file>` (`scripts/release/triage.ts`).
+log-baseline finding is the running release's own defect. An agent triages it in a file passed
+with `--triage <file>` (`scripts/release/triage.ts`), one issue per entry (§4.2).
 
 **The analytics load check (issue 1514).** From release v0.7.1, `Q34a-analytics-load` runs on
 stage. It is a stage-only step (`stageOnly: true`): it has no production twin, and the runner
@@ -618,7 +623,8 @@ deployment tool rolls back by itself.
 
 The closing artifact names the rc deployed, the cutover and postflight results, the probe grade, the
 soak and its logs, issues opened against the next patch version, backport TODOs (§7), and the
-operator's sign-off. The tracking issue closes only after the report is filed and the version tag
+operator's sign-off. The production go's operator line is the production report's sign-off: the go
+file (§4.7) names the operator, and the report asks for no second sign-off. The tracking issue closes only after the report is filed and the version tag
 exists on the release branch.
 
 ## 5. Runbooks are YAML
