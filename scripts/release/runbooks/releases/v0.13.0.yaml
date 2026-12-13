@@ -1,0 +1,1957 @@
+# scripts/release/runbooks/releases/v0.13.0.yaml — the v0.13.0 release runbook (D70; tracking issue 1860, owner
+# 2026-12-13: "a release of 0.13.0 kitchen sink with all the latest web changes as well (concurrent web release)").
+# PRE-CUT DRAFT: written on main before releases-0.13.x is cut. The QA branch completes it (see notes).
+# A full copy of the kitchen-sink template's steps: Q for stage, P and C for production, each production step with a
+# stage twin. A release only ADDS: every template step stays, unchanged and in order, and each step this release adds
+# carries `added: v0.13.0` (scripts/release/runbook.ts checks it).
+# Added (added: v0.13.0): the interim web 0.5.2 bundle (Q13b/P08b-interim-site-bundle, then
+# Q21a/C09a-interim-site-bundle-deploy and Q21b/C09b-interim-site-check, before the rolling boot), the csvb install on
+# the control machine (Q16a/C03a-csvb-install), the server image build on the target (Q16b/C03b-server-image-build),
+# issue 1829's stage proof (Q34a-analytics-load-check, stage only) and the version checks Q38 to Q46 with their
+# production twins C26 to C34 (scripts/release/version-checks/v0.13.0/). Every added step after READY declares
+# `after` (issue 1684). `web: release`: the release ships its own signed site bundle, web 0.6.0, through the
+# template's webRelease steps (D81 amendment 2026-11-30). The policy is docs/technical/release-runbooks.md.
+release: v0.13.0
+web: release
+notes: |
+  PRE-CUT DRAFT (issue 1860). This file was written on main before releases-0.13.x is cut. It loads, and its
+  version checks are tested, but it is not the runbook stage runs yet. The QA branch completes it: the scope entries
+  marked "TODO pending merge" become real entries once their PRs merge (or are dropped if they miss the scope
+  commit), the scope commit and the QA branch name are filled in below, and the target files' release and checkout
+  are set there (not here: they need the final checkout).
+
+  Identity. From v0.12.0 (tag v0.12.0 at 6913eb99, running on production with api contract 0.5.15 at
+  6913eb99238434a82e7efdbe96086b074870cc9e, and the site web-client 0.5.1 at 1858445d, web-v0.5.1) to v0.13.0 at the
+  commit the rc tag names, in a new checkout. The target files' `release` reads v0.13.0 and prod's `checkout` names
+  the new folder. Tracking issue 1860 (label release:v0.13.0).
+
+  Template: kitchen-sink. This release changes the api (contract 0.5.15 to 0.5.24), the database (six additive
+  migrations on main, more from the pending PRs), the swarm, the vault feed and the site, so it is a full-stack
+  release. The Analyst SDK's version does not move in the range (PR 1857 adds its track-record module without a
+  bump), so no SDK release goes with it (release-runbooks.md section 11).
+
+  Web: release (D81 amendment 2026-11-30). The site reads new api routes (the allocation changes, the vault feed and
+  history, the track record) and the new judge concern shape (PR 1847), so the web change cannot ship as a content
+  release (section 12). It ships its own signed bundle, web 0.6.0: one commit on the QA branch sets
+  frontend/package.json from 0.5.1 to 0.6.0. Tags web-v0.5.0 and web-v0.5.1 exist and web/releases-0.5.x is on
+  origin, so the web version rule (section 5) needs a new line. Q13a-site-bundle builds and signs it at the QA commit,
+  Q24b deploys it after the rolling boot, Q24c live-checks it; Q24-site and C12-site are recorded skipped. On
+  production P08a-site-bundle refuses any other bytes, C06a-web-tag cuts web/releases-0.6.x and web-v0.6.0 at the rc
+  commit, C12b and C12c deploy and check it, and C12d-web-release publishes it.
+
+  Scope status. On main (ec07ac55 when this draft was written) the range v0.12.0..main carries the main commits of 38
+  PRs, each listed below (1862, issue 1359, merged while the draft was written). Three open PRs are scope dependencies
+  of issue 1860 and are listed with a what that starts "TODO pending merge": 1858 (issue 1829, the slow analytics
+  routes; Q34a-analytics-load-check is its stage proof), 1867 (issue 1810) and 1871 (issue 1363, which adds migration
+  0145_lobster_coins_liquidity).
+  scope.ts refuses a scope entry that no commit in the range carries, so Q05-scope fails until each merges: that is
+  the intended flag. No version check is written for them in this draft. The scope commit is the main commit that
+  holds them all; releases-0.13.x is cut there, never from releases-0.12.x.
+
+  Migrations (every one compat: additive; none creates or alters a role or creates an extension, checked file by
+  file; no `breaking:` list, the rolling upgrade applies):
+    0138_vault_subject_rmfund (PR 1842): rewrites robotmoney-vault's profile to rmFUND and enables flow.index. Q45.
+    0139_swarm_member_holdings (PR 1849): two nullable columns on swarm_members, catalog only. Q44.
+    0140_allocation_target_changes (PR 1841): the append-only record, its triggers, the first entry. Q43.
+    0141_only_model_portfolio_convenes (PR 1848): three subjects inactive. Q42.
+    0142_allocation_bucket_switch_date (PR 1853): one column on allocation_framework, filled from asof. Q43.
+    0143_flow_vault_samples (PR 1854): the append-only samples table and the hourly flow.vault_sample schedule. Q45.
+    0144_model_portfolio_operator_notes (PR 1859): robotmoney-allocation's notes. Q42.
+  0145 (PR 1871, pending) is checked the same way on the QA branch before it joins this list.
+
+  Rolling window. Rule (owner, 2026-12-13): no page ever renders [object Object], at any point in the cutover.
+  Web 0.5.1, now in production, coerces a judge concern to a string, so it would show [object Object] once the new
+  api serves the object concerns of PR 1847. So web 0.5.2 is cut on web/releases-0.5.x before stage: web 0.5.1 plus
+  only the concernText() reader from frontend/public/assets/js/app/lib/judgements.js, which renders both the string
+  and the object shape. Q13b-interim-site-bundle builds and signs it at stage time on the control machine, the way
+  Q13a does (platform-bundle.ts build --interim web/releases-0.5.x, store bundles/v0.13.0/interim-0.5.x/).
+  Q21a/Q21b deploy and check it before Q22-rolling-boot; C09a/C09b do the same before C10-rolling-boot, inside the
+  one go run, with P08b refusing any bytes stage did not pass. Every window is covered: web 0.5.2 on api 0.5.15
+  (C09a to C10), web 0.5.2 on api 0.5.24 (C10 to C12b), and web 0.6.0 on api 0.5.24 (from C12b). From C05-migrate to
+  C10 the old api runs on the new schema: every migration is additive, an older image never names the new columns,
+  and 0141's retired subjects finish the window open at migrate time. The rolling boot replaces the api before the
+  producer and the workers. No web-v0.5.2 tag or GitHub release is cut: the interim bytes live in the control
+  machine's store and the image labels name web-v0.5.2. Nothing in this runbook starts an analytics run by hand.
+
+  Version checks. Q38 to Q46 (C26 to C34) read the live stack through the public origin after the site check and
+  through rm_readonly: api-contract (0.5.24, contract/package.json at the release commit; the unit test holds them
+  equal), flow-settlement (PR 1844, written on main before this file), judge-concerns (PR 1847, and web 0.6.0
+  served), collecting-session (PR 1846), model-portfolio-only (PRs 1848, 1855 and 1859, migrations 0141 and 0144),
+  allocation-target-changes (PRs 1841 and 1853, migrations 0140 and 0142), member-holdings (PR 1849, migration
+  0139), vault-routes (PRs 1842, 1845, 1852, 1854 and 1856, migrations 0138 and 0143) and paper-track-record (PR
+  1857). Q34a-analytics-load-check is issue 1829's stage proof: it reads the receipt of the template's
+  Q34a-analytics-load, in the same run directory, and passes only when the scheduled run it followed logged 0
+  requests of 5 s or more to raw-history, committed-inputs and vintages. It has no production twin because
+  Q34a-analytics-load has none; production's log verdict and soak grade the same slow-request lines.
+  collecting-session needs a collecting session with a frozen roster: the model portfolio convenes daily, so one
+  collects through the soak.
+
+  Compose and env: docker-compose.yml and .env.example have no diff in the range. No new key, no production ~/.env
+  change. Production doadmin is not needed: no migration in range creates a role or an extension.
+
+  Owner decision (issue 1860): the agent runs QA, stage and the production preflight, then stops. The owner's
+  production go is the only human step. QA fixes reach main only after the cutover, by a separate PR.
+
+  Exceptions: none. Q34a-analytics-load-check is stageOnly (no production twin).
+recovery: |
+  Before C05-migrate, stop and correct the failing step: nothing has changed, and v0.12.0 with the site web-v0.5.1
+  keeps serving. A failed C05-migrate resumes at C05-migrate. Every migration of the range (0138 to 0144) is additive:
+  no column, table, row or grant is removed, and an older image never names the new columns or tables, so rolling
+  the application back to the v0.12.0 images needs no schema change. After C05-migrate, fix forward on the next patch
+  version (v0.13.1), or restore the C01-backup dump with the write loss it implies. The version tags stay either way
+  (v0.13.0, and web-v0.6.0 once C06a-web-tag ran).
+  The interim site. A failed C09a-interim-site-bundle-deploy or C09b-interim-site-check reverts its own swap
+  (smoke:web's self-revert, or C09b's rollback of a site that is web-v0.5.2), so web-v0.5.1 serves again beside the
+  v0.12.0 api, which is still running: the cutover stops before C10-rolling-boot. Do not boot the new api under web
+  0.5.1 (it would render [object Object]). Fix the interim bundle as web 0.5.3 on web/releases-0.5.x, rerun stage,
+  and resume (web-v0.5.2 is then spent: the store refuses it).
+  The release's site. A failed C12b-site-bundle-deploy or C12c-site-check reverts the swap itself, so web 0.5.2
+  serves again beside the v0.13.0 api, and it renders both concern shapes. Fix forward with a new web version
+  (web-v0.6.0 is then spent: C12b to C12d refuse it).
+  A backend-only rollback to the v0.12.0 images keeps web 0.5.2 (its apiRange ^0.5.0 accepts api 0.5.15, and it reads
+  string concerns). If web 0.6.0 already serves, roll the site back first, to the previous image (web 0.5.2):
+    bun smoke:web --host rm-frontend-prod-1 --instance rm_prod --rollback --origin https://robotmoney.network
+  then roll the backend back. Inspect the receipt and verify both site and API. Do not assume a deployment tool rolls
+  back by itself.
+scope:
+  - {pr: 1819, what: "Backport of the v0.12.0 QA fixes to main: the v0.12.0 runbook, version checks and release tooling, the archive and vintage fixes, the regime dial", none: "production already runs these at tag v0.12.0 (the v0.12.0 squash carries the same files); release tooling the run itself exercises and no product change against production"}
+  - {pr: 1821, what: "D94's amendment, D95, D96 with its amendment, and D98 read accepted", none: "docs/decisions.md only; no deployed code changes"}
+  - {pr: 1823, what: "A composite dot takes the colour of the regime band the composite sits in, on the history charts and in Market context", check: "Q24c-site-check"}
+  - {pr: 1824, what: "Backport of web-v0.5.1 to main: frontend/package.json version 0.5.1 (superseded by this release's 0.6.0 commit)", check: "Q24c-site-check"}
+  - {pr: 1804, what: "The model portfolio, its swarm subject pages, and one look across the data pages (RM-224)", check: "Q24c-site-check"}
+  - {pr: 1763, what: "robotmoney-regime-read, Lex's regime read skill, public and reading the live regime", check: "Q24c-site-check"}
+  - {pr: 1827, what: "The rmFUND vault gets its own page, and rmUSDC is retired (RM-224)", check: "Q24c-site-check"}
+  - {pr: 1817, what: "Swarm session analysts time out on the OpenCode model in e2e-swarm and e2e-web: the participant's inference timing telemetry", none: "CI timeouts and the participant's timing telemetry lines (scripts/lib/swarm); no route, schema or served page changes, and the participants' logs are graded by the log verdict like every other line"}
+  - {pr: 1809, what: "The swarm pages, as the 30 Nov handoff draws them (RM-225)", check: "Q24c-site-check"}
+  - {pr: 1816, what: "CI reaches a release with fewer and shorter runs, reusing a green result only for an identical file tree", none: "CI workflows and their scripts, plus the release tooling's CI reader (ci-status.ts, preflight.ts, tag.ts) that P.ci and the rc cut exercise; no deployed code changes"}
+  - {pr: 1832, what: "Docs and FAQ describe one model portfolio session a day, in signed views", check: "Q24c-site-check"}
+  - {pr: 1842, what: "The vault feed and the robotmoney-vault subject describe rmFUND, not rmUSDC: migration 0138_vault_subject_rmfund", check: "Q45-vault-routes"}
+  - {pr: 1849, what: "A member can disclose what it holds: migration 0139_swarm_member_holdings, holdings and holdingsSetAt served", check: "Q44-member-holdings"}
+  - {pr: 1840, what: "The judge's published advice is the judge's own call", none: "the judge's prompt and the advice it publishes (backend/src/swarm/judge.ts); a judgement is written only when a session closes and is judged, which no stage step forces; covered by the backend judge tests"}
+  - {pr: 1843, what: "A session below the minimum views is held and publishes no average", none: "a session is held only when it closes below its minimum, which no stage step forces; covered by the backend epoch tests. The gate and soak grade changes it carries run in Q28-log-verdict and Q33-soak-checks like every grade"}
+  - {pr: 1841, what: "Every applied change to the targets in force is kept and served: migration 0140_allocation_target_changes, GET /api/dashboards/allocation changes", check: "Q43-allocation-target-changes"}
+  - {pr: 1844, what: "The keeper settles every hourly rmFUND batch that has pending requests; flow health reports settlement", check: "Q39-flow-settlement"}
+  - {pr: 1845, what: "The vault feed prices one whole share, names each holding and dates its inception", check: "Q45-vault-routes"}
+  - {pr: 1846, what: "A collecting session names the analysts still to file (issue 1802)", check: "Q41-collecting-session"}
+  - {pr: 1847, what: "Each judge concern names the view it is about (issue 1803, D102): concerns are {text, about}", check: "Q40-judge-concerns"}
+  - {pr: 1848, what: "Only the model portfolio convenes: migration 0141_only_model_portfolio_convenes", check: "Q42-model-portfolio-only"}
+  - {pr: 1852, what: "rmFUND's rebalances and pause states are served: GET /api/public/flow/vault/rebalances", check: "Q45-vault-routes"}
+  - {pr: 1850, what: "The judge counts a member's own figure as evidence when the take names its source", none: "a line of the judge's prompt (backend/src/swarm/judge.ts); a judgement is written only when a session closes and is judged, which no stage step forces; covered by the backend judge tests"}
+  - {pr: 1851, what: "Each signed view states its optimizer, its limit and its reasons", none: "a signed view is filed by a member's take, which no stage step files on stage's behalf; the signing, validation and projection are covered by the contract and backend tests, and the served take view ships in the site bundle Q24c checks"}
+  - {pr: 1855, what: "The next session time can be read for the model portfolio alone: subjectNextSessionAt (issue 1831)", check: "Q42-model-portfolio-only"}
+  - {pr: 1853, what: "The model portfolio's targets follow the judge: an Update makes the swarm average the targets in force; migration 0142_allocation_bucket_switch_date", check: "Q43-allocation-target-changes"}
+  - {pr: 1856, what: "Each rmFUND holding's price, value and yield are served", check: "Q45-vault-routes"}
+  - {pr: 1854, what: "rmFUND's share price, net assets and holding weights are served as a daily history: migration 0143_flow_vault_samples, GET /api/public/flow/vault/history", check: "Q45-vault-routes"}
+  - {pr: 1857, what: "A paper track record for the targets in force and for the swarm average (issue 1772)", check: "Q46-paper-track-record"}
+  - {pr: 1826, what: "robotmoney-deposit, an agent skill to deposit into rmFUND from any wallet (RM-147)", check: "Q24c-site-check"}
+  - {pr: 1700, what: "Members do their own analysis, and the skill and the docs say what changed", check: "Q24c-site-check"}
+  - {pr: 1866, what: "The kitchen-sink site check rolls back only a site it swapped on, and a passing stage proves the bundle was never rolled back (issue 1794)", check: "Q24c-site-check"}
+  - {pr: 1859, what: "The model portfolio's operator notes describe today's subject: migration 0144_model_portfolio_operator_notes", check: "Q42-model-portfolio-only"}
+  - {pr: 1863, what: "Project history and the directory trend fill from the daily snapshots", none: "the projects worker's daily history fill (backend/src/worker/handlers/projects.ts, slot.ts) runs on its own schedule, which no stage step waits for; covered by the backend projects pipeline tests"}
+  - {pr: 1861, what: "The session list documents its page size (default 20, max 100), and the skill and participation page tell agents to use limit and cursor", check: "Q24c-site-check"}
+  - {pr: 1865, what: "The maintenance status route answers 200 while the database is under migrate load", none: "the new api boots after C05-migrate, so no step of this release reads the route under migrate load; covered by the backend maintenance tests"}
+  - {pr: 1864, what: "The public archive/backups listing is removed, and csvb and the release checks derive each backup id from the date (issue 1689)", check: "Q35-archive-routes"}
+  - {pr: 1862, what: "A wallet's balance counts everything it holds, not only native ETH (issue 1359)", none: "the projects wallet sync reads balances on its own schedule, which no stage step waits for; covered by the backend projects tests"}
+  - {pr: 1858, what: "TODO pending merge: raw-history, committed-inputs and vintages answer within 5 s at the scheduled analytics run (issue 1829)", check: "Q34a-analytics-load-check"}
+  - {pr: 1867, what: "TODO pending merge: projects.sync_revenue and projects.refresh_coins read DexScreener tokens up to 30 per call (issue 1810)", none: "the projects sync jobs run on their own schedule, which no stage step waits for; covered by the backend projects tests. No version check until it merges"}
+  - {pr: 1871, what: "TODO pending merge: each token reports its onchain liquidity (issue 1363), with migration 0145_lobster_coins_liquidity", none: "pending: the QA branch adds a check for migration 0145 once the PR merges (every migration in scope carries a check); no version check is written before then"}
+template: kitchen-sink
+steps:
+  # ── QA: stage only, as often as needed. Every step here runs on the stage target and
+  # on no other: stage's preparation (Q01 to Q05), then the whole upgrade (checkout, install,
+  # baseline, backup and restore proof, migrate, rolling boot, site), then the soak, then the
+  # release's version checks. A stage run that passes is the rehearsal production runs after.
+  - id: "Q01-lockfile"
+    standing: ["SP.9"]
+    host: "control"
+    phase: "qa"
+    description: "Fresh lockfile: every committed bun.lock equals a fresh resolve at the QA commit, so the rc carries one (owner, 2026-10-14); hosts then install it frozen"
+    cmds:
+      - ["bun", "scripts/release/lockfile.ts", "check", "{commit}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+  - id: "Q02-dump"
+    standing: ["SR.0"]
+    host: "control"
+    phase: "qa"
+    description: "Stage's starting dump: the newest production dump on the capture host that is at most 24 hours old, else a new capture from production's read replica (never a stale dump, never the production database)"
+    cmds:
+      - ["bun", "scripts/release/stage-target.ts", "dump"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    maxMinutes: 30
+  - id: "Q03-stage-up"
+    standing: ["SR.0"]
+    host: "control"
+    phase: "qa"
+    description: "Stage target: replace it with a production-shaped copy restored from that dump, running the version production runs (the running tag, its ledger, its grants); the release checkout is made by Q06-checkout"
+    cmds:
+      - ["bun", "scripts/release/stage-target.ts", "up", "--dump", "newest", "--replace"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    maxMinutes: 60
+  - id: "Q04-role-passwords"
+    standing: ["SR.1"]
+    host: "control"
+    phase: "qa"
+    description: "Stage's role passwords: the stage database sets its own doadmin password and role-passwords writes the roles' passwords to the stage host's ~/.env, so the rest of the list reads stage exactly as it reads production (doadmin stays in no file)"
+    cmds:
+      - ["bash", "-c", "set -o pipefail && bun scripts/release/stage-target.ts doadmin | bun run role-passwords --target {target} --doadmin-stdin"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    maxMinutes: 10
+  - id: "Q05-scope"
+    standing: ["SR.2"]
+    host: "control"
+    phase: "qa"
+    description: "Scope: every PR between the version the target runs (on stage, production's tag, which Q03-stage-up booted) and the QA commit is in the release runbook's scope, each with the step that checks it or a reason none does; and nothing the scope lists is missing from the range"
+    cmds:
+      - ["bun", "scripts/release/scope.ts", "--release", "{release}", "--commit", "{commit}", "--origin", "{publicOrigin}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+  - id: "Q06-checkout"
+    standing: ["SP.1"]
+    host: "target"
+    phase: "qa"
+    description: "Target checkout: clone it when missing, fetch the tags, then detach at the go's ref (the rc tag on prod, the commit on stage), so the host holds the tag the boot reports (D64)"
+    cmds:
+      - ["git", "fetch", "--tags", "origin"]
+      - ["git", "-c", "advice.detachedHead=false", "checkout", "--detach", "{ref}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    cloneFrom: "git@github.com:robotmoney/robotmoney-frontend.git"
+  - id: "Q07-host-identity"
+    standing: ["SP.1"]
+    host: "target"
+    phase: "qa"
+    description: "Target identity and precondition: HEAD is the commit, the tree is clean, the tools exist, ~/.env resolves to confirmTarget, the database answers, its identity is absent or matches RM_ENV, ~/.env holds non-empty rm_owner and RM_CREDENTIALS lines and rm_owner logs in (SELECT 1, read-only; refuses with \"run bun run role-passwords --target <target> first\"); no production step reads doadmin. The ledger reconciliation is Q12-state-baseline's"
+    cmds:
+      - ["bun", "scripts/release/host-identity.ts", "--commit", "{commit}", "--confirm-target", "{confirmTarget}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "host-identity.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+  - id: "Q08-install"
+    standing: ["SP.1"]
+    host: "target"
+    phase: "qa"
+    description: "Target install: bun install --frozen-lockfile, root and backend (an install never rewrites the tree Q07-host-identity proved clean)"
+    cmds:
+      - ["bun", "install", "--frozen-lockfile"]
+      - ["bun", "install", "--frozen-lockfile", "--cwd", "backend"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+  - id: "Q09-capture-checkout"
+    standing: ["SP.1"]
+    host: "capture"
+    phase: "qa"
+    description: "Capture checkout (runner-owned, never a release checkout): clone it when missing, fetch the tags, then detach at the go's ref"
+    cmds:
+      - ["git", "fetch", "--tags", "origin"]
+      - ["git", "-c", "advice.detachedHead=false", "checkout", "--detach", "{ref}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q05-scope"]
+    afterSince: "v0.12.0"
+    cloneFrom: "git@github.com:robotmoney/robotmoney-frontend.git"
+  - id: "Q10-capture-identity"
+    standing: ["SP.1"]
+    host: "capture"
+    phase: "qa"
+    description: "Capture identity: HEAD is the commit and the tree is clean"
+    cmds:
+      - ["bun", "scripts/release/host-identity.ts", "--commit", "{commit}", "--receipt-dir", "{captureHome}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{captureHome}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "host-identity.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q09-capture-checkout"]
+    afterSince: "v0.12.0"
+  - id: "Q11-capture-install"
+    standing: ["SP.1"]
+    host: "capture"
+    phase: "qa"
+    description: "Capture install: bun install --frozen-lockfile, root and backend"
+    cmds:
+      - ["bun", "install", "--frozen-lockfile"]
+      - ["bun", "install", "--frozen-lockfile", "--cwd", "backend"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q10-capture-identity"]
+    afterSince: "v0.12.0"
+  - id: "Q12-state-baseline"
+    standing: ["SP.3", "SP.6"]
+    host: "target"
+    phase: "qa"
+    description: "Baseline through rm_readonly: ledger, identity, roles, migration 0101's would-clear list, the ledger reconciliation (the pending set, every applied file's bytes against the version the running stack reports), R2.4 counts and size"
+    cmds:
+      - ["bun", "scripts/release/baseline.ts", "--instance", "{instance}", "--run", "{runTs}", "--origin", "{publicOrigin}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}/release/{runTs}", "pattern": "baseline*", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+  - id: "Q13-log-baseline"
+    standing: ["SP.5"]
+    host: "target"
+    phase: "qa"
+    description: "Log baseline of the running stack the instance's smoke state names, graded by prod:gate from the release checkout"
+    cmds:
+      - ["bun", "run", "prod:gate", "--mode", "baseline", "--instance", "{instance}", "--report", "{home}/.local/state/robotmoney-release/{target}/{runTs}/prod-gate-baseline.md"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "prod-gate-baseline.*", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    triage: true
+  - id: "Q13a-site-bundle"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "qa"
+    since: "v0.12.0"
+    webRelease: true
+    description: "The release's own signed site bundle (web: release; web-serving-architecture.md section 5.3), on the control machine, which alone holds the bundle key. Stage: refuse unless frontend/package.json's version at the commit is above every web-v* tag and origin has no web/releases-A.B.x at another tree, then pack and sign the bundle for the commit (a scratch worktree, a frozen install, scripts/static-assembly.sh, web-bundle.ts pack and sign with ~/.ssh/robotmoney-web-bundle), verify it against the commit's website-server/allowed-signers and record it in <journal root>/bundles/<release>/bundle.json; a bundle already built for the commit that still verifies is kept. Production: builds nothing and refuses unless stage-deploy.json names the bundle a passed stage run with the production commit's tree deployed, that run recorded Q24c-site-check ok (accepted is not ok), the control machine's image journal for the stage instance (targets/stage.json) shows no rollback of the web version, and its bytes still hash to that digest and verify. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "build", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q01-lockfile"]
+    afterSince: "v0.12.0"
+    maxMinutes: 30
+  - id: "Q13b-interim-site-bundle"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "qa"
+    added: "v0.13.0"
+    webRelease: true
+    description: "The interim web 0.5.2 bundle (owner rule 2026-12-13: no page renders [object Object]; tracking issue 1860), on the control machine, which alone holds the bundle key. Stage: platform-bundle.ts build --interim web/releases-0.5.x refuses unless origin's head of web/releases-0.5.x names 0.5.x in frontend/package.json above every web-v0.5.* tag (0.5.2: web 0.5.1 plus only the concernText() reader of frontend/public/assets/js/app/lib/judgements.js, which renders a string concern and an object concern), then packs and signs that head with the commands Q13a-site-bundle runs (a scratch worktree, a frozen install, scripts/static-assembly.sh, web-bundle.ts pack and sign with ~/.ssh/robotmoney-web-bundle), verifies it and records it in <journal root>/bundles/<release>/interim-0.5.x/bundle.json; a bundle already built for that head that still verifies is kept. Production: builds nothing and refuses unless the interim store's stage-deploy.json names the bundle a passed stage run with the production commit's tree deployed, that run recorded its interim-site-check ok, stage never rolled web-v0.5.2 back, and its bytes still hash to that digest and verify. Runs after the release's own bundle step, so the two scratch worktrees never race. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "build", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}", "--interim", "web/releases-0.5.x"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q13a-site-bundle"]
+    maxMinutes: 30
+  - id: "Q14-backup"
+    standing: ["SP.2"]
+    host: "capture"
+    phase: "qa"
+    description: "Backup for the restore proof, with no second capture: hard-link the dump Q02-dump used (the newest production capture on the capture host, at most 24 hours old) into a new dated directory, manifest, globals and passphrase included (owner, 2026-11-20); the linked manifest is touched, because a hard link keeps the capture's older mtime and the receipt must be newer than the step. Production's C01-backup still captures fresh"
+    cmds:
+      - ["sh", "-c", "src=$(ls -1d {captureHome}/rm-backup-prod-2* | sort | tail -n 1) && test -f \"$src/manifest.json\" && cp -al -- \"$src\" {captureHome}/rm-backup-{target}-{runTs} && touch {captureHome}/rm-backup-{target}-{runTs}/manifest.json && echo \"[Q14-backup] linked $src\""]
+    expectExit: 0
+    receipts:
+      - {"dir": "{captureHome}/rm-backup-{target}-{runTs}", "pattern": "manifest.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    maxMinutes: 5
+    changedSince: "v0.10.0"
+    before:
+      description: "Fresh capture from production's read replica into a new dated directory (never a reused dump)"
+      cmds:
+        - ["bun", "run", "smoke:capture", "--out", "{captureHome}/rm-backup-{target}-{runTs}"]
+      maxMinutes: 30
+  - id: "Q15-backup-sums"
+    standing: ["SP.2"]
+    host: "capture"
+    phase: "qa"
+    description: "Record the sha256 of the encrypted dump files beside the manifest"
+    cmds:
+      - ["sh", "-c", "cd {captureHome}/rm-backup-{target}-{runTs} && sha256sum -- *.gpg > SHA256SUMS"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{captureHome}/rm-backup-{target}-{runTs}", "pattern": "SHA256SUMS", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+  - id: "Q16-restore-proof"
+    standing: ["SP.2"]
+    host: "capture"
+    phase: "qa"
+    description: "Restore proof: restore the Q14-backup dump into a throwaway local Postgres container, record the restore time, drop the container"
+    cmds:
+      - ["bun", "scripts/release/restore-proof.ts", "--dump", "{captureHome}/rm-backup-{target}-{runTs}", "--receipt-dir", "{captureHome}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{captureHome}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "restore-proof.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    maxMinutes: 20
+  - id: "Q16a-csvb-install"
+    standing: ["SV.8"]
+    host: "control"
+    phase: "qa"
+    added: "v0.13.0"
+    description: "Install packages/csvb's dependencies in this control checkout, frozen against its bun.lock: scripts/release/sdk-lib.ts runs csvb from this checkout's packages/csvb for the SDK quickstart's fill (Q36/C24), and the sparse clone holds no csvb (as v0.10.0, v0.11.0 and v0.12.0 added it; the template has no such step). Local to the control checkout; nothing on the target changes"
+    cmds:
+      - ["bun", "install", "--frozen-lockfile", "--cwd", "packages/csvb"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    maxMinutes: 10
+  - id: "Q16b-server-image-build"
+    standing: ["SC.5"]
+    host: "target"
+    phase: "qa"
+    added: "v0.13.0"
+    description: "Build the platform's server image robotmoney-website-server:<instance> from this release's website-server/Dockerfile.caddy (PR 1842 moved its openssh-keygen pin to 10.0_p1-r12; label robotmoney.web.server-commit = the release commit). No boot builds it (web-serving-architecture.md sections 3.2 and 5.3; v0.9.1 and v0.12.0 added the same step), and every site swap of this release (the interim web 0.5.2, then web 0.6.0) runs on it. Tags an image only: no container starts, stops or changes, and a site image a host may serve is pinned by id"
+    cmds:
+      - ["docker", "build", "--pull", "-f", "website-server/Dockerfile.caddy", "--build-arg", "PLATFORM_COMMIT={commit}", "-t", "robotmoney-website-server:{instance}", "website-server"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    maxMinutes: 20
+  - id: "Q17-probe-start"
+    standing: ["SC.4"]
+    host: "control"
+    phase: "qa"
+    description: "Start the website probe on the control machine: the public origin's / and /version.json every 2 s, from before the first irreversible step until Q25-probe-grade grades it"
+    cmds:
+      - ["bun", "scripts/release/probe.ts", "start", "--origin", "{publicOrigin}", "--target", "{target}", "--run", "{runTs}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+  - id: "Q18-migrate"
+    standing: ["SC.5"]
+    host: "target"
+    phase: "qa"
+    description: "Migrate every pending file while the previous release serves (Q12-state-baseline refused any pending file that is not compat: additive). The cutover's first irreversible step"
+    cmds:
+      - ["bun", "run", "migrate", "--instance", "{instance}", "--confirm-target", "{confirmTarget}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}", "pattern": "migrate-receipt-*.json", "required": true}
+      - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}", "pattern": "migrate-journal-*.json", "required": false}
+    irreversible: true
+    onlyFor: "stage"
+  - id: "Q18a-maintenance-on"
+    standing: ["SC.4", "SC.5"]
+    host: "target"
+    phase: "qa"
+    since: "v0.7.0"
+    breakingOnly: true
+    description: "Breaking cutover (spec 8.5, issue 1484): the maintenance page on (maintenance.json, state active, in the instance's web directory). The declared window the probe grade allows opens at the start of this step. Runs only for a release that declares breaking:"
+    cmds:
+      - ["bun", "scripts/release/maintenance.ts", "on", "--instance", "{instance}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+  - id: "Q18b-smoke-down"
+    standing: ["SC.4", "SC.5"]
+    host: "target"
+    phase: "qa"
+    since: "v0.7.0"
+    breakingOnly: true
+    description: "Breaking cutover: bun smoke:down --keep-web stops every service of the instance except website-server, so no previous-release service runs against the breaking state while the site keeps answering and nginx serves maintenance.json (issue 1501; the data volume is kept). Runs only for a release that declares breaking:"
+    cmds:
+      - ["bun", "run", "smoke:down", "--keep-web", "--instance", "{instance}"]
+    changedSince: "v0.7.5"
+    before:
+      description: "Breaking cutover: bun smoke:down stops the whole stack, so no previous-release service runs against the breaking state (the data volume is kept). Runs only for a release that declares breaking:"
+      cmds:
+        - ["bun", "run", "smoke:down", "--instance", "{instance}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    maxMinutes: 10
+  - id: "Q18c-migrate-breaking"
+    standing: ["SC.5"]
+    host: "target"
+    phase: "qa"
+    since: "v0.7.0"
+    breakingOnly: true
+    description: "Breaking cutover: migrate every pending file, the breaking ones included, against the stopped stack. The upgrade's first irreversible step for a release that declares breaking: (the rolling migrate does not run); rollback is closed after it (spec 8.4)"
+    cmds:
+      - ["bun", "run", "migrate", "--instance", "{instance}", "--confirm-target", "{confirmTarget}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}", "pattern": "migrate-receipt-*.json", "required": true}
+      - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}", "pattern": "migrate-journal-*.json", "required": false}
+    irreversible: true
+    onlyFor: "stage"
+  - id: "Q19-env-rewrite"
+    standing: ["SV.6"]
+    host: "target"
+    phase: "qa"
+    description: "Rewrite ~/.env to the D61 allowlist (rm_owner, never doadmin); every other key, a stray doadmin line included, moves to ~/.env.retired-<ts> (mode 0600); refuses without rm_owner or RM_CREDENTIALS; key names only"
+    cmds:
+      - ["bun", "scripts/release/env-rewrite.ts", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "env-rewrite.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+  - id: "Q20-set-identity"
+    standing: []
+    host: "target"
+    phase: "qa"
+    description: "Report the deployment identity the migrate wrote (prod-init set-identity)"
+    cmds:
+      - ["bun", "scripts/prod-init.ts", "set-identity", "--instance", "{instance}", "--confirm-target", "{confirmTarget}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}/prod-init", "pattern": "set-identity-*.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+  - id: "Q21-tokens"
+    standing: ["SC.5"]
+    host: "target"
+    phase: "qa"
+    description: "Service tokens (prod-init provision-tokens): keep every holder whose file still holds its current token, provision only a missing or stale one, so the running holders keep authenticating"
+    cmds:
+      - ["bun", "scripts/prod-init.ts", "provision-tokens", "--instance", "{instance}", "--confirm-target", "{confirmTarget}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}/prod-init", "pattern": "provision-tokens-*.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+  - id: "Q21a-interim-site-bundle-deploy"
+    standing: ["SC.4", "SC.5"]
+    host: "control"
+    phase: "qa"
+    added: "v0.13.0"
+    webRelease: true
+    description: "The interim web 0.5.2 bundle goes live before the api boot (tracking issue 1860): from the control machine, platform-bundle.ts deploy --interim web/releases-0.5.x re-reads the bundle's sha256, then bun run smoke:web --host {host} --instance {instance} --bundle <that file> --server-image robotmoney-website-server:{instance} --origin {publicOrigin}, smoke:web's image mode unchanged (apiRange refusal against the running api, which is still the previous release's, pre-check copy, 3 s gap cap inside the probe window, self-revert on a failed check). Web 0.5.2 renders both concern shapes, so it serves on the previous api now and on the new api from the rolling boot until the release's own bundle replaces it. Stage records the interim stage-deploy.json for production. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "deploy", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}", "--host", "{host}", "--instance", "{instance}", "--origin", "{publicOrigin}", "--interim", "web/releases-0.5.x"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    maxMinutes: 15
+  - id: "Q21b-interim-site-check"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "qa"
+    added: "v0.13.0"
+    webRelease: true
+    description: "Live check of the interim web 0.5.2 bundle before the api boot (tracking issue 1860): platform-bundle.ts check --interim web/releases-0.5.x runs the site check's checks 1 to 5 against it (/version.json names 0.5.2 and the bundle commit; the website-server's labels name web-v0.5.2, the commit and the sha256, healthy; every manifest file's sha256 upstream of Cloudflare; the header table on / and every sitemap route; every sitemap route 200), with the same retries, and on a failure rolls back only a site whose labels name this bundle (the previous release's web 0.5.1 serves again) and exits 1. Production refuses the interim bundle unless stage recorded this step ok. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "check", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}", "--host", "{host}", "--instance", "{instance}", "--origin", "{publicOrigin}", "--interim", "web/releases-0.5.x"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    maxMinutes: 15
+  - id: "Q22-rolling-boot"
+    standing: ["SP.4", "SC.5"]
+    host: "target"
+    phase: "qa"
+    description: "The rolling boot: bun smoke --static-port replaces api, worker-analytics, system-scheduler and analytics-producer one at a time, each healthy before the next; website-server is never recreated (the boot refuses if it would be)"
+    cmds:
+      - ["bun", "run", "smoke", "--static-port", "--instance", "{instance}"]
+    env: {"PROJECTS_SOURCE": "live"}
+    bootEnv: true
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    maxMinutes: 30
+  - id: "Q22a-full-boot"
+    standing: ["SP.4", "SC.5"]
+    host: "target"
+    phase: "qa"
+    since: "v0.7.0"
+    breakingOnly: true
+    description: "Breaking cutover: the full bun smoke --static-port boot of every service on this release, in place of the rolling boot. Runs only for a release that declares breaking:"
+    cmds:
+      - ["bun", "run", "smoke", "--static-port", "--instance", "{instance}"]
+    expectExit: 0
+    env: {"PROJECTS_SOURCE": "live"}
+    bootEnv: true
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    maxMinutes: 30
+  - id: "Q23-ready"
+    standing: ["SV.2"]
+    host: "target"
+    phase: "qa"
+    description: "Status after the rolling boot: preflight and readiness green. Its end is READY, the soak's start"
+    cmds:
+      - ["bun", "run", "smoke:status", "--instance", "{instance}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+  - id: "Q24-site"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "qa"
+    description: "Site: bun smoke:web, from the control machine over ssh, keeps the bundle the instance serves (--bundle serving, by the web tag its labels name) and swaps it onto the platform's server image robotmoney-website-server:<instance>, checked through the public origin; a failed check puts the previous image back and exits non-zero (refuses a bundle whose apiRange excludes the api). While no signed bundle serves (a host's first rollout, issue 1632) it changes nothing (web-serving-architecture.md section 5.3, issue 1630)"
+    cmds:
+      - ["bun", "run", "smoke:web", "--host", "{host}", "--instance", "{instance}", "--bundle", "serving", "--server-image", "robotmoney-website-server:{instance}", "--origin", "{publicOrigin}"]
+    changedSince: "v0.7.5"
+    before:
+      host: "target"
+      description: "Site: bun smoke:web switches web/current atomically and reloads nginx gracefully (refuses a site whose apiRange excludes the api)"
+      cmds:
+        - ["bun", "run", "smoke:web", "--instance", "{instance}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+  - id: "Q24b-site-bundle-deploy"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "qa"
+    since: "v0.12.0"
+    webRelease: true
+    description: "Site (web: release): from the control machine, re-read the sha256 of the bundle Q13a-site-bundle resolved just before the send, then bun run smoke:web --host {host} --instance {instance} --bundle <that file> --server-image robotmoney-website-server:{instance} --origin {publicOrigin}: smoke:web's image mode, unchanged (apiRange refusal against the api the rolling boot just started, pre-check copy, 3 s gap cap inside the probe window, self-revert on a failed check). Stage records stage-deploy.json for production. website-server is still never recreated by the rolling boot. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "deploy", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}", "--host", "{host}", "--instance", "{instance}", "--origin", "{publicOrigin}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    maxMinutes: 15
+  - id: "Q24c-site-check"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "qa"
+    since: "v0.12.0"
+    webRelease: true
+    description: "Live check of the deployed bundle (web: release; web-serving-architecture.md section 5.2 checks 1 to 5): /version.json through the origin names the bundle's version and commit; the running website-server's labels name web-vA.B.C, the bundle commit and its sha256, and its healthcheck reports healthy (waits up to 90 s while it starts); every manifest file's sha256 matches, read upstream of Cloudflare on the container's loopback port over ssh; the header table holds on / and every sitemap route; every sitemap route answers 200. A read that throws or answers 5xx is retried up to 3 tries, 5 s apart, within 60 s for the whole check; a 4xx or a mismatch fails at once. On any failure it reads the website-server's labels again: only when they name this bundle's web-vA.B.C and sha256 does it run bun run smoke:web --host {host} --instance {instance} --rollback --origin {publicOrigin} (once), read /version.json again, print what serves and exit 1; otherwise (no container, an unreadable label, another tag or digest) it prints REFUSE with the labels it found and what /version.json reports, runs nothing and exits 1, so the site stays as it is. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "check", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}", "--host", "{host}", "--instance", "{instance}", "--origin", "{publicOrigin}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    maxMinutes: 15
+  - id: "Q24a-maintenance-off"
+    standing: ["SC.4", "SC.5"]
+    host: "target"
+    phase: "qa"
+    since: "v0.7.0"
+    breakingOnly: true
+    description: "Breaking cutover: the maintenance page off (maintenance.json removed) once the site is switched. The declared window the probe grade allows closes at the end of this step. Runs only for a release that declares breaking:"
+    cmds:
+      - ["bun", "scripts/release/maintenance.ts", "off", "--instance", "{instance}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+  - id: "Q25-probe-grade"
+    standing: ["SC.4"]
+    host: "control"
+    phase: "qa"
+    description: "Stop and grade the website probe: every answer 200 and no gap over the interval from Q17-probe-start to now, or the release fails"
+    cmds:
+      - ["bun", "scripts/release/probe.ts", "grade", "--target", "{target}", "--run", "{runTs}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+  - id: "Q26-verify-version"
+    standing: ["SV.1"]
+    host: "target"
+    phase: "qa"
+    description: "Identity: /api/version carries the release commit, no +dirty or +unknown; when the go's ref is the rc tag, /version carries it as tag (RM_BUILD_TAG). /version.json answers clean. --api-only reads the release runbook's web: key (RM_RELEASE): under web: serving (or no key) the site keeps the serving bundle, so /version.json names the release commit or the commit of the tag web-v<served version>; under web: release it names the release's own bundle, built at the QA commit, so it must name the release commit or a commit with the same tree (D81)"
+    cmds:
+      - ["bun", "scripts/release/identity-check.ts", "--origin", "{publicOrigin}", "--commit", "{commit}", "--ref", "{ref}", "--api-only", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    changedSince: "v0.11.1"
+    before:
+      description: "Identity: /api/version and /version.json carry the release commit, no +dirty or +unknown; when the go's ref is the rc tag, /api/version carries it as tag (RM_BUILD_TAG)"
+      cmds:
+        - ["bun", "scripts/release/identity-check.ts", "--origin", "{publicOrigin}", "--commit", "{commit}", "--ref", "{ref}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "identity-check.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q25-probe-grade"]
+    afterSince: "v0.12.0"
+  - id: "Q27-verify-product"
+    standing: ["SV.3"]
+    host: "target"
+    phase: "qa"
+    description: "Product verification, readonly tier"
+    cmds:
+      - ["bun", "run", "verify:live", "--instance", "{instance}", "--emit-receipt=R7.verify"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q25-probe-grade"]
+    afterSince: "v0.12.0"
+  - id: "Q28-log-verdict"
+    standing: ["SV.4"]
+    host: "target"
+    phase: "qa"
+    description: "Log verdict after the release (sessions graded later: the first one publishes hours after the cutover)"
+    cmds:
+      - ["bun", "run", "prod:gate", "--mode", "post-release", "--release", "{release}", "--defer-sessions", "--instance", "{instance}", "--report", "{home}/.local/state/robotmoney-release/{target}/{runTs}/prod-gate-post-release.md"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "prod-gate-post-release.*", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q25-probe-grade"]
+    afterSince: "v0.12.0"
+    changedSince: "v0.9.2"
+    before:
+      description: "Log verdict after the release (sessions graded later: the first one publishes hours after the cutover)"
+      cmds:
+        - ["bun", "run", "prod:gate", "--mode", "post-release", "--defer-sessions", "--instance", "{instance}", "--report", "{home}/.local/state/robotmoney-release/{target}/{runTs}/prod-gate-post-release.md"]
+  - id: "Q29-soak-record"
+    standing: ["SW.2"]
+    host: "target"
+    phase: "qa"
+    description: "Standing soak checks at READY: record the baseline the soak's end (Q33-soak-checks) compares with"
+    cmds:
+      - ["bun", "run", "soak:checks", "--instance", "{instance}", "--record", "--report", "{home}/.local/state/robotmoney-release/{target}/{runTs}/soak-record.md"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "soak-record.*", "required": true}
+      - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}", "pattern": "soak-baseline.json", "required": false}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q25-probe-grade"]
+    afterSince: "v0.12.0"
+  - id: "Q30-compare-baseline"
+    standing: ["SV.5"]
+    host: "target"
+    phase: "qa"
+    description: "Compare with the Q12-state-baseline baseline: row counts only grow, database size within the bound"
+    cmds:
+      - ["bun", "scripts/release/compare-baseline.ts", "--instance", "{instance}", "--run", "{runTs}", "--max-size-ratio", "1.5"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}/release/{runTs}", "pattern": "compare-baseline.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q25-probe-grade"]
+    afterSince: "v0.12.0"
+  - id: "Q31-host-guards"
+    standing: ["SV.6"]
+    host: "target"
+    phase: "qa"
+    description: "Host guards: no container mounts docker.sock, ~/.env keys within the allowlist, token files 0600, no world-readable file under home holds a postgres URL with a password"
+    cmds:
+      - ["bun", "scripts/release/host-guards.ts", "--instance", "{instance}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "host-guards.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q25-probe-grade"]
+    afterSince: "v0.12.0"
+  - id: "Q32-soak-gate"
+    standing: ["SW.1"]
+    host: "target"
+    phase: "qa"
+    description: "The soak since READY: prod:gate post-release, sessions as the target's watchSessions says (deferred by default: they are graded afterwards as a report)"
+    cmds:
+      - ["bun", "run", "prod:gate", "--mode", "post-release", "--release", "{release}", "--instance", "{instance}", "--since", "{readyIso}", "--min-attendance", "{watchMinAttendance}", "--sessions", "{watchSessions}", "--report", "{home}/.local/state/robotmoney-release/{target}/{runTs}/prod-gate-watch.md"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "prod-gate-watch.*", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    notBefore: {"afterStep": "Q23-ready", "hours": "watchHours"}
+    changedSince: "v0.9.2"
+    before:
+      description: "The soak since READY: prod:gate post-release, sessions as the target's watchSessions says (deferred by default: they are graded afterwards as a report)"
+      cmds:
+        - ["bun", "run", "prod:gate", "--mode", "post-release", "--instance", "{instance}", "--since", "{readyIso}", "--min-attendance", "{watchMinAttendance}", "--sessions", "{watchSessions}", "--report", "{home}/.local/state/robotmoney-release/{target}/{runTs}/prod-gate-watch.md"]
+  - id: "Q33-soak-checks"
+    standing: ["SW.2"]
+    host: "target"
+    phase: "qa"
+    description: "Standing soak checks over the soak window, against the READY baseline Q29-soak-record recorded"
+    cmds:
+      - ["bun", "run", "soak:checks", "--instance", "{instance}", "--since", "{readyIso}", "--full", "--report", "{home}/.local/state/robotmoney-release/{target}/{runTs}/soak-full.md"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "soak-full.*", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    notBefore: {"afterStep": "Q23-ready", "hours": "watchHours"}
+  - id: "Q34-collect-logs"
+    standing: ["SW.4"]
+    host: "target"
+    phase: "qa"
+    description: "Collect every container's logs since READY and its docker inspect into the journal (participants included); a container it cannot read fails the step"
+    cmds:
+      - ["bun", "scripts/release/collect-logs.ts", "--instance", "{instance}", "--since", "{readyIso}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "collect-logs.json", "required": true}
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "logs-*", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    notBefore: {"afterStep": "Q23-ready", "hours": "watchHours"}
+  # ── The analytics load check (issue 1514), from release v0.7.1 (since): stage only, with no
+  # production twin. It watches one scheduled analytics run on stage, which carries production's
+  # dump and connection budget, and fails on any api request of 5 s or more or any db_saturated.
+  # From release v0.9.2 (issue 1684) it waits only for READY, so its tick lands during the soak, and
+  # stage's producer runs hourly from a boot-anchored minute (D87): at most 190 minutes in all.
+  - id: "Q34a-analytics-load"
+    standing: []
+    host: "target"
+    phase: "qa"
+    since: "v0.7.1"
+    stageOnly: true
+    description: "Analytics load: wait for the next scheduled research run the analytics-producer's own cron names (stage's boot-anchored hourly schedule, D87) and read the api log and /health db_pool for its window; one row per route (count, p50/p95/max, limiter, pool and handler time, db_saturated); fails on any request of 5 s or more or any db_saturated answer. Starts no run"
+    cmds:
+      - ["bun", "scripts/release/analytics-load-check.ts", "--instance", "{instance}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "analytics-load-check.*", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    maxMinutes: 190
+    after: ["Q23-ready"]
+    afterSince: "v0.9.2"
+    changedSince: "v0.9.2"
+    before:
+      description: "Analytics load: wait for the next scheduled analytics run (the next 3-hour boundary, UTC) and read the api log and /health db_pool for its window; one row per route (count, p50/p95/max, limiter, pool and handler time, db_saturated); fails on any request of 5 s or more or any db_saturated answer. Starts no run"
+      cmds:
+        - ["bun", "scripts/release/analytics-load-check.ts", "--instance", "{instance}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+      maxMinutes: 320
+  - id: "Q34a-analytics-load-check"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "qa"
+    added: "v0.13.0"
+    stageOnly: true
+    description: "Issue 1829's stage proof (PR 1858): during the scheduled analytics run Q34a-analytics-load followed, 0 requests to GET /api/analytics/raw-history, GET /api/analytics/committed-inputs or POST /api/analytics/vintages took 5 s or more and none answered db_saturated. Reads that step's receipt, analytics-load-check.json, in this run's directory, and fails when its window followed no complete tick. Stage only: Q34a-analytics-load has no production twin, and stage carries production's dump and connection budget. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "analytics-load-check", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-analytics-load-check.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q23-ready", "Q34a-analytics-load"]
+    maxMinutes: 5
+  # ── The analyst SDK against the release (issue 1476, SV.8), from release v0.7.0 (since): on the
+  # control machine, read-only against the target, after the soak like the rest of the checks.
+  # From release v0.7.3 (afterSince) they wait only for READY (after, issue 1557), so they run
+  # alongside the soak checks and the analytics load watch instead of queueing behind them.
+  # From release v0.9.2 (changedSince, issue 1684) they no longer wait for the soak's length either.
+  - id: "Q35-archive-routes"
+    standing: ["SV.8"]
+    host: "control"
+    phase: "qa"
+    since: "v0.7.0"
+    description: "The newest sealed backup's record (its id derived from the date with format 1's cut rule, one step back to the previous day on a 404) answers 200 with format 1 and its own id, and GET archive/backups answers 404 because the listing was removed (issue 1689)"
+    cmds:
+      - ["bun", "scripts/release/sdk-check.ts", "--check", "archive-routes", "--origin", "{publicOrigin}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q23-ready", "Q24c-site-check"]
+    afterSince: "v0.7.3"
+    afterChangedSince: "v0.12.0"
+    afterBefore: ["Q23-ready"]
+    changedSince: "v0.9.2"
+    before:
+      description: "The public archive routes answer 200 with format 1 (the backups listing and the first backup's record), not 404"
+      cmds:
+        - ["bun", "scripts/release/sdk-check.ts", "--check", "archive-routes", "--origin", "{publicOrigin}"]
+      notBefore: {"afterStep": "Q23-ready", "hours": "watchHours"}
+  - id: "Q36-sdk-quickstart"
+    standing: ["SV.8"]
+    host: "control"
+    phase: "qa"
+    since: "v0.7.0"
+    description: "The SDK quickstart from a sparse clone of the release commit against the target: fill, bun run inputs --run <latest published run>, bun run regime --replay; the SDK's as-of row for the run equals the as-of row of the run's published regime_snapshots artifact, field by field and by sha256 of the canonical JSON (the PR 1448 comparison). A target with no published run fails"
+    cmds:
+      - ["bun", "scripts/release/sdk-check.ts", "--check", "quickstart", "--origin", "{publicOrigin}", "--commit", "{commit}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q23-ready", "Q24c-site-check"]
+    afterSince: "v0.7.3"
+    afterChangedSince: "v0.12.0"
+    afterBefore: ["Q23-ready"]
+    maxMinutes: 90
+    changedSince: "v0.9.2"
+    before:
+      description: "The SDK quickstart from a sparse clone of the release commit against the target: fill, bun run inputs --run <latest published run>, bun run regime --replay; the SDK's as-of row for the run equals the as-of row of the run's published regime_snapshots artifact, field by field and by sha256 of the canonical JSON (the PR 1448 comparison). A target with no published run fails"
+      cmds:
+        - ["bun", "scripts/release/sdk-check.ts", "--check", "quickstart", "--origin", "{publicOrigin}", "--commit", "{commit}"]
+      notBefore: {"afterStep": "Q23-ready", "hours": "watchHours"}
+  - id: "Q37-sdk-tests"
+    standing: ["SV.8"]
+    host: "control"
+    phase: "qa"
+    since: "v0.7.0"
+    description: "The SDK package's tests pass at the release commit, run from a sparse clone of it"
+    cmds:
+      - ["bun", "scripts/release/sdk-check.ts", "--check", "package-tests", "--origin", "{publicOrigin}", "--commit", "{commit}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q23-ready", "Q24c-site-check"]
+    afterSince: "v0.7.3"
+    afterChangedSince: "v0.12.0"
+    afterBefore: ["Q23-ready"]
+    maxMinutes: 30
+    changedSince: "v0.9.2"
+    before:
+      description: "The SDK package's tests pass at the release commit, run from a sparse clone of it"
+      cmds:
+        - ["bun", "scripts/release/sdk-check.ts", "--check", "package-tests", "--origin", "{publicOrigin}", "--commit", "{commit}"]
+      notBefore: {"afterStep": "Q23-ready", "hours": "watchHours"}
+  # ── Query statistics and the jobs-table plans (issue 1581), from release v0.7.4 (since): on the
+  # target host, read-only as rm_readonly; from release v0.9.2 (afterSince, issue 1684) right after READY,
+  # beside the soak. db-stats needs what role-passwords set up as
+  # doadmin (pg_stat_statements, rm_readonly in pg_read_all_stats); jobs-plans reads production's dump
+  # on stage only, so it has no production twin.
+  - id: "Q37a-db-stats"
+    standing: []
+    host: "target"
+    phase: "qa"
+    since: "v0.7.4"
+    description: "Query statistics: pg_extension lists pg_stat_statements, and rm_readonly holds pg_read_all_stats and reads other roles' rows in pg_stat_statements and pg_stat_activity with no query text hidden"
+    cmds:
+      - ["bun", "scripts/release/db-stats-check.ts", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "db-stats-check.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q23-ready"]
+    afterSince: "v0.9.2"
+  - id: "Q37b-jobs-plans"
+    standing: []
+    host: "target"
+    phase: "qa"
+    since: "v0.7.4"
+    stageOnly: true
+    description: "Jobs-table plans on production's dump: the reaper, the enqueue live guard, livePayloadField and the backlog sweep (read forms) use jobs_live_kind_locked_idx with no Seq Scan on jobs and run under 10 ms; the admin job counts run under 50 ms (EXPLAIN ANALYZE as rm_readonly)"
+    cmds:
+      - ["bun", "scripts/release/jobs-query-plans.ts", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "jobs-query-plans.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q23-ready"]
+    afterSince: "v0.9.2"
+  - id: "Q38-api-contract"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "qa"
+    added: "v0.13.0"
+    description: "The api speaks contract 0.5.24 (PRs 1841, 1845, 1849, 1852, 1854, 1857 and the rest of the range): GET /api/version through the public origin reports api 0.5.24, contract/package.json at the release commit, and the release commit. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "api-contract", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}", "--commit", "{commit}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-api-contract.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q23-ready", "Q24c-site-check"]
+    maxMinutes: 5
+  - id: "Q39-flow-settlement"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "qa"
+    added: "v0.13.0"
+    description: "The flow health route reports keeper liveness (PR 1844, issue 1825): GET /api/public/flow/health answers 200 or 503 with a settlement block (status ok, late or unknown, lastSettledAt and oldestOpenRequestAt an ISO time or null, graceSeconds a positive integer); late passes, it is the keeper's state. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "flow-settlement", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-flow-settlement.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q23-ready", "Q24c-site-check"]
+    maxMinutes: 5
+  - id: "Q40-judge-concerns"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "qa"
+    added: "v0.13.0"
+    description: "Each judge concern names the view it is about (PR 1847, issue 1803, D102), and the served site reads both shapes: every stored concern of the newest judgements is a non-empty string or {text, about: \"session\" | member ids}, the newest judged session's served judgements carry only those shapes, /version.json names web 0.6.0 and the served judgements.js maps every concern through concernText(), so no page renders [object Object]. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "judge-concerns", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-judge-concerns.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q23-ready", "Q24c-site-check"]
+    maxMinutes: 5
+  - id: "Q41-collecting-session"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "qa"
+    added: "v0.13.0"
+    description: "A collecting session names the analysts still to file (PR 1846, issue 1802): for a collecting session with a frozen roster, GET /api/swarm/sessions/<id> serves session.seated equal to the roster's non-excused seats and session.stillToFile equal to those with no final take. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "collecting-session", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-collecting-session.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q23-ready", "Q24c-site-check"]
+    maxMinutes: 5
+  - id: "Q42-model-portfolio-only"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "qa"
+    added: "v0.13.0"
+    description: "Only the model portfolio convenes (PR 1848, migration 0141), its own next session is served (PR 1855) and its operator notes are today's (PR 1859, migration 0144): the ledger records 0141 and 0144; robotmoney-vault, robotmoney-treasury and woon are not active and opened no session after 0141; robotmoney-allocation is active with 0144's four notes; GET /api/swarm/sessions?subject=robotmoney-allocation serves subjectNextSessionAt equal to its earliest collecting window close. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "model-portfolio-only", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-model-portfolio-only.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q23-ready", "Q24c-site-check"]
+    maxMinutes: 5
+  - id: "Q43-allocation-target-changes"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "qa"
+    added: "v0.13.0"
+    description: "Every applied change to the targets in force is kept and served (PR 1841, migration 0140), and an Update makes the swarm average the targets in force (PR 1853, migration 0142): the ledger records 0140 and 0142; the record's immutability triggers and allocation_framework_records_change are ENABLE ALWAYS; the newest change is the buckets in force, effective on their asof; bucket_switch_date is set; every swarm-update change names its published model portfolio session, whole percents summing to 100; GET /api/dashboards/allocation serves the record as changes, oldest first, chained by from. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "allocation-target-changes", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-allocation-target-changes.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q23-ready", "Q24c-site-check"]
+    maxMinutes: 5
+  - id: "Q44-member-holdings"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "qa"
+    added: "v0.13.0"
+    description: "A member can disclose what it holds (PR 1849, migration 0139): the ledger records 0139; swarm_members has holdings (text) and holdings_set_at (timestamptz), set or unset together on every row; GET /api/swarm/members serves holdings and holdingsSetAt on every member, equal to its row. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "member-holdings", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-member-holdings.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q23-ready", "Q24c-site-check"]
+    maxMinutes: 5
+  - id: "Q45-vault-routes"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "qa"
+    added: "v0.13.0"
+    description: "rmFUND is the vault and its figures are served (PRs 1842, 1845, 1852, 1854 and 1856; migrations 0138 and 0143): the ledger records 0138 and 0143; robotmoney-vault names the rmFUND fund and queue and the flow vault feed; flow.index and flow.vault_sample are enabled; flow_vault_samples' immutability triggers are ENABLE ALWAYS; GET /api/public/flow/vault serves sharePriceUsdc, inception, each holding's symbol, decimals, valueUsdc, priceUsdc and apyBps, and state.depositsPaused; /vault/rebalances serves rebalances newest first; /vault/history serves one reading per day, oldest first. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "vault-routes", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-vault-routes.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q23-ready", "Q24c-site-check"]
+    maxMinutes: 5
+  - id: "Q46-paper-track-record"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "qa"
+    added: "v0.13.0"
+    description: "A paper track record for the targets in force and the swarm average (PR 1857, issue 1772): GET /api/swarm/subjects/robotmoney-allocation/track-record answers 200 with start 2026-11-04, track-record-v1, base 100 and the portfolios swarm-average and swarm-average-on-update, each one value a calendar day from start to its asof; another subject's route answers 404. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "paper-track-record", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-paper-track-record.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q23-ready", "Q24c-site-check"]
+    maxMinutes: 5
+  # ── Preflight: production only, once per rc, at most 60 minutes before the cutover. It
+  # assumes every QA step above passed on stage. Read-only: nothing a running service uses changes.
+  - id: "P01-checkout"
+    standing: ["SP.1"]
+    host: "target"
+    phase: "preflight"
+    description: "Target checkout: clone it when missing, fetch the tags, then detach at the go's ref (the rc tag on prod, the commit on stage), so the host holds the tag the boot reports (D64)"
+    cmds:
+      - ["git", "fetch", "--tags", "origin"]
+      - ["git", "-c", "advice.detachedHead=false", "checkout", "--detach", "{ref}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    cloneFrom: "git@github.com:robotmoney/robotmoney-frontend.git"
+  - id: "P02-host-identity"
+    standing: ["SP.1"]
+    host: "target"
+    phase: "preflight"
+    description: "Target identity and precondition: HEAD is the commit, the tree is clean, the tools exist, ~/.env resolves to confirmTarget, the database answers, its identity is absent or matches RM_ENV, ~/.env holds non-empty rm_owner and RM_CREDENTIALS lines and rm_owner logs in (SELECT 1, read-only; refuses with \"run bun run role-passwords --target <target> first\"); no production step reads doadmin. The ledger reconciliation is P07-state-baseline's"
+    cmds:
+      - ["bun", "scripts/release/host-identity.ts", "--commit", "{commit}", "--confirm-target", "{confirmTarget}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "host-identity.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+  - id: "P03-install"
+    standing: ["SP.1"]
+    host: "target"
+    phase: "preflight"
+    description: "Target install: bun install --frozen-lockfile, root and backend (an install never rewrites the tree P02-host-identity proved clean)"
+    cmds:
+      - ["bun", "install", "--frozen-lockfile"]
+      - ["bun", "install", "--frozen-lockfile", "--cwd", "backend"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+  - id: "P04-capture-checkout"
+    standing: ["SP.1"]
+    host: "capture"
+    phase: "preflight"
+    description: "Capture checkout (runner-owned, never a release checkout): clone it when missing, fetch the tags, then detach at the go's ref"
+    cmds:
+      - ["git", "fetch", "--tags", "origin"]
+      - ["git", "-c", "advice.detachedHead=false", "checkout", "--detach", "{ref}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    cloneFrom: "git@github.com:robotmoney/robotmoney-frontend.git"
+  - id: "P05-capture-identity"
+    standing: ["SP.1"]
+    host: "capture"
+    phase: "preflight"
+    description: "Capture identity: HEAD is the commit and the tree is clean"
+    cmds:
+      - ["bun", "scripts/release/host-identity.ts", "--commit", "{commit}", "--receipt-dir", "{captureHome}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{captureHome}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "host-identity.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    after: ["P04-capture-checkout"]
+    afterSince: "v0.12.0"
+  - id: "P06-capture-install"
+    standing: ["SP.1"]
+    host: "capture"
+    phase: "preflight"
+    description: "Capture install: bun install --frozen-lockfile, root and backend"
+    cmds:
+      - ["bun", "install", "--frozen-lockfile"]
+      - ["bun", "install", "--frozen-lockfile", "--cwd", "backend"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    after: ["P05-capture-identity"]
+    afterSince: "v0.12.0"
+  - id: "P07-state-baseline"
+    standing: ["SP.3", "SP.6"]
+    host: "target"
+    phase: "preflight"
+    description: "Baseline through rm_readonly: ledger, identity, roles, migration 0101's would-clear list, the ledger reconciliation (the pending set, every applied file's bytes against the version the running stack reports), R2.4 counts and size"
+    cmds:
+      - ["bun", "scripts/release/baseline.ts", "--instance", "{instance}", "--run", "{runTs}", "--origin", "{publicOrigin}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}/release/{runTs}", "pattern": "baseline*", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+  - id: "P08-log-baseline"
+    standing: ["SP.5"]
+    host: "target"
+    phase: "preflight"
+    description: "Log baseline of the running stack the instance's smoke state names, graded by prod:gate from the release checkout"
+    cmds:
+      - ["bun", "run", "prod:gate", "--mode", "baseline", "--instance", "{instance}", "--report", "{home}/.local/state/robotmoney-release/{target}/{runTs}/prod-gate-baseline.md"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "prod-gate-baseline.*", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    triage: true
+  - id: "P08a-site-bundle"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "preflight"
+    since: "v0.12.0"
+    webRelease: true
+    description: "The release's own signed site bundle (web: release; web-serving-architecture.md section 5.3), on the control machine, which alone holds the bundle key. Stage: refuse unless frontend/package.json's version at the commit is above every web-v* tag and origin has no web/releases-A.B.x at another tree, then pack and sign the bundle for the commit (a scratch worktree, a frozen install, scripts/static-assembly.sh, web-bundle.ts pack and sign with ~/.ssh/robotmoney-web-bundle), verify it against the commit's website-server/allowed-signers and record it in <journal root>/bundles/<release>/bundle.json; a bundle already built for the commit that still verifies is kept. Production: builds nothing and refuses unless stage-deploy.json names the bundle a passed stage run with the production commit's tree deployed, that run recorded Q24c-site-check ok (accepted is not ok), the control machine's image journal for the stage instance (targets/stage.json) shows no rollback of the web version, and its bytes still hash to that digest and verify. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "build", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    maxMinutes: 30
+  - id: "P08b-interim-site-bundle"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "preflight"
+    added: "v0.13.0"
+    webRelease: true
+    description: "The interim web 0.5.2 bundle (owner rule 2026-12-13: no page renders [object Object]; tracking issue 1860), on the control machine, which alone holds the bundle key. Stage: platform-bundle.ts build --interim web/releases-0.5.x refuses unless origin's head of web/releases-0.5.x names 0.5.x in frontend/package.json above every web-v0.5.* tag (0.5.2: web 0.5.1 plus only the concernText() reader of frontend/public/assets/js/app/lib/judgements.js, which renders a string concern and an object concern), then packs and signs that head with the commands Q13a-site-bundle runs (a scratch worktree, a frozen install, scripts/static-assembly.sh, web-bundle.ts pack and sign with ~/.ssh/robotmoney-web-bundle), verifies it and records it in <journal root>/bundles/<release>/interim-0.5.x/bundle.json; a bundle already built for that head that still verifies is kept. Production: builds nothing and refuses unless the interim store's stage-deploy.json names the bundle a passed stage run with the production commit's tree deployed, that run recorded its interim-site-check ok, stage never rolled web-v0.5.2 back, and its bytes still hash to that digest and verify. Runs after the release's own bundle step, so the two scratch worktrees never race. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "build", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}", "--interim", "web/releases-0.5.x"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    after: ["P08a-site-bundle"]
+    maxMinutes: 30
+  # ── The paid CoinGecko account's credit (issue 1664), from release v0.9.2 (since): production
+  # alone holds the key, so this step has no QA twin (runbook.ts PROD_ONLY_NAMES).
+  - id: "P09-coingecko-credit"
+    standing: []
+    host: "target"
+    phase: "preflight"
+    since: "v0.9.2"
+    description: "CoinGecko: one GET /key and one paid GET /ping with the production key from ~/.env; red only when CoinGecko refuses the paid call (HTTP 429 or error_code 10006: hitting the credit limit with overage not covering it); remaining credit below COINGECKO_CREDIT_FLOOR_PCT (default 10) percent is an ADVISORY line, since overage is authorized (owner, 2026-11-21). Prints used, remaining and monthly credit, never the key"
+    cmds:
+      - ["bun", "scripts/release/coingecko-credit.ts"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+  # ── Cutover: production only. Backup and restore proof, then the rolling upgrade (the
+  # website never goes down), then the soak and the version checks, as stage ran them.
+  - id: "C01-backup"
+    standing: ["SP.2"]
+    host: "capture"
+    phase: "cutover"
+    description: "Fresh capture from production's read replica into a new dated directory (never a reused dump)"
+    cmds:
+      - ["bun", "run", "smoke:capture", "--out", "{captureHome}/rm-backup-{target}-{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{captureHome}/rm-backup-{target}-{runTs}", "pattern": "manifest.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    maxMinutes: 30
+  - id: "C02-backup-sums"
+    standing: ["SP.2"]
+    host: "capture"
+    phase: "cutover"
+    description: "Record the sha256 of the encrypted dump files beside the manifest"
+    cmds:
+      - ["sh", "-c", "cd {captureHome}/rm-backup-{target}-{runTs} && sha256sum -- *.gpg > SHA256SUMS"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{captureHome}/rm-backup-{target}-{runTs}", "pattern": "SHA256SUMS", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+  - id: "C03-restore-proof"
+    standing: ["SP.2"]
+    host: "capture"
+    phase: "cutover"
+    description: "Restore proof: restore the C01-backup dump into a throwaway local Postgres container, record the restore time, drop the container"
+    cmds:
+      - ["bun", "scripts/release/restore-proof.ts", "--dump", "{captureHome}/rm-backup-{target}-{runTs}", "--receipt-dir", "{captureHome}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{captureHome}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "restore-proof.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    maxMinutes: 20
+  - id: "C03a-csvb-install"
+    standing: ["SV.8"]
+    host: "control"
+    phase: "cutover"
+    added: "v0.13.0"
+    description: "Install packages/csvb's dependencies in this control checkout, frozen against its bun.lock: scripts/release/sdk-lib.ts runs csvb from this checkout's packages/csvb for the SDK quickstart's fill (Q36/C24), and the sparse clone holds no csvb (as v0.10.0, v0.11.0 and v0.12.0 added it; the template has no such step). Local to the control checkout; nothing on the target changes"
+    cmds:
+      - ["bun", "install", "--frozen-lockfile", "--cwd", "packages/csvb"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    maxMinutes: 10
+  - id: "C03b-server-image-build"
+    standing: ["SC.5"]
+    host: "target"
+    phase: "cutover"
+    added: "v0.13.0"
+    description: "Build the platform's server image robotmoney-website-server:<instance> from this release's website-server/Dockerfile.caddy (PR 1842 moved its openssh-keygen pin to 10.0_p1-r12; label robotmoney.web.server-commit = the release commit). No boot builds it (web-serving-architecture.md sections 3.2 and 5.3; v0.9.1 and v0.12.0 added the same step), and every site swap of this release (the interim web 0.5.2, then web 0.6.0) runs on it. Tags an image only: no container starts, stops or changes, and a site image a host may serve is pinned by id"
+    cmds:
+      - ["docker", "build", "--pull", "-f", "website-server/Dockerfile.caddy", "--build-arg", "PLATFORM_COMMIT={commit}", "-t", "robotmoney-website-server:{instance}", "website-server"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    maxMinutes: 20
+  - id: "C04-probe-start"
+    standing: ["SC.4"]
+    host: "control"
+    phase: "cutover"
+    description: "Start the website probe on the control machine: the public origin's / and /version.json every 2 s, from before the first irreversible step until C13-probe-grade grades it"
+    cmds:
+      - ["bun", "scripts/release/probe.ts", "start", "--origin", "{publicOrigin}", "--target", "{target}", "--run", "{runTs}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+  - id: "C05-migrate"
+    standing: ["SC.5"]
+    host: "target"
+    phase: "cutover"
+    description: "Migrate every pending file while the previous release serves (P07-state-baseline refused any pending file that is not compat: additive). The cutover's first irreversible step"
+    cmds:
+      - ["bun", "run", "migrate", "--instance", "{instance}", "--confirm-target", "{confirmTarget}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}", "pattern": "migrate-receipt-*.json", "required": true}
+      - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}", "pattern": "migrate-journal-*.json", "required": false}
+    irreversible: true
+    onlyFor: "prod"
+  - id: "C05a-maintenance-on"
+    standing: ["SC.4", "SC.5"]
+    host: "target"
+    phase: "cutover"
+    since: "v0.7.0"
+    breakingOnly: true
+    description: "Breaking cutover (spec 8.5, issue 1484): the maintenance page on (maintenance.json, state active, in the instance's web directory). The declared window the probe grade allows opens at the start of this step. Runs only for a release that declares breaking:"
+    cmds:
+      - ["bun", "scripts/release/maintenance.ts", "on", "--instance", "{instance}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+  - id: "C05b-smoke-down"
+    standing: ["SC.4", "SC.5"]
+    host: "target"
+    phase: "cutover"
+    since: "v0.7.0"
+    breakingOnly: true
+    description: "Breaking cutover: bun smoke:down --keep-web stops every service of the instance except website-server, so no previous-release service runs against the breaking state while the site keeps answering and nginx serves maintenance.json (issue 1501; the data volume is kept). Runs only for a release that declares breaking:"
+    cmds:
+      - ["bun", "run", "smoke:down", "--keep-web", "--instance", "{instance}"]
+    changedSince: "v0.7.5"
+    before:
+      description: "Breaking cutover: bun smoke:down stops the whole stack, so no previous-release service runs against the breaking state (the data volume is kept). Runs only for a release that declares breaking:"
+      cmds:
+        - ["bun", "run", "smoke:down", "--instance", "{instance}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    maxMinutes: 10
+  - id: "C05c-migrate-breaking"
+    standing: ["SC.5"]
+    host: "target"
+    phase: "cutover"
+    since: "v0.7.0"
+    breakingOnly: true
+    description: "Breaking cutover: migrate every pending file, the breaking ones included, against the stopped stack. The upgrade's first irreversible step for a release that declares breaking: (the rolling migrate does not run); rollback is closed after it (spec 8.4)"
+    cmds:
+      - ["bun", "run", "migrate", "--instance", "{instance}", "--confirm-target", "{confirmTarget}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}", "pattern": "migrate-receipt-*.json", "required": true}
+      - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}", "pattern": "migrate-journal-*.json", "required": false}
+    irreversible: true
+    onlyFor: "prod"
+  - id: "C06-version-tag"
+    standing: ["SW.3"]
+    host: "control"
+    phase: "cutover"
+    description: "The cutover has started: tag the rc's commit with the version tag and push it (prod only, D70). A later failed check or a rollback never withholds or moves it"
+    cmds:
+      - ["bun", "scripts/release/tag.ts", "final", "--release", "{release}", "--commit", "{commit}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+  - id: "C06a-web-tag"
+    standing: ["SW.3"]
+    host: "control"
+    phase: "cutover"
+    since: "v0.12.0"
+    webRelease: true
+    description: "The web tag at the cutover's start (web: release, production only, D70): create web/releases-A.B.x at the rc commit (done when it already sits there, refused when it sits anywhere else, never a force push), run checkWebTag, push the annotated tag web-vA.B.C at the rc commit (A.B.C is frontend/package.json's version) and wait for web-tag-guard.yml to pass for it. A later failed check or a rollback never withholds, moves or deletes it: the fix ships as web-vA.B.(C+1). Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "tag", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    maxMinutes: 30
+  - id: "C07-env-rewrite"
+    standing: ["SV.6"]
+    host: "target"
+    phase: "cutover"
+    description: "Rewrite ~/.env to the D61 allowlist (rm_owner, never doadmin); every other key, a stray doadmin line included, moves to ~/.env.retired-<ts> (mode 0600); refuses without rm_owner or RM_CREDENTIALS; key names only"
+    cmds:
+      - ["bun", "scripts/release/env-rewrite.ts", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "env-rewrite.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+  - id: "C08-set-identity"
+    standing: []
+    host: "target"
+    phase: "cutover"
+    description: "Report the deployment identity the migrate wrote (prod-init set-identity)"
+    cmds:
+      - ["bun", "scripts/prod-init.ts", "set-identity", "--instance", "{instance}", "--confirm-target", "{confirmTarget}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}/prod-init", "pattern": "set-identity-*.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+  - id: "C09-tokens"
+    standing: ["SC.5"]
+    host: "target"
+    phase: "cutover"
+    description: "Service tokens (prod-init provision-tokens): keep every holder whose file still holds its current token, provision only a missing or stale one, so the running holders keep authenticating"
+    cmds:
+      - ["bun", "scripts/prod-init.ts", "provision-tokens", "--instance", "{instance}", "--confirm-target", "{confirmTarget}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}/prod-init", "pattern": "provision-tokens-*.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+  - id: "C09a-interim-site-bundle-deploy"
+    standing: ["SC.4", "SC.5"]
+    host: "control"
+    phase: "cutover"
+    added: "v0.13.0"
+    webRelease: true
+    description: "The interim web 0.5.2 bundle goes live before the api boot (tracking issue 1860): from the control machine, platform-bundle.ts deploy --interim web/releases-0.5.x re-reads the bundle's sha256, then bun run smoke:web --host {host} --instance {instance} --bundle <that file> --server-image robotmoney-website-server:{instance} --origin {publicOrigin}, smoke:web's image mode unchanged (apiRange refusal against the running api, which is still the previous release's, pre-check copy, 3 s gap cap inside the probe window, self-revert on a failed check). Web 0.5.2 renders both concern shapes, so it serves on the previous api now and on the new api from the rolling boot until the release's own bundle replaces it. Stage records the interim stage-deploy.json for production. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "deploy", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}", "--host", "{host}", "--instance", "{instance}", "--origin", "{publicOrigin}", "--interim", "web/releases-0.5.x"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    maxMinutes: 15
+  - id: "C09b-interim-site-check"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "cutover"
+    added: "v0.13.0"
+    webRelease: true
+    description: "Live check of the interim web 0.5.2 bundle before the api boot (tracking issue 1860): platform-bundle.ts check --interim web/releases-0.5.x runs the site check's checks 1 to 5 against it (/version.json names 0.5.2 and the bundle commit; the website-server's labels name web-v0.5.2, the commit and the sha256, healthy; every manifest file's sha256 upstream of Cloudflare; the header table on / and every sitemap route; every sitemap route 200), with the same retries, and on a failure rolls back only a site whose labels name this bundle (the previous release's web 0.5.1 serves again) and exits 1. Production refuses the interim bundle unless stage recorded this step ok. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "check", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}", "--host", "{host}", "--instance", "{instance}", "--origin", "{publicOrigin}", "--interim", "web/releases-0.5.x"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    maxMinutes: 15
+  - id: "C10-rolling-boot"
+    standing: ["SP.4", "SC.5"]
+    host: "target"
+    phase: "cutover"
+    description: "The rolling boot: bun smoke --static-port replaces api, worker-analytics, system-scheduler and analytics-producer one at a time, each healthy before the next; website-server is never recreated (the boot refuses if it would be)"
+    cmds:
+      - ["bun", "run", "smoke", "--static-port", "--instance", "{instance}"]
+    env: {"PROJECTS_SOURCE": "live"}
+    bootEnv: true
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    maxMinutes: 30
+  - id: "C10a-full-boot"
+    standing: ["SP.4", "SC.5"]
+    host: "target"
+    phase: "cutover"
+    since: "v0.7.0"
+    breakingOnly: true
+    description: "Breaking cutover: the full bun smoke --static-port boot of every service on this release, in place of the rolling boot. Runs only for a release that declares breaking:"
+    cmds:
+      - ["bun", "run", "smoke", "--static-port", "--instance", "{instance}"]
+    expectExit: 0
+    env: {"PROJECTS_SOURCE": "live"}
+    bootEnv: true
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    maxMinutes: 30
+  - id: "C11-ready"
+    standing: ["SV.2"]
+    host: "target"
+    phase: "cutover"
+    description: "Status after the rolling boot: preflight and readiness green. Its end is READY, the soak's start"
+    cmds:
+      - ["bun", "run", "smoke:status", "--instance", "{instance}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+  - id: "C12-site"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "cutover"
+    description: "Site: bun smoke:web, from the control machine over ssh, keeps the bundle the instance serves (--bundle serving, by the web tag its labels name) and swaps it onto the platform's server image robotmoney-website-server:<instance>, checked through the public origin; a failed check puts the previous image back and exits non-zero (refuses a bundle whose apiRange excludes the api). While no signed bundle serves (a host's first rollout, issue 1632) it changes nothing (web-serving-architecture.md section 5.3, issue 1630)"
+    cmds:
+      - ["bun", "run", "smoke:web", "--host", "{host}", "--instance", "{instance}", "--bundle", "serving", "--server-image", "robotmoney-website-server:{instance}", "--origin", "{publicOrigin}"]
+    changedSince: "v0.7.5"
+    before:
+      host: "target"
+      description: "Site: bun smoke:web switches web/current atomically and reloads nginx gracefully (refuses a site whose apiRange excludes the api)"
+      cmds:
+        - ["bun", "run", "smoke:web", "--instance", "{instance}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+  - id: "C12b-site-bundle-deploy"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "cutover"
+    since: "v0.12.0"
+    webRelease: true
+    description: "Site (web: release): from the control machine, re-read the sha256 of the bundle P08a-site-bundle resolved just before the send, then bun run smoke:web --host {host} --instance {instance} --bundle <that file> --server-image robotmoney-website-server:{instance} --origin {publicOrigin}: smoke:web's image mode, unchanged (apiRange refusal against the api the rolling boot just started, pre-check copy, 3 s gap cap inside the probe window, self-revert on a failed check). Stage records stage-deploy.json for production. website-server is still never recreated by the rolling boot. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "deploy", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}", "--host", "{host}", "--instance", "{instance}", "--origin", "{publicOrigin}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    maxMinutes: 15
+  - id: "C12c-site-check"
+    standing: ["SC.5"]
+    host: "control"
+    phase: "cutover"
+    since: "v0.12.0"
+    webRelease: true
+    description: "Live check of the deployed bundle (web: release; web-serving-architecture.md section 5.2 checks 1 to 5): /version.json through the origin names the bundle's version and commit; the running website-server's labels name web-vA.B.C, the bundle commit and its sha256, and its healthcheck reports healthy (waits up to 90 s while it starts); every manifest file's sha256 matches, read upstream of Cloudflare on the container's loopback port over ssh; the header table holds on / and every sitemap route; every sitemap route answers 200. A read that throws or answers 5xx is retried up to 3 tries, 5 s apart, within 60 s for the whole check; a 4xx or a mismatch fails at once. On any failure it reads the website-server's labels again: only when they name this bundle's web-vA.B.C and sha256 does it run bun run smoke:web --host {host} --instance {instance} --rollback --origin {publicOrigin} (once), read /version.json again, print what serves and exit 1; otherwise (no container, an unreadable label, another tag or digest) it prints REFUSE with the labels it found and what /version.json reports, runs nothing and exits 1, so the site stays as it is. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "check", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}", "--host", "{host}", "--instance", "{instance}", "--origin", "{publicOrigin}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    maxMinutes: 15
+  - id: "C12d-web-release"
+    standing: []
+    host: "control"
+    phase: "cutover"
+    since: "v0.12.0"
+    webRelease: true
+    description: "The GitHub release for web-vA.B.C (web: release, production only): the stage-passed bundle, its .sha256 and its .sha256.sig, with notes naming the bundle sha256, the platform release, the rc commit, the bundle (QA) commit and their shared tree; never marked latest, so the platform release keeps latest. Done when the release carries those three files. A rolled-back site never reaches it. Skipped unless the release declares web: release"
+    cmds:
+      - ["bun", "scripts/release/platform-bundle.ts", "publish", "--release", "{release}", "--target", "{target}", "--commit", "{commit}", "--run", "{runTs}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+  - id: "C12a-maintenance-off"
+    standing: ["SC.4", "SC.5"]
+    host: "target"
+    phase: "cutover"
+    since: "v0.7.0"
+    breakingOnly: true
+    description: "Breaking cutover: the maintenance page off (maintenance.json removed) once the site is switched. The declared window the probe grade allows closes at the end of this step. Runs only for a release that declares breaking:"
+    cmds:
+      - ["bun", "scripts/release/maintenance.ts", "off", "--instance", "{instance}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+  - id: "C13-probe-grade"
+    standing: ["SC.4"]
+    host: "control"
+    phase: "cutover"
+    description: "Stop and grade the website probe: every answer 200 and no gap over the interval from C04-probe-start to now, or the release fails"
+    cmds:
+      - ["bun", "scripts/release/probe.ts", "grade", "--target", "{target}", "--run", "{runTs}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+  - id: "C14-verify-version"
+    standing: ["SV.1"]
+    host: "target"
+    phase: "cutover"
+    description: "Identity: /api/version carries the release commit, no +dirty or +unknown; when the go's ref is the rc tag, /version carries it as tag (RM_BUILD_TAG). /version.json answers clean. --api-only reads the release runbook's web: key (RM_RELEASE): under web: serving (or no key) the site keeps the serving bundle, so /version.json names the release commit or the commit of the tag web-v<served version>; under web: release it names the release's own bundle, built at the QA commit, so it must name the release commit or a commit with the same tree (D81)"
+    cmds:
+      - ["bun", "scripts/release/identity-check.ts", "--origin", "{publicOrigin}", "--commit", "{commit}", "--ref", "{ref}", "--api-only", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    changedSince: "v0.11.1"
+    before:
+      description: "Identity: /api/version and /version.json carry the release commit, no +dirty or +unknown; when the go's ref is the rc tag, /api/version carries it as tag (RM_BUILD_TAG)"
+      cmds:
+        - ["bun", "scripts/release/identity-check.ts", "--origin", "{publicOrigin}", "--commit", "{commit}", "--ref", "{ref}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "identity-check.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C13-probe-grade"]
+    afterSince: "v0.12.0"
+  - id: "C15-verify-product"
+    standing: ["SV.3"]
+    host: "target"
+    phase: "cutover"
+    description: "Product verification, readonly tier"
+    cmds:
+      - ["bun", "run", "verify:live", "--instance", "{instance}", "--emit-receipt=R7.verify"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C13-probe-grade"]
+    afterSince: "v0.12.0"
+  - id: "C16-log-verdict"
+    standing: ["SV.4"]
+    host: "target"
+    phase: "cutover"
+    description: "Log verdict after the release (sessions graded later: the first one publishes hours after the cutover)"
+    cmds:
+      - ["bun", "run", "prod:gate", "--mode", "post-release", "--release", "{release}", "--defer-sessions", "--instance", "{instance}", "--report", "{home}/.local/state/robotmoney-release/{target}/{runTs}/prod-gate-post-release.md"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "prod-gate-post-release.*", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C13-probe-grade"]
+    afterSince: "v0.12.0"
+    changedSince: "v0.9.2"
+    before:
+      description: "Log verdict after the release (sessions graded later: the first one publishes hours after the cutover)"
+      cmds:
+        - ["bun", "run", "prod:gate", "--mode", "post-release", "--defer-sessions", "--instance", "{instance}", "--report", "{home}/.local/state/robotmoney-release/{target}/{runTs}/prod-gate-post-release.md"]
+  - id: "C17-soak-record"
+    standing: ["SW.2"]
+    host: "target"
+    phase: "cutover"
+    description: "Standing soak checks at READY: record the baseline the soak's end (C21-soak-checks) compares with"
+    cmds:
+      - ["bun", "run", "soak:checks", "--instance", "{instance}", "--record", "--report", "{home}/.local/state/robotmoney-release/{target}/{runTs}/soak-record.md"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "soak-record.*", "required": true}
+      - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}", "pattern": "soak-baseline.json", "required": false}
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C13-probe-grade"]
+    afterSince: "v0.12.0"
+  - id: "C18-compare-baseline"
+    standing: ["SV.5"]
+    host: "target"
+    phase: "cutover"
+    description: "Compare with the P07-state-baseline baseline: row counts only grow, database size within the bound"
+    cmds:
+      - ["bun", "scripts/release/compare-baseline.ts", "--instance", "{instance}", "--run", "{runTs}", "--max-size-ratio", "1.5"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}/release/{runTs}", "pattern": "compare-baseline.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C13-probe-grade"]
+    afterSince: "v0.12.0"
+  - id: "C19-host-guards"
+    standing: ["SV.6"]
+    host: "target"
+    phase: "cutover"
+    description: "Host guards: no container mounts docker.sock, ~/.env keys within the allowlist, token files 0600, no world-readable file under home holds a postgres URL with a password"
+    cmds:
+      - ["bun", "scripts/release/host-guards.ts", "--instance", "{instance}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "host-guards.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C13-probe-grade"]
+    afterSince: "v0.12.0"
+  - id: "C20-soak-gate"
+    standing: ["SW.1"]
+    host: "target"
+    phase: "cutover"
+    description: "The soak since READY: prod:gate post-release, sessions as the target's watchSessions says (deferred by default: they are graded afterwards as a report)"
+    cmds:
+      - ["bun", "run", "prod:gate", "--mode", "post-release", "--release", "{release}", "--instance", "{instance}", "--since", "{readyIso}", "--min-attendance", "{watchMinAttendance}", "--sessions", "{watchSessions}", "--report", "{home}/.local/state/robotmoney-release/{target}/{runTs}/prod-gate-watch.md"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "prod-gate-watch.*", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    notBefore: {"afterStep": "C11-ready", "hours": "watchHours"}
+    changedSince: "v0.9.2"
+    before:
+      description: "The soak since READY: prod:gate post-release, sessions as the target's watchSessions says (deferred by default: they are graded afterwards as a report)"
+      cmds:
+        - ["bun", "run", "prod:gate", "--mode", "post-release", "--instance", "{instance}", "--since", "{readyIso}", "--min-attendance", "{watchMinAttendance}", "--sessions", "{watchSessions}", "--report", "{home}/.local/state/robotmoney-release/{target}/{runTs}/prod-gate-watch.md"]
+  - id: "C21-soak-checks"
+    standing: ["SW.2"]
+    host: "target"
+    phase: "cutover"
+    description: "Standing soak checks over the soak window, against the READY baseline C17-soak-record recorded"
+    cmds:
+      - ["bun", "run", "soak:checks", "--instance", "{instance}", "--since", "{readyIso}", "--full", "--report", "{home}/.local/state/robotmoney-release/{target}/{runTs}/soak-full.md"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "soak-full.*", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    notBefore: {"afterStep": "C11-ready", "hours": "watchHours"}
+  - id: "C22-collect-logs"
+    standing: ["SW.4"]
+    host: "target"
+    phase: "cutover"
+    description: "Collect every container's logs since READY and its docker inspect into the journal (participants included); a container it cannot read fails the step"
+    cmds:
+      - ["bun", "scripts/release/collect-logs.ts", "--instance", "{instance}", "--since", "{readyIso}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "collect-logs.json", "required": true}
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "logs-*", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    notBefore: {"afterStep": "C11-ready", "hours": "watchHours"}
+  # ── The analyst SDK against the release (issue 1476, SV.8), from release v0.7.0 (since): on the
+  # control machine, read-only against the target. From release v0.9.2 (issue 1684) right after READY.
+  - id: "C23-archive-routes"
+    standing: ["SV.8"]
+    host: "control"
+    phase: "cutover"
+    since: "v0.7.0"
+    description: "The newest sealed backup's record (its id derived from the date with format 1's cut rule, one step back to the previous day on a 404) answers 200 with format 1 and its own id, and GET archive/backups answers 404 because the listing was removed (issue 1689)"
+    cmds:
+      - ["bun", "scripts/release/sdk-check.ts", "--check", "archive-routes", "--origin", "{publicOrigin}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C11-ready", "C12c-site-check"]
+    afterSince: "v0.7.3"
+    afterChangedSince: "v0.12.0"
+    afterBefore: ["C11-ready"]
+    changedSince: "v0.9.2"
+    before:
+      description: "The public archive routes answer 200 with format 1 (the backups listing and the first backup's record), not 404"
+      cmds:
+        - ["bun", "scripts/release/sdk-check.ts", "--check", "archive-routes", "--origin", "{publicOrigin}"]
+      notBefore: {"afterStep": "C11-ready", "hours": "watchHours"}
+  - id: "C24-sdk-quickstart"
+    standing: ["SV.8"]
+    host: "control"
+    phase: "cutover"
+    since: "v0.7.0"
+    description: "The SDK quickstart from a sparse clone of the release commit against the target: fill, bun run inputs --run <latest published run>, bun run regime --replay; the SDK's as-of row for the run equals the as-of row of the run's published regime_snapshots artifact, field by field and by sha256 of the canonical JSON (the PR 1448 comparison). A target with no published run fails"
+    cmds:
+      - ["bun", "scripts/release/sdk-check.ts", "--check", "quickstart", "--origin", "{publicOrigin}", "--commit", "{commit}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C11-ready", "C12c-site-check"]
+    afterSince: "v0.7.3"
+    afterChangedSince: "v0.12.0"
+    afterBefore: ["C11-ready"]
+    maxMinutes: 90
+    changedSince: "v0.9.2"
+    before:
+      description: "The SDK quickstart from a sparse clone of the release commit against the target: fill, bun run inputs --run <latest published run>, bun run regime --replay; the SDK's as-of row for the run equals the as-of row of the run's published regime_snapshots artifact, field by field and by sha256 of the canonical JSON (the PR 1448 comparison). A target with no published run fails"
+      cmds:
+        - ["bun", "scripts/release/sdk-check.ts", "--check", "quickstart", "--origin", "{publicOrigin}", "--commit", "{commit}"]
+      notBefore: {"afterStep": "C11-ready", "hours": "watchHours"}
+  - id: "C25-sdk-tests"
+    standing: ["SV.8"]
+    host: "control"
+    phase: "cutover"
+    since: "v0.7.0"
+    description: "The SDK package's tests pass at the release commit, run from a sparse clone of it"
+    cmds:
+      - ["bun", "scripts/release/sdk-check.ts", "--check", "package-tests", "--origin", "{publicOrigin}", "--commit", "{commit}"]
+    expectExit: 0
+    receipts: []
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C11-ready", "C12c-site-check"]
+    afterSince: "v0.7.3"
+    afterChangedSince: "v0.12.0"
+    afterBefore: ["C11-ready"]
+    maxMinutes: 30
+    changedSince: "v0.9.2"
+    before:
+      description: "The SDK package's tests pass at the release commit, run from a sparse clone of it"
+      cmds:
+        - ["bun", "scripts/release/sdk-check.ts", "--check", "package-tests", "--origin", "{publicOrigin}", "--commit", "{commit}"]
+      notBefore: {"afterStep": "C11-ready", "hours": "watchHours"}
+  # ── Query statistics (issue 1581), from release v0.7.4 (since): Q37a-db-stats's production twin,
+  # after READY only from release v0.9.2 (afterSince, issue 1684).
+  - id: "C25a-db-stats"
+    standing: []
+    host: "target"
+    phase: "cutover"
+    since: "v0.7.4"
+    description: "Query statistics: pg_extension lists pg_stat_statements, and rm_readonly holds pg_read_all_stats and reads other roles' rows in pg_stat_statements and pg_stat_activity with no query text hidden"
+    cmds:
+      - ["bun", "scripts/release/db-stats-check.ts", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "db-stats-check.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C11-ready"]
+    afterSince: "v0.9.2"
+  - id: "C26-api-contract"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "cutover"
+    added: "v0.13.0"
+    description: "The api speaks contract 0.5.24 (PRs 1841, 1845, 1849, 1852, 1854, 1857 and the rest of the range): GET /api/version through the public origin reports api 0.5.24, contract/package.json at the release commit, and the release commit. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "api-contract", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}", "--commit", "{commit}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-api-contract.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C11-ready", "C12c-site-check"]
+    maxMinutes: 5
+  - id: "C27-flow-settlement"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "cutover"
+    added: "v0.13.0"
+    description: "The flow health route reports keeper liveness (PR 1844, issue 1825): GET /api/public/flow/health answers 200 or 503 with a settlement block (status ok, late or unknown, lastSettledAt and oldestOpenRequestAt an ISO time or null, graceSeconds a positive integer); late passes, it is the keeper's state. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "flow-settlement", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-flow-settlement.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C11-ready", "C12c-site-check"]
+    maxMinutes: 5
+  - id: "C28-judge-concerns"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "cutover"
+    added: "v0.13.0"
+    description: "Each judge concern names the view it is about (PR 1847, issue 1803, D102), and the served site reads both shapes: every stored concern of the newest judgements is a non-empty string or {text, about: \"session\" | member ids}, the newest judged session's served judgements carry only those shapes, /version.json names web 0.6.0 and the served judgements.js maps every concern through concernText(), so no page renders [object Object]. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "judge-concerns", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-judge-concerns.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C11-ready", "C12c-site-check"]
+    maxMinutes: 5
+  - id: "C29-collecting-session"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "cutover"
+    added: "v0.13.0"
+    description: "A collecting session names the analysts still to file (PR 1846, issue 1802): for a collecting session with a frozen roster, GET /api/swarm/sessions/<id> serves session.seated equal to the roster's non-excused seats and session.stillToFile equal to those with no final take. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "collecting-session", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-collecting-session.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C11-ready", "C12c-site-check"]
+    maxMinutes: 5
+  - id: "C30-model-portfolio-only"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "cutover"
+    added: "v0.13.0"
+    description: "Only the model portfolio convenes (PR 1848, migration 0141), its own next session is served (PR 1855) and its operator notes are today's (PR 1859, migration 0144): the ledger records 0141 and 0144; robotmoney-vault, robotmoney-treasury and woon are not active and opened no session after 0141; robotmoney-allocation is active with 0144's four notes; GET /api/swarm/sessions?subject=robotmoney-allocation serves subjectNextSessionAt equal to its earliest collecting window close. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "model-portfolio-only", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-model-portfolio-only.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C11-ready", "C12c-site-check"]
+    maxMinutes: 5
+  - id: "C31-allocation-target-changes"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "cutover"
+    added: "v0.13.0"
+    description: "Every applied change to the targets in force is kept and served (PR 1841, migration 0140), and an Update makes the swarm average the targets in force (PR 1853, migration 0142): the ledger records 0140 and 0142; the record's immutability triggers and allocation_framework_records_change are ENABLE ALWAYS; the newest change is the buckets in force, effective on their asof; bucket_switch_date is set; every swarm-update change names its published model portfolio session, whole percents summing to 100; GET /api/dashboards/allocation serves the record as changes, oldest first, chained by from. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "allocation-target-changes", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-allocation-target-changes.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C11-ready", "C12c-site-check"]
+    maxMinutes: 5
+  - id: "C32-member-holdings"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "cutover"
+    added: "v0.13.0"
+    description: "A member can disclose what it holds (PR 1849, migration 0139): the ledger records 0139; swarm_members has holdings (text) and holdings_set_at (timestamptz), set or unset together on every row; GET /api/swarm/members serves holdings and holdingsSetAt on every member, equal to its row. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "member-holdings", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-member-holdings.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C11-ready", "C12c-site-check"]
+    maxMinutes: 5
+  - id: "C33-vault-routes"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "cutover"
+    added: "v0.13.0"
+    description: "rmFUND is the vault and its figures are served (PRs 1842, 1845, 1852, 1854 and 1856; migrations 0138 and 0143): the ledger records 0138 and 0143; robotmoney-vault names the rmFUND fund and queue and the flow vault feed; flow.index and flow.vault_sample are enabled; flow_vault_samples' immutability triggers are ENABLE ALWAYS; GET /api/public/flow/vault serves sharePriceUsdc, inception, each holding's symbol, decimals, valueUsdc, priceUsdc and apyBps, and state.depositsPaused; /vault/rebalances serves rebalances newest first; /vault/history serves one reading per day, oldest first. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "vault-routes", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-vault-routes.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C11-ready", "C12c-site-check"]
+    maxMinutes: 5
+  - id: "C34-paper-track-record"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "cutover"
+    added: "v0.13.0"
+    description: "A paper track record for the targets in force and the swarm average (PR 1857, issue 1772): GET /api/swarm/subjects/robotmoney-allocation/track-record answers 200 with start 2026-11-04, track-record-v1, base 100 and the portfolios swarm-average and swarm-average-on-update, each one value a calendar day from start to its asof; another subject's route answers 404. Reads only"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "paper-track-record", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-paper-track-record.json", "required": true}
+    irreversible: false
+    onlyFor: "prod"
+    after: ["C11-ready", "C12c-site-check"]
+    maxMinutes: 5

@@ -38,6 +38,12 @@ export interface VersionCheckContext {
   readonly commit?: string;
   /** The target host's ssh destination (`--host`), for a control-machine step that reads the host; absent on a target step. */
   readonly host?: string;
+  /**
+   * The step's `--receipt-dir` (`-` on a control-machine step), for a check that reads a receipt an earlier step of
+   * the same run wrote there (v0.13.0 analytics-load-check reads Q34a-analytics-load's); absent in a context built
+   * without one.
+   */
+  readonly receiptDir?: string;
   /** Opens the proven read-only session once, on first use. */
   db(): Promise<ReadOnlySession>;
   /** `GET <origin><path>`: the status and body, never a throw for a non-2xx. */
@@ -69,7 +75,7 @@ export function validCheckName(name: string): boolean {
   return /^[a-z0-9]+(-[a-z0-9]+)*$/.test(name);
 }
 
-export function makeContext(opts: { release: string; instance: string; origin: string; runTs: string; commit?: string; host?: string }): VersionCheckContext & { close(): Promise<void> } {
+export function makeContext(opts: { release: string; instance: string; origin: string; runTs: string; commit?: string; host?: string; receiptDir?: string }): VersionCheckContext & { close(): Promise<void> } {
   let session: Promise<ReadOnlySession> | undefined;
   let project: string | undefined;
   let remote: WebHost | undefined;
@@ -129,7 +135,7 @@ async function main(): Promise<number> {
   const mod = (await import(`./version-checks/${release}/${name}.ts`)) as { default: VersionCheck };
   const commit = flag("--commit");
   const host = flag("--host");
-  const ctx = makeContext({ release, instance, origin, runTs, ...(commit ? { commit } : {}), ...(host ? { host } : {}) });
+  const ctx = makeContext({ release, instance, origin, runTs, receiptDir, ...(commit ? { commit } : {}), ...(host ? { host } : {}) });
   let result: VersionCheckResult;
   try {
     result = await mod.default(ctx);
