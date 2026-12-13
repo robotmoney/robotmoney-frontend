@@ -20,7 +20,7 @@
 import { pipelineIngest, pipelineRead } from "../pipeline-client.ts";
 import { PIPELINE_MAX_ROWS, pipelineChunks } from "../../lib/pipeline-wire.ts";
 import type { CoinMarketUpdate } from "../../pipeline/stores/projects.ts";
-import { declineReplayedSlot, isReplayedSlot } from "./slot.ts";
+import { classifySlot, declineReplayedSlot } from "./slot.ts";
 import { selectProjectsDataSource } from "../../projects/access/select.ts";
 import {
   PermanentVaultReadError,
@@ -354,9 +354,13 @@ export async function snapshotDaily(payload: Record<string, unknown> = {}): Prom
   // Class C (NOT_BACKFILLABLE, issue #614): this is a rollup of CURRENT
   // persisted state (lobster_coins, openclaw_agents, tracked_wallets,
   // agent_vaults) — there is no historical version of those rows to read, so
-  // a replayed slot for a past date would write TODAY's current values under
-  // a stale day-key, fabricating history rather than recording it.
-  if (isReplayedSlot(payload)) return declineReplayedSlot("projects.snapshot_daily", payload);
+  // a slot whose UTC day has closed would write TODAY's current values under
+  // a stale day-key, fabricating history rather than recording it. That slot
+  // declines. A slot for today that starts late (the analytics lane starts it
+  // tens of minutes after 00:40 UTC) still records today honestly: the rollup
+  // is keyed by today's date, so it writes (issue 1361). Declining every late
+  // slot left every snapshot table empty.
+  if (classifySlot(payload, "daily") === "past-bucket") return declineReplayedSlot("projects.snapshot_daily", payload);
   // An explicit empty project_ids:[] means the whole directory, never `IN ()`.
   const ids = Array.isArray(payload.project_ids) && payload.project_ids.length > 0 ? (payload.project_ids as string[]) : null;
   // The rollup reads and writes only persisted state, so the api runs it as one

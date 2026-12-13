@@ -5,7 +5,7 @@
 // tables; discovery is idempotent (stable row counts); and a forced extractor
 // failure leaves the last-persisted rows intact while the handler reports a
 // non-success status (degrade-to-persisted, nothing fabricated).
-import { test, expect } from "bun:test";
+import { test, expect, setSystemTime } from "bun:test";
 import { sql } from "../src/db/client.ts";
 import { fixtureDb } from "./support/fixture-db.ts";
 import { config } from "../src/config.ts";
@@ -23,6 +23,8 @@ import {
 } from "../src/worker/handlers/projects.ts";
 import type { DiscoveredVault, ProjectsDataSource } from "../src/projects/access/data-source.ts";
 import { loadV0RosterWithManifest } from "../src/projects/seed/roster-seed.ts";
+import { fetchProjectDetail } from "../src/projects/profile-projections.ts";
+import { getProjectDetail } from "../src/api/routes/projects.ts";
 import { failingSource, uniqueSlugSource } from "./support/projects-fixture-source.ts";
 import {
   _resetRpcConcurrencyForTests,
@@ -1090,4 +1092,139 @@ test("fetchVaults issues no read for an inactive vault row", async () => {
   } finally {
     await dropProject(projectId);
   }
+});
+
+// ── Issue 1361: a late same-day snapshot slot writes, a past-day slot declines ─
+//
+// The analytics lane starts projects.snapshot_daily tens of minutes after its
+// 00:40 UTC slot. snapshotDaily used to decline any slot more than 5 min late,
+// so no daily_*_snapshots row was ever written and every project's history and
+// sparkline stayed empty. The clock is pinned with setSystemTime so "today 01:40
+// UTC" is exact on any wall-clock time, including just after midnight.
+
+const DAY_MS = 86_400_000;
+const utcDay = (offsetDays = 0): string => new Date(Date.now() + offsetDays * DAY_MS).toISOString().slice(0, 10);
+
+async function atClock<T>(iso: string, fn: () => Promise<T>): Promise<T> {
+  setSystemTime(new Date(iso));
+  try {
+    return await fn();
+  } finally {
+    setSystemTime();
+  }
+}
+
+async function snapshotRows(ids: string[], date?: string) {
+  const d = date ?? null;
+  const [[c], [a], [w], [v]] = await Promise.all([
+    sql`SELECT count(*)::int n FROM daily_coin_snapshots s JOIN lobster_coins x ON x.id = s.coin_id
+        WHERE x.project_id IN ${sql(ids)} AND (${d}::date IS NULL OR s.snapshot_date = ${d}::date)`,
+    sql`SELECT count(*)::int n FROM daily_agent_snapshots s JOIN openclaw_agents x ON x.id = s.agent_id
+        WHERE x.project_id IN ${sql(ids)} AND (${d}::date IS NULL OR s.snapshot_date = ${d}::date)`,
+    sql`SELECT count(*)::int n FROM daily_wallet_snapshots s JOIN tracked_wallets x ON x.id = s.wallet_id
+        WHERE x.project_id IN ${sql(ids)} AND (${d}::date IS NULL OR s.snapshot_date = ${d}::date)`,
+    sql`SELECT count(*)::int n FROM daily_tvl_snapshots s JOIN agent_vaults x ON x.id = s.vault_id
+        WHERE x.project_id IN ${sql(ids)} AND (${d}::date IS NULL OR s.snapshot_date = ${d}::date)`,
+  ]);
+  return { coins: c.n as number, agents: a.n as number, wallets: w.n as number, vaults: v.n as number };
+}
+
+async function activeCounts(ids: string[]) {
+  const [[a], [c], [w], [v]] = await Promise.all([
+    sql`SELECT count(*)::int n FROM openclaw_agents WHERE project_id IN ${sql(ids)} AND is_active = true`,
+    sql`SELECT count(*)::int n FROM lobster_coins WHERE project_id IN ${sql(ids)} AND is_active = true`,
+    sql`SELECT count(*)::int n FROM tracked_wallets WHERE project_id IN ${sql(ids)} AND is_active = true`,
+    sql`SELECT count(*)::int n FROM agent_vaults WHERE project_id IN ${sql(ids)} AND is_active = true`,
+  ]);
+  return { coins: c.n as number, agents: a.n as number, wallets: w.n as number, vaults: v.n as number };
+}
+
+async function seededProjects(tag: string): Promise<{ prefix: string; ids: string[] }> {
+  const prefix = `${tag}_${crypto.randomUUID().slice(0, 8)}`;
+  const src = uniqueSlugSource(prefix);
+  expect((await discover({}, src)).ok).toBe(true);
+  const ids = await projectIds(prefix);
+  expect(ids.length).toBe(4);
+  return { prefix, ids };
+}
+
+test("snapshotDaily: an on-time slot writes one row per active coin, agent, wallet and vault for today", async () => {
+  const { ids } = await seededProjects("snapon");
+  const day = utcDay();
+  const active = await activeCounts(ids);
+  expect(active.coins + active.agents + active.wallets + active.vaults).toBeGreaterThan(0);
+  const r = await atClock(`${day}T00:42:00.000Z`, () =>
+    snapshotDaily({ slotAt: `${day}T00:40:00.000Z`, project_ids: ids }),
+  );
+  expect(r).toMatchObject({ ok: true, status: "ok" });
+  expect(await snapshotRows(ids, day)).toEqual(active);
+});
+
+test("snapshotDaily: a today 00:40 UTC slot run at 01:40 UTC (60 min late) writes one row per active coin, agent, wallet and vault for today", async () => {
+  const { ids } = await seededProjects("snaplate");
+  const day = utcDay();
+  const active = await activeCounts(ids);
+  expect(active.coins).toBeGreaterThan(0);
+  expect(active.agents).toBeGreaterThan(0);
+  expect(active.wallets).toBeGreaterThan(0);
+  expect(active.vaults).toBeGreaterThan(0);
+  const r = await atClock(`${day}T01:40:00.000Z`, () =>
+    snapshotDaily({ slotAt: `${day}T00:40:00.000Z`, project_ids: ids }),
+  );
+  expect(r).toMatchObject({ ok: true, status: "ok", ...active });
+  expect(await snapshotRows(ids, day)).toEqual(active);
+});
+
+test("snapshotDaily: a yesterday 00:40 UTC slot declines with status skipped and writes no row", async () => {
+  const { ids } = await seededProjects("snappast");
+  const day = utcDay();
+  const yesterday = utcDay(-1);
+  const r = await atClock(`${day}T01:40:00.000Z`, () =>
+    snapshotDaily({ slotAt: `${yesterday}T00:40:00.000Z`, project_ids: ids }),
+  );
+  expect(r).toMatchObject({ ok: true, status: "skipped" });
+  expect(await snapshotRows(ids)).toEqual({ coins: 0, agents: 0, wallets: 0, vaults: 0 });
+});
+
+test("fetchProjectDetail returns a non-empty history and sparkline after a same-day late snapshot", async () => {
+  const prefix = `snapproj_${crypto.randomUUID().slice(0, 8)}`;
+  const src = uniqueSlugSource(prefix);
+  const day = utcDay();
+  await atClock(`${day}T01:40:00.000Z`, async () => {
+    await discover({}, src);
+    await refreshCoins({}, src);
+    const ids = await projectIds(prefix);
+    const r = await snapshotDaily({ slotAt: `${day}T00:40:00.000Z`, project_ids: ids });
+    expect(r).toMatchObject({ ok: true, status: "ok" });
+  });
+  const detail = await fetchProjectDetail(`${prefix}-virtuals-protocol`);
+  expect(detail).not.toBeNull();
+  expect(detail!.history.length).toBeGreaterThan(0);
+  expect(detail!.history.map((h) => h.date)).toContain(day);
+  expect(detail!.sparkline.length).toBeGreaterThan(0);
+});
+
+test("after late snapshot runs on two consecutive days, GET /api/projects/:slug returns a two-point history for a project with a refreshed coin", async () => {
+  const prefix = `snap2d_${crypto.randomUUID().slice(0, 8)}`;
+  const src = uniqueSlugSource(prefix);
+  const day = utcDay();
+  const yesterday = utcDay(-1);
+  // Day 1: refresh the coin, then the 00:40 slot runs 60 min late.
+  await atClock(`${yesterday}T01:40:00.000Z`, async () => {
+    await discover({}, src);
+    await refreshCoins({}, src);
+    const ids = await projectIds(prefix);
+    expect(await snapshotDaily({ slotAt: `${yesterday}T00:40:00.000Z`, project_ids: ids })).toMatchObject({ ok: true, status: "ok" });
+  });
+  // Day 2: the same, one UTC day later.
+  await atClock(`${day}T01:40:00.000Z`, async () => {
+    await refreshCoins({}, src);
+    const ids = await projectIds(prefix);
+    expect(await snapshotDaily({ slotAt: `${day}T00:40:00.000Z`, project_ids: ids })).toMatchObject({ ok: true, status: "ok" });
+  });
+  // getProjectDetail is the GET /api/projects/:slug handler (api/index.ts forwards to it).
+  const project = await getProjectDetail(`${prefix}-virtuals-protocol`);
+  expect(project).not.toBeNull();
+  expect(project!.history.map((h) => h.date)).toEqual([yesterday, day]);
+  for (const point of project!.history) expect(point.tokenPriceUsd).not.toBeNull();
 });
