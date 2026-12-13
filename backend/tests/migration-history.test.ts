@@ -179,6 +179,7 @@ const NOT_IN_PRODUCTION = [
   "0141_only_model_portfolio_convenes.sql",
   "0142_allocation_bucket_switch_date.sql",
   "0143_flow_vault_samples.sql",
+  "0144_model_portfolio_operator_notes.sql",
 ] as const;
 
 useCleanDatabase(import.meta.file);

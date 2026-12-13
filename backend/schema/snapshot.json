@@ -144,7 +144,8 @@
     "0140_allocation_target_changes.sql",
     "0141_only_model_portfolio_convenes.sql",
     "0142_allocation_bucket_switch_date.sql",
-    "0143_flow_vault_samples.sql"
+    "0143_flow_vault_samples.sql",
+    "0144_model_portfolio_operator_notes.sql"
   ],
   "exclusions": {
     "roles": [
@@ -157,7 +158,7 @@
       "plpgsql"
     ]
   },
-  "contentHash": "697e40c7795f6c971b14fc1966e2b3d3662ad4ce360f767ed9c72d966f5732be",
+  "contentHash": "36c720ebd11390a14683ff1be348fc1bd8e6e0a09ed35d0ad20d7675a3f6f785",
   "fingerprint": {
     "column public.admin_credential.claimed_at": {
       "type": "timestamp with time zone",
