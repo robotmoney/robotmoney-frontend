@@ -52,6 +52,16 @@
 //   rc commit and waits for web-tag-guard.yml to pass for it. The tag is never moved or deleted.
 // publish. PRODUCTION: the GitHub release for web-vA.B.C with the stage-passed bundle, its .sha256 and its
 //   .sha256.sig, never marked latest (the platform release keeps latest). Done when it carries the three.
+//
+// --interim web/releases-A.B.x (build, deploy and check only; tracking issue 1860). An interim bundle: a web
+//   version cut on an existing web line, deployed before the release's api boot so every window of the cutover
+//   serves a site that reads both the old and the new api (owner rule 2026-12-13: no page renders
+//   `[object Object]`). v0.13.0 deploys web 0.5.2 from web/releases-0.5.x this way, before its own web 0.6.0.
+//   Its store is <store>/interim-A.B.x/. build (stage) packs and signs origin's head of the line, not the release
+//   commit, with the same commands, after the interim version rule: the head's frontend/package.json names A.B.C
+//   on that line, above every web-v* tag of the line (its own tag only at the head's tree). It starts no line and
+//   cuts no tag. deploy and check run as above; production gets only the bytes a passed stage run deployed with its
+//   Q-phase interim-site-check step (any Qnn-interim-site-check) recorded ok.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -97,6 +107,25 @@ export interface StageDeploy {
 /** The store of one release's bundle on the control machine. */
 export const storeDir = (release: string, root: string = journalRoot()): string => join(root, "bundles", release);
 
+/** An interim bundle's web line: web/releases-A.B.x. */
+export const INTERIM_LINE = /^web\/releases-(\d+)\.(\d+)\.x$/;
+/** The step name (stepNameOf) of the stage step whose `ok` proves the interim bundle served on stage. */
+export const INTERIM_SITE_CHECK = "interim-site-check";
+
+/** The store of one release's interim bundle from a web line, inside the release's store. */
+export const interimStoreDir = (release: string, line: string, root: string = journalRoot()): string => {
+  const m = INTERIM_LINE.exec(line);
+  if (m === null) throw new Error(`${JSON.stringify(line)} is not a web line (web/releases-A.B.x)`);
+  return join(storeDir(release, root), `interim-${m[1]}.${m[2]}.x`);
+};
+
+/** PURE. The stage step whose `ok` production requires: Q24c-site-check, or for an interim bundle the run's Qnn-interim-site-check. */
+export function stageCheckStepOf(run: StageRun | undefined, interim: boolean): string {
+  if (!interim) return STAGE_SITE_CHECK;
+  const named = Object.keys(run?.steps ?? {}).find((id) => new RegExp(`^Q\\d{2}[a-z]?-${INTERIM_SITE_CHECK}$`).test(id));
+  return named ?? `Qnn-${INTERIM_SITE_CHECK}`;
+}
+
 /** What production reads of the stage run that deployed the bundle: its status, tree, commits and step records. */
 export type StageRun = Pick<RunJournal, "status" | "tree" | "commit" | "commits"> & { readonly steps?: Readonly<Record<string, { readonly status: StepStatus }>> };
 
@@ -109,14 +138,14 @@ const STAGE_SITE_CHECK = "Q24c-site-check";
  * `actualSha` the bundle file's sha256 now (null when the file is missing); `stageSpent` the stage instance's
  * spentProblem for the bundle's version (undefined when stage never rolled it back).
  */
-export function productionBundleProblems(deployed: StageDeploy | undefined, run: StageRun | undefined, prodTree: string, actualSha: string | null, stageSpent?: string): string[] {
+export function productionBundleProblems(deployed: StageDeploy | undefined, run: StageRun | undefined, prodTree: string, actualSha: string | null, stageSpent?: string, stageCheck: string = STAGE_SITE_CHECK): string[] {
   if (deployed === undefined) return ["no stage-deploy.json: stage has not deployed a bundle for this release, so production has nothing it may deploy"];
   const out: string[] = [];
   if (run === undefined) out.push(`the stage run ${deployed.runTs} that deployed the bundle has no readable run.json`);
   else {
     if (run.status !== "passed") out.push(`the stage run ${deployed.runTs} that deployed the bundle is ${run.status}, not passed`);
-    const check = run.steps?.[STAGE_SITE_CHECK]?.status;
-    if (check !== "ok") out.push(`the stage run ${deployed.runTs} recorded ${STAGE_SITE_CHECK} as ${check ?? "(no record)"}, not ok: production gets only a bundle stage's live check passed`);
+    const check = run.steps?.[stageCheck]?.status;
+    if (check !== "ok") out.push(`the stage run ${deployed.runTs} recorded ${stageCheck} as ${check ?? "(no record)"}, not ok: production gets only a bundle stage's live check passed`);
     if (run.tree !== prodTree) out.push(`the stage run ${deployed.runTs} passed tree ${run.tree ?? "(none)"}, not the production commit's tree ${prodTree}`);
     const commits = new Set([run.commit, ...(run.commits ?? []).map((c) => c.commit)]);
     if (!commits.has(deployed.commit)) out.push(`the bundle was built at ${deployed.commit}, a commit the stage run ${deployed.runTs} never ran at`);
@@ -240,6 +269,46 @@ export function webVersionProblems(commit: string, deps: Pick<Deps, "git">): str
   return out;
 }
 
+/**
+ * The interim bundle's commit, origin's head of `line`, and why it may not ship as an interim web version; problems
+ * empty when it may. The head's frontend/package.json names A.B.C on the line's A.B, above every web-v* tag of that
+ * line (its own tag only at the head's tree). No new line, no tag: an interim version patches a line that exists.
+ * Read only.
+ */
+export function interimVersionProblems(line: string, deps: Pick<Deps, "git">): { commit?: string; version?: string; problems: string[] } {
+  const m = INTERIM_LINE.exec(line);
+  if (m === null) return { problems: [`${JSON.stringify(line)} is not a web line (web/releases-A.B.x)`] };
+  const f = deps.git(["fetch", "--quiet", "--tags", "origin", "+refs/heads/web/*:refs/remotes/origin/web/*"]);
+  if (f.status !== 0) return { problems: [`git fetch origin failed: ${errText(f)}`] };
+  let head: string | undefined;
+  let tags: Map<string, string>;
+  try {
+    head = remoteWebBranch(deps, line);
+    tags = remoteWebTags(deps);
+  } catch (e) {
+    return { problems: [(e as Error).message] };
+  }
+  if (head === undefined) return { problems: [`origin has no ${line}: an interim bundle is cut on a web line that exists`] };
+  const version = webVersionAt(deps, head);
+  if (version === undefined || !SEMVER.test(version)) return { commit: head, problems: [`${WEB_MANIFEST} at ${line}'s head ${short(head)} names ${version ?? "no version"}, not an A.B.C web version`] };
+  const [major, minor] = version.split(".");
+  if (major !== m[1] || minor !== m[2]) return { commit: head, version, problems: [`${WEB_MANIFEST} at ${line}'s head ${short(head)} names ${version}, not a ${m[1]}.${m[2]}.x version`] };
+  const tree = treeOf(deps, head);
+  if (tree === undefined) return { commit: head, version, problems: [`the tree of ${short(head)} cannot be read`] };
+  const own = `${WEB_TAG_PREFIX}${version}`;
+  const problems: string[] = [];
+  for (const [name, at] of tags) {
+    const v = name.slice(WEB_TAG_PREFIX.length);
+    if (!SEMVER.test(v)) continue;
+    if (name === own) {
+      if (treeOf(deps, at) !== tree) problems.push(`${own} already exists at ${short(at)}, another tree: set a new patch version on ${line}`);
+    } else if (v.startsWith(`${m[1]}.${m[2]}.`) && compareSemver(version, v) <= 0) {
+      problems.push(`${WEB_MANIFEST} at ${line}'s head names ${version}, not above ${name}: set the next patch version on ${line}`);
+    }
+  }
+  return { commit: head, version, problems };
+}
+
 // ── build (stage) ────────────────────────────────────────────────────────────
 
 /** What `build` touches outside its store: git, the build commands, and the bundle library. The CLI binds the real ones; the tests bind fakes. */
@@ -255,12 +324,25 @@ export interface BuildDeps {
   log(line: string): void;
 }
 
-/** STAGE: the version rule, then pack and sign the bundle for `commit` (W03's commands), or keep the one already built for it. Throws with every refusal. */
-export function buildOnStage(release: string, commit: string, deps: BuildDeps, root: string = journalRoot()): BuiltBundle {
+/**
+ * STAGE: the version rule, then pack and sign the bundle for `releaseCommit` (W03's commands), or keep the one already
+ * built for it. With `interim` (a web line), the interim version rule, then the same for origin's head of that line,
+ * in the interim store. Throws with every refusal.
+ */
+export function buildOnStage(release: string, releaseCommit: string, deps: BuildDeps, root: string = journalRoot(), interim?: string): BuiltBundle {
   // The version rule runs before anything is packed, signed or written.
-  const refusals = webVersionProblems(commit, deps);
-  if (refusals.length > 0) throw new Error(`REFUSE: ${refusals.join("; ")}`);
-  const dir = storeDir(release, root);
+  let commit = releaseCommit;
+  let dir = storeDir(release, root);
+  if (interim === undefined) {
+    const refusals = webVersionProblems(commit, deps);
+    if (refusals.length > 0) throw new Error(`REFUSE: ${refusals.join("; ")}`);
+  } else {
+    const r = interimVersionProblems(interim, deps);
+    if (r.problems.length > 0 || r.commit === undefined) throw new Error(`REFUSE: ${r.problems.join("; ")}`);
+    commit = r.commit;
+    dir = interimStoreDir(release, interim, root);
+    deps.log(`[platform-bundle] interim bundle: ${interim} at ${commit}, web ${r.version}`);
+  }
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const tree = treeOf(deps, commit);
   if (tree === undefined) throw new Error(`the tree of ${commit} cannot be read`);
@@ -299,8 +381,8 @@ export function buildOnStage(release: string, commit: string, deps: BuildDeps, r
 }
 
 /** PRODUCTION: the stage-passed bundle, or every reason there is none. */
-function stagePassed(release: string, commit: string): { file: string; sha256: string; commit: string } | { problems: string[] } {
-  const dir = storeDir(release);
+function stagePassed(release: string, commit: string, interim?: string): { file: string; sha256: string; commit: string } | { problems: string[] } {
+  const dir = interim === undefined ? storeDir(release) : interimStoreDir(release, interim);
   const deployed = readJson<StageDeploy>(join(dir, "stage-deploy.json"));
   const journal = deployed ? readJson<RunJournal>(join(journalRoot(), "stage", deployed.runTs, "run.json")) : undefined;
   const prodTree = git(["rev-parse", `${commit}^{tree}`]);
@@ -310,7 +392,7 @@ function stagePassed(release: string, commit: string): { file: string; sha256: s
   const stageSpent = deployed === undefined ? undefined
     : id === null ? `${deployed.file} is not a bundle file name, so stage's image journal cannot be read for its version`
     : spentProblem(stage, id.version, stateRoot(process.env), { readFile: fileText });
-  const problems = productionBundleProblems(deployed, journal, prodTree, deployed ? sha256Of(deployed.file) : null, stageSpent);
+  const problems = productionBundleProblems(deployed, journal, prodTree, deployed ? sha256Of(deployed.file) : null, stageSpent, stageCheckStepOf(journal, interim !== undefined));
   if (problems.length > 0 || deployed === undefined) return { problems };
   const v = verifyAt(deployed.file, commit);
   if (!v.ok) return { problems: [`the stage-passed bundle fails verification against the production commit's allowed-signers: ${v.reason}`] };
@@ -318,8 +400,8 @@ function stagePassed(release: string, commit: string): { file: string; sha256: s
 }
 
 /** STAGE: the bundle this stage run deployed (stage-deploy.json of the same run), or why there is none. */
-function stageDeployed(release: string, runTs: string): { file: string; sha256: string; commit: string } | { problems: string[] } {
-  const deployed = readJson<StageDeploy>(join(storeDir(release), "stage-deploy.json"));
+function stageDeployed(release: string, runTs: string, interim?: string): { file: string; sha256: string; commit: string } | { problems: string[] } {
+  const deployed = readJson<StageDeploy>(join(interim === undefined ? storeDir(release) : interimStoreDir(release, interim), "stage-deploy.json"));
   if (deployed === undefined) return { problems: ["no stage-deploy.json: this stage run has not deployed the release's bundle (site-bundle-deploy)"] };
   if (deployed.runTs !== runTs) return { problems: [`stage-deploy.json names stage run ${deployed.runTs}, not this run ${runTs}`] };
   if (sha256Of(deployed.file) !== deployed.sha256) return { problems: [`${deployed.file} no longer hashes to the deployed digest ${deployed.sha256}`] };
@@ -499,6 +581,8 @@ export interface DeployInput {
   readonly instance: string;
   readonly origin: string;
   readonly bundle: { readonly file: string; readonly sha256: string };
+  /** The web line of an interim bundle: stage records its deploy in the interim store. */
+  readonly interim?: string;
 }
 
 /**
@@ -522,7 +606,8 @@ export function deploySite(input: DeployInput, controlStateRoot: string, deps: D
   if (status !== 0) return status;
   if (input.stage) {
     const record: StageDeploy = { release: input.release, runTs: input.runTs, commit: input.commit, sha256: bundle.sha256, file: bundle.file, at: new Date().toISOString() };
-    deps.writeFile(join(storeDir(input.release, root), "stage-deploy.json"), `${JSON.stringify(record, null, 2)}\n`);
+    const dir = input.interim === undefined ? storeDir(input.release, root) : interimStoreDir(input.release, input.interim, root);
+    deps.writeFile(join(dir, "stage-deploy.json"), `${JSON.stringify(record, null, 2)}\n`);
     deps.log(`[platform-bundle] recorded the stage deploy of sha256 ${bundle.sha256} in run ${input.runTs}; production deploys only these bytes, once that run passes`);
   }
   return 0;
@@ -718,7 +803,16 @@ async function main(): Promise<number> {
   const commit = flag("--commit");
   const runTs = flag("--run");
   if (!MODES.includes(mode) || !release || !/^v\d+\.\d+\.\d+$/.test(release) || !targetName || !commit || !/^[0-9a-f]{40}$/.test(commit) || !runTs) {
-    console.error("usage: bun scripts/release/platform-bundle.ts <build|deploy|check|tag|publish> --release vA.B.C --target <stage|prod> --commit <40-hex> --run <run-ts> [--host <h> --instance <i> --origin <url>]");
+    console.error("usage: bun scripts/release/platform-bundle.ts <build|deploy|check|tag|publish> --release vA.B.C --target <stage|prod> --commit <40-hex> --run <run-ts> [--host <h> --instance <i> --origin <url>] [--interim web/releases-A.B.x]");
+    return 2;
+  }
+  const interim = flag("--interim");
+  if (interim !== undefined && !INTERIM_LINE.test(interim)) {
+    console.error(`[platform-bundle] --interim names a web line (web/releases-A.B.x), got ${JSON.stringify(interim)}`);
+    return 2;
+  }
+  if (interim !== undefined && (mode === "tag" || mode === "publish")) {
+    console.error(`[platform-bundle] REFUSE: an interim bundle is built, deployed and checked only; ${mode} is the release's own web version's`);
     return 2;
   }
   const target = loadTarget(join(import.meta.dir, "targets", `${targetName}.json`));
@@ -745,7 +839,7 @@ async function main(): Promise<number> {
       const instance = flag("--instance");
       const origin = flag("--origin");
       if (!host || !instance || !origin) { console.error("[platform-bundle] check needs --host, --instance and --origin"); return 2; }
-      const found = target.rmEnv === "stage" ? stageDeployed(release, runTs) : stagePassed(release, commit);
+      const found = target.rmEnv === "stage" ? stageDeployed(release, runTs, interim) : stagePassed(release, commit, interim);
       if ("problems" in found) {
         for (const p of found.problems) console.error(`[platform-bundle] REFUSE: ${p}`);
         return 1;
@@ -757,10 +851,10 @@ async function main(): Promise<number> {
     }
     let bundle: { file: string; sha256: string };
     if (target.rmEnv === "stage") {
-      const built = buildOnStage(release, commit, realBuildDeps(deps));
+      const built = buildOnStage(release, commit, realBuildDeps(deps), journalRoot(), interim);
       bundle = { file: built.file, sha256: built.sha256 };
     } else {
-      const passed = stagePassed(release, commit);
+      const passed = stagePassed(release, commit, interim);
       if ("problems" in passed) {
         for (const p of passed.problems) console.error(`[platform-bundle] REFUSE: ${p}`);
         return 1;
@@ -776,7 +870,7 @@ async function main(): Promise<number> {
       console.error("[platform-bundle] deploy needs --host, --instance and --origin");
       return 2;
     }
-    return deploySite({ release, runTs, commit, stage: target.rmEnv === "stage", host, instance, origin, bundle }, stateRoot(process.env), {
+    return deploySite({ release, runTs, commit, stage: target.rmEnv === "stage", host, instance, origin, bundle, ...(interim !== undefined ? { interim } : {}) }, stateRoot(process.env), {
       exec: (argv) => spawnSync(argv[0]!, argv.slice(1), { stdio: "inherit" }).status ?? 1,
       readFile: deps.readFile,
       readBytes: deps.readBytes,

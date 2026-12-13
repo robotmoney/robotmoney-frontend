@@ -708,6 +708,15 @@ on the QA branch (as the lockfile refresh is), never by a PR to `main`. It must 
 web line (A.B.0 is the usual choice). The version commit reaches `main` with the QA branch's other fixes, after the
 cutover (§7); no step backports it on its own.
 
+**An interim bundle (issue 1860).** When the running site cannot read the new api, a release ships an interim web
+version first, so no window of the cutover renders `[object Object]` (owner rule, 2026-12-13). It is a patch on the
+existing line, `web/releases-A.B.x`, cut there before stage. The release adds a step pair for it, each marked
+`added:`: a build (`platform-bundle.ts build --interim web/releases-A.B.x`) beside Q13a/P08a, and a deploy and a
+check (`deploy --interim`, `check --interim`) before the api boot, ahead of Q22/C10-rolling-boot. The interim rule
+replaces the web version rule: the line's head names A.B.C on that line, above every `web-v*` tag of the line. Its
+store is `<journal root>/bundles/<release>/interim-A.B.x/`. Production deploys only the bytes a passed stage run
+deployed with its `Qnn-interim-site-check` recorded `ok`. No step tags or publishes the interim version.
+
 `smoke-down` runs `bun smoke:down --keep-web` from release v0.7.5 on (issue 1501). It stops and removes every
 container of the instance except `website-server`, and keeps the network and the data volume. The site keeps
 answering 200 on `/` and `/version.json`. nginx answers `/api/status/maintenance` with `maintenance.json`, and every
