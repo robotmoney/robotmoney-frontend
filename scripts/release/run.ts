@@ -537,7 +537,7 @@ async function runReleaseOnce(
       const stepDeps = concurrent ? prefixedDeps(deps, id) : deps;
       // Each running step has its own heartbeat (issue 1555); it stops when the step settles.
       const beat = stop.heartbeat(journal);
-      inflightHost.set(id, step.host);
+      inflightHost.set(id, hostOf(template, target));
       inflight.set(id, executeStep(step, template.triage, record, started, join(runDir, id), args.triage, stepDeps)
         .catch((error: unknown) => {
           // A step that threw (a receipt copy failed) is failed, never left running: the runner settles it like any other.
