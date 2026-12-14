@@ -1450,7 +1450,7 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
 .sv__member-link { color: var(--color-text); font-family: var(--font-sans); font-weight: 700; font-size: 1.15rem; }
 .sv__take-lens { margin-top: 0.15rem; font-family: var(--font-mono); font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--color-text-muted); }
 .sv__stance-badge { display: inline-flex; align-items: center; gap: 0.42rem; border: 1px solid; padding: 0.18rem 0.5rem; font-family: var(--font-mono); font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.1em; }
-.sv__take-body { margin: 1rem 0 0; color: var(--color-text); line-height: 1.7; font-size: 0.9rem; max-width: 82ch; }
+.sv__take-body { margin: 1rem 0 0; color: var(--color-text); line-height: 1.7; font-size: 0.9rem; }
 .sv__take-body p { margin: 0 0 0.9rem; }
 .sv__take-body ul { margin: 0.25rem 0 1rem; padding-left: 1.2rem; }
 .sv__take-body li { margin: 0.25rem 0; }
@@ -1896,6 +1896,42 @@ a.sv__session-title:focus-visible, .sv__take-who:focus-visible {
 .rr-sub { margin: 0 0 1rem; }
 
 /* Two columns that stack under 860px. --rule draws the seam between them. */
+/* ── The briefing, Option A (David, 11 Dec 2026) ─────────────────────────
+   Two anchors split by a rule, the market and the weights, then the ledger.
+   The regime is the headline with its round dot (a reading); the sleeves
+   keep their square marks (an identity). */
+.rr-brief__anchors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 3.5rem; }
+.rr-brief__anchors--one { grid-template-columns: minmax(0, 1fr); }
+.rr-brief__market { position: relative; min-width: 0; }
+.rr-brief__anchors:not(.rr-brief__anchors--one) .rr-brief__market::after { content: ""; position: absolute; top: 0; bottom: 0; right: -1.75rem; border-right: 1px solid var(--color-border); }
+.rr-brief__weights { min-width: 0; }
+.rr-brief__mk { display: flex; flex-direction: column; gap: 1.125rem; }
+.rr-brief__cells { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); margin: 0; border-block: 1px solid var(--color-border); }
+.rr-brief__cell { display: flex; flex-direction: column; gap: 0.375rem; min-width: 0; padding: 0.75rem; border-left: 1px solid var(--color-border); }
+.rr-brief__cell:first-of-type { padding-left: 0; border-left: 0; }
+.rr-brief__cell dt { font-size: 0.75rem; color: var(--color-text-muted); }
+.rr-brief__cell dd { display: inline-flex; align-items: center; gap: 0.5rem; margin: 0; font-size: 0.875rem; color: var(--color-text); }
+.rr-brief__cell dd i { width: 0.5rem; height: 0.5rem; border-radius: 50%; flex: none; }
+.rr-brief__num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.rr-brief__mk > .rr-note { margin: 0; }
+.rr-brief__links { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; margin: 0; font-size: 0.875rem; }
+.rr-brief__sleeves { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--color-border); }
+.rr-brief__sleeves li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.125rem 1rem; padding: 0.625rem 0; border-bottom: 1px solid var(--color-border); }
+.rr-brief__sleeve { display: inline-flex; align-items: center; font-size: 0.875rem; color: var(--color-text); }
+.rr-brief__sleeves b { font: 500 0.875rem/1.4 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--color-text); }
+.rr-brief__sleeves small { grid-column: 1 / -1; padding-left: 1rem; font-size: 0.75rem; color: var(--color-text-muted); }
+.rr-brief__weights .rr-note { margin: 0.75rem 0 0; }
+.rr-brief__empty { margin: 0; padding: 0.75rem 0; border-block: 1px solid var(--color-border); }
+.rr-brief .hand { padding: 0; margin-top: 2rem; border-top: 1px solid var(--color-border); }
+@media (max-width: 760px) {
+  .rr-brief__anchors { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
+  .rr-brief__anchors:not(.rr-brief__anchors--one) .rr-brief__market::after { display: none; }
+  .rr-brief__cells { grid-template-columns: minmax(0, 1fr); }
+  .rr-brief__cell { flex-direction: row; justify-content: space-between; padding: 0.625rem 0; border-left: 0; border-top: 1px solid var(--color-border); }
+  .rr-brief__cell:first-of-type { border-top: 0; }
+  .rr-brief .hand__row { grid-template-columns: minmax(0, 1fr); }
+}
+
 .rr-split { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 2.25rem; }
 .rr-split--rule > :last-child { border-left: 1px solid var(--color-border); padding-left: 2.25rem; }
 /* One column when there is nothing to set beside the text. */
@@ -3026,10 +3062,11 @@ a.sv__vfy { text-decoration: none; }
 .sbj__ghost > span:last-of-type { width: 62%; }
 .sbj__ghost .sbj__memo-sh b { font-weight: 400; }
 /* Published: the judge's read as a quote, sized by its length. */
-.sbj__quote { position: relative; margin: 0; padding-left: clamp(2.5rem, 4.5vw, 3.5rem); }
-.sbj__qmark { position: absolute; left: 0; top: -0.16em; font-family: var(--font-display); font-style: italic; font-weight: 700; font-size: clamp(4rem, 7vw, 5.25rem); line-height: 1; color: var(--color-text-muted); user-select: none; }
-.sbj__quote p { margin: 0; font-family: var(--font-display); font-style: italic; font-weight: 500; font-size: clamp(1.3125rem, 2vw, 1.75rem); line-height: 1.36; letter-spacing: -0.005em; color: var(--color-text); }
-.sbj__quote--long p { font-size: clamp(1.125rem, 1.6vw, 1.5rem); line-height: 1.42; }
+/* A judge's rationale in the quiet voice every model's words take, as the
+   judgement part sets it (David, 11 Dec 2026): no pull quote, no mark. */
+.sbj__quote { margin: 0; }
+.sbj__qmark { display: none; }
+.sbj__quote p { margin: 0; font-style: italic; font-size: 1.0625rem; line-height: 1.7; color: var(--color-text); }
 .sbj__panel-none { margin: 0; font-size: 0.875rem; color: var(--color-text-muted); }
 .sbj__rec-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
 .sbj__rec-list li { position: relative; padding-left: 1.125rem; font-size: 0.9375rem; line-height: 1.55; color: var(--color-text); }
@@ -3075,11 +3112,6 @@ a.sv__vfy { text-decoration: none; }
 .sbj__seat-dots { display: inline-flex; flex-wrap: wrap; gap: 0.375rem; }
 .sbj__seat-dots i { width: 0.625rem; height: 0.625rem; border-radius: 50%; border: 1px solid var(--color-text-muted); box-sizing: border-box; }
 .sbj__seat-dots i.is-filed { border: 0; }
-@media (max-width: 640px) {
-  .sbj__quote { padding-left: 0; }
-  .sbj__qmark { position: static; display: block; height: 0.5em; font-size: 3rem; }
-  .sbj__quote p, .sbj__quote--long p { font-size: 1.125rem; line-height: 1.45; }
-}
 #latest .sma__views { margin-top: 3rem; }
 .sbj__regdot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; margin-right: 0.375rem; vertical-align: 0.05em; }
 .sbj__leancell > span { display: inline-flex; align-items: baseline; gap: 0.5rem; }
@@ -3119,6 +3151,8 @@ a.sv__vfy { text-decoration: none; }
 .sma__bracket { position: absolute; top: 0.5rem; height: 0.5rem; border: 1px solid var(--color-text-muted); border-bottom: 0; box-sizing: border-box; }
 .sma__bracket span { position: absolute; top: 0.75rem; left: 50%; transform: translateX(-50%); white-space: nowrap; }
 /* A regime is a reading: a round dot and its name. */
+/* A regime in a table reads at the strip's size (David, 11 Dec). */
+.rr-table td.sma__regcell, .rr-table td.mpf__regcell { font-size: 0.75rem; }
 .sma__regcell > span { display: inline-flex; align-items: center; gap: 0.5rem; }
 .sma__regcell i { width: 0.4375rem; height: 0.4375rem; border-radius: 50%; flex: none; }
 .sma__all { margin-top: 2.5rem; }
@@ -3328,22 +3362,26 @@ a.sv__vfy { text-decoration: none; }
 /* The empty chart keeps the frame's height (16rem plot, 1.75rem axis). */
 .mpf__perfempty { min-height: 17.75rem; }
 .mpf__risk { margin-top: 1.75rem; }
-.mpf__lg { display: flex; flex-wrap: wrap; gap: 0.5rem; list-style: none; margin: 0.75rem 0 0; padding: 0; }
-.mpf__lgbtn { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; padding: 0 0.875rem; border: 1px solid var(--color-border);
-  border-radius: 0; background: none; color: var(--color-text); font: inherit; font-size: 0.8125rem; white-space: nowrap; cursor: pointer; }
-.mpf__lgbtn:hover { border-color: var(--color-text-muted); }
+/* The lines' legend reads as every chart's legend does (rr-area__legend):
+   mono, small, unframed. Each entry still switches its line, with a tap
+   area of a full row height (David, 11 Dec). */
+.mpf__lg { display: flex; flex-wrap: wrap; gap: 0 1.5rem; list-style: none; margin: 0.5rem 0 0; padding: 0; }
+.mpf__lgbtn { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; padding: 0; border: 0;
+  border-radius: 0; background: none; color: var(--color-text-soft); font-family: var(--font-mono); font-size: 0.75rem; white-space: nowrap; cursor: pointer;
+  transition: opacity 160ms var(--ease-out-expo); }
+.mpf__lgbtn:hover { color: var(--color-text); }
 .mpf__lgbtn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .mpf__lgbtn[aria-disabled="true"] { cursor: default; }
-.mpf__lgbtn[aria-disabled="true"]:hover { border-color: var(--color-border); }
+.mpf__lgbtn[aria-disabled="true"]:hover { color: var(--color-text-soft); }
 /* "3-month T-bills" and "S&P 500, held" never break inside a name. */
 .mpf__perf tbody th { white-space: nowrap; }
 @media (max-width: 640px) { .mpf .mpf__perf thead th.q { white-space: normal; } .mpf .mpf__perf th, .mpf .mpf__perf td { padding-inline: 0.375rem; } }
 .mpf__lgbtn i { display: inline-block; width: 0.875rem; height: 0.1875rem; }
-.mpf__lgbtn[aria-pressed="false"] { color: var(--color-text-muted); border-style: dashed; }
-.mpf__lgbtn[aria-pressed="false"] i { opacity: 0.35; }
-.mpf__backtest { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.5rem 1.5rem; margin-top: 1.5rem;
-  padding: 1rem 1.25rem; border: 1px solid var(--color-border); font-size: 0.875rem; }
-.mpf__inlinek { display: inline; margin-right: 0.75rem; }
+.mpf__lgbtn[aria-pressed="false"] { opacity: 0.4; }
+/* The way to the backtests: one line under the section, as a table's way
+   on reads (mpf__more), not a framed banner (David, 11 Dec). */
+.mpf__backtest { margin: 1.5rem 0 0; font-size: 0.875rem; color: var(--color-text-soft); }
+.mpf__backtest .rr-lnk { margin-left: 0.5rem; }
 
 /* Ways to use it. Cards keep one typed arrow (AGENTS.md, one arrow per link). */
 .mpf__ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); gap: 1.5rem; }
@@ -3857,7 +3895,6 @@ a.sv__vfy { text-decoration: none; }
   color: var(--color-text-soft); border: 1px solid var(--color-border-light); padding: 0.125rem 0.375rem; line-height: 1.2; }
 .sn__judge { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin: 0 0 0.75rem; }
 .sn__lead { margin: 0.75rem 0 0.25rem; }
-.sn__concerns { margin-top: 0.25rem; }
 .sn__more { display: inline-block; margin-top: 0.75rem; }
 .sn__muted { color: var(--color-text-muted); }
 .sn__mix, .sn__nodata { margin-top: 2.5rem; }
@@ -3901,19 +3938,14 @@ a.sv__vfy { text-decoration: none; }
   .sn__top .mpf__targets td:not(.sn__since) .alp__mv { min-width: 0; }
 }
 /* The operator under the analyst's name, as a member's meta reads. */
-.sn__op { display: block; margin-top: 0.125rem; padding-left: 2rem; font-size: 0.75rem; color: var(--color-text-muted); white-space: nowrap; }
 /* The judgement in its frame: the first part has no rule over it, and an
    analyst it named reads in the page's voice, not the judge's. */
 .rr-said .sn__jparts > .tk__part-sec:first-of-type { padding-top: 0; border-top: 0; }
 .rr-said .sn__jparts > .tk__part-sec ~ .tk__part-sec { margin-top: 1.25rem; }
-.rr .rr-said .sn__concerns, .rr .rr-said .sn__splits { display: grid; gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
 .sn__named { display: block; margin-top: 0.375rem; font-style: normal; font-size: 0.8125rem; color: var(--color-text-muted); }
 .sn__wordlist .rr-more { align-self: flex-start; }
-/* Eleven columns fit the column: a header wraps to two lines rather than
-   push the way to each view out of sight. */
-.sn__views thead th { white-space: normal; vertical-align: bottom; }
-.sn__views thead .rm-tip--label { display: inline; white-space: normal; }
-.sn__views thead .rm-tip__btn--text { white-space: normal; text-align: inherit; }
+/* Five columns fit the column, each header on one line (David, 11 Dec). */
+.sn__views thead th { white-space: nowrap; vertical-align: bottom; }
 .sn__views thead th.q { min-width: 4.5rem; }
 .sn__id { font-family: var(--font-mono); font-size: 0.8125rem; color: var(--color-text-soft); word-break: break-all; }
 /* The outcome word holds its line and its width while it is undecided: an
@@ -3923,12 +3955,9 @@ a.sv__vfy { text-decoration: none; }
 /* Over the agreement table: what its weights are counted from. */
 .sn__counted { margin: 0 0 0.75rem; }
 .sn__tally { margin: 0 0 1.25rem; }
-.sn__q { margin-top: 2rem; }
-.sn__words { margin-top: 2.25rem; }
 .sn__wordlist { margin: 0.5rem 0 0; padding: 0; list-style: none; }
 .sn__wordlist li { display: grid; grid-template-columns: 12rem minmax(0, 1fr); align-items: start; gap: 1rem; padding: 0.625rem 0; border-top: 1px solid var(--color-border); }
 .sn__wordlist .rr-prose { margin: 0; }
-.sn__holds { color: var(--color-text-muted); font-size: inherit; }
 /* A quote under the part of the view it comes from (allocation, subject, opening). */
 .sn__quote { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
 .sn__quote > small.rr-k { color: var(--color-text-muted); }
@@ -3943,9 +3972,6 @@ a.sv__vfy { text-decoration: none; }
    so they ran their full length (9 Dec). */
 .sn__said.is-clamped, .sn__handq.is-clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--rr-lines, 4); overflow: hidden; }
 /* The judgement in brief, under the swarm recommendation (9 Dec). */
-.sn__gist { margin-top: 2rem; }
-.sn__whole { margin-top: 0.75rem; }
-.sn__gist .sn__said { margin-top: 0; }
 @media (max-width: 699px) {
   .sn .rm-tip__bub { width: auto; max-width: none; }
   /* A seal's line on a phone hangs from the screen's edges, as every tip does
@@ -3968,8 +3994,29 @@ a.sv__vfy { text-decoration: none; }
    is the quote, clamped to five lines until a reader asks for the rest; each
    split names the views it found apart. */
 .jg__memo { margin-top: clamp(1.5rem, 3vw, 2.25rem); }
-.jg__quote p.is-clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
-.jg__more { margin-top: 0.75rem; }
+/* The judgement part (views/_parts.html, David 11 Dec 2026): the rationale
+   in the quiet voice every model's words take, not a pull quote; alone on
+   the session page, beside the views it read on its own page. */
+.sn__judgement { grid-template-columns: minmax(0, 1fr); }
+/* The swarm pages' rhythm (David, 11 Dec 2026: crowded; .rr-rhythm on each
+   swarm page's root): three steps, each clearly larger than the one inside
+   it. A section opens well clear of the last one's rule; a block inside a
+   section (a recommendation, a judgement, the signed views, the risk each
+   view takes) stands apart from its neighbours; a block's own parts keep
+   their spacing. */
+.rr-rhythm .rr-sec { padding-block: clamp(2.25rem, 4.5vw, 3.5rem); }
+.rr-rhythm .rr-sec__head { margin-bottom: clamp(1.5rem, 2.5vw, 2rem); }
+.rr-rhythm .sn__judgement, .rr-rhythm .sv__takes-section, .rr-rhythm .rr-block ~ .rr-block { margin-top: clamp(2.5rem, 4vw, 3.5rem); }
+.rr-rhythm .rr-subhead { margin-bottom: 1.25rem; }
+.rr-jg__rat { margin: 0; max-width: none; }
+.rr-jg__rat .sn__said { margin: 0; font-style: italic; }
+/* The session page's teaser: four lines of the rationale. */
+.rr-jg__rat--teaser .sn__said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
+.rr-jg__more { align-self: flex-start; font-size: 0.875rem; }
+/* A v0 session's discussion, in the judgement's frame: each position under
+   its topic, the analyst's name first. */
+.sn__v0-split > li { display: flex; flex-direction: column; gap: 0.5rem; }
+.sn__v0-pos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.375rem; font-size: 0.875rem; color: var(--color-text-soft); }
 /* Words a model wrote, verbatim: an analyst's view, a judge's rationale. The
    judgement memo's frame marks them as theirs, not the page's copy (David,
    8 Dec 2026): a hairline box a step lighter, a mono heading naming who
@@ -4003,15 +4050,6 @@ a.sv__vfy { text-decoration: none; }
 .mb__jq p.is-clamped { -webkit-line-clamp: 4; }
 .jg__splits small { display: block; margin-top: 0.375rem; font-size: 0.8125rem; line-height: 1.55; color: var(--color-text-soft); }
 .jg .rr-recnav > a:first-child { justify-self: start; }
-/* "Where views differ" on a phone: the confidence head wraps in two lines
-   so the figure and the Read link stay in the table's box. */
-@media (max-width: 640px) {
-  .sn__q .rr-views-t { min-width: 0; }
-  .sn__q .rr-views-t thead .rm-tip__btn--text { white-space: normal; }
-  .sn__q .rr-views-t th, .sn__q .rr-views-t td { padding-inline: 0.3125rem; }
-  .sn__q .rr-views-t tr > :first-child { padding-left: 0; }
-  .sn__q .rr-views-t tr > :last-child { padding-right: 0; }
-}
 /* The session's tables and quotes draw a member's mark at 24px, as the board does. */
 .sn__name .sv__avatar { width: 1.5rem; height: 1.5rem; flex: none; }
 .sn__wordlist .sn__name { padding-top: 0.125rem; }
@@ -4102,12 +4140,11 @@ a.sv__vfy { text-decoration: none; }
   /* The analysts' table stacks: name, stance and the way in on one line, its bar under them. */
   .sn__views { min-width: 0; }
   .sn__views thead tr:first-child, .sn__views thead tr:first-child > th { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); }
-  .sn__views tbody tr, .sn__views tfoot tr, .sn__views tr.sn__ref { display: grid; align-items: center;
+  .sn__views tbody tr, .sn__views tfoot tr { display: grid; align-items: center;
     gap: 0.375rem 0.75rem; padding: 0.625rem 0; border-bottom: 1px solid var(--color-border); }
-  .sn__views tbody th, .sn__views tbody td, .sn__views tfoot th, .sn__views tfoot td, .sn__views .sn__ref th, .sn__views .sn__ref td { padding: 0; border: 0; }
-  .sn__views tfoot td:empty, .sn__views .sn__ref td:empty { display: none; }
+  .sn__views tbody th, .sn__views tbody td, .sn__views tfoot th, .sn__views tfoot td { padding: 0; border: 0; }
+  .sn__views tfoot td:empty { display: none; }
   .sn__views td.rr-table__empty { grid-column: 1 / -1; }
-  .sn__views tfoot tr { padding-inline: 0.5rem; }
   /* A long name wraps inside its own cell with its seal after it, so neither
      runs under the stance; the stance's tap area stops at its own edge, or it
      took the seal's pointer. */
@@ -4157,25 +4194,24 @@ a.sv__vfy { text-decoration: none; }
 .rr-said .tk__part-sec > .tk__h.sn__name { margin-top: 0; font-family: var(--font-sans); font-size: 0.875rem; letter-spacing: 0; text-transform: none; white-space: normal; align-self: start; }
 /* A part with no label (a view filed as one passage) takes the whole width. */
 .rr-said .tk__part-sec.is-solo > .sv__take-body { grid-column: 1 / -1; }
-/* The views table's Signature column (9 Dec): the seal's mark and its word.
-   On a phone the row is name, stance, the mark, the way in; the word goes. */
-.sn__views .sn__sig { white-space: nowrap; }
-.sn__views .sn__sig .sn__vfy { margin-left: 0; display: inline-flex; align-items: center; gap: 0.375rem; }
-/* Its line opens from the seal's right edge: from the left it ran past the
-   table and gave the box room to scroll into. */
-.sn__views .sn__sig .sn__vfy .sv__vfy-tip { left: auto; right: 0; }
-.sn__views .sn__sig .sn__vfy .sv__vfy-label { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
+/* A seal that is not verified (archived, or a failed check) reads under the
+   analyst's name, its mark and its word (David, 11 Dec: no Signature column;
+   a verified seal lives on the view's own page). */
+.sn__views tbody th .sn__vfy { display: inline-flex; align-items: center; gap: 0.375rem; margin: 0.25rem 0 0 2rem; }
+.sn__views tbody th .sn__vfy .sv__vfy-label { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
+/* The way to each view, a step under the row's figures (David, 11 Dec). */
+.sn__views .sn__read .rr-lnk { font-size: 0.75rem; }
 @media (max-width: 640px) {
-  /* A phone row: the analyst and the seal, then the stance and the way in,
-     then its weights, so a long name keeps the width. */
-  .sn__views tbody tr { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "who sig" "st read" "mix mix"; }
-  .sn__views tfoot tr, .sn__views tr.sn__ref { grid-template-columns: minmax(0, 1fr); grid-template-areas: "who" "mix"; }
-  .sn__views tbody th, .sn__views tfoot th, .sn__views .sn__ref th { grid-area: who; }
+  /* A phone row: the analyst, then the stance and the way in, then its
+     weights, so a long name keeps the width. */
+  .sn__views tbody tr { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "who who" "st read" "mix mix"; }
+  .sn__views tfoot tr { grid-template-columns: minmax(0, 1fr); grid-template-areas: "who" "mix"; }
+  .sn__views tbody th, .sn__views tfoot th { grid-area: who; }
   .sn__views .sn__mixcell { grid-area: mix; }
   .sn__views .sn__st { grid-area: st; justify-self: start; }
-  .sn__views .sn__sig { grid-area: sig; align-self: start; padding-top: 0.125rem; }
   .sn__views .sn__read { grid-area: read; }
-  .sn__views tfoot td.sn__sig, .sn__views tfoot td.sn__read { display: none; }
+  .sn__views tfoot td.sn__read { display: none; }
+  .sn__views tbody th .sn__vfy { margin-left: 0; }
 }
 /* The explorer's change beside a recommendation's weight (9 Dec): the
    weight first, its change against the current weights after it, smaller. */
@@ -4184,8 +4220,8 @@ a.sv__vfy { text-decoration: none; }
 
 /* ── The views as mixes (David, 9 Dec 2026, the deck's slide 10) ─────────
    A row's signed weights as one bar, a segment a sleeve in its categorical
-   hue, under the current weights (a dashed row) and over the swarm
-   recommendation (a faint Pool field, the mean of the rows). A segment
+   hue, over the swarm recommendation (the mean of the rows, under a rule as
+   every table's total row is). A segment
    under the pointer names itself; the rest recede. */
 .sn__views .sn__mixcell { width: 100%; min-width: 15rem; }
 .sn__views .sn__mixhead { min-width: 15rem; }
@@ -4201,53 +4237,100 @@ a.sv__vfy { text-decoration: none; }
   color: var(--color-text); font: 400 0.75rem/1.2 var(--font-mono); white-space: nowrap; pointer-events: none; }
 .rr-wbar__s:first-of-type:hover::after { left: 0; transform: none; }
 .rr-wbar__s:last-of-type:hover::after { left: auto; right: 0; transform: none; }
-.sn__views .sn__ref th, .sn__views .sn__ref td { background: transparent; border-bottom: 1px dashed var(--color-border-light); font-family: var(--font-sans);
-  text-transform: none; letter-spacing: 0; font-size: 0.875rem; color: var(--color-text-soft); vertical-align: middle; }
-.sn__views tfoot th, .sn__views tfoot td { background: rgba(16, 185, 129, 0.07); }
+.sn__views tfoot th, .sn__views tfoot td { border-top: 1px solid var(--color-border-light); font-weight: 500; color: var(--color-text); }
 .rr-wbar__key { display: flex; flex-wrap: wrap; gap: 0.375rem 1.25rem; margin: 0.75rem 0 0; font-size: 0.8125rem; color: var(--color-text-soft); }
 .rr-wbar__key > span { display: inline-flex; align-items: center; }
-@media (prefers-reduced-motion: reduce) { .rr-wbar__s { transition: none; } }
+/* A view that filed no weights keeps its bar's place, quietly (David, 11 Dec
+   2026): a dashed outline and the fact in the muted voice. */
+.rr-wbar--none { align-items: center; padding-inline: 0.625rem; border: 1px dashed var(--color-border-light); font: 400 0.6875rem/1 var(--font-mono); color: var(--color-text-muted); }
+@media (prefers-reduced-motion: reduce) { .rr-wbar__s, .rr-spread__row, .rr-spread__dot, .rr-spread__whybtn, .rr-spread__refval { transition: none; } .rr-spread__row.is-open .rr-spread__fold { animation: none; } }
 
 /* ── The spread (David, 9 Dec 2026, the deck's slide 12) ──────────────────
    A row an analyst: its risk-on share a filled round dot (a reading) against
    the current weights' hollow one, grey for more risk and green for less, the
    swarm recommendation a dashed line through every row, the reason after. */
-.rr-spread { --sp-who: minmax(0, 13rem); --sp-why: minmax(0, 1fr); }
-.rr-spread__head, .rr-spread__row { display: grid; grid-template-columns: var(--sp-who) minmax(0, 1.1fr) var(--sp-why); gap: 1.25rem; align-items: center; }
-.rr-spread__head { padding: 0 0 0.5rem; font: 400 0.6875rem/1.3 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-text-muted);
+.rr-spread { --sp-cols: minmax(0, 12rem) minmax(0, 1.1fr) minmax(0, 1fr); }
+.rr-spread__head, .rr-spread__row, .rr-spread__over { display: grid; grid-template-columns: var(--sp-cols); gap: 1.25rem; }
+.rr-spread__head { align-items: end; padding: 0 0 0.5rem; font: 400 0.6875rem/1.3 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-text-muted);
   border-bottom: 1px solid var(--color-border); }
 .rr-spread__head .rm-tip__btn--text { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; }
-.rr-spread__scale { display: flex; justify-content: space-between; gap: 0.5rem; }
-.rr-spread__scale > span:first-child, .rr-spread__scale > span:last-child { color: var(--color-text-muted); font-variant-numeric: tabular-nums; text-transform: none; }
-.rr-spread__rows { list-style: none; margin: 0; padding: 0; }
-.rr-spread__row { padding: 0.75rem 0; border-bottom: 1px solid var(--color-border); }
+.rr-spread__scale { display: flex; flex-direction: column; gap: 0.5rem; }
+/* The axis's figures, over the plot's own inset. */
+.rr-spread__ticks { position: relative; display: block; height: 0.875rem; margin-inline: 0.5rem; text-transform: none; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.rr-spread__ticks > span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.rr-spread__ticks > span:first-child { transform: none; }
+/* The body: the grid and the recommendation drawn once behind every row,
+   room above the first row for the recommendation's label. */
+.rr-spread__body { position: relative; padding-top: 2.5rem; }
+.rr-spread__over { position: absolute; inset: 0; pointer-events: none; }
+.rr-spread__plot { position: relative; margin-inline: 0.5rem; }
+.rr-spread__grid { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px solid var(--color-border); }
+/* The swarm recommendation in the house's cyan, as the deck draws it: a
+   dotted line unbroken down every row, under an outlined label. Cyan stays
+   a line (the covenant): the label is drawn, never filled, and its figure
+   sits outside it in the text colour. */
+.rr-spread__rec { position: absolute; top: 2rem; bottom: 0; width: 0; border-left: 1.5px dotted var(--color-accent); }
+.rr-spread__reclabel { position: absolute; top: 0.5rem; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 0.375rem;
+  font: 500 0.6875rem/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--color-text); white-space: nowrap; }
+.rr-spread__recname { padding: 0.25rem 0.375rem; border: 1px solid var(--color-accent); }
+.rr-spread__rows { position: relative; list-style: none; margin: 0; padding: 0; }
+.rr-spread__row { align-items: start; padding: 0.75rem 0; border-bottom: 1px solid var(--color-border); cursor: pointer;
+  transition: opacity 160ms var(--ease-out-expo); }
+/* The row under the pointer, or open, stands out; the rest recede, as a
+   bar's segments do (David, 11 Dec 2026). No fill: the grid and the
+   recommendation run behind the rows. */
+.rr-spread__rows:hover .rr-spread__row:not(:hover):not(.is-open), .rr-spread__rows:has(.is-open) .rr-spread__row:not(.is-open):not(:hover) { opacity: 0.45; }
+.rr-spread__row:hover .rr-spread__dot, .rr-spread__row.is-open .rr-spread__dot { transform: translate(-50%, -50%) scale(1.25); }
 .rr-spread__row:last-child { border-bottom: 0; }
 .rr-spread__who { min-width: 0; }
 .rr-spread__who .sn__name { display: flex; min-width: 0; white-space: normal; }
 .rr-spread__track { position: relative; display: block; height: 1.75rem; margin-inline: 0.5rem; }
 .rr-spread__track > * { position: absolute; }
-.rr-spread__ax { left: 0; right: 0; top: 50%; height: 1px; background: var(--color-border-light); }
-.rr-spread__rec { top: -0.75rem; bottom: -0.75rem; width: 0; border-left: 1px dashed var(--color-text-soft); }
+.rr-spread__recrow { display: none; }
 .rr-spread__line { top: calc(50% - 1.5px); height: 3px; background: var(--sp-c, var(--color-text)); }
 .rr-spread__ref { top: 50%; width: 0.6875rem; height: 0.6875rem; border-radius: 50%; transform: translate(-50%, -50%);
   border: 1.5px solid var(--color-text); background: var(--color-void); }
-.rr-spread__dot { top: 50%; width: 0.75rem; height: 0.75rem; border-radius: 50%; transform: translate(-50%, -50%); background: var(--sp-c, var(--color-text)); }
+.rr-spread__dot { top: 50%; width: 0.75rem; height: 0.75rem; border-radius: 50%; transform: translate(-50%, -50%); background: var(--sp-c, var(--color-text)); transition: transform 160ms var(--ease-out-expo); }
 .rr-spread__val { top: 50%; transform: translate(0.875rem, -50%); font: 500 0.75rem/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--sp-c, var(--color-text)); white-space: nowrap; }
-.rr-spread__val.is-left { transform: translate(calc(-100% - 0.875rem), -50%); }
+.rr-spread__val[data-side="left"], .rr-spread__refval[data-side="left"] { transform: translate(calc(-100% - 0.875rem), -50%); }
+.rr-spread__refval { top: 50%; transform: translate(0.875rem, -50%); font: 400 0.75rem/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--color-text-muted); white-space: nowrap;
+  opacity: 0; transition: opacity 160ms var(--ease-out-expo); }
+.rr-spread__row:hover .rr-spread__refval, .rr-spread__row.is-open .rr-spread__refval, .rr-spread__row:focus-within .rr-spread__refval { opacity: 1; }
 .rr-spread__row[data-dir="more"] { --sp-c: var(--color-text-muted); }
 .rr-spread__row[data-dir="less"] { --sp-c: var(--color-green); }
-.rr-spread__why { margin: 0; font-size: 0.875rem; line-height: 1.45; color: var(--color-text-soft);
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+/* The risk-on share it filed, then its reason, two lines at most. */
+.rr-spread__why { margin: 0; padding-top: 0.25rem; min-width: 0; font-size: 0.875rem; line-height: 1.45; color: var(--color-text-soft); }
+.rr-spread__whybtn { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; line-height: inherit; text-align: left; cursor: pointer;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; transition: color 160ms var(--ease-out-expo); }
+.rr-spread__whybtn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.rr-spread__row:hover .rr-spread__whybtn, .rr-spread__row.is-open .rr-spread__whybtn { color: var(--color-text); }
+.rr-spread__row.is-open .rr-spread__whybtn { -webkit-line-clamp: unset; line-clamp: none; }
+/* An open row: the rest of its Allocation section, then the way to its
+   view, fading in while $parts.fold eases the row's height. */
+.rr-spread__fold { display: none; }
+.rr-spread__row.is-open .rr-spread__fold { display: block; animation: rr-fade-in 300ms ease-out 60ms backwards; }
+.rr-spread__more { padding-top: 0.5rem; color: var(--color-text); }
+.rr-spread__more p { margin: 0 0 0.5rem; }
+.rr-spread__more .rr-lnk { font-size: 0.75rem; }
+.rr-spread__share { display: inline-block; min-width: 3.25rem; margin-right: 0.5rem; font: 500 0.8125rem/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--color-text); }
 .rr-spread__key { display: flex; flex-wrap: wrap; gap: 0.375rem 1.25rem; margin: 0.75rem 0 0; font-size: 0.8125rem; color: var(--color-text-soft); }
 .rr-spread__key > span { display: inline-flex; align-items: center; gap: 0.5rem; }
 .rr-spread__k { display: inline-block; width: 0.625rem; height: 0.625rem; border-radius: 50%; }
 .rr-spread__k--ref { border: 1.5px solid var(--color-text); }
 .rr-spread__k--more { background: var(--color-text-muted); }
 .rr-spread__k--less { background: var(--color-green); }
-.rr-spread__k--rec { width: 0; height: 0.875rem; border-radius: 0; border-left: 1px dashed var(--color-text-soft); }
+.rr-spread__k--same { background: var(--color-text); }
+.rr-spread__k--rec { width: 0; height: 0.875rem; border-radius: 0; border-left: 1.5px dotted var(--color-accent); }
 @media (max-width: 760px) {
-  .rr-spread__head { display: none; }
+  /* A phone stacks each row: no shared axis, so the recommendation is a
+     mark in each row's own track. */
+  .rr-spread__head, .rr-spread__over { display: none; }
+  .rr-spread__body { padding-top: 0; }
   .rr-spread__row { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
-  .rr-spread__why { -webkit-line-clamp: 3; line-clamp: 3; }
-  .rr-spread__rec { top: -0.25rem; bottom: -0.25rem; }
+  .rr-spread__whybtn { -webkit-line-clamp: 3; line-clamp: 3; }
+  /* The column heads hide, so each figure carries its unit (David, 11 Dec). */
+  .rr-spread__val::after { content: " a year"; font-weight: 400; color: var(--color-text-muted); }
+  .rr-spread__share { min-width: 0; }
+  .rr-spread__share::after { content: " risk-on"; font-weight: 400; color: var(--color-text-muted); }
+  .rr-spread__recrow { display: block; top: -0.25rem; bottom: -0.25rem; width: 0; border-left: 1.5px dotted var(--color-accent); }
 }

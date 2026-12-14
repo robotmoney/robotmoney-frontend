@@ -131,12 +131,14 @@ test("renders allocation and dynamic swarm routes through Alpine", async ({ page
   // Live loadApi -> camelTake -> render path (issue #75): a live Woon session
   // served from the Postgres swarm API renders one row per participating
   // member, each with the member's name, a stance badge, its self-rated
-  // confidence and its signature seal: guards a silent regression in the
-  // member-opinion render surface.
+  // confidence and the way to its view: guards a silent regression in the
+  // member-opinion render surface. A seal shows in the row only when it is
+  // not verified (David, 11 Dec), so a seeded, signed view shows none.
   const first = rows.first();
   await expect(first.locator("th a.rr-lnk").first()).not.toHaveText("");
   await expect(first.locator(".sv__stance-badge")).toHaveText(/^\s*[a-z]+\s*$/);
-  await expect(first.locator(".sv__vfy[data-verified-badge]")).toHaveCount(1);
+  await expect(first.locator("a[data-take-permalink]")).toHaveCount(1);
+  await expect(first.locator("[data-verified-badge][data-verified-state='verified']")).toHaveCount(0);
 
   await expectNoBrowserErrors(errors);
 });
