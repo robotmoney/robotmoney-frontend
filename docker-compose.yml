@@ -93,10 +93,17 @@
 # 10m x 3 per container: enough history to see a crash loop develop across
 # several restarts, capped at ~30MB x 6 services. Applied to EVERY service —
 # a service without it silently keeps the unbounded default.
-x-smoke-labels: &smoke-labels
+# The three attribution stamps, once. website-server's container carries only
+# these (issue 1878): a rolling boot never recreates website-server, and it
+# refuses when that service's compose configuration (its config hash) changes,
+# so the owner label below stays off its container. Its image build carries it.
+x-site-labels: &site-labels
   robotmoney.smoke.project: ${SMOKE_PROJECT:-}
   robotmoney.env: ${RM_STACK_ENV_CLASS:-}
   robotmoney.env.hash: ${RM_STACK_ENV_HASH:-}
+
+x-smoke-labels: &smoke-labels
+  <<: *site-labels
   # The test run that owns this stack (issue 1868, scripts/stack/naming.ts
   # OWNER_LABEL); empty for a stack an operator started.
   robotmoney.test.owner: ${RM_STACK_TEST_OWNER:-}
@@ -479,7 +486,7 @@ services:
       # test run's teardown and the reaper find the tags a build left.
       labels: *smoke-labels
     labels:
-      <<: *smoke-labels
+      <<: *site-labels
       robotmoney.instance: ${RM_INSTANCE:?RM_INSTANCE is required; bun smoke sets it from the resolved instance}
     volumes:
       - ${RM_INSTANCE_STATE_DIR:?RM_INSTANCE_STATE_DIR is required; bun smoke sets it to the instance's state directory}/web:/srv/web:ro

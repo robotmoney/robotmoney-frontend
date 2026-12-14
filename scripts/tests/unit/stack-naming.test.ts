@@ -223,7 +223,10 @@ describe("the scheme is actually wired into every spawner", () => {
     // 9 before csvb-backup (issue 1608), which adds its service and its clone
     // volume; 7 more since issue 1868, one per `build:` block, so each built
     // image carries the project and owner labels.
-    expect(compose.match(/\*smoke-labels/g)?.length).toBe(18);
+    expect(compose.match(/\*smoke-labels/g)?.length).toBe(17);
+    // website-server's container takes the stamps without the owner label (issue 1878), so its config hash is
+    // v0.13.0's and a rolling boot keeps it; smoke-labels merges the same three stamps.
+    expect(compose.match(/\*site-labels/g)?.length).toBe(2);
     const builds = compose.split("\n").filter((l) => l.trim() === "build:").length;
     expect(builds).toBe(7);
     // The owner label is in the shared block, read from the compose variable.
