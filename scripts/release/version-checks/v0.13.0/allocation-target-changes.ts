@@ -14,8 +14,9 @@
 //   - every change signed swarm-update (an applied Update, PR 1853) names a published robotmoney-allocation session
 //     dated on its effective day, with whole-percent sleeve weights summing to 100;
 //   - GET /api/dashboards/allocation answers 200 with `changes`, as many as the record, oldest first, the first `from`
-//     null and each later `from` the weights before it, and the last change's weights equal the served buckets'
-//     targetPct by key.
+//     null and each later `from` the weights before it, and the last change's weights equal the served sleeve
+//     weights: each bucket's key with the targetPct of the `strategy` row at its index (the route builds both lists
+//     from the same stored buckets, in order; a bucket carries no targetPct, issue 1860).
 import type { VersionCheck } from "../../version-check.ts";
 import { alwaysTriggerProblems, type Db, isObject, ISO_DAY, jsonOf, ledgerProblems, readLedger, readTriggers } from "./_ledger.ts";
 
@@ -87,7 +88,7 @@ export function recordProblems(r: AllocationRead): string[] {
 /** PURE. Why the served `changes` do not mirror the record; empty when they do. */
 export function servedProblems(r: AllocationRead, res: { status: number; text: string }): string[] {
   if (res.status !== 200) return [`GET /api/dashboards/allocation answered ${res.status}, not 200`];
-  const body = jsonOf<{ changes?: unknown; buckets?: unknown }>(res.text);
+  const body = jsonOf<{ changes?: unknown; buckets?: unknown; strategy?: unknown }>(res.text);
   if (body === null) return ["GET /api/dashboards/allocation is not JSON"];
   if (!Array.isArray(body.changes)) return ["GET /api/dashboards/allocation carries no changes list: the api is older than PR 1841"];
   const changes = body.changes as Record<string, unknown>[];
@@ -103,9 +104,28 @@ export function servedProblems(r: AllocationRead, res: { status: number; text: s
     if (stableJson(c.from) !== stableJson(from)) out.push(`served change ${i}'s from is not the weights before it`);
   });
   const last = changes.at(-1);
-  if (isObject(last) && isObject(last.weights) && Array.isArray(body.buckets)) {
-    const served = Object.fromEntries((body.buckets as unknown[]).filter(isObject).map((b) => [String(b.key), Number(b.targetPct)]));
-    if (stableJson(served) !== stableJson(last.weights)) out.push(`the newest served change's weights ${JSON.stringify(last.weights)} are not the served buckets ${JSON.stringify(served)}`);
+  if (isObject(last) && isObject(last.weights)) {
+    const served = sleeveWeights(body);
+    if (served === null) out.push("GET /api/dashboards/allocation's strategy and buckets are not two lists of the same length");
+    else if (stableJson(served) !== stableJson(last.weights)) out.push(`the newest served change's weights ${JSON.stringify(last.weights)} are not the served sleeve weights ${JSON.stringify(served)}`);
+  }
+  return out;
+}
+
+/**
+ * PURE. The served sleeve weights by bucket key, or null when the shape does not allow the join. The route
+ * (backend/src/chain/allocation-framework.ts) builds `strategy` ({label, targetPct}) and `buckets` ({key, label, items})
+ * from the same stored buckets in the same order, so the n-th strategy row is the n-th bucket's weight (issue 1860:
+ * a bucket carries no targetPct of its own).
+ */
+export function sleeveWeights(body: { strategy?: unknown; buckets?: unknown }): Record<string, number> | null {
+  if (!Array.isArray(body.strategy) || !Array.isArray(body.buckets) || body.strategy.length !== body.buckets.length) return null;
+  const strategy = body.strategy as unknown[];
+  const out: Record<string, number> = {};
+  for (const [i, b] of (body.buckets as unknown[]).entries()) {
+    const s = strategy[i];
+    if (!isObject(b) || !isObject(s) || typeof b.key !== "string" || typeof s.targetPct !== "number") return null;
+    out[b.key] = s.targetPct;
   }
   return out;
 }

@@ -7,7 +7,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { VersionCheckContext, VersionCheckResult } from "../../release/version-check.ts";
-import allocationTargetChanges, { percentsOf, recordProblems, servedProblems as allocationServedProblems, type AllocationRead } from "../../release/version-checks/v0.13.0/allocation-target-changes.ts";
+import allocationTargetChanges, { percentsOf, recordProblems, servedProblems as allocationServedProblems, sleeveWeights, type AllocationRead } from "../../release/version-checks/v0.13.0/allocation-target-changes.ts";
 import analyticsLoadCheck, { routeProblems, ROUTES_1829 } from "../../release/version-checks/v0.13.0/analytics-load-check.ts";
 import apiContract, { apiContractProblems, EXPECTED_CONTRACT } from "../../release/version-checks/v0.13.0/api-contract.ts";
 import coinLiquidity, { liquidityProblems, servedCoinProblem, type LiquidityRead } from "../../release/version-checks/v0.13.0/coin-liquidity.ts";
@@ -174,8 +174,14 @@ describe("Q43-allocation-target-changes/C31-allocation-target-changes (PRs 1841,
     ...over,
   });
   const w = (b: { id: string; target_weight: number }[]) => Object.fromEntries(b.map((x) => [x.id, Math.round(x.target_weight * 10000) / 100]));
+  // The route's real shape (backend/src/chain/allocation-framework.ts): the sleeve weights are in `strategy`, in bucket
+  // order; each bucket carries key, label and items, no targetPct (issue 1860, stage run 20261213T234028Z).
+  const shaped = (b: { id: string; target_weight: number }[]) => ({
+    strategy: b.map((x) => ({ label: `Sleeve ${x.id}`, targetPct: Math.round(x.target_weight * 10000) / 100 })),
+    buckets: b.map((x) => ({ key: x.id, label: `Sleeve ${x.id}`, items: [{ label: "item", targetPct: 100 }] })),
+  });
   const served = json({
-    buckets: now.map((b) => ({ key: b.id, targetPct: Math.round(b.target_weight * 10000) / 100 })),
+    ...shaped(now),
     changes: [
       { effectiveDate: "2026-11-04", weights: w(old), from: null, signer: "migration 0129", sessionId: null },
       { effectiveDate: "2026-12-10", weights: w(now), from: w(old), signer: "swarm-update", sessionId: S },
@@ -203,11 +209,30 @@ describe("Q43-allocation-target-changes/C31-allocation-target-changes (PRs 1841,
     expect(recordProblems(read({ changes: fractional, framework: { asof: "2026-12-10", buckets: fractional[1]!.buckets, bucketSwitchDate: "2026-11-04" } })).join()).toContain("whole-percent");
     expect(recordProblems(read({ changes: [] })).join()).toContain("holds no change");
     expect(allocationServedProblems(read(), json({ buckets: [] })).join()).toContain("older than PR 1841");
-    const broken = json({ buckets: now.map((b) => ({ key: b.id, targetPct: 1 })), changes: [{ effectiveDate: "2026-11-04", weights: w(old), from: null, signer: "s", sessionId: null }, { effectiveDate: "2026-12-10", weights: w(now), from: null, signer: "s", sessionId: S }] });
+    const broken = json({ ...shaped(now.map((b) => ({ ...b, target_weight: 0.01 }))), changes: [{ effectiveDate: "2026-11-04", weights: w(old), from: null, signer: "s", sessionId: null }, { effectiveDate: "2026-12-10", weights: w(now), from: null, signer: "s", sessionId: S }] });
     const p = allocationServedProblems(read(), broken).join();
     expect(p).toContain("from is not the weights before it");
-    expect(p).toContain("are not the served buckets");
+    expect(p).toContain("are not the served sleeve weights");
     expect(percentsOf([{ id: "x", target_weight: 0.5 }])).toEqual({ x: 50 });
+  });
+  test("the sleeve weights join strategy to buckets by index, as the route builds them (issue 1860)", () => {
+    const body = {
+      strategy: [{ label: "Conservative DeFi Yield", targetPct: 50 }, { label: "Protocol Tokens", targetPct: 7 }, { label: "Real World Assets", targetPct: 29 }, { label: "Hard Assets", targetPct: 14 }],
+      buckets: [
+        { key: "defi-yield", label: "Conservative DeFi Yield", items: [{ label: "Aave USDC", targetPct: 60 }, { label: "Morpho USDC", targetPct: 40 }] },
+        { key: "protocol-tokens", label: "Protocol Tokens", items: [{ label: "ROBOTMONEY", targetPct: 100 }] },
+        { key: "rwa", label: "Real World Assets", items: [{ label: "Treasuries", targetPct: 100 }] },
+        { key: "hard-assets", label: "Hard Assets", items: [{ label: "Gold", targetPct: 100 }] },
+      ],
+    };
+    expect(sleeveWeights(body)).toEqual({ "defi-yield": 50, "protocol-tokens": 7, rwa: 29, "hard-assets": 14 });
+    const weights = { "defi-yield": 50, "protocol-tokens": 7, rwa: 29, "hard-assets": 14 };
+    const one = read({ changes: [{ id: "1", effectiveDate: "2026-11-04", buckets: old, signer: "migration 0129", sessionId: null, session: null }] });
+    expect(allocationServedProblems(one, json({ ...body, changes: [{ effectiveDate: "2026-11-04", weights, from: null, signer: "migration 0129", sessionId: null }] }))).toEqual([]);
+    // red: the stage run's reading of buckets[].targetPct (all null) is gone; a short strategy list cannot be joined.
+    expect(sleeveWeights({ ...body, strategy: body.strategy.slice(1) })).toBeNull();
+    expect(sleeveWeights({ buckets: body.buckets })).toBeNull();
+    expect(allocationServedProblems(one, json({ buckets: body.buckets, changes: [{ effectiveDate: "2026-11-04", weights, from: null, signer: "s", sessionId: null }] })).join()).toContain("not two lists of the same length");
   });
 });
 
