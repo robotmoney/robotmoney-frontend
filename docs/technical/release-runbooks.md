@@ -762,6 +762,14 @@ checks also wait for the site check (Q24c, C12c), which ends after any site swap
 Q36 read the public origin inside Q24b's swap and got a 502 (issue 1785). Every added check that reads the public
 origin names the site check too.
 
+**At most six steps on one host (issue 1860).** Each step on the target or capture host is its own ssh
+session. sshd drops new handshakes past its `MaxStartups` (10 by default). In stage run
+20261213T234028Z about 15 steps started at READY, and three failed with `kex_exchange_identification:
+Connection reset` before any remote command ran. So the runner runs at most six steps
+(`MAX_SSH_STEPS_PER_HOST` in `scripts/release/run.ts`) on one remote host at a time, on stage and on
+production alike. A step that is ready while six run there waits, and the waiting steps start in
+runbook order as running ones end. Steps on the control machine use no ssh and have no cap.
+
 The runner stays the only writer of `run.json`; a running step returns its record to it. On stage, a
 failed step is recorded, the steps whose `after` names it (directly or through another) are recorded
 failed, not run, and the runner waits for every running step to settle before it exits 1 with every

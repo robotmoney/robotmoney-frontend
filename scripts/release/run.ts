@@ -440,6 +440,8 @@ async function runReleaseOnce(
   const inTodo = new Set(todo);
   const pending = new Set(todo);
   const inflight = new Map<string, Promise<{ id: string; ok: boolean; record: StepRecord; irreversible: boolean }>>();
+  // Issue 1860: the remote host of each running step, for the per-host ssh cap.
+  const inflightHost = new Map<string, string>();
   const concurrent = todo.some((id) => steps[ids.indexOf(id)]!.after !== undefined);
   const unsettled = (id: string) => pending.has(id) || inflight.has(id);
   const prodFailed: string[] = [];
@@ -515,6 +517,9 @@ async function runReleaseOnce(
         }
       }
 
+      // Issue 1860: at most MAX_SSH_STEPS_PER_HOST steps run on one remote host at a time. The rest wait, in runbook order.
+      if (!hostHasRoom(hostOf(template, target), inflightHost.values())) continue;
+
       pending.delete(id);
       const readyStep = journal.steps[READY_STEP[target.rmEnv]];
       const readyIso = readyStep?.status === "ok" ? readyStep.endedAt : undefined;
@@ -532,6 +537,7 @@ async function runReleaseOnce(
       const stepDeps = concurrent ? prefixedDeps(deps, id) : deps;
       // Each running step has its own heartbeat (issue 1555); it stops when the step settles.
       const beat = stop.heartbeat(journal);
+      inflightHost.set(id, step.host);
       inflight.set(id, executeStep(step, template.triage, record, started, join(runDir, id), args.triage, stepDeps)
         .catch((error: unknown) => {
           // A step that threw (a receipt copy failed) is failed, never left running: the runner settles it like any other.
@@ -555,6 +561,7 @@ async function runReleaseOnce(
     if (timer !== undefined) clearTimeout(timer);
     if (done === undefined) continue;
     inflight.delete(done.id);
+    inflightHost.delete(done.id);
     journal.updatedAt = done.record.endedAt!;
     settle(done.id, done.record);
     if (done.record.cause === "blocked") await stop.blocked(done.id, done.record.error!, resumeCommand({ target: args.target!, go: args.go!, runTs, stepId: done.id, stageJournal: args.stageJournal }));
@@ -625,6 +632,30 @@ async function runReleaseOnce(
   if (down !== null) writeJournal(runDir, journal);
   stop.note(down?.failed === undefined ? note : { ...note, detail: `${note.detail ?? ""}; ${down.failed}` });
   return journal.status === "passed" || args.only !== undefined ? 0 : 1;
+}
+
+/**
+ * Issue 1860: the most steps that run on one remote host at a time. Each step is
+ * one ssh session (its receipt copies follow it, one at a time). sshd drops new
+ * handshakes past its MaxStartups (10 unauthenticated connections by default):
+ * stage run 20261213T234028Z started about 15 remote steps at READY and three
+ * of them failed with `kex_exchange_identification: Connection reset`. The
+ * control machine runs its own steps without ssh, so it has no cap.
+ */
+export const MAX_SSH_STEPS_PER_HOST = 6;
+
+/** PURE. The host a step runs on: the runner's control name, or the target's or capture host's ssh alias. */
+export function hostOf(step: Pick<StepTemplate, "host">, target: Pick<ReleaseTarget, "host" | "capture">): string {
+  if (step.host === "control") return CONTROL_HOST;
+  return step.host === "capture" ? target.capture.host : target.host;
+}
+
+/** PURE. Whether one more step may start on `host`, given the hosts of the steps in flight. */
+export function hostHasRoom(host: string, running: Iterable<string>, cap = MAX_SSH_STEPS_PER_HOST): boolean {
+  if (host === CONTROL_HOST) return true;
+  let n = 0;
+  for (const h of running) if (h === host) n++;
+  return n < cap;
 }
 
 /** The command that tears the stage target down, run on the control machine after a final stage pass (issue 1684). */
