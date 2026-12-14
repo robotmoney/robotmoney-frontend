@@ -193,8 +193,8 @@ describe("a published session stores its views' expected yearly swing (issue 183
     await covarianceArtifact(shift(today, -1), COV);
     const s = await mp.updateSession();
     const path = ROUTES.swarm.sessionById.replace(":id", s.sessionId);
-    const before = (await read(path)).viewSwing;
-    expect(before!.covarianceDate).toBe(shift(today, -1));
+    const before = (await read(path)).viewSwing!;
+    expect(before.covarianceDate).toBe(shift(today, -1));
 
     // A newer artifact, on the session's own day: it was not there at publication.
     await covarianceArtifact(today, scaled(4));
