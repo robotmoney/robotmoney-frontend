@@ -1030,7 +1030,10 @@ export async function freezeVintage(input: FreezeVintageInput): Promise<FreezeVi
       // (issue 1785): the batched VALUES lists bound four parameters per row
       // and took 1.2 to 1.7 s for a 21k-run freeze on stage; unnest binds three
       // parameters in all and took 1.07 s. The ids go as array literals, so no
-      // per-element bind.
+      // per-element bind. No foreign key checks the ids against
+      // source_value_versions (migration 0147, issue 1876): each check locked
+      // and dirtied a ledger heap page, thousands per freeze, which a cold
+      // cache paid as random reads. The ids are the rows just read above.
       await on(tx, insertVintageMembers)`
         INSERT INTO analytics_vintage_members (vintage_id, source_value_version_id, last_source_value_version_id, source_key)
         SELECT ${vintageId}::bigint, u.f, u.l, u.k

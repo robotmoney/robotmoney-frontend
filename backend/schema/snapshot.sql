@@ -5052,13 +5052,6 @@ CREATE INDEX analytics_submissions_status_created_idx ON public.analytics_submis
 
 
 --
--- Name: analytics_vintage_members_last_version_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX analytics_vintage_members_last_version_idx ON public.analytics_vintage_members USING btree (last_source_value_version_id) WHERE (last_source_value_version_id IS NOT NULL);
-
-
---
 -- Name: analytics_vintage_members_vintage_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -6649,22 +6642,6 @@ ALTER TABLE ONLY public.analytics_runs
 
 ALTER TABLE ONLY public.analytics_stage_runs
     ADD CONSTRAINT analytics_stage_runs_analytics_run_id_fkey FOREIGN KEY (analytics_run_id) REFERENCES public.analytics_runs(id) ON DELETE CASCADE;
-
-
---
--- Name: analytics_vintage_members analytics_vintage_members_last_version_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.analytics_vintage_members
-    ADD CONSTRAINT analytics_vintage_members_last_version_fkey FOREIGN KEY (last_source_value_version_id) REFERENCES public.source_value_versions(id);
-
-
---
--- Name: analytics_vintage_members analytics_vintage_members_source_value_version_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.analytics_vintage_members
-    ADD CONSTRAINT analytics_vintage_members_source_value_version_id_fkey FOREIGN KEY (source_value_version_id) REFERENCES public.source_value_versions(id);
 
 
 --

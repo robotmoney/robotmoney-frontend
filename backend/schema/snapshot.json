@@ -147,7 +147,8 @@
     "0143_flow_vault_samples.sql",
     "0144_model_portfolio_operator_notes.sql",
     "0145_lobster_coins_liquidity.sql",
-    "0146_swarm_session_view_swing.sql"
+    "0146_swarm_session_view_swing.sql",
+    "0147_vintage_members_drop_version_fkeys.sql"
   ],
   "exclusions": {
     "roles": [
@@ -160,7 +161,7 @@
       "plpgsql"
     ]
   },
-  "contentHash": "421de79332161c4c04ac81e2c76006572a4c3f00ec6dc42b4e4de69e0a1c03c0",
+  "contentHash": "492bda6981ac29c30486a91b001716653f3738bca9b2cca40fe38c410ae1ba72",
   "fingerprint": {
     "column public.admin_credential.claimed_at": {
       "type": "timestamp with time zone",
@@ -4356,9 +4357,6 @@
     "constraint public.analytics_submissions.analytics_submissions_status_check": {
       "definition": "CHECK ((status = ANY (ARRAY['pending'::text, 'accepted'::text, 'rejected'::text])))"
     },
-    "constraint public.analytics_vintage_members.analytics_vintage_members_last_version_fkey": {
-      "definition": "FOREIGN KEY (last_source_value_version_id) REFERENCES public.source_value_versions(id)"
-    },
     "constraint public.analytics_vintage_members.analytics_vintage_members_pkey": {
       "definition": "PRIMARY KEY (id)"
     },
@@ -4367,9 +4365,6 @@
     },
     "constraint public.analytics_vintage_members.analytics_vintage_members_source_key_check": {
       "definition": "CHECK (((source_key <> ''::text) AND (length(source_key) <= 128)))"
-    },
-    "constraint public.analytics_vintage_members.analytics_vintage_members_source_value_version_id_fkey": {
-      "definition": "FOREIGN KEY (source_value_version_id) REFERENCES public.source_value_versions(id)"
     },
     "constraint public.analytics_vintage_members.analytics_vintage_members_vintage_id_fkey": {
       "definition": "FOREIGN KEY (vintage_id) REFERENCES public.analytics_data_vintages(id)"
@@ -5464,9 +5459,6 @@
     },
     "index public.analytics_submissions_status_created_idx": {
       "definition": "CREATE INDEX analytics_submissions_status_created_idx ON public.analytics_submissions USING btree (status, created_at DESC)"
-    },
-    "index public.analytics_vintage_members_last_version_idx": {
-      "definition": "CREATE INDEX analytics_vintage_members_last_version_idx ON public.analytics_vintage_members USING btree (last_source_value_version_id) WHERE (last_source_value_version_id IS NOT NULL)"
     },
     "index public.analytics_vintage_members_pkey": {
       "definition": "CREATE UNIQUE INDEX analytics_vintage_members_pkey ON public.analytics_vintage_members USING btree (id)"
