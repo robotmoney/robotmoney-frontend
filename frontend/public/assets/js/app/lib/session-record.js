@@ -1241,15 +1241,20 @@ export function sessionRecord() {
       const self = /** @type {any} */ (this);
       const h = this.handed();
       // As of this session (RM-235): the change it made, when its Update
-      // became the weights, else the day the weights it was handed were set.
-      // Never a later change it did not make (Aug 3 read Nov 4).
+      // became the weights, else the newest change on record on or before
+      // its day (#1786; the record is append-only), else the day the weights
+      // it was handed were set. Never a later change (Aug 3 read Nov 4).
       const applied = this.appliedOn();
-      const at = applied || h?.asOf;
+      const day = String(self.session?.date || "").slice(0, 10);
+      const recorded = applied || !day ? null
+        : targetRecord(self.allocation).filter((c) => c.date <= day).pop() ?? null;
+      const at = applied || recorded?.date || h?.asOf;
       // Linked to the session whose Update made the change, when one did,
       // else to the weights' history (lastChangeLink).
       /** @type {Record<string, number>} */
       const w = {};
       if (applied) Object.assign(w, this.avgMap() || {});
+      else if (recorded) Object.assign(w, recorded.weights);
       else for (const r of h?.rows || []) w[r.bucket] = r.target;
       const lastChange = lastChangeLink(this.subjectList.map((/** @type {any} */ r) => modelSession(r)), at, w);
       if (!this.isPublished()) {

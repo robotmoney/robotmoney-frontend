@@ -384,7 +384,10 @@ test("a change a session made shows the regime that session recorded, whatever /
     release_safety: { release: "safe", concerns: [], min_takes: 3, take_count: 6 },
   } });
   const rows = [...sessions().filter((x) => x.date > "2026-11-03"), made, ...sessions().filter((x) => x.date < "2026-11-03")];
-  await stub(page, { rows });
+  // The record names the session that applied the 4 Nov change (#1786).
+  const dto = framework();
+  dto.changes = [dto.changes[0], { ...(dto.changes[1] as object), signer: "swarm-update", sessionId: made.id }];
+  await stub(page, { dto, rows });
   // /regime now reads the day Neutral: the session's own Risk-off stands.
   await page.route("**/api/dashboards/regime-snapshots**", (route) => route.fulfill({
     status: 200, contentType: "application/json",
@@ -393,8 +396,7 @@ test("a change a session made shows the regime that session recorded, whatever /
   await open(page);
   const hist = page.locator("#history");
   await expect(hist.locator(".mpf__changes thead th").last()).toHaveText(/^Regime/);
-  // The change is dated by the session that made it.
-  const nov4 = hist.locator(".mpf__changes tr.mpf__chgrow").filter({ hasText: "Nov 3, 2026" });
+  const nov4 = hist.locator(".mpf__changes tr.mpf__chgrow").filter({ hasText: "Nov 4, 2026" });
   await expect(nov4.locator(".mpf__regcell")).toHaveText("Risk-off");
   // A change no session made has no regime to show.
   await expect(hist.locator(".mpf__changes tr.mpf__chgrow").filter({ hasText: "Jun 2, 2026" }).locator(".mpf__regcell")).toHaveText("–");

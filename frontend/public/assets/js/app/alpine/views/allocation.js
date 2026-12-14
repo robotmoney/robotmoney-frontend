@@ -251,10 +251,13 @@ export function registerAllocationView(Alpine) {
     },
 
     // The regime recorded by the session that made a change, as it was on
-    // its day; "–" for a change no session made. Never /regime's reading of
-    // the day today, which a later method rewrites (RM-235).
+    // its day: the session the record names (#1786), else the Update whose
+    // recommendation the change matches; "–" for a change no session made.
+    // Never /regime's reading of the day today, which a later method
+    // rewrites (RM-235).
     regimeOn(/** @type {any} */ c) {
-      return changeSession(this.sessions, c?.date, c?.weights)?.regime ?? null;
+      const named = c?.sessionId ? this.sessions.find((/** @type {any} */ s) => s?.id === c.sessionId) : null;
+      return (named ?? changeSession(this.sessions, c?.date, c?.weights))?.regime ?? null;
     },
     // The column only when some change carries a recorded regime: a change
     // made outside a session has none to show.
