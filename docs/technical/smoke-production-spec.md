@@ -279,6 +279,15 @@ All database access goes through one registered query interface that declares `(
 
 CI end-to-end runs use the production roles and the production preflight. There is no superuser test database. The local container's superuser does only what `doadmin` does in production: it creates the four roles and the database, once. `rm_owner` then provisions the schema, tests connect as `rm_app`/`rm_readonly`, and nothing uses the superuser again.
 
+### 7.4 Test runs remove what they create
+
+Added 2026-12-13 (issue 1868). A `bun test` run of `backend/` or of `scripts/tests` starts a run scope (`scripts/tests/support/run-scope.ts`, started by `backend/tests/preload.ts` and by the root `bunfig.toml` preload).
+
+- **Owner.** Every container, volume, network and image the run creates carries `robotmoney.test.owner=<host>:<pid>:<process start time>`. Raw `docker run` spawners pass it through `stackLabels`. Compose stacks get it from `RM_STACK_TEST_OWNER` in the shared label block and in each `build.labels`. A stack an operator starts with `bun smoke` has no owner, and stays up until `bun smoke:down`.
+- **Teardown.** The run removes what it registered at its end, on SIGINT (exit 130) and on SIGTERM (exit 143). The backend suite keeps one postgres container per run, because its tests change cluster-wide role state. A harness boot is torn down with its project's images.
+- **Temp folders.** `TMPDIR` points at one run root, `rm-test-run-*`, with an owner marker. The run removes it on exit. The release checks remove their `sdk-check-` scratch folder when each check ends.
+- **Sweep.** A run killed by SIGKILL cleans nothing. The next run's start sweep applies `smoke:reap`'s owner rule: an owner-labelled resource or run root whose owner process is dead and that is older than the safe age (15 minutes) is removed, and guard G2 does not protect it. An owner that is alive, a younger resource and a resource with no owner label are kept. A sweep that cannot reach Docker warns, and the tests run. `bun run smoke:reap --safe-age <dur>` applies the same rule for an operator.
+
 ## 8. Schema
 
 ### 8.1 Snapshot

@@ -10,6 +10,7 @@
 // path the api read. That path is now stated by the boot itself, never read
 // from an environment (backend/src/acceptance-path.ts).
 import { DEMO_COMPOSE_PASSTHROUGH as LEAF_COMPOSE_PASSTHROUGH } from "./smoke-compose-passthrough.ts";
+import { testOwnerComposeEnv } from "../stack/naming.ts";
 
 /**
  * True for a boot whose stack is an acceptance deployment: the `prod` policy,
@@ -110,8 +111,13 @@ export function missingProdSettingNotes(acceptanceBoot: boolean, env: Record<str
     );
 }
 
+/**
+ * The allowlisted operator knobs, plus the owner of the test run that started
+ * this boot when one did (issue 1868): compose puts that owner label on every
+ * container, volume, network and image, so the run's cleanup can find them.
+ */
 export function smokePassthroughEnv(env: Record<string, string | undefined>): Record<string, string> {
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = testOwnerComposeEnv(env);
   for (const k of DEMO_COMPOSE_PASSTHROUGH) {
     const v = env[k];
     if (v !== undefined && v !== "") out[k] = v;

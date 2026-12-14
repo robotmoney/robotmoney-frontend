@@ -1,0 +1,5 @@
+[test]
+# The run scope of `bun test scripts/tests` (issue 1868): owner label, SIGINT and
+# SIGTERM teardown, a run-scoped TMPDIR, and the start-of-run sweep of dead runs.
+# backend/ has its own bunfig.toml, whose preload starts the same scope.
+preload = ["./scripts/tests/support/run-scope-preload.ts"]

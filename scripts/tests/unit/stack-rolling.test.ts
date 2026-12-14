@@ -277,11 +277,23 @@ test("the four bun services run under an init and carry a stop grace period", as
 test("website-server's compose block is unchanged, so a rolling boot never recreates it", async () => {
   const ws = (await services())["website-server"];
   expect(ws).toEqual({
-    build: { context: "./website-server", dockerfile: "Dockerfile" },
+    // The image carries the shared labels too (issue 1868): the harness and the
+    // reaper find a test run's built tags by them.
+    build: {
+      context: "./website-server",
+      dockerfile: "Dockerfile",
+      labels: {
+        "robotmoney.env.hash": "${RM_STACK_ENV_HASH:-}",
+        "robotmoney.env": "${RM_STACK_ENV_CLASS:-}",
+        "robotmoney.smoke.project": "${SMOKE_PROJECT:-}",
+        "robotmoney.test.owner": "${RM_STACK_TEST_OWNER:-}",
+      },
+    },
     labels: {
       "robotmoney.env.hash": "${RM_STACK_ENV_HASH:-}",
       "robotmoney.env": "${RM_STACK_ENV_CLASS:-}",
       "robotmoney.smoke.project": "${SMOKE_PROJECT:-}",
+      "robotmoney.test.owner": "${RM_STACK_TEST_OWNER:-}",
       "robotmoney.instance": "${RM_INSTANCE:?RM_INSTANCE is required; bun smoke sets it from the resolved instance}",
     },
     volumes: [

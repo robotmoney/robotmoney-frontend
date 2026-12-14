@@ -21,12 +21,15 @@ import {
   isGithubActions,
   LOCAL_PROJECT_PREFIX,
   MANAGED_NETWORK_LABEL,
+  OWNER_COMPOSE_VAR,
+  OWNER_LABEL,
   PROJECT_LABEL,
   projectPrefix,
   resolveStackEnvironment,
   shortHash,
   stackLabels,
   stackProjectName,
+  testOwnerComposeEnv,
   type StackRole,
 } from "../../stack/naming.ts";
 
@@ -170,7 +173,27 @@ describe("labels — the channel tooling selects on", () => {
     });
   });
 
+  test("a test run's resources also carry the owner label; a standing stack's do not (issue 1868)", () => {
+    const project = stackProjectName("pgtest", ci);
+    expect(stackLabels(ci, project, "host:42:1234")).toEqual({
+      "robotmoney.smoke.project": project,
+      "robotmoney.env": "ci",
+      "robotmoney.env.hash": ci.hash,
+      "robotmoney.test.owner": "host:42:1234",
+    });
+    expect(OWNER_LABEL in stackLabels(ci, project)).toBe(false);
+    expect(OWNER_LABEL in stackLabels(ci, project, "")).toBe(false);
+    expect(dockerLabelFlags(stackLabels(ci, project, "host:42:1234"))).toContain("robotmoney.test.owner=host:42:1234");
+  });
+
+  test("the owner reaches compose only when the caller's environment carries one", () => {
+    expect(testOwnerComposeEnv({ [OWNER_COMPOSE_VAR]: "host:42:1234" })).toEqual({ RM_STACK_TEST_OWNER: "host:42:1234" });
+    expect(testOwnerComposeEnv({})).toEqual({});
+    expect(testOwnerComposeEnv({ [OWNER_COMPOSE_VAR]: "" })).toEqual({});
+  });
+
   test("the label keys are the documented constants (a rename would silently orphan a reaper)", () => {
+    expect(OWNER_LABEL).toBe("robotmoney.test.owner");
     expect(PROJECT_LABEL).toBe("robotmoney.smoke.project");
     expect(ENV_CLASS_LABEL).toBe("robotmoney.env");
     expect(ENV_HASH_LABEL).toBe("robotmoney.env.hash");
@@ -197,8 +220,16 @@ describe("the scheme is actually wired into every spawner", () => {
     expect(hashLines.length).toBe(1);
     expect(classLines[0]).toContain(`\${${ENV_CLASS_COMPOSE_VAR}`);
     expect(hashLines[0]).toContain(`\${${ENV_HASH_COMPOSE_VAR}`);
-    // 9 before csvb-backup (issue 1608), which adds its service and its clone volume.
-    expect(compose.match(/\*smoke-labels/g)?.length).toBe(11);
+    // 9 before csvb-backup (issue 1608), which adds its service and its clone
+    // volume; 7 more since issue 1868, one per `build:` block, so each built
+    // image carries the project and owner labels.
+    expect(compose.match(/\*smoke-labels/g)?.length).toBe(18);
+    const builds = compose.split("\n").filter((l) => l.trim() === "build:").length;
+    expect(builds).toBe(7);
+    // The owner label is in the shared block, read from the compose variable.
+    const ownerLines = compose.split("\n").filter((l) => l.includes(`${OWNER_LABEL}:`));
+    expect(ownerLines.length).toBe(1);
+    expect(ownerLines[0]).toContain(`\${${OWNER_COMPOSE_VAR}:-}`);
     expect(compose).toContain(`${MANAGED_NETWORK_LABEL}: "1"`);
   });
 
@@ -229,6 +260,8 @@ describe("the scheme is actually wired into every spawner", () => {
     const src = readFileSync(join(repoRoot, "backend", "tests", "preload.ts"), "utf8");
     expect(src).toContain("dockerLabelFlags");
     expect(src).toContain("...labelFlags");
+    // …with the run's owner (issue 1868), so a killed run's container is sweepable.
+    expect(src).toContain("stackLabels(environment, name, scope.owner)");
   });
 
   test("the workflows NAME the boot's project through the helper, and never pin it into the boot", () => {

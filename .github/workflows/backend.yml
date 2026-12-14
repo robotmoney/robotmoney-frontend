@@ -122,6 +122,9 @@ jobs:
               # there alone must run the backend suite.
               - 'scripts/ops/**'
               - 'scripts/release/**'
+              # The suite's preload starts the test run scope (issue 1868).
+              - 'scripts/tests/support/run-scope.ts'
+              - 'scripts/lib/smoke-reap.ts'
               # Same-tree reuse (part 8): the proof action and its decision.
               - '.github/actions/tree-proof/**'
               - 'scripts/ci/tree-proof.ts'
