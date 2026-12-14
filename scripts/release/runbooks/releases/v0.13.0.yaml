@@ -48,7 +48,7 @@ notes: |
 
   Migrations (every one compat: additive; none creates or alters a role or creates an extension, checked file by
   file; no `breaking:` list, the rolling upgrade applies):
-    0138_vault_subject_rmfund (PR 1842): rewrites robotmoney-vault's profile to rmFUND and enables flow.index. Q45.
+    0138_vault_subject_rmfund (PR 1842): rewrites robotmoney-vault's profile to rmFUND and enables flow.index where its row exists. Q45.
     0139_swarm_member_holdings (PR 1849): two nullable columns on swarm_members, catalog only. Q44.
     0140_allocation_target_changes (PR 1841): the append-only record, its triggers, the first entry. Q43.
     0141_only_model_portfolio_convenes (PR 1848): three subjects inactive. Q42.
@@ -96,6 +96,15 @@ notes: |
 
   Compose and env: docker-compose.yml and .env.example have no diff in the range. No new key, no production ~/.env
   change. Production doadmin is not needed: no migration in range creates a role or an extension.
+
+  FLOW keys. Production has no FLOW_* keys: the owner decided so on 2026-11-19 (issue 1693, v0.10.0), and issue 1860
+  keeps it so. Stage is a copy of production, so it has none either. Without FLOW_QUEUE_ADDRESS and FLOW_FUND_ADDRESS
+  the api answers the idle lane: flow health 200 idle, enabled false, reason "flow index is not configured", and every
+  flow data route the dormant 404. flow-settlement and vault-routes read the api container's environment first, as
+  v0.10.0's flow-index did, and on such a target they assert the idle lane. With both keys set they require the
+  settlement block and the served vault routes. vault-routes requires a flow.index schedule only with the keys set:
+  0138 enables an existing row and never inserts one, and a production-shaped database has none. 0138's comment
+  "the release runbook sets the keys" is not acted on by this release: no step sets them.
 
   Owner decision (issue 1860): the agent runs QA, stage and the production preflight, then stops. The owner's
   production go is the only human step. QA fixes reach main only after the cutover, by a separate PR.

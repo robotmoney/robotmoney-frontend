@@ -589,6 +589,8 @@ describe("the v0.13.0 runbook's scope and added steps (issue 1860)", () => {
   test("the notes name the cut and the QA branch with a complete scope and record the interim bundle and the [object Object] rule; the recovery covers the interim site", () => {
     expect(rb.notes ?? "").not.toContain("TODO pending merge");
     for (const s of ["qa/0.13.x-2026-12-13", "Its scope is complete", "67ee4b5f", "41 PRs", "0145_lobster_coins_liquidity", "0.5.25", "[object Object]", "web 0.5.2", "concernText()", "0.5.15", "6913eb99", "1858445d", "web 0.6.0"]) expect(rb.notes ?? "", s).toContain(s);
+    // Issue 1860: production has no FLOW keys (owner, 2026-11-19, issue 1693); the flow checks assert the idle lane there.
+    for (const s of ["no FLOW_* keys", "2026-11-19", "issue 1693", "assert the idle lane", '"the release runbook sets the keys" is not acted on']) expect(rb.notes ?? "", s).toContain(s);
     for (const s of ["C09a-interim-site-bundle-deploy", "C09b-interim-site-check", "--rollback", "C10-rolling-boot"]) expect(rb.recovery, s).toContain(s);
   });
 });
