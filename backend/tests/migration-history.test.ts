@@ -182,6 +182,7 @@ const NOT_IN_PRODUCTION = [
   "0144_model_portfolio_operator_notes.sql",
   "0145_lobster_coins_liquidity.sql",
   "0146_swarm_session_view_swing.sql",
+  "0147_vintage_members_drop_version_fkeys.sql",
 ] as const;
 
 useCleanDatabase(import.meta.file);
