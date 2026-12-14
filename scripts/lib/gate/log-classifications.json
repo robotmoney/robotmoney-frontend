@@ -24,6 +24,12 @@
     "reason": "The api's headline for a caught error; the PostgresError line that follows is classified on its own."
   },
   {
+    "id": "expected-api-db-connect-timeout-503",
+    "match": "^api error \\(503 /[^\\s)]*\\) CONNECT_TIMEOUT:",
+    "class": "expected",
+    "reason": "The postgres driver timed out connecting under the scheduled analytics run's load (the slow analytics routes of issue 1829), and the api answered 503 database unavailable, a degraded db-connection outcome (production 2026-12-13T07:10:44Z). The api names the driver's code on this line since issue 1872. Held to a 503 naming CONNECT_TIMEOUT: a 500, another code, or the old source-excerpt headline stays unclassified."
+  },
+  {
     "id": "expected-guard-probe-immutable",
     "match": "is immutable: (DELETE|UPDATE) is not permitted on",
     "class": "expected",
