@@ -1181,6 +1181,24 @@ describe("host guards, the rolling cutover and identity (C05-migrate, C14-verify
     expect(identityProblems(api, version, `{"version":"0.4.0"}`, SHA, TAG, "api")).toEqual(["/version.json commit is undefined, not a commit"]);
   });
 
+  // Issue 1878: web: serving after a kitchen-sink web release. v0.13.0 built web 0.6.0 at its QA commit (de51572c) and
+  // C06a-web-tag tagged web-v0.6.0 at the rc's squash (cf49d227), the same tree, so production's /version.json names a
+  // commit that is neither the next release's nor the tag's. It passes when its site tree equals the tag commit's.
+  test("identity --api-only under web: serving: a site commit with the web tag's tree passes; another tree is named", () => {
+    const api = JSON.stringify({ api: "0.5.26", commit: SHA });
+    const version = JSON.stringify({ commit: SHA, tag: TAG });
+    const QA = "de51572c9";
+    const TAG_COMMIT = "c".repeat(40);
+    const site = `{"name":"@robotmoney/web-client","version":"0.6.0","commit":"${QA}"}`;
+    const tagOf = (v: string) => (v === "0.6.0" ? TAG_COMMIT : null);
+    const sameTree = (s: string, o: string) => s === QA && o === TAG_COMMIT;
+    expect(identityProblems(api, version, site, SHA, TAG, "api", () => false, tagOf, sameTree)).toEqual([]);
+    // red controls: without the tree match the commit names neither; a site of another version has no tag to match.
+    expect(identityProblems(api, version, site, SHA, TAG, "api", () => false, tagOf).join()).toContain(`names neither the release commit ${SHA} nor web-v0.6.0's commit ${TAG_COMMIT}`);
+    expect(identityProblems(api, version, site.replace("0.6.0", "0.6.9"), SHA, TAG, "api", () => false, tagOf, sameTree).join()).toContain("there is no web-v0.6.9 tag");
+    expect(identityProblems(api, version, site, SHA, TAG, "api", () => false, tagOf, () => false)).toHaveLength(1);
+  });
+
   // Issue 1613: {windowStartIso} is the run's probe-start step's start, from the journal, for stage and production.
   test("{windowStartIso} resolves from Q17-probe-start on stage and C04-probe-start on production, pending before it ran", () => {
     const steps = { "Q17-probe-start": { startedAt: "2026-11-12T15:00:00.000Z" }, "C04-probe-start": { startedAt: "2026-11-12T15:30:00.000Z" }, "C11-ready": { startedAt: "2026-11-12T16:00:00.000Z" } };

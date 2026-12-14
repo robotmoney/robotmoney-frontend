@@ -30,7 +30,10 @@
 // the runner exports RM_RELEASE to this step, as it does to the baseline step for `breaking:`):
 //   - `web: serving` (or no key): the site keeps the serving bundle, so /version.json's commit must name
 //     the release commit or the commit of the git tag `web-v<served version>` (resolved in this checkout,
-//     whose checkout step fetched the tags). Any other commit is a problem naming both.
+//     whose checkout step fetched the tags), or a commit whose site tree equals that tag's commit's (issue
+//     1878: a kitchen-sink web release's bundle is built at the QA commit stage ran, while C06a-web-tag tags the
+//     rc's squash commit with the same tree, so v0.13.0's web 0.6.0 serves de51572c and web-v0.6.0 names
+//     cf49d227). Any other commit is a problem naming both.
 //   - `web: release`: the release deployed its own bundle (Q24b/C12b-site-bundle-deploy), so every
 //     identity is compared as without a flag, the same-tree rule below included.
 //
@@ -54,12 +57,14 @@ export type IdentityScope = "all" | "site" | "api";
 
 /**
  * `webTagCommit`, under scope `api`: the commit the git tag `web-v<version>` names, or null when there is no
- * such tag. Given, /version.json's commit must name the release commit or that tag's commit (`web: serving`);
+ * such tag. Given, /version.json's commit must name the release commit or that tag's commit (`web: serving`),
+ * or a commit `sameSiteAs` finds differs from the tag's commit only in check-only paths (issue 1878);
  * absent, any clean commit passes.
  */
 export function identityProblems(
   apiText: string | null, versionText: string | null, siteText: string | null, commit: string, ref: string = commit, scope: IdentityScope = "all",
   sameSite: (siteCommit: string) => boolean = () => false, webTagCommit?: (version: string) => string | null,
+  sameSiteAs: (siteCommit: string, other: string) => boolean = () => false,
 ): string[] {
   const siteOnly = scope === "site";
   const out: string[] = [];
@@ -93,7 +98,7 @@ export function identityProblems(
         const tag = `web-v${String(site.version)}`;
         const tagCommit = typeof site.version === "string" ? webTagCommit(site.version) : null;
         if (tagCommit === null) out.push(`/version.json commit is ${siteCommit}, which is not the release commit ${commit}, and there is no ${tag} tag whose commit it could name`);
-        else if (!tagCommit.startsWith(siteCommit)) out.push(`/version.json commit is ${siteCommit}, which names neither the release commit ${commit} nor ${tag}'s commit ${tagCommit}`);
+        else if (!tagCommit.startsWith(siteCommit) && !sameSiteAs(siteCommit, tagCommit)) out.push(`/version.json commit is ${siteCommit}, which names neither the release commit ${commit} nor ${tag}'s commit ${tagCommit}`);
       }
     } else if (site && !(hex && (commit.startsWith(siteCommit) || sameSite(siteCommit)))) {
       out.push(`/version.json commit is ${String(site.commit)}, which does not name ${commit} or a commit whose site tree equals it`);
@@ -165,7 +170,7 @@ async function main(): Promise<number> {
   const siteText = await get(`${origin}/version.json`);
   const problems = [
     ...("error" in mode ? [mode.error] : []),
-    ...identityProblems(apiText, versionText, siteText, commit, ref, scope, (siteCommit) => siteTreeMatches(siteCommit, commit), scope === "api" ? webTagCommitOf : undefined),
+    ...identityProblems(apiText, versionText, siteText, commit, ref, scope, (siteCommit) => siteTreeMatches(siteCommit, commit), scope === "api" ? webTagCommitOf : undefined, siteTreeMatches),
   ];
   mkdirSync(receiptDir, { recursive: true, mode: 0o700 });
   const file = join(receiptDir, "identity-check.json");
