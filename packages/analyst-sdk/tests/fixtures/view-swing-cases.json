@@ -1,0 +1,115 @@
+{
+  "model": {
+    "asof": "2026-11-16",
+    "assets": [
+      "crypto",
+      "us_equities",
+      "gold"
+    ],
+    "cov": [
+      [
+        0.26004675049075177,
+        0.024610885830400955,
+        0.03715880721199345
+      ],
+      [
+        0.024610885830400955,
+        0.01644140797761031,
+        0.0118083125891105
+      ],
+      [
+        0.03715880721199345,
+        0.0118083125891105,
+        0.08165231276678123
+      ]
+    ]
+  },
+  "cases": [
+    {
+      "name": "a view as the API serves it: fractions by bucket id",
+      "weights": [
+        {
+          "bucket": "conservative_defi_yield",
+          "weight": 0.46
+        },
+        {
+          "bucket": "protocol_tokens",
+          "weight": 0.06
+        },
+        {
+          "bucket": "real_world_assets",
+          "weight": 0.24
+        },
+        {
+          "bucket": "hard_assets",
+          "weight": 0.24
+        }
+      ],
+      "swing": 9.9
+    },
+    {
+      "name": "the targets in force 50 / 7 / 29 / 14, keyed by sleeve",
+      "weights": {
+        "conservative_defi_yield": 0.5,
+        "protocol_tokens": 0.07,
+        "real_world_assets": 0.29,
+        "hard_assets": 0.14
+      },
+      "swing": 8.3
+    },
+    {
+      "name": "percent weights that total 99.9 read as shares of their total",
+      "weights": {
+        "conservative_defi_yield": 45.9,
+        "protocol_tokens": 7,
+        "real_world_assets": 27,
+        "hard_assets": 20
+      },
+      "swing": 9.5
+    },
+    {
+      "name": "all in crypto",
+      "weights": {
+        "protocol_tokens": 1
+      },
+      "swing": 51
+    },
+    {
+      "name": "all in the risk-off sleeve, counted as cash",
+      "weights": {
+        "conservative_defi_yield": 1
+      },
+      "swing": 0
+    },
+    {
+      "name": "a zero weight on an uncovered sleeve is ignored",
+      "weights": {
+        "conservative_defi_yield": 0.6,
+        "protocol_tokens": 0.4,
+        "agent_tokens": 0
+      },
+      "swing": 20.4
+    },
+    {
+      "name": "a sleeve the covariance does not cover",
+      "weights": {
+        "conservative_defi_yield": 0.9,
+        "agent_tokens": 0.1
+      },
+      "swing": null
+    },
+    {
+      "name": "no weights",
+      "weights": [],
+      "swing": null
+    },
+    {
+      "name": "weights that total nothing",
+      "weights": {
+        "conservative_defi_yield": 0,
+        "protocol_tokens": 0
+      },
+      "swing": null
+    }
+  ]
+}

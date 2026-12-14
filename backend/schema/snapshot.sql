@@ -2929,6 +2929,7 @@ CREATE TABLE public.swarm_sessions (
     judging_outcome text,
     successor_session_id uuid,
     judging_duration_seconds integer,
+    view_swing jsonb,
     CONSTRAINT swarm_sessions_judge_mode_check CHECK (((judge_mode IS NULL) OR (judge_mode = ANY (ARRAY['off'::text, 'enforce'::text])))),
     CONSTRAINT swarm_sessions_judging_duration_seconds_check CHECK (((judging_duration_seconds IS NULL) OR (judging_duration_seconds > 0))),
     CONSTRAINT swarm_sessions_judging_outcome_check CHECK (((judging_outcome IS NULL) OR (judging_outcome = ANY (ARRAY['judged'::text, 'no_consensus'::text, 'not_judged'::text])))),
