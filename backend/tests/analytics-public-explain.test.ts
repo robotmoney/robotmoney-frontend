@@ -197,9 +197,9 @@ test("vintage members: the (vintage_id, source_value_version_id) index supplies 
 
 test("archive members chain step: the watermark is a vintage_id-bounded index scan, with no Seq Scan on the member table", async () => {
   // An early backup: nothing before it, its vintages the first ten. The step's
-  // parameters are (after, previous vintages watermark, vintages watermark, after, after).
+  // parameters are (after, previous vintages watermark, vintages watermark, after) (issue 1877).
   const [{ id }] = await fixtureDb<{ id: string }[]>`SELECT (min(id) + 9)::text AS id FROM analytics_data_vintages`;
-  for (const params of [[0, 0, Number(id), 0, 0], [0, 0, 0, 0, 0]]) {
+  for (const params of [[0, 0, Number(id), 0], [0, 0, 0, 0]]) {
     const nodes = await plan("src/analytics/store/public-archive-store:analytics_vintage_members.step", params);
     expect(nodes.filter((n) => n["Node Type"] === "Seq Scan" && n["Relation Name"] === "analytics_vintage_members")).toEqual([]);
     const bounded = nodes.filter(
