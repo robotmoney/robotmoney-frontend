@@ -225,6 +225,9 @@ export function camelSession(raw) {
     // later. sessionPhase() needs it: the deadline is the timestamp, not the
     // state (backend domain.ts:567).
     windowClosesAt: raw.windowClosesAt || raw.window_closes_at || null,
+    // While it collects, the analysts seated on it and those still to file
+    // (#1802); absent on every other state.
+    ...(Array.isArray(raw.seated) ? { seated: raw.seated, stillToFile: Array.isArray(raw.stillToFile) ? raw.stillToFile : [] } : {}),
   };
 }
 
@@ -1252,6 +1255,11 @@ export function registerStaticViews(Alpine) {
       return n ? `Judge · ${n}` : "Judge";
     },
     judgementLink() { const j = this.judgement(); return j?.id ? `/swarm/judgements/${encodeURIComponent(j.id)}` : null; },
+    // The judge's concerns that name this view (#1803), word for word.
+    concernsOnView() {
+      const rs = this.judgement()?.releaseSafety ?? this.rec()?.release_safety;
+      return tkJudge.concernsAbout(rs?.concerns, this.take?.memberId);
+    },
     swarmLean() { return this.sessionRaw ? this.lean(this.sessionRaw) : null; },
     signedViewsLine() {
       const n = Number(this.rec()?.quorum?.submitted);
@@ -1411,10 +1419,16 @@ export function registerStaticViews(Alpine) {
       const m = this.judgeMember();
       return m ? this.memberMark(m.keyFingerprint || m.id, m.name, size, m.avatar?.path, m.handle) : "";
     },
-    // The judge's concerns, word for word as recorded.
+    // The judge's concerns, word for word as recorded, each with the views
+    // it names (#1803), a way to each view.
     concerns() {
       return (Array.isArray(this.judgement?.releaseSafety?.concerns) ? this.judgement.releaseSafety.concerns : [])
-        .map(tkJudge.concernText).filter(Boolean);
+        .map((c) => {
+          const text = tkJudge.concernText(c);
+          const about = tkJudge.concernMembers(c).map((id) => ({ key: id, name: this.positionName({ member_id: id }), href: this.positionHref({ member_id: id }) }));
+          return about.length ? { text, about } : text;
+        })
+        .filter((c) => (typeof c === "string" ? c : c.text));
     },
     // The judgement, as the judgement part draws it on this page and the
     // session's (views/_parts.html, David 11 Dec 2026).

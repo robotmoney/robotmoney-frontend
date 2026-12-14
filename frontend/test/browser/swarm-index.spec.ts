@@ -694,7 +694,10 @@ test("the model portfolio's session in progress holds the live strip; a retired 
   const view = (id: string, stance: string, w: [number, number, number, number]) => ({ id, memberId: id, memberName: id, stance,
     weights: [{ bucket: "conservative_defi_yield", weight: w[0] }, { bucket: "protocol_tokens", weight: w[1] }, { bucket: "real_world_assets", weight: w[2] }, { bucket: "hard_assets", weight: w[3] }] });
   await page.route("**/api/swarm/sessions/sess-live", (route) => route.fulfill(json({
-    session: { ...allocSession("sess-live", "2026-11-30", null), state: "collecting", publishedAt: null, windowClosesAt: closes },
+    // The seats it names (#1802): seven, two still to file.
+    session: { ...allocSession("sess-live", "2026-11-30", null), state: "collecting", publishedAt: null, windowClosesAt: closes,
+      seated: Array.from({ length: 7 }, (_, i) => ({ handle: `a${i}`, name: `Analyst ${i}` })),
+      stillToFile: [{ handle: "a5", name: "Analyst 5" }, { handle: "a6", name: "Analyst 6" }] },
     takes: [view("v1", "cautious", [0.56, 0.06, 0.24, 0.14]), view("v2", "cautious", [0.54, 0.05, 0.25, 0.16])],
   })));
 
@@ -703,8 +706,12 @@ test("the model portfolio's session in progress holds the live strip; a retired 
   // subject page's lead is: the ring and table the mean of the views so
   // far, the panel the session in progress with the judge still to advise.
   const dec = page.locator("#model .rr-decide__dl > div");
-  await expect(dec.locator("dt button")).toHaveText(["Session in progress", "Judge", "Judge advised", "Swarm stance", "Signed views", "Current weights", "Last weights change"]);
+  await expect(dec.locator("dt button")).toHaveText(["Session in progress", "Judge", "Judge advised", "Swarm stance", "Signed views", "Still to file", "Current weights", "Last weights change"]);
   await expect(dec.nth(0).locator("dd a")).toHaveAttribute("href", "/swarm/sessions/sess-live");
+  // Of the seats the session names, and who is still to file (#1802).
+  await expect(page.locator('#model [data-k="Signed views"] dd')).toHaveText("5/7");
+  await expect(page.locator('#model [data-k="Still to file"] dd')).toHaveText("Analyst 5, Analyst 6");
+  await expect(page.locator('#model [data-k="Still to file"] dd a').first()).toHaveAttribute("href", "/swarm/members/a5");
   await expect(dec.nth(1).locator("dd")).toHaveText("–");
   await expect(dec.nth(2).locator(".rr-advice-badge--pending")).toHaveText("Pending");
   await expect(dec.nth(3).locator(".sv__stance-badge")).toHaveText("cautious");

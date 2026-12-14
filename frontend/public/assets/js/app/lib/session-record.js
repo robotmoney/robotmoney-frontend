@@ -19,7 +19,7 @@ import { holdsLine, holdsList, fmtDay, fmtDayShort, modelSession, targetRecord, 
 import { weightMap, turnover, recommendationTenths, meanOfViews } from "./swarm-average.js";
 import { mixRows } from "./mix-bars.js";
 import { weightDelta, changeLabel, changeClass, fmtPctTrim, diffScale, diffBarStyle } from "./weight-change.js";
-import { ADVICE_TIP, adviceCall, adviceOf, analystSeats, concernText, isJudge } from "./judgements.js";
+import { ADVICE_TIP, adviceCall, adviceOf, analystSeats, concernText, concernsAbout, heldOf, isJudge, sessionSeats } from "./judgements.js";
 import { SWARM_VIEW_TIP, ANALYST_STANCE_TIP } from "./stance.js";
 import { operatorName } from "./operator.js";
 import { quoteOf } from "./view-sections.js";
@@ -470,11 +470,22 @@ export function sessionRecord() {
       const seats = this.seatCount();
       return seats ? `${n}/${seats}` : String(n);
     },
+    // While it collects, the seats the session itself names (#1802), else
+    // the analysts active now.
     seatCount() {
       const self = /** @type {any} */ (this);
-      return this.isPublished()
-        ? analystSeats(self.session?.swarmRecommendation, self.members)
-        : (self.members || []).filter((/** @type {any} */ m) => !isJudge(m) && (m.status ?? "active") === "active").length;
+      if (this.isPublished()) return analystSeats(self.session?.swarmRecommendation, self.members);
+      const seats = sessionSeats(self.session);
+      if (seats) return Math.max(seats.seated.length, (self.takes || []).length);
+      return (self.members || []).filter((/** @type {any} */ m) => !isJudge(m) && (m.status ?? "active") === "active").length;
+    },
+    // The analysts seated on the session who have not filed yet, while it
+    // collects (#1802): each a way to its member page.
+    stillToFile() {
+      const self = /** @type {any} */ (this);
+      if (this.isPublished()) return [];
+      return (sessionSeats(self.session)?.still || [])
+        .map((m) => ({ key: m.handle, name: m.name, href: `/swarm/members/${encodeURIComponent(m.handle)}` }));
     },
     // The seal for the views together: verified when every one checks out.
     sealOk() { return (/** @type {any} */ (this).takes || []).every((/** @type {any} */ t) => t.verified); },
@@ -988,13 +999,15 @@ export function sessionRecord() {
           // Whether the view filed weights at all: an empty bar says so even
           // where no view did and the table has no sleeve columns (Aug 3).
           filed: Object.keys(weightMap(t.weights) || {}).length > 0,
+          // The judge's concerns that name this view (#1803).
+          concerns: concernsAbout(this.adviceRs()?.concerns, t.memberId),
           seal: partHelpers.seal(t, self, v.href || null), view: v.href ? { href: v.href } : null,
         };
       });
       const foot = this.tradeInFooter()
         ? { label: this.recName(), weights: this.footRows().map((/** @type {any} */ r) => ({ key: r.key, v: r.v, text: self.pctOf(r.v) })) }
         : null;
-      return { cols, rows, foot, empty: self.noViewsText() };
+      return { cols, rows, foot, empty: self.noViewsText(), concernCol: rows.some((/** @type {any} */ r) => r.concerns.length > 0) };
     },
     // The risk each view takes, as the spread part draws it (the deck's
     // slide 12, David 11 Dec 2026): each view's expected yearly swing against
@@ -1258,7 +1271,12 @@ export function sessionRecord() {
       else for (const r of h?.rows || []) w[r.bucket] = r.target;
       const lastChange = lastChangeLink(this.subjectList.map((/** @type {any} */ r) => modelSession(r)), at, w);
       if (!this.isPublished()) {
-        return partHelpers.decision({ state: partHelpers.decisionState(this.phaseNow()), judge: null, weights: "Unchanged", lastChange, cls: "sn__judgecol" });
+        return partHelpers.decision({ state: partHelpers.decisionState(this.phaseNow()), judge: null, weights: "Unchanged", still: this.stillToFile(), lastChange, cls: "sn__judgecol" });
+      }
+      // Held for too few signed views (#1805): no recommendation, no advice.
+      const held = heldOf(self.session?.swarmRecommendation);
+      if (held) {
+        return partHelpers.decision({ state: "held", cls: "sn__judgecol", judge: null, weights: "Unchanged", lastChange, notes: [{ text: `Held: ${held.submitted} of ${held.minimum} signed views.`, cls: "sn__thin" }] });
       }
       const j = self.judge();
       const by = self.session?.swarmRecommendation?.judge?.judged_by_member_id || self.session?.swarmRecommendation?.judge?.judged_by;

@@ -81,7 +81,7 @@
      the views it read beside it.
      it = { title, level?, by, call: { key, label } | null, rationale, noRationale,
             splits: [{ key, topic, named: [{ key, name, href }] }],
-            concerns: [string], cls?, teaser?: { href } }
+            concerns: [string | { text, about: [{ key, name, href }] }], cls?, teaser?: { href } }
      A section with nothing in it is left out, not announced (David, 11 Dec).
      `teaser` (the session page, David, 11 Dec): the rationale's first lines
      and the concerns, then the way to the whole judgement; no splits. -->
@@ -117,7 +117,7 @@
       <template x-if="it.concerns.length"><section class="sbj__memo-sec rr-jg__concerns">
         <p class="sbj__memo-sh" role="heading" :aria-level="(it.level || 2) + 1">The judge's concerns</p>
         <template x-if="it.concerns.length">
-          <ul class="sbj__rec-list"><template x-for="(c, i) in it.concerns" :key="i"><li x-text="c"></li></template></ul>
+          <ul class="sbj__rec-list"><template x-for="(c, i) in it.concerns" :key="i"><li><span x-text="typeof c === 'string' ? c : c.text"></span><template x-if="typeof c !== 'string' && c.about?.length"><span class="rr-jg__about" data-concern-about> About <template x-for="(m, k) in c.about" :key="m.key"><span><a class="rr-lnk" :href="m.href" x-text="m.name"></a><template x-if="k < c.about.length - 1"><span>, </span></template></span></template></span></template></li></template></ul>
         </template>
       </section></template>
       <template x-if="it.teaser?.href"><a class="rr-lnk rr-jg__more" :href="it.teaser.href" target="_blank" rel="noopener">Read judgement</a></template>
@@ -190,7 +190,7 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
      (Update, Hold or No judgement), held (too few signed views).
      A value of "" keeps its row, blank and hidden from assistive tech, while
      it is still to be known (the outcome waits on the subject's list).
-     it = { cls, rows: [{ k, tip, v?, href?, advice?, stance?, num?, dim? }],
+     it = { cls, rows: [{ k, tip, v?, href?, advice?, stance?, names?: [{ key, name, href }], num?, dim? }],
             notes: [{ text, cls? }], said?, link?: { href, label } } -->
 <template data-part="decision">
   <div class="rr-decide" :class="it.cls || ''">
@@ -198,7 +198,7 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
       <template x-for="r in it.rows" :key="r.k">
         <div :data-k="r.k">
           <dt><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false" x-text="r.k"></button><span class="rm-tip__bub" role="tooltip" x-text="r.tip"></span></span></dt>
-          <dd :class="[r.num ? 'rr-decide__num' : '', r.dim ? 'rr-dim' : '']"><template x-if="'advice' in r"><span x-part:advice="{ call: r.advice }"></span></template><template x-if="r.stance"><span x-part:stance="r.stance"></span></template><template x-if="r.href && r.v"><a class="rr-lnk" :href="r.href" x-text="r.v"></a></template><template x-if="!r.href && r.v != null && !('advice' in r) && !r.stance"><span :aria-hidden="r.v === '' ? 'true' : null" x-text="r.v"></span></template></dd>
+          <dd :class="[r.num ? 'rr-decide__num' : '', r.dim ? 'rr-dim' : '']"><template x-if="'advice' in r"><span x-part:advice="{ call: r.advice }"></span></template><template x-if="r.stance"><span x-part:stance="r.stance"></span></template><template x-if="r.names"><span class="rr-decide__names"><template x-for="(m, i) in r.names" :key="m.key"><span><a class="rr-lnk" :href="m.href" x-text="m.name"></a><template x-if="i < r.names.length - 1"><span>, </span></template></span></template></span></template><template x-if="r.href && r.v"><a class="rr-lnk" :href="r.href" x-text="r.v"></a></template><template x-if="!r.href && r.v != null && !('advice' in r) && !r.stance"><span :aria-hidden="r.v === '' ? 'true' : null" x-text="r.v"></span></template></dd>
         </div>
       </template>
     </dl>
@@ -349,6 +349,7 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
           <th scope="col" class="sn__mixhead"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Analyst recommendation</button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.signedWeights"></span></span></th>
           <th scope="col"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Stance</button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.stance"></span></span></th>
           <th scope="col" class="q sn__wide"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Self-rated confidence</button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.confidence"></span></span></th>
+          <template x-if="it.concernCol"><th scope="col" class="sn__concol"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Judge</button><span class="rm-tip__bub" role="tooltip" x-text="$parts.tips.concern"></span></span></th></template>
           <th scope="col" class="q"><span class="rr-sr">View</span></th>
         </tr>
       </thead>
@@ -369,11 +370,12 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
             <td class="sn__mixcell"><template x-if="it.cols.length && (r.weights || []).some((w) => w.v > 0)"><span class="rr-wbar" role="img" :aria-label="$parts.mixLabel(it.cols, r.weights)"><template x-for="g in $parts.mix(it.cols, r.weights)" :key="g.key"><span class="rr-wbar__s" data-mark="series" :style="`flex-grow:${g.v};background:${g.hue}`" :data-tip="g.tip"><b x-text="g.label"></b></span></template></span></template><template x-if="r.filed === false || (it.cols.length && !(r.weights || []).some((w) => w.v > 0))"><span class="rr-wbar rr-wbar--none"><span>No weights filed</span></span></template></td>
             <td class="sn__st"><template x-if="r.stance"><span x-part:stance="$parts.analystStance(r.stance)"></span></template></td>
             <td class="q sn__wide" x-text="r.confidence"></td>
+            <template x-if="it.concernCol"><td class="sn__concol"><template x-if="r.concerns.length"><span class="sv__stance-badge sn__concern" data-concern :title="r.concerns.join(' ')"><i aria-hidden="true"></i>Concern</span></template><template x-if="!r.concerns.length"><span class="rr-dim">–</span></template></td></template>
             <td class="q sn__read"><template x-if="r.view"><a class="rr-lnk" :href="r.view.href" :aria-label="r.view.aria || null" data-take-permalink target="_blank" rel="noopener">Read view</a></template></td>
           </tr>
         </template>
         <template x-if="!it.rows.length">
-          <tr><td class="rr-table__empty" colspan="5"><span class="rr-empty__t" x-text="it.empty"></span></td></tr>
+          <tr><td class="rr-table__empty" :colspan="it.concernCol ? 6 : 5"><span class="rr-empty__t" x-text="it.empty"></span></td></tr>
         </template>
       </tbody>
       <template x-if="it.foot && it.cols.length">
@@ -381,7 +383,7 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
           <tr>
             <th scope="row" x-text="it.foot.label"></th>
             <td class="sn__mixcell"><span class="rr-wbar" role="img" :aria-label="$parts.mixLabel(it.cols, it.foot.weights)"><template x-for="g in $parts.mix(it.cols, it.foot.weights)" :key="g.key"><span class="rr-wbar__s" data-mark="series" :style="`flex-grow:${g.v};background:${g.hue}`" :data-tip="g.tip"><b x-text="g.label"></b></span></template></span></td>
-            <td></td><td class="sn__wide"></td><td class="sn__read"></td>
+            <td></td><td class="sn__wide"></td><template x-if="it.concernCol"><td class="sn__concol"></td></template><td class="sn__read"></td>
           </tr>
         </tfoot>
       </template>

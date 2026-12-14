@@ -1019,3 +1019,51 @@ test("the judge of record names every judge it was drawn from", async ({ page })
   await expect(page.locator("#provenance > div", { hasText: "Judge of record" }).locator("dd"))
     .toHaveText("AllScale, drawn from 2 judgements filed: Themis and AllScale");
 });
+
+// A concern that names views (#1803, D102): the judgement page names them,
+// each a way to its view; the signed view it names lists it; the judge's
+// own page reads every concern as its words.
+const ABOUT_HOLD = {
+  release: "hold", thinly_supported: false, take_count: 3, min_takes: 3,
+  concerns: [
+    { text: "Athena's equity figure has no named source.", about: ["m-athena"] },
+    { text: "The takes do not address the brief's liquidity question.", about: "session" },
+  ],
+};
+const ABOUT_J = judgement({ releaseSafety: ABOUT_HOLD });
+
+test("a concern that names a view: the judgement page names it, its view lists it, and no concern prints as an object", async ({ page }) => {
+  const session = judgedSession(S1, THEMIS_BLOCK);
+  (session.swarmRecommendation as Record<string, unknown>).release_safety = ABOUT_HOLD;
+  await stub(page, {
+    "/api/swarm/judgements/41": ABOUT_J,
+    [`/api/swarm/sessions/${S1}`]: { session, takes: TAKES },
+    [`/api/swarm/sessions/${S1}/judgements`]: { judgements: [ABOUT_J] },
+    "/api/swarm/members": ROSTER,
+    "/api/swarm/takes/take-athena": {
+      sessionId: S1,
+      take: { id: "take-athena", member_id: "m-athena", member_handle: "athena", member_name: "Athena", stance: "constructive", confidence: 0.62, body: "ATHENA BODY", verified: true, archival: false, received_at: "2026-09-17T09:12:00Z" },
+      memo: null,
+      signer: { id: "m-athena", handle: "athena", name: "Athena", publicKeyFingerprint: "ab:cd" },
+    },
+    "/api/swarm/members/themis": ROSTER.members[5],
+    "/api/swarm/members/themis/judgements": { judgements: [ABOUT_J] },
+    "/api/swarm/subjects/robotmoney-allocation": { id: "robotmoney-allocation", name: "Robot Money Allocation", source: { type: "framework" } },
+  });
+
+  await page.goto("/swarm/judgements/41");
+  const items = page.locator(".rr-jg__concerns li");
+  await expect(items).toHaveCount(2);
+  await expect(items.nth(0)).toHaveText("Athena's equity figure has no named source. About Athena");
+  await expect(items.nth(0).locator("[data-concern-about] a")).toHaveText("Athena");
+  await expect(items.nth(1).locator("[data-concern-about]")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText("[object Object]");
+
+  await page.goto("/swarm/takes/take-athena");
+  await expect(page.locator("[data-view-concerns] li")).toHaveText(["Athena's equity figure has no named source."]);
+
+  await page.goto("/swarm/members/themis");
+  await expect(page.locator(".rr-jg__concerns li").first()).toBeVisible();
+  await expect(page.locator(".rr-jg__concerns li")).toHaveText(["Athena's equity figure has no named source.", "The takes do not address the brief's liquidity question."]);
+  await expect(page.locator("body")).not.toContainText("[object Object]");
+});

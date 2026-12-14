@@ -1112,7 +1112,7 @@ const served = (asOf: string, cdy: number, crypto: number, rwa: number, sessionI
 ] });
 async function mockPair(page: Page, opts: { cur?: unknown; prev?: unknown; gate?: Promise<void>; alone?: boolean; listWeights?: boolean; wide?: boolean;
   gap?: "null" | "unknown"; next?: boolean; allocation?: unknown; v0?: boolean; date?: string; seen?: string[]; regime?: string; names?: Record<string, string>;
-  listGate?: Promise<void>; prevArchived?: boolean; rationale?: string } = {}) {
+  listGate?: Promise<void>; prevArchived?: boolean; rationale?: string; rs?: unknown; held?: unknown } = {}) {
   const nm = (id: string, name: string) => opts.names?.[id] ?? name;
   const curDate = opts.date ?? "2026-11-30";
   await page.route("**/api/**", async (route) => {
@@ -1125,7 +1125,8 @@ async function mockPair(page: Page, opts: { cur?: unknown; prev?: unknown; gate?
           view("c", "Cy", "neutral", 0.5, w5(0.43, 0.04, 0.09, 0.29, 0.15)),
         ] }));
       }
-      const session = weightSession(CUR, curDate, opts.cur ?? w3(0.6, 0.1, 0.3));
+      const session = weightSession(CUR, curDate, opts.held ? null : opts.cur ?? w3(0.6, 0.1, 0.3), opts.rs);
+      if (opts.held) (session.swarmRecommendation as Record<string, unknown>).held = opts.held;
       if (opts.rationale) (session.swarmRecommendation as { rationale: string }).rationale = opts.rationale;
       if (opts.v0) {
         const { quorum: _q, stances: _s, release_safety: _r, judge: _j, ...rest } = session.swarmRecommendation as Record<string, unknown>;
@@ -1646,4 +1647,42 @@ test("the ring and the table are one explorer: a sleeve in focus recedes the oth
   await expect(mix.locator(".rr-x__group.is-open > tr").first()).toContainText("US equities");
   // The Difference column is the signed figure alone (David, 8 Dec 2026).
   await expect(mix.locator(".rm-dbar")).toHaveCount(0);
+});
+
+// A concern that names views (#1803, D102) marks those rows in the views
+// table, under a Judge column whose label says what the badge means; a
+// concern about the session marks none, and every concern reads as text.
+test("a judge's concern about a view marks that view's row, and every concern reads as its words", async ({ page }) => {
+  await mockPair(page, { rs: { release: "hold", concerns: [
+    { text: "Bo cites an equity figure with no source.", about: ["b"] },
+    { text: "The views agree on direction, not on size.", about: "session" },
+    "Thin on equity reasoning.",
+  ] } });
+  await page.goto(`/swarm/sessions/${CUR}`);
+  const table = viewsTable(page);
+  await expect(table.locator("thead th.sn__concol button")).toHaveText("Judge");
+  await expect(table.locator("thead th.sn__concol .rm-tip__bub")).toHaveText("A concern the judge raised about this view.");
+  await expect(table.locator('tr[data-view] [data-concern]')).toHaveCount(1);
+  await expect(table.locator("tbody tr").filter({ hasText: "Bo" }).locator("[data-concern]")).toHaveText("Concern");
+  await expect(table.locator("tbody tr").filter({ hasText: "Ana" }).locator("td.sn__concol")).toHaveText("–");
+  const jg = outcome(page).locator(".sn__judgement .rr-jg");
+  await expect(jg.locator(".rr-jg__concerns li")).toHaveText(["Bo cites an equity figure with no source.", "The views agree on direction, not on size.", "Thin on equity reasoning."]);
+  await expect(page.locator("body")).not.toContainText("[object Object]");
+});
+
+test("a session with no concern about a view has no Judge column", async ({ page }) => {
+  await mockPair(page);
+  await page.goto(`/swarm/sessions/${CUR}`);
+  await expect(viewsTable(page).locator("tbody tr").first()).toBeVisible();
+  await expect(viewsTable(page).locator(".sn__concol")).toHaveCount(0);
+});
+
+// A session held for too few views (#1805): the served count, no advice.
+test("a held session reads its served count and carries no advice", async ({ page }) => {
+  await mockPair(page, { held: { submitted: 2, minimum: 3 } });
+  await page.goto(`/swarm/sessions/${CUR}`);
+  const panel = outcome(page).locator(".rr-decide");
+  await expect(panel.locator(".rr-note")).toContainText(["Held: 2 of 3 signed views."]);
+  await expect(panel.locator('[data-k="Judge advised"] dd')).toHaveText("–");
+  await expect(panel.locator('[data-k="Current weights"] dd')).toHaveText("Unchanged");
 });

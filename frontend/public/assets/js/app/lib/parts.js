@@ -122,6 +122,8 @@ export const partHelpers = {
     pending: "The judge has not yet advised Update or Hold.",
     confidence: CONFIDENCE_TIP,
     signedViews: SIGNED_VIEWS_TIP,
+    stillToFile: "Analysts seated on this session who have not filed a signed view yet.",
+    concern: "A concern the judge raised about this view.",
     judge: "Every eligible judge answers; one answer filed on time is drawn at random.",
     currentWeights: "Whether this session changed the weights in force.",
     lastChange: "The day the weights in force were set.",
@@ -275,7 +277,7 @@ export const partHelpers = {
    *            state: "collecting" | "judging" | "published" | "held" | "closed",
    *            judge?: { name: string, href: string | null } | null,
    *            call?: { key: string, label: string } | null,
-   *            stance?: any, views?: string, weights?: string | null,
+   *            stance?: any, views?: string, still?: { key: string, name: string, href: string }[], weights?: string | null,
    *            lastChange?: { date: string, href: string | null } | null,
    *            notes?: { text: string, cls?: string }[], said?: any,
    *            judgementHref?: string | null, cls?: string }} o */
@@ -297,6 +299,8 @@ export const partHelpers = {
     else rows.push({ k: "Judge advised", tip: o.call ? t.advice : NO_JUDGEMENT_TIP, advice: o.call || null });
     if (o.stance) rows.push({ k: "Swarm stance", tip: t.swarmStance, stance: o.stance });
     if (o.views) rows.push({ k: "Signed views", tip: t.signedViews, v: o.views, num: true });
+    // While it collects, who is seated and has not filed (#1802).
+    if (pending && o.still?.length) rows.push({ k: "Still to file", tip: t.stillToFile, names: o.still });
     // "" keeps the row, blank, while the outcome is still to be known.
     if (o.weights != null) rows.push({ k: "Current weights", tip: t.currentWeights, v: pending ? "–" : o.weights, dim: pending });
     if (o.lastChange) rows.push({ k: "Last weights change", tip: t.lastChange, v: o.lastChange.date, href: o.lastChange.href });
