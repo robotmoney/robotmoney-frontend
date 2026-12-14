@@ -272,7 +272,12 @@ Method version: `track-record-v1`.
 - **Figures.** One value per calendar day from the start to the as-of day, the latest price day the archive holds. Each portfolio serves its cumulative return, annualised volatility (sample standard deviation of daily net returns times the square root of 365), largest drawdown, Sharpe ratio against 3-month T-bills (section 5.4, excess basis), summed one-sided turnover, rebalance count, the weight sets it moved to, its as-of date and the method version.
 - **Reproducibility.** The figures are recomputed at each read from published sessions, judgements, the target change record and the price archive, with no stored result. `trackRecordSeries` (`packages/analyst-sdk/src/analyze/track-record.ts`) runs `simulatePortfolio` and `periodStats`; it is a pure function, so the same inputs give the same figures.
 
-The targets-in-force series itself, with its S&P 500 and T-bill benchmarks, is issue 1812.
+**Targets in force and benchmarks (issue 1812).** The same answer serves `targetsInForce`, the model portfolio's targets in force as a paper portfolio, and `benchmarks`, two held series over the same days.
+
+- **Targets in force.** It starts at 100 on 4 Nov 2026 on the targets in force that day, as above. It moves to each later entry of `allocation_target_changes` from the day it takes effect (its `effective_date`, up to the as-of day): the book trades to the new targets at that day's close, so every value before that day is on the old targets and the next day's return is the first on the new ones. It serves the figures above, its targets by effective date, and its cumulative return over the last month, the last three months and since the start.
+- **Benchmarks.** `benchmarks.sp500` holds the S&P 500 and `benchmarks.tbills` holds 3-month T-bills (`fred:DTB3`, discount basis), each from 100 on 4 Nov 2026 over the same days. Each serves the same three window returns.
+- **Windows.** One month and three months are calendar months before the as-of day, the day of the month clamped to the earlier month's length. A window that opens before 4 Nov 2026 is null.
+- **Method.** The answer states its as-of date, its rebalance frequency (`rebalanceFrequency`, `daily`: each series holds its target weights every day and pays the cost only when the targets change) and its cost per trade (`costBps`, 10 bps per D94). `targetsInForceSeries` and `trackRecordBenchmarks` in the SDK compute both, through `trackRecordSeries`.
 
 ## 6. Reproducibility
 
