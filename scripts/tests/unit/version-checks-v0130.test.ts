@@ -16,7 +16,7 @@ import judgeConcerns, { concernProblem, siteProblems, storedProblems, WEB_VERSIO
 import memberHoldings, { holdingsProblems } from "../../release/version-checks/v0.13.0/member-holdings.ts";
 import modelPortfolioOnly, { OPERATOR_NOTES, portfolioProblems, type PortfolioRead } from "../../release/version-checks/v0.13.0/model-portfolio-only.ts";
 import paperTrackRecord, { trackRecordProblems } from "../../release/version-checks/v0.13.0/paper-track-record.ts";
-import vaultRoutes, { dbProblems, FUND, historyProblems, QUEUE, rebalancesProblems, vaultProblems } from "../../release/version-checks/v0.13.0/vault-routes.ts";
+import vaultRoutes, { dbProblems, FUND, historyProblems, QUEUE, rebalancesProblems, routesProblems, vaultProblems } from "../../release/version-checks/v0.13.0/vault-routes.ts";
 import { BASE_TAG, INTERIM_VERSION, interimDiffProblems, parseDiff, READER_FILE } from "../../release/version-checks/v0.13.0/interim-concern-text.ts";
 import { NO_REGIME_ASOF } from "../../release/analytics-load-check.ts";
 import { loadReleaseRunbook, loadTemplate, READY_STEPS, sideBySideProblems } from "../../release/runbook.ts";
@@ -31,6 +31,8 @@ interface Fixture {
   db?: (text: string) => unknown[];
   commit?: string;
   receiptDir?: string;
+  /** The api container's environment lines; absent: docker answers nothing (no container). */
+  apiEnv?: string[];
 }
 /** A VersionCheckContext whose reads answer from the fixture: HTTP by path (the query string dropped), SQL by a matcher. */
 function ctxOf(f: Fixture): VersionCheckContext {
@@ -44,7 +46,10 @@ function ctxOf(f: Fixture): VersionCheckContext {
     async http(path) {
       return f.http?.[path.split("?")[0]!] ?? { status: 404, text: "" };
     },
-    docker: () => ({ code: 1, stdout: "", stderr: "no docker" }),
+    docker: (args) => {
+      if (f.apiEnv === undefined) return { code: 1, stdout: "", stderr: "no docker" };
+      return args[0] === "ps" ? { code: 0, stdout: "abc123\n", stderr: "" } : { code: 0, stdout: `${f.apiEnv.join("\n")}\n`, stderr: "" };
+    },
     hostOrigin: async (port) => `http://127.0.0.1:${port}`,
     project: () => "rm_smoke_stack_fixture",
   };
@@ -244,15 +249,16 @@ describe("Q45-vault-routes/C33-vault-routes (PRs 1842, 1845, 1852, 1854, 1856)",
     ["public.flow_vault_samples'", [{ name: "flow_vault_samples_immutable", enabled: "A" }, { name: "flow_vault_samples_immutable_row", enabled: "A" }]],
   ]);
   const http = { "/api/public/flow/vault": vault, "/api/public/flow/vault/rebalances": rebalances, "/api/public/flow/vault/history": history };
-  test("exit 0: rmFUND in the subject and schedules, the feed, the rebalances and the daily history", async () => {
-    const r = await vaultRoutes(ctxOf({ db, http }));
+  const KEYS = ["FLOW_QUEUE_ADDRESS=0xbb414d15", "FLOW_FUND_ADDRESS=0xb2c17a38"];
+  test("exit 0 with both FLOW keys: rmFUND in the subject and schedules, the feed, the rebalances and the daily history", async () => {
+    const r = await vaultRoutes(ctxOf({ db, http, apiEnv: KEYS }));
     expect(r.problems).toEqual([]);
     expect(exitOf(r)).toBe(0);
   });
-  test("exit 1: an unconfigured index, the rmUSDC subject, a disabled schedule, a feed before PRs 1845 and 1856, and out-of-order lists", async () => {
-    const off = await vaultRoutes(ctxOf({ db, http: { ...http, "/api/public/flow/vault": { status: 404, text: "" } } }));
+  test("exit 1: an unconfigured answer with the keys set, the rmUSDC subject, a disabled schedule, a feed before PRs 1845 and 1856, and out-of-order lists", async () => {
+    const off = await vaultRoutes(ctxOf({ db, http: { ...http, "/api/public/flow/vault": { status: 404, text: "" } }, apiEnv: KEYS }));
     expect(exitOf(off)).toBe(1);
-    expect(off.problems.join()).toContain("not configured");
+    expect(off.problems.join()).toContain("with both FLOW keys set");
     const p = dbProblems({ ledger: LEDGER.map((l) => l.name), subject: { wallets: [{ address: "0x4f835c9f00000000000000000000000000000000" }], source: { type: "vault_tvl" } }, schedules: { "flow.index": false }, sampleTriggers: {} }).join();
     for (const s of ["rmFUND fund", "rmFUND queue", "not the flow vault feed", "flow.index schedule is disabled", "no flow.vault_sample", "flow_vault_samples_immutable on"]) expect(p, s).toContain(s);
     const old = vaultProblems(json({ vault: { holdings: [{ index: 0 }] }, state: {} })).join();
@@ -260,6 +266,36 @@ describe("Q45-vault-routes/C33-vault-routes (PRs 1842, 1845, 1852, 1854, 1856)",
     expect(rebalancesProblems(json({ rebalances: [{ id: "r1", openedAt: "2026-12-10", status: "settled", legs: [] }, { id: "r2", openedAt: "2026-12-12", status: "open", legs: [] }] })).join()).toContain("newest first");
     expect(historyProblems(json({ days: [{ date: "2026-12-12", price: 1, nav: 1, weights: {} }, { date: "2026-12-11", price: 1, nav: 1, weights: {} }] })).join()).toContain("oldest first");
     expect(historyProblems({ status: 503, text: "" }).join()).toContain("503");
+  });
+
+  // Issue 1860: production has no FLOW_* keys (owner, 2026-11-19, issue 1693). Stage run 20261213T234028Z read this.
+  const dormant = json({ schemaVersion: 1, enabled: false, error: "flow feature is not enabled" }, 404);
+  const idleHttp = { "/api/public/flow/vault": dormant, "/api/public/flow/vault/rebalances": dormant, "/api/public/flow/vault/history": dormant };
+  const prodDb = sql([
+    ["FROM schema_migrations", LEDGER],
+    ["FROM swarm_subjects", [{ wallets: [{ address: FUND, vault: "rmfund" }, { address: QUEUE }], source: { feed: "/api/public/flow/vault" } }]],
+    ["FROM job_schedules", [{ kind: "flow.vault_sample", enabled: true }]],
+    ["public.flow_vault_samples'", [{ name: "flow_vault_samples_immutable", enabled: "A" }, { name: "flow_vault_samples_immutable_row", enabled: "A" }]],
+  ]);
+  test("exit 0 without the FLOW keys: a production-shaped database with no flow.index row, and every data route the dormant 404", async () => {
+    const r = await vaultRoutes(ctxOf({ db: prodDb, http: idleHttp, apiEnv: ["PORT=3000"] }));
+    expect(r.problems).toEqual([]);
+    expect(r.found).toMatchObject({ configured: false });
+    // A flow.index row that exists is enabled by 0138, keys or not.
+    expect(exitOf(await vaultRoutes(ctxOf({ db, http: idleHttp, apiEnv: ["FLOW_QUEUE_ADDRESS=0xbb", "FLOW_FUND_ADDRESS="] })))).toBe(0);
+  });
+  test("exit 1 without the FLOW keys: a served route, another 404 body, a disabled flow.index row, a missing flow.vault_sample, or an unread container", async () => {
+    const served = await vaultRoutes(ctxOf({ db: prodDb, http: { ...idleHttp, "/api/public/flow/vault": vault }, apiEnv: [] }));
+    expect(served.problems).toEqual(["GET /api/public/flow/vault answered 200 with the FLOW keys unset, not the dormant 404"]);
+    const other = await vaultRoutes(ctxOf({ db: prodDb, http: { ...idleHttp, "/api/public/flow/vault/history": { status: 404, text: "Not Found" } }, apiEnv: [] }));
+    expect(other.problems.join()).toContain("GET /api/public/flow/vault/history answered 404 but not the dormant body");
+    const read = { ledger: LEDGER.map((l) => l.name), subject: null, schedules: { "flow.index": false }, sampleTriggers: { flow_vault_samples_immutable: "A", flow_vault_samples_immutable_row: "A" } };
+    const p = dbProblems(read, false).join();
+    expect(p).toContain("flow.index schedule is disabled");
+    expect(p).toContain("no flow.vault_sample");
+    expect(dbProblems({ ...read, schedules: { "flow.vault_sample": true } }, false)).toEqual([]);
+    expect(dbProblems({ ...read, schedules: { "flow.vault_sample": true } }, true)).toEqual(["job_schedules holds no flow.index schedule"]);
+    expect(routesProblems({ ...read, schedules: { "flow.vault_sample": true } }, null, dormant, dormant, dormant).join()).toContain("could not be read");
   });
 });
 
