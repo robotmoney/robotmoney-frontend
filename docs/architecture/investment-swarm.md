@@ -184,6 +184,22 @@ and records `judged` only as its outcome ([D71](../decisions.md#d71), §9.7).
   nor the standing check R8.i reports it. The judging outcome is decided as
   before and is independent of the hold. Sessions published before this rule
   are served unchanged; nothing relabels them.
+- **A published session stores its swing** (issue 1834). When finalize
+  publishes a session, it stores in `swarm_sessions.view_swing` (migration
+  0146) the expected yearly swing of each view's weights (keyed by take id),
+  of the weights in force (the targets the session's brief handed its
+  analysts) and of the swarm recommendation, with the covariance's date. The
+  figure is sqrt(wᵀΣw) in percent to a tenth (the SDK's `yearlySwing`, the
+  same arithmetic as the page's `view-risk.js`), Σ the annualised 1-year
+  covariance (`covariance_1y`) of crypto, US equities and gold of the newest
+  `portfolio_backtests` artifact dated on or before the session's day; the
+  risk-off sleeve counts as cash. A view with no weights, or holding a sleeve
+  the covariance does not cover, has no figure; a held session's
+  recommendation has none. With no artifact on or before the day, the session
+  stores no figures and a null covariance date, never a later day's. The
+  figures commit with the publication and never change; the session reads
+  serve them as `viewSwing`. Sessions published before 0146 have none: nothing
+  is backfilled from today's data.
 - **The model portfolio follows the judge** (issue 1813). When finalize
   publishes a `robotmoney-allocation` session whose drawn judgement advises
   Update (`release_safety.release` is `safe`), the targets in force

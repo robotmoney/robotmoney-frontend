@@ -146,7 +146,8 @@
     "0142_allocation_bucket_switch_date.sql",
     "0143_flow_vault_samples.sql",
     "0144_model_portfolio_operator_notes.sql",
-    "0145_lobster_coins_liquidity.sql"
+    "0145_lobster_coins_liquidity.sql",
+    "0146_swarm_session_view_swing.sql"
   ],
   "exclusions": {
     "roles": [
@@ -159,7 +160,7 @@
       "plpgsql"
     ]
   },
-  "contentHash": "a6cb1f699608e573c26bda5ae6b1b91b61b2bb771637d59d98820575125650fc",
+  "contentHash": "421de79332161c4c04ac81e2c76006572a4c3f00ec6dc42b4e4de69e0a1c03c0",
   "fingerprint": {
     "column public.admin_credential.claimed_at": {
       "type": "timestamp with time zone",
@@ -3201,6 +3202,10 @@
       "type": "integer",
       "notnull": "yes",
       "default": "1"
+    },
+    "column public.swarm_sessions.view_swing": {
+      "type": "jsonb",
+      "notnull": "no"
     },
     "column public.swarm_sessions.window_closes_at": {
       "type": "timestamp with time zone",
