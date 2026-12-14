@@ -1005,7 +1005,7 @@ steps:
     host: "target"
     phase: "qa"
     added: "v0.13.0"
-    description: "The flow health route reports keeper liveness (PR 1844, issue 1825): GET /api/public/flow/health answers 200 or 503 with a settlement block (status ok, late or unknown, lastSettledAt and oldestOpenRequestAt an ISO time or null, graceSeconds a positive integer); late passes, it is the keeper's state. Reads only"
+    description: "The flow health route reports keeper liveness (PR 1844, issue 1825), read against the api container's FLOW keys (issue 1860; production has none, owner 2026-11-19, issue 1693): without FLOW_QUEUE_ADDRESS and FLOW_FUND_ADDRESS GET /api/public/flow/health answers exactly 200 idle, enabled false, reason flow index is not configured, and no settlement block; with both it answers 200 or 503 with a settlement block (status ok, late or unknown, lastSettledAt and oldestOpenRequestAt an ISO time or null, graceSeconds a positive integer), late passes, it is the keeper's state, and idle is a problem. Reads only"
     cmds:
       - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "flow-settlement", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
     expectExit: 0
@@ -1893,7 +1893,7 @@ steps:
     host: "target"
     phase: "cutover"
     added: "v0.13.0"
-    description: "The flow health route reports keeper liveness (PR 1844, issue 1825): GET /api/public/flow/health answers 200 or 503 with a settlement block (status ok, late or unknown, lastSettledAt and oldestOpenRequestAt an ISO time or null, graceSeconds a positive integer); late passes, it is the keeper's state. Reads only"
+    description: "The flow health route reports keeper liveness (PR 1844, issue 1825), read against the api container's FLOW keys (issue 1860; production has none, owner 2026-11-19, issue 1693): without FLOW_QUEUE_ADDRESS and FLOW_FUND_ADDRESS GET /api/public/flow/health answers exactly 200 idle, enabled false, reason flow index is not configured, and no settlement block; with both it answers 200 or 503 with a settlement block (status ok, late or unknown, lastSettledAt and oldestOpenRequestAt an ISO time or null, graceSeconds a positive integer), late passes, it is the keeper's state, and idle is a problem. Reads only"
     cmds:
       - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "flow-settlement", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
     expectExit: 0
