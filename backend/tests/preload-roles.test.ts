@@ -193,6 +193,7 @@ describe("the cluster superuser is reached only by a pinned list of files", () =
     "prod-baseline.test.ts",
     "prune-command.test.ts",
     "public-archive-step-plans.test.ts",
+    "public-archive-record-build-1877.test.ts", // creates and resets pg_stat_statements, an untrusted extension, to read the build's slowest statement (issue 1877)
     "rm-worker-retired.test.ts", // sets rm_worker's password to log in as it (issue 1034)
     "role-passwords.test.ts",
     "runtime-delete-revoked.test.ts",
