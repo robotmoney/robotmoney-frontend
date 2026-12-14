@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { TRACK_RECORD_COST_BPS, TRACK_RECORD_METHOD_VERSION, TRACK_RECORD_START } from "../../../packages/analyst-sdk/src/analyze/track-record.ts";
+import { TRACK_RECORD_COST_BPS, TRACK_RECORD_METHOD_VERSION, TRACK_RECORD_REBALANCE_FREQUENCY, TRACK_RECORD_START } from "../../../packages/analyst-sdk/src/analyze/track-record.ts";
 
 const backend = readFileSync(join(import.meta.dir, "../../../backend/src/analytics/report/track-record.ts"), "utf8");
 const doc = readFileSync(join(import.meta.dir, "../../../docs/technical/analytics-requirements.md"), "utf8");
@@ -35,7 +35,16 @@ describe("analytics requirements section 5.8, the paper track record", () => {
     expect(TRACK_RECORD_METHOD_VERSION).toBe("track-record-v1");
     // The backend serves the SDK's constant on the response and on each portfolio, and defines no version of its own.
     expect(backend).toMatch(/TRACK_RECORD_METHOD_VERSION,[\s\S]*from "\.\.\/\.\.\/\.\.\/\.\.\/packages\/analyst-sdk\/src\/analyze\/track-record\.ts"/);
-    expect(backend.match(/methodVersion: TRACK_RECORD_METHOD_VERSION/g)?.length).toBe(2);
+    expect(backend.match(/methodVersion: TRACK_RECORD_METHOD_VERSION/g)?.length).toBe(3);
     expect(backend).not.toMatch(/track-record-v\d/);
+  });
+
+  test("issue 1812: it names the targets-in-force series, its benchmarks, the windows and the daily rebalance the backend serves", () => {
+    for (const name of ["`targetsInForce`", "`benchmarks.sp500`", "`benchmarks.tbills`", "`allocation_target_changes`", "`rebalanceFrequency`", "`costBps`", "`targetsInForceSeries`", "`trackRecordBenchmarks`"]) expect(section).toContain(name);
+    expect(TRACK_RECORD_REBALANCE_FREQUENCY).toBe("daily");
+    expect(section).toContain(`\`${TRACK_RECORD_REBALANCE_FREQUENCY}\``);
+    expect(backend).toContain("rebalanceFrequency: TRACK_RECORD_REBALANCE_FREQUENCY");
+    expect(backend).toContain("targetsInForceSeries(");
+    expect(backend).toContain("trackRecordBenchmarks(");
   });
 });

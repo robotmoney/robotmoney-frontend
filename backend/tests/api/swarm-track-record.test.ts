@@ -162,3 +162,82 @@ test("two calls over the same fixture return byte-identical JSON", async () => {
   const b = (await get()).text;
   expect(b).toBe(a);
 });
+
+// Issue 1812: the targets in force themselves, with the S&P 500 and 3-month
+// T-bill benchmarks over the same days.
+
+/** Apply a new set of targets in force, effective on `asof`: the trigger records the change. */
+async function applyTargets(asof: string, weights: Record<string, number>) {
+  await sql.begin(async (tx) => {
+    await tx`SELECT set_config('rm.target_change_signer', 'test', true)`;
+    const buckets = Object.entries(weights).map(([id, target_weight]) => ({ id, name: id, target_weight }));
+    await tx`UPDATE allocation_framework SET asof = ${asof}::date, buckets = ${tx.json(buckets as any)} WHERE id = 1`;
+  });
+}
+
+test("issue 1812: the targets in force serve one value per day from 2026-11-04 to the as-of day, the first being 100, and the benchmarks cover the same days", async () => {
+  await seed();
+  const body = (await get()).body as SwarmTrackRecordResponse;
+  const tif = body.targetsInForce;
+  expect(tif.values[0]).toEqual({ date: "2026-11-04", value: 100 });
+  expect(tif.values.map((v) => v.date)).toEqual(days("2026-11-04", body.asof));
+  expect(tif.targets).toEqual([{ date: "2026-11-04", weights: IN_FORCE }]);
+  expect(tif.rebalances).toBe(0);
+  for (const b of [body.benchmarks.sp500, body.benchmarks.tbills]) {
+    expect(b.values.map((v) => v.date)).toEqual(tif.values.map((v) => v.date));
+    expect(b.values[0]!.value).toBe(100);
+  }
+  // S&P 500 is 6000 + 10 a day from 20 Oct: 6150 on 4 Nov, 6230 on 12 Nov.
+  expect(body.benchmarks.sp500.values.at(-1)!.value).toBeCloseTo((100 * 6230) / 6150, 9);
+  for (const k of ["cumulativeReturn", "annualisedVolatility", "maxDrawdown", "sharpe"] as const) expect(Number.isFinite(tif[k] as number)).toBe(true);
+  // Nine days of history: no one-month or three-month window yet, only since the start.
+  for (const r of [tif.returns, body.benchmarks.sp500.returns, body.benchmarks.tbills.returns]) {
+    expect(r.oneMonth).toBeNull();
+    expect(r.threeMonths).toBeNull();
+    expect(typeof r.sinceStart).toBe("number");
+  }
+  expect(tif.returns.sinceStart).toBeCloseTo(tif.cumulativeReturn!, 12);
+});
+
+test("issue 1812: a target change applied on 8 Nov values on the new targets from 8 Nov's close and on the old targets before it", async () => {
+  await seed();
+  const before = (await get()).body as SwarmTrackRecordResponse;
+  const NEW = { real_world_assets: 1 };
+  await applyTargets("2026-11-08", NEW);
+  const after = (await get()).body as SwarmTrackRecordResponse;
+  const tif = after.targetsInForce;
+  expect(tif.targets).toEqual([{ date: "2026-11-04", weights: IN_FORCE }, { date: "2026-11-08", weights: NEW }]);
+  expect(tif.rebalances).toBe(1);
+  // Every value before the effective day is the old targets' value.
+  expect(tif.values.filter((v) => v.date < "2026-11-08")).toEqual(before.targetsInForce.values.filter((v) => v.date < "2026-11-08"));
+  expect(tif.values.find((v) => v.date === "2026-11-08")!.value).not.toBe(before.targetsInForce.values.find((v) => v.date === "2026-11-08")!.value);
+  // From 9 Nov each day earns the S&P 500's return alone (6000 + 10 a day from 20 Oct).
+  const at = (d: string) => tif.values.find((v) => v.date === d)!.value;
+  for (const [d, prev, i] of [["2026-11-09", "2026-11-08", 20], ["2026-11-12", "2026-11-11", 23]] as const) {
+    expect(at(d) / at(prev)).toBeCloseTo((6000 + 10 * i) / (6000 + 10 * (i - 1)), 12);
+  }
+  // The swarm-average portfolios and the benchmarks do not move.
+  expect(after.portfolios).toEqual(before.portfolios);
+  expect(after.benchmarks).toEqual(before.benchmarks);
+});
+
+test("issue 1812: the answer states its as-of date, daily rebalancing and 10 bps per trade", async () => {
+  await seed();
+  const body = (await get()).body as SwarmTrackRecordResponse;
+  expect(body.asof).toBe("2026-11-12");
+  expect(body.targetsInForce.asof).toBe("2026-11-12");
+  expect(body.targetsInForce.methodVersion).toBe(TRACK_RECORD_METHOD_VERSION);
+  expect(body.rebalanceFrequency).toBe("daily");
+  expect(body.costBps).toBe(10);
+});
+
+test("issue 1812: the read answers 200 with no credentials", async () => {
+  await seed();
+  const url = `http://localhost${ROUTES.swarm.subjectTrackRecord.replace(":id", SUBJECT)}`;
+  const req = new Request(url);
+  expect(req.headers.get("authorization")).toBeNull();
+  expect(req.headers.get("cookie")).toBeNull();
+  const r = (await handleSwarm(req, new URL(url))) as { status: number; body: SwarmTrackRecordResponse };
+  expect(r.status).toBe(200);
+  expect(r.body.targetsInForce.values.length).toBeGreaterThan(0);
+});

@@ -929,7 +929,44 @@ export interface SwarmTrackRecordResponse {
   costBps: number;
   /** The value each series starts at (100). */
   base: number;
+  /** How often each series trades back to its targets: `daily` (issue 1812). */
+  rebalanceFrequency: "daily";
   portfolios: SwarmTrackRecordPortfolio[];
+  /** The targets in force from 100 on `start`, moving to each applied target change from the day it takes effect (issue 1812). */
+  targetsInForce: SwarmTrackRecordTargetsInForce;
+  /** Held benchmarks over the same days as `targetsInForce`, each from 100 on `start` (issue 1812). */
+  benchmarks: { sp500: SwarmTrackRecordBenchmark; tbills: SwarmTrackRecordBenchmark };
+}
+
+/** Cumulative returns ending on `asof`, as fractions. A window that opens before `start` is null. */
+export interface SwarmTrackRecordWindowReturns {
+  oneMonth: number | null;
+  threeMonths: number | null;
+  sinceStart: number | null;
+}
+
+/** The model portfolio's targets in force as a paper portfolio (issue 1812). */
+export interface SwarmTrackRecordTargetsInForce {
+  asof: string;
+  methodVersion: string;
+  /** One value per calendar day from `start` to `asof`, the first being 100. */
+  values: { date: string; value: number }[];
+  /** Fractions, as on SwarmTrackRecordPortfolio. `sharpe` is against 3-month T-bills. */
+  cumulativeReturn: number | null;
+  annualisedVolatility: number | null;
+  maxDrawdown: number | null;
+  sharpe: number | null;
+  turnover: number;
+  rebalances: number;
+  returns: SwarmTrackRecordWindowReturns;
+  /** The starting targets on `start`, then each applied change by the day it took effect. Sleeve id to fraction. */
+  targets: { date: string; weights: Record<string, number> }[];
+}
+
+/** A benchmark held from 100 on `start`: the S&P 500 or 3-month T-bills (issue 1812). */
+export interface SwarmTrackRecordBenchmark {
+  values: { date: string; value: number }[];
+  returns: SwarmTrackRecordWindowReturns;
 }
 
 export interface SwarmTrackRecordPortfolio {
