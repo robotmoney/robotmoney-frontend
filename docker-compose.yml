@@ -93,10 +93,14 @@
 # 10m x 3 per container: enough history to see a crash loop develop across
 # several restarts, capped at ~30MB x 6 services. Applied to EVERY service —
 # a service without it silently keeps the unbounded default.
-# The three attribution stamps, once. website-server's container carries only
-# these (issue 1878): a rolling boot never recreates website-server, and it
-# refuses when that service's compose configuration (its config hash) changes,
-# so the owner label below stays off its container. Its image build carries it.
+# The three attribution stamps, once. website-server's container, the volumes
+# and the default network carry only these (issue 1878): a standing stack keeps
+# all three across a rolling boot, and compose recreates any of them whose
+# labels change. website-server would be recreated (the rolling boot refuses),
+# the network cannot be removed while participants hold it (the api is stopped
+# and the boot fails), and a volume asks to be recreated (declined: the boot
+# fails). So the owner label below stays off them. Images and the replaced
+# services' containers carry it.
 x-site-labels: &site-labels
   robotmoney.smoke.project: ${SMOKE_PROJECT:-}
   robotmoney.env: ${RM_STACK_ENV_CLASS:-}
@@ -827,10 +831,10 @@ services:
 volumes:
   csvb_backup_clone:
     labels:
-      <<: *smoke-labels
+      <<: *site-labels
   pgdata:
     labels:
-      <<: *smoke-labels
+      <<: *site-labels
       robotmoney.smoke: "1"
 
 # A Compose network can outlive every container when a run is interrupted after
@@ -839,5 +843,5 @@ volumes:
 networks:
   default:
     labels:
-      <<: *smoke-labels
+      <<: *site-labels
       robotmoney.smoke.network: "1"

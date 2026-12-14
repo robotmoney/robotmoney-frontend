@@ -144,11 +144,13 @@ describe("an integration boot through smoke-boot-harness", () => {
       const made = byLabel(projectLabel);
       expect(made.images.length).toBeGreaterThan(0);
       expect(made.networks.length).toBeGreaterThan(0);
-      // The owner label is on what the boot created: container, network, images (and a volume when one exists).
+      // The owner label is on the containers and images the boot created. The network and any volume carry only the
+      // project stamps (issue 1878): compose recreates a network or volume whose labels change, which a standing
+      // stack's rolling boot cannot do, so they are found and removed by the project label below.
       expect(labelsOf("container", id)[OWNER_LABEL]).toBe(child.owner);
-      for (const n of made.networks) expect(labelsOf("network", n)[OWNER_LABEL]).toBe(child.owner);
       for (const i of made.images) expect(labelsOf("image", i)[OWNER_LABEL]).toBe(child.owner);
-      for (const v of made.volumes) expect(labelsOf("volume", v)[OWNER_LABEL]).toBe(child.owner);
+      for (const n of made.networks) expect(labelsOf("network", n)[OWNER_LABEL]).toBeUndefined();
+      for (const v of made.volumes) expect(labelsOf("volume", v)[OWNER_LABEL]).toBeUndefined();
 
       child.proc.kill("SIGTERM");
       expect(await child.done()).toBe(143);
