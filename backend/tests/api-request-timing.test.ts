@@ -138,6 +138,11 @@ test("a db_saturated log names the gate that refused: a pool, or a pipeline toke
   }
   // Any other database failure keeps the old prefix.
   expect(dbFailureLogPrefix(503, "/api/x", Object.assign(new Error("cancel"), { code: "57014" }))).toBe("api error (503 /api/x):");
+  // An unreachable database names the driver's error code, not bun's source
+  // excerpt (issue 1872): the 2026-12-13T07:10:44Z production connect timeout.
+  const timedOut = Object.assign(new Error("write CONNECT_TIMEOUT db:25060"), { code: "CONNECT_TIMEOUT" });
+  expect(dbFailureLogPrefix(503, "/api/swarm/participants/pending", timedOut)).toBe("api error (503 /api/swarm/participants/pending) CONNECT_TIMEOUT:");
+  expect(dbFailureLogPrefix(503, "/api/x", Object.assign(new Error("reset"), { code: "ECONNRESET" }))).toBe("api error (503 /api/x) ECONNRESET:");
   // The router logs through it.
   const src = readFileSync(join(import.meta.dir, "../src/api/index.ts"), "utf8");
   expect(src).toContain("console.error(dbFailureLogPrefix(failure.status, pathname, err), err);");

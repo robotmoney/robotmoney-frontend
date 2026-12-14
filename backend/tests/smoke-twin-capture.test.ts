@@ -22,8 +22,9 @@ import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import postgres from "postgres";
-import { POSTGRES_IMAGE } from "../../scripts/lib/postgres-image.ts";
-import { dockerLabelFlags, resolveStackEnvironment, stackLabels, stackProjectName } from "../../scripts/stack/naming.ts";
+import { POSTGRES_IMAGE, POSTGRES_VOLUME_PATH } from "../../scripts/lib/postgres-image.ts";
+import { dockerLabelFlags, labelledVolumeMount, OWNER_COMPOSE_VAR, resolveStackEnvironment, stackLabels, stackProjectName } from "../../scripts/stack/naming.ts";
+import { onTeardown } from "../../scripts/tests/support/run-scope.ts";
 import { connectReadOnly } from "../scripts/lib/preflight-utils.ts";
 import {
   assertOutsideRepo,
@@ -498,6 +499,8 @@ describe("smoke:capture against the suite's PRIMARY — every non-readonly crede
 describe("smoke:capture against a real hot standby — the node that serves reads", () => {
   const environment = resolveStackEnvironment(process.env);
   const name = `${stackProjectName("pgtest", environment)}_capture_standby`;
+  // Removed on SIGINT and SIGTERM too (issue 1868), through the run scope the preload started.
+  const removeStandby = onTeardown(() => { Bun.spawnSync(["docker", "rm", "-f", "-v", name], { stdout: "ignore", stderr: "ignore" }); });
   let dir: string;
   const savedPath = process.env.PATH;
 
@@ -507,7 +510,7 @@ describe("smoke:capture against a real hot standby — the node that serves read
   });
 
   afterAll(() => {
-    Bun.spawnSync(["docker", "rm", "-f", "-v", name]);
+    removeStandby();
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -534,7 +537,8 @@ describe("smoke:capture against a real hot standby — the node that serves read
       const port = await freePort();
       const up = Bun.spawnSync([
         "docker", "run", "-d", "--name", name,
-        ...dockerLabelFlags(stackLabels(environment, name)),
+        ...dockerLabelFlags(stackLabels(environment, name, process.env[OWNER_COMPOSE_VAR])),
+        "--mount", labelledVolumeMount(POSTGRES_VOLUME_PATH, stackLabels(environment, name, process.env[OWNER_COMPOSE_VAR])),
         "-e", "POSTGRES_PASSWORD=robotmoney", "-e", "POSTGRES_USER=robotmoney", "-e", "POSTGRES_DB=capturedb",
         "-p", `${port}:5432`, POSTGRES_IMAGE,
       ]);

@@ -1067,7 +1067,17 @@ describe("interruption — §1.4, Ctrl-C stops at the next phase boundary", () =
     expect(decision.nextPhase).toBe("participants");
   });
 
+  // The test run scope (scripts/tests/support/run-scope.ts, issue 1868) listens
+  // for SIGINT and exits 130. A synthetic emit here would reach it and end the
+  // whole run, so each emit runs with only the watch under test listening.
+  function isolateSignal(signal: NodeJS.Signals): () => void {
+    const saved = process.listeners(signal);
+    for (const listener of saved) process.removeListener(signal, listener);
+    return () => { for (const listener of saved) process.on(signal, listener); };
+  }
+
   test("the watch starts unrequested and observes a stop request without aborting in-flight work", () => {
+    const restore = isolateSignal("SIGINT");
     const watch = watchForInterrupt();
     try {
       expect(watch.requested()).toBe(false);
@@ -1075,10 +1085,12 @@ describe("interruption — §1.4, Ctrl-C stops at the next phase boundary", () =
       expect(watch.requested()).toBe(true);
     } finally {
       watch.dispose();
+      restore();
     }
   });
 
   test("a second Ctrl-C does not escalate to an immediate exit — the thing it would kill is a transaction", () => {
+    const restore = isolateSignal("SIGINT");
     const watch = watchForInterrupt();
     try {
       process.emit("SIGINT");
@@ -1086,6 +1098,7 @@ describe("interruption — §1.4, Ctrl-C stops at the next phase boundary", () =
       expect(watch.requested()).toBe(true);
     } finally {
       watch.dispose();
+      restore();
     }
   });
 

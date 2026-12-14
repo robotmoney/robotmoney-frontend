@@ -28,12 +28,16 @@ import {
   parseContainerLine,
   parseDockerTimestamp,
   parseDuration,
+  listOwnedImages,
+  ownerAlive,
   planReap,
+  processOwner,
   readActiveProjects,
   type ReapContainer,
+  type ReapImage,
   type ReapNetwork,
 } from "../../lib/smoke-reap.ts";
-import { ENV_CLASS_LABEL, MANAGED_NETWORK_LABEL } from "../../stack/naming.ts";
+import { ENV_CLASS_LABEL, MANAGED_NETWORK_LABEL, OWNER_LABEL } from "../../stack/naming.ts";
 import type { DockerRunner } from "../../lib/smoke-volumes.ts";
 
 const repoRoot = join(import.meta.dir, "..", "..", "..");
@@ -55,12 +59,14 @@ function psLine(o: {
   status?: string;
   ports?: string;
   role?: string;
+  owner?: string;
 }): string {
   const labels: string[] = [];
   if (o.project !== null) labels.push(`robotmoney.smoke.project=${o.project ?? "p"}`);
   if (o.envClass !== null) labels.push(`robotmoney.env=${o.envClass ?? "ci"}`);
   labels.push(`robotmoney.env.hash=${o.envHash ?? "aaaaaaaaaa"}`);
   if (o.role) labels.push(`robotmoney.smoke.role=${o.role}`);
+  if (o.owner !== undefined) labels.push(`robotmoney.test.owner=${o.owner}`);
   return JSON.stringify({
     ID: o.id,
     Names: o.name,
@@ -84,6 +90,7 @@ function container(o: Partial<ReapContainer> & { id: string; name: string }): Re
     healthy: false,
     publishesHostPort: false,
     role: null,
+    owner: null,
     status: "Exited (137) 4 days ago",
     ...o,
   };
@@ -101,6 +108,7 @@ function network(o: Partial<ReapNetwork> & { id: string; name?: string }): ReapN
     envClass,
     envHash,
     managed: o.managed === undefined ? "1" : o.managed,
+    owner: o.owner ?? null,
     createdAt: o.createdAt === undefined ? new Date("2026-07-25T02:19:17Z") : o.createdAt,
     createdRaw: o.createdRaw ?? "2026-07-25T02:19:17.000000000Z",
     attachedContainerIds: o.attachedContainerIds ?? [],
@@ -114,6 +122,7 @@ function networkInspectJson(value: ReapNetwork): string {
   if (value.envClass !== null) labels["robotmoney.env"] = value.envClass;
   if (value.envHash !== null) labels["robotmoney.env.hash"] = value.envHash;
   if (value.managed !== null) labels[MANAGED_NETWORK_LABEL] = value.managed;
+  if (value.owner !== null) labels[OWNER_LABEL] = value.owner;
   return JSON.stringify([{
     Id: value.id,
     Name: value.name,
@@ -631,6 +640,183 @@ describe("executeReap", () => {
     expect(calls.some((call) => call[0] === "network" && call[1] === "inspect")).toBe(true);
     expect(calls.some((call) => call[0] === "network" && call[1] === "rm")).toBe(true);
     expect(calls.some((call) => call[0] === "volume")).toBe(false);
+  });
+});
+
+// ── The owner rule (issue 1868) ─────────────────────────────────────────────
+// A test run's resources carry robotmoney.test.owner. Its owner alive keeps
+// them at any age; its owner dead and past the safe age removes them, G2 or no.
+
+describe("planReap — the owner rule for a test run's resources", () => {
+  const DEAD = "host:111:1";
+  const ALIVE = "host:222:2";
+  const isAlive = (owner: string) => owner === ALIVE;
+  const SAFE = 15 * 60_000;
+  const pgtest = (o: Partial<ReapContainer> = {}) => container({
+    id: "pg1",
+    name: "rm_smoke_pgtest_0123456789",
+    project: "rm_smoke_pgtest_0123456789",
+    envClass: "local",
+    running: true,
+    publishesHostPort: true,
+    status: "Up 20 hours",
+    ...o,
+  });
+
+  test("an owner-labelled pgtest container with a dead owner past the safe age is removed even though it publishes a host port", () => {
+    const plan = planReap([pgtest({ owner: DEAD })], { now: NOW, olderThanMs: SIX_HOURS, ownerAlive: isAlive, ownerSafeAgeMs: SAFE });
+    expect(plan.doomed.map((c) => c.id)).toEqual(["pg1"]);
+    expect(plan.verdicts[0]!.reason).toContain("G2 does not protect an owned resource");
+  });
+
+  test("CONTROL: the same container with no owner label is kept by G2 at any age, as it is today", () => {
+    const plan = planReap([pgtest()], { now: NOW, olderThanMs: SIX_HOURS, ownerAlive: isAlive, ownerSafeAgeMs: SAFE });
+    expect(plan.doomed).toEqual([]);
+    expect(plan.verdicts[0]!.reason).toContain("G2");
+  });
+
+  test("an unowned local project that is healthy, or publishes a host port, is kept at any age", () => {
+    const healthy = container({ id: "h1", name: "rm_smoke_stack_aaaaaaaaaa-api-1", project: "rm_smoke_stack_aaaaaaaaaa", envClass: "local", running: true, healthy: true, createdAt: new Date("2020-01-01T00:00:00Z") });
+    const ported = container({ id: "p1", name: "rm_smoke_stack_bbbbbbbbbb-api-1", project: "rm_smoke_stack_bbbbbbbbbb", envClass: "local", running: true, publishesHostPort: true, createdAt: new Date("2020-01-01T00:00:00Z") });
+    const plan = planReap([healthy, ported], { now: NOW, olderThanMs: SIX_HOURS, ownerAlive: () => false, ownerSafeAgeMs: 0 });
+    expect(plan.doomed).toEqual([]);
+    for (const v of plan.verdicts) expect(v.reason).toContain("G2");
+  });
+
+  test("an owner that is alive keeps its resources at any age", () => {
+    const plan = planReap([pgtest({ owner: ALIVE, createdAt: new Date("2020-01-01T00:00:00Z") })], { now: NOW, olderThanMs: 0, ownerAlive: isAlive, ownerSafeAgeMs: 0 });
+    expect(plan.doomed).toEqual([]);
+    expect(plan.verdicts[0]!.reason).toContain("still alive");
+  });
+
+  test("a dead owner's resource younger than the safe age is kept", () => {
+    const young = pgtest({ owner: DEAD, createdAt: new Date(NOW.getTime() - 60_000) });
+    const plan = planReap([young], { now: NOW, olderThanMs: SIX_HOURS, ownerAlive: isAlive, ownerSafeAgeMs: SAFE });
+    expect(plan.doomed).toEqual([]);
+    expect(plan.verdicts[0]!.reason).toContain("younger than the safe age");
+  });
+
+  test("without a liveness check an owned resource is kept: nothing shows its owner is dead", () => {
+    const plan = planReap([pgtest({ owner: DEAD })], { now: NOW, olderThanMs: 0 });
+    expect(plan.doomed).toEqual([]);
+  });
+
+  test("the owner label is read off the docker line; an empty value (a standing stack's compose label) is no owner", () => {
+    expect(parseContainerLine(psLine({ id: "a", name: "a", owner: DEAD }))!.owner).toBe(DEAD);
+    expect(parseContainerLine(psLine({ id: "b", name: "b", owner: "" }))!.owner).toBeNull();
+  });
+
+  test("an owned network follows the owner rule: alive kept, dead and old removed", () => {
+    const deadNet = network({ id: "n1", owner: DEAD });
+    const aliveNet = network({ id: "n2", envHash: "bbbbbbbbbb", owner: ALIVE });
+    const plan = planReap([], { now: NOW, olderThanMs: SIX_HOURS, ownerAlive: isAlive, ownerSafeAgeMs: SAFE }, [deadNet, aliveNet]);
+    expect(plan.doomedNetworks.map((n) => n.id)).toEqual(["n1"]);
+    expect(plan.networkVerdicts[1]!.reason).toContain("still alive");
+  });
+});
+
+describe("planReap and executeReap — owned images", () => {
+  const DEAD = "host:111:1";
+  const ALIVE = "host:222:2";
+  const isAlive = (owner: string) => owner === ALIVE;
+  const image = (o: Partial<ReapImage> & { id: string }): ReapImage => ({
+    tags: [`rm_smoke_stack_cccccccccc-api:latest`],
+    project: "rm_smoke_stack_cccccccccc",
+    owner: DEAD,
+    createdAt: new Date("2026-07-25T02:19:17Z"),
+    createdRaw: "2026-07-25T02:19:17Z",
+    ...o,
+  });
+  const opts = { now: NOW, olderThanMs: SIX_HOURS, ownerAlive: isAlive, ownerSafeAgeMs: 15 * 60_000 };
+
+  test("a dead owner's image past the safe age with no container of its project left is removed", () => {
+    const plan = planReap([], opts, [], [image({ id: "sha256:i1" })]);
+    expect(plan.doomedImages.map((i) => i.id)).toEqual(["sha256:i1"]);
+  });
+
+  test("kept: an alive owner, a young image, an unowned image, and a project with a kept container", () => {
+    const keptContainer = container({ id: "c1", name: "x", project: "rm_smoke_stack_dddddddddd", envClass: "local", running: true, healthy: true });
+    const plan = planReap([keptContainer], opts, [], [
+      image({ id: "alive", owner: ALIVE }),
+      image({ id: "young", createdAt: new Date(NOW.getTime() - 1000) }),
+      image({ id: "unowned", owner: null }),
+      image({ id: "inuse", project: "rm_smoke_stack_dddddddddd" }),
+    ]);
+    expect(plan.doomedImages).toEqual([]);
+    expect(plan.imageVerdicts.map((v) => v.reason)).toEqual([
+      expect.stringContaining("still alive"),
+      expect.stringContaining("younger than the safe age"),
+      expect.stringContaining("no owner label"),
+      expect.stringContaining("still has a container that is kept"),
+    ]);
+  });
+
+  test("an owned container's project, removed in the same sweep, no longer holds its image", () => {
+    const owned = container({ id: "c2", name: "y", project: "rm_smoke_stack_cccccccccc", envClass: "local", owner: DEAD, running: true, publishesHostPort: true });
+    const plan = planReap([owned], opts, [], [image({ id: "sha256:i2" })]);
+    expect(plan.doomed.map((c) => c.id)).toEqual(["c2"]);
+    expect(plan.doomedImages.map((i) => i.id)).toEqual(["sha256:i2"]);
+  });
+
+  test("executeReap removes an owned container with its anonymous volumes, then its image by every tag", () => {
+    const owned = container({ id: "c3", name: "z", project: "rm_smoke_stack_cccccccccc", envClass: "local", owner: DEAD });
+    const plan = planReap([owned], opts, [], [image({ id: "sha256:i3", tags: ["a:latest", "b:latest"] })]);
+    const { run, calls } = fakeRunner();
+    const out = executeReap(run, plan);
+    expect(calls).toContainEqual(["rm", "-f", "-v", "c3"]);
+    expect(calls).toContainEqual(["rmi", "a:latest", "b:latest"]);
+    const kinds = calls.map((c) => c[0]);
+    expect(kinds.indexOf("rm")).toBeLessThan(kinds.indexOf("rmi"));
+    expect(out.removedImages).toEqual(["a:latest"]);
+  });
+
+  test("CONTROL: an unowned container is still removed without -v, as before", () => {
+    const plan = planReap([container({ id: "c4", name: "w" })], { now: NOW, olderThanMs: SIX_HOURS });
+    const { run, calls } = fakeRunner();
+    executeReap(run, plan);
+    expect(calls).toContainEqual(["rm", "-f", "c4"]);
+  });
+
+  test("listOwnedImages inspects the labelled candidates and drops an empty owner", () => {
+    const run: DockerRunner = (args) => {
+      if (args[0] === "images") return { exitCode: 0, stdout: "sha256:i1\nsha256:i2\nsha256:i1\n", stderr: "" };
+      if (args[0] === "image" && args[1] === "inspect") {
+        expect(args.slice(2)).toEqual(["sha256:i1", "sha256:i2"]);
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify([
+            { Id: "sha256:i1", RepoTags: ["p-api:latest"], Created: "2026-07-25T02:19:17.1Z", Config: { Labels: { [OWNER_LABEL]: DEAD, "robotmoney.smoke.project": "p" } } },
+            { Id: "sha256:i2", RepoTags: ["q-api:latest"], Created: "2026-07-25T02:19:17.1Z", Config: { Labels: { [OWNER_LABEL]: "" } } },
+          ]),
+          stderr: "",
+        };
+      }
+      return { exitCode: 1, stdout: "", stderr: "unexpected" };
+    };
+    const images = listOwnedImages(run);
+    expect(images.map((i) => [i.id, i.project, i.owner, i.tags])).toEqual([["sha256:i1", "p", DEAD, ["p-api:latest"]]]);
+  });
+
+  test("a dead daemon makes listOwnedImages throw — never a silent empty list", () => {
+    expect(() => listOwnedImages(() => ({ exitCode: 1, stdout: "", stderr: "Cannot connect" }))).toThrow(/docker images failed/);
+  });
+});
+
+describe("processOwner and ownerAlive", () => {
+  test("this process is alive; a process that has exited is dead; a reused pid with another start time is dead", () => {
+    const me = processOwner();
+    expect(ownerAlive(me)).toBe(true);
+    const child = Bun.spawnSync(["sh", "-c", "echo $$"], { stdout: "pipe" });
+    const pid = Number(child.stdout.toString().trim());
+    const [host] = me.split(":");
+    expect(ownerAlive(`${host}:${pid}:1`)).toBe(false);
+    const [, , start] = me.split(":");
+    expect(ownerAlive(`${host}:${process.pid}:${Number(start) + 1}`)).toBe(false);
+  });
+
+  test("an owner on another host, or one that does not parse, counts as alive", () => {
+    expect(ownerAlive(`some-other-host-${Date.now()}:1:1`)).toBe(true);
+    expect(ownerAlive("garbage")).toBe(true);
   });
 });
 

@@ -8,7 +8,7 @@
 // Everything outside the process (git, bun, bash, the API, the scratch
 // folder) comes in through `SdkDeps`, so a unit test runs the real commands on
 // a local copy of the package and a fake API.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { getWithRetry, latestReport, listReports, noRunMessage, PUBLIC_API, sha256Hex, type Net, type ReportRow } from "./public-analytics-read.ts";
@@ -25,7 +25,7 @@ export type Runner = (cmd: readonly string[], opts: { cwd?: string; env?: Record
 export interface SdkDeps {
   readonly net: Net;
   readonly run: Runner;
-  /** A fresh empty folder for one check (under ~/tmp). */
+  /** A fresh empty folder for one check (under ~/tmp). The check removes it when it ends (withScratch). */
   readonly scratch: () => string;
   /** The folder holding `packages/analyst-sdk` at `commit`; the default makes a sparse clone. */
   readonly prepareSdk: (commit: string, scratch: string, withRepoFiles?: boolean) => Promise<{ sdkDir: string } | { problem: string }>;
@@ -45,11 +45,29 @@ export const spawnRunner: Runner = async (cmd, { cwd, env }) => {
   return { code, stdout: new Uint8Array(out), stderr: err };
 };
 
-/** A scratch folder under ~/tmp. */
+/**
+ * A scratch folder under ~/tmp, or under the test run's temp root when a test
+ * run started this process (RM_TEST_RUN_ROOT, scripts/tests/support/run-scope.ts),
+ * so the run's teardown removes whatever a test leaves (issue 1868).
+ */
 export function homeScratch(prefix = "sdk-check-"): string {
-  const base = join(process.env.HOME ?? homedir(), "tmp");
+  const base = process.env.RM_TEST_RUN_ROOT || join(process.env.HOME ?? homedir(), "tmp");
   mkdirSync(base, { recursive: true });
   return mkdtempSync(join(base, prefix));
+}
+
+/**
+ * Run one check in a fresh scratch folder and remove the folder when the check
+ * ends, on success, on failure and on a throw (issue 1868): each held a sparse
+ * clone with installed dependencies, and none was ever removed.
+ */
+export async function withScratch<T>(deps: Pick<SdkDeps, "scratch">, check: (scratch: string) => Promise<T>): Promise<T> {
+  const scratch = deps.scratch();
+  try {
+    return await check(scratch);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -288,9 +306,13 @@ export function parseOneRecord(f1: Format1, backup: string, recordText: string):
  * A target with no published run fails.
  */
 export async function quickstartCheck(deps: SdkDeps, commit: string): Promise<CheckResult> {
+  return withScratch(deps, (scratch) => quickstartCheckIn(deps, commit, scratch));
+}
+
+async function quickstartCheckIn(deps: SdkDeps, commit: string, scratch: string): Promise<CheckResult> {
   const found: Record<string, unknown> = { commit };
   const fail = (problem: string): CheckResult => ({ found, problems: [problem] });
-  const sdk = await deps.prepareSdk(commit, deps.scratch());
+  const sdk = await deps.prepareSdk(commit, scratch);
   if ("problem" in sdk) return fail(sdk.problem);
   const f1 = (await import(join(sdk.sdkDir, "src", "archive", "format1.ts"))) as Format1;
   const json = async (path: string): Promise<{ status: number; body: unknown }> => {
@@ -371,12 +393,16 @@ export async function quickstartCheck(deps: SdkDeps, commit: string): Promise<Ch
  * is refused by name: this check replays through that module.
  */
 export async function postSealCheck(deps: SdkDeps, commit: string): Promise<CheckResult> {
+  return withScratch(deps, (scratch) => postSealCheckIn(deps, commit, scratch));
+}
+
+async function postSealCheckIn(deps: SdkDeps, commit: string, scratch: string): Promise<CheckResult> {
   const found: Record<string, unknown> = { commit, mode: "post-seal" };
   const listed = await listReports(deps.net);
   if (listed.problems.length > 0) return { found, problems: [listed.problems.join("; ")] };
   const newest = latestReport(listed.reports);
   if (newest === undefined) return { found, problems: [noRunMessage("the post-seal check")] };
-  const sdk = await deps.prepareSdk(commit, deps.scratch());
+  const sdk = await deps.prepareSdk(commit, scratch);
   if ("problem" in sdk) return { found, problems: [sdk.problem] };
   const replay = await loadReplaySdk(sdk.sdkDir);
   if (replay === null) return { found, problems: [SDK_TOO_OLD] };
@@ -424,8 +450,12 @@ export async function postSealCheck(deps: SdkDeps, commit: string): Promise<Chec
 
 /** Q37/C25: the SDK package's own tests pass at the release commit. */
 export async function packageTestsCheck(deps: SdkDeps, commit: string): Promise<CheckResult> {
+  return withScratch(deps, (scratch) => packageTestsCheckIn(deps, commit, scratch));
+}
+
+async function packageTestsCheckIn(deps: SdkDeps, commit: string, scratch: string): Promise<CheckResult> {
   const found: Record<string, unknown> = { commit };
-  const sdk = await deps.prepareSdk(commit, deps.scratch(), true);
+  const sdk = await deps.prepareSdk(commit, scratch, true);
   if ("problem" in sdk) return { found, problems: [sdk.problem] };
   const r = await deps.run(["bun", "test"], { cwd: sdk.sdkDir });
   found.exit = r.code;
@@ -469,8 +499,12 @@ export async function archiveRoutesCheck(net: Net, nowMs = Date.now()): Promise<
  * from the first recorded backup, give the same local copy.
  */
 export async function fillParityCheck(deps: SdkDeps, commit: string): Promise<CheckResult> {
+  return withScratch(deps, (scratch) => fillParityCheckIn(deps, commit, scratch));
+}
+
+async function fillParityCheckIn(deps: SdkDeps, commit: string, scratch: string): Promise<CheckResult> {
   const found: Record<string, unknown> = { commit };
-  const sdk = await deps.prepareSdk(commit, deps.scratch());
+  const sdk = await deps.prepareSdk(commit, scratch);
   if ("problem" in sdk) return { found, problems: [sdk.problem] };
   const api = await fillInto(deps, sdk.sdkDir, "api-copy");
   if (api !== null) return { found, problems: [api] };

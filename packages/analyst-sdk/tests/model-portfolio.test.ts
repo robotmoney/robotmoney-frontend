@@ -31,7 +31,7 @@ import { buildReport, runRegime as runRegimeOutcome, requireComplete, parseRawHi
 const runRegime = (...a: Parameters<typeof runRegimeOutcome>) => requireComplete(runRegimeOutcome(...a));
 import shippedJson from "../inventory/model-portfolio.json";
 import researchJson from "../inventory/research-series.json";
-import { TRACK_RECORD_COST_BPS, TRACK_RECORD_START, sleeveHoldings, trackRecordSeries } from "../src/analyze/track-record.ts";
+import { TRACK_RECORD_COST_BPS, TRACK_RECORD_REBALANCE_FREQUENCY, TRACK_RECORD_START, monthsBefore, sleeveHoldings, targetsInForceSeries, trackRecordBenchmarks, trackRecordSeries, windowReturns } from "../src/analyze/track-record.ts";
 import { dateAxis } from "../src/analyze/backtest-portfolio.ts";
 import { dailyCashRate, discountToYield } from "../src/analyze/backtest.ts";
 import { periodicRate } from "../src/transform/exact.ts";
@@ -411,5 +411,126 @@ describe("trackRecordSeries: a dated list of sleeve weights to a daily series fr
     expect(sleeveHoldings({ protocol_tokens: 0.5, small_cap_tokens: 0.5 })).toBeNull();
     expect(sleeveHoldings({ protocol_tokens: 0.5, real_world_assets: 0.5 })).toEqual({ cash: 0, btc: 0.25, eth: 0.25, sp500: 0.5, gld: 0 });
     expect(() => trackRecordSeries({ small_cap_tokens: 1 }, [], prices(0), window)).toThrow(/no proxy/);
+  });
+});
+
+describe("the targets in force and their benchmarks (issue 1812)", () => {
+  const days = (from: string, to: string) => dateAxis(from, to);
+  const flat = (from: string, to: string, v: number) => days(from, to).map((date) => ({ date, value: v }));
+  // 4 Nov 2026 to 10 Feb 2027: 99 daily returns after the start. The S&P 500
+  // is 6000 to the start, then rises 10 a day; the cash rate is 3.65 (DTB3).
+  const START = TRACK_RECORD_START;
+  const ASOF = "2027-02-10";
+  const axis = days(START, ASOF);
+  const idx = (d: string) => axis.indexOf(d);
+  const spx = (d: string) => (d <= START ? 6000 : 6000 + 10 * idx(d));
+  const long = {
+    btc: flat("2026-10-01", ASOF, 50_000),
+    eth: flat("2026-10-01", ASOF, 3_000),
+    sp500: days("2026-10-01", ASOF).map((date) => ({ date, value: spx(date) })),
+    gld: flat("2026-10-01", ASOF, 200),
+    cash: flat("2026-10-01", ASOF, 3.65),
+  };
+  const r = dailyCashRate(3.65, "discount");
+
+  test("the series is one value per day from the start at 100, rebalanced daily at 10 bps a trade", () => {
+    const tif = targetsInForceSeries({ real_world_assets: 0.5, conservative_defi_yield: 0.5 }, [], long, { start: START, asof: ASOF });
+    expect(tif.values.map((p) => p.date)).toEqual(axis);
+    expect(tif.values[0]).toEqual({ date: START, value: 100 });
+    expect(TRACK_RECORD_REBALANCE_FREQUENCY).toBe("daily");
+    expect(TRACK_RECORD_COST_BPS).toBe(10);
+  });
+
+  test("a target change values on the new targets from the day it takes effect and on the old targets before it", () => {
+    const window = { start: START, asof: "2026-11-20" };
+    const OLD = { real_world_assets: 0.5, conservative_defi_yield: 0.5 };
+    const NEW = { real_world_assets: 1 };
+    const E = "2026-11-10";
+    const changed = targetsInForceSeries(OLD, [{ date: E, weights: NEW }], long, window).values;
+    const old = targetsInForceSeries(OLD, [], long, window).values;
+    const held = targetsInForceSeries(NEW, [], long, window).values;
+    const ret = (v: typeof old, d: string) => { const i = v.findIndex((p) => p.date === d); return v[i]!.value / v[i - 1]!.value; };
+    // Every value before the effective day is the old targets' value.
+    expect(changed.filter((p) => p.date < E)).toEqual(old.filter((p) => p.date < E));
+    // The effective day earns the old targets' return, less the 10 bps on the 0.5 of the book traded at its close.
+    expect(ret(changed, E)).toBeCloseTo(ret(old, E) * (1 - 0.001 * 0.5), 12);
+    // From the next day on, each day's return is the new targets' return.
+    for (const d of days("2026-11-11", "2026-11-20")) expect(ret(changed, d)).toBeCloseTo(ret(held, d), 12);
+    expect(ret(changed, "2026-11-11")).not.toBeCloseTo(ret(old, "2026-11-11"), 6);
+    // A change effective on the start or after the as-of day is left out.
+    expect(targetsInForceSeries(OLD, [{ date: START, weights: NEW }, { date: "2026-11-21", weights: NEW }], long, window)).toEqual(targetsInForceSeries(OLD, [], long, window));
+  });
+
+  test("the S&P 500 held and 3-month T-bills cover the same days as the targets in force, each from 100", () => {
+    const window = { start: START, asof: ASOF };
+    const tif = targetsInForceSeries({ protocol_tokens: 0.3, real_world_assets: 0.7 }, [{ date: "2026-12-01", weights: { hard_assets: 1 } }], long, window);
+    const { sp500, tbills } = trackRecordBenchmarks(long, window);
+    for (const b of [sp500, tbills]) {
+      expect(b.values.map((p) => p.date)).toEqual(tif.values.map((p) => p.date));
+      expect(b.values[0]!.value).toBe(100);
+    }
+    sp500.values.forEach((p) => expect(p.value).toBeCloseTo((100 * spx(p.date)) / 6000, 9));
+    tbills.values.forEach((p, i) => expect(p.value).toBeCloseTo(100 * (1 + r) ** i, 9));
+  });
+
+  test("each series' 1-month, 3-month and since-start returns match the hand-computed values", () => {
+    const window = { start: START, asof: ASOF };
+    // 1 month before 10 Feb is 10 Jan (index 67), 3 months is 10 Nov (index 6), and 10 Feb is index 98.
+    expect([monthsBefore(ASOF, 1), monthsBefore(ASOF, 3), idx("2027-01-10"), idx("2026-11-10"), idx(ASOF)]).toEqual(["2027-01-10", "2026-11-10", 67, 6, 98]);
+    expect(monthsBefore("2027-03-31", 1)).toBe("2027-02-28");
+    const { sp500, tbills } = trackRecordBenchmarks(long, window);
+    expect(sp500.returns.oneMonth).toBeCloseTo(6980 / 6670 - 1, 12);
+    expect(sp500.returns.threeMonths).toBeCloseTo(6980 / 6060 - 1, 12);
+    expect(sp500.returns.sinceStart).toBeCloseTo(6980 / 6000 - 1, 12);
+    expect(tbills.returns.oneMonth).toBeCloseTo((1 + r) ** 31 - 1, 12);
+    expect(tbills.returns.threeMonths).toBeCloseTo((1 + r) ** 92 - 1, 12);
+    expect(tbills.returns.sinceStart).toBeCloseTo((1 + r) ** 98 - 1, 12);
+    // Half the S&P 500 and half cash, rebalanced daily: each day earns half of each return.
+    const tif = targetsInForceSeries({ real_world_assets: 0.5, conservative_defi_yield: 0.5 }, [], long, window);
+    const grow = (from: number, to: number) => {
+      let v = 1;
+      for (let i = from + 1; i <= to; i++) v *= 1 + 0.5 * (spx(axis[i]!) / spx(axis[i - 1]!) - 1) + 0.5 * r;
+      return v - 1;
+    };
+    expect(tif.returns.oneMonth).toBeCloseTo(grow(67, 98), 12);
+    expect(tif.returns.threeMonths).toBeCloseTo(grow(6, 98), 12);
+    expect(tif.returns.sinceStart).toBeCloseTo(grow(0, 98), 12);
+    expect(tif.returns.sinceStart).toBeCloseTo(tif.cumulativeReturn!, 12);
+    // A window that opens before the start is null; a short series still has its since-start return.
+    const short = trackRecordBenchmarks(long, { start: START, asof: "2026-12-14" }).sp500.returns;
+    expect(short.threeMonths).toBeNull();
+    expect(short.oneMonth).toBeCloseTo(spx("2026-12-14") / spx("2026-11-14") - 1, 12);
+    expect(windowReturns([])).toEqual({ oneMonth: null, threeMonths: null, sinceStart: null });
+  });
+
+  test("annualised volatility, maximum drawdown and Sharpe against 3-month T-bills match the hand-computed values", () => {
+    // The S&P 500 held: 100, 110, 99, 108.9, 108.9 from 4 to 8 Nov; the cash rate is 3.65.
+    const sp = [...flat("2026-10-01", "2026-11-04", 100), { date: "2026-11-05", value: 110 }, { date: "2026-11-06", value: 99 }, { date: "2026-11-07", value: 108.9 }, { date: "2026-11-08", value: 108.9 }];
+    const prices = { ...long, sp500: sp };
+    const tif = targetsInForceSeries({ real_world_assets: 1 }, [], prices, { start: START, asof: "2026-11-08" });
+    expect(tif.values.map((p) => p.value)).toEqual([100, 110, 99, 108.9, 108.9].map((v) => expect.closeTo(v, 9)) as unknown as number[]);
+    const rets = [0.1, -0.1, 0.1, 0];
+    const mean = 0.025;
+    const sd = Math.sqrt(rets.reduce((s, x) => s + (x - mean) ** 2, 0) / 3);
+    expect(sd).toBeCloseTo(Math.sqrt(0.0275 / 3), 15);
+    expect(tif.annualisedVolatility).toBeCloseTo(sd * Math.sqrt(365), 9);
+    expect(tif.maxDrawdown).toBeCloseTo(99 / 110 - 1, 12);
+    // Excess over the day's T-bill return: the same spread, the mean less r.
+    expect(tif.sharpe).toBeCloseTo(((mean - r) / sd) * Math.sqrt(365), 9);
+  });
+
+  test("a price dated after a day leaves that day's value unchanged, and two reads give identical figures", () => {
+    const window = { start: START, asof: "2026-11-30" };
+    const later = { ...long, sp500: long.sp500.map((p) => (p.date > "2026-11-30" ? { ...p, value: p.value * 3 } : p)), btc: [...long.btc, { date: "2027-03-01", value: 1 }] };
+    const OLD = { real_world_assets: 0.5, protocol_tokens: 0.5 };
+    const changes = [{ date: "2026-11-15", weights: { hard_assets: 1 } }];
+    const a = targetsInForceSeries(OLD, changes, long, window);
+    const b = targetsInForceSeries(OLD, changes, later, window);
+    expect(JSON.stringify(b)).toBe(JSON.stringify(a));
+    expect(JSON.stringify(trackRecordBenchmarks(later, window))).toBe(JSON.stringify(trackRecordBenchmarks(long, window)));
+    // Extending the as-of day leaves every earlier value as it was.
+    const ext = targetsInForceSeries(OLD, changes, later, { start: START, asof: "2026-12-05" });
+    expect(ext.values.slice(0, a.values.length)).toEqual(a.values);
+    expect(JSON.stringify(targetsInForceSeries(OLD, changes, long, window))).toBe(JSON.stringify(a));
   });
 });

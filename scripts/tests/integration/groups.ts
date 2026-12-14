@@ -79,10 +79,13 @@ const RELEASE = ["sdk-checks.test.ts", "analyst-sdk-readme-commands.test.ts", "w
 const SMOKE = (f: string) =>
   !WEBSITE(f) && !RELEASE.includes(f) &&
   (f.startsWith("smoke-") || ["credential-file-runtime.test.ts", "scheduler-api-runtime.test.ts", "images-override-compose.test.ts", "verify-live.test.ts",
-    "prod-init-runtime.test.ts", "spoof-keys-recovery.test.ts", "onboarding-eval-infra.test.ts", "system-scheduler-image.test.ts"].includes(f));
+    "prod-init-runtime.test.ts", "spoof-keys-recovery.test.ts", "onboarding-eval-infra.test.ts", "system-scheduler-image.test.ts",
+    // Boots a stack through the harness, and runs the backend preload (issue 1868).
+    "test-run-cleanup.test.ts"].includes(f));
 
 export const GROUPS: Readonly<Record<GroupName, Group>> = Object.freeze({
-  smoke: { files: SMOKE, shards: 4, paths: COMMON },
+  // test-run-cleanup.test.ts runs the backend preload and the root preload (issue 1868).
+  smoke: { files: SMOKE, shards: 4, paths: [...COMMON, "backend/tests/preload.ts", "bunfig.toml"] },
   // smoke-web-lifecycle.test.ts runs the maintenance switch, the one release script it spawns.
   website: { files: WEBSITE, shards: 1, paths: [...COMMON, "scripts/release/maintenance.ts"] },
   // The SDK suites run csvb (packages/csvb) as well as the release scripts.

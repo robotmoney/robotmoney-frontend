@@ -5,16 +5,19 @@
 // touches no target.
 import { join } from "node:path";
 import { realNet } from "../../public-analytics-read.ts";
-import { realSdkDeps, type CheckResult, type SdkDeps } from "../../sdk-lib.ts";
+import { realSdkDeps, withScratch, type CheckResult, type SdkDeps } from "../../sdk-lib.ts";
 import type { VersionCheck } from "../../version-check.ts";
 
 export const REFERENCE_DIR = join(import.meta.dir, "reference");
 
 export async function sdkUniverseCheck(deps: SdkDeps, commit: string, referenceDir = REFERENCE_DIR): Promise<CheckResult> {
-  const sdk = await deps.prepareSdk(commit, deps.scratch());
-  if ("problem" in sdk) return { found: { commit }, problems: [sdk.problem] };
-  const r = await deps.run(["bun", "run", "universe:check", join(referenceDir, "holdings.json")], { cwd: sdk.sdkDir });
-  return { found: { commit, exit: r.code }, problems: r.code === 0 ? [] : [`universe:check exited ${r.code}: ${r.stderr.trim().slice(-400)}`] };
+  // The scratch clone is removed when the check ends (issue 1868).
+  return withScratch(deps, async (scratch) => {
+    const sdk = await deps.prepareSdk(commit, scratch);
+    if ("problem" in sdk) return { found: { commit }, problems: [sdk.problem] };
+    const r = await deps.run(["bun", "run", "universe:check", join(referenceDir, "holdings.json")], { cwd: sdk.sdkDir });
+    return { found: { commit, exit: r.code }, problems: r.code === 0 ? [] : [`universe:check exited ${r.code}: ${r.stderr.trim().slice(-400)}`] };
+  });
 }
 
 export default (async (ctx) => {

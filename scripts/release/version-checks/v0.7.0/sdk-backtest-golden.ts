@@ -9,7 +9,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { realNet } from "../../public-analytics-read.ts";
-import { realSdkDeps, text, type CheckResult, type SdkDeps } from "../../sdk-lib.ts";
+import { realSdkDeps, withScratch, text, type CheckResult, type SdkDeps } from "../../sdk-lib.ts";
 import type { VersionCheck } from "../../version-check.ts";
 
 export const REFERENCE_DIR = join(import.meta.dir, "reference");
@@ -26,11 +26,14 @@ export function goldenProblems(actual: string, golden: string): string[] {
 }
 
 export async function sdkBacktestGolden(deps: SdkDeps, commit: string, referenceDir = REFERENCE_DIR): Promise<CheckResult> {
-  const sdk = await deps.prepareSdk(commit, deps.scratch());
-  if ("problem" in sdk) return { found: { commit }, problems: [sdk.problem] };
-  const r = await deps.run(["bun", "run", "backtest", join(referenceDir, "portfolio.json"), join(referenceDir, "prices.csv"), ...BACKTEST_ARGS], { cwd: sdk.sdkDir });
-  if (r.code !== 0) return { found: { commit, exit: r.code }, problems: [`bun run backtest exited ${r.code}: ${r.stderr.trim().slice(-300)}`] };
-  return { found: { commit, bytes: r.stdout.length }, problems: goldenProblems(text(r.stdout), readFileSync(join(referenceDir, "backtest.golden.json"), "utf8")) };
+  // The scratch clone is removed when the check ends (issue 1868).
+  return withScratch(deps, async (scratch) => {
+    const sdk = await deps.prepareSdk(commit, scratch);
+    if ("problem" in sdk) return { found: { commit }, problems: [sdk.problem] };
+    const r = await deps.run(["bun", "run", "backtest", join(referenceDir, "portfolio.json"), join(referenceDir, "prices.csv"), ...BACKTEST_ARGS], { cwd: sdk.sdkDir });
+    if (r.code !== 0) return { found: { commit, exit: r.code }, problems: [`bun run backtest exited ${r.code}: ${r.stderr.trim().slice(-300)}`] };
+    return { found: { commit, bytes: r.stdout.length }, problems: goldenProblems(text(r.stdout), readFileSync(join(referenceDir, "backtest.golden.json"), "utf8")) };
+  });
 }
 
 export default (async (ctx) => {

@@ -60,9 +60,10 @@ const sql = (table: [string, unknown[]][]) => (text: string) => table.find(([k])
 const LEDGER = ["0137_portfolio_backtests_artifact", "0138_vault_subject_rmfund", "0139_swarm_member_holdings", "0140_allocation_target_changes", "0141_only_model_portfolio_convenes", "0142_allocation_bucket_switch_date", "0143_flow_vault_samples", "0144_model_portfolio_operator_notes", "0145_lobster_coins_liquidity"].map((name) => ({ name }));
 
 describe("Q38-api-contract/C26-api-contract", () => {
-  test("the expected contract is contract/package.json on this branch (the QA tip carries it to the release commit)", () => {
-    const pkg = JSON.parse(readFileSync(join(repoRoot, "contract", "package.json"), "utf8")) as { version: string };
-    expect(EXPECTED_CONTRACT).toBe(pkg.version);
+  test("the expected contract is the one contract/package.json carried at v0.13.0", () => {
+    // On main, contract/package.json has moved past v0.13.0 (PRs 1874 and 1875), so the check is
+    // pinned to the version the v0.13.0 release commit shipped, not compared with the live file.
+    expect(EXPECTED_CONTRACT).toBe("0.5.25");
   });
   test("exit 0: this release's contract and the release commit", async () => {
     const r = await apiContract(ctxOf({ commit: SHA, http: { "/api/version": json({ api: EXPECTED_CONTRACT, commit: SHA }) } }));
@@ -531,9 +532,9 @@ describe("the v0.13.0 runbook's scope and added steps (issue 1860)", () => {
   const rb = loadReleaseRunbook("v0.13.0");
   test("the scope names every migration added to backend/migrations since v0.12.0, 0145 included, each with a check", () => {
     const at0120 = 137; // the newest migration v0.12.0 shipped: 0137_portfolio_backtests_artifact
-    const pending = readdirSync(join(repoRoot, "backend/migrations")).filter((f) => /^\d{4}_.*\.sql$/.test(f) && Number(f.slice(0, 4)) > at0120).map((f) => f.replace(/\.sql$/, "")).sort();
-    expect(pending.length).toBeGreaterThanOrEqual(8);
-    expect(pending.slice(0, 8)).toEqual([
+    const at0130 = 145; // the newest migration v0.13.0 shipped: 0145_lobster_coins_liquidity (main has moved past it)
+    const pending = readdirSync(join(repoRoot, "backend/migrations")).filter((f) => /^\d{4}_.*\.sql$/.test(f) && Number(f.slice(0, 4)) > at0120 && Number(f.slice(0, 4)) <= at0130).map((f) => f.replace(/\.sql$/, "")).sort();
+    expect(pending).toEqual([
       "0138_vault_subject_rmfund", "0139_swarm_member_holdings", "0140_allocation_target_changes", "0141_only_model_portfolio_convenes",
       "0142_allocation_bucket_switch_date", "0143_flow_vault_samples", "0144_model_portfolio_operator_notes", "0145_lobster_coins_liquidity",
     ]);

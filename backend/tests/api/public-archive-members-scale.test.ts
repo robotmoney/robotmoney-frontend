@@ -22,8 +22,9 @@
 // bound falls outside its histogram, which depends on the statistics, not on
 // the rows the step reads). The rows and index entries read are equal with a
 // 10,000-member tail and a 2,000,000-member tail, and stay within three passes over the backup's own
-// members (the watermark, the row count and the id sum each read them once)
-// plus a small constant (the first-row probe). Before the fix the step fetched
+// members plus a small constant (the first-row probe). Since issue 1877 the
+// step reads them once (the count and the id sum in one scan, the watermark
+// from one index descent per vintage), well inside that bound. Before the fix the step fetched
 // 50,012 primary-key tuples with the small tail and 6,020,012 with the large
 // one: it walked the tail three times, once per column naming the watermark.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -103,9 +104,9 @@ async function membersStepReads(): Promise<StepReads> {
         WHERE c.oid = 'analytics_vintage_members'::regclass
            OR c.oid IN (SELECT indexrelid FROM pg_index WHERE indrelid = 'analytics_vintage_members'::regclass)
         ORDER BY c.relname`;
-    // The step's parameters: (after, previous vintages watermark, vintages watermark, after, after).
+    // The step's parameters: (after, previous vintages watermark, vintages watermark, after) (issue 1877).
     const c0 = await counters();
-    await tx.unsafe(`EXPLAIN ${MEMBERS_STEP}`, ["0", "0", ownVintagesWatermark, "0", "0"]);
+    await tx.unsafe(`EXPLAIN ${MEMBERS_STEP}`, ["0", "0", ownVintagesWatermark, "0"]);
     const c1 = await counters();
     const [step] = await members.step(tx as never, "0", BOUNDARY, ownVintagesWatermark, "0");
     const c2 = await counters();
