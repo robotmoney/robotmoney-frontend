@@ -33,7 +33,7 @@ import { join } from "node:path";
 import { originProblems, qaBranchPrefix, releaseBranch, validateGo } from "../../release/go.ts";
 import { CHECK_ONLY_PATHS, checkResume, checkStageJournal, isCheckOnlyPath, runStamp, runStatus, selectSteps, stageAcceptances, type RunJournal } from "../../release/journal.ts";
 import { lineScrubber, scrubSecrets, forbiddenReceiptPath } from "../../release/scrub.ts";
-import { CONTROL_REPO, READY_PENDING, REMOTE_PATH, RELEASE_REPO_URL, RELEASE_STEPS, WINDOW_START_PENDING, fill, renderStep, stepIds, stepListHash, templateValues, windowStartIsoOf, type StepTemplate } from "../../release/steps.ts";
+import { CONTROL_HOST, CONTROL_REPO, READY_PENDING, REMOTE_PATH, RELEASE_REPO_URL, RELEASE_STEPS, WINDOW_START_PENDING, fill, renderStep, stepIds, stepListHash, templateValues, windowStartIsoOf, type StepTemplate } from "../../release/steps.ts";
 import { CAPTURE_CHECKOUT, CONFIRM_TARGET_PLACEHOLDER, PAST_FACT_KEYS, loadTarget, validateTarget } from "../../release/target.ts";
 import { newestFreshDump, STAGE_TARGET } from "../../release/stage-target-lib.ts";
 import { parseArgs, receiptPathsInOutput, resolveGo, runRelease, type RunnerDeps } from "../../release/run.ts";
@@ -41,7 +41,7 @@ import { checkAfterPreflight, ciProblems, controlChangedPaths, laneOf, preflight
 import type { ReleaseTarget } from "../../release/target.ts";
 import { classifyBlocked, TIMED_OUT } from "../../release/step-exec.ts";
 import type { StopEvent } from "../../release/notify.ts";
-import { cutoverSeconds, skipReason, WEB_RELEASE_SKIP_REASON, WEB_SERVING_SKIP_REASON } from "../../release/run.ts";
+import { cutoverSeconds, hostHasRoom, hostOf, MAX_SSH_STEPS_PER_HOST, skipReason, WEB_RELEASE_SKIP_REASON, WEB_SERVING_SKIP_REASON } from "../../release/run.ts";
 import { DEFAULT_MAX_MINUTES, maxMillisOf } from "../../release/steps.ts";
 import { partitionEnv } from "../../release/env-rewrite.ts";
 import { compareBaseline } from "../../release/compare-baseline.ts";
@@ -2934,6 +2934,48 @@ describe("independent checks run side by side (issue 1684)", () => {
     expect(j.steps["Q34a-analytics-load"]!.status).toBe("ok");
     expect(j.steps["Q32-soak-gate"]).toBeUndefined();
     expect(j.stopReason).toMatchObject({ kind: "paused", step: "Q32-soak-gate" });
+  });
+});
+
+// Issue 1860: stage run 20261213T234028Z started ~15 remote steps at READY, each its own ssh, past sshd's MaxStartups;
+// three failed with `kex_exchange_identification: Connection reset`. The runner caps the steps in flight per remote host.
+describe("at most MAX_SSH_STEPS_PER_HOST steps run on one remote host at a time (issue 1860)", () => {
+  test("the cap is 6; the control machine has none; capture and target hosts count apart", () => {
+    expect(MAX_SSH_STEPS_PER_HOST).toBe(6);
+    const target = { host: "rm-frontend-stage-2", capture: { host: "rm-capture" } } as ReleaseTarget;
+    expect(hostOf({ host: "target" }, target)).toBe("rm-frontend-stage-2");
+    expect(hostOf({ host: "capture" }, target)).toBe("rm-capture");
+    expect(hostOf({ host: "control" }, target)).toBe(CONTROL_HOST);
+    const six = Array<string>(6).fill("rm-frontend-stage-2");
+    expect(hostHasRoom("rm-frontend-stage-2", six.slice(1))).toBe(true);
+    expect(hostHasRoom("rm-frontend-stage-2", six)).toBe(false);
+    expect(hostHasRoom("rm-capture", six)).toBe(true);
+    expect(hostHasRoom(CONTROL_HOST, Array<string>(20).fill(CONTROL_HOST))).toBe(true);
+  });
+
+  test("ten checks after READY: never more than six run at once on the target, and they start in runbook order", async () => {
+    const step = (id: string, extra: Partial<StepTemplate> = {}): StepTemplate => ({
+      id, standing: [], description: id, host: "target", phase: "qa", cmds: [["echo", id]], expectExit: 0, receipts: [], irreversible: false, onlyFor: "stage", ...extra,
+    });
+    const checks = Array.from({ length: 10 }, (_, k) => step(`Q${40 + k}-check`, { after: ["Q23-ready"] }));
+    const list = [step("Q23-ready"), ...checks];
+    const f = fixture();
+    const d = fakeDeps();
+    const exec = d.deps.exec;
+    let running = 0;
+    let most = 0;
+    d.deps.exec = async (h, r, o, e, ms) => {
+      running++;
+      most = Math.max(most, running);
+      // Held across a macrotask, so every step the runner would start in one pass is in flight together.
+      await new Promise((res) => setTimeout(res, 5));
+      const code = await exec(h, r, o, e, ms);
+      running--;
+      return code;
+    };
+    expect(await runRelease(["--target", f.targetFile, "--go", f.goFile, "--journal-root", f.journalRoot], d.deps, list)).toBe(0);
+    expect(most).toBe(6);
+    expect(d.ran).toEqual(list.map((s) => s.id));
   });
 });
 

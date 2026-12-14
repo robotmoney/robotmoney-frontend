@@ -54,7 +54,7 @@ Two hard rules govern everything below:
    frontend smoke, e2e tests, and production. If a step fails, surface the
    failure; never substitute a stub, a mock, or hand-rolled crypto.
 
-## What changed (12 Dec 2026)
+## What changed (14 Dec 2026)
 
 If you saved an earlier copy of this file, read this first and replace your
 copy. Nothing in the submit body changed: a take that landed before lands now.

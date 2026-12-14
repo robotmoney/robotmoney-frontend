@@ -10,7 +10,7 @@
 //
 // It needs the live stack: scripts/web-client/static-specs.ts names it in
 // NOT_STATIC, so web-client's static step never runs it.
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./no-object-object.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 

@@ -11,7 +11,9 @@
 //     retries a thrown or 5xx read up to 3 times under a 60 s budget shared by the whole check;
 //   - production refuses a bundle whose stage run did not record Q24c-site-check ok, or whose stage
 //     instance's image journal shows the version rolled back;
-//   - deploy (deploySite) refuses a spent version or changed bytes before smoke:web runs.
+//   - deploy (deploySite) refuses a spent version or changed bytes before smoke:web runs;
+//   - --interim web/releases-A.B.x (issue 1860): the interim version rule, the build at the line's head in the
+//     interim store, the stage deploy record there, and production's demand for the run's Qnn-interim-site-check ok.
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -20,7 +22,7 @@ import { join } from "node:path";
 import { BUNDLE_MANIFEST_FORMAT, type BundleManifest } from "../../lib/web-bundle-manifest.ts";
 import { WEBSITE_HTML_CACHE, WEBSITE_SECURITY_HEADERS } from "../../lib/website-image.ts";
 import {
-  buildOnStage, deploySite, deployArgv, productionBundleProblems, publishWeb, renderPublishNotes, siteCheck, siteCheckProblems, spentProblem, tagWeb, webVersionProblems,
+  buildOnStage, deploySite, deployArgv, interimStoreDir, interimVersionProblems, productionBundleProblems, publishWeb, renderPublishNotes, siteCheck, siteCheckProblems, spentProblem, stageCheckStepOf, tagWeb, webVersionProblems,
   type BuildDeps, type CheckBundle, type CheckDeps, type DeployDeps, type PublishInput, type StageDeploy, type StageRun,
 } from "../../release/platform-bundle.ts";
 import { rollbackArgv, type ExecResult, type HttpResult, type WebTarget } from "../../release/web-release-lib.ts";
@@ -610,5 +612,90 @@ describe("publish: the GitHub release for web-vA.B.C", () => {
     const w = world({ gh: (a) => (a[1] === "view" ? ok(JSON.stringify({ assets })) : ok()), http: serves() });
     expect(await publishWeb(INPUT, "/store/notes.md", T, STATE, w.deps)).toBe(0);
     expect(w.gh[1]).toEqual(["release", "upload", "web-v0.5.0", `${INPUT.bundle.file}.sha256`, `${INPUT.bundle.file}.sha256.sig`]);
+  });
+});
+
+// ── interim bundle (issue 1860) ──────────────────────────────────────────────
+
+describe("--interim: a web version on an existing line, built at its head and deployed before the api boot (issue 1860)", () => {
+  const LINE = "b".repeat(40);
+  const LINE_TREE = "3".repeat(40);
+  const interimOrigin = (version: string, over: Partial<Origin> = {}): Origin => ({
+    version,
+    tags: new Map([["web-v0.4.0", OTHER], ["web-v0.5.0", OTHER], ["web-v0.5.1", OTHER]]),
+    heads: new Map([["web/releases-0.5.x", LINE]]),
+    trees: new Map([[RC, TREE], [QA, TREE], [OTHER, OTHER_TREE], [LINE, LINE_TREE]]),
+    ...over,
+  });
+
+  test("the interim rule passes web 0.5.2 at the head of web/releases-0.5.x, which the release's own rule refuses", () => {
+    const o = interimOrigin("0.5.2");
+    expect(interimVersionProblems("web/releases-0.5.x", { git: fakeGit(o).git })).toEqual({ commit: LINE, version: "0.5.2", problems: [] });
+    // Built at a QA commit as the release's own bundle, 0.5.2 is refused: its line exists at another tree.
+    expect(webVersionProblems(QA, { git: fakeGit(o).git }).join()).toContain("origin has web/releases-0.5.x");
+  });
+
+  test("the interim rule refuses a missing line, a version not above the line's tags, another line's version and a bad line name", () => {
+    expect(interimVersionProblems("web/releases-0.5.x", { git: fakeGit(interimOrigin("0.5.2", { heads: new Map() })).git }).problems.join()).toContain("origin has no web/releases-0.5.x");
+    expect(interimVersionProblems("web/releases-0.5.x", { git: fakeGit(interimOrigin("0.5.1")).git }).problems.join()).toContain("web-v0.5.1 already exists");
+    expect(interimVersionProblems("web/releases-0.5.x", { git: fakeGit(interimOrigin("0.5.0", { tags: new Map([["web-v0.5.1", OTHER]]) })).git }).problems.join()).toContain("not above web-v0.5.1");
+    expect(interimVersionProblems("web/releases-0.5.x", { git: fakeGit(interimOrigin("0.6.0")).git }).problems.join()).toContain("not a 0.5.x version");
+    expect(interimVersionProblems("releases-0.5.x", { git: fakeGit(interimOrigin("0.5.2")).git }).problems.join()).toContain("is not a web line");
+    // A later line's tag (web-v0.6.0) does not block a patch on 0.5.x.
+    expect(interimVersionProblems("web/releases-0.5.x", { git: fakeGit(interimOrigin("0.5.2", { tags: new Map([["web-v0.5.1", OTHER], ["web-v0.6.0", OTHER]]) })).git }).problems).toEqual([]);
+  });
+
+  test("build --interim packs and signs the line's head in the interim store, never the release commit", () => {
+    const root = mkdtempSync(join(tmpdir(), "rm-platform-bundle-interim-"));
+    try {
+      const o = interimOrigin("0.5.2");
+      const exec: string[][] = [];
+      const deps: BuildDeps = {
+        git: fakeGit(o).git,
+        exec: (argv) => { exec.push([...argv]); return 0; },
+        pack: (_site, dir) => ({ path: join(dir, `robotmoney-web-0.5.2-${LINE}.tar.gz`), sha256: "f".repeat(64), version: "0.5.2", commit: LINE }),
+        sign: () => {},
+        verify: () => ({ ok: true, sha256: "f".repeat(64), version: "0.5.2", commit: LINE, manifest: null }),
+        hasKey: () => true,
+        log: () => {},
+      };
+      const built = buildOnStage("v0.13.0", QA, deps, root, "web/releases-0.5.x");
+      expect(built).toMatchObject({ release: "v0.13.0", commit: LINE, tree: LINE_TREE, version: "0.5.2" });
+      expect(built.file.startsWith(interimStoreDir("v0.13.0", "web/releases-0.5.x", root))).toBe(true);
+      expect(interimStoreDir("v0.13.0", "web/releases-0.5.x", root)).toBe(join(root, "bundles", "v0.13.0", "interim-0.5.x"));
+      expect(exec[0]!.slice(0, 3)).toEqual(["git", "worktree", "add"]);
+      expect(exec[0]!.at(-1)).toBe(LINE);
+      // A refused rule packs nothing.
+      const refused: string[][] = [];
+      expect(() => buildOnStage("v0.13.0", QA, { ...deps, git: fakeGit(interimOrigin("0.5.1")).git, exec: (a) => { refused.push([...a]); return 0; } }, root, "web/releases-0.5.x")).toThrow("REFUSE");
+      expect(refused).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("production requires the stage run's Qnn-interim-site-check ok for the interim bundle; Q24c-site-check alone is not it", () => {
+    const deployed: StageDeploy = { release: "v0.13.0", runTs: "20261214T000000Z", commit: QA, sha256: "d".repeat(64), file: `/store/robotmoney-web-0.5.2-${LINE}.tar.gz`, at: "2026-12-14T00:00:00Z" };
+    const run = (steps: Record<string, StepStatus>): StageRun => ({ status: "passed", tree: TREE, commit: QA, commits: [], steps: Object.fromEntries(Object.entries(steps).map(([k, v]) => [k, { status: v }])) });
+    const ok = run({ "Q21b-interim-site-check": "ok", "Q24c-site-check": "ok" });
+    expect(stageCheckStepOf(ok, true)).toBe("Q21b-interim-site-check");
+    expect(stageCheckStepOf(ok, false)).toBe("Q24c-site-check");
+    expect(productionBundleProblems(deployed, ok, TREE, deployed.sha256, undefined, stageCheckStepOf(ok, true))).toEqual([]);
+    const accepted = run({ "Q21b-interim-site-check": "accepted", "Q24c-site-check": "ok" });
+    expect(productionBundleProblems(deployed, accepted, TREE, deployed.sha256, undefined, stageCheckStepOf(accepted, true)).join()).toContain("Q21b-interim-site-check as accepted");
+    const none = run({ "Q24c-site-check": "ok" });
+    expect(productionBundleProblems(deployed, none, TREE, deployed.sha256, undefined, stageCheckStepOf(none, true)).join()).toContain("Qnn-interim-site-check as (no record)");
+  });
+
+  test("stage records the interim deploy in the interim store", () => {
+    const written = new Map<string, string>();
+    const file = `/store/robotmoney-web-0.5.2-${LINE}.tar.gz`;
+    const deps: DeployDeps = {
+      exec: () => 0, readFile: () => undefined, readBytes: (p) => (p === file ? new TextEncoder().encode("interim") : undefined),
+      writeFile: (p, t) => { written.set(p, t); }, log: () => {}, error: () => {},
+    };
+    const input = { release: "v0.13.0", runTs: "20261214T000000Z", commit: QA, stage: true, host: "stage", instance: "stage_target", origin: "https://stage.example", bundle: { file, sha256: sha("interim") }, interim: "web/releases-0.5.x" };
+    expect(deploySite(input, STATE, deps, "/journal")).toBe(0);
+    expect([...written.keys()]).toEqual(["/journal/bundles/v0.13.0/interim-0.5.x/stage-deploy.json"]);
   });
 });
