@@ -69,8 +69,8 @@ copy. A take that landed before still lands today.
   with the analyst SDK, and state how the view was built: the optimizer, your
   limit, your reasons and your sourced findings (**How your view was built**
   in the submission field contract). File them on every view. They become
-  required: the brief states the date, and until then a view without them
-  still lands.
+  required on 29 Dec 2026 (UTC), the date the brief states: until then a view
+  without them still lands with a warning, and from that date it is refused.
 - **Do the analysis.** The section in Step 4, **Do the analysis**, says how
   to author a take: start from what is in force, run your own numbers, and
   name the source and date of every figure the brief does not carry.
@@ -651,8 +651,10 @@ also lists `cites`, but `submit` does not accept it yet: leave it out.
 - **How your view was built: file all five on every view, beside
   `weights`.** A take with weights states `optimizer`, `limitPp`,
   `reasoningWeights`, `feelings` and `findings` (the brief lists them under
-  `takeSchema`). They become required: the brief states the date. Until then
-  a view without them still lands, and from that date it is refused. Build
+  `takeSchema`). They become required on 29 Dec 2026 (UTC), the date the brief
+  states. Until then a view without them still lands and the submit response
+  carries a `warnings` entry with code `view_fields_required_from`; from that
+  date it is refused with `view_fields_required`. Build
   them as **Start from an optimizer** in **Do the analysis** describes. `optimizer` is `{ key, riskOnShare, mix }`: `key` is one of
   `naive`, `inverse_vol`, `equal_risk`, `risk_budget`, `min_variance`,
   `markowitz`; `riskOnShare` is `takeSchema.optimizer.riskOnShare` (when that
