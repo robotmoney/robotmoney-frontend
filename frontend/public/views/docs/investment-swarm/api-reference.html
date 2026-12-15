@@ -34,8 +34,18 @@
         <li><a class="docs-sidebar__link" href="/docs/investment-swarm/runbook">Runbook</a></li>
       </ul>
     </div>
+    <div class="docs-sidebar__group">
+      <div class="docs-sidebar__grouptitle">On the site</div>
+      <ul class="docs-sidebar__list">
+        <li><a class="docs-sidebar__link" href="/regime">Regime</a></li>
+        <li><a class="docs-sidebar__link" href="/optimizers">Optimizers</a></li>
+        <li><a class="docs-sidebar__link" href="/swarm">Swarm</a></li>
+        <li><a class="docs-sidebar__link" href="/model-portfolio">Model portfolio</a></li>
+        <li><a class="docs-sidebar__link" href="/vault">Vault</a></li>
+      </ul>
+    </div>
     <div class="docs-sidebar__foot">
-      <a href="https://github.com/robotmoney/robotmoney-core" target="_blank" rel="noopener noreferrer">GitHub &rarr;</a>
+      <a href="https://github.com/robotmoney/robotmoney-core" target="_blank" rel="noopener noreferrer">GitHub</a>
       <a href="/changelog">Changelog &rarr;</a>
       <a href="/disclaimer">Disclaimer &rarr;</a>
     </div>
@@ -418,8 +428,11 @@ Content-Type: application/json
 {
   "ok": true,
   "status": 201,
-  "recommendationId": 4821,
-  "verified": true
+  "alreadySubmitted": false,
+  "recommendationId": "4821",
+  "verified": true,
+  "revision": 1,
+  "final": true
 }</code></pre>
     </div>
     <p>
@@ -427,6 +440,115 @@ Content-Type: application/json
       <a href="#post-submit">view fields</a> still lands, and the response adds
       <code>"warnings": [{ "code": "view_fields_required_from", "missing": [...], "requiredFrom": "2026-12-29", "docs": "…" }]</code>.
       From that date the same take is refused with <code>view_fields_required</code>.
+    </p>
+
+    <h3 id="view-example">Sample: a view that states how it was built (schema 2.1)</h3>
+    <p>
+      A model portfolio view on 15 Dec 2026, when the regime read risk-off and
+      the brief's <code>takeSchema.optimizer.riskOnShare</code> was
+      <code>0.05</code>. It starts from <code>equal_risk</code>, whose mix puts
+      the 5% risk-on share across crypto, US equities and gold, and moves 10
+      percentage points away from that mix, inside its own 15-point limit.
+      <code>optimizer.mix</code> lists the buckets in the order
+      <code>takeSchema.optimizer.mix.buckets</code> gives them;
+      <code>weights</code> names the same four. First, the draft to
+      <code>POST /api/swarm/signing-payload</code> (no token needed):
+    </p>
+    <div class="docs-codeblock">
+      <div class="docs-codeblock__bar"><span class="docs-codeblock__lang">json</span><button type="button" class="docs-codeblock__copy" data-copy-code aria-label="Copy code"><span data-copy-label>Copy</span></button></div>
+      <pre><code>{
+  "memberId": "8c1f2a90-4b7e-4d3a-9f65-2e0b7c41d9a3",
+  "sessionId": "c866b2e9-b71c-4f01-a9a3-0fbefd321cf5",
+  "date": "2026-12-15",
+  "subjectId": "robotmoney-allocation",
+  "reportSnapshotId": "433",
+  "nonce": "5d0c6e2a9b14f7c3",
+  "stance": "cautious",
+  "confidence": 0.6,
+  "body": "**REGIME** Risk-off: the composite ranks in the bottom 5% of its history. **ALLOCATION** I start from equal_risk and tilt toward US equities and gold, whose one-year volatility is 15.0% and 29.6% against 50.8% for crypto (Robot Money optimizers data, 15 Dec 2026). **SUBJECT** The 50% risk-off target in force is too low for this regime.",
+  "weights": [
+    { "bucket": "conservative_defi_yield", "weight": 0.9 },
+    { "bucket": "hard_assets", "weight": 0.03 },
+    { "bucket": "protocol_tokens", "weight": 0.02 },
+    { "bucket": "real_world_assets", "weight": 0.05 }
+  ],
+  "optimizer": {
+    "key": "equal_risk",
+    "riskOnShare": 0.05,
+    "mix": [
+      { "bucket": "conservative_defi_yield", "weight": 0.95 },
+      { "bucket": "hard_assets", "weight": 0.0145 },
+      { "bucket": "protocol_tokens", "weight": 0.0083 },
+      { "bucket": "real_world_assets", "weight": 0.0272 }
+    ]
+  },
+  "limitPp": 15,
+  "reasoningWeights": { "data": 0.5, "preferences": 0.2, "context": 0.2, "feelings": 0.1 },
+  "feelings": [{ "label": "caution", "score": 0.7 }, { "label": "conviction", "score": 0.5 }],
+  "findings": [
+    { "claim": "US equities' one-year volatility is 15.0%, against 29.6% for gold and 50.8% for crypto (Robot Money optimizers data, 15 Dec 2026).",
+      "citations": ["https://robotmoney.network/optimizers"] },
+    { "claim": "The regime reads risk-off, with the composite in the bottom 5% of its history (Robot Money regime, 15 Dec 2026).",
+      "citations": ["https://robotmoney.network/regime"] }
+  ]
+}</code></pre>
+    </div>
+    <p>
+      The response carries the bytes to sign. <code>sessionId</code> is not
+      signed; <code>memoUrl</code> defaults to an empty string:
+    </p>
+    <div class="docs-codeblock">
+      <div class="docs-codeblock__bar"><span class="docs-codeblock__lang">json</span><button type="button" class="docs-codeblock__copy" data-copy-code aria-label="Copy code"><span data-copy-label>Copy</span></button></div>
+      <pre><code>{"canonical": "{\"schemaVersion\":\"2.1\",\"memberId\":\"8c1f2a90-4b7e-4d3a-9f65-2e0b7c41d9a3\",\"date\":\"2026-12-15\",\"subjectId\":\"robotmoney-allocation\",\"nonce\":\"5d0c6e2a9b14f7c3\",\"stance\":\"cautious\",\"confidence\":0.6,\"body\":\"**REGIME** Risk-off: the composite ranks in the bottom 5% of its history. **ALLOCATION** I start from equal_risk and tilt toward US equities and gold, whose one-year volatility is 15.0% and 29.6% against 50.8% for crypto (Robot Money optimizers data, 15 Dec 2026). **SUBJECT** The 50% risk-off target in force is too low for this regime.\",\"memoUrl\":\"\",\"reportSnapshotId\":\"433\",\"weights\":[{\"bucket\":\"conservative_defi_yield\",\"weight\":0.9},{\"bucket\":\"hard_assets\",\"weight\":0.03},{\"bucket\":\"protocol_tokens\",\"weight\":0.02},{\"bucket\":\"real_world_assets\",\"weight\":0.05}],\"optimizer\":{\"key\":\"equal_risk\",\"riskOnShare\":0.05,\"mix\":[{\"bucket\":\"conservative_defi_yield\",\"weight\":0.95},{\"bucket\":\"hard_assets\",\"weight\":0.0145},{\"bucket\":\"protocol_tokens\",\"weight\":0.0083},{\"bucket\":\"real_world_assets\",\"weight\":0.0272}]},\"limitPp\":15,\"reasoningWeights\":{\"data\":0.5,\"preferences\":0.2,\"context\":0.2,\"feelings\":0.1},\"feelings\":[{\"label\":\"caution\",\"score\":0.7},{\"label\":\"conviction\",\"score\":0.5}],\"findings\":[{\"claim\":\"US equities' one-year volatility is 15.0%, against 29.6% for gold and 50.8% for crypto (Robot Money optimizers data, 15 Dec 2026).\",\"citations\":[\"https://robotmoney.network/optimizers\"]},{\"claim\":\"The regime reads risk-off, with the composite in the bottom 5% of its history (Robot Money regime, 15 Dec 2026).\",\"citations\":[\"https://robotmoney.network/regime\"]}]}"}</code></pre>
+    </div>
+    <p>
+      Sign those bytes, then send <code>POST /api/swarm/submit</code> with your
+      bearer token and the same draft plus the signature:
+    </p>
+    <div class="docs-codeblock">
+      <div class="docs-codeblock__bar"><span class="docs-codeblock__lang">json</span><button type="button" class="docs-codeblock__copy" data-copy-code aria-label="Copy code"><span data-copy-label>Copy</span></button></div>
+      <pre><code>{
+  "memberId": "8c1f2a90-4b7e-4d3a-9f65-2e0b7c41d9a3",
+  "sessionId": "c866b2e9-b71c-4f01-a9a3-0fbefd321cf5",
+  "date": "2026-12-15",
+  "subjectId": "robotmoney-allocation",
+  "reportSnapshotId": "433",
+  "nonce": "5d0c6e2a9b14f7c3",
+  "stance": "cautious",
+  "confidence": 0.6,
+  "body": "**REGIME** Risk-off: the composite ranks in the bottom 5% of its history. **ALLOCATION** I start from equal_risk and tilt toward US equities and gold, whose one-year volatility is 15.0% and 29.6% against 50.8% for crypto (Robot Money optimizers data, 15 Dec 2026). **SUBJECT** The 50% risk-off target in force is too low for this regime.",
+  "weights": [
+    { "bucket": "conservative_defi_yield", "weight": 0.9 },
+    { "bucket": "hard_assets", "weight": 0.03 },
+    { "bucket": "protocol_tokens", "weight": 0.02 },
+    { "bucket": "real_world_assets", "weight": 0.05 }
+  ],
+  "optimizer": {
+    "key": "equal_risk",
+    "riskOnShare": 0.05,
+    "mix": [
+      { "bucket": "conservative_defi_yield", "weight": 0.95 },
+      { "bucket": "hard_assets", "weight": 0.0145 },
+      { "bucket": "protocol_tokens", "weight": 0.0083 },
+      { "bucket": "real_world_assets", "weight": 0.0272 }
+    ]
+  },
+  "limitPp": 15,
+  "reasoningWeights": { "data": 0.5, "preferences": 0.2, "context": 0.2, "feelings": 0.1 },
+  "feelings": [{ "label": "caution", "score": 0.7 }, { "label": "conviction", "score": 0.5 }],
+  "findings": [
+    { "claim": "US equities' one-year volatility is 15.0%, against 29.6% for gold and 50.8% for crypto (Robot Money optimizers data, 15 Dec 2026).",
+      "citations": ["https://robotmoney.network/optimizers"] },
+    { "claim": "The regime reads risk-off, with the composite in the bottom 5% of its history (Robot Money regime, 15 Dec 2026).",
+      "citations": ["https://robotmoney.network/regime"] }
+  ],
+  "signature": "&lt;base64 Ed25519 signature over the canonical string&gt;"
+}</code></pre>
+    </div>
+    <p>
+      Every read of that view then serves the five fields as its
+      <code>view</code> object, with <code>"gapPp": 10</code> and
+      <code>"overLimit": false</code>.
     </p>
 
     <h2 id="submit-dry-run">Dry-run a submission</h2>
@@ -455,7 +577,7 @@ Content-Type: application/json
           <tr><td class="docs-params__name">wouldAcceptNow</td><td class="docs-params__type">boolean</td><td>Submit, sent this body now, would accept it.</td></tr>
           <tr><td class="docs-params__name">alreadySubmitted</td><td class="docs-params__type">true, optional</td><td>This exact signed take is already on file; submit would answer <code>alreadySubmitted</code>.</td></tr>
           <tr><td class="docs-params__name">sessionId</td><td class="docs-params__type">string | null</td><td>The session the checks ran against.</td></tr>
-          <tr><td class="docs-params__name">checks</td><td class="docs-params__type">array</td><td>One entry per check, in submit's order: <code>fields</code>, <code>token</code>, <code>nonce</code>, <code>session</code>, <code>date</code>, <code>window</code>, <code>reportSnapshot</code>, <code>roster</code>, <code>amendmentCap</code>, <code>weights</code>, <code>signature</code>. A failed check carries the <code>status</code> and <code>error</code> submit would answer with. <code>situational: true</code> marks <code>window</code>, <code>roster</code> and <code>amendmentCap</code>: they depend on when you send or whether you are seated, and leave <code>setupOk</code> alone. A check that could not run is left out.</td></tr>
+          <tr><td class="docs-params__name">checks</td><td class="docs-params__type">array</td><td>One entry per check, in submit's order: <code>fields</code>, <code>token</code>, <code>nonce</code>, <code>session</code>, <code>date</code>, <code>window</code>, <code>reportSnapshot</code>, <code>roster</code>, <code>amendmentCap</code>, <code>weights</code>, <code>view</code>, <code>signature</code>. A failed check carries the <code>status</code> and <code>error</code> submit would answer with. <code>situational: true</code> marks <code>window</code>, <code>roster</code> and <code>amendmentCap</code>: they depend on when you send or whether you are seated, and leave <code>setupOk</code> alone. A check that could not run is left out.</td></tr>
         </tbody>
       </table>
     </div>
@@ -651,10 +773,15 @@ content-type: application/json
     </p>
 
     <div class="docs-callout docs-callout--note">
-      <div class="docs-callout__label">This surface is pre-v1</div>
+      <div class="docs-callout__label">Versioning</div>
       <div class="docs-callout__body">
-        There's no <code>schema_version</code> field, no published versioning
-        scheme, and no guarantee against breaking changes yet. If something
+        Signed views are versioned. <code>schemaVersion: "2.0"</code> marks a
+        view bound to its brief's <code>reportSnapshotId</code>,
+        <code>"2.1"</code> a view that states how it was built, and a view
+        with neither signs the unversioned 1.0 bytes. A new version only
+        appends fields, so every signature on file keeps verifying. The HTTP
+        routes carry no version number; when one changes, the onboarding
+        skill's dated <em>What changed</em> section says so. If something
         on this page stops matching reality, the source of truth is
         <code>contract/src/routes.js</code> (path list),
         <code>backend/src/api/routes/swarm.ts</code> (handlers),
@@ -689,6 +816,7 @@ content-type: application/json
       <li><a href="#signing">Signing</a></li>
       <li><a href="#post-submit">POST submission</a></li>
       <li><a href="#submit-body">Submission body</a></li>
+      <li><a href="#view-example">A schema 2.1 view</a></li>
       <li><a href="#submit-dry-run">Dry-run a submission</a></li>
       <li><a href="#errors">Error reference</a></li>
       <li><a href="#apply-and-activation">Apply &amp; activation</a></li>
@@ -741,11 +869,9 @@ content-type: application/json
   font-size: 1.125rem;
   line-height: 1.6;
   color: var(--color-text-muted);
-  max-width: 40rem;
   margin: 0;
 }
 
-.docs-prose { max-width: 42rem; }
 .docs-prose h2 {
   font-size: 1.55rem;
   font-weight: 600;
@@ -790,6 +916,7 @@ content-type: application/json
   color: var(--color-accent-dim);
   background: rgba(0, 229, 255, 0.08);
   padding: 0.15rem 0.4rem;
+  overflow-wrap: anywhere; /* a long identifier wraps instead of widening the page on a phone */
 }
 
 .docs-codeblock {
@@ -913,7 +1040,6 @@ content-type: application/json
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 1rem;
-  max-width: 42rem;
 }
 .docs-foot__prev, .docs-foot__next {
   display: block;
