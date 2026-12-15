@@ -97,3 +97,28 @@ test("issue 1896: the task text does not call a null reading the normal case", a
   expect(text).toContain("A reading is null only when that day has none: do not estimate it.");
   expect(text).not.toContain("A null reading is missing");
 });
+
+test("issue 1897: the task text keeps its earlier sentences in order and adds the optimizer, SDK and sourcing sentences", async () => {
+  const { briefTaskText } = await import("../src/swarm/domain.ts");
+  const text = briefTaskText({ subjectName: "Woon", thesis: null, date: "2026-11-20", sleeves: ["a", "b"], targets: [] });
+  const before = [
+    "Review the supplied swarm context for Woon on 2026-11-20 and return one take matching takeSchema.",
+    "The subject under review is Woon.",
+    "The weights cover these sleeves: a, b.",
+    "This brief states no targets in force.",
+    "The regime block holds the readings for the brief's own snapshot. A reading is null only when that day has none: do not estimate it.",
+  ];
+  let at = -1;
+  for (const sentence of before) {
+    const i = text.indexOf(sentence);
+    expect(i).toBeGreaterThan(at);
+    at = i;
+  }
+  expect(text).toContain("https://robotmoney.network/optimizers");
+  expect(text).toContain("six optimizers");
+  expect(text).toContain("analyst SDK");
+  expect(text).toContain("newest analyst-sdk-v* release");
+  expect(text).toContain("State the optimizer, the limit, the reasons and sourced findings with the weights.");
+  expect(text).toContain("Put the source and date beside every figure the brief does not carry.");
+  expect(text.indexOf("six optimizers")).toBeGreaterThan(at);
+});
