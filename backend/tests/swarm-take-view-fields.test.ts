@@ -243,7 +243,7 @@ async function atDate<T>(today: string, fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } finally {
-    ic.setViewFieldsToday(null);
+    ic.setViewFieldsToday("2000-01-01");
   }
 }
 
