@@ -542,11 +542,35 @@ export async function restartKeptTwinContainer(opts: {
  * container's own superuser, so no password travels here either.
  */
 /**
- * One bash: `gpg --decrypt <dump> | pg_restore ...`. The paths and the
- * restore argv travel as positional arguments, never spliced into the script.
- * Without pipefail the status is pg_restore's: gpg meeting a closed pipe after
- * pg_restore finished is not a failed restore.
+ * The column option DigitalOcean's managed Postgres attaches to every column it creates, which no other Postgres
+ * accepts (issue 1878). Production's v0.13.0 cutover (C05-migrate, 2026-12-14) created the first columns since the
+ * cluster gained it, so every dump since carries, after each such table's CREATE TABLE,
+ *   ALTER TABLE ONLY public.lobster_coins ALTER COLUMN liquidity_usd SET (pg_attver=911708230552);
+ * and postgres:18 refuses it ("unrecognized parameter \"pg_attver\""), which stopped the v0.13.1 stage run's
+ * Q03-stage-up and would stop every restore proof (Q16/C03). The option carries no data and changes no query, so the
+ * restore drops exactly that statement: a line that sets pg_attver and nothing else. A line that sets it beside
+ * another option does not match, so psql refuses it and the restore fails loudly.
  */
+export const ATTVER_OPTION_LINE = /^ALTER TABLE ONLY [^ ]+ ALTER COLUMN [^ ]+ SET \(pg_attver=[0-9]+\);$/;
+/** The same line as a sed -E address (POSIX ERE): the restore pipeline deletes each line it matches. */
+export const ATTVER_SED = "/^ALTER TABLE ONLY [^ ]+ ALTER COLUMN [^ ]+ SET \\(pg_attver=[0-9]+\\);$/d";
+
+/**
+ * One bash: `gpg --decrypt <dump> | pg_restore --file=- | sed | psql`, both Postgres clients the restore container's
+ * own (above). pg_restore turns the archive into its SQL script, sed drops the pg_attver lines (ATTVER_SED), and psql
+ * runs the rest, stopping at the first error (ON_ERROR_STOP, as --exit-on-error stopped the direct restore). The
+ * paths, the container, the role, the database and the sed program travel as positional arguments, never spliced into
+ * the script. gpg's status is not the verdict (gpg meeting a closed pipe after the restore finished is not a failed
+ * restore); pg_restore's, sed's and psql's are, so a cut archive (pg_restore fails) or a refused statement (psql
+ * fails) fails the pipeline, and a psql that ran a truncated script cannot pass alone.
+ */
+export const RESTORE_SCRIPT =
+  'gpg --batch --yes --passphrase-file "$1" --decrypt "$2"' +
+  ' | docker exec -i "$3" pg_restore --no-owner --no-privileges --file=-' +
+  ' | sed -E -e "$6"' +
+  ' | docker exec -i "$3" psql --username="$4" --dbname="$5" -X -q -v ON_ERROR_STOP=1 >/dev/null' +
+  '; s=("${PIPESTATUS[@]}"); [ "${s[1]}" -eq 0 ] && [ "${s[2]}" -eq 0 ] && [ "${s[3]}" -eq 0 ]';
+
 export function restorePipelineArgv(
   passphraseFile: string,
   dumpEnc: string,
@@ -554,22 +578,7 @@ export function restorePipelineArgv(
   user: string = LOCAL_USER,
   database: string = LOCAL_DB,
 ): string[] {
-  return [
-    "bash", "-c", 'gpg --batch --yes --passphrase-file "$1" --decrypt "$2" | "${@:3}"', "restore-pipeline",
-    passphraseFile, dumpEnc, ...restoreDumpArgv(container, user, database),
-  ];
-}
-
-/**
- * `user` and `database` default to this module's throwaway twin. The stage
- * target (scripts/release/stage-target.ts) restores the same archive into its
- * own long-lived container, under its own superuser and into `defaultdb`.
- */
-export function restoreDumpArgv(container: string, user: string = LOCAL_USER, database: string = LOCAL_DB): string[] {
-  return [
-    "docker", "exec", "-i", container,
-    "pg_restore", `--username=${user}`, `--dbname=${database}`, "--no-owner", "--no-privileges", "--exit-on-error",
-  ];
+  return ["bash", "-c", RESTORE_SCRIPT, "restore-pipeline", passphraseFile, dumpEnc, container, user, database, ATTVER_SED];
 }
 
 /**
