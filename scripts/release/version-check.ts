@@ -83,7 +83,9 @@ export function makeContext(opts: { release: string; instance: string; origin: s
   if (opts.host !== undefined && (opts.host === "" || opts.host.startsWith("-"))) throw new Error(`Refusing: ${JSON.stringify(opts.host)} is not an ssh destination.`);
   const docker = (args: readonly string[]) => {
     const argv = opts.host && sshDir ? sshArgv(opts.host, join(sshDir, "control"), ["docker", ...args]) : ["docker", ...args];
-    const r = spawnSync(argv[0]!, argv.slice(1), { encoding: "utf8" });
+    // A container's whole log (v0.13.1 archive-record-build reads the api's since its start) passes spawnSync's 1 MiB
+    // default, which cuts the output and fails the call with ENOBUFS; 256 MiB holds a release's soak.
+    const r = spawnSync(argv[0]!, argv.slice(1), { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
     return { code: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
   };
   const origin = opts.origin.replace(/\/+$/, "");
