@@ -289,11 +289,12 @@ test("website-server's compose block is unchanged, so a rolling boot never recre
         "robotmoney.test.owner": "${RM_STACK_TEST_OWNER:-}",
       },
     },
+    // The container's labels are v0.13.0's exactly (issue 1878): issue 1868's owner label on them moved the config
+    // hash, and the v0.13.1 stage run's Q22-rolling-boot refused to recreate website-server. The image keeps it.
     labels: {
       "robotmoney.env.hash": "${RM_STACK_ENV_HASH:-}",
       "robotmoney.env": "${RM_STACK_ENV_CLASS:-}",
       "robotmoney.smoke.project": "${SMOKE_PROJECT:-}",
-      "robotmoney.test.owner": "${RM_STACK_TEST_OWNER:-}",
       "robotmoney.instance": "${RM_INSTANCE:?RM_INSTANCE is required; bun smoke sets it from the resolved instance}",
     },
     volumes: [
