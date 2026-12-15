@@ -2503,6 +2503,26 @@ a.sv__vfy { text-decoration: none; }
 .rr-advice-badge--hold { background: #1e2024; /* the text at 10% over the void */ border-color: transparent; color: var(--color-text); font-weight: 500; }
 .rr-advice-badge--hold i { background: var(--color-text); }
 .rr-advice-badge--pending { border-style: dashed; border-color: var(--color-text-muted); color: var(--color-text-soft); }
+/* A view the judge raised a concern about (#1803): plain, the warm point
+   marks attention; the column's label says what it means. */
+.sn__concern { color: var(--color-text); }
+.sn__concern i { background: var(--color-warn); }
+.sn__concol { white-space: nowrap; }
+.rr-jg__about { color: var(--color-text-muted); }
+/* The model portfolio's track record (#1772): the site's line frame, each
+   line named at its right end; on a phone the table's keys name them. */
+.sma__track .rr-area__frame { grid-template-columns: 2.75rem minmax(0, 1fr) 15rem; }
+.sma__trackends { grid-row: 1; grid-column: 3; position: relative; list-style: none; margin: 0; padding: 0; }
+.sma__trackends li { position: absolute; left: 0.75rem; transform: translateY(-50%); display: flex; align-items: center; gap: 0.5rem; white-space: nowrap; font-size: 0.75rem; color: var(--color-text-muted); }
+.sma__trackends i, .sma__trackkey { display: inline-block; width: 0.75rem; height: 2px; flex: none; }
+.sma__trackkey { margin-right: 0.5rem; vertical-align: 0.2em; }
+.sma__trackends b { font-family: var(--font-mono); font-weight: 500; color: var(--color-text); }
+.sma__trackspan { margin: 0; }
+.sma__tracktab { margin-top: 1.5rem; }
+@media (max-width: 760px) {
+  .sma__track .rr-area__frame { grid-template-columns: 2.75rem minmax(0, 1fr); }
+  .sma__trackends { display: none; }
+}
 .rr-advice-badge--pending i, .sv__stance-badge i.rm-steps { border-radius: 0; width: 18px; height: 4px; margin-top: 0; }
 /* A record card's reason to hold, over the judge's own words. */
 .rr-advice__why { margin: 0 0 0.5rem; font-size: 0.875rem; color: var(--color-text); }
@@ -3852,6 +3872,8 @@ a.sv__vfy { text-decoration: none; }
 /* ── The signed view (RM-225, swarm/take.html) ─────────────────────────────── */
 /* Crumbs that come and go with the session: their parts join the row. */
 .tk__part { display: contents; }
+.tk__concerns { margin: 0 0 1rem; }
+.tk__concerns .rr-advice__k { margin: 0 0 0.25rem; }
 /* The view's words run the column, as a take card's do (RM-217). */
 .tk .sv__take-body { max-width: none; }
 /* Two lines at most for a tip (RM-225: widen before a third). */

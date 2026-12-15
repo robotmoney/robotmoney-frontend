@@ -213,6 +213,52 @@
             </template>
           </div>
         </section>
+
+        <!-- TRACK RECORD (#1772, served by #1857): growth of $100 for a paper
+             portfolio that follows every published swarm recommendation, and
+             one that follows it only on Update, from 4 Nov 2026; their figures
+             under it. The frame and one fact line until it is served. -->
+        <section class="rr-sec" id="track-record" aria-labelledby="track-h">
+          <div class="rr-sec__head"><h2 class="rr-sec__h" id="track-h">Track record</h2></div>
+          <figure class="rr-area sma__fig sma__track">
+            <figcaption class="rr-area__head"><h3 class="rr-subhead__h">Growth of $100</h3><template x-if="trackSpan()"><p class="rr-note sma__trackspan" x-text="trackSpan()"></p></template></figcaption>
+            <template x-if="!trackModel()">
+              <div class="rr-empty rr-empty--chart rm-nodata"><p class="rm-nodata__h">No data yet</p><p class="rr-empty__t" x-text="trackEmpty()"></p></div>
+            </template>
+            <template x-if="trackModel()">
+              <div class="rr-area__frame">
+                <div class="rr-area__y" aria-hidden="true"><template x-for="t in trackYTicks()" :key="t.key"><span :style="`top:${t.top}%`" x-text="t.label"></span></template></div>
+                <div class="rr-area__plot" role="img" :aria-label="trackLabel()"><div class="rr-area__svg" x-html="trackSvg()"></div></div>
+                <ul class="sma__trackends" aria-hidden="true">
+                  <template x-for="l in trackEnds()" :key="l.key"><li :style="`top:${l.top}%`"><i :style="`background:${l.colour}`"></i><span x-text="l.label"></span><b x-text="l.value"></b></li></template>
+                </ul>
+                <div class="rr-area__x" aria-hidden="true"><template x-for="t in trackXTicks()" :key="t.key"><span :class="t.cls" :style="`left:${t.left}%`" x-text="t.label"></span></template></div>
+              </div>
+            </template>
+          </figure>
+          <div class="rr-tablewrap rr-tablewrap--tips">
+            <table class="rr-table rr-table--compact sma__tracktab">
+              <thead><tr>
+                <th scope="col"><span class="rm-visually-hidden">Portfolio</span></th>
+                <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Return</button><span class="rm-tip__bub" role="tooltip">Since the first day valued, net of the cost of each trade.</span></span></th>
+                <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Volatility</button><span class="rm-tip__bub" role="tooltip">How much its daily returns swing, as a yearly figure.</span></span></th>
+                <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Max drawdown</button><span class="rm-tip__bub" role="tooltip">Its largest fall from a high, before it recovered.</span></span></th>
+                <th scope="col" class="q"><span class="rm-tip rm-tip--label"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Sharpe ratio</button><span class="rm-tip__bub" role="tooltip">Its return above 3-month T-bills, per unit of volatility, annualised.</span></span></th>
+                <th scope="col" class="q"><span class="rm-tip rm-tip--label rm-tip--end"><button class="rm-tip__btn rm-tip__btn--text" type="button" aria-expanded="false">Rebalances</button><span class="rm-tip__bub" role="tooltip">The times it moved to a new set of weights.</span></span></th>
+              </tr></thead>
+              <tbody>
+                <template x-for="r in trackRows()" :key="r.key">
+                  <tr :data-track="r.key"><th scope="row"><i class="sma__trackkey" aria-hidden="true" :style="`background:${r.colour}`"></i><span x-text="r.label"></span></th><td class="q" x-text="r.ret"></td><td class="q" x-text="r.vol"></td><td class="q" x-text="r.dd"></td><td class="q" x-text="r.sharpe"></td><td class="q" x-text="r.rebalances"></td></tr>
+                </template>
+                <template x-if="!trackRows().length">
+                  <template x-for="l in [{ key: 'swarm-average', label: 'Swarm recommendation' }, { key: 'swarm-average-on-update', label: 'Swarm recommendation, on Update' }]" :key="l.key">
+                    <tr><th scope="row" x-text="l.label"></th><td class="q">–</td><td class="q">–</td><td class="q">–</td><td class="q">–</td><td class="q">–</td></tr>
+                  </template>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </section>
         </div>
         </template>
       </div>

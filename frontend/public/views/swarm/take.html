@@ -123,6 +123,12 @@
                     <template x-if="!call()"><span x-part:advice="{ call: null, tip: true }"></span></template>
                   </p>
                 </div>
+                <template x-if="concernsOnView().length">
+                  <div class="tk__concerns" data-view-concerns>
+                    <p class="rr-advice__k">The judge's concerns about this view</p>
+                    <ul class="sbj__rec-list"><template x-for="(c, i) in concernsOnView()" :key="i"><li x-text="c"></li></template></ul>
+                  </div>
+                </template>
                 <template x-if="judgementLink()"><a class="rr-lnk" :href="judgementLink()" target="_blank" rel="noopener">Read judgement</a></template>
               </div>
             </div>
