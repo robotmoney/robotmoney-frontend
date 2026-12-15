@@ -78,6 +78,15 @@ beforeEach(() => {
   _resetRateLimitStateForTests();
 });
 
+// SUITE-WIDE (issue 1898): the swarm's view-fields clock is pinned to a date
+// BEFORE the cutoff, so no test depends on the real date. Without it the suite
+// would go red on the cutoff day with no code change. Re-applied before every
+// test; swarm-take-view-fields.test.ts sets its own date inside each test.
+beforeEach(async () => {
+  const d = await import("../src/swarm/domain.ts");
+  d.setViewFieldsToday("2000-01-01");
+});
+
 function freePort(): Promise<number> {
   return new Promise((res, rej) => {
     const s = net.createServer();

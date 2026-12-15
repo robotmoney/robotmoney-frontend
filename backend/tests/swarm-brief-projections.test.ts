@@ -122,3 +122,13 @@ test("issue 1897: the task text keeps its earlier sentences in order and adds th
   expect(text).toContain("Put the source and date beside every figure the brief does not carry.");
   expect(text.indexOf("six optimizers")).toBeGreaterThan(at);
 });
+
+test("issue 1898: the brief task text states the cutoff date the submit check reads", async () => {
+  const d = await import("../src/swarm/domain.ts");
+  const text = d.briefTaskText({ subjectName: "Woon", thesis: null, date: "2026-12-20", sleeves: ["a"], targets: [] });
+  expect(text).toContain(`From ${d.VIEW_FIELDS_REQUIRED_FROM} (UTC)`);
+  expect(text).toContain("optimizer, limitPp, reasoningWeights, feelings, findings");
+  // The date sentence is the last entry, after the issue 1897 sentences.
+  expect(text.indexOf(d.viewFieldsDateSentence())).toBeGreaterThan(text.indexOf("Put the source and date beside every figure"));
+  expect(text.endsWith(d.viewFieldsDateSentence())).toBe(true);
+});
