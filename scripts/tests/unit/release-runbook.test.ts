@@ -920,6 +920,31 @@ describe("the release's own site bundle: the web key and the webRelease steps (i
       expect(rbIds.some((id) => /^C\d{2}[a-z]?-analytics-load-check$/.test(id))).toBe(false);
     });
   });
+
+  // The v0.13.1 patch (tracking issue 1878): no site file changed since web-v0.6.0, so web: serving keeps the bundle
+  // production serves, and every webRelease step is recorded skipped by the same step list.
+  describe("v0.13.1 (issue 1878)", () => {
+    const text = readFileSync(releaseRunbookPath("v0.13.1"), "utf8");
+    const rb = loadReleaseRunbook("v0.13.1");
+    test("loads, sets web: serving, names kitchen-sink and only adds to it, twins command-identical", () => {
+      expect(rb.web).toBe("serving");
+      expect(rb.template).toBe("kitchen-sink");
+      expect(checkAddOnly(template, rb)).toEqual([]);
+      expect(twinProblems(rb.steps, "v0.13.1")).toEqual([]);
+    });
+    test("carries the template's webRelease steps unchanged; the web key does not move the step-list hash", () => {
+      for (const id of NEW) {
+        const s = rb.steps.find((x) => x.id === id);
+        expect(s, id).toBeDefined();
+        expect(s!.cmds, id).toEqual(step(id).cmds);
+      }
+      const h = stepListHash(rb.steps);
+      expect(stepListHash(parseReleaseRunbook(text.replace("\nweb: serving\n", "\nweb: release\n"), "v0.13.1").steps)).toBe(h);
+      expect(stepListHash(parseReleaseRunbook(text.replace("\nweb: serving\n", "\n"), "v0.13.1").steps)).toBe(h);
+      // No interim bundle: the running site (web 0.6.0) reads the new api as it is.
+      expect(rb.steps.some((s) => s.id.includes("interim"))).toBe(false);
+    });
+  });
 });
 
 // Issue 1785 (owner, 2026-11-30: "update this on the qa branch ... as we are optimizing the runbook"): independent steps run
