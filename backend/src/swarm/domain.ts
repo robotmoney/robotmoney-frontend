@@ -1679,7 +1679,7 @@ export function briefTaskText(t: {
     inForce.length
       ? `The targets in force are ${inForce.join(" / ")}. They are the starting point, not the answer: state the split you would run and why.`
       : "This brief states no targets in force.",
-    "The regime block holds the readings for the brief's own snapshot. A null reading is missing: do not estimate it.",
+    "The regime block holds the readings for the brief's own snapshot. A reading is null only when that day has none: do not estimate it.",
     "Start from one of the six optimizers on https://robotmoney.network/optimizers, or run your own with the analyst SDK (its newest analyst-sdk-v* release).",
     "State the optimizer, the limit, the reasons and sourced findings with the weights.",
     "Put the source and date beside every figure the brief does not carry.",
@@ -4094,7 +4094,7 @@ export async function buildBriefBody(
   const served = await ledgerLabelledRegimeRows(today, 1, {}, h);
   // Issue 1798: `composite` is the served 1/n panel mean and `composite_rank`
   // its rank since inception (v5), the SDK's servedComposite of the stored row.
-  type BriefRegimeRow = { date: string | Date; composite: unknown; composite_rank: unknown; regime: unknown; macro_regime: unknown; onchain_regime: unknown; factor_regime: unknown; macro_percentile: unknown; onchain_percentile: unknown; factor_percentile: unknown };
+  type BriefRegimeRow = { date: string | Date; composite: unknown; composite_rank: unknown; macro_index: unknown; onchain_index: unknown; factor_index: unknown; regime: unknown; macro_regime: unknown; onchain_regime: unknown; factor_regime: unknown; macro_percentile: unknown; onchain_percentile: unknown; factor_percentile: unknown };
   let regimeRow: BriefRegimeRow | null;
   if (served !== null) {
     const r = served[0];
@@ -4102,6 +4102,7 @@ export async function buildBriefBody(
     regimeRow = r && figures
       ? {
           date: r.date, composite: figures.composite, composite_rank: figures.compositeRank, regime: r.regime,
+          macro_index: r.macroIndex ?? null, onchain_index: r.onchainIndex ?? null, factor_index: r.factorIndex ?? null,
           macro_regime: r.macroRegime ?? null, onchain_regime: r.onchainRegime ?? null, factor_regime: r.factorRegime ?? null,
           macro_percentile: r.macroPercentile ?? null, onchain_percentile: r.onchainPercentile ?? null, factor_percentile: r.factorPercentile ?? null,
         }
@@ -4112,6 +4113,7 @@ export async function buildBriefBody(
     regimeRow = r && figures
       ? {
           date: r.date, composite: figures.composite, composite_rank: figures.compositeRank, regime: r.regime,
+          macro_index: r.macro_index, onchain_index: r.onchain_index, factor_index: r.factor_index,
           macro_regime: r.macro_regime, onchain_regime: r.onchain_regime, factor_regime: r.factor_regime,
           macro_percentile: r.macro_percentile, onchain_percentile: r.onchain_percentile, factor_percentile: r.factor_percentile,
         }
@@ -4122,13 +4124,16 @@ export async function buildBriefBody(
   // percentile stays null: it is shown as missing, never estimated. The
   // composite's 3-year percentile stays out (retired by 1660).
   const reading = (v: unknown): number | null => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+  // Issue 1896: v5 serves panel indices, not percentiles, so the block carries
+  // the indices the site serves and the methodology that produced them.
+  const { macro_percentile: _mp, onchain_percentile: _op, factor_percentile: _fp, ...regimeFigures } = regimeRow ?? ({} as BriefRegimeRow);
   const regime = regimeRow
     ? {
-        ...regimeRow,
-        macro_percentile: reading(regimeRow.macro_percentile),
-        onchain_percentile: reading(regimeRow.onchain_percentile),
-        factor_percentile: reading(regimeRow.factor_percentile),
-        method: REGIME_METHOD.id,
+        ...regimeFigures,
+        macro_index: reading(regimeRow.macro_index),
+        onchain_index: reading(regimeRow.onchain_index),
+        factor_index: reading(regimeRow.factor_index),
+        method: CURRENT_REGIME_VERSION,
       }
     : null;
   // Each ref carries its session id (issue #965): a subject may convene more
