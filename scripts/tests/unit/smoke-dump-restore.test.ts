@@ -18,48 +18,87 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { restoreDumpArgv, restorePipelineArgv, teardownArgv } from "../../lib/restore-container.ts";
+import { ATTVER_OPTION_LINE, ATTVER_SED, RESTORE_SCRIPT, restorePipelineArgv, teardownArgv } from "../../lib/restore-container.ts";
 import { dumpOwnershipSql, TARGET_STATE_TABLES } from "../../lib/smoke-database.ts";
 
 const PASSWORDS = { rm_owner: "o_pw", rm_app: "a_pw", rm_worker: "w_pw", rm_readonly: "r_pw" };
 
 describe("restore-container: the archive is read by the restore container's own pg_restore", () => {
-  test("pg_restore runs INSIDE the container (docker exec -i), never as a host binary", () => {
-    const argv = restoreDumpArgv("rm-restore-20260925T000000Z-abc123");
-    expect(argv.slice(0, 5)).toEqual(["docker", "exec", "-i", "rm-restore-20260925T000000Z-abc123", "pg_restore"]);
+  const C = "rm-restore-20260925T000000Z-abc123";
+  test("pg_restore and psql run INSIDE the container (docker exec -i), never as host binaries", () => {
+    const argv = restorePipelineArgv("p", "d", C);
+    expect(RESTORE_SCRIPT).toContain('docker exec -i "$3" pg_restore ');
+    expect(RESTORE_SCRIPT).toContain('docker exec -i "$3" psql ');
+    expect(argv[6]).toBe(C);
     // The old code's first word was the host's `pg_restore`.
-    expect(argv[0]).not.toBe("pg_restore");
+    expect(RESTORE_SCRIPT).not.toMatch(/\| pg_restore/);
   });
 
   test("it still restores without owners or privileges and stops on the first error", () => {
-    const argv = restoreDumpArgv("c");
-    for (const flag of ["--no-owner", "--no-privileges", "--exit-on-error"]) expect(argv).toContain(flag);
-    // Over the container's local socket: no host, port or password travels in argv.
-    expect(argv.some((a) => a.startsWith("--host") || a.startsWith("--port") || a.includes("PGPASSWORD"))).toBe(false);
+    for (const flag of ["--no-owner", "--no-privileges", "ON_ERROR_STOP=1"]) expect(RESTORE_SCRIPT).toContain(flag);
+    // Over the container's local socket: no host, port or password travels in the script or argv.
+    expect(/--host|--port|PGPASSWORD/.test(RESTORE_SCRIPT)).toBe(false);
+    expect(restorePipelineArgv("p", "d", "c", "doadmin", "defaultdb").slice(7, 9)).toEqual(["doadmin", "defaultdb"]);
   });
 
   test("gpg pipes into pg_restore through one bash pipe, never a JS pump (1178; stage-2 2026-10-06)", () => {
     const argv = restorePipelineArgv("/b/.backup-passphrase", "/b/rm dump.gpg", "c");
     expect(argv.slice(0, 2)).toEqual(["bash", "-c"]);
-    // Paths are positional arguments, so a space or quote in them cannot change the script.
-    expect(argv[2]).toBe('gpg --batch --yes --passphrase-file "$1" --decrypt "$2" | "${@:3}"');
-    expect(argv.slice(4, 6)).toEqual(["/b/.backup-passphrase", "/b/rm dump.gpg"]);
-    expect(argv.slice(6)).toEqual(restoreDumpArgv("c"));
-    // pg_restore's status is the verdict: no pipefail.
-    expect(argv[2]).not.toContain("pipefail");
+    expect(argv[2]).toBe(RESTORE_SCRIPT);
+    // Paths and the sed program are positional arguments, so a space or quote in them cannot change the script.
+    expect(argv.slice(4, 7)).toEqual(["/b/.backup-passphrase", "/b/rm dump.gpg", "c"]);
+    expect(argv[9]).toBe(ATTVER_SED);
+    expect(argv).toHaveLength(10);
+    expect(RESTORE_SCRIPT.startsWith('gpg --batch --yes --passphrase-file "$1" --decrypt "$2" | ')).toBe(true);
+    // gpg's status is never the verdict: no pipefail, PIPESTATUS of the three readers instead.
+    expect(RESTORE_SCRIPT).not.toContain("pipefail");
+    expect(RESTORE_SCRIPT).toContain('[ "${s[1]}" -eq 0 ] && [ "${s[2]}" -eq 0 ] && [ "${s[3]}" -eq 0 ]');
   });
 
-  test("the pipeline delivers every byte and exits with the reader's status", async () => {
+  // Issue 1878: production's columns created since the v0.13.0 cutover carry DigitalOcean's pg_attver option.
+  test("the pg_attver line, and only a line that sets pg_attver alone, is dropped", () => {
+    const line = "ALTER TABLE ONLY public.lobster_coins ALTER COLUMN liquidity_usd SET (pg_attver=911708230552);";
+    expect(ATTVER_OPTION_LINE.test(line)).toBe(true);
+    for (const keep of [
+      "ALTER TABLE ONLY public.t ALTER COLUMN c SET (n_distinct=-1);",
+      "ALTER TABLE ONLY public.t ALTER COLUMN c SET (n_distinct=-1, pg_attver=1);",
+      "ALTER TABLE ONLY public.t ALTER COLUMN c SET DEFAULT 0;",
+      "CREATE TABLE public.t (pg_attver integer);",
+      "1\tALTER TABLE ONLY public.t ALTER COLUMN c SET (pg_attver=1);",
+    ]) expect(ATTVER_OPTION_LINE.test(keep), keep).toBe(false);
+  });
+
+  // A fake docker on PATH: `exec -i C pg_restore ...` passes the archive through as its SQL script, and
+  // `exec -i C psql ...` records what it was given in $OUT and exits $PSQL_EXIT. A fake gpg writes the "archive".
+  const fakeTools = (archive: string) => {
     const dir = mkdtempSync(join(tmpdir(), "restore-pipe-"));
-    // A fake gpg on PATH writes 8 MiB; a slow reader counts it. A JS pump dropped the tail here.
-    writeFileSync(join(dir, "gpg"), "#!/bin/bash\nhead -c 8388608 /dev/zero\n", { mode: 0o755 });
-    const argv = restorePipelineArgv("p", "d", "c").slice(0, 6);
-    const proc = Bun.spawn([...argv, "bash", "-c", "sleep 0.2; wc -c; exit 3"], {
-      env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
-      stdout: "pipe",
-    });
-    expect(await proc.exited).toBe(3);
-    expect((await new Response(proc.stdout).text()).trim()).toBe("8388608");
+    writeFileSync(join(dir, "archive.sql"), archive);
+    writeFileSync(join(dir, "gpg"), `#!/bin/bash\ncat "${join(dir, "archive.sql")}"\n`, { mode: 0o755 });
+    writeFileSync(join(dir, "docker"), '#!/bin/bash\ncase "$4" in\n  pg_restore) [ -n "$PG_RESTORE_EXIT" ] && { cat >/dev/null; exit "$PG_RESTORE_EXIT"; }; cat ;;\n  psql) cat > "$OUT"; exit "${PSQL_EXIT:-0}" ;;\nesac\n', { mode: 0o755 });
+    return dir;
+  };
+  const run = async (dir: string, env: Record<string, string> = {}) => {
+    const out = join(dir, "psql-in.sql");
+    const proc = Bun.spawn(restorePipelineArgv("p", "d", "c"), { env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, OUT: out, ...env }, stdout: "pipe", stderr: "pipe" });
+    const code = await proc.exited;
+    let got = "";
+    try { got = readFileSync(out, "utf8"); } catch { got = ""; }
+    return { code, got };
+  };
+
+  test("the pipeline delivers every other line to psql and passes when the readers pass", async () => {
+    const body = Array.from({ length: 20000 }, (_, i) => `INSERT INTO t VALUES (${i});`).join("\n");
+    const archive = ["CREATE TABLE public.lobster_coins (id integer, liquidity_usd numeric);", "ALTER TABLE ONLY public.lobster_coins ALTER COLUMN liquidity_usd SET (pg_attver=911708230552);", body, ""].join("\n");
+    const { code, got } = await run(fakeTools(archive));
+    expect(code).toBe(0);
+    expect(got).not.toContain("pg_attver");
+    expect(got).toContain("CREATE TABLE public.lobster_coins");
+    expect(got).toContain("INSERT INTO t VALUES (19999);");
+  });
+
+  test("red: a refused statement (psql) or a cut archive (pg_restore) fails the pipeline", async () => {
+    expect((await run(fakeTools("SELECT 1;\n"), { PSQL_EXIT: "3" })).code).not.toBe(0);
+    expect((await run(fakeTools("SELECT 1;\n"), { PG_RESTORE_EXIT: "1" })).code).not.toBe(0);
   });
 
   test("teardown removes the container's anonymous data volume with it (-v)", () => {
