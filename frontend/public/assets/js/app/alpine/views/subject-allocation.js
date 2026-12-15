@@ -21,7 +21,7 @@ import { helpers, camelSession, camelTake, loadArchiveSession, takeHref } from "
 import { sessionSummary, bucketHue, bucketLabel, bucketRank, isRetiredBucket, BUCKET_ORDER } from "../../lib/session-summary.js";
 import { sessionTakes } from "../../lib/session-takes.js";
 import { stanceColor, ANALYST_STANCE_TIP } from "../../lib/stance.js";
-import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystSeats, concernText, isJudge, judgeHref, judgeName, loadRoster } from "../../lib/judgements.js";
+import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystSeats, concernText, heldOf, isJudge, judgeHref, judgeName, loadRoster, sessionSeats } from "../../lib/judgements.js";
 import { shareChartSvg, shareChartXs, nearestReading } from "../../lib/share-chart.js";
 import { RANGES, rangeAdds, rangeStart } from "../../lib/timeframe.js";
 import { changeClass, changeLabel, diffBarStyle, diffScale, fmtPctTrim, weightDelta } from "../../lib/weight-change.js";
@@ -29,6 +29,7 @@ import { timeLeft } from "../../lib/relative-time.js";
 import { weightMap, bucketKeys, biggestMoves, largestMove, weightlessRuns, recommendationTenths, meanOfViews } from "../../lib/swarm-average.js";
 import { dateTicks, fmtDayTime, lastChangeLink, modelSession, signerLabel, targetRecord } from "../../lib/model-portfolio.js";
 import * as tips from "../../lib/column-tips.js";
+import { trackLines, trackSvg, trackYTicks, trackXTicks, trackEnds, trackRows } from "../../lib/track-record.js";
 
 const SUBJECT_ID = "robotmoney-allocation";
 // The list's own ceiling per page; a runaway cursor stops here.
@@ -43,6 +44,15 @@ const MARK_APART = 0.03;
 const MARK_PX = 68;
 /** @type {ResizeObserver | null} */
 let marksRO = null;
+// The track record's lines, built once per response.
+/** @type {{ res: any, m: any } | null} */
+let trackMemo = null;
+/** @param {any} res */
+function memoTrack(res) {
+  if (!res) return null;
+  if (trackMemo?.res !== res) trackMemo = { res, m: trackLines(res) };
+  return trackMemo.m;
+}
 // A run of weightless sessions shorter than this is not bracketed.
 const RUN_MIN = 3;
 // Rows the sessions table shows at first, and adds per "Show earlier".
@@ -177,6 +187,9 @@ export function registerSubjectAllocation(Alpine) {
     csvUrl: "",
     // The marks lane's width on screen, in px (0 until measured).
     marksW: 0,
+    // The paper track record (#1772): the served response, null until read,
+    // false when the read failed.
+    track: /** @type {any} */ (null),
 
     async init() {
       const routeAtEntry = location.pathname;
@@ -191,12 +204,38 @@ export function registerSubjectAllocation(Alpine) {
       marksRO = new ResizeObserver((entries) => { this.marksW = entries[0]?.contentRect.width || 0; });
       marksRO.observe(el);
     },
+    // The paper track record, read on its own: a slow or failed read never
+    // holds the rest of the page.
+    async loadTrack() {
+      try {
+        this.track = await api.get(path(ROUTES.swarm.subjectTrackRecord, { id: SUBJECT_ID }));
+      } catch (_) { this.track = false; }
+    },
+    trackModel() { return memoTrack(this.track); },
+    trackSvg() { return trackSvg(this.trackModel()); },
+    trackYTicks() { return trackYTicks(this.trackModel()); },
+    trackXTicks() { return trackXTicks(this.trackModel()); },
+    trackEnds() { return trackEnds(this.trackModel()); },
+    trackRows() { return trackRows(this.trackModel()); },
+    trackLabel() {
+      const rows = this.trackRows();
+      return rows.length ? `Growth of $100: ${rows.map((r) => `${r.label} ${r.ret}`).join(", ")}` : "";
+    },
+    trackEmpty() {
+      if (this.track === null) return "";
+      return this.track === false ? "The track record could not be read just now." : "Not enough days valued yet.";
+    },
+    trackSpan() {
+      const t = this.track;
+      return t && t.start && t.asof ? `${fmtDay(t.start)} to ${fmtDay(t.asof)}, net of ${Number(t.costBps) / 100}% a trade` : "";
+    },
     // Try again, after a read that failed.
     async retry() {
       this.loading = true;
       await this.load();
     },
     async load() {
+      this.loadTrack();
       this.readError = false;
       this.readPartial = false;
       this.complete = false;
@@ -285,6 +324,8 @@ export function registerSubjectAllocation(Alpine) {
       if (Array.isArray(row.archiveTakes)) return row.archiveTakes;
       try {
         const d = await api.get(path(ROUTES.swarm.sessionById, { id: row.id }));
+        // The seats a collecting session names (#1802).
+        row.seats = sessionSeats(d);
         return (Array.isArray(d?.takes) ? d.takes : []).map(camelTake)
           .sort((a, b) => String(a.receivedAt || "").localeCompare(String(b.receivedAt || "")));
       } catch (_) {
@@ -380,6 +421,11 @@ export function registerSubjectAllocation(Alpine) {
     },
     // The seats a view could fill, for a session with no record of them yet:
     // the roster's analysts.
+    /** @param {any} live @param {any[]} takes */
+    liveViewsText(live, takes) {
+      const seats = live?.seats?.seated.length || this.analystSeatsNow();
+      return seats ? `${takes.length}/${Math.max(seats, takes.length)}` : String(takes.length);
+    },
     analystSeatsNow() { return this.roster.filter((m) => !isJudge(m) && (m.status ?? "active") === "active").length; },
     // Stance dots, bullish first, from the takes when in hand, else the tally.
     /** @param {any} row @param {any[]} [takes] */
@@ -437,13 +483,18 @@ export function registerSubjectAllocation(Alpine) {
       const base = {
         session: { date: fmtDay(r.when || r.date), href: this.sessionHref(r), live: !!live },
         stance: partHelpers.swarmStance({ ...r, takeRows: takes }),
-        // The seats now while it collects, as the live banner counts them.
-        views: live ? (this.analystSeatsNow() ? `${takes.length}/${Math.max(this.analystSeatsNow(), takes.length)}` : String(takes.length)) : this.participation(r, takes).text,
+        // While it collects, of the seats the session names (#1802), else
+        // of the analysts active now.
+        views: live ? this.liveViewsText(live, takes) : this.participation(r, takes).text,
         lastChange,
       };
-      if (live) return partHelpers.decision({ ...base, state: partHelpers.decisionState(this.phaseOf(live)), weights: "Unchanged" });
+      if (live) {
+        const still = (live.seats?.still || []).map((m) => ({ key: m.handle, name: m.name, href: `/swarm/members/${encodeURIComponent(m.handle)}` }));
+        return partHelpers.decision({ ...base, state: partHelpers.decisionState(this.phaseOf(live)), still, weights: "Unchanged" });
+      }
       if (this.isHeld(r, takes)) {
-        return partHelpers.decision({ ...base, state: "held", judge: null, weights: "Unchanged", notes: [{ text: `A session needs at least ${this.minViews(r)} signed views; the weights in force stay as they are.` }] });
+        const h = heldOf(this.rec(r));
+        return partHelpers.decision({ ...base, state: "held", judge: null, weights: "Unchanged", notes: [{ text: h ? `Held: ${h.submitted} of ${h.minimum} signed views.` : `A session needs at least ${this.minViews(r)} signed views; the weights in force stay as they are.` }] });
       }
       const name = this.judgeName(r);
       const call = this.advice(r);
@@ -489,12 +540,15 @@ export function registerSubjectAllocation(Alpine) {
     // A session held for too few views: published, and no swarm recommendation.
     /** @param {any} row @param {any[]} takes */
     isHeld(row, takes) {
-      if (!row || row.w) return false;
+      if (!row) return false;
+      // The record says so (#1805); before the rule, too few views did.
+      if (heldOf(this.rec(row))) return true;
+      if (row.w) return false;
       return this.viewCount(row, takes) < this.minViews(row);
     },
     /** @param {any} row */
     minViews(row) {
-      const m = Number(this.rec(row)?.release_safety?.min_takes);
+      const m = heldOf(this.rec(row))?.minimum ?? Number(this.rec(row)?.release_safety?.min_takes);
       return Number.isFinite(m) && m > 0 ? m : MIN_VIEWS;
     },
     // The signed views table: one column per sleeve the views or the average

@@ -96,7 +96,7 @@ const LATEST_TAKES = [
 ];
 const LIVE_TAKES = [take("l1", ROSTER[0], "cautious", [0.5, 0.07, 0.29, 0.14], "2026-11-30T13:00:00Z"), take("l2", ROSTER[2], "neutral", [0.52, 0.06, 0.28, 0.14], "2026-11-30T13:05:00Z")];
 
-async function stub(page: Page, list: { fail?: () => "503" | "empty" | ""; live?: boolean; rows?: Row[]; liveTakes?: unknown[]; allocation?: unknown } = {}) {
+async function stub(page: Page, list: { fail?: () => "503" | "empty" | ""; live?: boolean; rows?: Row[]; liveTakes?: unknown[]; allocation?: unknown; liveSession?: unknown; track?: unknown } = {}) {
   const rows = list.rows ?? ROWS;
   await page.route("**/api/**", (route: Route) => {
     const u = new URL(route.request().url());
@@ -110,7 +110,8 @@ async function stub(page: Page, list: { fail?: () => "503" | "empty" | ""; live?
       return json({ sessions: [...(list.live === false ? [] : [LIVE]), ...rows.slice(0, 20)], nextCursor: "page-2" });
     }
     if (u.pathname === `/api/swarm/sessions/${ROWS[0].id}`) return json({ session: rows[0], takes: LATEST_TAKES });
-    if (u.pathname === `/api/swarm/sessions/${LIVE_ID}`) return json({ session: LIVE, takes: list.liveTakes ?? LIVE_TAKES });
+    if (u.pathname === `/api/swarm/sessions/${LIVE_ID}`) return json({ session: list.liveSession ?? LIVE, takes: list.liveTakes ?? LIVE_TAKES });
+    if (u.pathname === `/api/swarm/subjects/${SUBJECT}/track-record` && list.track) return json(list.track);
     if (u.pathname === "/api/swarm/members") return json({ members: ROSTER });
     if (u.pathname === "/api/dashboards/allocation") return json(list.allocation ?? ALLOCATION);
     return json({ error: "not stubbed" }, 404);
@@ -126,7 +127,7 @@ function collectErrors(page: Page): string[] {
   return errors;
 }
 
-async function open(page: Page, opts: { live?: boolean; allocation?: unknown } = {}) {
+async function open(page: Page, opts: { live?: boolean; allocation?: unknown; liveSession?: unknown; track?: unknown } = {}) {
   await stub(page, opts);
   await page.goto("/index.html");
   await navigate(page, PATH);
@@ -321,6 +322,17 @@ test("a session just opened keeps the targets and says no view with weights is f
   await expect(mix.locator(".rr-note")).toHaveText("No view with weights is filed yet.");
   await expect(mix).not.toContainText("the mean of the");
   await expect(page.locator("#latest .sma__views tfoot tr")).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test("a held session shows the held count the backend serves", async ({ page }) => {
+  const errors = collectErrors(page);
+  const held = { ...ROWS[0], swarmRecommendation: { ...(ROWS[0].swarmRecommendation as Row), type: "position_actions", held: { submitted: 2, minimum: 3 } } } as Row;
+  delete (held.swarmRecommendation as Row).weights;
+  await stub(page, { live: false, rows: [held, ...ROWS.slice(1)] });
+  await page.goto("/index.html");
+  await navigate(page, PATH);
+  await expect(page.locator("#latest .sma__call")).toContainText("Held: 2 of 3 signed views.");
   expect(errors).toEqual([]);
 });
 
@@ -559,4 +571,49 @@ test("the session history marks each applied target change from the served recor
   // In date order, left to right.
   const [a, b] = await Promise.all([0, 1].map((i) => rules.nth(i).evaluate((e) => e.getBoundingClientRect().left)));
   expect(a).toBeLessThan(b);
+});
+
+// While it collects, the panel counts the views against the seats the session
+// itself names, and names who is still to file (#1802).
+test("a collecting session counts its own seats and names the analysts still to file", async ({ page }) => {
+  const seated = ROSTER.filter((m) => m.role !== "judge").slice(0, 3).map((m) => ({ handle: m.handle, name: m.name }));
+  await open(page, { liveSession: { ...LIVE, seated, stillToFile: [seated[1]] } });
+  const call = page.locator("#latest .sma__call");
+  await expect(call.locator('[data-k="Signed views"] dd')).toHaveText("2/3");
+  await expect(call.locator('[data-k="Still to file"] dd a')).toHaveText([seated[1].name]);
+  await expect(call.locator('[data-k="Still to file"] dd a')).toHaveAttribute("href", `/swarm/members/${seated[1].handle}`);
+  await expect(call.locator('[data-k="Still to file"] .rm-tip__bub')).toHaveText("Analysts seated on this session who have not filed a signed view yet.");
+});
+
+// The paper track record (#1772): growth of $100 for each portfolio, and
+// their figures under it; the frame and dashes until it is served.
+test("the track record draws both portfolios from $100 with their figures, and keeps its frame unserved", async ({ page }) => {
+  const series = (end: number) => Array.from({ length: 30 }, (_, i) => ({ date: new Date(Date.UTC(2026, 10, 4 + i)).toISOString().slice(0, 10), value: +(100 + (end - 100) * (i / 29)).toFixed(2) }));
+  const fig = { asof: "2026-12-03", methodVersion: "track-record-v1", turnover: 0.4 };
+  const track = { subjectId: SUBJECT, start: "2026-11-04", asof: "2026-12-03", methodVersion: "track-record-v1", costBps: 10, base: 100, targetsInForce: { values: series(102.5), returns: {} }, benchmarks: { sp500: { values: series(101), returns: {} }, tbills: { values: series(100.3), returns: {} } }, portfolios: [
+    { id: "swarm-average", ...fig, values: series(103.4), cumulativeReturn: 0.034, annualisedVolatility: 0.121, maxDrawdown: -0.018, sharpe: 1.42, rebalances: 21, targets: [] },
+    { id: "swarm-average-on-update", ...fig, values: series(101.2), cumulativeReturn: 0.012, annualisedVolatility: 0.098, maxDrawdown: -0.011, sharpe: null, rebalances: 2, targets: [] },
+  ] };
+  const errors = collectErrors(page);
+  await open(page, { live: false, track });
+  const sec = page.locator("#track-record");
+  await expect(sec.locator("#track-h")).toHaveText("Track record");
+  await expect(sec.locator(".sma__trackspan")).toHaveText("Nov 4, 2026 to Dec 3, 2026, net of 0.1% a trade");
+  await expect(sec.locator(".rr-area__svg polyline")).toHaveCount(2);
+  await expect(sec.locator(".sma__trackends li")).toHaveText([/Swarm recommendation\s*\$103\.40/, /Swarm recommendation, on Update\s*\$101\.20/]);
+  // Every figure's label carries its tip.
+  await expect(sec.locator("thead th button")).toHaveText(["Return", "Volatility", "Max drawdown", "Sharpe ratio", "Rebalances"]);
+  await expect(sec.locator("thead th .rm-tip__bub")).toHaveCount(5);
+  await expect(sec.locator('tr[data-track="swarm-average"] td')).toHaveText(["+3.4%", "12.1%", "−1.8%", "1.42", "21"]);
+  await expect(sec.locator('tr[data-track="swarm-average-on-update"] td')).toHaveText(["+1.2%", "9.8%", "−1.1%", "–", "2"]);
+  expect(errors).toEqual([]);
+});
+
+test("an unserved track record keeps its frame, one fact line and a dash in every figure", async ({ page }) => {
+  await open(page, { live: false });
+  const sec = page.locator("#track-record");
+  await expect(sec.locator(".rm-nodata .rm-nodata__h")).toHaveText("No data yet");
+  await expect(sec.locator(".rm-nodata .rr-empty__t")).toHaveText("The track record could not be read just now.");
+  await expect(sec.locator("tbody th")).toHaveText(["Swarm recommendation", "Swarm recommendation, on Update"]);
+  await expect(sec.locator("tbody td")).toHaveText(Array(10).fill("–"));
 });

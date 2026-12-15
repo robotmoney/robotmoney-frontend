@@ -24,14 +24,16 @@
 // browser saved) and says so, with Try again. With nothing ever loaded the
 // targets block states it and the rest keeps its frame.
 //
-// Performance has no served series yet: its frame, chips and line toggles
-// are live, and the chart and tables state that there is no data.
+// Performance reads GET /api/swarm/subjects/robotmoney-allocation/track-record:
+// `targetsInForce` and `benchmarks` (#1812). Until it serves them, or when the
+// read fails, the chart states that there is no data and every figure is "–".
 import { partHelpers } from "../../lib/parts.js";
 import { api, ROUTES, path } from "../../lib/api.js";
 import { ALLOCATION_SUBJECT_ID } from "../../lib/allocation-subject.js";
 import { PALETTE } from "../../lib/chart-theme.js";
 import { DEFAULT_FLOW } from "../../lib/deposit/manifest.js";
 import { sessionSummary } from "../../lib/session-summary.js";
+import { perfModel, perfReturns, perfRisk, trackSvg, trackXTicks, trackYTicks } from "../../lib/track-record.js";
 import { shareChartSvg } from "../../lib/share-chart.js";
 import { changeClass, changeLabel, diffBarStyle, diffScale, fmtPctTrimBare } from "../../lib/weight-change.js";
 import { ADVICE_TIP } from "../../lib/judgements.js";
@@ -162,6 +164,7 @@ export function registerAllocationView(Alpine) {
     targetsRule: tips.TARGETS_RULE,
 
     init() {
+      this.loadPerf();
       this.load();
     },
 
@@ -493,13 +496,42 @@ export function registerAllocationView(Alpine) {
     tableRows() { return this.record().map((c, i) => ({ i, c })).reverse(); },
 
     // ── performance ───────────────────────────────────────────────────────
-    perfChips() { return this.asOf() ? rangeChips(this.asOf(), this.end()) : [{ key: "all", label: "Since inception" }]; },
+    perfChips() { const from = this.perfData?.start || this.asOf(); return from ? rangeChips(from, this.perfData?.asof || this.end()) : [{ key: "all", label: "Since inception" }]; },
     // No served series yet: the lines cannot be switched until one lands.
-    perfData: null,
-    lineDisabled(/** @type {{ locked?: boolean }} */ l) { return !!l.locked || !this.perfData; },
+    // The served track record: null until read, false when the read failed.
+    perfData: /** @type {any} */ (null),
+    async loadPerf() {
+      try {
+        this.perfData = await api.get(path(ROUTES.swarm.subjectTrackRecord, { id: ALLOCATION_SUBJECT_ID }));
+      } catch (_) { this.perfData = false; }
+    },
+    perfServed() { return (this.perfData?.targetsInForce?.values?.length ?? 0) > 1; },
+    perfView() {
+      const on = this.lines.filter((l) => l.on).map((l) => l.key);
+      return memo(cache, "perf", [this.perfData, on.join(), this.perfRangeKey()], () => perfModel(this.perfData, { on, range: this.perfRangeKey() }));
+    },
+    perfSvg() { return trackSvg(this.perfView()); },
+    perfYTicks() { return trackYTicks(this.perfView()); },
+    perfXTicks() { return trackXTicks(this.perfView()); },
+    perfRows() { return this.perfServed() ? perfReturns(this.perfData) : []; },
+    // Always the three lines: a dash for every window until it is served.
+    perfTable() {
+      const rows = this.perfRows();
+      return rows.length ? rows : perfReturns(null);
+    },
+    perfRisk() { return perfRisk(this.perfData); },
+    perfLabel() {
+      const rows = this.perfRows();
+      return this.perfServed() ? `Growth of $100: ${rows.map((r) => `${r.label} ${r.all}`).join(", ")}` : "";
+    },
+    // The frame's one fact until the route serves the series (or when its read fails).
+    perfEmpty() {
+      return this.asOf() ? `Weights in force since ${fmtDay(this.asOf())}` : "No record of the weights in force";
+    },
+    lineDisabled(/** @type {{ locked?: boolean }} */ l) { return !!l.locked || !this.perfServed(); },
     perfRangeKey() { return this.perfChips().some((c) => c.key === this.perfRange) ? this.perfRange : "all"; },
     perfCols() {
-      const a = this.asOf();
+      const a = this.perfData?.start || this.asOf();
       return [{ key: "1m", label: "1 month" }, { key: "3m", label: "3 months" }, { key: "all", label: a ? `Since ${fmtDayShort(a)}` : "Since inception" }];
     },
     flip(/** @type {string} */ key) {
@@ -508,6 +540,7 @@ export function registerAllocationView(Alpine) {
     },
     lineSwatch(/** @type {string} */ key) {
       if (key === "model") return `background:${PALETTE.text}`;
+      if (key === "sp500") return `background:${PALETTE.warm}`;
       if (key === "tbills") return "background:none;height:0;border-top:2px dashed var(--color-text-muted)";
       return "background:var(--color-text-muted)";
     },

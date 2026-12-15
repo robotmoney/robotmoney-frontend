@@ -116,7 +116,7 @@ const sessions = () => [
 // the page reads them on a fixed day, so a test cannot change with the calendar.
 export const TODAY = new Date("2026-12-03T12:00:00Z");
 
-async function stub(page: Page, { dto, rows }: { dto?: unknown | null; rows?: unknown[] | null } = {}) {
+async function stub(page: Page, { dto, rows, track }: { dto?: unknown | null; rows?: unknown[] | null; track?: unknown } = {}) {
   await page.clock.setFixedTime(TODAY);
   for (const [url, file] of Object.entries(vendorScripts)) {
     await page.route(url, (route) => route.fulfill({ path: join(process.cwd(), file), contentType: "application/javascript" }));
@@ -140,6 +140,9 @@ async function stub(page: Page, { dto, rows }: { dto?: unknown | null; rows?: un
   // names no methodology is not used, so the latest session's regime stands.
   // A test that serves a v5 regime routes it after this, and its route wins.
   await page.route("**/api/dashboards/regime-snapshots**", (route) => route.fulfill(json({})));
+  // The paper track record (#1812): served only when a test gives one.
+  await page.route("**/api/swarm/subjects/*/track-record", (route) =>
+    (track === undefined ? route.fulfill({ status: 404, body: "{}" }) : route.fulfill(json(track))));
 }
 
 function failOnBrowserErrors(page: Page): string[] {
@@ -428,6 +431,38 @@ test("performance keeps its frame with no series, and its line rules hold", asyn
   }
   const label = await line("tbills").evaluate((b) => b.getBoundingClientRect().height);
   expect(label).toBeLessThan(50);
+});
+
+test("performance draws the targets in force against the two benchmarks, from what the track record serves", async ({ page }) => {
+  const days = 40;
+  const series = (end: number) => Array.from({ length: days }, (_, i) => ({ date: new Date(Date.UTC(2026, 10, 4 + i)).toISOString().slice(0, 10), value: +(100 + (end - 100) * (i / (days - 1))).toFixed(2) }));
+  const track = {
+    subjectId: "robotmoney-allocation", start: "2026-11-04", asof: "2026-12-13", methodVersion: "track-record-v1", costBps: 10, base: 100, rebalanceFrequency: "daily", portfolios: [],
+    targetsInForce: { asof: "2026-12-13", methodVersion: "track-record-v1", values: series(104.2), cumulativeReturn: 0.042, annualisedVolatility: 0.113, maxDrawdown: -0.021, sharpe: 1.37, turnover: 0.2, rebalances: 3,
+      returns: { oneMonth: 0.031, threeMonths: null, sinceStart: 0.042 }, targets: [] },
+    benchmarks: {
+      sp500: { values: series(102.5), returns: { oneMonth: 0.019, threeMonths: null, sinceStart: 0.025 } },
+      tbills: { values: series(100.4), returns: { oneMonth: 0, threeMonths: null, sinceStart: 0.004 } },
+    },
+  };
+  const errors = failOnBrowserErrors(page);
+  await stub(page, { track });
+  await open(page);
+  const perf = page.locator("#performance");
+  await expect(perf.locator(".rr-area__svg polyline")).toHaveCount(3);
+  await expect(perf.locator(".rm-nodata")).toHaveCount(0);
+  await expect(perf.locator("thead th.q")).toHaveText(["1 month", "3 months", "Since Nov 4"]);
+  await expect(perf.locator('tr[data-perf="model"] td')).toHaveText(["+3.1%", "–", "+4.2%"]);
+  await expect(perf.locator('tr[data-perf="sp500"] td')).toHaveText(["+1.9%", "–", "+2.5%"]);
+  // A window that is exactly 0 is a figure, a null window is a dash.
+  await expect(perf.locator('tr[data-perf="tbills"] td')).toHaveText(["0.0%", "–", "+0.4%"]);
+  await expect(perf.locator("[data-risk] td")).toHaveText(["11.3%", "−2.1%", "1.37"]);
+  // A line switched off leaves the chart; the model's stays.
+  await perf.locator('.mpf__lgbtn[data-line="sp500"]').click();
+  await expect(perf.locator(".rr-area__svg polyline")).toHaveCount(2);
+  await perf.locator('.mpf__lgbtn[data-line="model"]').click({ force: true });
+  await expect(perf.locator(".rr-area__svg polyline")).toHaveCount(2);
+  expect(errors).toEqual([]);
 });
 
 test("with no v5 regime served, the latest session's regime is read; targets newer than the brief are stated", async ({ page }) => {

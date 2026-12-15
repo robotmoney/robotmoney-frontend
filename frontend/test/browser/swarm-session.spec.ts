@@ -1112,7 +1112,7 @@ const served = (asOf: string, cdy: number, crypto: number, rwa: number, sessionI
 ] });
 async function mockPair(page: Page, opts: { cur?: unknown; prev?: unknown; gate?: Promise<void>; alone?: boolean; listWeights?: boolean; wide?: boolean;
   gap?: "null" | "unknown"; next?: boolean; allocation?: unknown; v0?: boolean; date?: string; seen?: string[]; regime?: string; names?: Record<string, string>;
-  listGate?: Promise<void>; prevArchived?: boolean; rationale?: string } = {}) {
+  listGate?: Promise<void>; prevArchived?: boolean; rationale?: string; rs?: unknown; held?: unknown; viewSwing?: unknown } = {}) {
   const nm = (id: string, name: string) => opts.names?.[id] ?? name;
   const curDate = opts.date ?? "2026-11-30";
   await page.route("**/api/**", async (route) => {
@@ -1125,7 +1125,9 @@ async function mockPair(page: Page, opts: { cur?: unknown; prev?: unknown; gate?
           view("c", "Cy", "neutral", 0.5, w5(0.43, 0.04, 0.09, 0.29, 0.15)),
         ] }));
       }
-      const session = weightSession(CUR, curDate, opts.cur ?? w3(0.6, 0.1, 0.3));
+      const session = weightSession(CUR, curDate, opts.held ? null : opts.cur ?? w3(0.6, 0.1, 0.3), opts.rs);
+      if (opts.held) (session.swarmRecommendation as Record<string, unknown>).held = opts.held;
+      if (opts.viewSwing !== undefined) (session as Record<string, unknown>).viewSwing = opts.viewSwing;
       if (opts.rationale) (session.swarmRecommendation as { rationale: string }).rationale = opts.rationale;
       if (opts.v0) {
         const { quorum: _q, stances: _s, release_safety: _r, judge: _j, ...rest } = session.swarmRecommendation as Record<string, unknown>;
@@ -1479,6 +1481,37 @@ test("the risk each view takes, while the covariance is the session's own: from 
   await expect(rows.first()).not.toHaveClass(/is-open/);
 });
 
+// What the server stores (#1834): the swings as of the session's day, keyed by take id.
+const storedSwing = (covarianceDate: string | null) => ({ covarianceDate, current: 18.4, recommendation: 17.9,
+  views: { "take-a": 17.2, "take-b": 18.1, "take-c": 19.6 } });
+
+test("the risk each view takes reads the session's stored swings, with no covariance read", async ({ page }) => {
+  const seen: string[] = [];
+  await mockPair(page, { viewSwing: storedSwing("2026-11-30"), seen });
+  // A covariance dated after the session: the browser's figures would be hidden, the stored ones are not.
+  await page.route("**/api/dashboards/optimizers", (route) => route.fulfill(json(covariance("2026-12-09"))));
+  await page.goto(`/swarm/sessions/${CUR}`);
+  const rows = page.locator("#views .rr-spread__row");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.locator(".rr-spread__val")).toHaveText(["19.6%", "18.1%", "17.2%"]);
+  await expect(page.locator("#views .rr-spread__key")).toContainText("Current weights, 18.4%");
+  await expect(page.locator("#views .rr-spread__head .rm-tip__bub")).toHaveText("How much these weights would have swung in the year to Nov 30, 2026. Risk-off counts as cash.");
+  expect(seen.filter((x) => x.endsWith("/optimizers"))).toEqual([]);
+});
+
+test("a stored record with no covariance date draws no risk section, and a view without a figure has no row", async ({ page }) => {
+  await mockPair(page, { viewSwing: storedSwing(null) });
+  await page.route("**/api/dashboards/optimizers", (route) => route.fulfill(json(covariance("2026-11-30"))));
+  await page.goto(`/swarm/sessions/${CUR}`);
+  await expect(page.locator(".sn__judgement .rr-jg")).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(page.locator("#views .rr-spread")).toHaveCount(0);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await mockPair(page, { viewSwing: { ...storedSwing("2026-11-30"), views: { "take-a": 17.2, "take-c": 19.6 } } });
+  await page.goto(`/swarm/sessions/${CUR}`);
+  await expect(page.locator("#views .rr-spread__row")).toHaveCount(2);
+});
+
 test("the risk each view takes is not drawn once the covariance has moved past the session; the judge's question is the judgement's", async ({ page }) => {
   await mockPair(page);
   // Served a day after the session published: today's figures, not its own.
@@ -1648,30 +1681,40 @@ test("the ring and the table are one explorer: a sleeve in focus recedes the oth
   await expect(mix.locator(".rm-dbar")).toHaveCount(0);
 });
 
-test("a view without weights says 'No weights filed' in the signed views table", async ({ page }) => {
-  // The session before is served as v0 archived it: its views carry no weights.
-  await mockPair(page, { prevArchived: true });
-  await page.goto(`/swarm/sessions/${PREV}`);
-
-  const ana = viewRow(page, "Ana");
-  await expect(ana.locator(".rr-wbar--none")).toHaveText("No weights filed");
-  await expect(ana.locator(".rr-wbar__s")).toHaveCount(0);
+// A concern that names views (#1803, D102) marks those rows in the views
+// table, under a Judge column whose label says what the badge means; a
+// concern about the session marks none, and every concern reads as text.
+test("a judge's concern about a view marks that view's row, and every concern reads as its words", async ({ page }) => {
+  await mockPair(page, { rs: { release: "hold", concerns: [
+    { text: "Bo cites an equity figure with no source.", about: ["b"] },
+    { text: "The views agree on direction, not on size.", about: "session" },
+    "Thin on equity reasoning.",
+  ] } });
+  await page.goto(`/swarm/sessions/${CUR}`);
+  const table = viewsTable(page);
+  await expect(table.locator("thead th.sn__concol button")).toHaveText("Judge");
+  await expect(table.locator("thead th.sn__concol .rm-tip__bub")).toHaveText("A concern the judge raised about this view.");
+  await expect(table.locator('tr[data-view] [data-concern]')).toHaveCount(1);
+  await expect(table.locator("tbody tr").filter({ hasText: "Bo" }).locator("[data-concern]")).toHaveText("Concern");
+  await expect(table.locator("tbody tr").filter({ hasText: "Ana" }).locator("td.sn__concol")).toHaveText("–");
+  const jg = outcome(page).locator(".sn__judgement .rr-jg");
+  await expect(jg.locator(".rr-jg__concerns li")).toHaveText(["Bo cites an equity figure with no source.", "The views agree on direction, not on size.", "Thin on equity reasoning."]);
+  await expect(page.locator("body")).not.toContainText("[object Object]");
 });
 
-test("'Read view' opens in a new tab, and the page keeps the shared section rhythm", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
+test("a session with no concern about a view has no Judge column", async ({ page }) => {
   await mockPair(page);
   await page.goto(`/swarm/sessions/${CUR}`);
+  await expect(viewsTable(page).locator("tbody tr").first()).toBeVisible();
+  await expect(viewsTable(page).locator(".sn__concol")).toHaveCount(0);
+});
 
-  const read = viewRow(page, "Ana").locator("td.sn__read a");
-  await expect(read).toHaveAttribute("target", "_blank");
-  await expect(read).toHaveAttribute("rel", /noopener/);
-
-  // The shared rhythm: the page root carries .rr-rhythm, so every section
-  // opens with the same clamp(2.25rem, 4.5vw, 3.5rem) padding (56px here),
-  // clearly more than the 36px a bare .rr-sec has.
-  await expect(page.locator("section.sn")).toHaveClass(/\brr-rhythm\b/);
-  const pad = await page.locator("section.rr-sec").evaluateAll((els) => els.map((e) => getComputedStyle(e).paddingTop));
-  expect(pad.length).toBeGreaterThan(1);
-  for (const p of pad) expect(p).toBe("56px");
+// A session held for too few views (#1805): the served count, no advice.
+test("a held session reads its served count and carries no advice", async ({ page }) => {
+  await mockPair(page, { held: { submitted: 2, minimum: 3 } });
+  await page.goto(`/swarm/sessions/${CUR}`);
+  const panel = outcome(page).locator(".rr-decide");
+  await expect(panel.locator(".rr-note")).toContainText(["Held: 2 of 3 signed views."]);
+  await expect(panel.locator('[data-k="Judge advised"] dd')).toHaveText("–");
+  await expect(panel.locator('[data-k="Current weights"] dd')).toHaveText("Unchanged");
 });

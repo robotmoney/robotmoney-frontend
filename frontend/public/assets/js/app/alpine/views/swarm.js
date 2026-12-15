@@ -25,7 +25,7 @@ import { sessionTakes } from "../../lib/session-takes.js";
 import { allocationFramework } from "../../lib/allocation-framework.js";
 import { memberAvatarSrc } from "../../lib/member-logos.js";
 import { loadArchiveMember, loadArchiveSession, loadArchiveSubject, KNOWN_ARCHIVE_MEMBERS, camelTake } from "../static-views.js";
-import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystSeats, isJudge, judgeName, judgeHref } from "../../lib/judgements.js";
+import { ADVICE_TIP, NO_JUDGEMENT_TIP, adviceCall, analystSeats, isJudge, judgeName, judgeHref, sessionSeats } from "../../lib/judgements.js";
 import * as tips from "../../lib/column-tips.js";
 import { modelSession, targetRows, lastChangeLink, weightsInForce, fmtDay, fmtDayShort, fmtDayTime, latestWithAverage, fmtPct1 } from "../../lib/model-portfolio.js";
 import { mixRows } from "../../lib/mix-bars.js";
@@ -121,6 +121,7 @@ export function registerSwarmView(Alpine) {
     // its record, so the section is about it while it runs (David, 9 Dec
     // 2026), as the subject page's lead is. null until read.
     liveTakes: /** @type {any[] | null} */ (null),
+    liveSeats: /** @type {{ seated: { handle: string, name: string }[], still: { handle: string, name: string }[] } | null} */ (null),
     // The views the newest swarm recommendation averages, those with
     // weights, read from its session's record: { id, count, only }.
     avgViews: null,
@@ -351,6 +352,8 @@ export function registerSwarmView(Alpine) {
       try {
         const d = await api.get(path(ROUTES.swarm.sessionById, { id: live.id }));
         this.liveTakes = (Array.isArray(d?.takes) ? d.takes : []).map(camelTake);
+        // The seats it names, and who is still to file (#1802).
+        this.liveSeats = sessionSeats(d);
       } catch (_) { this.liveTakes = []; }
     },
     // The section's mix: while a model portfolio session collects, the mean of
@@ -488,6 +491,7 @@ export function registerSwarmView(Alpine) {
           state: partHelpers.decisionState(sessionPhase(live, this.now)),
           stance: this.liveTakes ? partHelpers.swarmStance({ ...live, takeRows: this.liveTakes }) : null,
           views: this.liveViewsLabel(),
+          still: this.liveStillToFile(),
           weights: "Unchanged",
           lastChange: m.lastChange,
         });
@@ -560,11 +564,16 @@ export function registerSwarmView(Alpine) {
       const s = this.modelLive();
       return s ? sessionPhase(s, this.now) : null;
     },
-    // "6/9": views filed so far, of the analysts seated now (n/of scales, David 5 Dec).
+    // "6/9": views filed so far, of the seats the session names (#1802),
+    // else of the analysts active now (n/of scales, David 5 Dec).
     liveViewsLabel() {
       const n = Number(this.modelLive()?.takeCount);
-      const seats = this.seatedAnalysts();
-      return Number.isFinite(n) && seats ? `${n}/${seats}` : "";
+      const seats = this.liveSeats?.seated.length || this.seatedAnalysts();
+      return Number.isFinite(n) && seats ? `${n}/${Math.max(seats, n)}` : "";
+    },
+    // Who is still to file in the model portfolio's session (#1802).
+    liveStillToFile() {
+      return (this.liveSeats?.still || []).map((m) => ({ key: m.handle, name: m.name, href: `/swarm/members/${encodeURIComponent(m.handle)}` }));
     },
     liveWindowLabel() {
       const at = this.modelLive()?.windowClosesAt;
