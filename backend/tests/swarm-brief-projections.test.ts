@@ -90,3 +90,10 @@ test("issue 1695: the brief task text without targets in force says so, and neve
   expect(withTargets).toContain("The subject under review is Woon: A treasury.");
   expect(withTargets).toContain("The targets in force are a 95%. They are the starting point, not the answer");
 });
+
+test("issue 1898: the brief task text states the cutoff date the submit check reads", async () => {
+  const d = await import("../src/swarm/domain.ts");
+  const text = d.briefTaskText({ subjectName: "Woon", thesis: null, date: "2026-12-20", sleeves: ["a"], targets: [] });
+  expect(text).toContain(`From ${d.VIEW_FIELDS_REQUIRED_FROM} (UTC)`);
+  expect(text).toContain("optimizer, limitPp, reasoningWeights, feelings, findings");
+});
