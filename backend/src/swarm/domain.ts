@@ -1680,6 +1680,9 @@ export function briefTaskText(t: {
       ? `The targets in force are ${inForce.join(" / ")}. They are the starting point, not the answer: state the split you would run and why.`
       : "This brief states no targets in force.",
     "The regime block holds the readings for the brief's own snapshot. A null reading is missing: do not estimate it.",
+    "Start from one of the six optimizers on https://robotmoney.network/optimizers, or run your own with the analyst SDK (its newest analyst-sdk-v* release).",
+    "State the optimizer, the limit, the reasons and sourced findings with the weights.",
+    "Put the source and date beside every figure the brief does not carry.",
   ].join(" ");
 }
 
