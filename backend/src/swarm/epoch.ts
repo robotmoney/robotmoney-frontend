@@ -37,6 +37,7 @@ import {
 import { assertSessionNotBeforeModelCutoff } from "./model-cutoff.ts";
 import { DRAW_RULE, drawIndex, type JudgeDraw } from "./judge-draw.ts";
 import { applyModelPortfolioUpdate } from "./model-portfolio-targets.ts";
+import { recordViewSwing } from "./view-swing.ts";
 import type { JudgeOpinion } from "./judge.ts";
 
 /** The entry modules that reach this file's statements (QueryDeclaration.callers). */
@@ -1212,6 +1213,13 @@ export async function finalizeEpoch(sessionId: string): Promise<FinalizeResult |
     // reaches here, so a session published before this shipped is never
     // applied.
     if (drawnOpinion) await applyModelPortfolioUpdate(tx, sessionId, drawnOpinion);
+
+    // THE SWING IT STORES (issue 1834). Each view's, the weights in force' and
+    // the swarm recommendation's expected yearly swing, with the covariance as
+    // of the session's day, in this transaction. After the hold, so a held
+    // session's recommendation (no average) has no figure. A repeated finalize
+    // returns at the published replay above, so the figures never change.
+    await recordViewSwing(tx, sessionId);
 
     await on(tx, publishSession)`UPDATE swarm_sessions
                 SET state = 'published',

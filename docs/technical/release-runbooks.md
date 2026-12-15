@@ -124,8 +124,11 @@ Consequences, stated because each looks like a mistake and none is:
 ## 4. The release workflow
 
 Each gate blocks. A failed gate stops the release until it passes, the owner records an exception
-in the release's YAML, or the owner accepts a failed reversible stage step (`--accept`, with a
-reason and an issue). An acceptance carries to production, where preflight reports it (§4.2).
+in the release's YAML, or an agent accepts a failed reversible stage step. An agent records the
+acceptance (`--accept <step> --reason "<why>" --issue <n>`): a reason and an issue number, every
+time. Irreversible steps are never accepted. An acceptance carries to production, where preflight
+reports it (§4.2). `P.stage` reports each acceptance, and the go-ready comment on the tracking
+issue lists them (§6).
 
 **Three phases (owner, 2026-10-16).** Every step of a runbook belongs to one phase and runs on one
 target. Its id names its phase: `Q` for stage, `P` and `C` for production. The phases run in this
@@ -179,8 +182,10 @@ install step runs; `host-identity.json` records each tool's version and that min
 records production's state through `rm_readonly`: the ledger and its reconciliation with
 `backend/migrations` ([D67](../decisions.md#d67)), identity, roles, row counts, the sessions in
 flight and the database size. It refuses any pending migration that is not `compat: additive`
-(§4.7). P08-log-baseline grades the running stack's logs; each finding there is triaged by the
-owner (`--triage <file>`). P09-coingecko-credit (from v0.9.2) runs `scripts/release/coingecko-credit.ts`
+(§4.7). P08-log-baseline grades the running stack's logs. An agent writes the triage file
+(`--triage <file>`, `scripts/release/triage.ts`) for Q13-log-baseline and P08-log-baseline, one
+issue per entry: each entry's reason names the issue filed for that finding. A baseline finding is
+the running release's own defect, since nothing of the new release runs yet. P09-coingecko-credit (from v0.9.2) runs `scripts/release/coingecko-credit.ts`
 with the key from production's `~/.env`: one `GET /key` and one paid `GET /ping`. Overage is
 authorized on the account (owner, 2026-11-21), so it goes red only when CoinGecko refuses the paid
 call (HTTP 429 or `error_code` 10006: the account is hitting its credit limit and overage is not
@@ -189,7 +194,7 @@ prints an `ADVISORY` line and stays green. It prints the used, remaining and mon
 the key (issue 1664).
 
 **An accepted stage step carries to production, reported (owner, 2026-11-19; issue 1684).** A
-stage step the owner accepted counts as done for SP.8. The v0.9.1 stage run's acceptance, as the
+stage step an agent accepted, with a reason and an issue, counts as done for SP.8. The v0.9.1 stage run's acceptance, as the
 runner records it:
 `bun run release:run --target stage --run 20261118T195749Z --accept Q34a-analytics-load --reason "<why>" --issue 1555`. `P.stage` stays green and appends
 `; accepted: <step> (issue <n>: <reason>)` for each acceptance, `preflight.json` records the list
@@ -277,8 +282,8 @@ the upgrade and the soak as production will run C01-backup to C22-collect-logs, 
 version checks follow. The run goes on past a failed step and ends with every failure listed (§4).
 After fixes, rerun the whole QA at the new QA tip: the run that counts passes every Q step at the
 final tip. `--run <ts> --from <step>` retries from one failed step while a fix is tried. A
-log-baseline finding that is the old release's own defect, fixed by this release, is triaged in a
-file passed with `--triage <file>` (`scripts/release/triage.ts`).
+log-baseline finding is the running release's own defect. An agent triages it in a file passed
+with `--triage <file>` (`scripts/release/triage.ts`), one issue per entry (§4.2).
 
 **The analytics load check (issue 1514).** From release v0.7.1, `Q34a-analytics-load` runs on
 stage. It is a stage-only step (`stageOnly: true`): it has no production twin, and the runner
@@ -618,7 +623,8 @@ deployment tool rolls back by itself.
 
 The closing artifact names the rc deployed, the cutover and postflight results, the probe grade, the
 soak and its logs, issues opened against the next patch version, backport TODOs (§7), and the
-operator's sign-off. The tracking issue closes only after the report is filed and the version tag
+operator's sign-off. The production go's operator line is the production report's sign-off: the go
+file (§4.7) names the operator, and the report asks for no second sign-off. The tracking issue closes only after the report is filed and the version tag
 exists on the release branch.
 
 ## 5. Runbooks are YAML
@@ -702,6 +708,15 @@ on the QA branch (as the lockfile refresh is), never by a PR to `main`. It must 
 web line (A.B.0 is the usual choice). The version commit reaches `main` with the QA branch's other fixes, after the
 cutover (§7); no step backports it on its own.
 
+**An interim bundle (issue 1860).** When the running site cannot read the new api, a release ships an interim web
+version first, so no window of the cutover renders `[object Object]` (owner rule, 2026-12-13). It is a patch on the
+existing line, `web/releases-A.B.x`, cut there before stage. The release adds a step pair for it, each marked
+`added:`: a build (`platform-bundle.ts build --interim web/releases-A.B.x`) beside Q13a/P08a, and a deploy and a
+check (`deploy --interim`, `check --interim`) before the api boot, ahead of Q22/C10-rolling-boot. The interim rule
+replaces the web version rule: the line's head names A.B.C on that line, above every `web-v*` tag of the line. Its
+store is `<journal root>/bundles/<release>/interim-A.B.x/`. Production deploys only the bytes a passed stage run
+deployed with its `Qnn-interim-site-check` recorded `ok`. No step tags or publishes the interim version.
+
 `smoke-down` runs `bun smoke:down --keep-web` from release v0.7.5 on (issue 1501). It stops and removes every
 container of the instance except `website-server`, and keeps the network and the data volume. The site keeps
 answering 200 on `/` and `/version.json`. nginx answers `/api/status/maintenance` with `maintenance.json`, and every
@@ -746,6 +761,14 @@ release before it may keep `afterBefore`, and a later one carries the list as it
 checks also wait for the site check (Q24c, C12c), which ends after any site swap: in stage run 20261130T223819Z
 Q36 read the public origin inside Q24b's swap and got a 502 (issue 1785). Every added check that reads the public
 origin names the site check too.
+
+**At most six steps on one host (issue 1860).** Each step on the target or capture host is its own ssh
+session. sshd drops new handshakes past its `MaxStartups` (10 by default). In stage run
+20261213T234028Z about 15 steps started at READY, and three failed with `kex_exchange_identification:
+Connection reset` before any remote command ran. So the runner runs at most six steps
+(`MAX_SSH_STEPS_PER_HOST` in `scripts/release/run.ts`) on one remote host at a time, on stage and on
+production alike. A step that is ready while six run there waits, and the waiting steps start in
+runbook order as running ones end. Steps on the control machine use no ssh and have no cap.
 
 The runner stays the only writer of `run.json`; a running step returns its record to it. On stage, a
 failed step is recorded, the steps whose `after` names it (directly or through another) are recorded

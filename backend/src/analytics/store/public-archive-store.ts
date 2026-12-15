@@ -327,9 +327,20 @@ const vinPage = registerQuery({
 // one, through analytics_vintage_members_vintage_id_idx (issue 1514, 1690). Bounded by
 // `vintage_id <= watermark` alone, Postgres walked the primary key backward
 // from the newest member until it met an old vintage: for an early backup that
-// is almost every member, past the 5 s timeout on production. The OFFSET 0
-// keeps the planner from turning max() into that walk again, and MATERIALIZED
+// is almost every member, past the 5 s timeout on production. MATERIALIZED
 // reads the watermark once rather than once per column that names it.
+//
+// The step reads the day's members once (issue 1877). The watermark is the
+// largest of each added vintage's newest member above `after`: one backward
+// descent of (vintage_id, id) per vintage, through analytics_data_vintages
+// (every member's vintage_id is a foreign key to it), so the same max() over
+// the same rows. The count and the id sum come from one scan of the id range.
+// Before, max() read every member of the day's vintages and the count and the
+// sum read them twice more. The newest week of members is not all-visible on
+// production (an insert-only table of 16M rows is autovacuumed every ~3M
+// inserts), so each read fetched every row from the heap: about 0.85-1.6 s
+// on production's replica for a recent day's ~400k-590k members, and past the
+// 5 s timeout on the loaded primary (the v0.13.0 cutover, 2026-12-14).
 // It is the same watermark: the members of a vintage are written in the
 // vintage's own freeze transaction, so once the vintages watermark of a sealed
 // backup names a vintage, every member of it is committed and at or below that
@@ -337,14 +348,13 @@ const vinPage = registerQuery({
 // The two forms differ only if a freeze commits more than the settle hour after
 // its vintage's created_at, which already moves every table's watermark.
 const MEM_STEP = `WITH w AS MATERIALIZED (
-    SELECT (SELECT max(b.id) FROM (SELECT m.id FROM analytics_vintage_members m
-        WHERE m.id > $1::bigint AND m.vintage_id > $2::bigint AND m.vintage_id <= $3::bigint OFFSET 0) b) AS wm,
+    SELECT (SELECT max(x.id) FROM analytics_data_vintages v CROSS JOIN LATERAL (SELECT m.id FROM analytics_vintage_members m
+        WHERE m.vintage_id = v.id AND m.id > $1::bigint ORDER BY m.id DESC LIMIT 1) x
+        WHERE v.id > $2::bigint AND v.id <= $3::bigint) AS wm,
       (SELECT v.created_at FROM analytics_vintage_members m JOIN analytics_data_vintages v ON v.id = m.vintage_id ORDER BY m.id LIMIT 1) AS first_time
   )
-  SELECT w.wm::text AS wm, w.first_time::text AS first_time,
-    (SELECT count(*) FROM analytics_vintage_members WHERE id > $4::bigint AND id <= w.wm)::text AS n,
-    (SELECT coalesce(sum(id), 0) FROM analytics_vintage_members WHERE id > $5::bigint AND id <= w.wm)::text AS s
-  FROM w`;
+  SELECT w.wm::text AS wm, w.first_time::text AS first_time, c.n::text AS n, c.s::text AS s
+  FROM w CROSS JOIN LATERAL (SELECT count(*) AS n, coalesce(sum(m.id), 0) AS s FROM analytics_vintage_members m WHERE m.id > $4::bigint AND m.id <= w.wm) c`;
 const memStep = registerQuery({
   role: "rm_app",
   object: "analytics_vintage_members",
@@ -352,7 +362,7 @@ const memStep = registerQuery({
   site: "src/analytics/store/public-archive-store:analytics_vintage_members.step",
   purpose: "Find a format 1 archive backup's watermark in this table, with the count and id sum the backup adds (issue 1422).",
   callers: [ROUTE],
-  probe: { statement: MEM_STEP, params: [0, 0, 0, 0, 0] },
+  probe: { statement: MEM_STEP, params: [0, 0, 0, 0] },
 });
 const memStepVintages = registerQuery({
   role: "rm_app",
@@ -361,7 +371,7 @@ const memStepVintages = registerQuery({
   site: "src/analytics/store/public-archive-store:analytics_vintage_members.step.vintages",
   purpose: "Find a format 1 archive backup's watermark in this table, with the count and id sum the backup adds (issue 1422).",
   callers: [ROUTE],
-  probe: { statement: MEM_STEP, params: [0, 0, 0, 0, 0] },
+  probe: { statement: MEM_STEP, params: [0, 0, 0, 0] },
 });
 const MEM_PAGE = `SELECT m.id::text AS id, v.created_at::text AS t, m.id::text AS c_id, m.vintage_id::text AS vintage_id,
     m.source_value_version_id::text AS source_value_version_id, m.source_key,
@@ -825,14 +835,13 @@ export const ARCHIVE_TABLES: readonly ArchiveTable[] = [
     columns: ["id", "vintage_id", "source_value_version_id", "source_key", "last_source_value_version_id"],
     pageRows: 50_000,
     step: (tx, a, _b, vin, prevVin) => on(tx, memStep, memStepVintages)<ChainStep>`WITH w AS MATERIALIZED (
-    SELECT (SELECT max(b.id) FROM (SELECT m.id FROM analytics_vintage_members m
-        WHERE m.id > ${a}::bigint AND m.vintage_id > ${prevVin}::bigint AND m.vintage_id <= ${vin}::bigint OFFSET 0) b) AS wm,
+    SELECT (SELECT max(x.id) FROM analytics_data_vintages v CROSS JOIN LATERAL (SELECT m.id FROM analytics_vintage_members m
+        WHERE m.vintage_id = v.id AND m.id > ${a}::bigint ORDER BY m.id DESC LIMIT 1) x
+        WHERE v.id > ${prevVin}::bigint AND v.id <= ${vin}::bigint) AS wm,
       (SELECT v.created_at FROM analytics_vintage_members m JOIN analytics_data_vintages v ON v.id = m.vintage_id ORDER BY m.id LIMIT 1) AS first_time
   )
-  SELECT w.wm::text AS wm, w.first_time::text AS first_time,
-    (SELECT count(*) FROM analytics_vintage_members WHERE id > ${a}::bigint AND id <= w.wm)::text AS n,
-    (SELECT coalesce(sum(id), 0) FROM analytics_vintage_members WHERE id > ${a}::bigint AND id <= w.wm)::text AS s
-  FROM w`,
+  SELECT w.wm::text AS wm, w.first_time::text AS first_time, c.n::text AS n, c.s::text AS s
+  FROM w CROSS JOIN LATERAL (SELECT count(*) AS n, coalesce(sum(m.id), 0) AS s FROM analytics_vintage_members m WHERE m.id > ${a}::bigint AND m.id <= w.wm) c`,
     follows: (tx, a, _b, vin, prevVin) => on(tx, memFollows)<{ follows: boolean }>`SELECT EXISTS (SELECT 1 FROM (SELECT m.id FROM analytics_vintage_members m WHERE m.vintage_id > ${prevVin}::bigint AND m.vintage_id <= ${vin}::bigint AND m.id > ${a}::bigint ORDER BY m.vintage_id, m.id LIMIT 1) f) AS follows`,
     first: (tx) => on(tx, memFirst, memFirstVintages)<{ t: string }>`SELECT v.created_at::text AS t FROM analytics_vintage_members m JOIN analytics_data_vintages v ON v.id = m.vintage_id ORDER BY m.id LIMIT 1`,
     page: (tx, a, t, n) => on(tx, memPage, memPageVintages)<Row>`SELECT m.id::text AS id, v.created_at::text AS t, m.id::text AS c_id, m.vintage_id::text AS vintage_id,
@@ -954,19 +963,27 @@ async function sealedCuts(): Promise<Cut[]> {
   return planCuts({ firstDayMs: first, nowMs: now, junction, rowsFollowJunction: follow });
 }
 
+/**
+ * A statement of a record build that failed, named by its table and kind: the failed-build log line says which
+ * statement it was, not only the driver's message (issue 1877).
+ */
+class ArchiveStatementError extends Error {
+  constructor(table: string, kind: string, cause: unknown) {
+    super(`${table} ${kind}: ${cause instanceof Error ? cause.message : String(cause)}`);
+  }
+}
+
 /** One day cut: each table's step, one bounded public read. */
-async function dayMarks(before: Map<string, TableMark> | null, boundaryMs: number): Promise<Map<string, TableMark>> {
+async function dayMarks(before: Map<string, TableMark> | null, cutId: string, boundaryMs: number): Promise<Map<string, TableMark>> {
   const marks = new Map<string, TableMark>();
   await publicRead(async (tx) => {
     for (const t of ARCHIVE_TABLES) {
       const p = before?.get(t.name) ?? { wm: null, rows: 0n, sum: 0n };
-      const [r] = await t.step(
-        tx,
-        p.wm ?? "0",
-        new Date(boundaryMs).toISOString(),
-        marks.get("analytics_data_vintages")?.wm ?? "0",
-        before?.get("analytics_data_vintages")?.wm ?? "0",
-      );
+      const [r] = await t
+        .step(tx, p.wm ?? "0", new Date(boundaryMs).toISOString(), marks.get("analytics_data_vintages")?.wm ?? "0", before?.get("analytics_data_vintages")?.wm ?? "0")
+        .catch((err: unknown) => {
+          throw new ArchiveStatementError(t.name, `chain step at ${cutId}`, err);
+        });
       const wm = r?.wm ?? p.wm;
       marks.set(t.name, { wm, rows: p.rows + BigInt(r?.n ?? "0"), sum: p.sum + BigInt(r?.s ?? "0") });
     }
@@ -1014,7 +1031,7 @@ async function ensureChain(id: string): Promise<void> {
           prev = have.marks;
           continue;
         }
-        const marks: Map<string, TableMark> = c.kind === "day" ? await dayMarks(prev, c.boundaryMs) : await junctionMarks(prev, c.watermarks);
+        const marks: Map<string, TableMark> = c.kind === "day" ? await dayMarks(prev, c.id, c.boundaryMs) : await junctionMarks(prev, c.watermarks);
         chain.set(c.id, { prev: i > 0 ? cuts[i - 1]!.id : null, marks });
         prev = marks;
       }
@@ -1031,7 +1048,14 @@ async function ensureChain(id: string): Promise<void> {
 async function* rowsOf(t: ArchiveTable, after: string, through: string): AsyncGenerator<{ id: string; time: string; line: string }> {
   let cursor = after;
   for (;;) {
-    const rows = await publicRead((tx) => t.page(tx, cursor, through, t.pageRows), 4000);
+    const after = cursor;
+    const rows = await publicRead(
+      (tx) =>
+        t.page(tx, after, through, t.pageRows).catch((err: unknown) => {
+          throw new ArchiveStatementError(t.name, `page after id ${after}`, err);
+        }),
+      4000,
+    );
     for (const r of rows) {
       if (r.t === null) throw new Error(`${t.name}: row ${r.id} has no time, so its archive cannot be named`);
       yield { id: r.id!, time: r.t!, line: encodeCsvRow(t.columns.map((c) => r[c === "id" ? "c_id" : c] ?? null)) };

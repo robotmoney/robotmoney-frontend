@@ -1,0 +1,34 @@
+-- compat: additive
+-- metadata_version: 1
+--
+-- A published session stores its views' expected yearly swing, as of the
+-- session's day (issue 1834).
+--
+-- WHY. The session page showed each view's expected yearly swing worked out
+-- in the browser from today's 1-year covariance, so every old session's
+-- figures drifted day by day. A published session is a record: it has to read
+-- the same in two months as it did on its day.
+--
+-- WHAT IT DOES. swarm_sessions gains one nullable column, view_swing: the
+-- figures finalizeEpoch records in the publishing transaction, with the
+-- covariance of the newest portfolio_backtests artifact dated on or before the
+-- session's day. Its shape is
+--   { "covarianceDate": "YYYY-MM-DD" | null, "current": number | null,
+--     "recommendation": number | null, "views": { "<take id>": number } }
+-- with every figure in percent to a tenth. With no artifact on or before the
+-- day, covarianceDate is null and there are no figures. NULL means the session
+-- was published before this column existed (or has not published).
+--
+-- NO ROW IS REWRITTEN. Nothing is backfilled: the column starts NULL on every
+-- existing row, so a session published before this file keeps no figures.
+-- ADD COLUMN with no default is a catalog-only change.
+--
+-- LOCKS. ADD COLUMN takes ACCESS EXCLUSIVE on swarm_sessions for the moment of
+-- the catalog change. lock_timeout 2s bounds the wait, the same rule as 0136.
+--
+-- ADDITIVE. An older image never names the column: its reads select columns
+-- it knows and its UPDATEs leave the column as it was. IDEMPOTENT: the column
+-- is added IF NOT EXISTS.
+SET LOCAL lock_timeout = '2s';
+
+ALTER TABLE swarm_sessions ADD COLUMN IF NOT EXISTS view_swing jsonb;

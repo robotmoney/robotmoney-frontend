@@ -144,3 +144,94 @@ export function trackRecordSeries(initial: SleeveWeights, changes: readonly Slee
     rebalances: trades.length,
   };
 }
+
+// ── The targets in force and their benchmarks (issue 1812) ──────────────────
+
+/**
+ * How often the book trades back to its targets: every day. simulatePortfolio
+ * holds the target weights each day (no drift between rebalances) and charges
+ * the cost only when the targets change.
+ */
+export const TRACK_RECORD_REBALANCE_FREQUENCY = "daily";
+
+/** Cumulative returns over trailing windows ending on a series' last day. Fractions: 0.05 is 5%. */
+export interface WindowReturns {
+  /** Over one calendar month; null when the series opens after the month's first day. */
+  oneMonth: number | null;
+  /** Over three calendar months; null when the series opens after their first day. */
+  threeMonths: number | null;
+  /** From the series' first day (the start); null with no value. */
+  sinceStart: number | null;
+}
+
+/** The figures of the targets in force: TrackRecordFigures plus their window returns. */
+export interface TargetsInForceFigures extends TrackRecordFigures {
+  returns: WindowReturns;
+}
+
+/** A benchmark held from 100 on the start: its daily values and window returns. */
+export interface BenchmarkFigures {
+  values: Point[];
+  returns: WindowReturns;
+}
+
+/**
+ * The day `months` calendar months before `iso`, the day of the month clamped
+ * to the earlier month's length (31 Mar less one month is 28 or 29 Feb).
+ */
+export function monthsBefore(iso: string, months: number): string {
+  const [y, m, d] = iso.split("-").map(Number) as [number, number, number];
+  const total = y * 12 + (m - 1) - months;
+  const year = Math.floor(total / 12);
+  const month = total - year * 12;
+  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month, Math.min(d, last))).toISOString().slice(0, 10);
+}
+
+/**
+ * The cumulative return over one month, three months and since the first value
+ * of a daily series, each ending on its last value. A window whose first day
+ * is before the series' first day is null: the series cannot cover it.
+ */
+export function windowReturns(values: readonly Point[]): WindowReturns {
+  if (values.length === 0) return { oneMonth: null, threeMonths: null, sinceStart: null };
+  const last = values[values.length - 1]!;
+  const over = (months: number): number | null => {
+    const from = monthsBefore(last.date, months);
+    if (from < values[0]!.date) return null;
+    const open = values.filter((p) => p.date <= from).pop()!;
+    return last.value / open.value - 1;
+  };
+  return { oneMonth: over(1), threeMonths: over(3), sinceStart: last.value / values[0]!.value - 1 };
+}
+
+/**
+ * The targets in force from 100 on `start`: held from the start's close, and
+ * moved to each applied change from the close of the day it takes effect
+ * (`date` is the effective date). A change is known on its effective day, so
+ * the book trades to it at that day's close and the next day's value is the
+ * first on the new targets; every earlier value is on the old targets. A
+ * change effective on or before the start, or after the as-of day, is left
+ * out. Throws when the initial weights or a change cannot be valued.
+ */
+export function targetsInForceSeries(initial: SleeveWeights, changes: readonly SleeveChange[], prices: TrackRecordPrices, window: { start: string; asof: string }): TargetsInForceFigures {
+  // trackRecordSeries trades a change the day after its date, so a change is
+  // passed dated the day before it takes effect.
+  const kept = changes.filter((c) => c.date > window.start && c.date <= window.asof).map((c) => ({ date: dayBefore(c.date), weights: c.weights }));
+  const figures = trackRecordSeries(initial, kept, prices, window);
+  return { ...figures, returns: windowReturns(figures.values) };
+}
+
+/**
+ * The two benchmarks over the same days as the track record, each held from
+ * 100 on `start`: the S&P 500 (the Real World Assets proxy) and 3-month
+ * T-bills (cash at fred:DTB3 on the discount basis, the Conservative DeFi
+ * Yield proxy).
+ */
+export function trackRecordBenchmarks(prices: TrackRecordPrices, window: { start: string; asof: string }): { sp500: BenchmarkFigures; tbills: BenchmarkFigures } {
+  const held = (weights: SleeveWeights): BenchmarkFigures => {
+    const { values } = trackRecordSeries(weights, [], prices, window);
+    return { values, returns: windowReturns(values) };
+  };
+  return { sp500: held({ real_world_assets: 1 }), tbills: held({ conservative_defi_yield: 1 }) };
+}
