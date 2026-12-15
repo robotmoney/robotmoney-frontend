@@ -220,6 +220,58 @@ export function concernText(c) {
 const UNNAMED_CONCERN = /^judge withheld release without naming a specific concern\.?$/i;
 
 /**
+ * The members a concern names (issue 1803, D102): the ids in `about`. None
+ * for a concern about the whole session, or one stored as a plain string.
+ * @param {unknown} c
+ * @returns {string[]}
+ */
+export function concernMembers(c) {
+  const about = c !== null && typeof c === "object" ? /** @type {any} */ (c).about : null;
+  return Array.isArray(about) ? about.map((/** @type {unknown} */ id) => String(id ?? "")).filter(Boolean) : [];
+}
+
+/**
+ * The words of every concern that names this member's view, in order.
+ * @param {unknown} concerns a judgement's `concerns`
+ * @param {string | null | undefined} memberId
+ * @returns {string[]}
+ */
+export function concernsAbout(concerns, memberId) {
+  if (!memberId || !Array.isArray(concerns)) return [];
+  const id = String(memberId);
+  return concerns.filter((c) => concernMembers(c).includes(id)).map(concernText).filter(Boolean);
+}
+
+/**
+ * A session's seats while it collects (issue 1802): every analyst seated on
+ * it, and those still to file, each { handle, name }. null when the record
+ * names none (published sessions, and records from before the rule).
+ * @param {any} record a session, or the session route's `{ session, takes }`
+ * @returns {{ seated: { handle: string, name: string }[], still: { handle: string, name: string }[] } | null}
+ */
+export function sessionSeats(record) {
+  const session = record?.session ?? record;
+  if (!Array.isArray(session?.seated)) return null;
+  /** @param {any} m */
+  const seat = (m) => ({ handle: String(m?.handle ?? ""), name: String(m?.name || m?.handle || "") });
+  const seated = session.seated.map(seat).filter((/** @type {{ handle: string }} */ m) => m.handle);
+  const still = (Array.isArray(session.stillToFile) ? session.stillToFile : []).map(seat).filter((/** @type {{ handle: string }} */ m) => m.handle);
+  return { seated, still };
+}
+
+/**
+ * A held session's count against its minimum (issue 1805): { submitted,
+ * minimum }, read "2 of 3". null for a session that was not held.
+ * @param {any} rec a swarm recommendation
+ * @returns {{ submitted: number, minimum: number } | null}
+ */
+export function heldOf(rec) {
+  const h = rec?.held;
+  const submitted = Number(h?.submitted), minimum = Number(h?.minimum);
+  return h && Number.isFinite(submitted) && Number.isFinite(minimum) ? { submitted, minimum } : null;
+}
+
+/**
  * A hold, in words: "Advises: Hold · 2 signed views, below the minimum of 3", and
  * the reason alone ("2 signed views, below the minimum of 3") for beside the call's badge
  * (adviceCall). The reason is the count when support is thin, or the one

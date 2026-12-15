@@ -148,7 +148,8 @@
     "0144_model_portfolio_operator_notes.sql",
     "0145_lobster_coins_liquidity.sql",
     "0146_swarm_session_view_swing.sql",
-    "0147_vintage_members_drop_version_fkeys.sql"
+    "0147_vintage_members_drop_version_fkeys.sql",
+    "0148_model_portfolio_subject_text.sql"
   ],
   "exclusions": {
     "roles": [
@@ -161,7 +162,7 @@
       "plpgsql"
     ]
   },
-  "contentHash": "492bda6981ac29c30486a91b001716653f3738bca9b2cca40fe38c410ae1ba72",
+  "contentHash": "5905c9c78758c3161900d67bf77830221d62e00463df28b3ae9e136dfd147d1a",
   "fingerprint": {
     "column public.admin_credential.claimed_at": {
       "type": "timestamp with time zone",

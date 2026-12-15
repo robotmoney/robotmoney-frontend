@@ -263,10 +263,10 @@ describe("Q34a-analytics-load-check (issue 1876, PR 1880)", () => {
 
 describe("the v0.13.1 runbook's scope and added steps (issue 1878)", () => {
   const rb = loadReleaseRunbook("v0.13.1");
-  test("web: serving: no file under frontend/ changed since web-v0.6.0, so frontend/package.json stays 0.6.0", () => {
+  test("web: serving: no file under frontend/ changed since web-v0.6.0 when v0.13.1 shipped", () => {
     expect(rb.web).toBe("serving");
     expect(rb.template).toBe("kitchen-sink");
-    expect((JSON.parse(readFileSync(join(repoRoot, "frontend", "package.json"), "utf8")) as { version: string }).version).toBe("0.6.0");
+    // The web version moves on main after v0.13.1 (web 0.7.0), so it is no longer pinned here.
   });
   test("the scope names every migration added to backend/migrations since v0.13.0, each with a check, all additive and admin-free", () => {
     const at0130 = 145; // the newest migration v0.13.0 shipped: 0145_lobster_coins_liquidity

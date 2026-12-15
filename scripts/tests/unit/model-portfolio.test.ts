@@ -25,6 +25,7 @@ import {
   toggleLine,
   updatesNotApplied,
 } from "../../../frontend/public/assets/js/app/lib/model-portfolio.js";
+import { perfModel, perfReturns, perfRisk } from "../../../frontend/public/assets/js/app/lib/track-record.js";
 
 // The allocation DTO as production served it on 30 Nov 2026.
 const DTO = {
@@ -74,8 +75,8 @@ describe("model portfolio targets (RM-224)", () => {
     expect(rows.map((r) => r.holds)).toEqual([
       "USDC lent on Aave, Morpho, Compound, Sky",
       "BTC and ETH, half each",
-      "S&P 500",
-      "The gold price (GLD)",
+      "SPY",
+      "Gold",
     ]);
     expect(riskOnShare(rows)).toBe(50);
   });
@@ -335,5 +336,34 @@ describe("changeSession / lastChangeLink", () => {
     expect(lastChangeLink([s("2026-11-04", "hold", { ...now })], "2026-11-04", now)).toEqual({ date: "Nov 4, 2026", href: "/model-portfolio#history" });
     expect(lastChangeLink([], "2026-11-04", now, null)).toEqual({ date: "Nov 4, 2026", href: null });
     expect(lastChangeLink([], null, now)).toBeNull();
+  });
+});
+
+describe("the model portfolio's performance (#1812)", () => {
+  const series = (end: number) => Array.from({ length: 40 }, (_, i) => ({ date: new Date(Date.UTC(2026, 10, 4 + i)).toISOString().slice(0, 10), value: 100 + (end - 100) * (i / 39) }));
+  const res = {
+    targetsInForce: { values: series(104), cumulativeReturn: 0.04, annualisedVolatility: 0.1, maxDrawdown: -0.02, sharpe: null,
+      returns: { oneMonth: 0.03, threeMonths: null, sinceStart: 0.04 } },
+    benchmarks: { sp500: { values: series(102), returns: { oneMonth: 0, threeMonths: null, sinceStart: 0.02 } }, tbills: { values: series(100.5), returns: { oneMonth: 0.004, threeMonths: null, sinceStart: 0.005 } } },
+  };
+  test("three lines, each from 100, and a range re-bases them", () => {
+    const all = perfModel(res)!;
+    expect(all.lines.map((l) => l.key)).toEqual(["model", "sp500", "tbills"]);
+    expect(all.lines.every((l) => l.values[0] === 100)).toBe(true);
+    const month = perfModel(res, { range: "1m" })!;
+    expect(month.lines[0].values[0]).toBe(100);
+    expect(month.days.length).toBeLessThan(all.days.length);
+  });
+  test("a line switched off leaves; nothing served is null", () => {
+    expect(perfModel(res, { on: ["model", "tbills"] })!.lines.map((l) => l.key)).toEqual(["model", "tbills"]);
+    expect(perfModel({})).toBeNull();
+    expect(perfModel({ targetsInForce: { values: [{ date: "2026-11-04", value: 100 }] } })).toBeNull();
+  });
+  test("a null window is a dash, a zero is a figure", () => {
+    const rows = perfReturns(res);
+    expect(rows.map((r) => [r.m1, r.m3, r.all])).toEqual([["+3.0%", "–", "+4.0%"], ["0.0%", "–", "+2.0%"], ["+0.4%", "–", "+0.5%"]]);
+    expect(perfReturns(null).flatMap((r) => [r.m1, r.m3, r.all])).toEqual(Array(9).fill("–"));
+    expect(perfRisk(res).map((r) => r.v)).toEqual(["10.0%", "−2.0%", "–"]);
+    expect(perfRisk(null).map((r) => r.v)).toEqual(["–", "–", "–"]);
   });
 });

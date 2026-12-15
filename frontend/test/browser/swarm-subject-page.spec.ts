@@ -140,9 +140,10 @@ test("holdings read today: the ring, the table and the chart share one holding i
   await open(page, "woon");
 
   const meta = page.locator(".sbj .rr-meta").first();
-  await expect(meta.locator(".rr-meta__i").first()).toHaveText(/^Operator\s*peaq$/);
-  await expect(meta.locator(".rr-meta__i").nth(1)).toContainText("Value");
-  await expect(meta.locator(".rr-meta__i").nth(1).locator("b")).toHaveText("$43,915");
+  // The regime leads, as on every strip (FACT_ORDER, David 11 Dec).
+  await expect(meta.locator(".rr-meta__i").first()).toContainText("Regime");
+  await expect(meta.locator(".rr-meta__i").filter({ hasText: /^Operator/ })).toHaveText(/^Operator\s*peaq$/);
+  await expect(meta.locator(".rr-meta__i").filter({ hasText: /^Value/ }).locator("b")).toHaveText("$43,915");
   await expect(meta).toContainText("Regime");
 
   const rows = page.locator(".sbj__hold tbody tr");
@@ -306,7 +307,7 @@ test("the recommendation: the call, the judge's read as a quote, the split and t
   await expect(seats.nth(3).locator(".sbj__seat-read")).toHaveCount(0);
   const read = seats.nth(1).locator(".sbj__seat-read");
   await expect(read).toHaveAttribute("href", "/swarm/takes/t-athena");
-  await expect(read).toHaveAttribute("aria-label", /^Read Athena's signed view in the session of \w+ \d+, \d{4}$/);
+  await expect(read).toHaveAttribute("aria-label", /^Read view by Athena, session of \w+ \d+, \d{4}$/);
   // The stance is a round dot in its hue: a reading, never a square.
   const dot = await seats.nth(1).locator(".sbj__seat-dot").evaluate((el) => ({ w: el.getBoundingClientRect().width, r: getComputedStyle(el).borderRadius }));
   expect(dot.w).toBeGreaterThan(4);
@@ -318,7 +319,7 @@ test("the recommendation: the call, the judge's read as a quote, the split and t
   await expect(hist).toHaveCount(3);
   await expect(hist.nth(1).locator(".rr-advice-badge--update")).toHaveText("Update");
   await expect(hist.nth(2)).toContainText("No judgement");
-  await expect(hist.first().locator("td.sma__part")).toHaveText(/^\s*\d+\/\d+\s*\d+%\s*$/);
+  await expect(hist.first().locator("td.sma__part")).toHaveText(/^\s*\d+\/\d+\s*$/);
   await expect(hist.first().locator(".sbj__leancell")).toHaveText(/^\s*Cautious\s*2\/3\s*$/);
   const regDot = await hist.first().locator(".sma__regcell i").first().evaluate((el) => {
     const cs = getComputedStyle(el);

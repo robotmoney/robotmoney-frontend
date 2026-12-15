@@ -21,6 +21,7 @@ import {
   TAKE_VIEW_OPTIMIZER_KEYS,
   TAKE_VIEW_REASONING_KEYS,
   TAKE_VIEW_RISK_ON_SHARE,
+  TAKE_VIEW_FIELDS,
 } from "@robotmoney/contract";
 import { testSeamArmed } from "../test-seam.ts";
 import { ALLOCATION_FRAMEWORK_SEED } from "../chain/allocation-framework.ts";
@@ -1622,6 +1623,8 @@ export type SubmitTakeResult =
       verified: boolean;
       revision: number;
       final: boolean;
+      /** Issue 1898: additive notices, e.g. the view fields' required-from date. */
+      warnings?: { code: string; missing: string[]; requiredFrom: string; docs: string }[];
       error?: undefined;
     }
   | { ok: false; status: number; error: string; verified?: undefined };
@@ -1658,6 +1661,31 @@ export async function frameworkAsOf(h: DbHandle = sql): Promise<string> {
 }
 
 /**
+ * Issue 1898: the date from which a model portfolio view must state how it was
+ * built (ISO date, UTC). ONE constant, read by the submit check and the brief
+ * builder. The release owner sets it at least 7 days after the release that
+ * ships the warning.
+ */
+export const VIEW_FIELDS_REQUIRED_FROM = "2026-12-29";
+/** Where the skill describes the five view fields. */
+export const VIEW_FIELDS_DOCS = "frontend/public/skills/swarm-onboarding/SKILL.md (view fields)";
+const VIEW_FIELDS_WARNING_CODE = "view_fields_required_from";
+
+/** A test's clock: when set, it stands in for the current UTC date. */
+let viewFieldsToday: string | null = null;
+export function setViewFieldsToday(d: string | null): void {
+  viewFieldsToday = d;
+}
+function utcToday(): string {
+  return viewFieldsToday ?? new Date().toISOString().slice(0, 10);
+}
+
+/** The brief's sentence naming the cutoff date. */
+export function viewFieldsDateSentence(): string {
+  return `From ${VIEW_FIELDS_REQUIRED_FROM} (UTC) a model portfolio view must state how it was built: ${TAKE_VIEW_FIELDS.join(", ")} are required. Before then a view without them is accepted with a warning.`;
+}
+
+/**
  * The brief's task text (issue 1695): what the subject is, which sleeves the
  * weights cover, and that the targets in force are the starting point, not the
  * answer. The first sentence is the one the brief always carried.
@@ -1679,7 +1707,11 @@ export function briefTaskText(t: {
     inForce.length
       ? `The targets in force are ${inForce.join(" / ")}. They are the starting point, not the answer: state the split you would run and why.`
       : "This brief states no targets in force.",
-    "The regime block holds the readings for the brief's own snapshot. A null reading is missing: do not estimate it.",
+    "The regime block holds the readings for the brief's own snapshot. A reading is null only when that day has none: do not estimate it.",
+    "Start from one of the six optimizers on https://robotmoney.network/optimizers, or run your own with the analyst SDK (its newest analyst-sdk-v* release).",
+    "State the optimizer, the limit, the reasons and sourced findings with the weights.",
+    "Put the source and date beside every figure the brief does not carry.",
+    viewFieldsDateSentence(),
   ].join(" ");
 }
 
@@ -1743,9 +1775,21 @@ export async function weightsRefusal(
  */
 export async function viewRefusal(
   sub: Pick<SubmissionInput, "subjectId" | "date" | "weights" | "sessionId"> & Partial<SwarmTakeViewFields>,
+  today: string = utcToday(),
 ): Promise<{ ok: false; status: 400; error: string; code: string } | null> {
   if (sub.optimizer === undefined && sub.limitPp === undefined && sub.reasoningWeights === undefined &&
-    sub.feelings === undefined && sub.findings === undefined) return null;
+    sub.feelings === undefined && sub.findings === undefined) {
+    // Issue 1898: from the cutoff a model portfolio view must carry the fields.
+    if (today >= VIEW_FIELDS_REQUIRED_FROM && (await isModelPortfolioSubject(sub.subjectId))) {
+      return {
+        ok: false,
+        status: 400,
+        code: "view_fields_required",
+        error: `view_fields_required: from ${VIEW_FIELDS_REQUIRED_FROM} a model portfolio view must name all five of ${TAKE_VIEW_FIELDS.join(", ")}; this take omits ${TAKE_VIEW_FIELDS.join(", ")}. See ${VIEW_FIELDS_DOCS}`,
+      };
+    }
+    return null;
+  }
   const subjectRow = (await on(sql, submitSubject)<{ recommendation_type: string | null }>`
     SELECT recommendation_type FROM swarm_subjects WHERE id = ${sub.subjectId}`)[0];
   const weightsAllowed = subjectRow?.recommendation_type === "bucket_weights" && sub.weights != null && sub.weights.length > 0;
@@ -1758,6 +1802,24 @@ export async function viewRefusal(
     regimeLabel: typeof label === "string" ? label : null,
   });
   return refused ? { ok: false, status: 400, error: refused.error, code: refused.code } : null;
+}
+
+async function isModelPortfolioSubject(subjectId: string): Promise<boolean> {
+  const row = (await on(sql, submitSubject)<{ recommendation_type: string | null }>`
+    SELECT recommendation_type FROM swarm_subjects WHERE id = ${subjectId}`)[0];
+  return row?.recommendation_type === "bucket_weights";
+}
+
+/** Issue 1898: the warning a model portfolio view with none of the fields gets before the cutoff, or null. */
+export async function viewFieldsWarning(
+  sub: Pick<SubmissionInput, "subjectId"> & Partial<SwarmTakeViewFields>,
+  today: string = utcToday(),
+): Promise<{ code: string; missing: string[]; requiredFrom: string; docs: string } | null> {
+  if (today >= VIEW_FIELDS_REQUIRED_FROM) return null;
+  const missing = TAKE_VIEW_FIELDS.filter((f) => (sub as Record<string, unknown>)[f] === undefined);
+  if (missing.length !== TAKE_VIEW_FIELDS.length) return null;
+  if (!(await isModelPortfolioSubject(sub.subjectId))) return null;
+  return { code: VIEW_FIELDS_WARNING_CODE, missing: [...missing], requiredFrom: VIEW_FIELDS_REQUIRED_FROM, docs: VIEW_FIELDS_DOCS };
 }
 
 const SUBMIT_INSERT_PROBE = {
@@ -1947,7 +2009,7 @@ interface CheckedTake {
   checks: TakeCheckOutcome[];
 }
 
-async function checkTake(token: string, sub: SubmissionInput, collectAll: boolean): Promise<CheckedTake> {
+async function checkTake(token: string, sub: SubmissionInput, collectAll: boolean, today?: string): Promise<CheckedTake> {
   const out: CheckedTake = { memberId: null, session: null, key: null, latestRevision: 0, retryOf: null, checks: [] };
   // Record one check's outcome. True when the caller must stop here: submit
   // stops at its first refusal, a dry run only where no later check can run.
@@ -2103,7 +2165,7 @@ async function checkTake(token: string, sub: SubmissionInput, collectAll: boolea
 
   // HOW THE VIEW WAS BUILT (issue 1811): checked against the session the take
   // resolved to, after its weights (the fields need them) and before the verify.
-  const viewRefused = await viewRefusal({ ...sub, sessionId: out.session ? String(out.session.id) : sub.sessionId });
+  const viewRefused = await viewRefusal({ ...sub, sessionId: out.session ? String(out.session.id) : sub.sessionId }, today);
   if (record(viewRefused
     ? { check: "view", ok: false, status: viewRefused.status, error: viewRefused.error, record: { rejectedTake: viewRefused.code } }
     : { check: "view", ok: true })) return out;
@@ -2376,8 +2438,8 @@ async function refuseAsSubmit(
  * its setup before it is seated on a session that is still collecting.
  * `setupOk` ignores the situational checks (window, roster, amendment cap).
  */
-export async function dryRunSubmission(token: string, sub: SubmissionInput): Promise<SwarmSubmitDryRunResult> {
-  const checked = await checkTake(token, sub, true);
+export async function dryRunSubmission(token: string, sub: SubmissionInput, today?: string): Promise<SwarmSubmitDryRunResult> {
+  const checked = await checkTake(token, sub, true, today);
   const checks: SwarmTakeCheck[] = [
     { check: "fields", ok: true },
     ...checked.checks.map(({ record: _record, ...check }) => check),
@@ -2403,8 +2465,8 @@ export function dryRunFieldsRefusal(error: string): SwarmSubmitDryRunResult {
   };
 }
 
-export async function submitRecommendation(token: string, sub: SubmissionInput): Promise<SubmitTakeResult> {
-  const checked = await checkTake(token, sub, false);
+export async function submitRecommendation(token: string, sub: SubmissionInput, today?: string): Promise<SubmitTakeResult> {
+  const checked = await checkTake(token, sub, false, today);
   if (checked.retryOf) return alreadySubmitted(checked.retryOf);
   const refused = checked.checks.find((c) => !c.ok);
   if (refused) return refuseAsSubmit(checked, sub, refused);
@@ -2524,6 +2586,7 @@ export async function submitRecommendation(token: string, sub: SubmissionInput):
       return { ok: false, status: 409, error: windowClosedError };
     }
     const revision = Number(rows[0].revision);
+    const warning = await viewFieldsWarning(sub, today);
     await on(sql, submitAudit)`INSERT INTO audit_log (actor, action, scope) VALUES (${memberId}, ${revision > 1 ? "amend_recommendation" : "submit_recommendation"}, ${sql.json({ sessionId: session.id, revision, supersedes: revision > 1 ? latestRevision : null })})`;
     return {
       ok: true,
@@ -2533,6 +2596,7 @@ export async function submitRecommendation(token: string, sub: SubmissionInput):
       verified: true,
       revision,
       final: rows[0].final === true,
+      ...(warning ? { warnings: [warning] } : {}),
     };
   } catch (e: any) {
     const message = String(e?.message ?? e);
@@ -4091,7 +4155,7 @@ export async function buildBriefBody(
   const served = await ledgerLabelledRegimeRows(today, 1, {}, h);
   // Issue 1798: `composite` is the served 1/n panel mean and `composite_rank`
   // its rank since inception (v5), the SDK's servedComposite of the stored row.
-  type BriefRegimeRow = { date: string | Date; composite: unknown; composite_rank: unknown; regime: unknown; macro_regime: unknown; onchain_regime: unknown; factor_regime: unknown; macro_percentile: unknown; onchain_percentile: unknown; factor_percentile: unknown };
+  type BriefRegimeRow = { date: string | Date; composite: unknown; composite_rank: unknown; macro_index: unknown; onchain_index: unknown; factor_index: unknown; regime: unknown; macro_regime: unknown; onchain_regime: unknown; factor_regime: unknown; macro_percentile: unknown; onchain_percentile: unknown; factor_percentile: unknown };
   let regimeRow: BriefRegimeRow | null;
   if (served !== null) {
     const r = served[0];
@@ -4099,6 +4163,7 @@ export async function buildBriefBody(
     regimeRow = r && figures
       ? {
           date: r.date, composite: figures.composite, composite_rank: figures.compositeRank, regime: r.regime,
+          macro_index: r.macroIndex ?? null, onchain_index: r.onchainIndex ?? null, factor_index: r.factorIndex ?? null,
           macro_regime: r.macroRegime ?? null, onchain_regime: r.onchainRegime ?? null, factor_regime: r.factorRegime ?? null,
           macro_percentile: r.macroPercentile ?? null, onchain_percentile: r.onchainPercentile ?? null, factor_percentile: r.factorPercentile ?? null,
         }
@@ -4109,6 +4174,7 @@ export async function buildBriefBody(
     regimeRow = r && figures
       ? {
           date: r.date, composite: figures.composite, composite_rank: figures.compositeRank, regime: r.regime,
+          macro_index: r.macro_index, onchain_index: r.onchain_index, factor_index: r.factor_index,
           macro_regime: r.macro_regime, onchain_regime: r.onchain_regime, factor_regime: r.factor_regime,
           macro_percentile: r.macro_percentile, onchain_percentile: r.onchain_percentile, factor_percentile: r.factor_percentile,
         }
@@ -4119,13 +4185,16 @@ export async function buildBriefBody(
   // percentile stays null: it is shown as missing, never estimated. The
   // composite's 3-year percentile stays out (retired by 1660).
   const reading = (v: unknown): number | null => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+  // Issue 1896: v5 serves panel indices, not percentiles, so the block carries
+  // the indices the site serves and the methodology that produced them.
+  const { macro_percentile: _mp, onchain_percentile: _op, factor_percentile: _fp, ...regimeFigures } = regimeRow ?? ({} as BriefRegimeRow);
   const regime = regimeRow
     ? {
-        ...regimeRow,
-        macro_percentile: reading(regimeRow.macro_percentile),
-        onchain_percentile: reading(regimeRow.onchain_percentile),
-        factor_percentile: reading(regimeRow.factor_percentile),
-        method: REGIME_METHOD.id,
+        ...regimeFigures,
+        macro_index: reading(regimeRow.macro_index),
+        onchain_index: reading(regimeRow.onchain_index),
+        factor_index: reading(regimeRow.factor_index),
+        method: CURRENT_REGIME_VERSION,
       }
     : null;
   // Each ref carries its session id (issue #965): a subject may convene more

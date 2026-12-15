@@ -132,7 +132,7 @@
             <th scope="col">In force from</th>
             <th scope="col">Signed by</th>
             <template x-for="b in tableBuckets()" :key="b.bucket"><th scope="col" class="q rm-wide"><i data-mark="series" aria-hidden="true" :style="`background:${b.hue}`"></i><span x-text="b.name"></span></th></template>
-            <th scope="col"><span class="rm-tip rm-tip--label rm-tip--end"><button type="button" class="rm-tip__btn rm-tip__btn--text">Regime</button><span class="rm-tip__bub" role="tooltip">The market regime on the day these weights took effect.</span></span></th>
+            <template x-if="changesHaveRegime()"><th scope="col"><span class="rm-tip rm-tip--label rm-tip--end"><button type="button" class="rm-tip__btn rm-tip__btn--text">Regime</button><span class="rm-tip__bub" role="tooltip">The market regime as recorded by the session that set these weights.</span></span></th></template>
           </tr></thead>
           <!-- One row a change, no detail opened under it (David, 9 Dec
                2026): its day links to the session that shows it in full. A
@@ -143,7 +143,7 @@
                 <th scope="row"><template x-if="changeHref(r.c)"><a class="rr-lnk" :href="changeHref(r.c)" x-text="fmtDay(r.c.date)"></a></template><template x-if="!changeHref(r.c)"><span x-text="fmtDay(r.c.date)"></span></template></th>
                 <td class="mpf__signer" x-text="signerOf(r.c)"></td>
                 <template x-for="b in tableBuckets()" :key="b.bucket"><td class="q rm-wide" :class="r.c.weights[b.bucket] == null ? 'is-empty' : ''" x-text="r.c.weights[b.bucket] == null ? '–' : fmtPct1(r.c.weights[b.bucket])"></td></template>
-                <td class="mpf__regcell"><template x-if="regimeOn(r.c.date)"><span><i aria-hidden="true" :style="`background:${regimeHue(regimeOn(r.c.date))}`"></i><span x-text="regimeName(regimeOn(r.c.date))"></span></span></template><template x-if="!regimeOn(r.c.date)"><span class="mpf__muted">–</span></template></td>
+                <template x-if="changesHaveRegime()"><td class="mpf__regcell"><template x-if="regimeOn(r.c)"><span><i aria-hidden="true" :style="`background:${regimeHue(regimeOn(r.c))}`"></i><span x-text="regimeName(regimeOn(r.c))"></span></span></template><template x-if="!regimeOn(r.c)"><span class="mpf__muted">–</span></template></td></template>
               </tr>
             </tbody>
           </template>
@@ -163,7 +163,16 @@
               <template x-for="c in perfChips()" :key="c.key"><button type="button" class="rm-chip" :aria-pressed="perfRangeKey() === c.key ? 'true' : 'false'" @click="perfRange = c.key" x-text="c.label"></button></template>
             </div>
           </figcaption>
-          <div class="rr-empty rr-empty--chart rm-nodata mpf__perfempty"><p class="rm-nodata__h">No data yet</p><p class="rr-empty__t" x-text="asOf() ? `Weights in force since ${fmtDay(asOf())}` : 'No record of the weights in force'"></p></div>
+          <template x-if="!perfView()">
+            <div class="rr-empty rr-empty--chart rm-nodata mpf__perfempty"><p class="rm-nodata__h">No data yet</p><p class="rr-empty__t" x-text="perfEmpty()"></p></div>
+          </template>
+          <template x-if="perfView()">
+            <div class="rr-area__frame">
+              <div class="rr-area__y" aria-hidden="true"><template x-for="t in perfYTicks()" :key="t.key"><span :style="`top:${t.top}%`" x-text="t.label"></span></template></div>
+              <div class="rr-area__plot" role="img" :aria-label="perfLabel()"><div class="rr-area__svg" x-html="perfSvg()"></div></div>
+              <div class="rr-area__x" aria-hidden="true"><template x-for="t in perfXTicks()" :key="t.key"><span :class="t.cls" :style="`left:${t.left}%`" x-text="t.label"></span></template></div>
+            </div>
+          </template>
           <ul class="mpf__lg" role="group" aria-label="Lines shown">
             <template x-for="l in lines" :key="l.key">
               <li><button type="button" class="mpf__lgbtn" :aria-pressed="l.on ? 'true' : 'false'" :aria-disabled="lineDisabled(l) ? 'true' : null" :data-line="l.key" @click="flip(l.key)"><i aria-hidden="true" :style="lineSwatch(l.key)"></i><span x-text="l.label"></span></button></li>
@@ -174,17 +183,15 @@
           <div class="rr-tablewrap"><table class="rr-table rr-table--compact"><caption class="rr-k">Total return</caption>
             <thead><tr><th scope="col"><span class="rm-visually-hidden">Portfolio</span></th><template x-for="c in perfCols()" :key="c.key"><th scope="col" class="q" x-text="c.label"></th></template></tr></thead>
             <tbody>
-              <template x-for="l in lines" :key="l.key"><tr><th scope="row" x-text="l.label"></th><td class="q">–</td><td class="q">–</td><td class="q">–</td></tr></template>
+              <template x-for="r in perfTable()" :key="r.key"><tr :data-perf="r.key"><th scope="row" x-text="r.label"></th><td class="q" x-text="r.m1"></td><td class="q" x-text="r.m3"></td><td class="q" x-text="r.all"></td></tr></template>
             </tbody>
           </table></div>
           <div class="rr-tablewrap mpf__risk"><table class="rr-table rr-table--compact"><caption class="rr-k">Risk, model portfolio</caption><tbody>
-            <tr><th scope="row">Volatility, annualized</th><td class="q">–</td></tr>
-            <tr><th scope="row">Max drawdown</th><td class="q">–</td></tr>
-            <tr><th scope="row">Sharpe ratio</th><td class="q">–</td></tr>
+            <template x-for="r in perfRisk()" :key="r.key"><tr :data-risk="r.key"><th scope="row" x-text="r.label"></th><td class="q" x-text="r.v"></td></tr></template>
           </tbody></table></div>
         </div>
       </div>
-      <div class="mpf__backtest"><span><span class="rr-k mpf__inlinek">Backtest, hypothetical</span>Six optimizers, backtested since 2018.</span><a class="rr-lnk" href="/optimizers">See the optimizers</a></div>
+      <p class="mpf__backtest">Six optimizers, in a hypothetical backtest since 2018. <a class="rr-lnk" href="/optimizers">See the optimizers</a></p>
     </section>
 
     <section class="rr-sec" id="use" aria-labelledby="use-h">
