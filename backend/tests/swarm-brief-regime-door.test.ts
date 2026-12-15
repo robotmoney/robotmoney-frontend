@@ -12,6 +12,7 @@ import { fixtureDb } from "./support/fixture-db.ts";
 import { useCleanDatabasePerTest } from "./support/clean-db.ts";
 import { handleSwarm } from "../src/api/routes/swarm.ts";
 import { SERVED_REGIME_LINE } from "../src/analytics/cutover/ledger-current.ts";
+import { CURRENT_REGIME_VERSION } from "../src/analytics/analyze/regime-versions.ts";
 import * as swarmDomain from "../src/swarm/domain.ts";
 import { importRegimeEq, loadEqSnapshot } from "../src/db/import-regime-eq.ts";
 import { ALLOCATION_FRAMEWORK_SEED } from "../src/chain/allocation-framework.ts";
@@ -146,26 +147,39 @@ describe("issue 1695: every member reads the same readings and task from the bri
     return brief!.body;
   }
 
-  test("the regime block carries the factor label and the three panel percentiles of its own snapshot", async () => {
+  test("the regime block carries the served panel indices, labels and method of its own snapshot (issue 1896)", async () => {
     const [y, today] = [day(-1), day(0)];
-    await publishNow({ asof: today, regime: [regimeRow(y, 0.2), richRegimeRow(today, 0.34)] });
+    const row = { ...richRegimeRow(today, 0.34), macroIndex: 0.2876, onchainIndex: 0.51, factorIndex: 0.12 };
+    await publishNow({ asof: today, regime: [regimeRow(y, 0.2), row] });
     const { regime } = await publishedBody();
     expect(String(regime.date).slice(0, 10)).toBe(today);
     expect({
-      factor_regime: regime.factor_regime,
-      macro_percentile: regime.macro_percentile,
-      onchain_percentile: regime.onchain_percentile,
-      factor_percentile: regime.factor_percentile,
-    }).toEqual({ factor_regime: "risk_off", macro_percentile: 0.44, onchain_percentile: 0.81, factor_percentile: 0.19 });
-    // The composite's 3-year percentile stays retired (1660).
+      factor_regime: regime.factor_regime, macro_regime: regime.macro_regime, onchain_regime: regime.onchain_regime,
+      macro_index: regime.macro_index, onchain_index: regime.onchain_index, factor_index: regime.factor_index,
+      method: regime.method,
+    }).toEqual({ factor_regime: "risk_off", macro_regime: "neutral", onchain_regime: "risk_on", macro_index: 0.2876, onchain_index: 0.51, factor_index: 0.12, method: CURRENT_REGIME_VERSION });
+    expect(regime.method).not.toBe("composite-v1");
+    expect(regime.composite).not.toBeNull();
+    expect(regime.composite_rank).not.toBeNull();
+    // v5 has no panel percentiles, and the composite's 3-year percentile stays retired (1660).
+    expect(regime).not.toHaveProperty("macro_percentile");
     expect(regime).not.toHaveProperty("composite_percentile");
   });
 
-  test("a missing percentile is null in the brief, never an estimate", async () => {
+  test("a missing panel index is null in the brief, the rest are numbers, never an estimate", async () => {
     const today = day(0);
-    await publishNow({ asof: today, regime: [regimeRow(today, 0.34)] });
+    await publishNow({ asof: today, regime: [{ ...richRegimeRow(today, 0.34), factorIndex: null }] });
     const { regime } = await publishedBody();
-    expect([regime.macro_percentile, regime.onchain_percentile, regime.factor_percentile, regime.factor_regime]).toEqual([null, null, null, null]);
+    expect(regime.factor_index).toBeNull();
+    expect(typeof regime.macro_index).toBe("number");
+    expect(typeof regime.onchain_index).toBe("number");
+  });
+
+  test("the block carries the index, rank and method keys", async () => {
+    const today = day(0);
+    await publishNow({ asof: today, regime: [richRegimeRow(today, 0.34)] });
+    const ledger = Object.keys((await publishedBody()).regime).sort();
+    expect(ledger).toEqual(expect.arrayContaining(["macro_index", "onchain_index", "factor_index", "composite_rank", "method"]));
   });
 
   test("additive only: every field the brief carried before keeps its name and type", async () => {
@@ -192,6 +206,7 @@ describe("issue 1695: every member reads the same readings and task from the bri
     expect(user).toContain("The subject under review is Issue 1695 Subject");
     expect(user).toContain(`The weights cover these sleeves: ${body.takeSchema.weights.buckets.join(", ")}.`);
     expect(user).toContain("starting point, not the answer");
-    expect(user).toContain("A null reading is missing: do not estimate it.");
+    expect(user).toContain("A reading is null only when that day has none: do not estimate it.");
+    expect(user).not.toContain("A null reading is missing");
   });
 });

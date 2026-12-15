@@ -409,7 +409,7 @@ test("full open→brief→submit→aggregate cycle enriches the session (regime_
   expect(brief?.body?.windowClosesAt).toBe(publishedBrief.windowClosesAt);
   expect(brief?.body?.windowClosesAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
   expect(new Date(brief!.body!.windowClosesAt).toISOString()).toBe(brief!.body!.windowClosesAt);
-  expect((brief?.body?.regime as any)?.method).toBe(REGIME_METHOD.id);
+  expect((brief?.body?.regime as any)?.method).toBe("v5");
 
   // Two members with DISTINCT stances so a disagreement is synthesized.
 
