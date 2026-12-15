@@ -1112,7 +1112,7 @@ const served = (asOf: string, cdy: number, crypto: number, rwa: number, sessionI
 ] });
 async function mockPair(page: Page, opts: { cur?: unknown; prev?: unknown; gate?: Promise<void>; alone?: boolean; listWeights?: boolean; wide?: boolean;
   gap?: "null" | "unknown"; next?: boolean; allocation?: unknown; v0?: boolean; date?: string; seen?: string[]; regime?: string; names?: Record<string, string>;
-  listGate?: Promise<void>; prevArchived?: boolean; rationale?: string; rs?: unknown; held?: unknown } = {}) {
+  listGate?: Promise<void>; prevArchived?: boolean; rationale?: string; rs?: unknown; held?: unknown; viewSwing?: unknown } = {}) {
   const nm = (id: string, name: string) => opts.names?.[id] ?? name;
   const curDate = opts.date ?? "2026-11-30";
   await page.route("**/api/**", async (route) => {
@@ -1127,6 +1127,7 @@ async function mockPair(page: Page, opts: { cur?: unknown; prev?: unknown; gate?
       }
       const session = weightSession(CUR, curDate, opts.held ? null : opts.cur ?? w3(0.6, 0.1, 0.3), opts.rs);
       if (opts.held) (session.swarmRecommendation as Record<string, unknown>).held = opts.held;
+      if (opts.viewSwing !== undefined) (session as Record<string, unknown>).viewSwing = opts.viewSwing;
       if (opts.rationale) (session.swarmRecommendation as { rationale: string }).rationale = opts.rationale;
       if (opts.v0) {
         const { quorum: _q, stances: _s, release_safety: _r, judge: _j, ...rest } = session.swarmRecommendation as Record<string, unknown>;
@@ -1478,6 +1479,37 @@ test("the risk each view takes, while the covariance is the session's own: from 
   await expect(rows.first().locator(".rr-spread__whybtn")).toHaveAttribute("aria-expanded", "true");
   await rows.first().locator(".rr-spread__whybtn").click();
   await expect(rows.first()).not.toHaveClass(/is-open/);
+});
+
+// What the server stores (#1834): the swings as of the session's day, keyed by take id.
+const storedSwing = (covarianceDate: string | null) => ({ covarianceDate, current: 18.4, recommendation: 17.9,
+  views: { "take-a": 17.2, "take-b": 18.1, "take-c": 19.6 } });
+
+test("the risk each view takes reads the session's stored swings, with no covariance read", async ({ page }) => {
+  const seen: string[] = [];
+  await mockPair(page, { viewSwing: storedSwing("2026-11-30"), seen });
+  // A covariance dated after the session: the browser's figures would be hidden, the stored ones are not.
+  await page.route("**/api/dashboards/optimizers", (route) => route.fulfill(json(covariance("2026-12-09"))));
+  await page.goto(`/swarm/sessions/${CUR}`);
+  const rows = page.locator("#views .rr-spread__row");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.locator(".rr-spread__val")).toHaveText(["19.6%", "18.1%", "17.2%"]);
+  await expect(page.locator("#views .rr-spread__key")).toContainText("Current weights, 18.4%");
+  await expect(page.locator("#views .rr-spread__head .rm-tip__bub")).toHaveText("How much these weights would have swung in the year to Nov 30, 2026. Risk-off counts as cash.");
+  expect(seen.filter((x) => x.endsWith("/optimizers"))).toEqual([]);
+});
+
+test("a stored record with no covariance date draws no risk section, and a view without a figure has no row", async ({ page }) => {
+  await mockPair(page, { viewSwing: storedSwing(null) });
+  await page.route("**/api/dashboards/optimizers", (route) => route.fulfill(json(covariance("2026-11-30"))));
+  await page.goto(`/swarm/sessions/${CUR}`);
+  await expect(page.locator(".sn__judgement .rr-jg")).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(page.locator("#views .rr-spread")).toHaveCount(0);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await mockPair(page, { viewSwing: { ...storedSwing("2026-11-30"), views: { "take-a": 17.2, "take-c": 19.6 } } });
+  await page.goto(`/swarm/sessions/${CUR}`);
+  await expect(page.locator("#views .rr-spread__row")).toHaveCount(2);
 });
 
 test("the risk each view takes is not drawn once the covariance has moved past the session; the judge's question is the judgement's", async ({ page }) => {

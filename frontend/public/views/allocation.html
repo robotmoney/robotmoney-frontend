@@ -163,7 +163,16 @@
               <template x-for="c in perfChips()" :key="c.key"><button type="button" class="rm-chip" :aria-pressed="perfRangeKey() === c.key ? 'true' : 'false'" @click="perfRange = c.key" x-text="c.label"></button></template>
             </div>
           </figcaption>
-          <div class="rr-empty rr-empty--chart rm-nodata mpf__perfempty"><p class="rm-nodata__h">No data yet</p><p class="rr-empty__t" x-text="asOf() ? `Weights in force since ${fmtDay(asOf())}` : 'No record of the weights in force'"></p></div>
+          <template x-if="!perfView()">
+            <div class="rr-empty rr-empty--chart rm-nodata mpf__perfempty"><p class="rm-nodata__h">No data yet</p><p class="rr-empty__t" x-text="perfEmpty()"></p></div>
+          </template>
+          <template x-if="perfView()">
+            <div class="rr-area__frame">
+              <div class="rr-area__y" aria-hidden="true"><template x-for="t in perfYTicks()" :key="t.key"><span :style="`top:${t.top}%`" x-text="t.label"></span></template></div>
+              <div class="rr-area__plot" role="img" :aria-label="perfLabel()"><div class="rr-area__svg" x-html="perfSvg()"></div></div>
+              <div class="rr-area__x" aria-hidden="true"><template x-for="t in perfXTicks()" :key="t.key"><span :class="t.cls" :style="`left:${t.left}%`" x-text="t.label"></span></template></div>
+            </div>
+          </template>
           <ul class="mpf__lg" role="group" aria-label="Lines shown">
             <template x-for="l in lines" :key="l.key">
               <li><button type="button" class="mpf__lgbtn" :aria-pressed="l.on ? 'true' : 'false'" :aria-disabled="lineDisabled(l) ? 'true' : null" :data-line="l.key" @click="flip(l.key)"><i aria-hidden="true" :style="lineSwatch(l.key)"></i><span x-text="l.label"></span></button></li>
@@ -174,13 +183,11 @@
           <div class="rr-tablewrap"><table class="rr-table rr-table--compact"><caption class="rr-k">Total return</caption>
             <thead><tr><th scope="col"><span class="rm-visually-hidden">Portfolio</span></th><template x-for="c in perfCols()" :key="c.key"><th scope="col" class="q" x-text="c.label"></th></template></tr></thead>
             <tbody>
-              <template x-for="l in lines" :key="l.key"><tr><th scope="row" x-text="l.label"></th><td class="q">–</td><td class="q">–</td><td class="q">–</td></tr></template>
+              <template x-for="r in perfTable()" :key="r.key"><tr :data-perf="r.key"><th scope="row" x-text="r.label"></th><td class="q" x-text="r.m1"></td><td class="q" x-text="r.m3"></td><td class="q" x-text="r.all"></td></tr></template>
             </tbody>
           </table></div>
           <div class="rr-tablewrap mpf__risk"><table class="rr-table rr-table--compact"><caption class="rr-k">Risk, model portfolio</caption><tbody>
-            <tr><th scope="row">Volatility, annualized</th><td class="q">–</td></tr>
-            <tr><th scope="row">Max drawdown</th><td class="q">–</td></tr>
-            <tr><th scope="row">Sharpe ratio</th><td class="q">–</td></tr>
+            <template x-for="r in perfRisk()" :key="r.key"><tr :data-risk="r.key"><th scope="row" x-text="r.label"></th><td class="q" x-text="r.v"></td></tr></template>
           </tbody></table></div>
         </div>
       </div>

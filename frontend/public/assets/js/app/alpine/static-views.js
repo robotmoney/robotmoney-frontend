@@ -227,6 +227,8 @@ export function camelSession(raw) {
     windowClosesAt: raw.windowClosesAt || raw.window_closes_at || null,
     // While it collects, the analysts seated on it and those still to file
     // (#1802); absent on every other state.
+    // The swings the session stored when it published (#1834); null on a session published before that.
+    viewSwing: raw.viewSwing && typeof raw.viewSwing === "object" ? raw.viewSwing : raw.view_swing && typeof raw.view_swing === "object" ? raw.view_swing : null,
     ...(Array.isArray(raw.seated) ? { seated: raw.seated, stillToFile: Array.isArray(raw.stillToFile) ? raw.stillToFile : [] } : {}),
   };
 }

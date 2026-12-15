@@ -1015,14 +1015,28 @@ export function sessionRecord() {
     // each view's risk-on share with the reason it gave.
     // The swings are the session's own, as of its day (David, 11 Dec 2026,
     // RM-235): a session page reads the same in two months as on its day.
-    // The session will carry them once published (#1834). Until then they
-    // are computed here, but only while the covariance /optimizers serves
+    // The session carries them once published (#1834). A session published
+    // before that has none stored, and they are computed here, but only while the covariance /optimizers serves
     // is still the session's own: dated from the session's day to the day it
     // published (today, while it is open). Those are the figures it would
     // store. Past that window there are none, and the section is not drawn,
     // so a figure never drifts.
     storedRisk() {
       const self = /** @type {any} */ (this);
+      // The session's stored swings (#1834) first. They are the figures as of
+      // its day, so the page is the same in two months. A stored record with
+      // no covariance date has no figures: the section is not drawn.
+      const stored = self.session?.viewSwing;
+      if (stored && typeof stored === "object") {
+        const asOf = String(stored.covarianceDate || "").slice(0, 10);
+        if (!asOf) return null;
+        return {
+          asOf,
+          current: Number.isFinite(stored.current) ? stored.current : null,
+          recommendation: Number.isFinite(stored.recommendation) ? stored.recommendation : null,
+          views: stored.views && typeof stored.views === "object" ? stored.views : {},
+        };
+      }
       if (self.riskModel === null) { self.riskModel = false; loadRiskModel().then((m) => { self.riskModel = m || undefined; }); }
       const model = self.riskModel || null;
       const h = this.handed();
