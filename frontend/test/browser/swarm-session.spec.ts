@@ -1647,3 +1647,31 @@ test("the ring and the table are one explorer: a sleeve in focus recedes the oth
   // The Difference column is the signed figure alone (David, 8 Dec 2026).
   await expect(mix.locator(".rm-dbar")).toHaveCount(0);
 });
+
+test("a view without weights says 'No weights filed' in the signed views table", async ({ page }) => {
+  // The session before is served as v0 archived it: its views carry no weights.
+  await mockPair(page, { prevArchived: true });
+  await page.goto(`/swarm/sessions/${PREV}`);
+
+  const ana = viewRow(page, "Ana");
+  await expect(ana.locator(".rr-wbar--none")).toHaveText("No weights filed");
+  await expect(ana.locator(".rr-wbar__s")).toHaveCount(0);
+});
+
+test("'Read view' opens in a new tab, and the page keeps the shared section rhythm", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await mockPair(page);
+  await page.goto(`/swarm/sessions/${CUR}`);
+
+  const read = viewRow(page, "Ana").locator("td.sn__read a");
+  await expect(read).toHaveAttribute("target", "_blank");
+  await expect(read).toHaveAttribute("rel", /noopener/);
+
+  // The shared rhythm: the page root carries .rr-rhythm, so every section
+  // opens with the same clamp(2.25rem, 4.5vw, 3.5rem) padding (56px here),
+  // clearly more than the 36px a bare .rr-sec has.
+  await expect(page.locator("section.sn")).toHaveClass(/\brr-rhythm\b/);
+  const pad = await page.locator("section.rr-sec").evaluateAll((els) => els.map((e) => getComputedStyle(e).paddingTop));
+  expect(pad.length).toBeGreaterThan(1);
+  for (const p of pad) expect(p).toBe("56px");
+});

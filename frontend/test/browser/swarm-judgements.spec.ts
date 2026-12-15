@@ -143,6 +143,9 @@ test("a session one judge worked on: its call, its reasons once each, its questi
   // The way to the whole judgement is the judgement block's, once (David, 11 Dec 2026).
   await expect(col.locator("a", { hasText: "Read judgement" })).toHaveCount(0);
   await expect(page.locator(".sn__judgement a", { hasText: "Read judgement" })).toHaveAttribute("href", "/swarm/judgements/41");
+  // It opens in a new tab.
+  await expect(page.locator(".sn__judgement a", { hasText: "Read judgement" })).toHaveAttribute("target", "_blank");
+  await expect(page.locator(".sn__judgement a", { hasText: "Read judgement" })).toHaveAttribute("rel", /noopener/);
   // Its questions are the judgement page's; here, a teaser of its rationale
   // whatever it advised (David, 11 Dec 2026).
   await expect(page.locator(".sn__judgement .rr-jg__splits")).toHaveCount(0);
