@@ -126,6 +126,8 @@ describe("issue 999: the provider door and the importer cannot put unpublished n
   });
 });
 
+const LEDGER_BLOCK_KEYS = ["composite", "composite_rank", "date", "factor_index", "factor_regime", "macro_index", "macro_regime", "method", "onchain_index", "onchain_regime", "regime"];
+
 describe("issue 1695: every member reads the same readings and task from the brief", () => {
   async function publishedBody(framework = false): Promise<Record<string, any>> {
     const subjectId = `issue-1695-${crypto.randomUUID().slice(0, 8)}`;
@@ -175,11 +177,34 @@ describe("issue 1695: every member reads the same readings and task from the bri
     expect(typeof regime.onchain_index).toBe("number");
   });
 
-  test("the block carries the index, rank and method keys", async () => {
+  test("the ledger branch's block has the shape the fallback is held to", async () => {
     const today = day(0);
     await publishNow({ asof: today, regime: [richRegimeRow(today, 0.34)] });
-    const ledger = Object.keys((await publishedBody()).regime).sort();
-    expect(ledger).toEqual(expect.arrayContaining(["macro_index", "onchain_index", "factor_index", "composite_rank", "method"]));
+    expect(Object.keys((await publishedBody()).regime).sort()).toEqual(LEDGER_BLOCK_KEYS);
+  });
+
+  test("the regime_snapshots fallback branch builds the same block shape as the ledger branch", async () => {
+    const today = day(0);
+    // A fresh database: the served ledger line has published nothing, so the table is read.
+    await fixtureDb`INSERT INTO regime_snapshots (date, composite, regime, macro_regime, onchain_regime, factor_regime, macro_index, onchain_index, factor_index, version)
+              VALUES (${today}::date, 0.34, 'neutral', 'neutral', 'risk_on', 'risk_off', 0.3, 0.4, 0.5, ${CURRENT_REGIME_VERSION})`;
+    const fallback = (await publishedBody()).regime;
+    expect(fallback).not.toBeNull();
+    expect(Object.keys(fallback).sort()).toEqual(LEDGER_BLOCK_KEYS);
+    expect([fallback.macro_index, fallback.onchain_index, fallback.factor_index, fallback.method]).toEqual([0.3, 0.4, 0.5, CURRENT_REGIME_VERSION]);
+  });
+
+  test("a brief already stored is returned unchanged by the brief read", async () => {
+    const today = day(0);
+    await publishNow({ asof: today, regime: [richRegimeRow(today, 0.34)] });
+    const subjectId = `issue-1896-${crypto.randomUUID().slice(0, 8)}`;
+    await swarmDomain.ensureSubject(subjectId, "Issue 1896 Subject");
+    const session = await swarmDomain.openSession(subjectId);
+    await swarmDomain.publishBrief(session.id, 60);
+    const read = async () => (await swarmDomain.getBriefBySession(session.id))?.body;
+    const before = JSON.stringify(await read());
+    await publishNow({ asof: day(1), regime: [richRegimeRow(today, 0.34), richRegimeRow(day(1), 0.9)] });
+    expect(JSON.stringify(await read())).toBe(before);
   });
 
   test("additive only: every field the brief carried before keeps its name and type", async () => {
