@@ -325,6 +325,17 @@ test("a session just opened keeps the targets and says no view with weights is f
   expect(errors).toEqual([]);
 });
 
+test("a held session shows the held count the backend serves", async ({ page }) => {
+  const errors = collectErrors(page);
+  const held = { ...ROWS[0], swarmRecommendation: { ...(ROWS[0].swarmRecommendation as Row), type: "position_actions", held: { submitted: 2, minimum: 3 } } } as Row;
+  delete (held.swarmRecommendation as Row).weights;
+  await stub(page, { live: false, rows: [held, ...ROWS.slice(1)] });
+  await page.goto("/index.html");
+  await navigate(page, PATH);
+  await expect(page.locator("#latest .sma__call")).toContainText("Held: 2 of 3 signed views.");
+  expect(errors).toEqual([]);
+});
+
 // David, 30 Nov: a session in progress shows in the first screen, without
 // scrolling, on a desktop and on a phone.
 for (const [width, height] of [[1440, 900], [390, 844]] as const) {
@@ -579,7 +590,7 @@ test("a collecting session counts its own seats and names the analysts still to 
 test("the track record draws both portfolios from $100 with their figures, and keeps its frame unserved", async ({ page }) => {
   const series = (end: number) => Array.from({ length: 30 }, (_, i) => ({ date: new Date(Date.UTC(2026, 10, 4 + i)).toISOString().slice(0, 10), value: +(100 + (end - 100) * (i / 29)).toFixed(2) }));
   const fig = { asof: "2026-12-03", methodVersion: "track-record-v1", turnover: 0.4 };
-  const track = { subjectId: SUBJECT, start: "2026-11-04", asof: "2026-12-03", methodVersion: "track-record-v1", costBps: 10, base: 100, portfolios: [
+  const track = { subjectId: SUBJECT, start: "2026-11-04", asof: "2026-12-03", methodVersion: "track-record-v1", costBps: 10, base: 100, targetsInForce: { values: series(102.5), returns: {} }, benchmarks: { sp500: { values: series(101), returns: {} }, tbills: { values: series(100.3), returns: {} } }, portfolios: [
     { id: "swarm-average", ...fig, values: series(103.4), cumulativeReturn: 0.034, annualisedVolatility: 0.121, maxDrawdown: -0.018, sharpe: 1.42, rebalances: 21, targets: [] },
     { id: "swarm-average-on-update", ...fig, values: series(101.2), cumulativeReturn: 0.012, annualisedVolatility: 0.098, maxDrawdown: -0.011, sharpe: null, rebalances: 2, targets: [] },
   ] };
