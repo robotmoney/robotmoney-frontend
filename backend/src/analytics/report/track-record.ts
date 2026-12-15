@@ -9,6 +9,9 @@
 //                            drawn judgement advised Update
 //                            (release_safety.release is `safe`).
 // Both start at 100 on TRACK_RECORD_START on the targets in force that day.
+// Beside them (issue 1812) it serves the targets in force themselves, moving
+// to each applied target change from the day it takes effect, and two held
+// benchmarks over the same days: the S&P 500 and 3-month T-bills.
 // Sessions dated before it are left out. A session's weights are known on the
 // UTC day it was published and trade at the next day's close at the earliest.
 //
@@ -24,11 +27,16 @@ import {
   TRACK_RECORD_BASE,
   TRACK_RECORD_COST_BPS,
   TRACK_RECORD_METHOD_VERSION,
+  TRACK_RECORD_REBALANCE_FREQUENCY,
   TRACK_RECORD_START,
   sleeveHoldings,
+  targetsInForceSeries,
+  trackRecordBenchmarks,
   trackRecordSeries,
+  type BenchmarkFigures,
   type SleeveChange,
   type SleeveWeights,
+  type TargetsInForceFigures,
   type TrackRecordFigures,
 } from "../../../../packages/analyst-sdk/src/analyze/track-record.ts";
 import type { Point } from "../types.ts";
@@ -54,6 +62,13 @@ export interface TrackRecordPortfolio extends TrackRecordFigures {
   targets: TrackRecordTarget[];
 }
 
+/** The targets in force (issue 1812): the starting targets, then each applied change by the day it took effect. */
+export interface TrackRecordTargetsInForce extends TargetsInForceFigures {
+  asof: string;
+  methodVersion: string;
+  targets: { date: string; weights: SleeveWeights }[];
+}
+
 export interface TrackRecord {
   subjectId: string;
   start: string;
@@ -61,7 +76,11 @@ export interface TrackRecord {
   methodVersion: string;
   costBps: number;
   base: number;
+  /** How often each series trades back to its targets (issue 1812). */
+  rebalanceFrequency: typeof TRACK_RECORD_REBALANCE_FREQUENCY;
   portfolios: TrackRecordPortfolio[];
+  targetsInForce: TrackRecordTargetsInForce;
+  benchmarks: { sp500: BenchmarkFigures; tbills: BenchmarkFigures };
 }
 
 /** The read cannot be served: no targets in force or no price. */
@@ -200,6 +219,16 @@ export async function getTrackRecord(db: DbHandle = sql): Promise<TrackRecord> {
     const targets = [{ date: start, sessionId: null, weights: inForce }, ...kept.map((m) => ({ date: m.change.date, sessionId: m.session.id, weights: m.change.weights }))];
     return { id, asof, methodVersion: TRACK_RECORD_METHOD_VERSION, ...figures, targets };
   };
+  // The targets in force move to each applied change from the day it takes
+  // effect, after the start and up to the as-of day.
+  const applied = recorded.filter((c): c is { date: string; weights: SleeveWeights } => c.date > start && c.date <= asof && c.weights != null);
+  const window = { start, asof };
+  const targetsInForce: TrackRecordTargetsInForce = {
+    asof,
+    methodVersion: TRACK_RECORD_METHOD_VERSION,
+    ...targetsInForceSeries(inForce, applied, prices, window),
+    targets: [{ date: start, weights: inForce }, ...applied],
+  };
   return {
     subjectId: TRACK_RECORD_SUBJECT,
     start,
@@ -207,9 +236,12 @@ export async function getTrackRecord(db: DbHandle = sql): Promise<TrackRecord> {
     methodVersion: TRACK_RECORD_METHOD_VERSION,
     costBps: TRACK_RECORD_COST_BPS,
     base: TRACK_RECORD_BASE,
+    rebalanceFrequency: TRACK_RECORD_REBALANCE_FREQUENCY,
     portfolios: [
       portfolio("swarm-average", moves),
       portfolio("swarm-average-on-update", moves.filter((m) => m.session.release === "safe")),
     ],
+    targetsInForce,
+    benchmarks: trackRecordBenchmarks(prices, window),
   };
 }

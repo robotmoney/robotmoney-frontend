@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./no-object-object.ts";
 import { isListedSubject } from "../../public/assets/js/app/lib/allocation-subject.js";
 
 // The badge (frontend/public/views/swarm/{session,member,take}.html) is a

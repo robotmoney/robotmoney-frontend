@@ -167,7 +167,7 @@ describe("the cluster superuser is reached only by a pinned list of files", () =
    *  RM_TEST_ADMIN_URL. Pinned by equality. Each is here because its subject is
    *  a state only a superuser can build (CREATE/DROP DATABASE, a role, a role
    *  attribute, a membership, a password, a replication slot or subscription, a
-   *  superuser-owned historical replay); none of them uses it to provision a schema
+   *  superuser-owned historical replay, a cold shared-buffer cache); none of them uses it to provision a schema
    *  or to arrange rows, which are the owner's (tests/support/fixture-db.ts). */
   const CLUSTER_ADMIN_FILES: readonly string[] = [
     "admin-revocation.test.ts",
@@ -193,6 +193,7 @@ describe("the cluster superuser is reached only by a pinned list of files", () =
     "prod-baseline.test.ts",
     "prune-command.test.ts",
     "public-archive-step-plans.test.ts",
+    "public-archive-record-build-1877.test.ts", // creates and resets pg_stat_statements, an untrusted extension, to read the build's slowest statement (issue 1877)
     "rm-worker-retired.test.ts", // sets rm_worker's password to log in as it (issue 1034)
     "role-passwords.test.ts",
     "runtime-delete-revoked.test.ts",
@@ -214,6 +215,7 @@ describe("the cluster superuser is reached only by a pinned list of files", () =
     "twin-production-privilege-shaping.test.ts",
     "upgrade-from-release.test.ts",
     "upgrade-preflight-rm-owner-login.test.ts",
+    "vintage-freeze-cold-start-1876.test.ts", // evicts shared buffers and reads pg_buffercache: a cold cache only a superuser can build (issue 1876)
     "webauthn-challenge-slots.test.ts",
   ];
 

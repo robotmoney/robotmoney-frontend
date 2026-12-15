@@ -104,7 +104,7 @@ const LOOKUPS = () => [
   { site: "src/api/routes/public-analytics:listVintageMembers", params: [0, vintageId, 0, 100], allowed: [UNIQUE, VINTAGE_ID_ID] },
   {
     site: "src/analytics/store/public-archive-store:analytics_vintage_members.step",
-    params: [0, String(Number(vintageId) - 1), vintageId, 0, 0],
+    params: [0, String(Number(vintageId) - 1), vintageId, 0],
     allowed: [UNIQUE, VINTAGE_ID_ID, "analytics_vintage_members_pkey"],
   },
 ];

@@ -2,7 +2,7 @@
 // SQL reads + the row→DTO map for the dashboard surfaces, so the HTTP route is a
 // thin adapter (parse/clamp `range`, call here). MCP and frontend stay consumers
 // over the HTTP boundary; this is the single backend projection layer.
-import { sql } from "../../db/client.ts";
+import { type DbHandle, sql } from "../../db/client.ts";
 import type { RegimeHistoryPoint, RegimeSnapshot } from "@robotmoney/contract";
 // The row→DTO projection lives in a pure, DB-free module so the offline
 // eq-snapshot mapper can reuse the EXACT same projection (see regime-projection.ts).
@@ -308,14 +308,83 @@ export async function fetchNewestPortfolioBacktests(methodology?: RegimeVersion)
      WHERE aos.artifact_kind = 'portfolio_backtests' AND (${methodology ?? null}::text IS NULL OR m.version_label = ${methodology ?? null}::text)
      ORDER BY r.asof DESC, aos.id DESC LIMIT 1`;
   if (!row) return null;
+  const element = await portfolioElement(row, async () =>
+    (await on(sql, portfolioPayload)<{ payload_bytes: Uint8Array }>`SELECT payload_bytes FROM analytics_output_snapshots WHERE id = ${row.id}::bigint`)[0]!.payload_bytes);
+  return { element, checksum: row.checksum, artifactId: row.id, runId: row.run_id, vintageId: row.vintage_id, methodology: row.methodology };
+}
+
+// The artifact's parsed element, from the checksum cache, or read with
+// `payload` and parsed once.
+async function portfolioElement(row: { checksum: string }, payload: () => Promise<Uint8Array>): Promise<PortfolioBacktestsElement> {
   let element = portfolioCache.get(row.checksum);
   if (element === undefined) {
-    const [p] = await on(sql, portfolioPayload)<{ payload_bytes: Uint8Array }>`SELECT payload_bytes FROM analytics_output_snapshots WHERE id = ${row.id}::bigint`;
-    const rows = JSON.parse(new TextDecoder().decode(p!.payload_bytes)) as PortfolioBacktestsElement[];
+    const rows = JSON.parse(new TextDecoder().decode(await payload())) as PortfolioBacktestsElement[];
     portfolioBacktestsParses.count++;
     element = rows[0]!;
     portfolioCache.set(row.checksum, element);
     while (portfolioCache.size > PORTFOLIO_CACHE_ENTRIES) portfolioCache.delete(portfolioCache.keys().next().value!);
   }
-  return { element, checksum: row.checksum, artifactId: row.id, runId: row.run_id, vintageId: row.vintage_id, methodology: row.methodology };
+  return element;
+}
+
+// ─── the covariance as of a day (issue 1834) ──────────────────────────────
+// A published session stores its views' expected yearly swing with the
+// covariance of the newest portfolio_backtests artifact dated on or before the
+// session's day (the run's as-of day), the same rule as the optimizer mixes by
+// date (issue 1806). Never one from a later day. Read inside the publishing
+// transaction, so it takes the transaction's handle.
+const SWARM_ADMIN_ROUTE = "src/api/routes/swarm-admin";
+const PORTFOLIO_ON_OR_BEFORE_PROBE = {
+  statement: `SELECT aos.id::text AS id, aos.checksum, r.asof::text AS asof
+      FROM analytics_output_snapshots aos JOIN analytics_ledger_runs r ON r.id = aos.run_id
+     WHERE aos.artifact_kind = 'portfolio_backtests' AND r.asof <= $1::date
+     ORDER BY r.asof DESC, aos.id DESC LIMIT 1`,
+  params: ["2026-01-01"],
+};
+const PORTFOLIO_ON_OR_BEFORE_PURPOSE = "Find the newest portfolio_backtests artifact dated on or before a session's day, for the swing a published session stores (issue 1834).";
+const portfolioOnOrBefore = registerQuery({
+  role: "rm_app",
+  object: "analytics_output_snapshots",
+  privileges: ["SELECT"],
+  site: "src/analytics/report/projections:fetchPortfolioBacktestsOnOrBefore",
+  purpose: PORTFOLIO_ON_OR_BEFORE_PURPOSE,
+  callers: [SWARM_ADMIN_ROUTE],
+  probe: PORTFOLIO_ON_OR_BEFORE_PROBE,
+});
+const portfolioOnOrBeforeRuns = registerQuery({
+  role: "rm_app",
+  object: "analytics_ledger_runs",
+  privileges: ["SELECT"],
+  site: "src/analytics/report/projections:fetchPortfolioBacktestsOnOrBefore.runs",
+  purpose: PORTFOLIO_ON_OR_BEFORE_PURPOSE,
+  callers: [SWARM_ADMIN_ROUTE],
+  probe: PORTFOLIO_ON_OR_BEFORE_PROBE,
+});
+const portfolioOnOrBeforePayload = registerQuery({
+  role: "rm_app",
+  object: "analytics_output_snapshots",
+  privileges: ["SELECT"],
+  site: "src/analytics/report/projections:fetchPortfolioBacktestsOnOrBefore.payload",
+  purpose: "Read the portfolio_backtests payload a publishing session takes its covariance from, when its checksum is not cached yet (issue 1834).",
+  callers: [SWARM_ADMIN_ROUTE],
+  probe: { statement: "SELECT payload_bytes FROM analytics_output_snapshots WHERE id = $1::bigint", params: [1] },
+});
+
+/**
+ * The newest portfolio_backtests artifact dated (its run's as-of day) on or
+ * before `day`, and that date; null when there is none.
+ */
+export async function fetchPortfolioBacktestsOnOrBefore(
+  day: string,
+  h: DbHandle = sql,
+): Promise<{ element: PortfolioBacktestsElement; asof: string } | null> {
+  const [row] = await on(h, portfolioOnOrBefore, portfolioOnOrBeforeRuns)<{ id: string; checksum: string; asof: string }>`
+    SELECT aos.id::text AS id, aos.checksum, r.asof::text AS asof
+      FROM analytics_output_snapshots aos JOIN analytics_ledger_runs r ON r.id = aos.run_id
+     WHERE aos.artifact_kind = 'portfolio_backtests' AND r.asof <= ${day}::date
+     ORDER BY r.asof DESC, aos.id DESC LIMIT 1`;
+  if (!row) return null;
+  const element = await portfolioElement(row, async () =>
+    (await on(h, portfolioOnOrBeforePayload)<{ payload_bytes: Uint8Array }>`SELECT payload_bytes FROM analytics_output_snapshots WHERE id = ${row.id}::bigint`)[0]!.payload_bytes);
+  return { element, asof: row.asof };
 }

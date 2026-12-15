@@ -24,6 +24,12 @@
     "reason": "The api's headline for a caught error; the PostgresError line that follows is classified on its own."
   },
   {
+    "id": "expected-api-db-connect-timeout-503",
+    "match": "^api error \\(503 /[^\\s)]*\\) CONNECT_TIMEOUT:",
+    "class": "expected",
+    "reason": "The postgres driver timed out connecting under the scheduled analytics run's load (the slow analytics routes of issue 1829), and the api answered 503 database unavailable, a degraded db-connection outcome (production 2026-12-13T07:10:44Z). The api names the driver's code on this line since issue 1872. Held to a 503 naming CONNECT_TIMEOUT: a 500, another code, or the old source-excerpt headline stays unclassified."
+  },
+  {
     "id": "expected-guard-probe-immutable",
     "match": "is immutable: (DELETE|UPDATE) is not permitted on",
     "class": "expected",
@@ -150,6 +156,15 @@
     "source": "website-server",
     "class": "expected",
     "reason": "A Caddy 5xx access line for one designed answer: GET archive/csv/<backup>/backup.json answers 503 with Retry-After 10 when the backup's record is still being built after RECORD_WAIT_MS (4 s) (backend/src/api/routes/public-analytics.ts archiveTarget). The first read of a new day's backup builds its record, so the first client after the day cut gets this 503 and its retry gets 200. Seen twice on production on 2026-11-27 at 18:51 UTC, from the v0.11.0 cutover's own C24 SDK quickstart (Bun user agent) fetching 2026-11-27T000000Z (issue 1754). The gate reads a Caddy access line as its projection (log-inventory.ts caddyAccessProjection: level, ts, logger, msg, method, host, uri, status), so the status is read, and JSON.stringify escapes every client value, so no client word can supply a field. Held to the website-server container, to the backup record path and to 503. Any other 5xx, any other path, and an archive data file stay unclassified."
+  },
+  {
+    "id": "known-public-archive-record-build-statement-timeout",
+    "match": "\\[public-archive\\] backup (\\d{4}-\\d{2}-\\d{2}T\\d{6}Z|<ts>): the record build failed: (analytics_output_snapshots|analytics_report_snapshots|source_value_versions|analytics_ledger_runs|analytics_ledger_methodology_versions|analytics_data_vintages|analytics_vintage_members|analytics_overwrite_events) (chain step at (\\d{4}-\\d{2}-\\d{2}T\\d{6}Z|<ts>)|page after id (\\d+|<n>)): canceling statement due to statement timeout$",
+    "source": "-api-",
+    "class": "known-issue",
+    "issue": "1877",
+    "fixedIn": "0.13.1",
+    "reason": "The api's background build of a format 1 backup record (backend/src/analytics/store/public-archive-store.ts recordFor) failed on the public read's 5 s statement timeout. Seen three times on the v0.13.0 production cutover (run 20261214T161720Z, 2026-12-14 17:14 UTC) for backup 2026-12-14T000000Z, while C23-archive-routes, C24 and C25 ran and the chain of day steps was rebuilt from the first day after the rolling boot; C23 still read the record with 200 on a later build. The slow statement was the analytics_vintage_members chain step: it read a day's members three times (max, count, sum), and the newest week of members is not all-visible on production, so every read fetched each row from the heap (0.85-1.6 s a recent day on production's replica). Fixed in v0.13.1 by issue 1877: the step reads the day's members once, about 4x faster on the replica with the same values, and a failed build names the table and the statement (chain step or page). Held to the api container, to that line's shape and to the statement timeout: a failed build with any other driver message, and every other [public-archive] error line, stay unclassified."
   },
   {
     "id": "known-api-slow-request",

@@ -633,6 +633,30 @@ export interface SwarmSession {
   seated?: SwarmSeat[];
   /** The `seated` members with no final take in this session, on the same read. */
   stillToFile?: SwarmSeat[];
+  /**
+   * Issue 1834. The expected yearly swing the session stored when it
+   * published, as of its own day; it never changes afterwards. null on a
+   * session that has not published, and on one published before the figures
+   * were stored (nothing is backfilled).
+   */
+  viewSwing?: SwarmSessionViewSwing | null;
+}
+
+/**
+ * A published session's stored swing figures (issue 1834): sqrt(wᵀΣw) in
+ * percent to a tenth, Σ the annualised 1-year covariance of crypto, US
+ * equities and gold of the newest portfolio_backtests artifact dated on or
+ * before the session's day, the risk-off sleeve counted as cash.
+ */
+export interface SwarmSessionViewSwing {
+  /** The covariance's date (its run's as-of day); null when none was on or before the session's day, and then there are no figures. */
+  covarianceDate: string | null;
+  /** The weights in force: the targets the session's brief handed its analysts. */
+  current: number | null;
+  /** The swarm recommendation; null when the session published no average (held). */
+  recommendation: number | null;
+  /** Each view's figure, keyed by its take id. A view with no weights, or holding a sleeve the covariance does not cover, has none. */
+  views: Record<string, number>;
 }
 
 /** A seat on a collecting session's public record: handle and display name only. */
@@ -929,7 +953,44 @@ export interface SwarmTrackRecordResponse {
   costBps: number;
   /** The value each series starts at (100). */
   base: number;
+  /** How often each series trades back to its targets: `daily` (issue 1812). */
+  rebalanceFrequency: "daily";
   portfolios: SwarmTrackRecordPortfolio[];
+  /** The targets in force from 100 on `start`, moving to each applied target change from the day it takes effect (issue 1812). */
+  targetsInForce: SwarmTrackRecordTargetsInForce;
+  /** Held benchmarks over the same days as `targetsInForce`, each from 100 on `start` (issue 1812). */
+  benchmarks: { sp500: SwarmTrackRecordBenchmark; tbills: SwarmTrackRecordBenchmark };
+}
+
+/** Cumulative returns ending on `asof`, as fractions. A window that opens before `start` is null. */
+export interface SwarmTrackRecordWindowReturns {
+  oneMonth: number | null;
+  threeMonths: number | null;
+  sinceStart: number | null;
+}
+
+/** The model portfolio's targets in force as a paper portfolio (issue 1812). */
+export interface SwarmTrackRecordTargetsInForce {
+  asof: string;
+  methodVersion: string;
+  /** One value per calendar day from `start` to `asof`, the first being 100. */
+  values: { date: string; value: number }[];
+  /** Fractions, as on SwarmTrackRecordPortfolio. `sharpe` is against 3-month T-bills. */
+  cumulativeReturn: number | null;
+  annualisedVolatility: number | null;
+  maxDrawdown: number | null;
+  sharpe: number | null;
+  turnover: number;
+  rebalances: number;
+  returns: SwarmTrackRecordWindowReturns;
+  /** The starting targets on `start`, then each applied change by the day it took effect. Sleeve id to fraction. */
+  targets: { date: string; weights: Record<string, number> }[];
+}
+
+/** A benchmark held from 100 on `start`: the S&P 500 or 3-month T-bills (issue 1812). */
+export interface SwarmTrackRecordBenchmark {
+  values: { date: string; value: number }[];
+  returns: SwarmTrackRecordWindowReturns;
 }
 
 export interface SwarmTrackRecordPortfolio {

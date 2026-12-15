@@ -103,6 +103,9 @@ export function toSession(row: Row): SwarmSession {
     swarmRecommendation: row.swarm_recommendation ?? null,
     socialDraftId: row.social_draft_id ?? null,
     generatedAt: instant(row.generated_at) ?? "",
+    // Issue 1834: the swing figures stored at publication, null before it and
+    // on a session published before the figures were stored.
+    viewSwing: row.view_swing ?? null,
   };
 }
 

@@ -290,10 +290,13 @@ test("enforce: after the deadline with no consensus, no_consensus publishes and 
   // The session row: ONLY the publish columns moved, plus the hold (issue
   // 1805): zero takes is below the minimum, so the recommendation gains `held`
   // and nothing else. The aggregate — the rollup and its prose — is published
-  // otherwise unchanged, with no judge block.
+  // otherwise unchanged, with no judge block. The stored swing (issue 1834)
+  // is written at publication too: with no covariance artifact in this
+  // database, no figures and a null covariance date.
   const s = await sessionRow(sessionId);
   const changed = Object.keys(s).filter((k) => JSON.stringify(s[k]) !== JSON.stringify(beforeRow[k])).sort();
-  expect(changed).toEqual(["judging_outcome", "published_at", "state", "swarm_recommendation", "version"]);
+  expect(changed).toEqual(["judging_outcome", "published_at", "state", "swarm_recommendation", "version", "view_swing"]);
+  expect(s.view_swing).toEqual({ covarianceDate: null, current: null, recommendation: null, views: {} });
   const { held, ...rest } = s.swarm_recommendation as Record<string, unknown>;
   expect(held).toEqual({ submitted: 0, minimum: 3 });
   expect(rest).toEqual(beforeRow.swarm_recommendation as Record<string, unknown>);

@@ -13,7 +13,8 @@
 // any client route, see backend/src/api/index.ts) and is picked up
 // automatically by the required e2e CI job (scripts/lib/smoke-main.ts runs the
 // full `bun run test:browser` suite against the smoke backend).
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./no-object-object.ts";
 import { join } from "node:path";
 
 const vendorScripts = {

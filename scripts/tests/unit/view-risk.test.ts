@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { regimeShare, riskOnShare, viewRisk, yearlySwing } from "../../../frontend/public/assets/js/app/lib/view-risk.js";
 import { headOf, quoteOf, sectionLines, viewSections } from "../../../frontend/public/assets/js/app/lib/view-sections.js";
+import { yearlySwing as storedSwing } from "../../../packages/analyst-sdk/src/report/view-swing.ts";
 
 const data = JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "..", "frontend", "public", "data", "optimizers.json"), "utf8"));
 const MODEL = { assets: data.assets, cov: data.covariance_1y };
@@ -51,6 +52,30 @@ describe("a view's risk, from its own weights", () => {
   test("viewRisk sets the share against the regime's", () => {
     expect(viewRisk(VIEW, "risk_off", MODEL)).toEqual({ riskOn: 54, regimeSets: 5, gap: 49, swing: 9.9 });
     expect(viewRisk(VIEW, null, MODEL).gap).toBeNull();
+  });
+});
+
+// Issue 1834: a published session stores the swing the SDK works out at
+// publish time. It is the page's figure on the same weights and covariance,
+// over the shared fixture the SDK's own test reads.
+describe("the swing a published session stores is the page's yearlySwing", () => {
+  const shared = JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "..", "packages", "analyst-sdk", "tests", "fixtures", "view-swing-cases.json"), "utf8")) as {
+    model: { assets: string[]; cov: number[][] };
+    cases: { name: string; weights: unknown; swing: number | null }[];
+  };
+
+  test("every shared case gives the same figure from both, risk-off counted as cash", () => {
+    for (const c of shared.cases) {
+      expect({ name: c.name, page: yearlySwing(c.weights, shared.model) }).toEqual({ name: c.name, page: c.swing });
+      expect({ name: c.name, stored: storedSwing(c.weights as never, shared.model) }).toEqual({ name: c.name, stored: c.swing });
+    }
+    expect(shared.cases.some((c) => c.swing === null)).toBe(true);
+  });
+
+  test("on the published covariance, the stored figure is the page's for the views above", () => {
+    for (const w of [VIEW, { conservative_defi_yield: 0.5, protocol_tokens: 0.07, real_world_assets: 0.29, hard_assets: 0.14 }, { protocol_tokens: 1 }, { conservative_defi_yield: 1 }, { conservative_defi_yield: 0.9, agent_tokens: 0.1 }]) {
+      expect(storedSwing(w as never, MODEL)).toBe(yearlySwing(w, MODEL));
+    }
   });
 });
 
