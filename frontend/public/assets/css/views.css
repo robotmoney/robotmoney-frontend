@@ -3256,9 +3256,7 @@ a.sv__vfy { text-decoration: none; }
   font-size: 0.875rem; line-height: 1.6; color: var(--color-text); }
 .mpf__more { margin: 1rem 0 0; font-size: 0.875rem; }
 .mpf__status--row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; }
-.mpf__changed { margin-bottom: 1.5rem; }
-.mpf__changed .rr-tablewrap { margin-top: 1rem; }
-.mpf__changed ~ .mpf__mix, .mpf__status + .mpf__mix { margin-top: 1.5rem; }
+.mpf__status + .mpf__mix { margin-top: 1.5rem; }
 /* Skeletons hold the height of what replaces them. */
 .mpf__skelmix { display: grid; grid-template-columns: 11.5rem minmax(0, 1fr); gap: 2.75rem; background: none; animation: none; }
 .mpf__skelring { height: 11.5rem; border-radius: 50%; }

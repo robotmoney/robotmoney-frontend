@@ -51,7 +51,6 @@ import {
   fmtDayTime,
   fmtPct1,
   historyModel,
-  justChanged,
   changeSession,
   lastChangeLink,
   latestWithAverage,
@@ -325,10 +324,6 @@ export function registerAllocationView(Alpine) {
       const [off, mid, on] = ["risk_off", "neutral", "risk_on"].map((k) => REGIME_RISK_ON[k]);
       return `Risk-off puts ${off}% in risk-on assets, Neutral ${mid}%, Risk-on ${on}%.`;
     },
-    // The targets changed after the latest session was briefed.
-    changed() { return justChanged(this.rows(), this.asOf(), this.latest()); },
-    // One scale for that change's strips, as an opened change's (changeScale).
-    changedScale() { return diffScale((this.changed()?.rows ?? []).map((r) => r.diff)); },
 
     // ── target history ────────────────────────────────────────────────────
     // The applied targets: the record the allocation route serves (targetRecord).
