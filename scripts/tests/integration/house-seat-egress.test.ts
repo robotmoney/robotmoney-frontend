@@ -7,7 +7,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createServer, request, type Server } from "node:http";
 import { connect } from "node:net";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createEgressProxy, readFetchLog, type EgressConfig, type EgressProxy } from "../../agent/participant/egress-proxy.ts";
+import { HARNESS_SKILLS } from "../../agent/participant/agent-harness.ts";
+import type { ParticipantConfig, PendingWork } from "../../agent/participant/main.ts";
+import { runTake } from "../../agent/participant/take-runner.ts";
 
 let api: Server;
 let source: Server;
@@ -176,4 +182,106 @@ describe("house seat egress", () => {
     const r = await viaProxy("/__egress/health");
     expect(r.status).toBe(200);
   });
+});
+
+// ── THE PROXY IS THE ONLY WAY OUT: STOPPED, A HARNESS RUN FILES NOTHING ─────
+// A harness seat's run reaches its model only through the egress proxy (its
+// container has no other route). The real take runner drives the real agent
+// harness; OpenCode is a stub that calls its model through $HTTPS_PROXY, as
+// OpenCode does, and makes its tool call only when the model answered. With
+// the proxy up the draft reaches the runner (it posts the memo); with the proxy
+// stopped the run fails, nothing reaches the API, and the seat is absent.
+describe("a harness run with the egress proxy stopped", () => {
+  const harnessScript = join(import.meta.dir, "..", "..", "agent", "participant", "agent-harness.ts");
+  const work: PendingWork = { sessionId: "s-egress", subjectId: "robotmoney-allocation", date: "2026-12-17" };
+
+  function stubOpenCode(dir: string): string {
+    const bin = join(dir, "opencode");
+    writeFileSync(
+      bin,
+      [
+        "#!/bin/sh",
+        // The model call, through the proxy the harness handed on: a CONNECT
+        // tunnel to the provider's :443, as OpenCode's HTTPS call opens (the
+        // stub provider speaks plain HTTP inside the tunnel).
+        'curl -sf --max-time 5 -p -x "$HTTPS_PROXY" http://inference.test:443/v1/chat >/dev/null || { echo "model unreachable" >&2; exit 1; }',
+        `printf '%s\\n' '{"type":"tool_use","part":{"type":"tool","tool":"bash"}}'`,
+        `printf '%s' '{"memberId":"m-a","date":"2026-12-17","subjectId":"robotmoney-allocation","stance":"neutral","confidence":0.5,"body":"a take"}' > draft.json`,
+        `printf '%s\\n' '{"type":"step_finish","part":{"tokens":{"input":10,"output":5}}}'`,
+        "",
+      ].join("\n"),
+    );
+    chmodSync(bin, 0o755);
+    return bin;
+  }
+
+  function seatConfig(root: string, skills: string, bin: string, egressUrl: string): ParticipantConfig {
+    return {
+      apiUrl: "http://api.test",
+      name: "a",
+      kind: "agent",
+      memberId: "m-a",
+      token: "bearer-a",
+      identity: { publicKeyB64: "x", privateJwk: { kty: "OKP", crv: "Ed25519", x: "x", d: "d" } } as unknown as ParticipantConfig["identity"],
+      modelKey: "seat-key",
+      inferenceUrl: "http://inference.test/v1",
+      inferenceWireId: "kimi-k2.7-code",
+      takeCommand: ["/usr/bin/env", `RM_HARNESS_BIN=${bin}`, "bun", "run", harnessScript],
+      pollIntervalMs: 1_000,
+      takeTimeoutMs: 60_000,
+      workspaceRoot: root,
+      harness: true,
+      persona: { handle: "athena", version: 1 } as ParticipantConfig["persona"],
+      skillsPath: skills,
+      egress: { url: egressUrl, token: "tok-a" },
+    };
+  }
+
+  async function runWithApiRecorded(cfg: ParticipantConfig) {
+    const realFetch = globalThis.fetch;
+    const apiCalls: string[] = [];
+    globalThis.fetch = (async (input: any, init?: any) => {
+      const url = String(input);
+      if (url.includes("/__egress/")) return realFetch(input, init);
+      apiCalls.push(`${init?.method ?? "GET"} ${new URL(url).pathname}`);
+      return new Response(JSON.stringify({ ok: false, error: "stub api" }), { status: 503 });
+    }) as typeof fetch;
+    try {
+      return { outcome: await runTake(cfg, work), apiCalls };
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  }
+
+  function dirs() {
+    const root = mkdtempSync(join(tmpdir(), "rm-egress-take-"));
+    const skills = mkdtempSync(join(tmpdir(), "rm-egress-skills-"));
+    for (const skill of HARNESS_SKILLS.analyst) {
+      mkdirSync(join(skills, skill));
+      writeFileSync(join(skills, skill, "SKILL.md"), "# skill\n");
+    }
+    const bin = stubOpenCode(mkdtempSync(join(tmpdir(), "rm-egress-bin-")));
+    return { root, skills, bin };
+  }
+
+  test("control: with the proxy up, the run reaches its model and the draft is handed to the runner", async () => {
+    const { root, skills, bin } = dirs();
+    const { outcome, apiCalls } = await runWithApiRecorded(seatConfig(root, skills, bin, `http://127.0.0.1:${proxy.port}`));
+    expect(outcome.oneShot, JSON.stringify(outcome)).toBe("ok");
+    expect(outcome.usage?.toolCalls).toBe(1);
+    // The runner went on to file: its first API call is the memo.
+    expect(apiCalls[0]).toBe("POST /api/swarm/memos");
+    expect(outcome.usage?.fetchLog).toContain("https://inference.test/");
+  }, 60_000);
+
+  test("with the proxy stopped, the run files nothing: no memo, no signing, no submit, and the seat is absent", async () => {
+    const dead = createServer();
+    const deadPort = await listen(dead);
+    await new Promise((r) => dead.close(r));
+    const { root, skills, bin } = dirs();
+    const { outcome, apiCalls } = await runWithApiRecorded(seatConfig(root, skills, bin, `http://127.0.0.1:${deadPort}`));
+    expect(outcome.submission).toBeNull();
+    expect(outcome.oneShot).not.toBe("ok");
+    expect(apiCalls).toEqual([]);
+  }, 60_000);
 });
