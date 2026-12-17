@@ -85,7 +85,11 @@ function disallowed(root: string): Hit[] {
 }
 
 function lintDocs(root: string): { exitCode: number; stderr: string } {
-  const proc = Bun.spawnSync(["bash", join(root, LINT_DOCS)], { cwd: root });
+  // A throwaway tree holds only a few docs, so their cross-doc links cannot
+  // resolve there: the anchor check (lint-docs.sh check 9) runs only on the
+  // real repository and has its own red control in check-doc-anchors.test.ts.
+  const env = root === REPO ? process.env : { ...process.env, LINT_DOCS_SKIP_ANCHORS: "1" };
+  const proc = Bun.spawnSync(["bash", join(root, LINT_DOCS)], { cwd: root, env });
   return { exitCode: proc.exitCode ?? -1, stderr: proc.stderr.toString() };
 }
 

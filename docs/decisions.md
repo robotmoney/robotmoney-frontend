@@ -285,7 +285,7 @@ important check is that the **fields** are correct, not the numbers.
 
 **Fidelity caveat.** Preview is for layout/copy/components/navigation; for
 realistic, evolving data run `bun run smoke` (see
-[architecture.md § Smoke Specification](architecture/deployment.md#smoke-specification)).
+[architecture.md § Smoke deployment](architecture/deployment.md#smoke-deployment)).
 See [architecture.md § Preview mode](architecture/frontend.md#preview-mode-goldens-backed-no-backend)
 for the full design (revised by D19: the replay engine is now the client-side
 wrapper, not a server).
@@ -585,7 +585,7 @@ Cloudflare's, not ours; we own none of that subdomain. D13's properties
 **Fidelity caveat.** Unchanged from D14: preview is for layout/copy/components
 /navigation; values are mock/point-in-time. Run `bun run smoke` for realistic
 data (see
-[architecture.md § Smoke Specification](architecture/deployment.md#smoke-specification)).
+[architecture.md § Smoke deployment](architecture/deployment.md#smoke-deployment)).
 
 ---
 
@@ -644,7 +644,7 @@ same PR.
 **Fidelity caveat.** Unchanged from D14/D19: preview is for
 layout/copy/components/navigation; values are mock/point-in-time. Run
 `bun run smoke` for realistic data (see
-[architecture.md § Smoke Specification](architecture/deployment.md#smoke-specification)).
+[architecture.md § Smoke deployment](architecture/deployment.md#smoke-deployment)).
 
 ---
 
@@ -1851,6 +1851,7 @@ been in `sitemap.xml` since before this amendment), so no prerender behavior
 changed either — deleting it removed dead request-time code, not a feature.
 ---
 
+<a id="d30"></a>
 ## D30 — AgentMail for Swarm onboarding email, sent from an isolated subdomain via one-time cross-account NS delegation (issue #549)
 
 > **Superseded by [D50](#d50) on 2026-09-23.** Swarm onboarding email is removed outright, vendor and all. Kept for the history of the DNS delegation this entry authorised.
@@ -2036,6 +2037,7 @@ provisioning mechanism must be documented in that design before production use.
 authorization behavior. It does not authorize a TUI, automatic token display,
 a host-side session driver, or direct SQL as a recovery procedure.
 
+<a id="d33"></a>
 ## D33 — A member may amend its take: append-only revisions, latest wins, capped per session (issue #573)
 
 > **Superseded by [D49](#d49) on 2026-09-23, which [D51](#d51) superseded on 2026-09-24.** Amendments are allowed again: each is its own signed row and the newest is marked final. Kept for the history of the revision rows that exist.
@@ -3861,6 +3863,7 @@ the observe-before-enforce soak. The decision remains unimplemented until that
 prerequisite is met. The former long-form specification was removed from the
 documentation tree; recover it from Git only for historical context.
 
+<a id="d49"></a>
 ## D49 — One immutable take per member per epoch; supersedes D33's amendments (Lucas, 2026-09-23)
 
 > **Superseded by [D51](#d51) on 2026-09-24.** The product rule (one take counts) was right; the storage rule (one row exists) was not. Amendments return, with an explicit final flag.
@@ -3903,6 +3906,7 @@ cap and the revision write path; retire `swarm-take-revisions.test.ts` in
 favour of an idempotent-submission test. Tracked under the deployment refactor
 issue (#1026), W3.
 
+<a id="d50"></a>
 ## D50 — Swarm onboarding email is removed; reverses D30 (Lucas, 2026-09-23)
 
 **Status.** Accepted 2026-09-23. Implemented in the same change as this entry
@@ -3947,6 +3951,7 @@ are built from matters more, not less.
 **Enforcement.** `scripts/tests/unit/no-swarm-email.test.ts` fails if the
 feature returns under any of its old names.
 
+<a id="d51"></a>
 ## D51 — A member's newest take is the final one; submitting unsets the prior (Lucas, 2026-09-24)
 
 **Status.** Accepted 2026-09-24; implemented 2026-09-25 under issue #1026
@@ -6994,6 +6999,7 @@ This amendment replaces items 2, 3, 9 and 10, and the first rejection, for the p
 
 **Rejected.** A new stored column or a backfill: every frozen artifact would change, or two copies of one figure would drift. Reusing `compositePercentile` for the rank: a different window under `v3` and `v4`. Moving the label cut in the same change: an owner decision (item 6).
 
+<a id="d101"></a>
 ## D101 — The judge's published advice is its own call; only thin support overrides it (issue 1771; amends D42's release rule)
 
 **Status:** proposed. Drafted by the agent with issue 1771 (pr 1840) from Linear RM-222. The owner's open question (should any concern kind override the call?) takes the default: none does. `backend/src/swarm/judge.ts` (`releaseSafety()`, `parseJudgeResponse()`), `backend/tests/swarm-judge.test.ts`, `backend/tests/swarm-judgement-records.test.ts`, [`docs/technical/committee-to-chain.md`](technical/committee-to-chain.md).
