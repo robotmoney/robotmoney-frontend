@@ -14,7 +14,7 @@
 // and there is no admin session-list endpoint at all — the sessions tab reads
 // the PUBLIC ROUTES.swarm.sessions list instead.
 import { api, ROUTES, path } from "../../../lib/api.js";
-import { adminAuthState, apiErrorText, fmtUtc, fmtLocal } from "./shared.js";
+import { adminAuthState, apiErrorText, fmtUtc, fmtLocal, seatAbsencesText, seatLastSessionText, seatModelText } from "./shared.js";
 import { memberStatusLine } from "../../../lib/member-status.js";
 
 const TOPIC_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
@@ -266,6 +266,10 @@ export function registerAdminSwarmOverview(Alpine) {
     // Issue 1269: the same line the public member page shows for a seat
     // silent for the threshold's sessions. Shown, never acted on.
     memberStatusLine(m) { return memberStatusLine(m); },
+    // Issue 1913: model, last session and absences per seat, takes or judgements.
+    seatModel(m) { return seatModelText(m.seat); },
+    seatLastSession(m) { return seatLastSessionText(m.seat); },
+    seatAbsences(m) { return seatAbsencesText(m.seat); },
     memberSilenceLabel(flag) {
       if (!flag) return "";
       return flag.type === "never_submitted"
