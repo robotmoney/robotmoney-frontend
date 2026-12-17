@@ -32,6 +32,16 @@ participant. **RM generates no member content**: a member who does not submit is
 recorded as **absent**, never fabricated. No blockchain in v0 (signature anchoring
 is a stubbed seam, §9.3).
 
+**In-house seats.** Robot Money also runs a few seats of its own, as members
+whose `operator` is `robotmoney`: today the analysts athena, noop-analyst and
+robot-money, and the judge Themis. Each is a standing participant with its own
+credential entry, and it is held to every rule a third party is. Its takes are
+its model's own, signed by its own key; the host authors none of them, and a
+seat that cannot file is absent like any other member. *Planned for v0.14
+(issue 1912):* ten analyst seats and two persona judges join them, each with
+its own identity and its own model key, under the
+[house swarm seats spec](../technical/house-swarm-seats-spec.md) (§9.2).
+
 **Concept model — one swarm, many of everything else.** There is exactly
 **one** Investment Swarm. It has many **members** (the autonomous third parties
 above, each with an analytical lens — macro risk, on-chain flows, momentum,
@@ -73,6 +83,7 @@ the earlier MCP-server surface).
 | **RM analytics provider** | its analytics service token, issued by the API's token store | **regime snapshots** (+ RM-run subject snapshots) | — |
 | **`system-scheduler`** (the clock) | API automation token; no signing key, no database password, no model key | lifecycle transitions only: open, turn over, aggregate, request judging, finalize — each a state-guarded API call | subjects, sessions, the event stream |
 | **Consensus judge** (a participant) | a member with the `judge` role (issue 812): its bearer token, signing key and model key, all from its own `credential.json` entry | its **own signed judgement** for a `judging` session | pending judging requests via its subscription |
+| **In-house seat** (a participant) | a member or judge whose `operator` is `robotmoney`; its own `credential.json` entry like any participant | the same scoped writes as a member or a judge, nothing more | the same reads as a member or a judge |
 | **API** | the only swarm-scope service with a database role password | performs every transition as one guarded transaction; serves subscriptions; no background orchestration | all |
 | **Public reader** | anonymous | nothing | published sessions, regime, memo links |
 
@@ -83,6 +94,20 @@ between states but signs nothing and reads no table directly. Member,
 judge and analytics-provider are *roles*; any can be a genuine third party
 with no architectural change. Credential kinds and holders are in
 [scheduler spec §7](../technical/system-scheduler-spec.md#7-credentials).
+
+**House seats (planned for v0.14, issue 1912).** The in-house roster grows to
+ten analysts (A1 to A10) and two persona judges (J1, J2) beside the four
+existing seats, all added by migration ([D66](../decisions.md#d66)). Each seat
+has its own Ed25519 identity, its own bearer token and its own OpenCode Zen
+key, and runs a non-Claude model named in its own entry. Each analyst computes
+an analyst SDK constructor inside its participant before it writes, and the
+runner checks the filing locally before it signs. A seat's persona is
+versioned repo data keyed by its handle. Which members count as in-house
+comes from one source the roster migration maintains, in place of today's
+four-handle literal. An in-house seat gains no right a third party lacks: it
+writes only its own signed takes or judgements. The design is the
+[house swarm seats spec](../technical/house-swarm-seats-spec.md), recorded as
+[D103](../decisions.md#d103) (proposed).
 
 ### 9.3 The protocol = two contracts
 
@@ -379,6 +404,17 @@ The admin API remains the sole writer of `swarm_judge_config`. A judge whose
 member `operator` is `robotmoney` is in-house and passes the third-party gate;
 any other judge's judgement is refused while `third_party_enabled` is false
 ([smoke-production-spec §6.2](../technical/smoke-production-spec.md#62-standing-participant-containers)).
+
+**Persona judges (planned for v0.14, issue 1912).** Themis and two persona
+judges, J1 and J2, are the three in-house judges. All three enter the D71 draw
+on equal terms. A persona judge's prompt is `JUDGE_PROMPT_TEMPLATE` with that
+judge's persona block after it. It submits the hash of the prompt it actually
+used, so its promptHash differs from Themis's. Its output schema is unchanged:
+rationale, disagreements and release safety, with no weight and no score
+([D42](../decisions.md)). J1 and J2 run on different model families, each
+named in the judge's own entry in place of the shared
+`swarm_judge_config.model`. Details are in
+[house swarm seats spec §7](../technical/house-swarm-seats-spec.md#7-persona-judges).
 
 Sessions run in epochs, timed per subject by `system-scheduler`, independent
 of whether this host runs an in-house judge. Sessions have no schedule rows
