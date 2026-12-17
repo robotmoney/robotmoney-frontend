@@ -357,10 +357,12 @@ test("every read that means 'the session's takes' selects on the FINAL flag, not
   const frozen = await ic.loadFrozenTakeSet(sessionId);
   expect(frozen!.takes.map((t) => t.body)).toEqual(["revision one"]);
 
-  const detail = await ic.getSessionById(sessionId);
+  // The epoch still collects, so each read passes the author's own member id
+  // (anyone else reads the take sealed, issue 1921).
+  const detail = await ic.getSessionById(sessionId, m.memberId);
   expect(detail!.takes.map((t) => t.body)).toEqual(["revision one"]);
 
-  const record = await ic.getMemberTakes(m.memberId, 10);
+  const record = await ic.getMemberTakes(m.memberId, 10, m.memberId);
   expect(record.takes.map((t) => t.take.body)).toEqual(["revision one"]);
 
   const listed = await ic.listSessions({ subject: subjectId });
@@ -380,7 +382,7 @@ test("every read that means 'the session's takes' selects on the FINAL flag, not
   expect(byMember).toBe(2);
   expect((await ic.listSessions({ subject: subjectId })).sessions[0]).toMatchObject({ takeCount: 1 });
   expect((await ic.loadFrozenTakeSet(sessionId))!.takes.map((t) => t.body)).toEqual(["revision one"]);
-  expect((await ic.getSessionById(sessionId))!.takes.map((t) => t.body)).toEqual(["revision one"]);
+  expect((await ic.getSessionById(sessionId, m.memberId))!.takes.map((t) => t.body)).toEqual(["revision one"]);
 
   // The permalink's forward pointer names the final take, whichever revision
   // it is: revision two now points at revision one, and revision one at none.
@@ -528,14 +530,15 @@ test("an old and a new container holding DIFFERENT tokens for one member, overla
 
 async function assertHistoryVerifies(subjectId: string, sessionId: string, memberId: string, ids: string[]) {
   for (const id of ids) {
-    const receipt = await ic.getTakeReceipt(id);
+    // Read as the author: the epoch still collects (issue 1921).
+    const receipt = await ic.getTakeReceipt(id, memberId);
     expect(receipt!.take.verified, `getTakeReceipt(${id})`).toBe(true);
   }
-  const detail = await ic.getSessionById(sessionId);
+  const detail = await ic.getSessionById(sessionId, memberId);
   const mine = detail!.takes.filter((t) => t.memberId === memberId);
   expect(mine).toHaveLength(1);
   expect(mine[0]!.verified).toBe(true);
-  const record = await ic.getMemberTakes(memberId, 10);
+  const record = await ic.getMemberTakes(memberId, 10, memberId);
   const inSession = record.takes.filter((t) => t.subjectId === subjectId);
   expect(inSession).toHaveLength(1);
   expect(inSession[0]!.take.verified).toBe(true);

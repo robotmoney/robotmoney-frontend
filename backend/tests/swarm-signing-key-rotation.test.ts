@@ -17,6 +17,9 @@
 // the fix, both tests below fail: the first because the key row is gone
 // entirely, the second because the wrong (newer) key is checked against an
 // older signature.
+//
+// The session is still collecting when each read runs, so each read passes the
+// author's own member id: anyone else reads the take sealed (issue 1921).
 import { test, expect } from "bun:test";
 import * as ic from "../src/swarm/domain.ts";
 import * as admin from "../src/swarm/admin.ts";
@@ -80,7 +83,7 @@ test("a historical take still verifies after its author RE-REGISTERS (registerMe
   const submitted = await submitSignedTake({ token: first.token, signer: keyA, memberId, date, subjectId: subj, nonce: "n1" });
 
   // Verifies BEFORE any rotation — the control.
-  const before = await ic.getTakeReceipt(submitted.recommendationId);
+  const before = await ic.getTakeReceipt(submitted.recommendationId, memberId);
   expect(before?.take.verified).toBe(true);
 
   // Re-register the SAME member id with a NEW key — the exact call the smoke
@@ -98,14 +101,14 @@ test("a historical take still verifies after its author RE-REGISTERS (registerMe
 
   // The historical take must STILL verify, through every read surface that
   // resolves a take's public key.
-  const after = await ic.getTakeReceipt(submitted.recommendationId);
+  const after = await ic.getTakeReceipt(submitted.recommendationId, memberId);
   expect(after?.take.verified).toBe(true);
 
-  const sessionRead = await ic.getSession(date, subj);
+  const sessionRead = await ic.getSession(date, subj, memberId);
   expect(sessionRead?.takes).toHaveLength(1);
   expect(sessionRead?.takes[0]?.verified).toBe(true);
 
-  const memberTakes = await ic.getMemberTakes(memberId);
+  const memberTakes = await ic.getMemberTakes(memberId, undefined, memberId);
   expect(memberTakes.takes).toHaveLength(1);
   expect(memberTakes.takes[0]?.take.verified).toBe(true);
 });
@@ -126,7 +129,7 @@ test("a historical take still verifies after an ADMIN key rotation (rotateMember
 
   const submitted = await submitSignedTake({ token: registered.token, signer: keyA, memberId, date, subjectId: subj, nonce: "n1" });
 
-  const before = await ic.getTakeReceipt(submitted.recommendationId);
+  const before = await ic.getTakeReceipt(submitted.recommendationId, memberId);
   expect(before?.take.verified).toBe(true);
 
   const keyB: Signer = await generateKeyPair();
@@ -143,13 +146,13 @@ test("a historical take still verifies after an ADMIN key rotation (rotateMember
 
   // Before the fix this failed: the take was checked against keyB (the new
   // CURRENTLY ACTIVE key), not keyA (the key that actually signed it).
-  const after = await ic.getTakeReceipt(submitted.recommendationId);
+  const after = await ic.getTakeReceipt(submitted.recommendationId, memberId);
   expect(after?.take.verified).toBe(true);
 
-  const sessionRead = await ic.getSession(date, subj);
+  const sessionRead = await ic.getSession(date, subj, memberId);
   expect(sessionRead?.takes[0]?.verified).toBe(true);
 
-  const memberTakes = await ic.getMemberTakes(memberId);
+  const memberTakes = await ic.getMemberTakes(memberId, undefined, memberId);
   expect(memberTakes.takes[0]?.take.verified).toBe(true);
 });
 
@@ -201,6 +204,6 @@ test("a pre-#697 row (signing_key_id NULL) falls back to the currently-active-ke
 
   await fixtureDb`UPDATE swarm_recommendations SET signing_key_id = NULL WHERE id = ${submitted.recommendationId}`;
 
-  const after = await ic.getTakeReceipt(submitted.recommendationId);
+  const after = await ic.getTakeReceipt(submitted.recommendationId, memberId);
   expect(after?.take.verified).toBe(true);
 });

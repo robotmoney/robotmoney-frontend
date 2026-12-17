@@ -137,7 +137,7 @@ export const ROUTES = {
     members: "/api/swarm/members", // GET
     waitlist: "/api/swarm/waitlist", // POST — capture interest when roster is full
     member: "/api/swarm/members/:id", // GET
-    memberTakes: "/api/swarm/members/:id/takes", // GET ?limit= — this member's takes across sessions (issue #243), newest first, in-progress included
+    memberTakes: "/api/swarm/members/:id/takes", // GET ?limit= — this member's takes across sessions (issue #243), newest first, in-progress included; a still-collecting session's take is sealed unless the bearer is this member's own (issue 1921)
     // GET ?limit= — this judge's PUBLIC judgements across sessions, newest
     // first. Same limit convention and cap as memberTakes. Public means the
     // rule `sessionJudgements` below states; nothing else is ever served here.
@@ -163,7 +163,10 @@ export const ROUTES = {
     // ?full=1 reproduces the pre-#243 unpaginated/unprojected response for
     // callers (e.g. the admin sessions views) that still need every field.
     sessions: "/api/swarm/sessions",
-    session: "/api/swarm/sessions/:date/:subject", // GET — the LATEST session that day for that subject
+    // GET — the LATEST session that day for that subject. Both session reads
+    // serve a still-collecting session's takes sealed, except to the author's
+    // own bearer (issue 1921).
+    session: "/api/swarm/sessions/:date/:subject",
     // GET one session by its own id. Since migration 0022 a subject may convene
     // more than once a day, so (date, subject) addresses "the latest one that
     // day" and cannot reach the earlier ones; this is the unambiguous handle.
@@ -196,7 +199,7 @@ export const ROUTES = {
     // the mode exists to keep them off public surfaces (docs/decisions.md D42).
     // The privileged admin.sessionJudgements below is the full record.
     sessionJudgements: "/api/swarm/sessions/:id/judgements",
-    take: "/api/swarm/takes/:id", // GET — public read-time-verified receipt
+    take: "/api/swarm/takes/:id", // GET — public read-time-verified receipt; take and memo sealed while the session collects, except for the author's bearer (issue 1921)
     takePermalink: "/swarm/takes/:id", // rendered public verification receipt
     judgement: "/api/swarm/judgements/:id", // GET — one public judgement; 404 unless sessionJudgements would serve it
     openSession: "/api/swarm/open-session", // GET → session currently collecting, if any
@@ -213,7 +216,7 @@ export const ROUTES = {
     brief: "/api/swarm/brief", // GET ?session= | ?date=&subject=
     signingPayload: "/api/swarm/signing-payload", // POST → canonical bytes a member must sign
     memos: "/api/swarm/memos", // POST (member bearer) — publish a long-form memo
-    memo: "/api/swarm/memos/:id", // GET — public memo read
+    memo: "/api/swarm/memos/:id", // GET — public memo read; sealed while its session collects, except for the author's bearer (issue 1921)
     verifyToken: "/api/swarm/verify-token", // GET (member bearer) → { memberId }
     apply: "/api/swarm/apply", // POST — public onboarding (recorded 'applied', inactive key)
     applyStatus: "/api/swarm/apply/:id", // GET — public, redacted application status (applied/approved/claimed)

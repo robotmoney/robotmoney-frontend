@@ -23,6 +23,7 @@ import {
   TAKE_VIEW_RISK_ON_SHARE,
   TAKE_VIEW_FIELDS,
 } from "@robotmoney/contract";
+import type { SwarmMemo, SwarmSealedMemo, SwarmSealedTake, SwarmTake } from "@robotmoney/contract";
 import { testSeamArmed } from "../test-seam.ts";
 import { ALLOCATION_FRAMEWORK_SEED } from "../chain/allocation-framework.ts";
 import type { JudgeDraw } from "./judge-draw.ts";
@@ -166,7 +167,7 @@ const TOKEN_PROBE = {
     WHERE k.token_hash = $1 AND k.active LIMIT 1`,
   params: ["0"],
 } as const;
-const TOKEN_CALLERS = [SWARM_ROUTE, ONBOARDING_ROUTE, ADMIN_ROUTE, JUDGE_ROUTE, STREAM_ROUTE];
+const TOKEN_CALLERS = [SWARM_ROUTE, ONBOARDING_ROUTE, ADMIN_ROUTE, JUDGE_ROUTE, STREAM_ROUTE, RECEIPTS_ROUTE];
 const tokenKeys = registerQuery({
   role: "rm_app",
   object: "swarm_member_keys",
@@ -899,7 +900,7 @@ const MEMBER_TAKES_PROBE = {
   statement: `SELECT r.id, r.member_id, m.handle AS member_handle, m.name AS member_name,
            r.stance, r.confidence, r.body,
            r.memo_url, r.payload, r.signature, r.received_at, r.nonce, r.revision,
-           s.date AS session_date, s.generated_at AS session_generated_at,
+           s.id AS session_id, s.date AS session_date, s.generated_at AS session_generated_at,
            s.subject_id, s.subject_name, s.state AS session_state,
            ${SIGNING_KEY_PROBE} AS public_key
       FROM swarm_recommendations r
@@ -948,7 +949,7 @@ const memberTakesKeys = registerQuery({
   callers: [SWARM_ROUTE],
   probe: MEMBER_TAKES_PROBE,
 });
-export async function getMemberTakes(memberId: string, limit?: number) {
+export async function getMemberTakes(memberId: string, limit?: number, viewerMemberId: string | null = null) {
   const cappedLimit = parseSessionsLimit(limit);
   // RESOLVE THE PUBLIC REFERENCE FIRST (issue #597). This used to match both
   // namespaces inside the takes join — `WHERE m.handle = $ref OR m.id = $ref` —
@@ -981,7 +982,7 @@ export async function getMemberTakes(memberId: string, limit?: number) {
     SELECT r.id, r.member_id, m.handle AS member_handle, m.name AS member_name,
            r.stance, r.confidence, r.body,
            r.memo_url, r.payload, r.signature, r.received_at, r.nonce, r.revision,
-           s.date AS session_date, s.generated_at AS session_generated_at,
+           s.id AS session_id, s.date AS session_date, s.generated_at AS session_generated_at,
            s.subject_id, s.subject_name, s.state AS session_state,
            COALESCE(
              (SELECT k.public_key FROM swarm_member_keys k WHERE k.id = r.signing_key_id),
@@ -1002,7 +1003,7 @@ export async function getMemberTakes(memberId: string, limit?: number) {
     subjectId: row.subject_id,
     subjectName: row.subject_name ?? null,
     sessionState: row.session_state,
-    take: await toVerifiedTake(row),
+    take: await sealUnlessReadable(await toVerifiedTake(row), row.session_state === "collecting" && await sessionStillCollecting(row.session_id), viewerMemberId),
   })));
   return { takes };
 }
@@ -1083,7 +1084,8 @@ const sessionOpenedAt_getSession = registerQuery({
 export async function getSession(
   date: string,
   subjectId: string,
-): Promise<{ session: ReturnType<typeof toSession>; takes: Awaited<ReturnType<typeof toVerifiedTake>>[] } | null> {
+  viewerMemberId: string | null = null,
+): Promise<{ session: ReturnType<typeof toSession>; takes: (SwarmTake | SwarmSealedTake)[] } | null> {
   // A date no longer identifies ONE session (migration 0022 — a subject may
   // convene several times a day), so this public route resolves to the LATEST
   // session that day. That keeps every existing link and the frontend's
@@ -1093,7 +1095,7 @@ export async function getSession(
                        WHERE date = ${date} AND subject_id = ${subjectId}
                        ORDER BY convened_at DESC LIMIT 1`)[0];
   if (!s) return null;
-  return withTakes(s);
+  return withTakes(s, viewerMemberId);
 }
 
 /**
@@ -1123,14 +1125,15 @@ const sessionOpenedAt_getSessionById = registerQuery({
 });
 export async function getSessionById(
   id: string,
-): Promise<{ session: ReturnType<typeof toSession>; takes: Awaited<ReturnType<typeof toVerifiedTake>>[] } | null> {
+  viewerMemberId: string | null = null,
+): Promise<{ session: ReturnType<typeof toSession>; takes: (SwarmTake | SwarmSealedTake)[] } | null> {
   // `id` is a uuid column, so a non-uuid path segment would make Postgres throw
   // rather than miss. Treat anything unparseable as simply not found — this is a
   // public GET and a 404 is the honest answer for "no session with that handle".
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
   const s = (await on(sql, sessionById, sessionOpenedAt_getSessionById)<any>`SELECT *, (SELECT min(rv.created_at) FROM swarm_brief_revisions rv WHERE rv.session_id = swarm_sessions.id) AS opened_at FROM swarm_sessions WHERE id = ${id}`)[0];
   if (!s) return null;
-  return withTakes(s);
+  return withTakes(s, viewerMemberId);
 }
 
 // The shared body of both lookups above: a session row plus its verified takes.
@@ -1218,7 +1221,7 @@ const withTakesSeatMembers = registerQuery({
   callers: [SWARM_ROUTE],
   probe: WITH_TAKES_SEATS_PROBE,
 });
-async function withTakes(s: Record<string, unknown>) {
+async function withTakes(s: Record<string, unknown>, viewerMemberId: string | null) {
   const takes = await on(sql, withTakesTakes, withTakesMembers, withTakesKeys)<any>`
     SELECT r.id, r.member_id, m.handle AS member_handle, m.name AS member_name,
            r.stance, r.confidence, r.body,
@@ -1249,7 +1252,55 @@ async function withTakes(s: Record<string, unknown>) {
       session.stillToFile = seats.filter((seat) => !filed.has(seat.member_id)).map(({ handle, name }) => ({ handle, name }));
     }
   }
-  return { session, takes: await Promise.all(takes.map(toVerifiedTake)) };
+  const sealed = s.state === "collecting" && await sessionStillCollecting(s.id as string);
+  return { session, takes: await Promise.all(takes.map(async (t: any) => sealUnlessReadable(await toVerifiedTake(t), sealed, viewerMemberId))) };
+}
+
+// A FINAL TAKE OF A STILL-COLLECTING SESSION IS SEALED (issue 1921, house swarm
+// seats spec section 5.2 and section 17 item 2). While another member can still
+// file, a public read that served this take's content would let that member
+// copy it, and a copy borrows the copied analyst's say in the
+// reputation-weighted consensus (D104). So until the window closes a public
+// read names who filed and when, nothing more. The author's own member bearer
+// reads its own take in full; no other bearer, the operator's included, does.
+//
+// "Still collecting" is the predicate the take INSERT accepts on (state
+// `collecting`, and `window_closes_at` unset or after `clock_timestamp()`):
+// the seal lifts exactly when a late take starts being refused. Judging,
+// aggregation and the consensus receipt read the take set through their own
+// statements, never through these public reads, so they always see full takes.
+const sessionStillCollectingRead = registerQuery({
+  role: "rm_app",
+  object: "swarm_sessions",
+  privileges: ["SELECT"],
+  site: "src/swarm/domain:sessionStillCollecting",
+  purpose: "Ask whether a session still accepts takes by the database clock, so its takes and memos read sealed (issue 1921).",
+  callers: [SWARM_ROUTE, RECEIPTS_ROUTE],
+  probe: {
+    statement: `SELECT id FROM swarm_sessions
+     WHERE id = $1 AND state = 'collecting'
+       AND (window_closes_at IS NULL OR window_closes_at > clock_timestamp())`,
+    params: [SAMPLE_ID],
+  },
+});
+async function sessionStillCollecting(sessionId: string): Promise<boolean> {
+  const rows = await on(sql, sessionStillCollectingRead)<{ id: string }>`
+    SELECT id FROM swarm_sessions
+     WHERE id = ${sessionId} AND state = 'collecting'
+       AND (window_closes_at IS NULL OR window_closes_at > clock_timestamp())`;
+  return rows.length > 0;
+}
+function sealUnlessReadable(take: SwarmTake, sealed: boolean, viewerMemberId: string | null): SwarmTake | SwarmSealedTake {
+  if (!sealed || (viewerMemberId != null && take.memberId === viewerMemberId)) return take;
+  return {
+    id: take.id,
+    memberId: take.memberId,
+    memberHandle: take.memberHandle,
+    memberName: take.memberName,
+    revision: take.revision,
+    receivedAt: take.receivedAt,
+    sealed: true,
+  };
 }
 
 function hostedMemoId(memoUrl: string | null): number | null {
@@ -1318,7 +1369,7 @@ const receiptSuperseding = registerQuery({
     params: [SAMPLE_ID, "probe", SAMPLE_ID],
   },
 });
-export async function getTakeReceipt(id: string) {
+export async function getTakeReceipt(id: string, viewerMemberId: string | null = null) {
   const row = (await on(sql, receiptTakes, receiptMembers, receiptKeys)<any>`
     SELECT r.id, r.session_id, r.member_id, m.handle AS member_handle, m.name AS member_name,
            r.stance, r.confidence, r.body,
@@ -1356,15 +1407,16 @@ export async function getTakeReceipt(id: string) {
       AND id <> ${row.id as string}
     LIMIT 1`)[0];
 
-  const take = await toVerifiedTake(row);
-  const memoId = hostedMemoId(take.memoUrl ?? null);
+  const fullTake = await toVerifiedTake(row);
+  const memoId = hostedMemoId(fullTake.memoUrl ?? null);
+  const take = sealUnlessReadable(fullTake, await sessionStillCollecting(String(row.session_id)), viewerMemberId);
   return {
     // The session this take was filed in — a take carries no date/subject
     // handle that resolves to ONE session (migration 0022), so a receipt page
     // links back by id.
     sessionId: String(row.session_id),
     take,
-    memo: memoId == null ? null : await getMemo(memoId),
+    memo: memoId == null ? null : await getMemo(memoId, viewerMemberId),
     supersededBy: superseding
       ? { id: superseding.id, revision: Number(superseding.revision), receivedAt: instant(superseding.received_at) ?? "" }
       : null,
@@ -5676,11 +5728,14 @@ const memoRead = registerQuery({
     params: [1],
   },
 });
-export async function getMemo(id: number) {
+export async function getMemo(id: number, viewerMemberId: string | null = null): Promise<SwarmMemo | SwarmSealedMemo | null> {
   const r = (await on(sql, memoRead)<any>`SELECT id, member_id, session_id, title, body, created_at
                        FROM swarm_memos WHERE id = ${id}`)[0] ?? null;
   if (!r) return null;
-  return toMemo(r);
+  const memo = toMemo(r);
+  // Sealed while its session still collects, as its take is (issue 1921).
+  if (memo.memberId === viewerMemberId || !(await sessionStillCollecting(String(r.session_id)))) return memo;
+  return { id: memo.id, memberId: memo.memberId, sessionId: memo.sessionId, createdAt: memo.createdAt, sealed: true };
 }
 
 // ── Self-service profile (issue #325) ───────────────────────────────────────
