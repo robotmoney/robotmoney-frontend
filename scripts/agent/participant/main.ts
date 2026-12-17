@@ -66,17 +66,24 @@
 // from), §6.3 (sessions are independent of participants), §7.2 (HTTP-only
 // startup diagnostic), §1 (containers stay up under Docker; `smoke:down` is
 // the only stop), §10 W3.
-import { lstatSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ROUTES } from "@robotmoney/contract";
 import {
+  ARCHIVE_PATH_ENV,
   INFERENCE_KEY_ENV,
   INFERENCE_URL_ENV,
   INFERENCE_WIRE_ID_ENV,
   resendPendingSubmissions,
   runTake,
+  SKILLS_PATH_ENV,
   TAKE_COMMAND_ENV,
+  type TakeOutcome,
 } from "./take-runner.ts";
+import { HARNESS_COMMAND, HARNESS_SKILLS } from "./agent-harness.ts";
+import { loadPersona, PersonaError, runsHarness, type HousePersona } from "./personas.ts";
+import { seedSpendCapFromServer, SpendCap } from "./spend-cap.ts";
+import { AGENT_MODEL_ENV, houseSeatModelProblem, resolveAgentModel, ZEN_PREFIX } from "../../lib/model-registry.ts";
 import { readJudgeClientConfig, runJudgeClient } from "./judge-client.ts";
 import type { ParticipantKind, PersonaIdentity } from "../../lib/swarm/credential-file.ts";
 import { isDbCredentialKey, looksLikeConnectionString } from "../../lib/db-credential-keys.ts";
@@ -320,12 +327,28 @@ export interface ParticipantConfig {
   workspaceRoot: string;
   /** The spoof-keys generation this container holds, when any (spec §6.4). */
   generationId?: string;
+  /** This seat's persona (`RM_PERSONA`), when its entry names one (issue 1913). */
+  persona?: HousePersona;
+  /** True when this seat runs the agent harness (personas.ts `runsHarness`). */
+  harness?: boolean;
+  /** This seat's own model as the endpoint spells it, when its entry names one (`AGENT_MODEL` in its env). */
+  seatModel?: string;
+  /** The most tokens this seat's runs may spend per UTC day (`RM_DAILY_TOKEN_CAP`). */
+  dailyTokenCap?: number;
+  /** Where the seat's read-only skill directories are mounted. */
+  skillsPath?: string;
+  /** The read-only archive copy, when this participant keeps one. */
+  archivePath?: string;
+  /** The egress proxy this house seat reaches the network through, and its seat token. */
+  egress?: { url: string; token: string };
 }
 
 /** Options for `readParticipantConfig`; the gates inject the socket probes. */
 export interface ReadParticipantConfigOptions {
   /** Paths probed for a mounted daemon socket. Default: `defaultDockerSocketProbes`. */
   dockerSocketProbePaths?: readonly string[];
+  /** Where persona files are read from. Default: the image's scripts/agent/personas. */
+  personaDir?: string;
 }
 
 /**
@@ -400,6 +423,9 @@ export function readParticipantConfig(
   }
 
   const generationId = (env.RM_SPOOF_GENERATION_ID ?? "").trim();
+  const seat = readSeatSettings(env, kindValue, options.personaDir);
+  // An agent whose entry names its own model runs it instead of the shared default.
+  const wireOverride = kindValue === "agent" ? seat.seatModel : undefined;
   return {
     apiUrl: required(env, "RM_API_URL").replace(/\/+$/, ""),
     name: required(env, "RM_MEMBER_NAME"),
@@ -410,12 +436,89 @@ export function readParticipantConfig(
     modelKey,
     ...(inferenceUrl === "" ? {} : { inferenceUrl }),
     ...(inferenceWireId === "" ? {} : { inferenceWireId }),
-    takeCommand,
+    ...(wireOverride === undefined ? {} : { inferenceWireId: wireOverride }),
+    // A harness analyst runs the agent harness as its one-shot (issue 1913).
+    takeCommand: kindValue === "agent" && seat.harness ? [...HARNESS_COMMAND] : takeCommand,
     pollIntervalMs: positiveInt(env.RM_POLL_INTERVAL_MS, 5_000),
+    // An entry's `takeTimeoutMs` arrives here; the default is today's 600 000 ms.
     takeTimeoutMs: positiveInt(env.RM_TAKE_TIMEOUT_MS, 600_000),
     workspaceRoot: (env.RM_WORKSPACE_ROOT ?? "").trim() || "/var/lib/rm/takes",
     ...(generationId === "" ? {} : { generationId }),
+    ...seat,
   };
+}
+
+/** A seat setting this container cannot run under, naming the entry and the field (issue 1913). */
+export class SeatConfigError extends Error {
+  constructor(readonly entry: string, readonly field: string, detail: string) {
+    super(`participant ${entry}: ${field} ${detail}`);
+    this.name = "SeatConfigError";
+  }
+}
+
+/**
+ * The seat settings an entry may carry (issue 1913; house swarm seats spec
+ * §§2, 12, 13): its persona, its own model, its daily token cap, its skills and
+ * its egress proxy. A missing, unknown, keyless or not-verified model, a missing
+ * persona file, a missing cap on a harness seat or a missing skill directory
+ * stops THIS container at boot, naming the entry and the field. Other seats run.
+ */
+export function readSeatSettings(
+  env: Record<string, string | undefined>,
+  kind: ParticipantKind,
+  personaDir?: string,
+): Pick<ParticipantConfig, "persona" | "harness" | "seatModel" | "dailyTokenCap" | "skillsPath" | "archivePath" | "egress"> {
+  const entry = `${kind} "${(env.RM_MEMBER_NAME ?? "").trim() || "?"}"`;
+  const out: ReturnType<typeof readSeatSettings> = {};
+  const personaHandle = (env.RM_PERSONA ?? "").trim();
+  if (personaHandle !== "") {
+    try {
+      out.persona = personaDir === undefined ? loadPersona(personaHandle) : loadPersona(personaHandle, personaDir);
+    } catch (err) {
+      if (err instanceof PersonaError) throw new SeatConfigError(entry, "persona", err.message);
+      throw err;
+    }
+    const role = kind === "agent" ? "analyst" : "judge";
+    if (out.persona.role !== role) throw new SeatConfigError(entry, "persona", `"${personaHandle}" is a ${out.persona.role} persona, not a ${role} one`);
+    out.harness = runsHarness(out.persona);
+  }
+  const selector = (env[AGENT_MODEL_ENV] ?? "").trim();
+  if (selector !== "") {
+    // A house seat's model must be verified for tool calling, keyed and dated;
+    // no family is refused by name (D104 item 8).
+    const problem = out.persona !== undefined ? houseSeatModelProblem(selector) : null;
+    if (problem !== null) throw new SeatConfigError(entry, "model", problem);
+    let resolved: string;
+    try {
+      resolved = resolveAgentModel({ [AGENT_MODEL_ENV]: selector });
+    } catch (err) {
+      throw new SeatConfigError(entry, "model", err instanceof Error ? err.message : String(err));
+    }
+    out.seatModel = resolved.startsWith(ZEN_PREFIX) ? resolved.slice(ZEN_PREFIX.length) : resolved;
+  }
+  const capRaw = (env.RM_DAILY_TOKEN_CAP ?? "").trim();
+  if (capRaw !== "") {
+    const cap = Number(capRaw);
+    if (!Number.isSafeInteger(cap) || cap <= 0) throw new SeatConfigError(entry, "dailyTokenCap", "is not a positive integer");
+    out.dailyTokenCap = cap;
+  } else if (out.harness) {
+    throw new SeatConfigError(entry, "dailyTokenCap", "is missing; a harness seat must carry its own daily token cap (spec §14)");
+  }
+  const skillsPath = (env[SKILLS_PATH_ENV] ?? "").trim();
+  if (out.harness) {
+    if (skillsPath === "") throw new SeatConfigError(entry, "skills", `are not mounted (${SKILLS_PATH_ENV} is empty)`);
+    for (const skill of HARNESS_SKILLS[out.persona!.role]) {
+      if (!existsSync(join(skillsPath, skill, "SKILL.md"))) throw new SeatConfigError(entry, "skills", `"${skill}" is missing under ${skillsPath}`);
+    }
+  }
+  if (skillsPath !== "") out.skillsPath = skillsPath;
+  const archivePath = (env[ARCHIVE_PATH_ENV] ?? "").trim();
+  if (archivePath !== "") out.archivePath = archivePath;
+  const egressUrl = (env.RM_EGRESS_URL ?? "").trim();
+  const egressToken = (env.RM_EGRESS_TOKEN ?? "").trim();
+  if ((egressUrl === "") !== (egressToken === "")) throw new SeatConfigError(entry, "egress", "needs both RM_EGRESS_URL and RM_EGRESS_TOKEN");
+  if (egressUrl !== "") out.egress = { url: egressUrl, token: egressToken };
+  return out;
 }
 
 /**
@@ -644,8 +747,14 @@ export async function pollForWork(config: ParticipantConfig): Promise<PendingWor
 export async function runParticipantLoop(
   config: ParticipantConfig,
   signal?: AbortSignal,
+  deps: ParticipantLoopDeps = {},
 ): Promise<void> {
-  const diagnostic = await diagnoseUntilAnswered(config, runStartupDiagnostic, signal);
+  const diagnose = deps.diagnose ?? runStartupDiagnostic;
+  const poll = deps.poll ?? pollForWork;
+  const take = deps.runTake ?? runTake;
+  const resend = deps.resend ?? resendPendingSubmissions;
+  const wait = deps.sleep ?? sleep;
+  const diagnostic = await diagnoseUntilAnswered(config, diagnose, signal);
   if (signal?.aborted && !diagnostic.apiReachable) return;
   if (!diagnostic.apiReachable || !diagnostic.tokenValid || !diagnostic.identityMatchesRoster) {
     throw new Error(
@@ -654,20 +763,30 @@ export async function runParticipantLoop(
       + `serverMemberId=${diagnostic.serverMemberId ?? "none"} expected=${config.memberId}`,
     );
   }
+  // The seat's daily token cap (issue 1913): counted across restarts, seeded
+  // from the seat's own recorded usage for the UTC day.
+  const cap = deps.spendCap ?? (await spendCapFor(config, deps.now));
   const failures = new Map<string, number>();
   /** Sessions this seat gave up on: no further inference spend for them (TAKE_MAX_ATTEMPTS). */
   const abandoned = new Set<string>();
   while (!signal?.aborted) {
     // A signed submission the server never confirmed goes out again first, as
     // the same bytes: a crash-restart resends, it never re-authors.
-    for (const outcome of await resendPendingSubmissions(config)) {
+    for (const outcome of await resend(config)) {
       console.log(`[${config.kind}:${config.name}] ${JSON.stringify(outcome)}`);
     }
-    const polled = await pollForWork(config);
+    // At the cap no run starts until the next UTC day, and nothing is filed:
+    // the session records this seat absent (spec §12).
+    if (cap?.reached()) {
+      await wait(config.pollIntervalMs, signal);
+      continue;
+    }
+    const polled = await poll(config);
     const work = polled && abandoned.has(polled.sessionId) ? null : polled;
     if (work) {
       // One take at a time: the next poll waits for this take to finish.
-      const outcome = await runTake(config, work);
+      const outcome = await take(config, work);
+      cap?.add(outcome.usage?.totalTokens);
       console.log(`[${config.kind}:${config.name}] ${JSON.stringify(outcome)}`);
       // A take that did not submit is retried, but never on the very next
       // tick: the work is still pending, so a `continue` here re-ran the same
@@ -692,11 +811,38 @@ export async function runParticipantLoop(
       }
       failures.set(work.sessionId, prior + 1);
       console.log(`[${config.kind}:${config.name}] take for ${work.sessionId} did not submit (attempt ${prior + 1} of ${TAKE_MAX_ATTEMPTS}); next attempt in ${next.delayMs} ms`);
-      await sleep(next.delayMs, signal);
+      await wait(next.delayMs, signal);
       continue;
     }
-    await sleep(config.pollIntervalMs, signal);
+    await wait(config.pollIntervalMs, signal);
   }
+}
+
+/** The loop's collaborators, injectable so the cap and the retry policy are testable without a network. */
+export interface ParticipantLoopDeps {
+  diagnose?: (config: ParticipantConfig) => Promise<StartupDiagnostic>;
+  poll?: (config: ParticipantConfig) => Promise<PendingWork | null>;
+  runTake?: (config: ParticipantConfig, work: PendingWork) => Promise<TakeOutcome>;
+  resend?: (config: ParticipantConfig) => Promise<TakeOutcome[]>;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  spendCap?: SpendCap | null;
+  now?: () => number;
+}
+
+/**
+ * The seat's spend cap, or null when its entry names none: kept in a file
+ * beside the take workspaces and seeded from the server's record for today.
+ */
+export async function spendCapFor(config: ParticipantConfig, now?: () => number): Promise<SpendCap | null> {
+  if (config.dailyTokenCap === undefined) return null;
+  const cap = new SpendCap({
+    cap: config.dailyTokenCap,
+    file: join(config.workspaceRoot, `spend-${config.memberId}.json`),
+    label: `${config.kind}:${config.name}`,
+    ...(now === undefined ? {} : { now }),
+  });
+  await seedSpendCapFromServer(cap, config);
+  return cap;
 }
 
 /** The longest a failed take waits before its next attempt. */
@@ -802,6 +948,8 @@ export async function runParticipant(
     read?: ReadParticipantConfigOptions;
     /** The startup retry's timing (diagnoseUntilAnswered); tests shorten it. */
     startupRetry?: { baseMs?: number; maxMs?: number };
+    /** The judge's spend cap; tests inject one (or null) instead of reading the server. */
+    spendCap?: SpendCap | null;
   } = {},
 ): Promise<ParticipantKind> {
   const { signal } = options;
@@ -813,7 +961,13 @@ export async function runParticipant(
   }
   // Refused before the diagnostic: a judge with no usable model is a crash
   // loop an operator reads at once, not a subscription that refuses every item.
-  const judgeConfig = readJudgeClientConfig(env);
+  const judgeConfig: ReturnType<typeof readJudgeClientConfig> = {
+    ...readJudgeClientConfig(env),
+    ...(config.seatModel === undefined ? {} : { seatModel: config.seatModel }),
+    ...(config.persona === undefined ? {} : { persona: config.persona }),
+    ...(config.skillsPath === undefined ? {} : { skillsPath: config.skillsPath }),
+    ...(config.egress === undefined ? {} : { egress: config.egress }),
+  };
   const diagnostic = await diagnoseUntilAnswered(config, loops.diagnose, signal, options.startupRetry);
   if (signal?.aborted && !diagnostic.apiReachable) return "judge";
   if (!diagnostic.apiReachable || !diagnostic.tokenValid || !diagnostic.identityMatchesRoster) {
@@ -823,6 +977,7 @@ export async function runParticipant(
       + `serverMemberId=${diagnostic.serverMemberId ?? "none"} expected=${config.memberId}`,
     );
   }
+  judgeConfig.spendCap = options.spendCap !== undefined ? options.spendCap : await spendCapFor(config);
   await loops.judge(judgeConfig, signal);
   return "judge";
 }

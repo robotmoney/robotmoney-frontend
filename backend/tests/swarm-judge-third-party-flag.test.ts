@@ -25,8 +25,8 @@
 //   3. Flag on â†’ the third-party judge is accepted and its row names it.
 //   4. The flag is read inside the write transaction.
 //   5. A member cannot make itself in-house through self-service.
-//   6. An in-house seat (admin-managed handle) is in-house whatever its operator
-//      text says (owner, 2026-10-06).
+//   6. An in-house seat (`swarm_members.in_house`, written only by migrations)
+//      is in-house whatever its operator text says (owner, 2026-10-06).
 import { expect, test } from "bun:test";
 import { sql } from "../src/db/client.ts";
 import * as admin from "../src/swarm/admin.ts";
@@ -112,13 +112,11 @@ test("the in-house judge (operator 'robotmoney') is accepted with the flag off â
 test("an in-house SEAT is in-house whatever its operator says: production's themis reads 'RM Protocol Labs' (owner, 2026-10-06)", async () => {
   // Production's admin set themis's operator to a display name on 2026-09-29.
   // Keyed on the literal alone, the gate served the real judge nothing and every
-  // session published no_consensus. The seat (an admin-managed handle) decides.
+  // session published no_consensus. The migration-maintained `in_house` column
+  // decides (issue 1913), not the operator text.
   expect((await getJudgeConfig()).thirdPartyEnabled).toBe(false);
-  const taken = new Set(((await sql`SELECT handle FROM swarm_members WHERE handle = ANY(${[...ic.IN_HOUSE_SEAT_HANDLES]}::text[])`) as any[]).map((r) => r.handle));
-  const seat = ic.IN_HOUSE_SEAT_HANDLES.find((h) => !taken.has(h));
-  if (!seat) throw new Error("every in-house seat handle is already taken in the test database");
   const judge = await seatJudge({ prefix: "seat", operator: "RM Protocol Labs" });
-  await sql`UPDATE swarm_members SET handle = ${seat} WHERE id = ${judge.id}`;
+  await sql`UPDATE swarm_members SET in_house = true WHERE id = ${judge.id}`;
   // The control: the same operator text on a member that is not a seat stays third-party.
   const lookalike = await seatJudge({ prefix: "lookalike", operator: "RM Protocol Labs" });
   const sessionId = await judging("in_house_seat");

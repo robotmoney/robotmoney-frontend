@@ -635,3 +635,45 @@ describe("planParticipants — a roster role that disagrees with the database re
     for (const secret of ["tok-athena", "priv-athena", "zen-athena", "pub-athena"]) expect(r.message).not.toContain(secret);
   });
 });
+
+describe("issue 1913: an entry's optional seat settings — model, persona, dailyTokenCap, takeTimeoutMs", () => {
+  const seat = { model: "kimi/k2.7-code", persona: "athena", dailyTokenCap: 2_000_000, takeTimeoutMs: 900_000 };
+
+  test("an entry carrying all four parses, each value intact", () => {
+    const text = JSON.stringify({ agents: { athena: { ...identity("athena"), ...seat } }, judges: { themis: { ...identity("themis"), model: "claude" } } });
+    const file = parseCredentialFile(text, "/etc/rm/credential.json");
+    expect(file.agents.athena).toMatchObject(seat);
+    expect(file.judges.themis!.model).toBe("claude");
+  });
+
+  test("an entry with none of them parses exactly as before", () => {
+    const text = JSON.stringify({ agents: { athena: identity("athena") }, judges: {} });
+    const entry = parseCredentialFile(text, "/etc/rm/credential.json").agents.athena!;
+    for (const field of ["model", "persona", "dailyTokenCap", "takeTimeoutMs"]) expect(field in entry).toBe(false);
+  });
+
+  const malformed: Array<[string, unknown]> = [
+    ["model", ""],
+    ["model", 7],
+    ["model", "kimi/k2.7-code/extra"],
+    ["persona", ""],
+    ["persona", "Athena Prime"],
+    ["persona", ["athena"]],
+    ["dailyTokenCap", 0],
+    ["dailyTokenCap", -5],
+    ["dailyTokenCap", 1.5],
+    ["dailyTokenCap", "1000"],
+    ["takeTimeoutMs", 0],
+    ["takeTimeoutMs", "600000"],
+    ["takeTimeoutMs", Number.MAX_SAFE_INTEGER + 2],
+  ];
+  for (const [field, value] of malformed) {
+    test(`a malformed ${field} (${JSON.stringify(value)}) is refused naming the entry and the field`, () => {
+      const text = JSON.stringify({ agents: {}, judges: { themis: { ...identity("themis"), ...seat, [field]: value } } });
+      const r = refusal(() => parseCredentialFile(text, "/etc/rm/credential.json"));
+      expect(r.reason).toBe("malformed");
+      expect(r.message).toContain(`judges entry "themis"`);
+      expect(r.message).toContain(field);
+    });
+  }
+});

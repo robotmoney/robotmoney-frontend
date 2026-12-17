@@ -228,6 +228,21 @@ export interface ParticipantJudgementUsage {
   outputTokens?: number | null;
   totalTokens?: number | null;
   costUsd?: number | null;
+  /** Issue 1913: the run's wall time in ms, tool calls made, the persona
+   * version it judged under (>= 1) and the http(s) URLs it fetched (at most 500). */
+  wallMs?: number | null;
+  toolCalls?: number | null;
+  personaVersion?: number | null;
+  fetchLog?: string[] | null;
+}
+
+/** `usageToday` on `GET ROUTES.swarm.participants.health` (issue 1913): the
+ * tokens this seat's takes and judgements recorded on the current UTC day,
+ * which seeds its daily token cap after a restart. */
+export interface ParticipantUsageToday {
+  /** The UTC day, YYYY-MM-DD. */
+  day: string;
+  totalTokens: number;
 }
 
 /** `POST ROUTES.swarm.participants.judgement` body, signed over `canonicalizeJudgement`. */

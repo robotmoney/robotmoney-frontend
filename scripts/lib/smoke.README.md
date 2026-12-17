@@ -80,6 +80,18 @@ fewer than are currently running stops the rest. An explicit empty file
 unreadable configured file refuses the boot rather than silently emptying
 the roster.
 
+**House seats (issue 1913).** An entry may add `persona`, `model`,
+`dailyTokenCap` and `takeTimeoutMs`. An entry with a `persona` is a house
+seat: its container sits on the internal `house-egress` network behind the
+`egress-proxy` service, which the boot starts with the participants. A persona
+with optimizers (or a judge persona with a judge block) runs the OpenCode agent
+harness, with its skills mounted read-only from `frontend/public/skills`. A bad
+`model` or a missing persona stops only that seat's container, naming the entry
+and field. More than four house analysts on one model family, or two house
+judges on one family, are not rendered: the boot logs
+`participants: ERROR participants not rendered: ...` naming each, and the rest
+start. Spec: `docs/technical/smoke-production-spec.md` §6.1 and §6.2.
+
 Sessions run in epochs that close on a fixed per-subject grid, timed by `system-scheduler`
 (`docs/technical/system-scheduler-spec.md`), whether or not this host runs
 any participant — third parties may run every one of them. The credential file

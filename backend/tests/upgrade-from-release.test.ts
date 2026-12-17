@@ -868,7 +868,8 @@ for (const [index, { name: tag }] of PINNED_RELEASES.entries()) {
       await db.begin(async (tx) => {
         await tx.unsafe("SET LOCAL ROLE rm_owner");
         await tx`UPDATE swarm_judge_config SET mode = 'enforce', model = 'test/model' WHERE id = 1`;
-        await tx`UPDATE swarm_members SET operator = 'robotmoney' WHERE id = 'm-judge'`;
+        // In-house is swarm_members.in_house since migration 0149 (issue 1913); the fixture seats this judge after the upgrade.
+        await tx`UPDATE swarm_members SET operator = 'robotmoney', in_house = true WHERE id = 'm-judge'`;
         await tx`INSERT INTO swarm_sessions (id, subject_id, subject_name, state, window_closes_at, convened_at) VALUES
           (${legacyWindowClosed}, 'subj-1', 'Subject One', 'window_closed', '2026-09-13T12:00:00Z', '2026-09-13T11:00:00Z'),
           (${legacyAggregated},   'subj-1', 'Subject One', 'aggregated',   '2026-09-14T12:00:00Z', '2026-09-14T11:00:00Z')`;
