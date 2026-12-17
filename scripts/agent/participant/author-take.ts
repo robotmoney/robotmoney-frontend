@@ -6,9 +6,10 @@
 // fresh workspace → this process → a draft line → a signed submission.
 //
 // ── WHAT IT DOES, AND ONLY THAT ─────────────────────────────────────────────
-//   1. Reads its own context over REST, with this member's bearer — the
-//      harness supplies none: the member record (lens), the latest regime
-//      snapshot, and the session's brief (sleeve targets, report binding).
+//   1. Reads its own context over public REST routes — it holds no bearer
+//      and no signing key (issue 1913): the member record (lens), the
+//      session's brief (sleeve targets, report binding), and its persona file
+//      (bias) when its entry names one.
 //   2. Asks the model on this member's OWN key (`RM_INFERENCE_KEY`, from its
 //      credential-file entry, D52), at the endpoint and model id the boot
 //      resolved (`RM_INFERENCE_URL`, `RM_INFERENCE_WIRE_ID`). The prompt is
@@ -17,11 +18,11 @@
 //      and a STANCE control line. A take the judge cannot read (stance, weights
 //      on an allocation session, a body past the word floor) is asked for once
 //      more, then refused. Sections are never what refuses it.
-//   3. Posts the take as the member's memo, then prints exactly one
-//      `RM_TAKE_DRAFT {json}` line: memberId, date, subjectId, stance,
-//      confidence, body, memoUrl — plus the allocation weights when the session
-//      asks for them, and the brief's report binding when it has one. The take
-//      runner signs and submits it; this process holds no signing key.
+//   3. Prints exactly one `RM_TAKE_DRAFT {json}` line: memberId, date,
+//      subjectId, stance, confidence, body — plus the allocation weights when
+//      the session asks for them, and the brief's report binding when it has
+//      one — and one `RM_TAKE_USAGE {json}` line with the model call's spend.
+//      The long-running participant posts the memo, signs and submits it.
 //
 // ── IT REFUSES RATHER THAN INVENTS ──────────────────────────────────────────
 // A model that cannot be reached, answers a status, or answers something that
@@ -31,7 +32,6 @@
 // worse than no take.
 import { classifyRegime, ROUTES, path as routePath } from "@robotmoney/contract";
 import {
-  IN_HOUSE_PERSONAS,
   judgeShortfalls,
   parseStanceFromBody,
   parseViewFromBody,
@@ -46,14 +46,16 @@ import {
   type TakeViewAsk,
   type TakeWeight,
 } from "./take-prompt.ts";
-import { TAKE_DRAFT_TAG } from "./take-runner.ts";
+import { TAKE_DRAFT_TAG, TAKE_USAGE_TAG } from "./take-runner.ts";
+import { loadPersona } from "./personas.ts";
 
 /** What this one-shot is handed (take-runner.ts `oneShotEnv`). */
 export interface AuthorTakeEnv {
   apiUrl: string;
   memberId: string;
   memberName: string;
-  token: string;
+  /** The persona handle this seat runs (`RM_PERSONA`), when its entry names one. */
+  persona?: string;
   sessionId: string;
   subjectId: string;
   date: string;
@@ -73,7 +75,7 @@ export function readAuthorTakeEnv(env: Record<string, string | undefined>): Auth
     apiUrl: need("RM_API_URL").replace(/\/+$/, ""),
     memberId: need("RM_MEMBER_ID"),
     memberName: need("RM_MEMBER_NAME"),
-    token: need("RM_MEMBER_TOKEN"),
+    ...((env.RM_PERSONA ?? "").trim() === "" ? {} : { persona: (env.RM_PERSONA as string).trim() }),
     sessionId: need("RM_SESSION_ID"),
     subjectId: need("RM_SUBJECT_ID"),
     date: need("RM_SESSION_DATE"),
@@ -96,22 +98,22 @@ export interface TakeContext {
 }
 
 /**
- * Read what the prompt is built from, all over REST with this member's bearer
- * (the participant holds no database credential):
- *  - the member's own record, for its lens (a failed read falls back to the
- *    in-house table, then to a neutral lens, never to a made-up one);
+ * Read what the prompt is built from, all over public REST routes (the one-shot
+ * holds no bearer, no signing key and no database credential):
+ *  - the member's own record, for its lens (a failed read falls back to a
+ *    neutral lens, never to a made-up one), and its persona file for its bias
+ *    (no persona is bias 0, as an outside member runs);
  *  - the session's brief (404 is legitimate: no brief yet) for the sleeve
  *    readings and task every take cites (issue 1695), the sleeve
  *    targets in force, the report binding and, when the brief does not say which
  *    kind of recommendation it wants, the subject.
  */
 export async function readTakeContext(cfg: AuthorTakeEnv, fetchImpl: typeof fetch = fetch): Promise<TakeContext> {
-  const headers = { Authorization: `Bearer ${cfg.token}` };
+  const headers = {};
   const memberRes = await fetchImpl(`${cfg.apiUrl}${routePath(ROUTES.swarm.member, { id: cfg.memberId })}`, { headers });
   const member = memberRes.ok ? ((await memberRes.json()) as { lens?: unknown } | null) : null;
-  const known = IN_HOUSE_PERSONAS[cfg.memberId];
-  const lens =
-    typeof member?.lens === "string" && member.lens.trim() !== "" ? member.lens.trim() : (known?.lens ?? "generalist");
+  const known = cfg.persona === undefined ? null : loadPersona(cfg.persona);
+  const lens = typeof member?.lens === "string" && member.lens.trim() !== "" ? member.lens.trim() : "generalist";
 
   const briefRes = await fetchImpl(`${cfg.apiUrl}${ROUTES.swarm.brief}?session=${encodeURIComponent(cfg.sessionId)}`, { headers });
   if (!briefRes.ok && briefRes.status !== 404) throw new Error(`${ROUTES.swarm.brief} answered HTTP ${briefRes.status}`);
@@ -208,49 +210,52 @@ export function parseTakeAnswer(
   return draft;
 }
 
-/**
- * Post the take as this member's memo and return its url. Production posts the
- * memo before it submits, and a memo that cannot be posted fails the take.
- */
-export async function postMemo(
-  cfg: AuthorTakeEnv,
-  body: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<string | undefined> {
-  const res = await fetchImpl(`${cfg.apiUrl}${ROUTES.swarm.memos}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.token}` },
-    body: JSON.stringify({ sessionId: cfg.sessionId, title: `${cfg.memberName}'s analysis of ${cfg.subjectId}`, body }),
-  });
-  const parsed = (await res.json().catch(() => null)) as { ok?: boolean; url?: string; error?: unknown } | null;
-  if (!res.ok) throw new Error(`${ROUTES.swarm.memos} failed with HTTP ${res.status}${parsed?.error ? `: ${String(parsed.error)}` : ""}`);
-  return parsed?.ok ? parsed.url : undefined;
+/** The model call's spend as the vendor reported it, for the usage record (issue 1913). */
+export interface TakeCallUsage {
+  model: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
 }
 
 /** One model call on this member's own key. Throws on any status or unreadable answer. */
-export async function askModel(cfg: AuthorTakeEnv, prompt: string, fetchImpl: typeof fetch = fetch): Promise<string> {
+export async function askModel(
+  cfg: AuthorTakeEnv,
+  prompt: string,
+  fetchImpl: typeof fetch = fetch,
+  spend?: TakeCallUsage,
+): Promise<string> {
   const res = await fetchImpl(`${cfg.inferenceUrl.replace(/\/+$/, "")}/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${cfg.inferenceKey}` },
     body: JSON.stringify({ model: cfg.inferenceWireId, messages: [{ role: "user", content: prompt }] }),
   });
   if (!res.ok) throw new Error(`the model endpoint answered HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 400)}`);
-  const content = ((await res.json()) as { choices?: { message?: { content?: unknown } }[] })?.choices?.[0]?.message?.content;
+  const parsed = (await res.json()) as { choices?: { message?: { content?: unknown } }[]; usage?: Record<string, unknown> } | null;
+  if (spend) {
+    // Summed over every call this one-shot makes: the spend cap counts them all.
+    for (const [field, wire] of [["inputTokens", "prompt_tokens"], ["outputTokens", "completion_tokens"], ["totalTokens", "total_tokens"]] as const) {
+      const v = parsed?.usage?.[wire];
+      if (typeof v === "number" && Number.isSafeInteger(v) && v >= 0) spend[field] = (spend[field] ?? 0) + v;
+    }
+  }
+  const content = parsed?.choices?.[0]?.message?.content;
   if (typeof content !== "string" || content.trim() === "") throw new Error("the model's answer carried no text");
   return content;
 }
 
-/** The whole one-shot: context, one model call, one draft line. */
+/** The whole one-shot: context, one model call, one draft. `spend` collects the calls' usage. */
 export async function authorTakeDraft(
   env: Record<string, string | undefined>,
   fetchImpl: typeof fetch = fetch,
+  spend?: TakeCallUsage,
 ): Promise<Record<string, unknown>> {
   const cfg = readAuthorTakeEnv(env);
   const context = await readTakeContext(cfg, fetchImpl);
   const prompt = takePrompt(cfg, context);
   let shortfall = "";
   for (let attempt = 1; attempt <= STRUCTURE_ATTEMPTS; attempt++) {
-    const answer = await askModel(cfg, prompt, fetchImpl);
+    const answer = await askModel(cfg, prompt, fetchImpl, spend);
     let draft: Record<string, unknown>;
     try {
       draft = parseTakeAnswer(answer, cfg, context);
@@ -260,8 +265,7 @@ export async function authorTakeDraft(
       console.error(`take attempt ${attempt}/${STRUCTURE_ATTEMPTS}: ${shortfall}; asking again`);
       continue;
     }
-    const memoUrl = await postMemo(cfg, String(draft.body), fetchImpl);
-    return memoUrl === undefined ? draft : { ...draft, memoUrl };
+    return draft;
   }
   throw new Error(
     `the take failed the structure contract on all ${STRUCTURE_ATTEMPTS} attempts (${shortfall}); nothing is published`,
@@ -270,7 +274,9 @@ export async function authorTakeDraft(
 
 if (import.meta.main) {
   try {
-    const draft = await authorTakeDraft(process.env);
+    const spend: TakeCallUsage = { model: (process.env.RM_INFERENCE_WIRE_ID ?? "").trim() };
+    const draft = await authorTakeDraft(process.env, fetch, spend);
+    console.log(`${TAKE_USAGE_TAG} ${JSON.stringify({ ...spend, toolCalls: 0 })}`);
     console.log(`${TAKE_DRAFT_TAG} ${JSON.stringify(draft)}`);
   } catch (err) {
     // No fallback: the take runner reports the refusal and submits nothing.

@@ -628,17 +628,3 @@ export function promptFor(
     ...weightLines,
   ].join("\n");
 }
-
-/**
- * The four in-house analysts' lens and numeric disposition, as production runs
- * them (scripts/lib/smoke-mode.ts DEMO_MEMBERS carries the same numbers; a unit
- * test pins the two together). The member record on the API carries the lens but
- * no numeric bias, and the participant holds no database credential, so a
- * member this table does not name runs balanced (bias 0) as production ran it.
- */
-export const IN_HOUSE_PERSONAS: Readonly<Record<string, { lens: string; bias: number }>> = Object.freeze({
-  athena: { lens: "macro risk", bias: -0.1 },
-  boreas: { lens: "on-chain flows", bias: 0 },
-  cygnus: { lens: "momentum", bias: 0.15 },
-  draco: { lens: "contrarian", bias: 0 },
-});
