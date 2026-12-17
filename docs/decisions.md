@@ -7043,7 +7043,7 @@ This amendment replaces items 2, 3, 9 and 10, and the first rejection, for the p
 5. **A spend cap per seat.** Each seat has a daily token cap in config, set low at first and tuned from stage usage. A seat at its cap is absent for the rest of the UTC day.
 6. **Existing seats stay.** athena, noop-analyst, robot-money and Themis keep their seats. Themis is a third in-house judge in the D71 draw. Retiring any of them is a later migration.
 7. **The participant runs the constructor.** The runner calls SDK functions in process on REST inputs, under a per-seat allowlist of rules and parameter bounds. D57's pure-function boundary is unchanged.
-8. **The optimizer check is runner-local.** The runner checks the declared mix, the limit and the citations before it submits. The API contract is unchanged in this release. `takeViewRefusal` keeps its current rules.
+8. **The optimizer check is runner-local.** The runner checks the declared mix, the limit and the citations before it submits. The limit check uses the site's measure from `takeViewOf`: `gapPp = 100 × Σ|w − mix|` must be at most `limitPp`. The API contract is unchanged in this release. `takeViewRefusal` keeps its current rules.
 9. **A fixed limit per persona.** Each persona carries one rule-following limit, chosen to suit its character.
 10. **D101 and D102 are not prerequisites.** A judge's persona block sits on top of whichever judge prompt is current. Each judge submits the hash of the prompt it used.
 11. **Original names.** No seat's public name, text or image refers to a real firm, fund, index provider or person, or is a near-spelling of one.

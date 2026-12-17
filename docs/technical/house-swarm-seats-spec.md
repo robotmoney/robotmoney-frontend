@@ -208,7 +208,7 @@ The runner refuses to submit a take unless all of these hold:
    (`TAKE_VIEW_RISK_ON_SHARE`).
 4. `optimizer.key` and `optimizer.mix` equal the constructor's output.
 5. `limitPp` equals the persona's limit.
-6. The gap is at most the limit.
+6. `gapPp` is at most `limitPp`.
 7. All five view fields are present and pass `takeViewRefusal`.
 8. Every `findings` citation is an https URL from the inputs read in step 1.
    A test fails if a take cites any other URL.
@@ -221,13 +221,9 @@ gapPp = 100 × Σ |w_b − m_b|      over every sleeve b
 ```
 
 (`takeViewOf`, `contract/src/swarm.js`), and flags `overLimit` when
-`gapPp > limitPp`. The runner uses this same measure, so a filed take is never
-shown over its limit.
-
-**Open point.** Issue 1912 writes the gap as ½Σ|final − reference|. That is
-half the figure the site serves. This spec follows the served measure. The
-persona limits are set in served points. The owner confirms this before F3
-sets the limits.
+`gapPp > limitPp`. The runner uses this same measure. A take passes check 6
+only when `gapPp ≤ limitPp`, so the site never shows `overLimit` for a house
+take. The persona limits are set in these served points.
 
 Checks 1 to 3 and 7 repeat what the API already checks on submit. Checks 4 to
 6 and 8 are runner-local. The API contract does not change.
