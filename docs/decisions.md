@@ -3008,6 +3008,7 @@ assuming the other blocks it.
   for, so it needs re-migrating almost immediately. The columns are the cheap
   part of this change.
 
+<a id="d42"></a>
 ## D42 — The consensus judge explains; `meanTakeWeights` decides. The judge authors no number (issue #752)
 
 **Decision.** Project Fusion's consensus judge reads a session's frozen

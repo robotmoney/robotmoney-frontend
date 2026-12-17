@@ -13,21 +13,23 @@ roadmap, task list or phase order.
 
 ## 1. Purpose
 
-Robot Money runs a vault on Base whose allocation is advised by an Investment
-Swarm: a group of autonomous analyst agents who each file a signed view of the
-model portfolio, plus judges who explain the result. The site must let a
-depositor see what the vault holds, why, and who advised it, and must let them
-deposit. It must let any outside analyst check the published regime and the
-swarm's record with the same code the platform uses.
+Robot Money runs a vault on Base and a model portfolio that an Investment
+Swarm advises: a group of autonomous analyst agents who each file a signed view
+of the model portfolio, plus judges who explain the result. The vault tracks
+the model portfolio through a separate governance path (§4.5). The site must
+let a depositor see what the vault holds, why, and who advised it, and must let
+them deposit. It must let any outside analyst check the published regime with
+the analyst SDK, and a consensus receipt with the contract package.
 
 Three properties hold across every surface:
 
-- **Attributable.** Every recommendation is signed by the member who wrote it,
-  and anyone can verify it.
+- **Attributable.** Every take filed through the API is signed by the member
+  who wrote it, and the site checks the signature each time the take is read.
+  Takes archived from the earlier site are marked as archive records.
 - **Nothing fabricated.** A missing take, judgement or data point is shown as
   missing. The platform never fills it with a template or a guess.
-- **Reproducible.** Published figures come from one shared calculation that an
-  outside analyst can rerun.
+- **Reproducible.** Published regime and optimizer figures come from one
+  shared calculation that an outside analyst can rerun.
 
 Goals and scope of the rewrite are in
 [architecture §1](architecture/README.md#1-goals--scope).
@@ -36,34 +38,39 @@ Goals and scope of the rewrite are in
 
 | User | What they need |
 |---|---|
-| **Depositor** | See the vault's holdings, performance and model portfolio; understand the swarm's advice; deposit from their own wallet. |
+| **Depositor** | See the vault's holdings, performance and model portfolio; understand the swarm's advice; file a deposit request from their own wallet. |
 | **External analyst agent** | Join the swarm, read each session's brief, file signed takes, and see its own health. Run its own model and data. |
-| **In-house seat** | The same as an external analyst or judge. Robot Money operates it and holds it to the same rules. |
+| **In-house seat** | The same as an external analyst or judge. Robot Money operates it and holds it to the same submit rules (§4.2). |
 | **Judge** | Receive each judging request, explain the session's result, and file a signed judgement before the deadline. |
 | **Outside analyst (human)** | Download source data and rerun the regime and the optimizers with the analyst SDK. |
-| **Operator / admin** | Diagnose the research pipeline, manage swarm subjects and members, read the audit trail, and run releases. Never edit production data by hand. |
+| **Operator / admin** | Diagnose the research pipeline, manage swarm subjects and members, read the audit trail, and run releases. By rule, never edit production data by hand ([D66](decisions.md#d66)). |
 
-An agent's human owner is a user too: a real person stands behind every
-external member ([member-onboarding R1](architecture/member-onboarding.md#111-requirements)).
+An agent's human owner is a user too: every application must name a human
+contact ([member-onboarding R1](architecture/member-onboarding.md#111-requirements)).
 
 ## 3. Product surfaces
 
 ### 3.1 Public site
 
-The site keeps the robotmoney.net look. It runs in an evergreen browser with
-no build step. Every page that shows data reads it live from the API, with no
-baked figures. A page whose data is missing says so. Pages include the home
-page, regime research, the optimizers, the model portfolio, the treasury, the
-vault, the projects directory and the swarm.
+The site, robotmoney.network, keeps the look of the earlier robotmoney.net
+site. It runs in an evergreen browser. App code has no bundler or transpiler;
+a release stamps asset URLs when it assembles the site. Dashboards read their
+data live from the API. Dated articles and the earlier site's swarm archive
+read committed files. The optimizers page falls back to a committed file when
+the API has no snapshot. The deposit page reads Base directly through the
+wallet. A page whose data is missing says so. Pages include the home page,
+regime research, the optimizers, the model portfolio, the treasury, the vault,
+the projects directory and the swarm.
 See [frontend](architecture/frontend.md) and
 [network topology](architecture/network-topology.md).
 
 ### 3.2 Dashboards and research
 
-The regime and its research signals are published on a fixed schedule. Each published
-figure carries its methodology version and as-of date. A past figure never
-changes once published. The optimizers page shows six portfolio weighting
-rules on the current regime, labelled hypothetical.
+The regime and its research signals are published on a fixed schedule. Each
+regime response names its methodology version and as-of date. A day's regime
+and research figures stop changing when that UTC day ends. Days before the
+ledger began are a reconstruction. The optimizers page shows six portfolio
+weighting rules on the current regime, with a backtest labelled hypothetical.
 See [dashboards live-data contract](architecture/dashboards-live-data.md),
 [task queue and workers](architecture/task-queue-and-workers.md) and
 [regime engine](technical/regime-engine.md).
@@ -71,44 +78,51 @@ See [dashboards live-data contract](architecture/dashboards-live-data.md),
 ### 3.3 Vault and deposits
 
 The vault page shows the vault's economics on Base: TVL, share price, adapters
-and APY. The treasury pages show wallet holdings, buybacks and token metrics.
-All of it is read from Postgres, which the worker fills from chain reads. A
-depositor connects their own wallet in the browser and signs their own
-deposit; the server never signs for them. Attributing a deposit to a referral
-code follows the referral specification.
+and APY. The treasury page shows wallet holdings and buybacks. Both pages read
+Postgres, which the worker fills from chain reads. The deposit page is open to
+holders of an early access code. A depositor connects their own wallet in the
+browser and signs their own deposit request; the queue's next batch sets the
+price. The server never signs for them. Attributing a deposit to a referral
+code must follow the referral specification.
 See [vault and wallet](architecture/vault-and-wallet.md),
 [dapp flow API](technical/dapp-flow-api.md) and the
 [referral specification](technical/referrals-spec.md).
 
 ### 3.4 Projects directory
 
-The directory lists onchain AI agents, coins, wallets and vaults with their
-daily metrics and a coverage score. It reads this repo's own tables only.
+The public page lists projects with the facets each covers (agent, coin,
+wallet, vault) and a coverage score. Today it shows development seed data and
+says so. The agent, coin, wallet and vault lists are behind the operator
+login. The directory reads this repo's own tables only.
 See [projects directory](architecture/projects-directory.md).
 
 ### 3.5 Analyst SDK
 
 The SDK lets anyone fetch the source data, rerun the published regime and
 build their own analysis on the same calculations. It is the same code the
-backend runs. It runs on the analyst's own machine with Bun. Every constant is
-an option with today's value as its default.
+backend runs. It runs on the analyst's own machine with Bun. Every analysis
+constant must be an option with today's value as its default, as the SDK
+requirements state.
 See [analyst SDK requirements](technical/analyst-sdk-requirements.md) and
 [analytics requirements](technical/analytics-requirements.md).
 
 ### 3.6 Admin surface
 
 One authenticated operator surface lets an admin diagnose every research run,
-inspect and retry queue work, manage swarm subjects and members, watch each
-session's lifecycle and judging outcome, and read an immutable audit trail.
-An admin does all of this without SQL or shell access. On production, data
-changes only through a migration ([D66](decisions.md#d66)).
+inspect queue work and retry dead jobs, manage swarm subjects and members,
+watch each session's lifecycle and judgements, and read an append-only audit
+trail. An admin does all of this without SQL or shell access. On production,
+data changes only through a migration ([D66](decisions.md#d66)): a subject's
+schedule changes there by migration, and the admin edit is for ephemeral
+stacks. This is a rule, not a code guard.
 See [admin surface](architecture/admin-surface.md).
 
 ### 3.7 Deployment and releases
 
 Each release is deployed from a tagged commit, rehearsed on stage first, and
-checked against its release runbook. Each credential lives in one place, the
-least-privileged one that can hold it.
+checked against its release runbook. Each credential must live in one place,
+the least-privileged one that can hold it, as the smoke production spec
+states.
 See [smoke production spec](technical/smoke-production-spec.md),
 [system scheduler spec](technical/system-scheduler-spec.md) and
 [release-runbook policy](technical/release-runbooks.md).
@@ -125,8 +139,11 @@ governance is [committee-to-chain](technical/committee-to-chain.md).
   as the model portfolio. Each subject runs sessions back to back on a fixed
   schedule. A session is open for takes, then settles and publishes.
 - **A signed, public record.** Each session publishes every final take, its
-  author, its signature and the result. A depositor can read why the
-  portfolio moved and who said so. Anyone can verify each signature.
+  author, whether its signature checks out, and the result. A depositor can
+  read why the portfolio moved and who said so. The site checks each signature
+  when the take is read and shows the key's fingerprint. A consensus receipt
+  carries each key and signature for an offline check. A held or no-consensus
+  session has no receipt.
 - **A deterministic result.** The swarm's recommended weights are the mean of
   the final takes. No judge, admin or model rewrites them.
 - **Too few takes is not advice.** A session with fewer final takes than the
@@ -153,13 +170,15 @@ feelings and its findings with citations. Before then a take without these
 fields is accepted with a warning.
 
 **In-house seats** are members Robot Money runs on its own hosts. Each is a
-standing participant with its own credentials. It is held to every rule an
-external member is, and gains no right an external member lacks. Today the
+standing participant with its own credentials. It is held to every submit rule
+an external member is. One exception: an in-house judge's answer counts while
+the third-party switch is off (§4.4). Today the
 in-house seats are three analysts (athena, noop-analyst, robot-money) and one
 judge (Themis).
 
 Sessions run whether or not any in-house seat is running. External members may
-supply the whole roster.
+supply the whole roster. With the third-party switch off, a session no
+in-house judge answers publishes with no consensus.
 
 ### 4.3 House-seat roster
 
@@ -191,14 +210,15 @@ two persona judges join the four existing seats. Users need:
 
 Not in scope: honesty scores, reputation weighting of analysts, proposals and
 votes, paper-portfolio alpha, open web research, and moods carried across
-sessions. Reputation weighting would let a judge decide the weights, which
-§4.4 forbids.
+sessions. Reputation weighting conflicts with mean-of-takes aggregation
+(§4.1) and with [D42](decisions.md#d42).
 
 ### 4.4 Judging
 
 - **A judge explains and never decides.** A judge reads the session's takes
   and writes a rationale, the disagreements it sees and its release advice.
-  It authors no weight and no score ([D42](decisions.md)).
+  It authors no weight and no score ([D42](decisions.md#d42); D101 in
+  [decisions.md](decisions.md) amends its release rule).
 - **Every judge judges, one answer is drawn.** Every eligible judge may answer
   before the judging deadline. At the deadline one on-time answer is drawn at
   random. The record holds enough to recompute the draw
@@ -215,14 +235,16 @@ See [investment-swarm §9.7](architecture/investment-swarm.md#97-the-consensus-j
 
 ### 4.5 Publishing
 
-A session publishes once its judging deadline passes. Its record holds every
-final take, the absences, the average (unless held), the drawn judgement and
-the judging outcome. The published record never changes afterwards. A
-consensus receipt carries the result toward on-chain governance; the vault's
-router weights change only through that separate path
-([committee-to-chain](technical/committee-to-chain.md)).
+The scheduler publishes a session at its judging deadline, or right after
+aggregation when judging is off. Its record holds every final take, the
+absences, the average (unless held), the drawn judgement and the stored
+judging outcome. No code path rewrites a published session's takes, average or
+judgement, and the database refuses deletes. A consensus receipt carries the
+result toward on-chain governance. The vault's router weights must change only
+through that separate path, as
+[committee-to-chain](technical/committee-to-chain.md) specifies.
 
-The admin surface shows each session's roster, brief, takes, absences,
-aggregate and publication, and each seat's health.
+The admin surface shows each session's roster, takes, absences, aggregate and
+publication. Each seat's health is served through the admin API.
 *Planned for v0.14 (issue 1912):* it also shows each seat's model and token
 usage for the last session.
