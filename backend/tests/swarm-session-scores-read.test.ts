@@ -34,7 +34,7 @@ test("the session read serves scores per judge, reputation before and take weigh
   const rec = await recOf(s.sessionId);
   expect(scoring.plainMean).toEqual(rec.plain_mean);
   expect(scoring.result).toEqual(rec.weights);
-  expect(session.swarmRecommendation!.weights).toEqual(scoring.result);
+  expect(session.swarmRecommendation!.weights as unknown).toEqual(scoring.result);
   expect(scoring.result).not.toEqual(scoring.plainMean);
 
   expect(scoring.judges.map((j) => j.memberId)).toEqual([j0.id, j1.id]);

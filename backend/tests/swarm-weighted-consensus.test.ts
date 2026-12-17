@@ -161,8 +161,11 @@ test("with no judge portfolio the advice is hold and no result publishes; with n
   const nc = await scoredSession({ subjectId: MODEL_PORTFOLIO_SUBJECT, takes, judges: [] });
   expect(nc.finalized).toMatchObject({ outcome: "no_consensus" });
   const ncRec = await recOf(nc.sessionId);
-  expect(ncRec.weights).toBeUndefined();
+  // No result is published under any rule: the stored mean stays the session's
+  // own math, as before issue 1839, and nothing applies it.
   expect(ncRec.consensus_rule).toBeNull();
+  expect(ncRec.weights).toEqual(ncRec.plain_mean);
+  expect(ncRec.plain_mean).not.toBeNull();
   expect(await frozenOf(nc.sessionId)).toBeUndefined();
   expect((await sql`SELECT buckets, asof FROM allocation_framework WHERE id = 1`)[0]).toEqual(targetsBefore);
 

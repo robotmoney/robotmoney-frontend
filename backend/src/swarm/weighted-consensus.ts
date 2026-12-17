@@ -243,8 +243,10 @@ export interface WeightedConsensusOutcome {
  * the draw. `outcome` is finalize's outcome; `candidateJudgementIds` the
  * on-time candidates the draw listed (empty when no draw ran).
  *
- *   no_consensus         no on-time judge: no result (the weights are removed),
- *                        the targets stand, nothing frozen.
+ *   no_consensus         no on-time judge: no result under any rule, the
+ *                        targets stand, nothing frozen. The stored mean stays
+ *                        on the recommendation as before (it is the session's
+ *                        own math, never applied).
  *   judging off          the plain mean under plain-mean-v1; no reputation moves.
  *   no candidate scored  the plain mean under plain-mean-v1 (an outside judge
  *                        before the grace date sends no scores).
@@ -295,7 +297,7 @@ export async function weightedConsensus(
   rec.plain_mean = plainMean;
   rec.consensus_rule = rule;
   if (result) rec.weights = result;
-  else delete rec.weights;
+  else if (rule !== null) delete rec.weights;
   if (noPortfolio) {
     // D101 stands, with one more program override: no judge portfolio is a hold.
     const rs = (rec.release_safety ?? {}) as Record<string, unknown>;

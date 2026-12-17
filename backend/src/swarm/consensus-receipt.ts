@@ -27,6 +27,7 @@
 // make impossible.
 import {
   RECEIPT_CANONICAL_BUCKET_ORDER,
+  CONSENSUS_RULE_WEIGHTED,
   RECEIPT_SCHEMA_VERSION,
   RECEIPT_SCHEMA_VERSION_1_1,
   RECEIPT_STANCE_KEYS,
@@ -1145,7 +1146,10 @@ const readFrozenScoring = registerQuery({
 async function frozenScoring(sessionId: string): Promise<ConsensusReceiptAssemblyInput["scoring"]> {
   const [row] = await on(sql, readFrozenScoring)<{ rule: string; no_portfolio: boolean; plain_mean: { bucket: string; weight: number }[] | null; judges: NonNullable<ConsensusReceiptAssemblyInput["scoring"]>["judges"] }>`
     SELECT rule, no_portfolio, plain_mean, judges FROM swarm_session_weighted_consensus WHERE session_id = ${sessionId}`;
-  return row ? { rule: row.rule, no_portfolio: row.no_portfolio, plain_mean: row.plain_mean, judges: row.judges } : null;
+  // Only a weighted result needs 1.1: a session frozen under plain-mean-v1
+  // published the plain mean, which a 1.0 receipt already states and checks.
+  if (!row || row.rule !== CONSENSUS_RULE_WEIGHTED) return null;
+  return { rule: row.rule, no_portfolio: row.no_portfolio, plain_mean: row.plain_mean, judges: row.judges };
 }
 
 export interface StoredConsensusReceipt {
