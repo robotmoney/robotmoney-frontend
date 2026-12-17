@@ -208,23 +208,25 @@ test("the session, the take receipt and the member's takes serve view with gapPp
   expect((await submit(over, s, { weights: WEIGHTS, ...viewFields(), limitPp: 5 })).status).toBe(201);
   expect((await submit(plain, s, { weights: WEIGHTS })).status).toBe(201);
 
-  const read = await ic.getSessionById(s.sessionId);
-  const byMember = new Map(read!.takes.map((t) => [t.memberId, t]));
-  const w = byMember.get(within.id)!;
+  // The session still collects, so each member reads its own take in full and
+  // anyone else reads it sealed (issue 1921).
+  const ownTake = async (m: { id: string }) =>
+    (await ic.getSessionById(s.sessionId, m.id))!.takes.find((t) => t.memberId === m.id)!;
+  const w = await ownTake(within);
   expect(w.verified).toBe(true);
   expect(w.view).toEqual({ ...viewFields(), gapPp: 10, overLimit: false });
-  expect(byMember.get(over.id)!.view).toMatchObject({ limitPp: 5, gapPp: 10, overLimit: true });
-  const old = byMember.get(plain.id)!;
+  expect((await ownTake(over)).view).toMatchObject({ limitPp: 5, gapPp: 10, overLimit: true });
+  const old = await ownTake(plain);
   expect("view" in old).toBe(false);
   expect(old.verified).toBe(true);
 
-  const receipt = await ic.getTakeReceipt(w.id);
+  const receipt = await ic.getTakeReceipt(w.id, within.id);
   expect(receipt!.take.view).toEqual(w.view);
-  expect("view" in (await ic.getTakeReceipt(old.id))!.take).toBe(false);
+  expect("view" in (await ic.getTakeReceipt(old.id, plain.id))!.take).toBe(false);
 
-  const mine = await ic.getMemberTakes(over.id);
+  const mine = await ic.getMemberTakes(over.id, undefined, over.id);
   expect(mine!.takes[0]!.take.view).toMatchObject({ gapPp: 10, overLimit: true });
-  expect("view" in (await ic.getMemberTakes(plain.id))!.takes[0]!.take).toBe(false);
+  expect("view" in (await ic.getMemberTakes(plain.id, undefined, plain.id))!.takes[0]!.take).toBe(false);
 
   // The stored payload holds the signed fields, and the derived two are never stored.
   const [row] = await sql`SELECT payload FROM swarm_recommendations WHERE id = ${w.id}`;

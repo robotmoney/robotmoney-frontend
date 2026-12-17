@@ -295,7 +295,8 @@ test("submit: signature verify/reject, window, duplicate", async () => {
   const ok = await ic.submitRecommendation(m.token, await signed("n1"));
   expect(ok.status).toBe(201);
   expect(ok.verified).toBe(true);
-  const detail = await ic.getSession(date, subj);
+  // Read as the author: the session still collects (issue 1921).
+  const detail = await ic.getSession(date, subj, m.id);
   expect(detail?.session.subjectId).toBe(subj);
   expect(detail?.session).not.toHaveProperty("subject_id");
   expect(detail?.takes[0].memberId).toBe(m.id);
@@ -304,7 +305,8 @@ test("submit: signature verify/reject, window, duplicate", async () => {
 
   if (!("recommendationId" in ok)) throw new Error(`submission failed: ${JSON.stringify(ok)}`);
   const receiptPath = routePath(ROUTES.swarm.take, { id: ok.recommendationId });
-  const receiptResult = await handleSwarm(new Request(`http://localhost${receiptPath}`), new URL(`http://localhost${receiptPath}`));
+  const asAuthor = { headers: { Authorization: `Bearer ${m.token}` } };
+  const receiptResult = await handleSwarm(new Request(`http://localhost${receiptPath}`, asAuthor), new URL(`http://localhost${receiptPath}`));
   expect(receiptResult?.status).toBe(200);
   const receipt = receiptResult?.body as any;
   expect(receipt.take.verified).toBe(true);
@@ -322,7 +324,7 @@ test("submit: signature verify/reject, window, duplicate", async () => {
             WHERE id = ${ok.recommendationId}`;
   const tamperedSessionPath = routePath(ROUTES.swarm.session, { date, subject: subj });
   const tamperedSessionResult = await handleSwarm(
-    new Request(`http://localhost${tamperedSessionPath}`),
+    new Request(`http://localhost${tamperedSessionPath}`, asAuthor),
     new URL(`http://localhost${tamperedSessionPath}`),
   );
   expect(tamperedSessionResult?.status).toBe(200);
@@ -331,7 +333,7 @@ test("submit: signature verify/reject, window, duplicate", async () => {
   expect(tamperedSession.takes[0].verified).toBe(false);
 
   const tamperedReceiptResult = await handleSwarm(
-    new Request(`http://localhost${receiptPath}`),
+    new Request(`http://localhost${receiptPath}`, asAuthor),
     new URL(`http://localhost${receiptPath}`),
   );
   expect((tamperedReceiptResult?.body as any).take.verified).toBe(false);
@@ -1008,9 +1010,16 @@ test("GET /api/swarm/members/:id/takes (#243B): collapses list+N-detail into one
   expect(mine[0].subjectId).toBe(subjNewer);
   expect(mine[0].sessionDate).toBe(sessionDate(newerSession));
   expect(mine[0].sessionState).toBe("collecting"); // in-progress, included
-  expect(mine[0].take.stance).toBe("bullish");
-  expect(mine[0].take.verified).toBe(true);
+  // ...sealed to a public read until the window closes (issue 1921)...
+  expect(mine[0].take.sealed).toBe(true);
+  expect(mine[0].take.stance).toBeUndefined();
   expect(mine[0].take.memberId).toBe(m.id);
+  // ...and in full for the member's own bearer.
+  const ownReq = new Request(takesReq.url, { headers: { Authorization: `Bearer ${m.token}` } });
+  const own = ((await handleSwarm(ownReq, new URL(ownReq.url)))!.body as { takes: any[] }).takes
+    .find((t) => t.subjectId === subjNewer);
+  expect(own.take.stance).toBe("bullish");
+  expect(own.take.verified).toBe(true);
 
   expect(mine[1].subjectId).toBe(subjOlder);
   expect(mine[1].sessionDate).toBe(sessionDate(olderSession));

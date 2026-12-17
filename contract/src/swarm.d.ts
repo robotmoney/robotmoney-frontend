@@ -200,11 +200,41 @@ export interface SwarmTake {
    */
   revision?: number;
   receivedAt: string;
+  /** Never set on a full take; `SwarmSealedTake` carries `sealed: true` (issue 1921). */
+  sealed?: undefined;
   // Optional provenance (legacy/prototype; absent for signed recommendations).
   sessionId?: string;
   mode?: string | null;
   model?: string | null;
   generatedAt?: string;
+}
+
+/**
+ * A final take of a session that still accepts takes, as a public read serves
+ * it (issue 1921): who filed and when, with no stance, confidence, body, memo
+ * URL, weights, view fields or signature. It reads in full as a `SwarmTake` once
+ * the window closes by the database clock, and at once for its author's own
+ * member bearer.
+ */
+export interface SwarmSealedTake {
+  id: string;
+  memberId: string;
+  memberHandle?: string;
+  memberName: string;
+  revision?: number;
+  receivedAt: string;
+  sealed: true;
+  // Absent on a sealed take; declared so a read of `take.body` on either shape
+  // type-checks and yields undefined.
+  stance?: undefined;
+  confidence?: undefined;
+  body?: undefined;
+  memoUrl?: undefined;
+  weights?: undefined;
+  cites?: undefined;
+  view?: undefined;
+  verified?: undefined;
+  archival?: undefined;
 }
 
 /**
@@ -256,6 +286,19 @@ export interface SwarmMemo {
   title: string;
   body: string;
   createdAt: string | null;
+  /** Never set on a full memo; `SwarmSealedMemo` carries `sealed: true` (issue 1921). */
+  sealed?: undefined;
+}
+
+/** A memo of a session that still accepts takes, as a public read serves it (issue 1921): no title or body until the window closes. */
+export interface SwarmSealedMemo {
+  id: string | number;
+  memberId: string;
+  sessionId: string;
+  createdAt: string | null;
+  sealed: true;
+  title?: undefined;
+  body?: undefined;
 }
 
 export interface SwarmTakeSigner {
@@ -283,8 +326,8 @@ export interface SwarmTakeSupersededBy {
 export interface SwarmTakeReceipt {
   /** The session this take was filed in (GET /api/swarm/sessions/:id). */
   sessionId: string;
-  take: SwarmTake;
-  memo: SwarmMemo | null;
+  take: SwarmTake | SwarmSealedTake;
+  memo: SwarmMemo | SwarmSealedMemo | null;
   signer: SwarmTakeSigner;
   supersededBy: SwarmTakeSupersededBy | null;
 }
@@ -622,7 +665,8 @@ export interface SwarmSession {
   swarmRecommendation: SwarmRecommendation | null;
   socialDraftId: string | null;
   generatedAt: string;
-  takes?: SwarmTake[];
+  /** Sealed while the session still accepts takes (issue 1921). */
+  takes?: (SwarmTake | SwarmSealedTake)[];
   /**
    * Issue #1802. Present only while the session is `collecting` and it has a
    * frozen roster: every member seated on it (the non-excused
@@ -746,7 +790,8 @@ export interface SwarmMemberTakeRow {
   subjectId: string;
   subjectName: string | null;
   sessionState: SwarmSession["state"];
-  take: SwarmTake;
+  /** Sealed while the session still accepts takes, unless the bearer is this member's own (issue 1921). */
+  take: SwarmTake | SwarmSealedTake;
 }
 
 export interface SwarmMemberTakesResponse {

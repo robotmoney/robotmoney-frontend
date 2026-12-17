@@ -258,7 +258,8 @@ export function camelTake(raw) {
     memberName: raw.memberName || raw.member_name,
     mode: raw.mode || "submit",
     stance: raw.stance,
-    confidence: Number(raw.confidence ?? 0),
+    // A sealed take (issue 1921) has none to read: undefined, never 0.
+    confidence: raw.sealed === true ? undefined : Number(raw.confidence ?? 0),
     body: raw.body || "",
     model: raw.model,
     memoUrl: raw.memoUrl || raw.memo_url,
@@ -281,6 +282,9 @@ export function camelTake(raw) {
     // none and on the shipped archive, whose takes predate the field; the
     // take card's "Proposed weights" panel renders only when they are here.
     weights: Array.isArray(raw.weights) ? raw.weights : null,
+    // A take of a still-collecting session, served sealed (issue 1921): it
+    // carries who filed and when, and no content, until the window closes.
+    ...(raw.sealed === true ? { sealed: true } : {}),
   };
 }
 
@@ -2347,11 +2351,12 @@ export function registerStaticViews(Alpine) {
     recordStats() {
       const all = this.allTakes();
       const conf = all.map((r) => Number(r.take.confidence)).filter((n) => Number.isFinite(n));
-      const verifiable = all.filter((r) => !r.take.archival);
+      // A sealed take (issue 1921) carries no signature to check yet.
+      const verifiable = all.filter((r) => !r.take.archival && !r.take.sealed);
       return {
         takes: all.length,
         verifiable: verifiable.length,
-        archival: all.length - verifiable.length,
+        archival: all.filter((r) => r.take.archival).length,
         verified: verifiable.filter((r) => r.take.verified).length,
         conviction: conf.length ? this.fmtPct(conf.reduce((a, b) => a + b, 0) / conf.length) : "—",
       };
@@ -2549,6 +2554,8 @@ export function registerStaticViews(Alpine) {
     latestKind() {
       const row = this.latestRow();
       if (!row) return null;
+      // Its session still collects: no content to show yet (issue 1921).
+      if (row.take.sealed) return "sealed";
       if (this.latestWeights() && mbTargetRows(this.allocationFw).length) return "weights";
       return mbQuoteOf(row.take.body, [], 3).key === "ALLOCATION" ? "allocation" : "opening";
     },

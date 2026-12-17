@@ -1,7 +1,8 @@
 import type { SwarmRouteExtension } from "./types.ts";
 import { RECEIPT_DOMAIN_SEPARATOR, ROUTES } from "@robotmoney/contract";
 import { getConsensusReceipt, getStoredConsensusReceipt } from "../../../swarm/consensus-receipt.ts";
-import { getTakeReceipt } from "../../../swarm/domain.ts";
+import { getTakeReceipt, memberIdForToken } from "../../../swarm/domain.ts";
+import { bearer } from "../../auth.ts";
 
 /**
  * Route boundary reserved for issue #207's public take receipt endpoint.
@@ -115,7 +116,10 @@ export const handleSwarmReceiptRoutes: SwarmRouteExtension = async (req, url) =>
 
   const match = url.pathname.match(TAKE_RE);
   if (!match) return null;
-  const receipt = await getTakeReceipt(decodeURIComponent(match[1]!));
+  // A still-collecting session's take and memo read sealed except to the
+  // author's own member bearer (issue 1921).
+  const token = bearer(req);
+  const receipt = await getTakeReceipt(decodeURIComponent(match[1]!), token ? await memberIdForToken(token) : null);
   return receipt
     ? { status: 200, body: receipt }
     : { status: 404, body: { error: "not found" } };

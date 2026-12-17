@@ -68,6 +68,14 @@ const RE_JUDGEMENT = templateRe(C.judgement); // /api/swarm/judgements/:id
 const RE_MEMO = templateRe(C.memo, { id: "\\d+" }); // /api/swarm/memos/:id (numeric only, as before)
 const ADMIN_PREFIX = C.admin.action.replace(":action", ""); // /api/swarm/admin/
 
+// The member a request's bearer authenticates, or null (issue 1921): a still-
+// collecting session's take or memo reads in full only for its own author. The
+// operator token is no member key, so it resolves to null and reads sealed.
+async function viewerMemberId(req: Request): Promise<string | null> {
+  const token = bearer(req);
+  return token ? ic.memberIdForToken(token) : null;
+}
+
 // Returns { status, body }, a raw Response (the avatar route — real image
 // bytes, not JSON), or null if the path isn't a swarm route.
 export async function handleSwarm(req: Request, url: URL): Promise<{ status: number; body: unknown } | Response | null> {
@@ -107,7 +115,7 @@ export async function handleSwarm(req: Request, url: URL): Promise<{ status: num
     const id = decodeURIComponent(p.split("/")[4] ?? "");
     const limitRaw = url.searchParams.get("limit");
     try {
-      return { status: 200, body: await ic.getMemberTakes(id, limitRaw ? Number(limitRaw) : undefined) };
+      return { status: 200, body: await ic.getMemberTakes(id, limitRaw ? Number(limitRaw) : undefined, await viewerMemberId(req)) };
     } catch (e) {
       return { status: 400, body: { error: e instanceof Error ? e.message : "invalid request" } };
     }
@@ -176,12 +184,12 @@ export async function handleSwarm(req: Request, url: URL): Promise<{ status: num
   if (m === "GET" && p === C.openSessions) return { status: 200, body: { sessions: await ic.getOpenSessions() } };
   if (m === "GET" && RE_SESSION_BY_ID.test(p)) {
     const id = p.split("/").pop() ?? "";
-    const r = await ic.getSessionById(decodeURIComponent(id));
+    const r = await ic.getSessionById(decodeURIComponent(id), await viewerMemberId(req));
     return { status: r ? 200 : 404, body: r ?? { error: "not found" } };
   }
   if (m === "GET" && RE_SESSION.test(p)) {
     const [, , , , date, subject] = p.split("/");
-    const r = await ic.getSession(decodeURIComponent(date), decodeURIComponent(subject));
+    const r = await ic.getSession(decodeURIComponent(date), decodeURIComponent(subject), await viewerMemberId(req));
     return { status: r ? 200 : 404, body: r ?? { error: "not found" } };
   }
   // A judgement is a public record of its own (swarm/judgements.ts states the
@@ -259,7 +267,7 @@ export async function handleSwarm(req: Request, url: URL): Promise<{ status: num
   }
   if (m === "GET" && RE_MEMO.test(p)) {
     const id = Number(p.split("/").pop());
-    const memo = await ic.getMemo(id);
+    const memo = await ic.getMemo(id, await viewerMemberId(req));
     return { status: memo ? 200 : 404, body: memo ?? { error: "not found" } };
   }
 

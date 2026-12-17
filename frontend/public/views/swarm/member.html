@@ -102,7 +102,13 @@
                   <!-- One quiet line, not a second strip: the page's facts
                        are the strip at its top, and the stance and confidence
                        are the track record's first row (David, 8 Dec 2026). -->
-                  <p class="rr-when mb__lv-when"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(row.session.subjectId)}`" x-text="subjectNameOf(row.session)"></a><span x-text="`Filed ${filedShort(filedAt(row))}`"></span><template x-if="!row.take.verified && !row.take.archival"><span class="mb__unv">Signature not verified</span></template></p>
+                  <p class="rr-when mb__lv-when"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(row.session.subjectId)}`" x-text="subjectNameOf(row.session)"></a><span x-text="`Filed ${filedShort(filedAt(row))}`"></span><template x-if="!row.take.verified && !row.take.archival && !row.take.sealed"><span class="mb__unv">Signature not verified</span></template></p>
+
+                  <!-- Sealed (issue 1921): its session still collects, so the
+                       view shows as filed, with its time, and no content. -->
+                  <template x-if="latestKind() === 'sealed'">
+                    <p class="rr-note" data-sealed-take>Its content shows when the window closes.</p>
+                  </template>
 
                   <!-- Weights: the view as a ring beside the table that sets
                        it against the targets in force, one explorer, as
@@ -175,8 +181,9 @@
                           <th scope="row"><a class="rr-lnk" :href="`/swarm/${row.session.date}/${row.session.subjectId}`" x-text="fmtDayL(row.session.date)"></a> <span :class="phaseChipClass(row.phase)" x-text="phaseLabel(row.phase)"></span></th>
                           <td class="rr-table__text"><a class="rr-lnk" :href="`/swarm/subjects/${encodeURIComponent(row.session.subjectId)}`" x-text="subjectNameOf(row.session)"></a></td>
                           <td>
-                            <span x-part:stance="$parts.analystStance(row.take.stance)"></span>
-                            <template x-if="!row.take.verified && !row.take.archival"><small class="mb__unv">not verified</small></template>
+                            <template x-if="row.take.sealed"><span class="rr-dim" data-sealed-take>Shows when the window closes</span></template>
+                            <template x-if="!row.take.sealed"><span x-part:stance="$parts.analystStance(row.take.stance)"></span></template>
+                            <template x-if="!row.take.verified && !row.take.archival && !row.take.sealed"><small class="mb__unv">not verified</small></template>
                           </td>
                           <td class="q mb__wide" x-text="Number.isFinite(Number(row.take.confidence)) ? fmtPct(row.take.confidence) : '–'"></td>
                           <td class="q"><span class="mb__unit">Filed </span><span x-text="filedShort(filedAt(row))"></span></td>

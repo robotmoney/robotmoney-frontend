@@ -593,6 +593,74 @@ test("an open session counts its seats once, in the header, and names none of th
   await expect(page.locator(".rr-meta .rr-meta__i").filter({ hasText: /^\s*Signed views/ }).locator("b")).toHaveText("0/5");
 });
 
+// Issue 1921. While a session still collects, the API serves another
+// analyst's view sealed: who filed and when, no stance, confidence, weights,
+// body or signature. The session page and the member page show it as filed,
+// with its time, and say its content shows when the window closes.
+const SEALED_FILED = "2026-06-26T09:30:00Z";
+const sealedTake = (id: string, member: string, name: string, receivedAt = SEALED_FILED) =>
+  ({ id, member_id: member, member_handle: member, member_name: name, revision: 1, received_at: receivedAt, sealed: true });
+
+test("an open session shows a sealed view as filed, with its time, and no content", async ({ page }) => {
+  const closes = new Date(Date.now() + 5 * 3600 * 1000).toISOString();
+  const session = { ...bucketSession("2026-06-26", { conservative_defi_yield: 0.95, agent_tokens: 0.05, protocol_tokens: 0, real_world_assets: 0 }), state: "collecting", window_closes_at: closes, swarm_recommendation: null };
+  const takes = [TAKES[0], sealedTake("take-draco", "draco", "Draco")];
+  await mockSessionApi(page, { session, takes, allocation: ALLOCATION });
+  await page.goto("/swarm/2026-06-26/robotmoney-allocation");
+
+  const sealed = viewRow(page, "Draco");
+  await expect(sealed.locator("[data-sealed-take]")).toHaveText("Filed Jun 26, 2026, 09:30 UTC. Its content shows when the window closes.");
+  // No stance, no confidence, no weights bar and no failed-signature seal.
+  await expect(sealed.locator(".sn__st")).toHaveText("");
+  await expect(sealed.locator(".sn__wide")).toHaveText("–");
+  await expect(sealed).not.toContainText("No weights filed");
+  await expect(sealed.locator("[data-verified-badge]")).toHaveCount(0);
+  // The view beside it reads as before.
+  await expect(viewRow(page, "Athena").locator("[data-sealed-take]")).toHaveCount(0);
+  await expect(viewRow(page, "Athena").locator(".sn__wide")).toHaveText("70%");
+});
+
+test("the member page shows its sealed views in progress as filed, with their time, and no content", async ({ page }) => {
+  const now = Date.now();
+  const day = (back: number) => new Date(now - back * 86_400_000).toISOString().slice(0, 10);
+  const row = (id: string, date: string, filedAgo: number) => ({
+    sessionDate: date, subjectId: "robotmoney-allocation", subjectName: "Robot Money Model Portfolio", sessionState: "collecting",
+    take: sealedTake(id, "athena", "Athena", new Date(now - filedAgo * 60_000).toISOString()),
+  });
+  const rows = [row("7c0a1d2e-4444-4bbb-8ccc-000000000004", day(0), 30), row("7c0a1d2e-5555-4bbb-8ccc-000000000005", day(1), 24 * 60)];
+  await page.route("**/api/swarm/**", (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (/\/api\/swarm\/members\/athena\/takes$/.test(pathname)) return route.fulfill(json({ takes: rows }));
+    if (/\/api\/swarm\/members\/athena$/.test(pathname)) return route.fulfill(json({ id: "athena", handle: "athena", status: "active", role: "member", name: "Athena" }));
+    const m = pathname.match(/^\/api\/swarm\/sessions\/(\d{4}-\d{2}-\d{2})\/([^/]+)$/);
+    const r = m && rows.find((x) => x.sessionDate === m[1] && x.subjectId === m[2]);
+    if (r) {
+      return route.fulfill(json({
+        session: { id: `s-${r.sessionDate}`, date: r.sessionDate, subject_id: r.subjectId, state: "collecting", window_closes_at: new Date(now + 3600_000).toISOString() },
+        takes: [r.take],
+      }));
+    }
+    return route.fulfill(notFound);
+  });
+  await page.goto("/swarm/members/athena");
+
+  // The latest view is the newest sealed one: filed, with its time, no content.
+  const latest = page.locator("#latest");
+  await expect(latest.locator(".mb__lv-when")).toContainText("Filed");
+  await expect(latest.locator("[data-sealed-take]")).toHaveText("Its content shows when the window closes.");
+  await expect(latest).not.toContainText("Signature not verified");
+  await expect(latest.locator(".mb__said")).toHaveCount(0);
+  // The views in progress list both, each with its time and no stance or confidence.
+  const inProgress = page.locator("#today tbody tr");
+  await expect(inProgress).toHaveCount(2);
+  for (const i of [0, 1]) {
+    await expect(inProgress.nth(i).locator("[data-sealed-take]")).toHaveText("Shows when the window closes");
+    await expect(inProgress.nth(i).locator("td.mb__wide")).toHaveText("–");
+    await expect(inProgress.nth(i)).toContainText("Filed");
+    await expect(inProgress.nth(i)).not.toContainText("not verified");
+  }
+});
+
 // Issue #593. A RENAMED member: every member link on the page addresses its
 // public handle, never the id its view was signed under.
 test("a renamed member's session links address the public handle, never the id the view was signed under", async ({ page }) => {

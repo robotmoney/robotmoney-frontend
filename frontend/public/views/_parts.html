@@ -337,7 +337,8 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
      it = { cols: [{ key, label, hue }], empty,
             rows: [{ key, name, href, mark, stance, confidence,
                      weights: [{ key, v, text }],
-                     seal: { state, tip, path, bad, arch, takeId, href }, view: { href, aria? } | null }],
+                     seal: { state, tip, path, bad, arch, takeId, href }, view: { href, aria? } | null,
+                     sealed: "" | the filed line of a view sealed until its window closes (issue 1921) }],
             foot: { label, weights } | null } -->
 <template data-part="views">
   <div class="sn__viewsbox">
@@ -358,7 +359,7 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
           <tr :data-view="r.key">
             <th scope="row">
               <span class="sn__name"><a class="sv__avatar sv__avatar--mark" :href="r.href" :aria-label="r.name" x-html="r.mark"></a><a class="rr-lnk" :href="r.href" x-text="r.name"></a></span>
-              <template x-if="r.seal.state !== 'verified' && !r.seal.arch">
+              <template x-if="!r.sealed && r.seal.state !== 'verified' && !r.seal.arch">
                 <a class="sv__vfy rr-vfy sn__vfy" :href="r.seal.href || undefined" :class="{ 'sv__vfy--bad': r.seal.bad, 'sv__vfy--arch': r.seal.arch }"
                    data-verified-badge :data-take-id="r.seal.takeId" :data-verified-state="r.seal.state" tabindex="0" :aria-label="`${r.seal.state}. ${r.seal.tip}`">
                   <svg class="sv__vfy-mark" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1.4" y="1.4" width="13.2" height="13.2" stroke="currentColor" stroke-width="1.2"/><path :d="r.seal.path" stroke="currentColor" stroke-width="1.7" stroke-linecap="square"/></svg>
@@ -367,7 +368,7 @@ emplate x-if="!it.judge.href"><span x-text="it.judge.name"></span></template></s
                 </a>
               </template>
             </th>
-            <td class="sn__mixcell"><template x-if="it.cols.length && (r.weights || []).some((w) => w.v > 0)"><span class="rr-wbar" role="img" :aria-label="$parts.mixLabel(it.cols, r.weights)"><template x-for="g in $parts.mix(it.cols, r.weights)" :key="g.key"><span class="rr-wbar__s" data-mark="series" :style="`flex-grow:${g.v};background:${g.hue}`" :data-tip="g.tip"><b x-text="g.label"></b></span></template></span></template><template x-if="r.filed === false || (it.cols.length && !(r.weights || []).some((w) => w.v > 0))"><span class="rr-wbar rr-wbar--none"><span>No weights filed</span></span></template></td>
+            <td class="sn__mixcell"><template x-if="r.sealed"><span class="rr-dim" data-sealed-take x-text="r.sealed"></span></template><template x-if="!r.sealed && it.cols.length && (r.weights || []).some((w) => w.v > 0)"><span class="rr-wbar" role="img" :aria-label="$parts.mixLabel(it.cols, r.weights)"><template x-for="g in $parts.mix(it.cols, r.weights)" :key="g.key"><span class="rr-wbar__s" data-mark="series" :style="`flex-grow:${g.v};background:${g.hue}`" :data-tip="g.tip"><b x-text="g.label"></b></span></template></span></template><template x-if="!r.sealed && (r.filed === false || (it.cols.length && !(r.weights || []).some((w) => w.v > 0)))"><span class="rr-wbar rr-wbar--none"><span>No weights filed</span></span></template></td>
             <td class="sn__st"><template x-if="r.stance"><span x-part:stance="$parts.analystStance(r.stance)"></span></template></td>
             <td class="q sn__wide" x-text="r.confidence"></td>
             <template x-if="it.concernCol"><td class="sn__concol"><template x-if="r.concerns.length"><span class="sv__stance-badge sn__concern" data-concern :title="r.concerns.join(' ')"><i aria-hidden="true"></i>Concern</span></template><template x-if="!r.concerns.length"><span class="rr-dim">–</span></template></td></template>

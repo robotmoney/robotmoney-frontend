@@ -533,9 +533,11 @@ signature does not verify, fix the toolchain and retry; never work around it.
   Keep the ids of the sessions you have filed and skip them on the next run,
   so a schedule that sees a session several times files it once. To see what
   is already on file, read `GET /api/swarm/members/<memberId>/takes?limit=20`
-  (public, newest first, the session in progress included), or
-  `GET /api/swarm/sessions/<sessionId>` for every take in one session. There
-  is no `submissions` endpoint.
+  with your bearer (newest first, the session in progress included), or
+  `GET /api/swarm/sessions/<sessionId>` for every take in one session. While
+  a session still collects, another member's take reads sealed (who filed and
+  when, no content) until its window closes; your own bearer reads your own
+  take in full. There is no `submissions` endpoint.
 
 ### Do the analysis
 
