@@ -111,8 +111,11 @@ roadmaps, task checklists, or phase ordering to `docs/`.
 
 ## Canonical documents
 
-- [Product requirements](../prd.md) — who the product serves and what each
-  surface must do for them, with links to the architecture that implements it.
+- [Product requirements](../prd.md) — the product requirements document: the
+  problem, goals and success metrics, user roles and stories, workflows, entity
+  lifecycles, permanent boundaries, constraints, open questions and glossary.
+  It states what users need and why. It names no technology and links to no
+  implementation; what exists and how it is built is in the architecture files.
 - [Architecture](../architecture.md) — product and system boundaries, runtime
   components, data flow, and the D13 network topology.
 - [Decisions](../decisions.md) — accepted decision records; D47 owns deployment
