@@ -15,6 +15,7 @@ import { ROUTES } from "@robotmoney/contract";
 import { loadPersona, parsePersona, PERSONA_DIR, PersonaError, runsHarness, type HousePersona } from "../../agent/participant/personas.ts";
 import { readAuthorTakeEnv, readTakeContext, takePrompt } from "../../agent/participant/author-take.ts";
 import * as takePromptModule from "../../agent/participant/take-prompt.ts";
+import { inHouseSeedHandles } from "../../release/baseline.ts";
 
 const repoRoot = join(import.meta.dir, "..", "..", "..");
 
@@ -173,5 +174,23 @@ describe("IN_HOUSE_PERSONAS is gone", () => {
     walk(join(repoRoot, "scripts"));
     walk(join(repoRoot, "backend", "src"));
     expect(hits).toEqual([]);
+  });
+});
+
+// Every in-house seat the migration-maintained source names (swarm_members.in_house,
+// seeded by handle in migration 0149) has a persona file that loads. A seat
+// added to the source without its persona fails here, not at boot on a host.
+describe("every active in-house seat has a persona file", () => {
+  test("each handle the in-house migration seeds loads as a persona", () => {
+    const handles = inHouseSeedHandles();
+    expect(handles.length).toBeGreaterThan(0);
+    for (const handle of handles) {
+      expect(() => loadPersona(handle), handle).not.toThrow();
+    }
+  });
+
+  test("red control: a seeded handle with no persona file fails", () => {
+    const handles = inHouseSeedHandles(`UPDATE swarm_members SET in_house = true WHERE handle IN ('athena', 'no-such-seat');`);
+    expect(() => handles.forEach((h) => loadPersona(h))).toThrow(/no-such-seat/);
   });
 });
