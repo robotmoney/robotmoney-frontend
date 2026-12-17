@@ -1,0 +1,179 @@
+// THE HOUSE SEAT EGRESS PROXY over real sockets (house-swarm-seats-spec.md
+// §5.3, issue 1913). A house seat's container sits on an internal network whose
+// only way out is this proxy (the compose render pins that network); this file
+// drives the proxy itself with local stub upstreams: a stub "API" and a stub
+// standing in for an SDK source host (mapped through `resolveUpstream`, since a
+// test cannot reach the real hosts).
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createServer, request, type Server } from "node:http";
+import { connect } from "node:net";
+import { createEgressProxy, readFetchLog, type EgressConfig, type EgressProxy } from "../../agent/participant/egress-proxy.ts";
+
+let api: Server;
+let source: Server;
+let apiPort = 0;
+let sourcePort = 0;
+let proxy: EgressProxy;
+const seen: { method: string; url: string }[] = [];
+
+function listen(server: Server): Promise<number> {
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as { port: number }).port)));
+}
+
+beforeAll(async () => {
+  api = createServer((req, res) => {
+    seen.push({ method: req.method ?? "", url: req.url ?? "" });
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ stub: "api", path: req.url }));
+  });
+  source = createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.end(`source ${req.url}`);
+  });
+  apiPort = await listen(api);
+  sourcePort = await listen(source);
+  const config: EgressConfig = {
+    apiOrigin: `http://127.0.0.1:${apiPort}`,
+    inferenceHosts: ["inference.test"],
+    seats: { "tok-a": { memberId: "m-a", role: "analyst" }, "tok-j": { memberId: "m-j", role: "judge" } },
+    resolveUpstream: (host, port) =>
+      host === "fred.stlouisfed.org" || host === "inference.test" ? { host: "127.0.0.1", port: sourcePort, tls: false } : { host, port, tls: port === 443 },
+  };
+  proxy = await createEgressProxy(config, 0, "127.0.0.1");
+});
+
+afterAll(async () => {
+  await proxy.close();
+  api.close();
+  source.close();
+});
+
+/** One absolute-form request through the proxy, as an HTTP_PROXY client sends it. */
+function viaProxy(url: string, opts: { user?: string; token?: string; method?: string; body?: string } = {}): Promise<{ status: number; body: string }> {
+  const headers: Record<string, string> = {};
+  if (opts.token !== undefined) headers["proxy-authorization"] = `Basic ${Buffer.from(`${opts.user ?? "participant"}:${opts.token}`).toString("base64")}`;
+  return new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port: proxy.port, method: opts.method ?? "GET", path: url, headers }, (res) => {
+      let body = "";
+      res.on("data", (c) => (body += c));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+    });
+    req.on("error", reject);
+    req.end(opts.body);
+  });
+}
+
+/** A CONNECT, returning the proxy's status line. */
+function connectVia(target: string, user: string, token: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const s = connect(proxy.port, "127.0.0.1", () => {
+      const auth = Buffer.from(`${user}:${token}`).toString("base64");
+      s.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\nProxy-Authorization: Basic ${auth}\r\n\r\n`);
+    });
+    s.once("data", (d) => {
+      resolve(d.toString().split("\r\n")[0]!);
+      s.destroy();
+    });
+    s.on("error", reject);
+  });
+}
+
+const apiUrl = (path: string) => `http://127.0.0.1:${apiPort}${path}`;
+
+describe("house seat egress", () => {
+  test("a request to a host outside the allowlist fails", async () => {
+    expect((await viaProxy("http://example.com/", { user: "run-r1", token: "tok-a" })).status).toBe(403);
+    expect(await connectVia("example.com:443", "run-r1", "tok-a")).toContain("403");
+  });
+
+  test("a GET to an allowlisted API route succeeds", async () => {
+    const r = await viaProxy(apiUrl("/api/swarm/brief?session=s1"), { user: "run-r1", token: "tok-a" });
+    expect(r.status).toBe(200);
+    expect(JSON.parse(r.body)).toEqual({ stub: "api", path: "/api/swarm/brief?session=s1" });
+  });
+
+  test("a POST from the one-shot fails and never reaches the API", async () => {
+    const before = seen.length;
+    const r = await viaProxy(apiUrl("/api/swarm/submit"), { user: "run-r1", token: "tok-a", method: "POST", body: "{}" });
+    expect(r.status).toBe(403);
+    expect(seen.length).toBe(before);
+  });
+
+  test("an analyst reads its own takes and not another member's", async () => {
+    expect((await viaProxy(apiUrl("/api/swarm/members/m-a/takes"), { user: "run-r1", token: "tok-a" })).status).toBe(200);
+    expect((await viaProxy(apiUrl("/api/swarm/members/m-b/takes"), { user: "run-r1", token: "tok-a" })).status).toBe(403);
+  });
+
+  test("a judge seat's read of a score route fails", async () => {
+    expect((await viaProxy(apiUrl("/api/public/analytics/scores"), { user: "run-r2", token: "tok-j" })).status).toBe(403);
+    expect((await viaProxy(apiUrl("/api/public/analytics/reputation"), { user: "run-r2", token: "tok-j" })).status).toBe(403);
+  });
+
+  test("the participant posts to the API through the proxy", async () => {
+    const r = await viaProxy(apiUrl("/api/swarm/submit"), { user: "participant", token: "tok-a", method: "POST", body: "{}" });
+    expect(r.status).toBe(200);
+    expect(seen.at(-1)).toEqual({ method: "POST", url: "/api/swarm/submit" });
+  });
+
+  test("no seat credential answers 407", async () => {
+    expect((await viaProxy(apiUrl("/api/swarm/brief"))).status).toBe(407);
+    expect((await viaProxy(apiUrl("/api/swarm/brief"), { user: "run-r1", token: "wrong" })).status).toBe(407);
+  });
+
+  test("an allowlisted https source is reached (absolute-form and CONNECT)", async () => {
+    const r = await viaProxy("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS3MO", { user: "run-r1", token: "tok-a" });
+    expect(r.status).toBe(200);
+    expect(r.body).toBe("source /graph/fredgraph.csv?id=DGS3MO");
+    expect(await connectVia("inference.test:443", "run-r1", "tok-a")).toContain("200");
+  });
+
+  test("each fetched URL appears in its run's fetch log, and only there", async () => {
+    await viaProxy(apiUrl("/api/dashboards/optimizers?include=backtests"), { user: "run-log1", token: "tok-a" });
+    await viaProxy("https://fred.stlouisfed.org/series/DGS10", { user: "run-log1", token: "tok-a" });
+    await viaProxy("http://example.com/x", { user: "run-log1", token: "tok-a" });
+    await viaProxy(apiUrl("/api/swarm/brief"), { user: "run-log2", token: "tok-a" });
+
+    const log = await readFetchLog(`http://127.0.0.1:${proxy.port}`, "tok-a", "log1");
+    expect(log.urls).toEqual([apiUrl("/api/dashboards/optimizers?include=backtests"), "https://fred.stlouisfed.org/series/DGS10"]);
+    expect(log.refused.map((r) => r.url)).toEqual(["http://example.com/x"]);
+    expect((await readFetchLog(`http://127.0.0.1:${proxy.port}`, "tok-a", "log2")).urls).toEqual([apiUrl("/api/swarm/brief")]);
+    // Another seat's token reads its own (empty) log for the same run id, never this seat's.
+    expect((await readFetchLog(`http://127.0.0.1:${proxy.port}`, "tok-j", "log1")).urls).toEqual([]);
+    expect(proxy.fetchLog("tok-a", "log1").urls.length).toBe(2);
+  });
+
+  test("an unreachable upstream answers 502, never a direct connection", async () => {
+    const dead = await (async () => {
+      const s = createServer();
+      const p = await listen(s);
+      await new Promise<void>((r) => s.close(() => r()));
+      return p;
+    })();
+    const p2 = await createEgressProxy(
+      { apiOrigin: `http://127.0.0.1:${dead}`, inferenceHosts: [], seats: { t: { memberId: "m", role: "analyst" } } },
+      0,
+      "127.0.0.1",
+    );
+    try {
+      const r = await new Promise<number>((resolve, reject) => {
+        const req = request(
+          { host: "127.0.0.1", port: p2.port, path: `http://127.0.0.1:${dead}/api/swarm/brief`, headers: { "proxy-authorization": `Basic ${Buffer.from("run-x:t").toString("base64")}` } },
+          (res) => {
+            res.resume();
+            resolve(res.statusCode ?? 0);
+          },
+        );
+        req.on("error", reject);
+        req.end();
+      });
+      expect(r).toBe(502);
+    } finally {
+      await p2.close();
+    }
+  });
+
+  test("the health path answers without a credential", async () => {
+    const r = await viaProxy("/__egress/health");
+    expect(r.status).toBe(200);
+  });
+});
