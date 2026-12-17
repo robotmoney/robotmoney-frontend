@@ -98,16 +98,20 @@ with no architectural change. Credential kinds and holders are in
 **House seats (planned for v0.14, issue 1912).** The in-house roster grows to
 ten analysts (A1 to A10) and two persona judges (J1, J2) beside the four
 existing seats, all added by migration ([D66](../decisions.md#d66)). Each seat
-has its own Ed25519 identity, its own bearer token and its own OpenCode Zen
-key, and runs a non-Claude model named in its own entry. Each analyst computes
-an analyst SDK constructor inside its participant before it writes, and the
-runner checks the filing locally before it signs. A seat's persona is
-versioned repo data keyed by its handle. Which members count as in-house
-comes from one source the roster migration maintains, in place of today's
-four-handle literal. An in-house seat gains no right a third party lacks: it
-writes only its own signed takes or judgements. The design is the
+is a tool-calling agent with skills, run in the per-take one-shot seam: it
+reads the API and the public archive, rechecks the served regime with the
+analyst SDK, runs and backtests the optimizers, and files its own take.
+Each seat has its own Ed25519 identity, bearer token, OpenCode Zen key and
+model. Its egress is limited to the API, the inference provider and the SDK's
+source hosts; the agent holds no signing key and no bearer, and the runner
+checks the draft before the participant signs. A seat's persona is versioned
+repo data keyed by its handle. Which members count as in-house comes from one
+source the roster migration maintains, in place of today's four-handle
+literal. An in-house seat gains no right a third party lacks: it writes only
+its own signed takes or judgements. The design is the
 [house swarm seats spec](../technical/house-swarm-seats-spec.md), recorded as
-[D103](../decisions.md#d103) (proposed).
+[D104](../decisions.md#d104) (proposed), which supersedes parts of
+[D103](../decisions.md#d103).
 
 ### 9.3 The protocol = two contracts
 
@@ -246,6 +250,16 @@ and records `judged` only as its outcome ([D71](../decisions.md#d71), §9.7).
   re-buckets a past session or changes its receipt. The vault's router weights
   and their governance are a separate path
   ([committee-to-chain](../technical/committee-to-chain.md)) and are unchanged.
+- **Reputation-weighted result (planned for v0.14, [D104](../decisions.md#d104)).**
+  Judges score every final take for honesty, and the published result
+  becomes reputation-weighted for every member: per judge, weight =
+  min(score, (score + reputation) / 2) and portfolio = Σ weight × take
+  weights / Σ weight; the result is the mean of the on-time candidates'
+  portfolios. It is computed at finalize, in the draw's transaction, not at
+  aggregation; the plain mean (`meanTakeWeights`) stays beside it. An applied
+  Update then moves the targets to the weighted result. Until it ships, the
+  rules above stand. Design:
+  [house swarm seats spec §11](../technical/house-swarm-seats-spec.md#11-reputation-and-the-weighted-result).
 - **Recovery.** The scheduler is either provably current (live stream, no
   sequence gap) or rebuilding from a full read; a missed boundary fires once
   on rebuild, never replayed into the past (§§3, 6).
@@ -358,7 +372,11 @@ the GitHub Plan issue owns current task state.
 
 The portfolio allocation remains the deterministic output of
 `meanTakeWeights()`; a judge may explain the result but does not choose or
-rewrite weights. A valid model-authored judgement is a separate, attributable
+rewrite weights. *Planned for v0.14 ([D104](../decisions.md#d104)):* every
+on-time judge also scores each final take for honesty, and the platform, not
+the judge, turns those scores and each pair's reputation into weights; the
+result becomes the mean of the judges' reputation-weighted portfolios. A judge
+still authors no weight, and the weight-like key ban stays. A valid model-authored judgement is a separate, attributable
 record. If judging is unavailable, the session may publish without a judgement;
 the system must never manufacture a template opinion.
 
@@ -406,15 +424,17 @@ any other judge's judgement is refused while `third_party_enabled` is false
 ([smoke-production-spec §6.2](../technical/smoke-production-spec.md#62-standing-participant-containers)).
 
 **Persona judges (planned for v0.14, issue 1912).** Themis and two persona
-judges, J1 and J2, are the three in-house judges. All three enter the D71 draw
-on equal terms. A persona judge's prompt is `JUDGE_PROMPT_TEMPLATE` with that
-judge's persona block after it. It submits the hash of the prompt it actually
-used, so its promptHash differs from Themis's. Its output schema is unchanged:
-rationale, disagreements and release safety, with no weight and no score
-([D42](../decisions.md)). J1 and J2 run on different model families, each
-named in the judge's own entry in place of the shared
-`swarm_judge_config.model`. Details are in
-[house swarm seats spec §7](../technical/house-swarm-seats-spec.md#7-persona-judges).
+judges, J1 and J2, are the three in-house judges, each on a different model
+family. All three enter the D71 draw on equal terms. A persona judge's prompt
+is the current judge template with that judge's persona block after it, and
+it submits the hash of the prompt it used. Under
+[D104](../decisions.md#d104) every judge's answer gains a scores block (one
+honesty score per final take, with signals, evidence and a deduction split),
+so the template's hash moves. A judge may rerun an analyst's SDK numbers and
+regime recheck to test honesty. The drawn answer still supplies the
+rationale, disagreements and release advice (D101). The AC-MODEL-01 judge pin
+becomes a per-seat allowlist. Details are in
+[house swarm seats spec §10](../technical/house-swarm-seats-spec.md#10-judging).
 
 Sessions run in epochs, timed per subject by `system-scheduler`, independent
 of whether this host runs an in-house judge. Sessions have no schedule rows
