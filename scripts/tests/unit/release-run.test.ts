@@ -52,7 +52,7 @@ import { checkAddOnly, loadTemplate, parseReleaseRunbook, releaseBefore, templat
 import { nextRcTag, rcCiProblems, rcStageProblems, rcTagsAt } from "../../release/tag.ts";
 import { checkRunsGhArgs } from "../../release/ci-status.ts";
 import { epochProblems, inFlightCloseProblems, inFlightProblems, inFlightProblemsFor, parseSessionsFlag, paritySweep, paritySweepScheduleProblems, regimeCronProblems } from "../../release/schedule-parity.ts";
-import { baselineProblems, WOULD_CLEAR_SQL } from "../../release/baseline.ts";
+import { baselineProblems, inHouseSeedHandles, inHouseSql, IN_HOUSE_MIGRATION, WOULD_CLEAR_SQL } from "../../release/baseline.ts";
 import { identityProblems } from "../../release/identity-check.ts";
 import { apiVersionBody } from "../../../backend/src/ops/api-version.ts";
 import { buildIdentityJson, resolveBuildIdentity } from "../../../backend/src/ops/build-identity.ts";
@@ -1092,7 +1092,20 @@ describe("baseline and comparison (P07-state-baseline, C18-compare-baseline)", (
     expect(baselineProblems(reconcileLedger(repo.slice(0, 100)), [])).toEqual([]);
     expect(baselineProblems(reconcileLedger([...repo.slice(0, 100), "0999_x.sql"]), []).join()).toContain("0999_x.sql");
     expect(baselineProblems(reconcileLedger(repo.slice(0, 100)), [{ handle: "themis" }]).join()).toContain("themis");
-    expect(WOULD_CLEAR_SQL).toContain("m.handle <> ALL (ARRAY['athena','noop-analyst','robot-money','themis'])");
+    // Issue 1913: in-house is the one migration-maintained source, never a list in the baseline.
+    expect(baselineProblems(reconcileLedger(repo.slice(0, 100)), [{ handle: "new-house-seat", in_house: true }]).join()).toContain("new-house-seat");
+    expect(baselineProblems(reconcileLedger(repo.slice(0, 100)), [{ handle: "outsider", in_house: false }])).toEqual([]);
+    expect(WOULD_CLEAR_SQL).toContain(`NOT ${inHouseSql()}`);
+    expect(WOULD_CLEAR_SQL).toContain("to_jsonb(m)->>'in_house'");
+  });
+  test("the baseline's in-house seed is read off the migration that writes swarm_members.in_house (issue 1913)", () => {
+    expect(inHouseSeedHandles()).toEqual(["athena", "noop-analyst", "robot-money", "themis"]);
+    const migration = readFileSync(join(import.meta.dir, "..", "..", "..", "backend", "migrations", IN_HOUSE_MIGRATION), "utf8");
+    expect(migration).toContain("ADD COLUMN IF NOT EXISTS in_house boolean NOT NULL DEFAULT false");
+    expect(() => inHouseSeedHandles("-- no seed here")).toThrow("seed clause");
+    // No file under scripts/release spells the four handles as a list any more.
+    const baselineSource = readFileSync(join(import.meta.dir, "..", "..", "release", "baseline.ts"), "utf8");
+    expect(baselineSource).not.toContain('"athena", "noop-analyst"');
   });
 });
 
