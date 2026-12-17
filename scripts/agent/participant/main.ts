@@ -977,7 +977,8 @@ export async function runParticipant(
       + `serverMemberId=${diagnostic.serverMemberId ?? "none"} expected=${config.memberId}`,
     );
   }
-  await loops.judge({ ...judgeConfig, spendCap: options.spendCap !== undefined ? options.spendCap : await spendCapFor(config) }, signal);
+  judgeConfig.spendCap = options.spendCap !== undefined ? options.spendCap : await spendCapFor(config);
+  await loops.judge(judgeConfig, signal);
   return "judge";
 }
 

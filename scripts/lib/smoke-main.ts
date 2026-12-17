@@ -110,7 +110,7 @@ import {
   fetchMemberRoles,
   listRunningParticipants,
   participantContainerIds,
-  refusedParticipantsMessage,
+  dropRefusedParticipants,
   renderParticipantServices,
   resolveParticipantImage,
   summarizeParticipantApply,
@@ -1200,18 +1200,9 @@ async function reconcileParticipants(apiUrl: string): Promise<ParticipantsReconc
     apiUrl: "http://api:8787",
     inference: { wireId: model.startsWith(ZEN_PREFIX) ? model.slice(ZEN_PREFIX.length) : model, baseUrl: ZEN_API_BASE_URL },
     image: apiImage,
-    // A harness seat's skills, bind-mounted read-only (issue 1913).
     skillsRoot: join(repoRoot, "frontend", "public", "skills"),
   });
-  // Entries that break the family spread (D104 item 8) are not rendered; the
-  // rest are. A running container of a refused entry is stopped with the plan.
-  if (rendered.refused.length > 0) {
-    log(`participants: ERROR ${refusedParticipantsMessage(rendered.refused)}`);
-    const refusedKeys = new Set(rendered.refused.map((r) => `${r.kind}:${r.name}`));
-    planned.stop.push(...running.filter((r) => refusedKeys.has(`${r.kind}:${r.name}`) && !planned.stop.some((p) => p.containerName === r.containerName)));
-    planned.start = planned.start.filter((e) => !refusedKeys.has(`${e.kind}:${e.name}`));
-    planned.keep = planned.keep.filter((e) => !refusedKeys.has(`${e.kind}:${e.name}`));
-  }
+  dropRefusedParticipants(planned, running, rendered.refused, log);
   writeParticipantFiles(rendered, envDir, overlay);
   // `compose up` covers the kept services too, and compose recreates one whose
   // image or env file changed. The container ids before and after tell a kept
