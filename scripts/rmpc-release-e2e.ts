@@ -260,7 +260,8 @@ async function main(): Promise<void> {
 
   // ── Independent readback + signature re-verification ───────────────────────
   const sessionPath = routePath(ROUTES.swarm.session, { date: TODAY, subject: SUBJECT_ID });
-  const sessionRes = await fetch(`${BACKEND_URL}${sessionPath}`);
+  // The session is still collecting, so only the author's own bearer reads its take in full (issue 1921).
+  const sessionRes = await fetch(`${BACKEND_URL}${sessionPath}`, { headers: { Authorization: `Bearer ${memberToken}` } });
   const sessionBody = await readJson(sessionRes);
   if (sessionRes.status !== 200) fail(`GET ${sessionPath} → ${sessionRes.status}: ${JSON.stringify(sessionBody)}`);
   const take = (sessionBody.takes ?? []).find((t: any) => t.memberId === memberId);

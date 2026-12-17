@@ -56,9 +56,10 @@ const API_STARTED = "2026-12-15T10:00:00.000Z";
 const apiDocker = (more: Partial<Record<string, DockerAnswer>> = {}) => ({ ps: ok("abc123\n"), inspect: ok(`${API_STARTED}\n`), ...more });
 
 describe("Q38-api-contract/C26-api-contract", () => {
-  test("the expected contract is contract/package.json on this branch (the QA tip carries it to the release commit)", () => {
-    const pkg = JSON.parse(readFileSync(join(repoRoot, "contract", "package.json"), "utf8")) as { version: string };
-    expect(EXPECTED_CONTRACT).toBe(pkg.version);
+  test("the expected contract is the one contract/package.json carried at v0.13.1", () => {
+    // On main, contract/package.json has moved past v0.13.1 (issue 1921), so the check is
+    // pinned to the version the v0.13.1 release commit shipped, not compared with the live file.
+    expect(EXPECTED_CONTRACT).toBe("0.5.26");
   });
   test("exit 0: this release's contract and the release commit", async () => {
     const r = await apiContract(ctxOf({ commit: SHA, http: { "/api/version": json({ api: EXPECTED_CONTRACT, commit: SHA }) } }));
