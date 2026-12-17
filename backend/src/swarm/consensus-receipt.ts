@@ -28,6 +28,7 @@
 import {
   RECEIPT_CANONICAL_BUCKET_ORDER,
   RECEIPT_SCHEMA_VERSION,
+  RECEIPT_SCHEMA_VERSION_1_1,
   RECEIPT_STANCE_KEYS,
   bucketSharesToBps,
   canonicalizeReceipt,
@@ -43,6 +44,7 @@ import {
 // not silently keep reproducing an older document's bytes.
 import spec from "@robotmoney/contract/fixtures/consensus-receipt.canonicalization.json" with { type: "json" };
 import publishedSchema from "@robotmoney/contract/fixtures/consensus-receipt.schema.json" with { type: "json" };
+import publishedSchema11 from "@robotmoney/contract/fixtures/consensus-receipt.schema-1.1.json" with { type: "json" };
 
 // The published schema 1.0 enumerates the pre-Hard-Assets bucket list. A receipt for
 // a session on or after the framework asOf carries `hard_assets`, so the one enum is
@@ -57,6 +59,20 @@ const schema = JSON.parse(
 if (JSON.stringify(schema) === JSON.stringify(publishedSchema)) {
   throw new Error("consensus-receipt: the published schema's bucket enum was not found, so hard_assets cannot be admitted");
 }
+// Schema 1.1 (issue 1839, D104), widened the same way.
+const schema11 = JSON.parse(
+  JSON.stringify(publishedSchema11).replace(
+    '["agent_tokens","conservative_defi_yield","protocol_tokens","real_world_assets"]',
+    '["agent_tokens","conservative_defi_yield","hard_assets","protocol_tokens","real_world_assets"]',
+  ),
+) as typeof publishedSchema11;
+if (JSON.stringify(schema11) === JSON.stringify(publishedSchema11)) {
+  throw new Error("consensus-receipt: the 1.1 schema's bucket enum was not found, so hard_assets cannot be admitted");
+}
+// The rules for a receipt's own version: 1.1 differs from the published 1.0
+// document only in its version (the separator, newline and orders are 1.0's).
+const schemaFor = (version: unknown) => (version === RECEIPT_SCHEMA_VERSION_1_1 ? schema11 : schema);
+const specFor = (version: unknown) => (version === RECEIPT_SCHEMA_VERSION_1_1 ? { ...spec, schema_version: RECEIPT_SCHEMA_VERSION_1_1 } : spec);
 
 // THE RECEIPT STATEMENTS ARE REGISTERED (smoke-production-spec.md §7.1), all on
 // the api's `rm_app` credential. Publishing is reached from the admin route,
@@ -229,6 +245,24 @@ export interface ConsensusReceiptAssemblyInput {
    */
   bucket_order?: readonly string[];
   analysts: ConsensusReceiptAnalystInput[];
+  /**
+   * The session's frozen weighted result (issue 1839, D104). Present, the
+   * receipt is schema 1.1 and carries the rule, the plain mean and every
+   * judge's scores, reputations, take weights and portfolio; `weights` is then
+   * the published result. Absent (a session published before it), 1.0.
+   */
+  scoring?: {
+    rule: string;
+    no_portfolio: boolean;
+    plain_mean: { bucket: string; weight: number }[] | null;
+    judges: {
+      judgement_id: number;
+      member_id: string;
+      scored: boolean;
+      takes: { member_id: string; confidence_e8: number; reputation_before_e8: number; take_weight_e8: number }[];
+      portfolio: { bucket: string; weight: number }[] | null;
+    }[];
+  } | null;
 }
 
 export interface AssembledConsensusReceipt {
@@ -508,7 +542,7 @@ export function assembleConsensusReceipt(input: ConsensusReceiptAssemblyInput): 
   const active = input.active_members;
 
   const receipt: Record<string, unknown> = {
-    schema_version: RECEIPT_SCHEMA_VERSION,
+    schema_version: input.scoring ? RECEIPT_SCHEMA_VERSION_1_1 : RECEIPT_SCHEMA_VERSION,
     // Lowercased before validation: a UUID's uppercase form is the same
     // identifier and different canonical bytes.
     session_id: String(input.session_id).toLowerCase(),
@@ -583,22 +617,38 @@ export function assembleConsensusReceipt(input: ConsensusReceiptAssemblyInput): 
   // OMITTED ENTIRELY when absent — a judged-but-unweighted receipt is legal and
   // byte-stable, and `weights` is the only optional field in 1.0.
   if (input.weights != null) receipt.weights = toBps(input.weights, bucketOrder);
+  // 1.1: the weighted result's inputs, appended after every 1.0 field.
+  if (input.scoring) {
+    receipt.consensus_rule = input.scoring.rule;
+    receipt.no_portfolio = input.scoring.no_portfolio;
+    if (input.scoring.plain_mean != null) receipt.plain_mean = toBps(input.scoring.plain_mean, bucketOrder);
+    receipt.scoring = input.scoring.judges.map((j) => ({
+      judgement_id: Number(j.judgement_id),
+      member_id: j.member_id,
+      scored: j.scored,
+      takes: j.takes.map((t) => ({
+        member_id: t.member_id, confidence_e8: t.confidence_e8, reputation_before_e8: t.reputation_before_e8, take_weight_e8: t.take_weight_e8,
+      })),
+      ...(j.portfolio ? { portfolio_bps: toBps(j.portfolio, bucketOrder) } : {}),
+    }));
+  }
 
   // ── VALIDATE, RECOMPUTE, THEN CANONICALIZE ───────────────────────────────
   // The spec is passed WHOLE (it is the published document, not a hand-built
   // object): a partial spec is refused by design, because completing one from
   // this repo's pin would mix two authorities in one artifact.
-  const structural = validateReceipt(receipt, schema);
+  const version = receipt.schema_version;
+  const structural = validateReceipt(receipt, schemaFor(version));
   if (structural.length > 0) {
-    throw new ConsensusReceiptRefusal("schema_invalid", "the assembled receipt does not validate against schema 1.0", structural);
+    throw new ConsensusReceiptRefusal("schema_invalid", `the assembled receipt does not validate against schema ${String(version)}`, structural);
   }
-  const semantic = receiptSemanticErrors(receipt as never, { ...spec, canonical_bucket_order: bucketOrder } as never);
+  const semantic = receiptSemanticErrors(receipt as never, { ...specFor(version), canonical_bucket_order: bucketOrder } as never);
   if (semantic.length > 0) {
     throw new ConsensusReceiptRefusal("semantics_invalid", "the assembled receipt fails a recomputable invariant", semantic);
   }
   let canonicalBytes: string;
   try {
-    canonicalBytes = canonicalizeReceipt(receipt as never, spec as never);
+    canonicalBytes = canonicalizeReceipt(receipt as never, specFor(version) as never);
   } catch (e) {
     throw new ConsensusReceiptRefusal("canonicalization_failed", e instanceof Error ? e.message : String(e));
   }
@@ -1076,7 +1126,26 @@ export async function loadAssemblyInput(
     weights: (rec.weights as { bucket: string; weight: number }[] | undefined) ?? null,
     bucket_order: bucketOrder,
     analysts,
+    // The frozen weighted result (issue 1839), when finalize wrote one: the
+    // receipt is then 1.1 and a stranger recomputes the result from it.
+    scoring: await frozenScoring(sessionId),
   };
+}
+
+const readFrozenScoring = registerQuery({
+  role: "rm_app",
+  object: "swarm_session_weighted_consensus",
+  privileges: ["SELECT"],
+  site: "src/swarm/consensus-receipt:loadAssemblyInput.scoring",
+  purpose: "Read a published session's frozen weighted result into its 1.1 consensus receipt (issue 1839).",
+  callers: ["src/api/routes/swarm-admin"],
+  probe: { statement: "SELECT rule, no_portfolio, plain_mean, judges FROM swarm_session_weighted_consensus WHERE session_id = $1", params: ["00000000-0000-0000-0000-000000000000"] },
+});
+
+async function frozenScoring(sessionId: string): Promise<ConsensusReceiptAssemblyInput["scoring"]> {
+  const [row] = await on(sql, readFrozenScoring)<{ rule: string; no_portfolio: boolean; plain_mean: { bucket: string; weight: number }[] | null; judges: NonNullable<ConsensusReceiptAssemblyInput["scoring"]>["judges"] }>`
+    SELECT rule, no_portfolio, plain_mean, judges FROM swarm_session_weighted_consensus WHERE session_id = ${sessionId}`;
+  return row ? { rule: row.rule, no_portfolio: row.no_portfolio, plain_mean: row.plain_mean, judges: row.judges } : null;
 }
 
 export interface StoredConsensusReceipt {
@@ -1104,7 +1173,7 @@ export async function publishConsensusReceipt(sessionId: string, now: Date = new
   await on(sql, insertReceipt)`
     INSERT INTO swarm_consensus_receipts
       (session_id, subject_id, schema_version, judgement_id, session_version, receipt, canonical_bytes)
-    VALUES (${sessionId}, ${input.subject_id}, ${RECEIPT_SCHEMA_VERSION}, ${input.judgementId},
+    VALUES (${sessionId}, ${input.subject_id}, ${String(receipt.schema_version)}, ${input.judgementId},
             ${input.sessionVersion}, ${sql.json(receipt as never)}, ${canonicalBytes})
     ON CONFLICT (session_id) DO NOTHING`;
   const stored = await readStoredReceipt(sessionId);
@@ -1184,13 +1253,14 @@ export async function verifyAssembledReceipt(
   }
   if (signatures.length === 0) reasons.push("the receipt carries no analyst signatures");
 
-  const structural = validateReceipt(receipt, schema);
+  const version = receipt.schema_version;
+  const structural = validateReceipt(receipt, schemaFor(version));
   for (const error of structural) reasons.push(`schema: ${error}`);
   if (structural.length === 0) {
-    for (const error of receiptSemanticErrors(receipt as never, spec as never, { frameworkAsOf: await frameworkAsOf() })) reasons.push(`invariant: ${error}`);
+    for (const error of receiptSemanticErrors(receipt as never, specFor(version) as never, { frameworkAsOf: await frameworkAsOf() })) reasons.push(`invariant: ${error}`);
     let rebuilt: string | null = null;
     try {
-      rebuilt = canonicalizeReceipt(receipt as never, spec as never);
+      rebuilt = canonicalizeReceipt(receipt as never, specFor(version) as never);
     } catch (e) {
       reasons.push(`canonicalization: ${e instanceof Error ? e.message : String(e)}`);
     }

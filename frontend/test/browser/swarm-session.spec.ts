@@ -1180,7 +1180,7 @@ const served = (asOf: string, cdy: number, crypto: number, rwa: number, sessionI
 ] });
 async function mockPair(page: Page, opts: { cur?: unknown; prev?: unknown; gate?: Promise<void>; alone?: boolean; listWeights?: boolean; wide?: boolean;
   gap?: "null" | "unknown"; next?: boolean; allocation?: unknown; v0?: boolean; date?: string; seen?: string[]; regime?: string; names?: Record<string, string>;
-  listGate?: Promise<void>; prevArchived?: boolean; rationale?: string; rs?: unknown; held?: unknown; viewSwing?: unknown } = {}) {
+  listGate?: Promise<void>; prevArchived?: boolean; rationale?: string; rs?: unknown; held?: unknown; viewSwing?: unknown; scoring?: unknown } = {}) {
   const nm = (id: string, name: string) => opts.names?.[id] ?? name;
   const curDate = opts.date ?? "2026-11-30";
   await page.route("**/api/**", async (route) => {
@@ -1196,6 +1196,7 @@ async function mockPair(page: Page, opts: { cur?: unknown; prev?: unknown; gate?
       const session = weightSession(CUR, curDate, opts.held ? null : opts.cur ?? w3(0.6, 0.1, 0.3), opts.rs);
       if (opts.held) (session.swarmRecommendation as Record<string, unknown>).held = opts.held;
       if (opts.viewSwing !== undefined) (session as Record<string, unknown>).viewSwing = opts.viewSwing;
+      if (opts.scoring !== undefined) (session as Record<string, unknown>).scoring = opts.scoring;
       if (opts.rationale) (session.swarmRecommendation as { rationale: string }).rationale = opts.rationale;
       if (opts.v0) {
         const { quorum: _q, stances: _s, release_safety: _r, judge: _j, ...rest } = session.swarmRecommendation as Record<string, unknown>;
@@ -1785,4 +1786,48 @@ test("a held session reads its served count and carries no advice", async ({ pag
   await expect(panel.locator(".rr-note")).toContainText(["Held: 2 of 3 signed views."]);
   await expect(panel.locator('[data-k="Judge advised"] dd')).toHaveText("–");
   await expect(panel.locator('[data-k="Current weights"] dd')).toHaveText("Unchanged");
+});
+
+// The judges' scores (issue 1839, D104): each judge's honesty score of each
+// view side by side, the trust and weight each view carried under that judge,
+// each judge's portfolio, and the plain mean beside the weighted result.
+const SCORING = {
+  rule: "reputation-weighted-v1", noPortfolio: false, held: false,
+  plainMean: w3(0.6, 0.1, 0.3), result: w3(0.63, 0.07, 0.3),
+  judges: [
+    { judgementId: 7, memberId: "themis", scored: true, portfolio: w3(0.62, 0.08, 0.3), takes: [
+      { memberId: "a", confidence: 1, deductions: { honesty: 0, soundness: 0 }, signals: [], evidence: "", figure: null, reputationBefore: 1, takeWeight: 1 },
+      { memberId: "b", confidence: 0.5, deductions: { honesty: 0.5, soundness: 0 }, signals: ["reasoning does not support the weights"], evidence: "argues risk-off, holds the most risk-on", figure: null, reputationBefore: 0.75, takeWeight: 0.5 },
+    ] },
+    { judgementId: 9, memberId: "b", scored: true, portfolio: null, takes: [
+      { memberId: "a", confidence: 0, deductions: { honesty: 0.8, soundness: 0.2 }, signals: ["invented sources or numbers"], evidence: "cites a report that does not exist", figure: "sharpe -0.4", reputationBefore: 1, takeWeight: 0 },
+    ] },
+  ],
+};
+
+test("the session page shows each judge's scores, the trust and weight per view, each judge's portfolio, and the plain mean beside the weighted result", async ({ page }) => {
+  await mockPair(page, { cur: w3(0.63, 0.07, 0.3), scoring: SCORING });
+  await page.goto(`/swarm/sessions/${CUR}`);
+  const sec = page.locator("#scoring");
+  await expect(sec.locator("#scoring-h")).toHaveText("How the judges scored each view");
+  await expect(sec.locator("[data-scoring-rule]")).toContainText("Each judge scored every view for honesty.");
+  await expect(sec.locator('[data-scoring-mix] tr[data-bucket="conservative_defi_yield"] td')).toHaveText(["60.0%", "63.0%"]);
+  await expect(sec.locator('[data-scoring-mix] tr[data-bucket="protocol_tokens"] td')).toHaveText(["10.0%", "7.0%"]);
+  const themis = sec.locator('[data-judge="themis"]');
+  await expect(themis.locator(".rr-subhead__h")).toHaveText("Scored by Themis");
+  await expect(themis.locator('tr[data-take="a"] td')).toHaveText(["1.00", "1.00", "1.00", "–"]);
+  await expect(themis.locator('tr[data-take="b"] td')).toHaveText(["0.50", "0.75", "0.50", "reasoning does not support the weights. argues risk-off, holds the most risk-on"]);
+  await expect(themis.locator('tr[data-take="b"] th')).toHaveText("Bo");
+  await expect(themis.locator("[data-portfolio]")).toContainText("62.0%");
+  const second = sec.locator('[data-judge="b"]');
+  await expect(second.locator('tr[data-take="a"] td[data-c="why"]')).toHaveText("invented sources or numbers. cites a report that does not exist. sharpe -0.4");
+  await expect(second.locator("[data-portfolio]")).toHaveText("No portfolio: this judge gave every view a weight of 0.");
+  await expect(page.locator("body")).not.toContainText("[object Object]");
+});
+
+test("a session with no frozen scores shows no scoring section", async ({ page }) => {
+  await mockPair(page);
+  await page.goto(`/swarm/sessions/${CUR}`);
+  await expect(viewsTable(page).locator("tbody tr").first()).toBeVisible();
+  await expect(page.locator("#scoring")).toHaveCount(0);
 });

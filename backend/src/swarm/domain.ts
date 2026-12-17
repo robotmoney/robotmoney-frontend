@@ -72,7 +72,7 @@ import {
 // The reputation-weighted result's one author (issue 1839, D104): defined in
 // weighted-consensus.ts, named here beside meanTakeWeights, the plain mean it
 // is published beside. That module reads this one only at call time.
-import { judgeScoresToday, recordJudgeScores } from "./weighted-consensus.ts";
+import { judgeScoresToday, recordJudgeScores, sessionScoring } from "./weighted-consensus.ts";
 import { loadJudgingInputs } from "./judging-inputs.ts";
 export { weightedConsensus } from "./weighted-consensus.ts";
 // Pure canonicalization shared with the #977/#978 analytics ledgers — no DB
@@ -1261,6 +1261,9 @@ async function withTakes(s: Record<string, unknown>, viewerMemberId: string | nu
       session.stillToFile = seats.filter((seat) => !filed.has(seat.member_id)).map(({ handle, name }) => ({ handle, name }));
     }
   }
+  // Issue 1839: the scores, reputations, take weights and portfolios behind a
+  // published session's result, as finalize froze them.
+  if (s.state === "published") session.scoring = await sessionScoring(String(s.id));
   const sealed = s.state === "collecting" && await sessionStillCollecting(s.id as string);
   return { session, takes: await Promise.all(takes.map(async (t: any) => sealUnlessReadable(await toVerifiedTake(t), sealed, viewerMemberId))) };
 }

@@ -17,6 +17,7 @@
 // only way "validated against real traffic" means anything. The guard test
 // asserts the absence of INSERT/UPDATE/DELETE in this file rather than trusting
 // this paragraph.
+import { replayWeightedResult } from "./weighted-consensus.ts";
 import { STANCES } from "@robotmoney/contract";
 import { sql } from "../db/client.ts";
 import { on, registerQuery } from "../db/registry.ts";
@@ -205,6 +206,8 @@ export interface JudgeReplayResult {
   /** `meanTakeWeights()` recomputed now, over the session's current frozen take set. */
   weightsRederived: { bucket: string; weight: number }[] | null;
   weightsVerdict: WeightsVerdict;
+  /** The rule the recomputation followed: the weighted result for a session frozen under it, else the plain mean. */
+  weightsRule: "reputation-weighted-v1" | "plain-mean-v1";
   /** Convenience: `weightsVerdict !== "mismatch"`. */
   weightsReproducible: boolean;
 
@@ -341,7 +344,12 @@ export async function replaySessionJudge(
   const weightsBefore = rec.weights ?? null;
 
   // ── 1. Reproducibility. The stored vector against the derivation, NOW.
-  const rederived = meanTakeWeights(frozen.takes) ?? null;
+  // A session finalize froze under reputation-weighted-v1 (issue 1839, D104)
+  // published the weighted result: it is recomputed from the stored scores and
+  // the folded reputations. Every older session, and every plain-mean-v1
+  // session, published the plain mean.
+  const weighted = await replayWeightedResult(sessionId);
+  const rederived = weighted ? (weighted.held ? null : weighted.result) : meanTakeWeights(frozen.takes) ?? null;
   const storedCanonical = canonicalWeights(weightsBefore);
   const rederivedCanonical = canonicalWeights(rederived);
   // WHEN THERE IS NOTHING TO REPRODUCE, SAY SO — do not report it as a defect.
@@ -453,6 +461,7 @@ export async function replaySessionJudge(
     weightsStored: (weightsBefore as { bucket: string; weight: number }[] | null) ?? null,
     weightsRederived: rederived,
     weightsVerdict,
+    weightsRule: weighted ? "reputation-weighted-v1" : "plain-mean-v1",
     weightsReproducible: weightsVerdict !== "mismatch",
     weightsBefore,
     weightsAfter,

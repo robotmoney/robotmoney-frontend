@@ -281,24 +281,7 @@ export async function weightedConsensus(
     rule = CONSENSUS_RULE_PLAIN;
     result = plainMean;
   } else {
-    const frozen = await loadFrozenTakeSet(sessionId, tx);
-    const takes = (frozen?.takes ?? []).map((t: any) => ({ member_id: String(t.member_id), weights: t.payload?.weights ?? null }));
-    const ids = [...opts.candidateJudgementIds];
-    const candidates = await on(tx, readCandidates)<{ id: string; judged_by_member_id: string }>`
-      SELECT id, judged_by_member_id FROM swarm_session_judgements WHERE id = ANY (${ids}::bigint[]) ORDER BY id`;
-    const scoreRows = await on(tx, readScores)<{ judgement_id: string; member_id: string; confidence: number }>`
-      SELECT judgement_id, member_id, confidence, honesty, soundness, signals, evidence, figure FROM swarm_judgement_scores WHERE judgement_id = ANY (${ids}::bigint[]) ORDER BY judgement_id, member_id`;
-    const byJudgement = new Map<string, { member_id: string; confidence: number }[]>();
-    for (const r of scoreRows) {
-      const list = byJudgement.get(String(r.judgement_id)) ?? [];
-      list.push({ member_id: r.member_id, confidence: Number(r.confidence) });
-      byJudgement.set(String(r.judgement_id), list);
-    }
-    const computed = computeWeightedConsensus({
-      takes,
-      judges: candidates.map((c) => ({ judgement_id: Number(c.id), member_id: c.judged_by_member_id, scores: byJudgement.get(String(c.id)) ?? null })),
-      reputationBefore: await reputationBefore(tx, sessionId),
-    });
+    const computed = await computeFromStore(tx, sessionId, opts.candidateJudgementIds);
     rule = computed.rule;
     judges = computed.judges;
     if (computed.rule === CONSENSUS_RULE_WEIGHTED) {
@@ -336,6 +319,61 @@ export async function weightedConsensus(
               ${noPortfolio}, ${held !== null})`;
   }
   return { rule, result: published, plainMean, noPortfolio, held, judges };
+}
+
+/**
+ * The computation over what is stored: the session's frozen takes, its
+ * candidates' stored scores and each pair's reputation folded from every
+ * other published session. Read only. Shared by the writer above and the
+ * replay audit, so the two can never compute the result two ways.
+ */
+async function computeFromStore(h: DbHandle, sessionId: string, candidateJudgementIds: readonly number[]) {
+  const frozen = await loadFrozenTakeSet(sessionId, h);
+  const takes = (frozen?.takes ?? []).map((t: any) => ({ member_id: String(t.member_id), weights: t.payload?.weights ?? null }));
+  const ids = [...candidateJudgementIds];
+  const candidates = await on(h, readCandidates)<{ id: string; judged_by_member_id: string }>`
+    SELECT id, judged_by_member_id FROM swarm_session_judgements WHERE id = ANY (${ids}::bigint[]) ORDER BY id`;
+  const scoreRows = await on(h, readScores)<{ judgement_id: string; member_id: string; confidence: number }>`
+    SELECT judgement_id, member_id, confidence, honesty, soundness, signals, evidence, figure FROM swarm_judgement_scores WHERE judgement_id = ANY (${ids}::bigint[]) ORDER BY judgement_id, member_id`;
+  const byJudgement = new Map<string, { member_id: string; confidence: number }[]>();
+  for (const r of scoreRows) {
+    const list = byJudgement.get(String(r.judgement_id)) ?? [];
+    list.push({ member_id: r.member_id, confidence: Number(r.confidence) });
+    byJudgement.set(String(r.judgement_id), list);
+  }
+  return computeWeightedConsensus({
+    takes,
+    judges: candidates.map((c) => ({ judgement_id: Number(c.id), member_id: c.judged_by_member_id, scores: byJudgement.get(String(c.id)) ?? null })),
+    reputationBefore: await reputationBefore(h, sessionId),
+  });
+}
+
+const readFrozenForReplay = registerQuery({
+  role: "rm_app",
+  object: "swarm_session_weighted_consensus",
+  privileges: ["SELECT"],
+  site: "src/swarm/weighted-consensus:replayWeightedResult.frozen",
+  purpose: "Read a published session's frozen rule and candidates for the read-only replay audit (issue 1839).",
+  callers: [ADMIN_ROUTE],
+  probe: { statement: "SELECT rule, candidate_judgement_ids, held FROM swarm_session_weighted_consensus WHERE session_id = $1", params: [SAMPLE_UUID] },
+});
+
+/**
+ * THE REPLAY'S RECOMPUTATION (read only). For a session finalize froze under
+ * reputation-weighted-v1: the result recomputed from the stored scores and the
+ * folded reputations. Null for a session with no frozen record (published
+ * before issue 1839) or frozen under plain-mean-v1, whose published vector is
+ * the plain mean.
+ */
+export async function replayWeightedResult(
+  sessionId: string,
+  h: DbHandle = sql,
+): Promise<{ rule: ConsensusRule; result: ShareEntry[] | null; held: boolean } | null> {
+  const [row] = await on(h, readFrozenForReplay)<{ rule: ConsensusRule; candidate_judgement_ids: (string | number)[]; held: boolean }>`
+    SELECT rule, candidate_judgement_ids, held FROM swarm_session_weighted_consensus WHERE session_id = ${sessionId}`;
+  if (!row || row.rule !== CONSENSUS_RULE_WEIGHTED) return null;
+  const computed = await computeFromStore(h, sessionId, (row.candidate_judgement_ids ?? []).map(Number));
+  return { rule: row.rule, result: computed.result, held: row.held };
 }
 
 // ── The session read ────────────────────────────────────────────────────────
