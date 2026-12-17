@@ -59,13 +59,22 @@ import {
   DIGEST_SCHEME,
   findWeightLikeKey,
   inputsDigest,
+  JUDGE_SCORES_REQUIRED_FROM,
   JudgeResponseError,
   noDrops,
   parseJudgeResponse,
   type JudgeInput,
   type JudgeOpinion,
+  type JudgeScore,
   type JudgeTake,
+  type JudgingInputs,
 } from "./judge.ts";
+// The reputation-weighted result's one author (issue 1839, D104): defined in
+// weighted-consensus.ts, named here beside meanTakeWeights, the plain mean it
+// is published beside. That module reads this one only at call time.
+import { judgeScoresToday, recordJudgeScores } from "./weighted-consensus.ts";
+import { loadJudgingInputs } from "./judging-inputs.ts";
+export { weightedConsensus } from "./weighted-consensus.ts";
 // Pure canonicalization shared with the #977/#978 analytics ledgers — no DB
 // import, so pulling it in here carries no cycle risk. Every brief revision's
 // body is hashed the SAME way an analytics report/output snapshot is, so "the
@@ -4087,6 +4096,7 @@ export const JUDGE_INPUT_FIELDS: Readonly<Record<string, InputFieldSpec>> = Obje
   byStance: { source: "swarm_sessions.swarm_recommendation", asOf: "Aggregated at close", cutAtSessionDate: true },
   meanConfidence: { source: "swarm_sessions.swarm_recommendation", asOf: "Aggregated at close", cutAtSessionDate: true },
   regimeSummary: { source: "swarm_sessions.regime_summary", asOf: "Stored when the session aggregated", cutAtSessionDate: true },
+  judgingInputs: { source: "swarm_sessions.swarm_recommendation.judging_inputs (flags, SDK backtests of each mix)", asOf: "Aggregated at close; prices cut at the session date", cutAtSessionDate: true },
 });
 
 /**
@@ -5442,6 +5452,7 @@ export async function judgeInputFromFrozen(
     byStance: (rec.stances as Record<string, number>) ?? {},
     meanConfidence: typeof rec.meanConfidence === "number" ? rec.meanConfidence : null,
     regimeSummary: (s.regime_summary as JudgeInput["regimeSummary"]) ?? null,
+    judgingInputs: (rec.judging_inputs as JudgingInputs | undefined) ?? null,
   };
 }
 
@@ -5592,6 +5603,12 @@ export async function aggregateSession(sessionId: string) {
   };
   if (rationale) rec.rationale = rationale;
   if (weights) rec.weights = weights;
+  // THE JUDGING INPUTS (issue 1839, derivation-v3): each take's mechanical
+  // flags and soundness figures, and equal weight's, computed once here so
+  // every judge reads, and every digest pins, the same numbers.
+  if (recType === "bucket_weights") {
+    rec.judging_inputs = await loadJudgingInputs(sql, sessionDate, await bucketOrderForSession(sessionDate), takes);
+  }
 
   const synthesis = authoredTakes.length
     ? buildSynthesis(subjectLabel, activeMembers.length, submittedCount, participation, byStance, disagreements[0]?.topic)
@@ -7040,9 +7057,10 @@ export async function submitJudgement(
 
     // ── THE ANSWER PARSES, OR THERE IS NO JUDGEMENT ─────────────────────────
     const drops = noDrops();
+    const scored: { scores: JudgeScore[] | null } = { scores: null };
     let parsed: JudgeOpinion;
     try {
-      parsed = parseJudgeResponse(opinion, judged, drops);
+      parsed = parseJudgeResponse(opinion, judged, drops, scored);
     } catch (err) {
       if (err instanceof JudgeResponseError) return refuseSubmission(422, `judgement_refused:${err.reason}`);
       throw err;
@@ -7065,6 +7083,13 @@ export async function submitJudgement(
       SELECT (judging_deadline_at IS NOT NULL AND ${present}::text::timestamptz > judging_deadline_at) AS past_deadline
         FROM swarm_sessions WHERE id = ${sessionId}`;
     session.past_deadline = clock?.past_deadline === true;
+
+    // THE SCORES GRACE (issue 1839, D104). Before JUDGE_SCORES_REQUIRED_FROM an
+    // answer with no scores block is accepted and drawable and adds no
+    // portfolio; from it, the answer is refused and nothing is written.
+    if (scored.scores === null && judgeScoresToday(present) >= JUDGE_SCORES_REQUIRED_FROM) {
+      return refuseSubmission(422, "judgement_refused:scores_missing");
+    }
 
     // AN ANSWER ONLY RECORDS EVIDENCE (D71). It never reaches the session's
     // record, records no consensus and writes no event; the draw after the
@@ -7096,6 +7121,8 @@ export async function submitJudgement(
               ${usage?.totalTokens ?? null}, ${usage?.costUsd ?? null}, ${present}::text::timestamptz)
       RETURNING id`;
     const judgementId = Number(row.id);
+    // The judge's scores, beside the judgement, in this transaction (issue 1839).
+    if (scored.scores) await recordJudgeScores(tx, judgementId, sessionId, scored.scores);
     // The signature is kept beside the row it authorizes, so "which key signed
     // this judgement, over which nonce" is answerable after the fact.
     await on(tx, judgeAudit)`INSERT INTO audit_log (actor, action, scope) VALUES (${memberId}, 'submit_judgement', ${sql.json({

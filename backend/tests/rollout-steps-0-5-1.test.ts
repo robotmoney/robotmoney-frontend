@@ -266,6 +266,7 @@ describe("v0.5.1 applies 0061 and 0063; 0062 was recorded before it", () => {
     "0146_swarm_session_view_swing.sql",
     "0147_vintage_members_drop_version_fkeys.sql",
     "0148_model_portfolio_subject_text.sql",
+    "0149_swarm_judge_scores_and_weighted_consensus.sql",
   ];
 
   test("the job ledger 0088 created is dropped by a later file, never by deleting 0088 (criterion 105)", () => {

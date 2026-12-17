@@ -131,6 +131,36 @@ test("for each fixed random value, the winner is the answer at that position in 
   }
 });
 
+test("scores change nothing in the D71 draw: the same seed picks the same answer whether or not the answers carry scores (issue 1839)", async () => {
+  const judges = [await seatJudge({ prefix: "judge_s0" }), await seatJudge({ prefix: "judge_s1" }), await seatJudge({ prefix: "judge_s2" })];
+  const scoredAnswer = (memberIds: string[], confidence: number) => JSON.stringify({
+    rationale: "Each member's numbers follow its own argument.", disagreements: [],
+    release_safety: { release: "safe", concerns: [] },
+    scores: memberIds.map((member_id) => confidence >= 1
+      ? { member_id, confidence: 1, deductions: { honesty: 0, soundness: 0 }, signals: [], evidence: "", figure: null }
+      : { member_id, confidence, deductions: { honesty: 1 - confidence, soundness: 0 }, signals: ["reasoning does not support the weights"], evidence: "the body and the stance disagree", figure: null }),
+  });
+  for (const random of [0, 1, 2, 7]) {
+    const plain = await judging(`unscored_${random}`);
+    for (const j of judges) await answerAs(j, plain.sessionId);
+    expect(await drawNow(plain.sessionId, { random })).toMatchObject({ ok: true, outcome: "judged" });
+
+    const scored = await judging(`scored_${random}`);
+    const members = (await ic.loadFrozenTakeSet(scored.sessionId))!.takes.map((t: any) => t.member_id);
+    // Different scores per judge: the draw must not read them.
+    for (const [k, j] of judges.entries()) {
+      const r = await submitSigned(j, scored.sessionId, scoredAnswer(members, [1, 0.5, 0][k]!));
+      if (!r.ok) throw new Error(`scored answer refused: ${JSON.stringify(r)}`);
+    }
+    expect(await drawNow(scored.sessionId, { random })).toMatchObject({ ok: true, outcome: "judged" });
+
+    const [a, b] = [(await judgeBlock(plain.sessionId))!, (await judgeBlock(scored.sessionId))!];
+    expect(b.draw.drawn_index).toBe(a.draw.drawn_index);
+    expect(b.draw.drawn_index).toBe(random % 3);
+    expect(b.judged_by_member_id).toBe(a.judged_by_member_id);
+  }
+});
+
 test("the production random source reaches every position with no bias at the edge values", () => {
   for (let n = 1; n <= 12; n++) {
     const limit = rejectionLimit(n);

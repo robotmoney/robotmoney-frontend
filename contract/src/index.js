@@ -52,6 +52,19 @@ export {
   validateReceipt,
 } from "./consensus-receipt.js";
 export {
+  CONSENSUS_RULE_PLAIN,
+  CONSENSUS_RULE_WEIGHTED,
+  REPUTATION_START_E8,
+  SCORE_SCALE,
+  computeWeightedConsensus,
+  foldReputation,
+  nextReputationE8,
+  normalizedShares,
+  reputationKey,
+  scoreToE8,
+  takeWeightE8,
+} from "./weighted-consensus.js";
+export {
   STANCES,
   SWARM_ROSTER_CAP,
   SWARM_TAKE_REVISION_CAP,
