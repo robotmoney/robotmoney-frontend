@@ -99,6 +99,8 @@ function servedRegimeFigures(r: Record<string, unknown>): ServedComposite {
 import { deriveMemberHandle, handleIsUnset } from "./handle.ts";
 import { dormancyThresholdSessions, silentSessionsByMember } from "./dormancy.ts";
 import { refusalsForMember } from "./judge-refusals.ts";
+import { parseUsageDetail, type TakeUsage, type UsageDetail } from "./usage.ts";
+import { seatUsageToday, type SeatUsageToday } from "./usage-read.ts";
 import { SESSIONS_LIST_DEFAULT_LIMIT, SESSIONS_LIST_MAX_LIMIT } from "./sessions-list-limits.ts";
 import {
   day,
@@ -1573,6 +1575,9 @@ export interface SubmissionInput {
   // refuses it; it is never redirected to the subject's next session.
   sessionId?: string;
   signature: string;
+  // Issue 1913: the run's unsigned usage record (swarm/usage.ts), stored in
+  // its own column and never in `payload` or the signed bytes.
+  usage?: TakeUsage;
 }
 
 /** A take already recorded under a member's nonce — the identity of a retry (D52). */
@@ -1876,11 +1881,11 @@ export async function viewFieldsWarning(
 
 const SUBMIT_INSERT_PROBE = {
   statement: `INSERT INTO swarm_recommendations
-          (session_id, member_id, subject_id, date, nonce, stance, confidence, body, memo_url, payload, signature, verified, revision, signing_key_id, report_snapshot_id, received_at)
+          (session_id, member_id, subject_id, date, nonce, stance, confidence, body, memo_url, payload, signature, verified, revision, signing_key_id, report_snapshot_id, received_at, usage)
         SELECT s.id, $1, $2, $3::date, $4, $5, $6::numeric, $7, $8, $9::jsonb, $10, true,
                (SELECT coalesce(max(r.revision), 0) + 1 FROM swarm_recommendations r
                 WHERE r.session_id = s.id AND r.member_id = $11),
-               $12::bigint, $13::bigint, c.at
+               $12::bigint, $13::bigint, c.at, $17::jsonb
         FROM swarm_sessions s, (SELECT clock_timestamp() AS at) c
         WHERE s.id = $14
           AND s.subject_id = $2
@@ -1889,7 +1894,7 @@ const SUBMIT_INSERT_PROBE = {
           AND (SELECT count(*) FROM swarm_recommendations r
                WHERE r.session_id = s.id AND r.member_id = $15) < $16
         RETURNING id, revision, final`,
-  params: ["probe", "probe", "2000-01-01", "probe", "probe", 0.5, null, null, "{}", "probe", "probe", "1", null, SAMPLE_ID, "probe", 1],
+  params: ["probe", "probe", "2000-01-01", "probe", "probe", 0.5, null, null, "{}", "probe", "probe", "1", null, SAMPLE_ID, "probe", 1, null],
 } as const;
 const submitMemberRole = registerQuery({
   role: "rm_app",
@@ -2599,17 +2604,19 @@ export async function submitRecommendation(token: string, sub: SubmissionInput, 
     // The cap is re-checked here as a conjunct for the same reason — the count
     // above is a read, this is the write. `latestRevision` is used only to make
     // the two-statement path explainable in the audit row.
+    // The usage record rides beside the take, never inside the signed payload.
+    const { usage: takeUsage, ...signedSub } = sub;
     const rows = await sql.begin(async (tx) => {
       await on(tx, submitSessionLock)`SELECT id FROM swarm_sessions WHERE id = ${session.id} FOR SHARE`;
       await onStatement(tx, submitTakeLock)`SELECT pg_advisory_xact_lock(hashtextextended(${`swarm_recommendations:${session.id}:${memberId}`}, 0))`;
       return await on(tx, submitInsertTakes, submitInsertSessions)`
         INSERT INTO swarm_recommendations
-          (session_id, member_id, subject_id, date, nonce, stance, confidence, body, memo_url, payload, signature, verified, revision, signing_key_id, report_snapshot_id, received_at)
+          (session_id, member_id, subject_id, date, nonce, stance, confidence, body, memo_url, payload, signature, verified, revision, signing_key_id, report_snapshot_id, received_at, usage)
         SELECT s.id, ${memberId}, ${sub.subjectId}, ${sub.date}, ${sub.nonce}, ${sub.stance},
-               ${sub.confidence}, ${sub.body ?? null}, ${sub.memoUrl ?? null}, ${tx.json(sub as any)}, ${sub.signature}, true,
+               ${sub.confidence}, ${sub.body ?? null}, ${sub.memoUrl ?? null}, ${tx.json(signedSub as any)}, ${sub.signature}, true,
                (SELECT coalesce(max(r.revision), 0) + 1 FROM swarm_recommendations r
                 WHERE r.session_id = s.id AND r.member_id = ${memberId}),
-               ${key.id}, ${sub.reportSnapshotId ?? null}::bigint, c.at
+               ${key.id}, ${sub.reportSnapshotId ?? null}::bigint, c.at, ${takeUsage ? tx.json(takeUsage as any) : null}::jsonb
         FROM swarm_sessions s, (SELECT clock_timestamp() AS at) c
         WHERE s.id = ${session.id}
           AND s.subject_id = ${sub.subjectId}
@@ -6269,16 +6276,16 @@ const PENDING_JUDGING_PROBE = {
        AND EXISTS (
          SELECT 1 FROM swarm_members m
           WHERE m.id = $1
-            AND (m.operator = $2 OR m.handle = ANY(string_to_array($5, ','))
+            AND (m.in_house
                  OR COALESCE((SELECT c.third_party_enabled FROM swarm_judge_config c WHERE c.id = 1), false)))
        AND NOT EXISTS (
          SELECT 1 FROM swarm_session_judgements j
-          WHERE j.session_id = s.id AND j.judged_by_member_id = $3)
+          WHERE j.session_id = s.id AND j.judged_by_member_id = $2)
        AND NOT EXISTS (
          SELECT 1 FROM swarm_recommendations r
-          WHERE r.session_id = s.id AND r.member_id = $4)
+          WHERE r.session_id = s.id AND r.member_id = $3)
      ORDER BY s.judging_deadline_at`,
-    params: ["probe", "robotmoney", "probe", "probe", "athena,noop-analyst,robot-money,themis"],
+    params: ["probe", "probe", "probe"],
   } as const;
 const pendingJudgingSessions = registerQuery({
   role: "rm_app",
@@ -6344,7 +6351,7 @@ export async function pendingJudgingFor(memberId: string): Promise<PendingJudgin
        AND EXISTS (
          SELECT 1 FROM swarm_members m
           WHERE m.id = ${memberId}
-            AND (m.operator = ${IN_HOUSE_OPERATOR} OR m.handle = ANY(string_to_array(${IN_HOUSE_SEAT_HANDLES.join(",")}, ','))
+            AND (m.in_house
                  OR COALESCE((SELECT c.third_party_enabled FROM swarm_judge_config c WHERE c.id = 1), false)))
        AND NOT EXISTS (
          SELECT 1 FROM swarm_session_judgements j
@@ -6458,6 +6465,8 @@ export interface SeatHealth {
   missedThreshold: number;
   /** Newest first. `kind` says which store the code came from. */
   refusals: { kind: "rejected_take" | "rejected_signature" | "judge_report"; sessionId: string | null; code: string; at: string }[];
+  /** Tokens this seat's takes and judgements recorded on the current UTC day (issue 1913): its spend cap's seed. */
+  usageToday: SeatUsageToday;
   /** A judge's own recent judgements, newest first. Absent for a member seat. */
   judgements?: { judgementId: string; sessionId: string; at: string; judgingDeadlineAt: string | null; timing: JudgementTiming }[];
 }
@@ -6493,6 +6502,7 @@ export async function getSeatHealth(memberId: string): Promise<SeatHealth | null
     missedSessions: silent.get(memberId) ?? null,
     missedThreshold: dormancyThresholdSessions(),
     refusals: refusals.slice(0, SEAT_HEALTH_LIMIT),
+    usageToday: await seatUsageToday(memberId),
   };
   if (role === "judge") {
     const rows = await on(sql, seatJudgementsRead, seatJudgementSessionsRead)<{
@@ -6535,10 +6545,10 @@ export interface JudgeFeed {
 }
 
 const judgeGateProbe = {
-  statement: `SELECT (m.operator = $2 OR m.handle = ANY(string_to_array($3, ','))
+  statement: `SELECT (m.in_house
             OR COALESCE((SELECT c.third_party_enabled FROM swarm_judge_config c WHERE c.id = 1), false)) AS enabled
       FROM swarm_members m WHERE m.id = $1`,
-  params: ["probe", "robotmoney", "athena"],
+  params: ["probe"],
 } as const;
 const judgeGateMembers = registerQuery({
   role: "rm_app",
@@ -6562,7 +6572,7 @@ const judgeGateConfig = registerQuery({
 /** The pending list with an explicit state: an off switch is not an empty list. */
 export async function judgeFeedFor(memberId: string): Promise<JudgeFeed> {
   const [gate] = await on(sql, judgeGateMembers, judgeGateConfig)<{ enabled: boolean }>`
-    SELECT (m.operator = ${IN_HOUSE_OPERATOR} OR m.handle = ANY(string_to_array(${IN_HOUSE_SEAT_HANDLES.join(",")}, ','))
+    SELECT (m.in_house
             OR COALESCE((SELECT c.third_party_enabled FROM swarm_judge_config c WHERE c.id = 1), false)) AS enabled
       FROM swarm_members m WHERE m.id = ${memberId}`;
   if (gate && gate.enabled !== true) {
@@ -6619,8 +6629,8 @@ export interface JudgementSubmission {
   usage?: unknown;
 }
 
-/** A judgement's validated spend, one field per `usage_*` column (migration 0059). */
-export interface JudgementUsage {
+/** A judgement's validated spend, one field per `usage_*` column (migrations 0059 and 0149). */
+export interface JudgementUsage extends UsageDetail {
   inputTokens: number | null;
   outputTokens: number | null;
   totalTokens: number | null;
@@ -6635,6 +6645,8 @@ export interface JudgementUsage {
 const USAGE_MAX_TOKENS = 10_000_000;
 const USAGE_MAX_COST_USD = 10_000;
 const USAGE_FIELDS = ["inputTokens", "outputTokens", "totalTokens", "costUsd"] as const;
+/** Issue 1913's additions, validated by swarm/usage.ts as a take's are. */
+const USAGE_DETAIL_FIELDS = ["wallMs", "toolCalls", "personaVersion", "fetchLog"] as const;
 
 /**
  * Validate a judgement's `usage` block (D55 decision 3).
@@ -6653,9 +6665,11 @@ export function parseJudgementUsage(
   if (raw === undefined || raw === null) return { ok: true, usage: null };
   if (typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "usage_malformed:not_an_object" };
   const record = raw as Record<string, unknown>;
-  const unknownField = Object.keys(record).find((k) => !(USAGE_FIELDS as readonly string[]).includes(k));
+  const unknownField = Object.keys(record).find((k) => !([...USAGE_FIELDS, ...USAGE_DETAIL_FIELDS] as readonly string[]).includes(k));
   if (unknownField) return { ok: false, error: `usage_malformed:unknown_field:${unknownField.slice(0, 40)}` };
-  const usage: JudgementUsage = { inputTokens: null, outputTokens: null, totalTokens: null, costUsd: null };
+  const detail = parseUsageDetail(record);
+  if (!detail.ok) return detail;
+  const usage: JudgementUsage = { inputTokens: null, outputTokens: null, totalTokens: null, costUsd: null, ...detail.detail };
   for (const field of USAGE_FIELDS) {
     const v = record[field];
     if (v === undefined || v === null) continue;
@@ -6705,15 +6719,12 @@ const refuseSubmission = (status: number, error: string): SubmitJudgementResult 
 /** The operator literal that marks an in-house member (smoke-production-spec.md §6.2). */
 export const IN_HOUSE_OPERATOR = "robotmoney";
 
-/**
- * The in-house SEATS, in-house by handle whatever their `operator` text says
- * (owner, 2026-10-06; smoke-production-spec.md §6.2). Production's admin set
- * themis's operator to "RM Protocol Labs" on 2026-09-29, so a gate keyed only
- * on the literal served the real judge nothing and every session published
- * no_consensus. Handles are unique and admin-managed (no member can set its
- * own), and these are the four seats migration 0101 already exempts.
- */
-export const IN_HOUSE_SEAT_HANDLES: readonly string[] = Object.freeze(["athena", "noop-analyst", "robot-money", "themis"]);
+// IN-HOUSE IS ONE COLUMN, `swarm_members.in_house` (issue 1913, house seats
+// spec §4). Migration 0149 seeded it from the operator literal and the four
+// seats production's admin had relabelled (themis's operator became "RM
+// Protocol Labs" on 2026-09-29). Only a migration writes it: no route does, so
+// no member can make itself in-house. The third-party judge gate, dormancy and
+// the draw's candidate read all read it.
 
 /** The raw answer a judge may submit. Far above any real answer; a bound, not a budget. */
 const MAX_JUDGEMENT_CHARS = 100_000;
@@ -6827,7 +6838,7 @@ const judgeMember = registerQuery({
   site: "src/swarm/domain:submitJudgement.member",
   purpose: "Hold the judge's member row FOR SHARE while its status, role and operator are checked.",
   callers: [JUDGE_ROUTE],
-  probe: { statement: "SELECT status, role, operator, handle FROM swarm_members WHERE id = $1 FOR SHARE", params: ["probe"] },
+  probe: { statement: "SELECT status, role, in_house FROM swarm_members WHERE id = $1 FOR SHARE", params: ["probe"] },
 });
 const judgeConfig = registerQuery({
   role: "rm_app",
@@ -6872,15 +6883,17 @@ const judgeInsert = registerQuery({
         (session_id, mode, source, model, prompt_hash, inputs_digest, digest_scheme, take_count, min_takes,
          applied, applied_skipped_reason, dropped_positions, dropped_disagreements,
          judged_by, judged_by_member_id, opinion,
-         usage_input_tokens, usage_output_tokens, usage_total_tokens, usage_cost_usd, created_at)
+         usage_input_tokens, usage_output_tokens, usage_total_tokens, usage_cost_usd,
+         usage_wall_ms, usage_tool_calls, usage_persona_version, usage_fetch_log, created_at)
       SELECT $1, 'enforce', 'model', $2, $3, $4, $5,
               $6, $7, $8, $9,
               $10, $11,
               $12, $13, $14::jsonb,
               $15, $16,
-              $17, $18, $19::text::timestamptz WHERE false
+              $17, $18,
+              $19::int, $20::int, $21::int, $22::jsonb, $23::text::timestamptz WHERE false
       RETURNING id`,
-    params: [SAMPLE_ID, "probe", "probe", "probe", "probe", 1, 1, false, null, 0, 0, "probe", "probe", "{}", null, null, null, null, "2000-01-01 00:00:00+00"],
+    params: [SAMPLE_ID, "probe", "probe", "probe", "probe", 1, 1, false, null, 0, 0, "probe", "probe", "{}", null, null, null, null, null, null, null, null, "2000-01-01 00:00:00+00"],
   },
 });
 const judgeAudit = registerQuery({
@@ -7010,19 +7023,16 @@ export async function submitJudgement(
     // ── ELIGIBILITY, read inside the write transaction ──────────────────────
     // An admin revoking the judge, or turning third-party judging off, while
     // its model was thinking is observed before any row can land.
-    const [member] = await on(tx, judgeMember)<{ status: string; role: string; operator: string | null; handle: string | null }>`
-      SELECT status, role, operator, handle FROM swarm_members WHERE id = ${memberId} FOR SHARE`;
+    const [member] = await on(tx, judgeMember)<{ status: string; role: string; in_house: boolean }>`
+      SELECT status, role, in_house FROM swarm_members WHERE id = ${memberId} FOR SHARE`;
     if (!member || member.status !== "active") return refuseSubmission(403, "judge_member_inactive");
     if (member.role !== "judge") return refuseSubmission(403, "judge_role_required");
     const [cfg] = await on(tx, judgeConfig)<{ third_party_enabled: boolean; min_takes: number }>`
       SELECT third_party_enabled, min_takes FROM swarm_judge_config WHERE id = 1`;
     const thirdPartyEnabled = cfg?.third_party_enabled === true;
-    // THE THIRD-PARTY GATE (§6.2, D52, owner 2026-10-06): in-house is the
-    // operator literal OR an in-house seat's handle. `operator` is only
-    // trustworthy because no non-admin writer may set it to the in-house
-    // literal: `updateMemberProfile` refuses it (the #925 forgery), and apply
-    // and registration never write the column at all. A handle is admin-managed.
-    const inHouse = member.operator === IN_HOUSE_OPERATOR || (member.handle !== null && IN_HOUSE_SEAT_HANDLES.includes(member.handle));
+    // THE THIRD-PARTY GATE (§6.2, D52): in-house is `swarm_members.in_house`,
+    // which only a migration writes (issue 1913).
+    const inHouse = member.in_house === true;
     if (!inHouse && !thirdPartyEnabled) {
       return refuseSubmission(403, "third_party_judging_disabled");
     }
@@ -7087,13 +7097,16 @@ export async function submitJudgement(
         (session_id, mode, source, model, prompt_hash, inputs_digest, digest_scheme, take_count, min_takes,
          applied, applied_skipped_reason, dropped_positions, dropped_disagreements,
          judged_by, judged_by_member_id, opinion,
-         usage_input_tokens, usage_output_tokens, usage_total_tokens, usage_cost_usd, created_at)
+         usage_input_tokens, usage_output_tokens, usage_total_tokens, usage_cost_usd,
+         usage_wall_ms, usage_tool_calls, usage_persona_version, usage_fetch_log, created_at)
       VALUES (${sessionId}, 'enforce', 'model', ${model}, ${promptHash}, ${claimedDigest}, ${DIGEST_SCHEME},
               ${judged.takes.length}, ${judged.minTakes}, ${false}, ${skipped},
               ${drops.positions}, ${drops.disagreements},
               ${memberId}, ${memberId}, ${sql.json(parsed as any)},
               ${usage?.inputTokens ?? null}, ${usage?.outputTokens ?? null},
-              ${usage?.totalTokens ?? null}, ${usage?.costUsd ?? null}, ${present}::text::timestamptz)
+              ${usage?.totalTokens ?? null}, ${usage?.costUsd ?? null},
+              ${usage?.wallMs ?? null}, ${usage?.toolCalls ?? null}, ${usage?.personaVersion ?? null},
+              ${usage?.fetchLog ? sql.json(usage.fetchLog) : null}::jsonb, ${present}::text::timestamptz)
       RETURNING id`;
     const judgementId = Number(row.id);
     // The signature is kept beside the row it authorizes, so "which key signed

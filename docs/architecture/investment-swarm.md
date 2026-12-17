@@ -289,8 +289,9 @@ the history and decides.
 
 A seat can read its own health with its own bearer
 (`GET /api/swarm/participants/health`): role, active key fingerprint, last take,
-consecutive missed sessions, its recent refusals with reason codes, and for a
-judge its recent judgements marked `on_time`, `after_deadline`, `late_evidence`
+consecutive missed sessions, its recent refusals with reason codes, the
+tokens its takes and judgements recorded on the current UTC day (`usageToday`,
+issue 1913), and for a judge its recent judgements marked `on_time`, `after_deadline`, `late_evidence`
 or `drawn`. A judge's missed-session count is the sessions it filed no on-time
 answer for (`src/swarm/dormancy.ts`). A member past
 `SWARM_DORMANCY_THRESHOLD_SESSIONS`, and a judge with no on-time answer for a day
@@ -419,7 +420,9 @@ and credential delivery are defined only by
 [smoke-production-spec §3](../technical/smoke-production-spec.md#3-roles-and-credentials)
 and [§6](../technical/smoke-production-spec.md#6-participants-agents-and-judges).
 The admin API remains the sole writer of `swarm_judge_config`. A judge whose
-member `operator` is `robotmoney` is in-house and passes the third-party gate;
+`swarm_members.in_house` is true is in-house and passes the third-party gate
+(migration 0149 seeds it from the `robotmoney` operator and the house handles;
+only migrations and the roster seed write it);
 any other judge's judgement is refused while `third_party_enabled` is false
 ([smoke-production-spec §6.2](../technical/smoke-production-spec.md#62-standing-participant-containers)).
 

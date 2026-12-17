@@ -962,6 +962,37 @@ export interface SwarmSubmission {
   weights?: SwarmBucketWeight[];
   cites?: string[];
   signature: string;
+  /** Issue 1913: the run's unsigned usage record, beside the signed take. */
+  usage?: SwarmTakeUsage;
+}
+
+/**
+ * The unsigned usage record a participant may send beside a signed take on
+ * `POST /api/swarm/submit` (issue 1913, house swarm seats spec §15). Every
+ * field optional; null counts as absent. Never part of the signed bytes: the
+ * signing-payload route ignores it and the take verifies the same with or
+ * without it. A malformed or unknown field refuses the take 400
+ * `usage_malformed:<field>` (`unknown_field:<name>`, `not_an_object`).
+ */
+export interface SwarmTakeUsage {
+  model?: string;
+  /** Whole, non-negative. */
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  /** Non-negative. */
+  costUsd?: number;
+  wallMs?: number;
+  toolCalls?: number;
+  /** >= 1. */
+  personaVersion?: number;
+  optimizer?: { key: string; params?: Record<string, unknown> };
+  recheck?: string | Record<string, unknown>;
+  gate?: { result: string; retry: boolean };
+  /** http(s) URLs the run fetched, at most 500, each at most 2048 chars. */
+  fetchLog?: string[];
+  /** At most 50 lines, each at most 2000 chars. */
+  refusals?: string[];
 }
 
 /**

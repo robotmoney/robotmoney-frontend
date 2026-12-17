@@ -31,8 +31,6 @@
 // before (domain.ts recordAbsencesTx).
 import { sql, type DbHandle } from "../db/client.ts";
 import { on, registerQuery } from "../db/registry.ts";
-// A cycle with domain.ts (which imports this module): the constants are read only when a query runs.
-import { IN_HOUSE_OPERATOR, IN_HOUSE_SEAT_HANDLES } from "./domain.ts";
 
 /** The status line's default threshold, the same number the page uses. */
 export const DEFAULT_SWARM_DORMANCY_THRESHOLD_SESSIONS = 7;
@@ -71,10 +69,10 @@ const SILENT_STATEMENT =
   "WHERE j.judged_by_member_id = m.id AND j.created_at <= ps.judging_deadline_at)) " +
   "AND EXISTS (SELECT 1 FROM swarm_recommendations jr WHERE jr.session_id = js.id) " +
   "AND NOT EXISTS (SELECT 1 FROM swarm_recommendations mr WHERE mr.session_id = js.id AND mr.member_id = m.id) " +
-  "AND (m.operator = $2 OR m.handle = ANY(string_to_array($3, ',')) " +
+  "AND (m.in_house " +
   "OR COALESCE((SELECT c.third_party_enabled FROM swarm_judge_config c WHERE c.id = 1), false))) jm ON true " +
   "WHERE m.status = 'active' AND m.role IN ('member', 'judge') AND ($1::text IS NULL OR m.id = $1::text)";
-const SILENT_PROBE = { statement: SILENT_STATEMENT, params: [null, "robotmoney", "athena"] } as const;
+const SILENT_PROBE = { statement: SILENT_STATEMENT, params: [null] } as const;
 const PURPOSE = "Count each seated member's consecutive missed sessions since its latest take, activation or the dormancy baseline, and each judge's since its latest on-time answer.";
 const silentMembers = registerQuery({
   role: "rm_app", object: "swarm_members", privileges: ["SELECT"],
@@ -130,7 +128,6 @@ export interface SeatSilence {
 
 /** Exported for backend/tests/swarm-dormancy-no-jit.test.ts (issue 1579), which plans this query; callers use the readers below. */
 export async function readSeatSilence(memberId: string | null, tx: DbHandle): Promise<SeatSilence[]> {
-  const handles = IN_HOUSE_SEAT_HANDLES.join(",");
   const rows = await on(tx, silentMembers, silentBaseline, silentEvents, silentSessionsTable, silentTakes, silentSeats, silentJudgements, silentConfig)<{
     member_id: string;
     role: "member" | "judge";
@@ -160,7 +157,7 @@ export async function readSeatSilence(memberId: string | null, tx: DbHandle): Pr
                    WHERE j.judged_by_member_id = m.id AND j.created_at <= ps.judging_deadline_at))
            AND EXISTS (SELECT 1 FROM swarm_recommendations jr WHERE jr.session_id = js.id)
            AND NOT EXISTS (SELECT 1 FROM swarm_recommendations mr WHERE mr.session_id = js.id AND mr.member_id = m.id)
-           AND (m.operator = ${IN_HOUSE_OPERATOR} OR m.handle = ANY(string_to_array(${handles}, ','))
+           AND (m.in_house
                 OR COALESCE((SELECT c.third_party_enabled FROM swarm_judge_config c WHERE c.id = 1), false))) jm ON true
      WHERE m.status = 'active' AND m.role IN ('member', 'judge')
        AND (${memberId}::text IS NULL OR m.id = ${memberId}::text)`;
