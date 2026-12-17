@@ -7028,3 +7028,28 @@ This amendment replaces items 2, 3, 9 and 10, and the first rejection, for the p
 **Rejected.** Putting `about` into the signed receipt: it needs a receipt minor bump and a new fixture set, for a field no verifier asks for yet. A parallel `concern_about` array beside `concerns`: two lists that must stay in step. Rewriting legacy string rows on read: a stored judgement is append-only history.
 
 **Release order.** A site older than this change prints an attributed concern as `[object Object]`. Ship the web release that carries `concernText` with or before the API release that writes attributed concerns.
+
+<a id="d103"></a>
+## D103 — In-house swarm seats: one identity and one Zen key per seat, constructors run by the participant (issue 1912)
+
+**Status:** proposed. Drafted by the agent from the v0.14 release spec, issue 1912, whose open questions the owner settled on 2026-12-17. Not yet shipped. The prescriptive design is [`docs/technical/house-swarm-seats-spec.md`](technical/house-swarm-seats-spec.md). `scripts/lib/swarm/credential-file.ts`, `scripts/lib/participant-compose.ts`, `scripts/lib/model-registry.ts`, `scripts/agent/participant/take-runner.ts`, `scripts/agent/participant/take-prompt.ts`, `scripts/agent/participant/judge-client.ts`, `backend/src/swarm/domain.ts` (`IN_HOUSE_SEAT_HANDLES`, `VIEW_FIELDS_REQUIRED_FROM`), `backend/src/swarm/judge.ts` (`JUDGE_PROMPT_TEMPLATE`), `contract/src/swarm.js` (`takeViewRefusal`, `takeViewOf`), `packages/analyst-sdk/src/allocate/weighting-rules.ts`.
+
+**Decision.**
+
+1. **The roster.** Ten analyst seats and two persona judge seats join the swarm as in-house members (`operator: "robotmoney"`), added by migration (D66). Each analyst runs one analyst SDK weighting rule, or an investor character that picks one of the six.
+2. **One identity and one key per seat.** Each seat has its own `credential.json` entry: its own Ed25519 identity, its own bearer token and its own OpenCode Zen key (owner, 2026-12-17). There is no Anthropic connection. Rotating one seat touches no other.
+3. **Non-Claude families.** Each entry names its Zen model from the model registry. Zen's Claude family is excluded because it fights persona prompts (`scripts/lib/model-registry.ts:75`). Seats use a mix of families. The model is config, so it changes without a release.
+4. **Judges on different families.** The two persona judges run on different model families. A persona judge's entry model replaces the shared `swarm_judge_config.model` for that judge.
+5. **A spend cap per seat.** Each seat has a daily token cap in config, set low at first and tuned from stage usage. A seat at its cap is absent for the rest of the UTC day.
+6. **Existing seats stay.** athena, noop-analyst, robot-money and Themis keep their seats. Themis is a third in-house judge in the D71 draw. Retiring any of them is a later migration.
+7. **The participant runs the constructor.** The runner calls SDK functions in process on REST inputs, under a per-seat allowlist of rules and parameter bounds. D57's pure-function boundary is unchanged.
+8. **The optimizer check is runner-local.** The runner checks the declared mix, the limit and the citations before it submits. The API contract is unchanged in this release. `takeViewRefusal` keeps its current rules.
+9. **A fixed limit per persona.** Each persona carries one rule-following limit, chosen to suit its character.
+10. **D101 and D102 are not prerequisites.** A judge's persona block sits on top of whichever judge prompt is current. Each judge submits the hash of the prompt it used.
+11. **Original names.** No seat's public name, text or image refers to a real firm, fund, index provider or person, or is a near-spelling of one.
+12. **Honesty scores and reputation are not ported.** A judge explains and never decides (D42), and the published weights stay the mean of final takes.
+13. **Refuse rather than fake.** A seat whose model call fails files nothing and is absent (D53). The one-shot take process no longer receives the signing key.
+
+**Why.** From 2026-12-29 a model portfolio take must state how it was built. Today's house analysts share one prompt on one model and name an optimizer without running one. Separate seats with separate keys, models and methods give the swarm real diversity, and a leaked seat leaks one key.
+
+**Rejected.** One shared Zen key for all seats: one leak or one exhausted balance silences the roster. Zen's Claude models: they refuse or go off-format under persona prompts. Moving the optimizer check into the API in this release: it changes the contract for every member, where the house seats need it only for themselves. Porting the workbench's honesty scores and reputation weighting: they make the judge decide, against D42. Running the workbench at run time: it is an exploratory sketch with no keys, API or database.
