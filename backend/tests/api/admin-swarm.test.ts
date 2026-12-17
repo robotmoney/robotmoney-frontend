@@ -501,6 +501,8 @@ test("members: update writes every editable field, bumps version, and the projec
     silentThreshold: 7,
     // Issue 1371: the registry ships no codes, so a member has none.
     referral: null,
+    // Issue 1913: seat activity is read on the admin list only; a single-member response is null.
+    seat: null,
   });
   expect(member).not.toHaveProperty("token_hash");
   expect(member).not.toHaveProperty("public_key");
