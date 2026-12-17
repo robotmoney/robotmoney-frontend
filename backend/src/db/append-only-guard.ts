@@ -479,6 +479,18 @@ export const LEDGER_IMMUTABLE_FAMILIES: readonly LedgerImmutableFamily[] = [
     rowSuffix: "_immutable_row",
     tables: ["flow_vault_samples"],
   },
+  {
+    // Issue 1839 (D104): a judge's honesty scores and a session's frozen
+    // weighted result. Reputation is folded from the scores, and the replay
+    // and the 1.1 receipt recompute from them, so neither may change after
+    // finalize writes it.
+    migration: "0149_swarm_judge_scores_and_weighted_consensus.sql",
+    functionName: "rm_swarm_scoring_immutable",
+    messagePrefix: "judge scores and frozen weighted results are immutable",
+    statementSuffix: "_immutable",
+    rowSuffix: "_immutable_row",
+    tables: ["swarm_judgement_scores", "swarm_session_weighted_consensus"],
+  },
 ];
 
 /** The two trigger names a ledger family installs on each of its tables. */

@@ -215,19 +215,54 @@ test("the replay audit is READ ONLY — it may recompute a vector, it may not wr
   expect(/\bweights\s*[:=][^=]/.test(src), "swarm/judge-replay.ts must not author a weights field").toBe(false);
 });
 
-test("swarm_recommendation is written from exactly one file", () => {
+test("swarm_recommendation is written from exactly two files: domain.ts and the weighted result's own module", () => {
   // The recommendation object is where a weight vector would have to land to
   // reach a receipt. Pinning the set of files that WRITE it keeps that a
   // reviewable list rather than an open question about the tree. It was two
   // until the inline judge's session module was deleted (issue #1026, D53):
   // the judge's opinion now reaches the session through `applyOpinion` in
   // domain.ts, which the next test holds to the same rule the judge's own
-  // module was held to.
+  // module was held to. Issue 1839 (D104) adds the one module that writes the
+  // reputation-weighted result at finalize, held to its own rule below.
   const writers = tsFiles(SRC)
     .filter((f) => /UPDATE\s+swarm_sessions[\s\S]{0,400}?swarm_recommendation\s*=/.test(codeOnly(f)))
     .map((f) => f.replace(`${SRC}/`, ""))
     .sort();
-  expect(writers).toEqual(["swarm/domain.ts"]);
+  expect(writers).toEqual(["swarm/domain.ts", "swarm/weighted-consensus.ts"]);
+});
+
+test("weightedConsensus is the only function that writes the published result, and it runs inside the finalize transaction (issue 1839)", () => {
+  // ONE AUTHOR OF THE RESULT (D104 item 7). A `weights` field is assigned in
+  // exactly two places: the aggregator's plain mean at close (domain.ts,
+  // before any judge answers) and weightedConsensus at finalize, which
+  // replaces it with the result or removes it. holdThinSession may only
+  // remove one. Nothing else in the backend may assign or delete one.
+  const assigners = tsFiles(SRC)
+    .flatMap((f) => [...codeOnly(f).matchAll(/\brec\.weights\s*=[^=]|delete\s+rec\.weights\b/g)].map(() => f.replace(`${SRC}/`, "")))
+    .sort();
+  expect(assigners).toEqual(["swarm/domain.ts", "swarm/domain.ts", "swarm/weighted-consensus.ts", "swarm/weighted-consensus.ts"]);
+  const wc = codeOnly(join(SRC, "swarm/weighted-consensus.ts"));
+  const fn = wc.slice(wc.indexOf("export async function weightedConsensus("), wc.indexOf("\n}\n", wc.indexOf("export async function weightedConsensus(")));
+  expect(fn).toContain("rec.weights = result");
+  expect(fn).toContain("delete rec.weights");
+  expect(fn).toContain("INSERT INTO swarm_session_weighted_consensus");
+  // The frozen record has exactly one writer too.
+  const freezers = tsFiles(SRC).filter((f) => /INSERT\s+INTO\s+swarm_session_weighted_consensus/.test(codeOnly(f))).map((f) => f.replace(`${SRC}/`, ""));
+  expect(freezers).toEqual(["swarm/weighted-consensus.ts"]);
+  // In domain.ts the assignment is the aggregator's plain mean and the hold's removal, nothing more.
+  const dom = codeOnly(join(SRC, "swarm/domain.ts"));
+  const agg = dom.slice(dom.indexOf("export async function aggregateSession("), dom.indexOf("\n}\n", dom.indexOf("export async function aggregateSession(")));
+  expect(agg).toContain("rec.weights = weights");
+  const hold = dom.slice(dom.indexOf("export async function holdThinSession("), dom.indexOf("\n}\n", dom.indexOf("export async function holdThinSession(")));
+  expect(hold).toContain("delete rec.weights");
+  // It is called from finalize, inside the draw's transaction, and from nowhere else.
+  const callers = tsFiles(SRC).filter((f) => /\bweightedConsensus\s*\(/.test(codeOnly(f))).map((f) => f.replace(`${SRC}/`, "")).sort();
+  expect(callers).toEqual(["swarm/epoch.ts", "swarm/weighted-consensus.ts"]);
+  const epoch = codeOnly(join(SRC, "swarm/epoch.ts"));
+  const call = epoch.indexOf("await weightedConsensus(tx, sessionId");
+  const opened = epoch.lastIndexOf("sql.begin(async (tx)", call);
+  expect(call).toBeGreaterThan(-1);
+  expect(opened).toBeGreaterThan(epoch.lastIndexOf("export async function finalizeEpoch(", call));
 });
 
 test("the judge modules never reach the derivation and never ASSIGN a weights field", () => {

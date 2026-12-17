@@ -39,6 +39,7 @@ export {
   receiptSessionAsOf,
   RECEIPT_DOMAIN_SEPARATOR,
   RECEIPT_SCHEMA_VERSION,
+  RECEIPT_SCHEMA_VERSION_1_1,
   RECEIPT_STANCE_KEYS,
   RECEIPT_TRAILING_NEWLINE,
   LOW_ORDER_ED25519_POINT_ENCODINGS,
@@ -51,6 +52,19 @@ export {
   receiptSemanticErrors,
   validateReceipt,
 } from "./consensus-receipt.js";
+export {
+  CONSENSUS_RULE_PLAIN,
+  CONSENSUS_RULE_WEIGHTED,
+  REPUTATION_START_E8,
+  SCORE_SCALE,
+  computeWeightedConsensus,
+  foldReputation,
+  nextReputationE8,
+  normalizedShares,
+  reputationKey,
+  scoreToE8,
+  takeWeightE8,
+} from "./weighted-consensus.js";
 export {
   STANCES,
   SWARM_ROSTER_CAP,

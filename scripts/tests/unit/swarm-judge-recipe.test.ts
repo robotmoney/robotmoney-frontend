@@ -1,4 +1,4 @@
-// Issue 1660 (D86): an external judge computes `inputsDigest` from the recipe
+// Issue 1660 (D86), then issue 1839 (derivation-v3): an external judge computes `inputsDigest` from the recipe
 // in the swarm-onboarding skill. Under `derivation-v2` that recipe digests
 // `regimeSummary.composite`, so the `jq` command it prints must give the
 // digest the server computes, or every external judge is refused 409.
@@ -72,17 +72,36 @@ function runRecipe(input: unknown): string {
   return proc.stdout.toString().trim();
 }
 
-describe("the judge digest recipe (derivation-v2)", () => {
-  test("the skill's jq recipe gives the digest the server computes under derivation-v2", () => {
-    const digest = runRecipe(SERVED);
+// Issue 1839 (D104): derivation-v3 adds the judging inputs, served as
+// `input.judgingInputs` and digested as `judging_inputs`, in the served order.
+const JUDGING_INPUTS = {
+  hypothetical: true, since: "2018-06-01", asof: "2026-11-16",
+  equal_weight: { drawdown: -0.4127, volatility: 0.2311, sharpe: 0.48, largest_risk_on_holding: { bucket: "hard_assets", share: 0.25 }, largest_risk_share: { bucket: "protocol_tokens", share: 0.6123 } },
+  takes: [
+    { member_id: "m_a", flags: ["over_limit", "fear_against_allocation"], figures: { drawdown: -0.3, volatility: 0.1, sharpe: -0.21, largest_risk_on_holding: { bucket: "real_world_assets", share: 0.6 }, largest_risk_share: null } },
+    { member_id: "m_b", flags: [], figures: null },
+  ],
+};
+const SERVED_V3: JudgeInput = JSON.parse(JSON.stringify({ ...SERVED, judgingInputs: JUDGING_INPUTS }));
+
+describe("the judge digest recipe (derivation-v3)", () => {
+  test("the skill's jq recipe gives the digest the server computes under derivation-v3, judging inputs included", () => {
+    const digest = runRecipe(SERVED_V3);
     expect(digest).toMatch(/^[0-9a-f]{64}$/);
-    expect(digest).toBe(inputsDigest(SERVED, "derivation-v2"));
-    expect(digest).not.toBe(inputsDigest(SERVED, "derivation-v1"));
+    expect(digest).toBe(inputsDigest(SERVED_V3, "derivation-v3"));
+    expect(digest).not.toBe(inputsDigest(SERVED_V3, "derivation-v2"));
+    expect(digest).not.toBe(inputsDigest(SERVED_V3, "derivation-v1"));
   });
 
-  test("it agrees when the session has no brief and no regime summary", () => {
+  test("it agrees when the session has no judging inputs, no brief and no regime summary", () => {
+    expect(runRecipe(SERVED)).toBe(inputsDigest(SERVED, "derivation-v3"));
     const bare = { ...SERVED, brief: null, regimeSummary: null };
-    expect(runRecipe(bare)).toBe(inputsDigest(bare, "derivation-v2"));
+    expect(runRecipe(bare)).toBe(inputsDigest(bare, "derivation-v3"));
+  });
+
+  test("participation.html's sample digests the judging inputs after the takes", () => {
+    expect(PARTICIPATION).toContain("judging_inputs: i.judgingInputs ?? null,");
+    expect(SKILL).toContain("judging_inputs: .judgingInputs,");
   });
 
   test("the skill and participation.html name regimeSummary.composite, not its percentile", () => {

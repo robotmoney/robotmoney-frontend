@@ -760,6 +760,10 @@ describe("append-only-safety tells a LOCK apart from a WRITE", () => {
       // 0040 above, over a table that already exists on the v0.2.2 database
       // rather than one this release creates.
       "0050_swarm_member_keys_append_only.sql": ["swarm_member_keys"],
+      // 0149 (issue 1839): a later file declared in this release only because
+      // it references 0039's table; the same DO-block-over-an-ARRAY shape,
+      // over the two tables it creates.
+      "0149_swarm_judge_scores_and_weighted_consensus.sql": ["swarm_judgement_scores", "swarm_session_weighted_consensus"],
     };
     const actual: Record<string, string[]> = {};
     for (const file of THIS_RELEASE_MIGRATIONS) {
