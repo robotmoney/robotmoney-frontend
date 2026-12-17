@@ -101,6 +101,8 @@ export interface ParticipantRenderOptions {
    * harness seat stops at boot naming its skills.
    */
   readonly skillsRoot?: string;
+  /** Where persona files are read from. Default: scripts/agent/personas (personas.ts PERSONA_DIR). */
+  readonly personaDir?: string;
 }
 
 /** The egress proxy service every house seat reaches the network through (house swarm seats spec §5.3). */
@@ -131,10 +133,10 @@ export function egressTokenFor(entry: RosterEntry): string {
 }
 
 /** The persona an entry names, or null when it names none or the file does not load (the container refuses at boot). */
-function personaOf(entry: RosterEntry): HousePersona | null {
+function personaOf(entry: RosterEntry, personaDir?: string): HousePersona | null {
   if (entry.credential.persona === undefined) return null;
   try {
-    return loadPersona(entry.credential.persona);
+    return personaDir === undefined ? loadPersona(entry.credential.persona) : loadPersona(entry.credential.persona, personaDir);
   } catch {
     return null;
   }
@@ -216,7 +218,7 @@ export function participantEnv(entry: RosterEntry, options: ParticipantRenderOpt
     env.RM_TAKE_TIMEOUT_MS = String(credential.takeTimeoutMs);
     if (entry.kind === "judge") env[JUDGE_CLIENT_ENV.timeoutMs] = String(credential.takeTimeoutMs);
   }
-  if (runsHarness(personaOf(entry))) env[SKILLS_PATH_ENV] = SKILLS_MOUNT;
+  if (runsHarness(personaOf(entry, options.personaDir))) env[SKILLS_PATH_ENV] = SKILLS_MOUNT;
   if (isHouseSeat(entry)) {
     // Every call this container makes goes through the egress proxy under its
     // own rule; its one-shots go through it under each run's id.
@@ -307,7 +309,7 @@ export function renderParticipantServices(
     }
     const envFile = join(options.envDir, `${options.instance}.${service}.env`);
     envFiles[envFile] = envFileText(env);
-    const persona = personaOf(entry);
+    const persona = personaOf(entry, options.personaDir);
     const volumes = runsHarness(persona) && options.skillsRoot !== undefined
       ? HARNESS_SKILLS[persona!.role]
         .filter((skill) => existsSync(join(options.skillsRoot!, skill)))

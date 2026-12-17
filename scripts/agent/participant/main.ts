@@ -347,6 +347,8 @@ export interface ParticipantConfig {
 export interface ReadParticipantConfigOptions {
   /** Paths probed for a mounted daemon socket. Default: `defaultDockerSocketProbes`. */
   dockerSocketProbePaths?: readonly string[];
+  /** Where persona files are read from. Default: the image's scripts/agent/personas. */
+  personaDir?: string;
 }
 
 /**
@@ -421,7 +423,7 @@ export function readParticipantConfig(
   }
 
   const generationId = (env.RM_SPOOF_GENERATION_ID ?? "").trim();
-  const seat = readSeatSettings(env, kindValue);
+  const seat = readSeatSettings(env, kindValue, options.personaDir);
   // An agent whose entry names its own model runs it instead of the shared default.
   const wireOverride = kindValue === "agent" ? seat.seatModel : undefined;
   return {

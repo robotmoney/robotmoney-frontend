@@ -37,7 +37,8 @@
 // directory and a unix socket bound inside it — no Docker, no database, no
 // network.
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { HARNESS_COMMAND, HARNESS_SKILLS } from "../../agent/participant/agent-harness.ts";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,6 +51,7 @@ import {
   readParticipantConfig,
   runParticipant,
   runStartupDiagnostic,
+  SeatConfigError,
   type ParticipantConfig,
   type ParticipantLoops,
   type StartupDiagnostic,
@@ -813,5 +815,116 @@ describe("takeRetryPolicy — a take that did not submit backs off, and the seat
   });
   test("a retry delay never exceeds five minutes, whatever the poll interval", () => {
     expect(takeRetryPolicy({ submission: null }, 3, 120_000)).toEqual({ kind: "retry", delayMs: TAKE_RETRY_MAX_MS });
+  });
+});
+
+// ── ISSUE 1913: WHICH ONE-SHOT A SEAT RUNS, AND WHAT STOPS ITS CONTAINER ────
+describe("issue 1913: a seat's persona, model, cap and skills decide its one-shot, or stop its container", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    while (dirs.length) rmSync(dirs.pop() as string, { recursive: true, force: true });
+  });
+  const tmp = (): string => {
+    const d = mkdtempSync(join(tmpdir(), "rm-seat-"));
+    dirs.push(d);
+    return d;
+  };
+  /** A persona dir holding athena as shipped and a harness analyst `a1` (athena with optimizers). */
+  function personas(): string {
+    const dir = tmp();
+    const athena = JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "agent", "personas", "athena.json"), "utf8"));
+    writeFileSync(join(dir, "athena.json"), JSON.stringify(athena));
+    writeFileSync(join(dir, "a1.json"), JSON.stringify({ ...athena, handle: "a1", optimizers: ["naive", "inverse_vol"] }));
+    return dir;
+  }
+  function skills(): string {
+    const dir = tmp();
+    for (const skill of HARNESS_SKILLS.analyst) {
+      mkdirSync(join(dir, skill));
+      writeFileSync(join(dir, skill, "SKILL.md"), "# skill\n");
+    }
+    return dir;
+  }
+  const read = (env: Record<string, string | undefined>, personaDir: string): ParticipantConfig =>
+    readParticipantConfig(env, { dockerSocketProbePaths: [], personaDir });
+
+  test("a seat whose persona lists optimizers runs the agent harness, on its own model", () => {
+    const cfg = read({ ...ENV, RM_MEMBER_NAME: "a1", RM_PERSONA: "a1", AGENT_MODEL: "kimi/k2.7-code", RM_DAILY_TOKEN_CAP: "2000000", RM_SKILLS_PATH: skills() }, personas());
+    expect(cfg.harness).toBe(true);
+    expect(cfg.takeCommand).toEqual([...HARNESS_COMMAND]);
+    expect(cfg.inferenceWireId).toBe("kimi-k2.7-code");
+    expect(cfg.dailyTokenCap).toBe(2_000_000);
+    expect(cfg.persona?.handle).toBe("a1");
+  });
+
+  test("athena (a persona with no optimizers) runs today's one-shot on her current model", () => {
+    const cfg = read({ ...ENV, RM_PERSONA: "athena" }, personas());
+    expect(cfg.harness).toBe(false);
+    expect(cfg.takeCommand).toEqual([...TAKE_COMMAND]);
+    expect(cfg.inferenceWireId).toBe("deepseek-v4.1-flash");
+    expect(cfg.persona?.bias).toBe(-0.1);
+  });
+
+  test("an entry with no persona runs today's one-shot on the shared default model", () => {
+    const cfg = read({ ...ENV }, personas());
+    expect(cfg.harness).toBeUndefined();
+    expect(cfg.persona).toBeUndefined();
+    expect(cfg.takeCommand).toEqual([...TAKE_COMMAND]);
+    expect(cfg.inferenceWireId).toBe("deepseek-v4.1-flash");
+  });
+
+  const houseSeat = (over: Record<string, string>) => ({ ...ENV, RM_MEMBER_NAME: "a1", RM_PERSONA: "a1", RM_DAILY_TOKEN_CAP: "1000", RM_SKILLS_PATH: "", ...over });
+  const badModels: Array<[string, RegExp]> = [
+    ["nosuchfamily", /unknown/],
+    ["kimi/k9", /unknown/],
+    ["opencode/big-pickle", /keyless/],
+    ["opencode/some-raw-id", /not a registry model.*no cutoff/],
+    ["gpt/5.4", /not marked verified for tool calling/],
+  ];
+  for (const [model, why] of badModels) {
+    test(`a house seat whose model is ${model} stops its container naming the entry and the field`, () => {
+      const env = houseSeat({ AGENT_MODEL: model, RM_SKILLS_PATH: skills() });
+      let err: unknown;
+      try {
+        read(env, personas());
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(SeatConfigError);
+      expect((err as SeatConfigError).entry).toBe('agent "a1"');
+      expect((err as SeatConfigError).field).toBe("model");
+      expect((err as Error).message).toMatch(why);
+    });
+  }
+
+  test("a second, valid entry on the same host boots: the refusal is per container", () => {
+    const dir = personas();
+    expect(() => read(houseSeat({ AGENT_MODEL: "gpt/5.4", RM_SKILLS_PATH: skills() }), dir)).toThrow(SeatConfigError);
+    expect(read(houseSeat({ AGENT_MODEL: "claude/sonnet-5", RM_SKILLS_PATH: skills() }), dir).inferenceWireId).toBe("claude-sonnet-5");
+  });
+
+  test("no family is refused by name: every verified model of every family boots", () => {
+    for (const model of ["deepseek", "kimi/k2.7-code", "claude/sonnet-5"]) {
+      expect(() => read(houseSeat({ AGENT_MODEL: model, RM_SKILLS_PATH: skills() }), personas())).not.toThrow();
+    }
+  });
+
+  test("a missing persona file, a missing cap on a harness seat and a missing skill each stop the container by field", () => {
+    const dir = personas();
+    const fieldOf = (env: Record<string, string | undefined>): string => {
+      try {
+        read(env, dir);
+      } catch (e) {
+        if (e instanceof SeatConfigError) return e.field;
+        throw e;
+      }
+      return "none";
+    };
+    expect(fieldOf({ ...ENV, RM_PERSONA: "nobody" })).toBe("persona");
+    expect(fieldOf(houseSeat({ RM_DAILY_TOKEN_CAP: "", RM_SKILLS_PATH: skills() }))).toBe("dailyTokenCap");
+    expect(fieldOf(houseSeat({ RM_SKILLS_PATH: tmp() }))).toBe("skills");
+    expect(fieldOf(houseSeat({}))).toBe("skills");
+    // A judge persona on an agent entry is the wrong character.
+    expect(() => readParticipantConfig({ ...ENV, RM_PERSONA: "themis" }, { dockerSocketProbePaths: [] })).toThrow(/themis" is a judge persona, not a analyst one/);
   });
 });
