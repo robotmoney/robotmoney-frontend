@@ -26,6 +26,10 @@
 #      scheduling columns change "only through the admin API" (issue 1312).
 #   8. docs/technical/analyst-sdk-requirements.md section 2 states the tuning
 #      principle: clients can tune every analysis (issue 1513).
+#   9. every relative Markdown link anchor in docs/**/*.md resolves: a
+#      `path.md#frag` or `#frag` link names an explicit id or a GitHub heading
+#      slug in its target (scripts/check-doc-anchors.ts). docs/archive/ and
+#      docs/code-review/ are history and are not scanned.
 set -uo pipefail
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
@@ -153,6 +157,17 @@ if [ -f "$sdk_req" ]; then
       err "$sdk_req section 2 lacks the tuning principle phrase \"$phrase\" (issue 1513)"
     fi
   done
+fi
+
+# 9. Every relative link anchor in docs/**/*.md resolves to an explicit id or a
+#    GitHub heading slug in its target file. The rules and a planted broken
+#    link live in scripts/tests/unit/check-doc-anchors.test.ts.
+#    LINT_DOCS_SKIP_ANCHORS=1 is for the throwaway partial trees the
+#    check 5 and 7 unit tests build, whose cross-doc links cannot resolve.
+if [ "${LINT_DOCS_SKIP_ANCHORS:-}" != "1" ]; then
+  if ! bun "$ROOT/scripts/check-doc-anchors.ts"; then
+    err "docs/**/*.md links to anchors that do not exist (see the list above)"
+  fi
 fi
 
 if [ "$fail" -ne 0 ]; then
