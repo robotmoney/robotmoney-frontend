@@ -55,7 +55,6 @@
 // request was created gets it by coming back. A dropped connection is answered
 // by reconnecting, and there is nothing to replay.
 import { canonicalizeJudgement, ROUTES } from "@robotmoney/contract";
-import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -66,8 +65,6 @@ import { join } from "node:path";
 import {
   inputsDigest,
   JUDGE_PROMPT_HASH,
-  JUDGE_PROMPT_TEMPLATE,
-  renderJudgePrompt,
   type JudgeInput,
 } from "../../../backend/src/swarm/judge.ts";
 import type { InferencePathOptions } from "../../../backend/src/acceptance-path.ts";
@@ -135,26 +132,10 @@ export interface JudgeClientConfig {
   spendCap?: SpendCap | null;
 }
 
-/**
- * The judge's instruction text: the current template, followed by a persona
- * judge's `judgeBlock` (house swarm seats spec §10.3). A judge submits the
- * sha256 of exactly this text as its `promptHash`; with no block it is the
- * template, whose hash is `JUDGE_PROMPT_HASH`.
- */
-export function judgeInstruction(judgeBlock?: string): string {
-  return judgeBlock === undefined ? JUDGE_PROMPT_TEMPLATE : `${JUDGE_PROMPT_TEMPLATE}\n\n${judgeBlock}`;
-}
-
-/** The `promptHash` a judge submits: `JUDGE_PROMPT_HASH`, or the sha256 of the template followed by its block. */
-export function judgePromptHash(judgeBlock?: string): string {
-  return judgeBlock === undefined ? JUDGE_PROMPT_HASH : createHash("sha256").update(judgeInstruction(judgeBlock), "utf8").digest("hex");
-}
-
-/** The whole prompt: the instruction text, then the served inputs exactly as `renderJudgePrompt` frames them. */
-export function judgePromptFor(input: JudgeInput, judgeBlock?: string): string {
-  const rendered = renderJudgePrompt(input);
-  return judgeBlock === undefined ? rendered : `${judgeInstruction(judgeBlock)}${rendered.slice(JUDGE_PROMPT_TEMPLATE.length)}`;
-}
+// The persona judge's instruction text and prompt hash (issue 1913) live in
+// judge-prompt.ts, re-exported here for the judge's callers.
+export { judgeInstruction, judgePromptFor, judgePromptHash } from "./judge-prompt.ts";
+import { judgePromptFor, judgePromptHash } from "./judge-prompt.ts";
 
 /**
  * A configuration this judge cannot run under. `reason` is the D-A7 name when

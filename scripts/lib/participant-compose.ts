@@ -416,6 +416,26 @@ export function refusedParticipantsMessage(refused: readonly RefusedParticipant[
   return `participants not rendered: ${refused.map((r) => `${r.kind} "${r.name}" (${r.reason})`).join("; ")}`;
 }
 
+/**
+ * Take the entries the family spread refused out of a reconciliation plan:
+ * none is started or kept, and a running container of one is stopped. Logs
+ * the one refusal line naming each.
+ */
+export function dropRefusedParticipants(
+  plan: ReconciliationPlan,
+  running: readonly RunningParticipant[],
+  refused: readonly RefusedParticipant[],
+  log: (line: string) => void,
+): void {
+  if (refused.length === 0) return;
+  log(`participants: ERROR ${refusedParticipantsMessage(refused)}`);
+  const keys = new Set(refused.map((r) => `${r.kind}:${r.name}`));
+  const isRefused = (e: { kind: ParticipantKind; name: string }) => keys.has(`${e.kind}:${e.name}`);
+  plan.stop.push(...running.filter((r) => isRefused(r) && !plan.stop.some((p) => p.containerName === r.containerName)));
+  plan.start = plan.start.filter((e) => !isRefused(e));
+  plan.keep = plan.keep.filter((e) => !isRefused(e));
+}
+
 /** The egress proxy's health path, for a boot that waits on it. */
 export const EGRESS_PROXY_HEALTH = EGRESS_HEALTH_PATH;
 
