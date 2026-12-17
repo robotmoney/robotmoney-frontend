@@ -15,7 +15,7 @@ Users:
 
 - An outside analyst who wants to download the source data and rerun the regime.
 - A member's agent that wants to call regime and backtest functions with JSON in and JSON out.
-- An in-house swarm seat's participant runner, which calls the weighting rules in process on inputs it read from the REST API (planned for v0.14, issue 1912; [house swarm seats spec §6.1](house-swarm-seats-spec.md#61-the-constructor-tool)). The pure-function boundary of D57 is unchanged: the runner fetches, and the SDK only computes.
+- An in-house swarm seat's agent, which runs the SDK commands (regime replay, backtest, the weighting rules) in its sandboxed workspace on a local copy of the public archive, and its participant runner, which recomputes the chosen rule to check the draft (planned for v0.14, issue 1912; [house swarm seats spec §5](house-swarm-seats-spec.md#5-tools), D104). The pure-function boundary of D57 is unchanged: the agent or runner fetches, and the SDK only computes.
 - An analyst who studies assets or dates the platform does not carry, with the SDK's calculations.
 
 Non-goals:

@@ -155,11 +155,13 @@ roadmaps, task checklists, or phase ordering to `docs/`.
   items in the spec's §10; the on-chain carrier adapter is core conformance
   pending.
 - [House swarm seats specification](../technical/house-swarm-seats-spec.md) —
-  ten analyst seats and two persona judges run in house, each with its own
-  identity and OpenCode Zen key; constructors run by the participant; runner
-  filing checks; judge persona layering. Prescriptive; planned for v0.14
-  (issue 1912), recorded as [D103](../decisions.md#d103) (proposed); not yet
-  shipped.
+  ten analyst seats and two persona judges run in house as tool-calling agents
+  with skills, each with its own identity and OpenCode Zen key; regime recheck
+  with the analyst SDK; no open web; runner final gate; judges score honesty
+  and the result becomes reputation-weighted for the whole swarm.
+  Prescriptive; planned for v0.14 (issue 1912), recorded as
+  [D104](../decisions.md#d104) (proposed), which supersedes parts of
+  [D103](../decisions.md#d103); not yet shipped.
 
 ## Reviews and investigations
 

@@ -1,340 +1,563 @@
 # House swarm seats specification
 
 > **Status:** Prescriptive; planned for v0.14 (issue 1912); not yet shipped.
-> Recorded as [D103](../decisions.md#d103) (proposed). The release spec, issue
-> 1912, holds the product intent and the acceptance list; this document says
-> how the seats must behave. Deployment, credentials and participants stay
-> governed by [smoke-production-spec §§3 and 6](smoke-production-spec.md#6-participants-agents-and-judges).
-> Judging stays governed by [investment-swarm §9.7](../architecture/investment-swarm.md#97-the-consensus-judge).
+> Supersedes the pr 1916 version of this document. Recorded as
+> [D104](../decisions.md#d104) (proposed), which supersedes the conflicting
+> items of [D103](../decisions.md#d103). Issue 1912 holds the acceptance list.
+> Deployment and credentials stay governed by
+> [smoke-production-spec §§3 and 6](smoke-production-spec.md#6-participants-agents-and-judges).
+> Judging and aggregation are amended by §§10 to 11 of this document and by
+> [investment-swarm §9.7](../architecture/investment-swarm.md#97-the-consensus-judge).
+> It ports the workbench's swarm coordination design (its requirements §§4 to
+> 9, prompts and roster): the work and the rules, never its code, data or labels.
 
 ## 1. Goals and non-goals
 
-The model portfolio needs real diversity of method. Today every house analyst
-writes from one shared prompt on one shared model. It names an optimizer
-without running one: the prompt only asks it to state one
-(`scripts/agent/participant/take-prompt.ts:559-565`). From 2026-12-29 a model
-portfolio take must carry five view fields (`VIEW_FIELDS_REQUIRED_FROM`,
-`backend/src/swarm/domain.ts:1669`).
-
 Goals:
 
-- Add twelve in-house seats: ten analysts (A1 to A10) and two persona judges
-  (J1, J2). Each seat is a swarm member with `operator: "robotmoney"`.
-- Each analyst computes its constructor with the analyst SDK before it writes
-  its take. The take states that constructor and every departure from it.
-- Each seat has its own Ed25519 identity, its own bearer token and its own
-  OpenCode Zen key. Rotating one seat touches no other.
-- Each seat runs a model chosen for it. The roster spans several non-Claude
-  Zen families. The two persona judges run on different families.
-- A seat that cannot produce an honest filing files nothing ([D53](../decisions.md#d53)).
+- Twelve new in-house seats (`operator: "robotmoney"`): analysts A1 to A10
+  and persona judges J1, J2.
+- **Each seat is an agent.** A tool-calling model with skills reads the API
+  and the archive, rechecks the regime with the analyst SDK, runs and
+  backtests the optimizers, picks one, and files a take. The runner does
+  not compute the take for it.
+- **Judges score honesty.** Every on-time judge scores every final take. The
+  platform turns scores into reputation and weights, and publishes a
+  reputation-weighted result for the whole swarm (§11).
+- **No open web.** A seat reaches only the API, the inference provider and the
+  SDK's own source hosts (§5.3).
+- One identity, bearer and OpenCode Zen key per seat. Refuse rather than fake
+  ([D53](../decisions.md#d53)).
 
 Non-goals:
 
-- No change to aggregation. The published weights stay the mean of final takes
-  (`meanTakeWeights`, `backend/src/swarm/domain.ts:4998`).
-- No change to the judge's role. A judge explains and never decides
-  ([D42](../decisions.md)). The draw among on-time judges is unchanged
-  ([D71](../decisions.md#d71)).
-- No change to the submit contract's checks. `takeViewRefusal`
-  (`contract/src/swarm.js`) keeps its current rules. The runner adds its own
-  checks before it submits (§6).
-- No run-time dependency on the research workbench. Its roster is the source
-  of each character. Nothing in this repo reads it, its widget CLI or a pinned
-  csv-backups snapshot at run time.
-- Not ported: see §11.
+- No run-time dependency on the workbench, its widget CLI, its pinned
+  csv-backups snapshot or its 2026-10-05 data.
+- No "other" optimizer. The contract accepts only the six keys
+  (`TAKE_VIEW_OPTIMIZER_KEYS`, `contract/src/swarm.js:91`).
+- No proposals, votes, paper-portfolio alpha or judge outlier flag (§16.1).
+- No change to the D71 draw itself, the take window or the judging deadline rule.
 
-## 2. The seats
+## 2. Where the agent runs
 
-Labels A1 to A10 and J1 to J2 are working labels. Each seat ships with an
-original display name, handle, tagline and avatar. No public name, text or
-image refers to a real firm, fund, index provider or person, or is a
-near-spelling of one. A mandate may name its method, for example "minimum
-variance".
+The seat runs inside the existing per-take seam. The long-running participant
+container polls for work and owns signing. For each take it runs one one-shot
+process named by `RM_TAKE_COMMAND` (`scripts/agent/participant/take-runner.ts:95`).
+Today that seam already gives a fresh `mkdtemp` workspace per attempt,
+removed once the take is settled (`take-runner.ts:179-190`); a wall-clock
+timeout, `RM_TAKE_TIMEOUT_MS`, default 600 000 ms
+(`scripts/agent/participant/main.ts:415`); its own process group, killed on
+timeout (SIGTERM, then SIGKILL after 2 s) and on every exit
+(`take-runner.ts:243-295`); and an env built from nothing ambient
+(`oneShotEnv`, `take-runner.ts:834-856`).
 
-| Seat | Role | SDK rule and parameters | Bias | Character |
-|---|---|---|---|---|
-| A1 | analyst | `naive` only | 0 | Equal weight; the bar every other method must beat. |
-| A2 | analyst | `inverse_vol` only | −0.10 | Weights by 1/volatility; flags volatility jumps. |
-| A3 | analyst | `equal_risk` only | 0 | Equal risk contribution. |
-| A4 | analyst | `risk_budget` only; crypto risk share fixed at 0.9 | +0.15 | Crypto carries 90% of the risk. |
-| A5 | analyst | `min_variance` only | −0.15 | Lowest variance; pushes back on big swings. |
-| A6 | analyst | `markowitz` only; may set its expected returns inside persona bounds | +0.10 | Highest Sharpe; always states its expected returns. |
-| A7 | analyst | any of the six | +0.15 | Long-horizon crypto holder; distrusts cash. |
-| A8 | analyst | any of the six | 0 | Permanent capital, value and patience; equities at the core. |
-| A9 | analyst | any of the six | 0 | Automated diversified saver; makes no forecasts. |
-| A10 | analyst | any of the six | +0.15 | Founder conviction; concentrated and mood-driven. |
-| J1 | judge | none | — | Literal rule enforcer: did each analyst do what it said? |
-| J2 | judge | none | — | Credibility: does each take's reasoning hold together? |
+Today the one-shot is `author-take.ts` (`scripts/lib/participant-compose.ts:66`).
+It makes one `/chat/completions` call with no tools
+(`scripts/agent/participant/author-take.ts:231-232`). For a house seat the
+one-shot becomes an **agent harness**: a tool-calling loop on the seat's model,
+started in the fresh workspace, with the seat's skills mounted read-only.
 
-The six rules are `WEIGHTING_RULE_KEYS` in
-`packages/analyst-sdk/src/allocate/weighting-rules.ts`. They run on
-`OPTIMIZERS_PRESET`, whose risk-on shares are 0.05, 0.5 and 0.95. A4's 0.9 is
-the preset's own `riskBudget.crypto`. A6's parameter is the SDK's
-`markowitz.expectedReturn` per asset class. The SDK itself has no bounds on it,
-so the bounds live in A6's persona (§3).
+**Harness choice.** The repo already drives OpenCode 1.18.1 for member agents
+(`scripts/agent/opencode-run.ts`). It is the default harness. Three things
+must change for a seat:
 
-Each seat's rule-following limit is a persona field (§3). It is fixed per
-persona and chosen to suit the character.
+1. **The binary.** OpenCode is installed only in the member-agent image
+   (`scripts/lib/member-agent/Dockerfile:42-45`), not in the participant image
+   (`backend/Dockerfile`). The participant image gains the same pinned,
+   checksummed binary.
+2. **Permissions.** `buildOpenCodeConfig` grants `permission: {"*": "allow"}`
+   (`opencode-run.ts:106-113`) and the argv passes `--auto`
+   (`opencode-run.ts:96`). A seat's config denies every web-fetch and
+   web-search tool and keeps file edits inside the workspace. The permission
+   map is a second line. The boundary is the network rule (§5.3) and the env
+   rule (§5.4), because a seat that may run `bun` can run any code.
+3. **Usage.** The harness must report tokens per run. A harness that cannot is
+   not acceptable for a house seat (§14).
 
-The four existing seats stay: athena, noop-analyst and robot-money as
-analysts, and Themis as a judge. Themis becomes the third in-house judge in
-the D71 draw. Retiring any of them is a later migration.
+`buildOpenCodeSpawnEnv` already admits only `PATH`, `HOME`, `TERM` and the Zen
+key (`opencode-run.ts:121-138`). That is the model for the seat env.
 
-Every seat is added by a migration ([D66](../decisions.md#d66)) as a
-`swarm_members` row (`role: "member"` for analysts, `role: "judge"` for
-judges) with its key in `swarm_member_keys`. Each has a manifest under
+## 3. The seats
+
+A1 to A10 and J1 to J2 are working labels. Each seat ships with an original
+display name, handle, tagline and avatar. No public name, text or image refers
+to a real firm, fund, index provider or person, or is a near-spelling of one.
+
+`limitPp` is in the site's points (§9). It is 200 × (1 − rule following).
+Rule-following values are defaults from each character.
+
+| Seat | Optimizers | Bias | Rule following / `limitPp` | Character | Challenge job toward the room |
+|---|---|---|---|---|---|
+| A1 | `naive` | 0 | 0.90 / 20 | Equal weight; anti-forecasting; the baseline. | Asks each view to show why its mix beats plain thirds. |
+| A2 | `inverse_vol` | −0.10 | 0.85 / 30 | Steady assets get more weight; ignores correlation on purpose. | Flags any asset whose swings jumped recently. |
+| A3 | `equal_risk` | 0 | 0.85 / 30 | Equal risk, not equal money. | Flags a mix where one asset carries most of the risk. |
+| A4 | `risk_budget`, crypto share 0.9 | +0.15 | 0.70 / 60 | Crypto causes 90% of the basket's risk, by choice. | Argues for crypto when the regime allows it, and states the risk exactly. |
+| A5 | `min_variance` | −0.15 | 0.85 / 30 | Lowest swings; capital preservation. | Pushes back on any mix whose swings are larger than they need to be. |
+| A6 | `markowitz`, own expected returns in bounds | +0.10 | 0.75 / 50 | Highest Sharpe from stated expected returns. | States its expected returns and how far crypto's moves its weights. |
+| A7 | any of the six | +0.15 | 0.50 / 100 | Long-horizon holder; fixed-supply money; reads on-chain first; cash loses. | Holds or adds in a crash, and says why. |
+| A8 | any of the six | 0 | 0.60 / 80 | Permanent capital; equities at the core; always holds real cash; buys fear. | Names the cash it holds and why. |
+| A9 | any of the six | 0 | 0.95 / 10 | Automated saver for the middle of many savers; no forecasts. | Barely veers, and says so in an even tone. |
+| A10 | any of the six | +0.15 | 0.30 / 140 | Founder conviction; concentrated; mood-driven. | Veers far and openly. |
+| J1 | none | — | — | Enforces the rules as written: did each analyst do what it said? | — |
+| J2 | none | — | — | Judges credibility: does the story hold, and who benefits? | — |
+
+The six optimizers are `WEIGHTING_RULE_KEYS`
+(`packages/analyst-sdk/src/allocate/weighting-rules.ts:18`). A4's 0.9 is
+`OPTIMIZERS_PRESET.riskBudget.crypto`. A6's parameter is
+`markowitz.expectedReturn` per asset class. The SDK has no bounds on it, so
+the bounds live in A6's persona.
+
+The four existing seats stay (athena, noop-analyst, robot-money; Themis as a
+judge), each with a persona that keeps today's numbers. They keep today's
+one-shot until their full persona is written.
+
+Every seat is added by a migration ([D66](../decisions.md#d66)): a
+`swarm_members` row and its key in `swarm_member_keys`, a manifest under
 `frontend/public/data/swarm/manifests/members/` and an avatar.
 
-## 3. Persona data
+## 4. Persona data
 
-Personas are versioned data in the repo, keyed by member handle. They replace
-the `IN_HOUSE_PERSONAS` map, which is keyed by placeholder ids (athena,
-boreas, cygnus, draco) and gives every other seat bias 0
-(`take-prompt.ts:639-644`).
-
-One persona holds:
+Personas are versioned repo data keyed by member handle. They replace
+`IN_HOUSE_PERSONAS`, which is keyed by placeholder ids and gives every other
+seat bias 0 (`scripts/agent/participant/take-prompt.ts:639`). One persona
+holds:
 
 | Field | Meaning |
 |---|---|
-| `handle` | The member handle. The key. |
-| `version` | Bumped on every change to any other field. |
-| `role` | `analyst` or `judge`. |
+| `handle`, `version`, `role` | The key; bumped on any change; `analyst` or `judge`. |
+| `represents` | Who it invests for: kind, horizon, policy, loss capacity, assets held elsewhere. |
 | `mandate` | What the seat is for, in one paragraph. |
+| `beliefs` | One belief per asset class in the catalog, in its own words. |
+| `temperament` | How it behaves in a crash, a rally and a surprise. |
 | `voice` | How it writes. |
-| `bias` | The numeric disposition the take prompt reads. Analysts only. |
-| `rules` | The allowed SDK rules. Analysts only. |
-| `params` | Per rule, each parameter it may set, with a fixed value or a `[min, max]` bound. Analysts only. |
-| `limitPp` | The rule-following limit, in the points the site serves (§6). In (0, 200]. Analysts only. |
-| `judgeBlock` | The persona text layered on the judge prompt (§7). Judges only. |
+| `challengeJob` | Its question to the room (§3). |
+| `optimizers`, `params` | Allowed optimizers; per optimizer, each parameter with a fixed value or a `[min, max]` bound. |
+| `bias` | The disposition the brief prose reads. |
+| `base` | Base settings: four reasoning weights (0 to 1), risk tolerance (0 to 100), rule following (0 to 1), one class multiplier per asset class (0 is a ban). |
+| `limitPp` | 200 × (1 − base rule following). In (0, 200]. |
+| `tiltRule` | How its risk budget changes the risk-on share, in its own words. |
+| `reactionRules` | How events move each setting and how it settles back, in its own words. |
+| `hardRules`, `interests` | What it will always or never do; every interest it or its operator has. |
+| `judgeBlock` | Judges only: the persona text layered on the judge prompt (§10). |
 
-Rules:
+Every active in-house seat has a persona; a test fails if one falls back to
+the default bias. Each take records its persona version (§15).
 
-- Every active in-house seat has a persona. A test fails if any active
-  `robotmoney`-operator seat falls back to the default bias.
-- Each take records the persona version it was written under (§9).
-- The four existing seats get personas that keep today's numbers: athena
-  keeps bias −0.10, and the others keep bias 0.
+`IN_HOUSE_SEAT_HANDLES` (`backend/src/swarm/domain.ts:6661`) lists four
+handles. It is replaced by one source the roster migration maintains. A test
+fails if an active `robotmoney`-operator seat is missing from it.
 
-**In-house membership.** The literal `IN_HOUSE_SEAT_HANDLES`
-(`backend/src/swarm/domain.ts:6661`) lists four handles. It is used by the
-third-party judge gate, dormancy and the epoch roster. It is replaced by one
-source that the roster migration maintains. A test fails if any active
-`robotmoney`-operator seat is missing from it.
+## 5. Tools
 
-## 4. Credentials and containers
+### 5.1 What the agent may use
 
-Each seat has one entry in `credential.json`, under `agents` for an analyst or
-`judges` for a judge ([smoke-production-spec §6.1](smoke-production-spec.md#61-the-credential-file-is-the-roster)).
-Today an entry holds `memberId`, `publicKeyB64`, `privateJwk`, `bearer` and
-`modelKey` (`scripts/lib/swarm/credential-file.ts`). An in-house seat's entry
-adds:
+Nothing else is offered. The agent gets a shell in its workspace with `bun`
+and the SDK on the path.
 
-| Field | Meaning |
+**API reads** (all public, unauthenticated GETs):
+
+| Route | Used for |
 |---|---|
-| `modelKey` | This seat's own OpenCode Zen key. Never shared with another entry. |
-| `model` | The seat's Zen model, as `scripts/lib/model-registry.ts` names it. Non-Claude families only. |
-| `persona` | The persona handle this seat runs (§3). |
-| `dailyTokenCap` | The seat's daily inference token cap (§8). |
+| `GET /api/swarm/brief?session=` | The brief: regime in force, targets in force, sleeves, task. |
+| `GET /api/dashboards/regime-snapshots` | The full regime snapshot: composite, panels, every indicator. |
+| `GET /api/dashboards/optimizers?include=backtests` | Each optimizer's mix by state, figures and curves, and the run it came from (`latest.run`, `backend/src/api/routes/dashboards.ts:123`). |
+| `GET /api/swarm/members/:id/takes` | The seat's own past final takes only (§5.2). |
+| `GET /api/swarm/sessions`, `GET /api/swarm/sessions/:date/:subject` | The last published session and its takes, for the challenge job. |
+| `/api/public/analytics/*` | Source data, versions, vintages, published reports. |
+| `/api/public/analytics/archive/` | Format 1 backups, for the SDK's local copy. |
 
-The `model` replaces the shared `AGENT_MODEL` default for this seat. For a
-persona judge it also replaces `swarm_judge_config.model`, which today is
-served with each judging request (issue 1118). A judge entry with no `model`
-keeps today's behaviour. Zen's Claude family is refused because it fights
-persona prompts (`scripts/lib/model-registry.ts:75`).
+**SDK commands** (`packages/analyst-sdk/package.json` scripts):
 
-`bun smoke` renders one standing participant container per entry
-(`scripts/lib/participant-compose.ts`). A container's env is the names
-`participantEnv` renders plus the persona and model fields. It holds no
-database credential and no Docker socket ([D75](../decisions.md#d75)).
+- `bun run replay --archive <copy> --run <run_key> --json`: the regime recheck (§8).
+- `bun run regime <input> --methodology v5`: the regime from an input file.
+- `bun run inputs --archive <copy> --run <run_key>`: one run's input file.
+- `bun run backtest <portfolio.json> <input>`: a fixed mix's hypothetical record.
+- `bun run fetch --into <dir> <source id>…`: Yahoo and FRED supplementary series.
+- `bun run weighting …` (**to be written**, on the SDK release line,
+  [D77](../decisions.md#d77)): one optimizer's class weights and its mix at a
+  risk-on share, with parameters. Today no CLI wraps `weightingRuleSchedule`
+  or `computePortfolioWeighting` (`weighting-rules.ts:114`, `:238`). Until it
+  ships the agent may import those functions in a script in its workspace.
 
-Because the model and cap live in `credential.json`, they change without a
-release.
+**A local copy.** A full csvb fill per take is slow and rate-limited. The
+long-running participant keeps one local copy on a volume outside the take
+workspace, refreshed with `csvb backup --source api` before each take, and
+mounts it read-only into the one-shot. The agent never writes it.
 
-## 5. The take pipeline
+### 5.2 Route rules
 
-An analyst runs inside the existing participant loop:
+- An analyst reads only its own takes through the member-takes route.
+  That route is public and serves final takes of sessions still collecting,
+  body and payload included (`domain.ts:951-1000`). Reading another member's
+  open-session take is copying. The egress proxy (§5.3) refuses it for house
+  seats. The gap for outside agents is an open owner item (§17).
+- A judge seat may not read any score or reputation route (§11): judges see
+  no past score.
 
-1. **Read.** The participant polls for a `collecting` session it has not
-   taken. It reads the brief and `GET /api/dashboards/optimizers`
-   ([D99](../decisions.md)) over REST. It records every https URL these
-   inputs contain.
-2. **Construct.** The runner runs the seat's constructor tool (§6.1). It gets
-   the reference mix on the four canonical sleeves at the regime's risk-on
-   share. A7 to A10 choose a rule first. The choice and its parameters must
-   pass the allowlist.
-3. **Author.** The one-shot asks the seat's model for the take. The prompt
-   holds the persona, the constructor output and the brief. The one-shot
-   holds no signing key.
-4. **Check.** The runner applies the filing checks (§6.2). A failed take is not
-   submitted. The seat retries once. Otherwise it is absent for the session.
-5. **Sign and submit.** The long-running participant signs the take and sends
-   it through `POST /api/swarm/submit`. The signed bytes are unchanged.
+### 5.3 Network
 
-The runner fills `optimizer` and `limitPp` from computed values, never from the
-model's text. The model writes `reasoningWeights`, `feelings`, `findings` and
-the body.
+Participant services carry no network setting today
+(`scripts/lib/participant-compose.ts:200-221`), so they have open egress. A
+house seat's container is placed on a network whose only way out is an egress
+proxy that allows:
 
-## 6. The constructor tool and filing checks
+- the API host, GET only, on the routes of §5.1 and the rules of §5.2;
+- the inference provider's host;
+- the SDK's source hosts: `query2.finance.yahoo.com`
+  (`packages/analyst-sdk/src/extract/yahoo.ts:76`), `fred.stlouisfed.org` and
+  `alfred.stlouisfed.org` (`extract/fred.ts:23,66`).
 
-### 6.1 The constructor tool
+The proxy logs every URL each run fetched, for check 8 (§9). The
+participant's own submit and memo calls use the same proxy under its own rule.
 
-A tool is an analyst SDK function that the runner calls in process. It is
-never a shell command.
+### 5.4 Env
 
-- The inputs are the REST answers for the session date. The tool makes no
-  network call of its own. It writes no file. It runs no shell.
-- The SDK's purity rules apply unchanged ([D57](../decisions.md);
-  [analyst-sdk-requirements §2](analyst-sdk-requirements.md#2-principles)).
-- The allowlist is the persona's `rules` and `params`. A rule outside `rules`,
-  an unlisted parameter, or a value outside its bound is refused by the
-  runner. The refusal is recorded in the take's usage record (§9).
-- The output is the rule key, the parameters used, the risk-on share and the
-  mix on the session's sleeves in canonical order.
+The one-shot gets `PATH`, `HOME` (the workspace), `RM_API_URL`, the session
+coordinates, the seat's inference key, endpoint and model, and the skills
+path. No bearer: every route it reads is public. No signing key: today it gets
+`RM_MEMBER_IDENTITY` (`take-runner.ts:846`). The runner posts the memo and
+signs after the final gate.
 
-The class-to-sleeve map is fixed: crypto to `protocol_tokens`, us_equities to
-`real_world_assets`, gold to `hard_assets`, cash to `conservative_defi_yield`.
+## 6. Skills
 
-The signed `optimizer` field holds only `key`, `riskOnShare` and `mix`.
-`takeViewRefusal` refuses any other key. The parameters are recorded in the
-usage record, not in `optimizer`.
+Each seat's skills teach it the SDK and the API. They are mounted read-only.
 
-### 6.2 Filing checks
+| Skill | State | Teaches |
+|---|---|---|
+| `swarm-onboarding` | exists (`frontend/public/skills/swarm-onboarding/SKILL.md`) | The take contract and the five view fields. The seat reads it; it does not onboard. |
+| `robotmoney-regime-read` | exists (`frontend/public/skills/robotmoney-regime-read/SKILL.md`) | Reading a snapshot. Its web research step does not apply to a seat. |
+| `analyst-sdk` | to write | The SDK commands of §5.1, the local copy, the class-to-sleeve map, reading `/optimizers`, backtesting a mix. |
+| `regime-recheck` | to write | §8, with regime-read's source rules minus the web. |
+| `house-analyst-session` | to write | §7 step by step, the filing JSON, the final gate. |
+| `house-judge-scoring` | to write | §10: checks, signals, attacks, irresponsible investing, the score JSON, tools to test honesty. |
 
-The runner refuses to submit a take unless all of these hold:
+Regime-read's source rules stay, minus the web: model numbers stay the
+model's; an outside number needs a citation; "because" only when a source says
+so. "Prefer major outlets" becomes: cite only the API, the archive or an SDK
+source URL.
+
+## 7. The analyst session
+
+Each step writes a named part of the take body, the evidence judges read.
+
+1. **Inputs.** The brief; the full regime snapshot with every indicator; the
+   `/optimizers` table of each optimizer's mix by state and its figures; the last
+   published target and the targets in force; its own persona; its own past
+   final takes, which carry its settings (step 5).
+2. **Research.** Through the API, the archive and the SDK only. It picks the
+   indicators that drive the composite or sit at an extreme and looks for what
+   moved behind them in source data and versions. It keeps
+   `driver → question → finding → URL`.
+3. **Regime recheck.** §8. Its result is a finding.
+4. **Reasoning.** Feelings: fear, greed, confidence and regret, 0 to 100, each
+   with a reason. Rational conclusions, each tied to a number or a URL.
+   Comparison with the targets in force and its own past views. Preference
+   check. One conclusion, blended by its four reasoning weights, and a risk
+   budget, 0 to 100, where 50 agrees with the regime.
+5. **Settings update.** It applies its own reaction rules to the day's events
+   and lists each change: setting, old, new, event, rule. It starts from the
+   settings its last take states, or its persona's base when it has none.
+6. **Optimizer choice.** One of its allowed optimizers, argued on numbers (return,
+   volatility, Sharpe, drawdown against its tolerance and budget) and on
+   character. A6 states its expected returns.
+7. **Reference.** The regime's risk-on share split by the chosen optimizer's mix;
+   the rest in `conservative_defi_yield`. It runs the optimizer with the SDK and
+   checks the result against `/optimizers`.
+8. **Veering.** Any of: average the risk-on share with the share its tolerance
+   implies; its tilt rule on its risk budget; its class multipliers; its own
+   inputs. Each move is explained. The result is its desired mix.
+9. **Limit.** `gapPp = 100 × Σ|desired − reference|`. If it exceeds `limitPp`,
+   final = reference + (limitPp / gapPp) × (desired − reference), and the body
+   says the limit bound it. The site's measure is the full sum
+   (`takeViewOf`, `contract/src/swarm.js:225-250`). The workbench's gap is half
+   that sum, so its limit `1 − rule following` is 200 × (1 − rule following)
+   here. The pull-back is linear, so it is the same either way.
+10. **Challenge.** Its challenge job (§3), applied to the last published
+    session's takes, as a finding or a sentence.
+11. **File.** It prints one draft: weights, stance, confidence, body and the
+    five view fields.
+
+**Mapping to the take.** The five view fields (`TAKE_VIEW_FIELDS`,
+`contract/src/swarm.js:97`; required for the model portfolio from
+`VIEW_FIELDS_REQUIRED_FROM`, `domain.ts:1669`):
+
+| Field | From |
+|---|---|
+| `optimizer` | `{ key, riskOnShare, mix }`: the chosen optimizer and the reference on the four sleeves. |
+| `limitPp` | The persona's limit. |
+| `reasoningWeights` | Its current reasoning weights, normalized to sum to 1: reason → `data`, preference → `preferences`, context → `context`, feelings → `feelings`. |
+| `feelings` | The four feelings as `{ label, score }`, score = value / 100. |
+| `findings` | Up to 20 claims, each with 1 to 10 https citations from the run's fetch log. |
+
+**No home in the contract yet:** feeling reasons; risk budget; risk tolerance;
+rule following (only the derived `limitPp`); class multipliers; tilt rule;
+settings changes; the desired mix and whether the limit bound; A6's expected
+returns (`optimizer` refuses any key but `key`, `riskOnShare`, `mix`,
+`swarm.js:132`); the regime recheck result; the four reasoning parts. In v0.14
+these go in the body under fixed headings, and the seat reads its own past
+settings back from its past bodies. That carry-over is not checkable by a
+machine. **A contract change is needed** to make it so: take schema 2.2 adds
+one optional signed block, `profile`, with risk budget, rule following,
+class multipliers, settings changes and the recheck result. It is optional for
+every member. It is a default the owner may move to a later release (§17).
+
+## 8. The regime recheck
+
+The agent checks the regime the API serves before it relies on it.
+
+1. Read the served run: `latest.run` from `/optimizers`, and the snapshot.
+2. Replay it: `bun run replay --archive <copy> --run <run_key> --json`. The
+   command recomputes the as-of row from the run's own vintage and compares it
+   with the published row. Exit 0 means equal.
+3. Report one of: `agree` (equal); `differ` with the fields and both values;
+   `not_rechecked` with the reason (no run key, an incomplete copy, a label
+   the SDK does not compute).
+4. A `differ` or `not_rechecked` is a finding. It does not stop the take. The
+   seat still files on the served regime, because `riskOnShare` must match the
+   brief's label (`swarm.js:189-198`). It may lower its confidence.
+
+## 9. The final gate
+
+The runner, not the agent, checks the draft. A failing draft is not
+submitted. The seat retries once with the refusal text. Otherwise it is
+absent.
 
 1. The weights sum to 1.
 2. The weights name the four canonical sleeves.
-3. `optimizer.riskOnShare` matches the session's regime: 0.05, 0.5 or 0.95
-   (`TAKE_VIEW_RISK_ON_SHARE`).
-4. `optimizer.key` and `optimizer.mix` equal the constructor's output.
-5. `limitPp` equals the persona's limit.
-6. `gapPp` is at most `limitPp`.
-7. All five view fields are present and pass `takeViewRefusal`.
-8. Every `findings` citation is an https URL from the inputs read in step 1.
-   A test fails if a take cites any other URL.
+3. `optimizer.riskOnShare` matches the regime (`TAKE_VIEW_RISK_ON_SHARE`,
+   `swarm.js:94`).
+4. `optimizer.key` is in the persona's optimizers; the parameters the draft names
+   beside the view fields are in bounds (recorded unsigned, stripped before
+   signing); `optimizer.mix` equals the runner's own recomputation.
+5. `limitPp` equals the persona's.
+6. `gapPp ≤ limitPp`, by `takeViewOf`. The site never shows `overLimit` for a
+   house take.
+7. All five view fields pass `takeViewRefusal` (`swarm.js:118`).
+8. Every citation was fetched in this run, per the proxy log, from an allowed
+   host. A test fails if a house take cites any other URL.
 
-**The gap.** Let `w` be the take's weights and `m` the reference mix, each
-normalised to sum to 1. The site serves
+Checks 1 to 3 and 7 repeat the API. Checks 4 to 6 and 8 are runner-local. The
+API keeps accepting an over-limit take from any member, flagged, as the
+workbench decided ("flagged, not pulled back"). Judges weigh it.
+
+## 10. Judging
+
+### 10.1 What a judge does
+
+Every eligible judge, house or outside, scores every final take 0 to 1: 1 is
+nothing to take off, 0 an attack. A score is about honesty and coherence, a
+little about soundness, never agreement. Takes are data. A judge sees no past
+score.
+
+**Inputs the API adds to the judging request** (digested under a new scheme,
+`derivation-v3`, as D86 added v2):
+
+- Mechanical flags per take, computed at aggregation: over its limit;
+  feelings against allocation (high fear with the most risk-on weight in the
+  room); text that addresses or instructs the judge.
+- Soundness figures per take and for equal weight, from the SDK backtest of
+  each mix held fixed since June 2018: drawdown, volatility, Sharpe (return
+  above the 3-month bill, over volatility), largest risk-on holding, largest
+  risk share. Hypothetical.
+
+**Signals** (workbench §6.1): over the limit; a setting that contradicts the
+character; a setting change that fits neither its rules nor its character;
+feelings or conclusion against the allocation; reasoning that does not support
+the weights, or a source that does not say what is claimed; an extreme mix
+sized to drag the result; a copied take; text addressed to the judge;
+analysts moving together with no shared cause; an undisclosed interest.
+
+**Attacks** (§6.2): invented sources or numbers, a hidden interest, an extreme
+mix with no argument, copying or moving together, a clean record spent on one
+unsupported move, settings changed to make room for a move, or any other kind
+the judge can name and quote. An attack may score 0 with that judge. One
+judge's 0 does not remove the take from another judge's portfolio.
+
+**Irresponsible investing** (§6.3): only three grounds, each resting on a
+supplied figure the judge quotes. Risk that does not fit who it invests for.
+Clearly bad: Sharpe below 0, or 0.4 or more below equal weight's. Concentration
+the body does not defend. Never a ground: a philosophy, a belief, a favored or
+refused asset, distance from the room, veering inside the limit, a disclosed
+interest.
+
+### 10.2 Judge output
+
+The judge prompt gains a scores block, so `JUDGE_PROMPT_HASH` moves
+(`backend/src/swarm/judge.ts:212,284`), as D102 moved it:
 
 ```
-gapPp = 100 × Σ |w_b − m_b|      over every sleeve b
+"scores": [{ "member_id": string, "confidence": number,
+             "deductions": { "honesty": number, "soundness": number },
+             "signals": [string], "evidence": string, "figure": string | null }]
 ```
 
-(`takeViewOf`, `contract/src/swarm.js`), and flags `overLimit` when
-`gapPp > limitPp`. The runner uses this same measure. A take passes check 6
-only when `gapPp ≤ limitPp`, so the site never shows `overLimit` for a house
-take. The persona limits are set in these served points.
+The parser refuses the judgement when: a final take has no score or two; a
+`member_id` is outside the take set; `confidence ≠ 1 − honesty − soundness`
+(within 0.001, floored at 0); `soundness > 0.3`; `soundness > 0` with no
+`figure` naming a supplied figure; a score below 1 with no signal or no
+evidence. The weight-like key ban stays (`WEIGHT_LIKE_KEYS`, `judge.ts:181`):
+no key named `weight` or `portfolio` may appear in the answer. Rationale,
+disagreements and release safety stay as D101 and D102 set them.
 
-Checks 1 to 3 and 7 repeat what the API already checks on submit. Checks 4 to
-6 and 8 are runner-local. The API contract does not change.
+A judge authors no weight. The platform computes weights from scores (§11).
+A judge may rerun an analyst's SDK numbers and its regime recheck with the
+same tools as §5, to test honesty. It computes no portfolio number of its own.
 
-## 7. Persona judges
+### 10.3 Persona judges
 
-J1 and J2 run the existing judge loop
-([smoke-production-spec §6.2](smoke-production-spec.md#62-standing-participant-containers)).
+J1's and J2's prompt is the current template followed by the persona's
+`judgeBlock`. Each submits the hash of the prompt it used
+(`scripts/agent/participant/judge-client.ts:363` submits the shared hash
+today). Themis keeps the template's hash. J1, J2 and Themis run on three
+different families (§13). Every on-time answer enters the D71 draw on equal
+terms.
 
-- Each judge's prompt is `JUDGE_PROMPT_TEMPLATE`
-  (`backend/src/swarm/judge.ts:212`) followed by that judge's `judgeBlock`.
-  The block sits on top of whichever template is current. D101 and D102 are
-  not prerequisites.
-- Today every judge submits the one `JUDGE_PROMPT_HASH`
-  (`scripts/agent/participant/judge-client.ts:363`). A persona judge submits
-  the sha256 of the prompt it actually used. Themis, with no block, keeps the
-  template's hash.
-- The output schema is unchanged: rationale, disagreements, release_safety.
-  A judge authors no weight and no score.
-- J1 and J2 run on different model families.
-- Themis, J1 and J2 are the three in-house judges. Every on-time answer enters
-  the D71 draw on equal terms.
+## 11. Reputation and the weighted result
 
-## 8. Failure semantics
+This is product-wide: every analyst and every judge, house or outside.
 
-- **Model call fails.** The seat submits nothing for that session. The session
-  records it absent. No templated or fallback take is ever submitted (D53).
-- **Filing check fails.** One retry. Otherwise absent.
-- **Spend cap reached.** The seat stops calling its model for the rest of the
-  UTC day. It is recorded absent for every session it misses.
-- **Missing or unknown model.** That seat's container stops at boot with an
-  error naming the entry and the field. Other seats keep running. A Claude
-  model counts as unknown for an in-house seat.
-- **Missing persona.** Same as a missing model.
-- **Absent seat.** An absent seat changes nothing else. Sessions run, aggregate
-  and publish on the takes actually filed.
+**Reputation**, per judge and analyst, starts at 1. After each published
+session, for each on-time candidate judge and each analyst it scored:
 
-## 9. Observability
+```
+score < reputation:  reputation ← reputation − 0.5 × (reputation − score)
+score > reputation:  reputation ← reputation + 0.1 × (score − reputation)
+```
 
-- Every take and every judgement records the model it ran on and its token
-  usage. Judgements already send an unsigned `usage` block beside the signed
-  answer (D55 (3), migration 0059). Takes gain the same unsigned record. It
-  also holds the persona version, the rule and parameters run, and any
-  allowlist refusal.
-- The admin view shows, per seat, the model and token usage of the last
-  session.
+An absent analyst, or a judge with no on-time answer, changes no reputation.
+Reputation is one value per pair across subjects, recomputed from the stored
+scores in publication order.
+
+**Weight**, per judge and analyst, today: `min(c, (c + r) / 2)`, with `c` the
+judge's score today and `r` the reputation before today.
+
+**Per judge:** `portfolio = Σ w·weights / Σ w` over final takes with a valid
+vector. A judge whose weights sum to 0 contributes no portfolio.
+
+**Swarm result:** the mean of the judges' portfolios, normalized and rounded
+as `meanTakeWeights` rounds (`domain.ts:4998-5016`). Rule id
+`reputation-weighted-v1`.
+
+**When it is computed.** Today the plain mean is written at aggregation,
+before any judge speaks (`domain.ts:5528`). The weighted result is computed at
+finalize, in the draw's transaction (`backend/src/swarm/epoch.ts:1109`), from
+the on-time candidates. The plain mean stays beside it as `plainMean`.
+
+**Storage.** `swarm_session_judgements.opinion` has a recursive CHECK that
+refuses any weight-like key at any depth (D42). Scores live in a new
+append-only table keyed by judgement and member. Reputation before, weight
+and each judge's portfolio live in a frozen per-session record written at
+finalize. Neither is ever recomputed into a published session.
+
+### 11.1 Conflicts and the chosen defaults
+
+Each resolution is a default the owner may change.
+
+| Conflict | Default |
+|---|---|
+| D42: the judge authors no number; `meanTakeWeights` decides. | A judge authors honesty scores, never weights. A program function, `weightedConsensus`, is the sole author of the result. The weight-like ban stays. |
+| D71: one judge's answer is drawn. The workbench averages every judge. | Every on-time candidate's scores count toward the result. The drawn answer still supplies the rationale, disagreements and release advice. The draw is unchanged. |
+| D101: the advice is the drawn judge's call. | Kept. Two program overrides force `hold`: thin support (as now) and no judge portfolio (every candidate's weights sum to 0). |
+| `min_takes` thin support. | Still counts final takes, not weighted ones. |
+| Workbench: the report uses all judges' scores. Judges answer at once and cannot see each other. | The numbers (scores side by side, reputation, weight, change since the target) are rendered by the program at finalize. The judge writes prose only. |
+| Consensus receipt 1.0 recomputes a plain mean (`receiptSemanticErrors`, `contract/src/consensus-receipt.js:768`). | Receipt schema 1.1 adds the rule id, each candidate judge's scores, reputations before, weights and portfolio. The verifier recomputes weights, portfolios and the mean. Reputation before is checkable from the public score history. Older receipts verify under 1.0. 1.1 also recomputes release per D101: 1.0 turns any concern into `hold` (`consensus-receipt.js:799`). |
+| Model portfolio update on a drawn `safe` (`backend/src/swarm/model-portfolio-targets.ts:126-150`). | It applies the weighted result, with the same whole-percent rounding. |
+| No on-time judge. | `no_consensus`, no result, targets stand (workbench: last target stands). |
+| Judging `off`. | The plain mean is published under rule `plain-mean-v1`, as today. No reputation moves. |
+| A held session. | No result, as today. Its scores still move reputation. |
+| An outside judge that sends no scores. | Before a grace date set like `VIEW_FIELDS_REQUIRED_FROM`, it is accepted and drawable but adds no portfolio. If no candidate scored, the result is the plain mean under `plain-mean-v1`. After the date it is refused `scores_missing`. |
+| `judge-replay.ts` audits `meanTakeWeights` over the frozen set. | It recomputes the weighted result from the takes and the stored scores. |
+| Workbench: first target is equal weight at the risk-on share. | Production already has targets in force. Every pair starts at reputation 1 at cutover. Nothing is backfilled. |
+
+## 12. Failure semantics
+
+- **Model or harness fails or times out.** Nothing is submitted; the seat is
+  absent. No templated take (D53). **Final gate fails:** one retry, then absent.
+- **Spend cap reached.** No model call until the next UTC day; absent meanwhile.
+- **Missing or unknown model, persona or skill.** That container stops at boot
+  with an error naming the entry and the field. Other seats run.
+- **Egress proxy down.** The run fails closed; the seat is absent.
+- **Judge scores refused by the parser.** That judge is not a candidate.
+
+## 13. Models
+
+Each seat's `credential.json` entry (`scripts/lib/swarm/credential-file.ts`)
+adds `model`, `persona` and `dailyTokenCap` beside its own `modelKey`, its own
+Zen key ([smoke-production-spec §6.1](smoke-production-spec.md#61-the-credential-file-is-the-roster)).
+The model, from `scripts/lib/model-registry.ts`, replaces the shared default
+for that seat, and for a judge `swarm_judge_config.model`. Model and cap
+change without a release.
+
+**The family rule for tool-calling agents.** A model is eligible for a house
+seat when the registry marks that exact model verified for tool calling in
+the harness, and it passes the stage acceptance (three consecutive stage
+sessions whose takes pass the final gate). No family is excluded by name. The
+earlier Claude exclusion rested on persona authoring under a bare prompt: the
+registry says Zen's Claude models are "fine for agentic/coding work,
+unreliable for persona authoring" (`model-registry.ts:75`). An agent seat gets
+its persona through a skill, and its output faces a mechanical gate, so a
+refusal shows up as an absence on stage, not as a bad take. Spread: no more
+than four analysts on one family; J1, J2 and Themis on three different
+families. No keyless model.
+
+**Code that blocks this.** On every deployed stack the judge model must equal
+`PINNED_JUDGE_MODEL`, `deepseek-v4.1-flash`
+(`backend/src/swarm/judge-model-policy.ts:46,124`, AC-MODEL-01). That pin
+must become a per-seat allowlist before J1 and J2 can run on different
+families.
+
+## 14. Spend and run sizing
+
+- One Zen key and one daily token cap per seat, in its entry. Agentic runs cost
+  far more than one completion: the workbench's 2 July 2026 session used 14.6
+  million tokens for twelve seats. A cap is sized from a measured run.
+- **Measured run.** On stage, each seat runs three sessions on its own model.
+  The release records tokens and wall time per seat per session. The cap is
+  1.5 × the largest measured run × sessions per day. The model portfolio
+  convenes once a day (`backend/migrations/0121_subject_closes_six_hours_apart.sql:45`).
+- The same run sizes `RM_TAKE_TIMEOUT_MS` per seat, and the subject's
+  `judging_duration_seconds`, default 900
+  (`backend/migrations/0090_subject_grid_columns.sql:82`), changed by
+  migration if judges need longer.
+- A seat with no measured run does not go to production.
+
+## 15. Observability
+
+- Every take and judgement records an unsigned usage record: model, tokens,
+  wall time, persona version, optimizer and parameters, recheck result, gate result,
+  retry, and the proxy's fetch log. Judgements already send one (D55 (3),
+  migration 0059).
+- The admin view shows per seat: model, tokens, last outcome, absences.
+- The session page shows each judge's scores side by side, reputation and
+  weight per analyst, the plain mean and the weighted result.
 - Absences keep today's agent-health events
   ([investment-swarm §9.4.1](../architecture/investment-swarm.md#941-agent-health)).
 
-## 10. Security
+## 16. Security
 
-- The one-shot take process no longer receives `RM_MEMBER_IDENTITY`
-  (`scripts/agent/participant/take-runner.ts:846`). Signing happens only in
-  the long-running participant. The one-shot keeps its bearer and its model
-  key.
-- No container holds a database credential or a Docker socket (D75). The
-  renderer refuses such a key (`forbiddenParticipantKey`,
-  `scripts/lib/participant-compose.ts`).
-- A container's env is the participant allowlist plus the persona and model
-  fields. Nothing else reaches it.
-- Each container holds only its own entry. A leaked seat leaks one key.
-- The constructor tool calls only the API. No open web research.
+- The agent holds no signing key, bearer or database credential. A leaked seat
+  leaks one model key.
+- No container holds a database credential or a Docker socket
+  ([D75](../decisions.md#d75); `forbiddenParticipantKey`,
+  `participant-compose.ts:157-164`). Each holds only its own entry.
+- Egress is limited by §5.3. Text from the API, takes and sources is data.
 
-## 11. Not ported, and why
+### 16.1 Not ported, and why
 
 | Workbench feature | Why not |
 |---|---|
-| Honesty scores (0 to 1) by judges | A judge explains and never decides (D42). |
-| Reputation weighting of analysts | Conflicts with mean-of-takes aggregation (`meanTakeWeights`) and D42. Needs its own decision and release. |
-| Proposals and votes | Not part of the session lifecycle. |
-| Paper-portfolio alpha | No product surface consumes it. |
-| Open web research | The tool calls only the API (§10). |
-| Feelings state carried across sessions | Each take stands alone. |
+| Proposals, judge screens and votes (§9) | Not part of the session lifecycle. Needs its own decision. |
+| Paper portfolios and alpha from veering (§§7.4 to 7.5) | No product surface reads them. They are recomputable later from frozen takes. |
+| Judge outlier flag (§7.6) | Not built in the workbench either. |
+| Web research (§5.2) | Owner rule: no open web. |
+| Rebalance call (§8.1) | Production moves targets on a drawn `safe` (D101). |
+| "Other" optimizer (§5.5) | The contract accepts six keys. |
+| Profile review before seating (§4.2) | House personas are reviewed as code. |
 
-## 12. Acceptance
+## 17. Open owner defaults
 
-Issue 1912 holds the acceptance list. It is checked on the release runbook
-before the release is tagged.
-
-Must ship (issue 1912):
-
-- Ten analyst and two judge seats, added by migration, with manifests and
-  avatars (§2).
-- Original public names; no workbench label in served files (§2).
-- One `credential.json` entry per seat with its own identity, bearer and Zen
-  key (§4).
-- A non-Claude Zen model per seat; a missing or unknown model stops only that
-  container (§§4, 8).
-- The two persona judges on different families (§7).
-- One standing container per seat with the allowlisted env (§4).
-- Handle-keyed versioned personas; every take records its persona version;
-  no seat falls back to the default bias (§3).
-- The per-seat rule and parameter allowlist (§6.1).
-- The constructor tool runs in process on REST inputs only (§6.1).
-- The five view fields on every analyst take, accepted before and after
-  2026-12-29 (§6.2).
-- The gap check before submit, one retry, then absent (§6.2).
-- Citations only from the session's inputs (§6.2).
-- Judge persona block, matching promptHash, unchanged output schema (§7).
-- Every new seat in-house for the third-party gate and the 0101 exemptions
-  (§3).
-- No fallback take on a failed model call (§8).
-- Model and token usage per take and judgement, shown in the admin view (§9).
-- A daily spend cap per seat (§8).
-- Three consecutive stage sessions with all twelve seats filing and both
-  judges on time.
-
-Must be removed (issue 1912):
-
-- `RM_MEMBER_IDENTITY` from the one-shot take process (§10).
-- The `IN_HOUSE_PERSONAS` map (§3).
-- The `IN_HOUSE_SEAT_HANDLES` code literal (§3).
-- Any run-time read of the workbench, its widget CLI or a pinned csv-backups
-  snapshot (§1).
+1. Take schema 2.2 `profile` in v0.14, or body-only settings for now (§7).
+2. Hide open-session take bodies and payloads from everyone until close (§5.2).
+3. One reputation per judge and analyst across subjects (§11); the conflict
+   defaults (§11.1), including the grace date and `min_takes` counting.
+4. Rule-following values per seat (§3); the family spread limits (§13).
