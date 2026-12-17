@@ -15,7 +15,7 @@
 //   previous  the subject's published session before this one, read once.
 import { partHelpers } from "./parts.js";
 import { BUCKET_ORDER, bucketHue, bucketLabel, bucketRank, assetLabel, briefLabel } from "./session-summary.js";
-import { holdsLine, holdsList, fmtDay, fmtDayShort, modelSession, targetRecord, lastChangeLink } from "./model-portfolio.js";
+import { holdsLine, holdsList, fmtDay, fmtDayShort, fmtDayTime, modelSession, targetRecord, lastChangeLink } from "./model-portfolio.js";
 import { weightMap, turnover, recommendationTenths, meanOfViews } from "./swarm-average.js";
 import { mixRows } from "./mix-bars.js";
 import { weightDelta, changeLabel, changeClass, fmtPctTrim, diffScale, diffBarStyle } from "./weight-change.js";
@@ -1002,6 +1002,9 @@ export function sessionRecord() {
           // The judge's concerns that name this view (#1803).
           concerns: concernsAbout(this.adviceRs()?.concerns, t.memberId),
           seal: partHelpers.seal(t, self, v.href || null), view: v.href ? { href: v.href } : null,
+          // A still-collecting session serves another analyst's view sealed
+          // (issue 1921): the row says it was filed, and when, and nothing more.
+          sealed: t.sealed ? `Filed ${fmtDayTime(t.receivedAt)}. Its content shows when the window closes.` : "",
         };
       });
       const foot = this.tradeInFooter()
