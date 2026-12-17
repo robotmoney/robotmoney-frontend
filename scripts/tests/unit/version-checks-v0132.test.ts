@@ -35,8 +35,10 @@ const apiDocker = (more: Partial<Record<string, DockerAnswer>> = {}) => ({ ps: o
 const LEDGER = ["0147_vintage_members_drop_version_fkeys", "0148_model_portfolio_subject_text"].map((name) => ({ name }));
 
 describe("Q38-api-contract/C26-api-contract", () => {
-  test("the expected contract is contract/package.json on this branch", () => {
-    expect((JSON.parse(readFileSync(join(repoRoot, "contract", "package.json"), "utf8")) as { version: string }).version).toBe(EXPECTED_CONTRACT);
+  test("the expected contract is the one contract/package.json carried at v0.13.2", () => {
+    // On main, contract/package.json has moved past v0.13.2 (issue 1913), so the check is
+    // pinned to the version the v0.13.2 release commit shipped, not compared with the live file.
+    expect(EXPECTED_CONTRACT).toBe("0.5.26");
   });
   test("exit 0 for the contract and the release commit; exit 1 for an old api, another commit, a non-200", async () => {
     const good = json({ api: EXPECTED_CONTRACT, commit: SHA });
