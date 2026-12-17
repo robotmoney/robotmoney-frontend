@@ -29,6 +29,7 @@ import {
   isKeylessJudgeModel,
   MODEL_CUTOFF_DATES,
   PINNED_JUDGE_MODEL,
+  TOOL_CALLING_MODELS,
 } from "../../../backend/src/swarm/judge-model-policy.ts";
 
 // Ids no registry family lists, each of which must read as keyless: the retired
@@ -166,5 +167,21 @@ describe("the judge's cutoff table agrees with the registry", () => {
     expect(Object.keys(registry).length).toBeGreaterThan(20);
     expect(MODEL_CUTOFF_DATES).toEqual(registry);
     expect(MODEL_CUTOFF_DATES[PINNED_JUDGE_MODEL]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+});
+
+// Issue 1913: the per-seat allowlist (models verified for tool calling) is the
+// registry's `toolCalling` mark, in the same order, so a judge seat and an
+// analyst seat are held to one list.
+describe("the judge's tool-calling allowlist agrees with the registry", () => {
+  test("TOOL_CALLING_MODELS is exactly the registry's toolCalling-marked model ids", () => {
+    const marked = Object.entries(MODEL_FAMILIES).flatMap(([family, f]) => (f.toolCalling ?? []).map((key) => {
+      const id = f.models[key];
+      expect(id, `${family}/${key}`).toBeDefined();
+      return id as string;
+    }));
+    expect(marked.length).toBeGreaterThan(0);
+    expect([...TOOL_CALLING_MODELS].sort()).toEqual([...marked].sort());
+    for (const id of TOOL_CALLING_MODELS) expect(MODEL_CUTOFF_DATES[id]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 });
