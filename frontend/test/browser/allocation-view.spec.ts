@@ -465,18 +465,16 @@ test("performance draws the targets in force against the two benchmarks, from wh
   expect(errors).toEqual([]);
 });
 
-test("with no v5 regime served, the latest session's regime is read; targets newer than the brief are stated", async ({ page }) => {
+test("with no v5 regime served, the latest session's regime is read; targets newer than the brief add no second table", async ({ page }) => {
   const rows = sessions().map((s) => ({ ...s, regimeSummary: { regime: "risk_off" } }));
   rows[0] = session("2026-11-29", "hold", "risk_off", {
     referenceAllocation: { asof: "2026-06-02", buckets: [{ id: "conservative_defi_yield", target_weight: 0.95 }, { id: "agent_tokens", target_weight: 0.05 }] },
   });
   await stub(page, { rows });
   await open(page);
-  await expect(page.locator(".mpf__changed .mpf__status")).toHaveText("The weights changed on Nov 4, 2026.");
-  await expect(page.locator(".mpf__changed tbody tr").first()).toHaveText(/Risk-off assets\s*95\.0%\s*50\.0%\s*−45\.0%/);
-  // The Change column draws the signed strip, as every comparison table does.
-  await expect(page.locator(".mpf__changed thead th")).toHaveText(["Sleeve", "Before", "After", "Change"]);
-  await expect(page.locator(".mpf__changed tbody tr").first().locator(".rm-dcell .alp__mv")).toHaveClass(/\bdown\b/);
+  // The change lives in Weight history and All changes; Current weights keeps one table (David, 16 Dec).
+  await expect(page.locator("#targets table")).toHaveCount(1);
+  await expect(page.locator("#targets")).not.toContainText("The weights changed on");
   await expect(page.locator(".mpf__meta .rr-meta__i").filter({ hasText: "Regime" })).toContainText("Risk-off");
   // No sentence above the table restates the regime (David, 2 Dec).
   await expect(page.locator("#targets")).not.toContainText("sets 5% in risk-on assets");

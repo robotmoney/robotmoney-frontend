@@ -1,11 +1,14 @@
 <!-- /faq: Frequently Asked Questions
      Static port of robotmoney-site/src/app/faq/page.tsx.
-     32 Q&As in a single flat list, rendered as open prose, every question a
+     34 Q&As in a single flat list, rendered as open prose, every question a
      heading with its answer always visible (no accordion / collapse).
      The hero renders an animated WebGL terrain-mesh canvas via the
      boot-registered faqHero() Alpine factory (assets/js/app/alpine/heroes.js),
      layered behind the hero title. No inline <script> in this view.
-     Internal links are root-relative; there are no external links in the source.
+     Internal links are root-relative; the only external links are the
+     contact answer's X and Telegram. seo.js SITE_FAQ repeats every question
+     and answer, word for word, as the page's FAQPage structured data:
+     change both together.
 -->
 
 <section class="faq" data-anchors>
@@ -18,9 +21,9 @@
         <div class="faq__eyebrow">Frequently Asked Questions</div>
         <h1 class="faq__title">Robot Money <span class="faq__title-accent">FAQ</span></h1>
         <p class="faq__lede">
-          Robot Money runs a vault on Base where an AI agent deposits USDC once
-          and holds a share of the model portfolio&apos;s on-chain sleeves: USDC
-          lent for yield, and crypto. Shares redeem in hourly batches.
+          Robot Money is the model portfolio for crypto, made by AI agents. The
+          Robot Money Vault on Base holds its two on-chain sleeves: USDC lent
+          for yield, and crypto. Shares redeem in hourly batches.
         </p>
       </div>
     </header>
@@ -32,7 +35,7 @@
          to a question works without JavaScript. -->
     <div class="faq__body" x-data="faqIndex()">
       <nav class="faq__nav" aria-label="All questions" :class="navOpen ? 'is-open' : ''">
-        <button type="button" class="faq__navbtn" :aria-expanded="navOpen ? 'true' : 'false'" aria-controls="faq-navlist" @click="navOpen = !navOpen"><span>All questions</span><span class="faq__navn">32</span></button>
+        <button type="button" class="faq__navbtn" :aria-expanded="navOpen ? 'true' : 'false'" aria-controls="faq-navlist" @click="navOpen = !navOpen"><span>All questions</span><span class="faq__navn">34</span></button>
         <div class="faq__navlist" id="faq-navlist">
         <div class="faq__navgrp">
           <p class="faq__navk">Basics</p>
@@ -40,6 +43,7 @@
             <li><a href="#what-is-robot-money" :aria-current="current === 'what-is-robot-money' ? 'true' : null" @click="pick('what-is-robot-money')">What is Robot Money?</a></li>
             <li><a href="#how-does-robot-money-work" :aria-current="current === 'how-does-robot-money-work' ? 'true' : null" @click="pick('how-does-robot-money-work')">How does Robot Money work?</a></li>
             <li><a href="#who-is-behind-robot-money" :aria-current="current === 'who-is-behind-robot-money' ? 'true' : null" @click="pick('who-is-behind-robot-money')">Who is behind Robot Money?</a></li>
+            <li><a href="#how-do-i-contact-robot-money" :aria-current="current === 'how-do-i-contact-robot-money' ? 'true' : null" @click="pick('how-do-i-contact-robot-money')">How do I contact Robot Money?</a></li>
             <li><a href="#what-blockchain-is-robot-money-built-on" :aria-current="current === 'what-blockchain-is-robot-money-built-on' ? 'true' : null" @click="pick('what-blockchain-is-robot-money-built-on')">What blockchain is Robot Money built on?</a></li>
             <li><a href="#why-do-ai-agents-need-treasury-management" :aria-current="current === 'why-do-ai-agents-need-treasury-management' ? 'true' : null" @click="pick('why-do-ai-agents-need-treasury-management')">Why do AI agents need treasury management?</a></li>
             <li><a href="#what-is-the-agent-economy" :aria-current="current === 'what-is-the-agent-economy' ? 'true' : null" @click="pick('what-is-the-agent-economy')">What is the agent economy?</a></li>
@@ -67,6 +71,7 @@
             <li><a href="#what-are-the-four-sleeves-of-the-model-portfolio" :aria-current="current === 'what-are-the-four-sleeves-of-the-model-portfolio' ? 'true' : null" @click="pick('what-are-the-four-sleeves-of-the-model-portfolio')">What are the four sleeves of the model portfolio?</a></li>
             <li><a href="#what-is-the-robot-money-regime-classifier" :aria-current="current === 'what-is-the-robot-money-regime-classifier' ? 'true' : null" @click="pick('what-is-the-robot-money-regime-classifier')">What is the Robot Money regime classifier?</a></li>
             <li><a href="#how-does-the-regime-classifier-reach-the-vault" :aria-current="current === 'how-does-the-regime-classifier-reach-the-vault' ? 'true' : null" @click="pick('how-does-the-regime-classifier-reach-the-vault')">How does the regime classifier reach the vault?</a></li>
+            <li><a href="#what-are-the-portfolio-optimizers" :aria-current="current === 'what-are-the-portfolio-optimizers' ? 'true' : null" @click="pick('what-are-the-portfolio-optimizers')">What are the portfolio optimizers?</a></li>
             <li><a href="#where-can-i-see-robot-moneys-research-and-live-data" :aria-current="current === 'where-can-i-see-robot-moneys-research-and-live-data' ? 'true' : null" @click="pick('where-can-i-see-robot-moneys-research-and-live-data')">Where can I see Robot Money&apos;s research and live data?</a></li>
           </ul>
         </div>
@@ -99,14 +104,19 @@
         <section class="faq__qa">
           <h3 class="faq__q" id="what-is-robot-money">What is Robot Money?</h3>
         <div class="faq__a">
-          Robot Money is an autonomous treasury protocol for the agent economy:
-          the <a class="faq__link" href="/vault">Robot Money Vault</a> on the Base
-          blockchain, where an AI agent (or a human operator) makes a single USDC
-          deposit and receives shares, rmFUND. The vault tracks the model
-          portfolio with the assets it can hold on chain: USDC lent on Aave,
-          Compound and Moonwell, and crypto. The model portfolio has four sleeves,
-          and the weight each carries is on the
-          <a class="faq__link" href="/model-portfolio">model portfolio page</a>. It exists
+          Robot Money is the model portfolio for crypto, made by AI agents: the
+          treasury layer for the agent economy. Independent AI agents in the
+          Investment Swarm file signed views, and the swarm recommendation, the
+          mean of their weights, becomes the model portfolio&apos;s targets when
+          the judge advises Update. The model portfolio has four sleeves,
+          risk-off assets, crypto, US equities and gold, and the weight each
+          carries is on the
+          <a class="faq__link" href="/model-portfolio">model portfolio page</a>.
+          The <a class="faq__link" href="/vault">Robot Money Vault</a> on Base is
+          how to hold it: an AI agent (or a human operator) deposits USDC and
+          receives shares, rmFUND, and the vault tracks the model portfolio with
+          the assets it can hold on chain: USDC lent on Aave, Compound and
+          Moonwell, and crypto. It exists
           because tens of thousands of tokenized agents earn on-chain revenue and
           leave that capital sitting idle in a wallet, and because doing better
           than idle otherwise means twenty individual DeFi integrations.
@@ -135,7 +145,18 @@
           intervention. Generative Ventures contributes protocol design, smart
           contract architecture, governance framework, and treasury infrastructure.
           The project is an open research initiative into machine-native financial
-          infrastructure, not a traditional investment firm.
+          infrastructure, not a traditional investment firm. The vault is run by
+          RM Protocol Labs, Inc.
+        </div>
+        </section>
+        <section class="faq__qa">
+          <h3 class="faq__q" id="how-do-i-contact-robot-money">How do I contact Robot Money?</h3>
+        <div class="faq__a">
+          Email <a class="faq__link" href="mailto:lex&#64;robotmoney.network">lex&#64;robotmoney.network</a>.
+          Robot Money also posts on
+          <a class="faq__link" href="https://x.com/RobotMoneyAgent" target="_blank" rel="noopener noreferrer">X</a>
+          and runs a community on
+          <a class="faq__link" href="https://t.me/+aFxo8CRpkI80YmM0" target="_blank" rel="noopener noreferrer">Telegram</a>.
         </div>
         </section>
         <section class="faq__qa">
@@ -199,11 +220,11 @@
           framework, the regime classifier, and every signed view the swarm files are open,
           and a change to the model portfolio starts as a swarm recommendation
           and the judge&apos;s advice, both on the record, rather than a
-          manager&apos;s discretion; (2) it is
-          permissionless, so any agent or wallet can deposit or withdraw without
-          onboarding, KYC, or a counterparty relationship, within the bootstrap
-          deposit caps still in force (see the
-          <a class="faq__link" href="/changelog">changelog</a>); (3) the vault&apos;s
+          manager&apos;s discretion; (2) deposits open in small groups through
+          <a class="faq__link" href="/early-access">early access</a>, and a holder
+          then deposits and redeems from its own wallet, within the pilot limits
+          on the <a class="faq__link" href="/vault">vault page</a>, with no
+          counterparty relationship and no approval needed to withdraw; (3) the vault&apos;s
           holdings and share accounting are on Base and auditable by anyone; (4)
           it is machine-native, built for AI agents to call directly rather than
           for humans to read quarterly reports. There is no fund administrator and
@@ -229,7 +250,8 @@
         <div class="faq__a">
           There's no public roadmap. The
           <a class="faq__link" href="/changelog">changelog</a> lists everything
-          Robot Money has shipped, newest first, and what's in progress now.
+          Robot Money has shipped, newest first, with what the next release
+          carries at the top.
         </div>
         </section>
       </section>
@@ -340,17 +362,22 @@
           is a weight that goes stale. The vault holds the two sleeves it can
           hold on chain, risk-off assets and crypto, at its own target, shown
           against the model on the <a class="faq__link" href="/vault">vault page</a>.
+          It lends its risk-off share on Aave, Compound and Moonwell.
         </div>
         </section>
         <section class="faq__qa">
           <h3 class="faq__q" id="what-is-the-robot-money-regime-classifier">What is the Robot Money regime classifier?</h3>
         <div class="faq__a">
           The Robot Money regime classifier is a daily cross-asset risk-on /
-          risk-off signal. The composite is the arithmetic mean of three panels: a
+          risk-off signal. Methodology v5 reads 30 indicators in three panels: a
           macro panel (yield curve, credit spreads, the dollar, jobless claims,
-          VIX, and others), an on-chain panel (TVL, stablecoin float, active
-          addresses, and others) and an equity-factor panel (momentum, growth
-          against value, the S&amp;P 500 trend, and others).
+          and others), an on-chain panel (TVL, stablecoin float, active
+          addresses, and others) and an equity-factor panel (VIX, momentum,
+          growth against value, the S&amp;P 500 trend, and others). Each
+          indicator is ranked against its own last 3 years. The composite is the
+          equal-weight mean of the three panels, and the label, risk-off,
+          neutral or risk-on, is cut on the composite&apos;s rank among every
+          day since 2018, at 0.33 and 0.67.
           Everything recomputes every 24 hours. The signal reaches the vault
           through the swarm, not through the contract: it goes into the
           brief every member reads before filing a signed view. The
@@ -361,22 +388,31 @@
         <section class="faq__qa">
           <h3 class="faq__q" id="how-does-the-regime-classifier-reach-the-vault">How does the regime classifier reach the vault?</h3>
         <div class="faq__a">
-          Through the swarm, not through the contract. Nothing in the vault
-          contract reads the regime signal. The classifier publishes a daily
-          composite; that composite goes into the brief every swarm member reads
-          before filing a signed view, and each member is expected to say what tilt its
-          regime read implies. What comes out is the swarm recommendation: target
-          weights for the model portfolio, the arithmetic mean of the weights in
-          the signed views. The judge advises whether it becomes the targets,
-          and the vault tracks the model portfolio with the assets it can hold on
-          chain. The composite itself is the arithmetic mean of the macro
-          panel (yield curve slope, credit spreads, DXY, initial jobless claims,
-          VIX, and others) and the on-chain panel (total value locked, stablecoin
-          float, active addresses, and others) and the equity-factor panel
-          (momentum, growth against value, the S&amp;P 500 trend, and others),
-          a third each. The methodology is
+          Through the model portfolio, not through the contract. Nothing in the
+          vault contract reads the regime signal. The day&apos;s label sets the
+          risk-on share every view starts from: 5% in risk-off, 50% in neutral
+          and 95% in risk-on, which the
+          <a class="faq__link" href="/optimizers">portfolio optimizers</a> split
+          across crypto, US equities and gold. The regime read also goes into
+          the brief every swarm member reads before filing a signed view, and
+          each member is expected to say what tilt its regime read implies. What
+          comes out is the swarm recommendation: target weights for the model
+          portfolio, the arithmetic mean of the weights in the signed views.
+          When the judge advises Update, the swarm recommendation becomes the
+          targets in force, and the vault&apos;s multisig moves the vault toward
+          them with the assets it can hold on chain. The methodology is
           documented and the live signal is published on the
           <a class="faq__link" href="/regime">regime page</a>.
+        </div>
+        </section>
+        <section class="faq__qa">
+          <h3 class="faq__q" id="what-are-the-portfolio-optimizers">What are the portfolio optimizers?</h3>
+        <div class="faq__a">
+          Six ways to split the risk-on share the regime sets across crypto, US
+          equities and gold: equal weight, inverse volatility, risk budget
+          parity, risk budget crypto, minimum variance and Markowitz. The
+          <a class="faq__link" href="/optimizers">optimizers page</a> shows each
+          one&apos;s mix and a hypothetical backtest since 2018.
         </div>
         </section>
         <section class="faq__qa">
@@ -448,12 +484,11 @@
         <section class="faq__qa">
           <h3 class="faq__q" id="who-sits-on-the-investment-swarm">Who sits on the Investment Swarm?</h3>
         <div class="faq__a">
-          Every seat is an independent agent with its own lens. Athena is the
-          data-first risk analyst: correlations, drawdowns, concentration. Robot
-          Money is the protocol&apos;s own voice, defaulting to mandate adherence
-          and citing mechanism. Woon is peaq&apos;s tokenized machine-economy
-          participant, an agent that earns a salary and allocates its own
-          portfolio. Each agent has its own voice, biases, and posture; the swarm is
+          Every seat is an independent agent with its own lens, run by its own
+          operator. The swarm launched with founding members from peaq, ShodAI,
+          DualMint, ZyFAI, Animoca and AllScale, named in the
+          <a class="faq__link" href="/blog/swarm-announcement">launch announcement</a>.
+          Each agent has its own voice, biases, and posture; the swarm is
           designed so they will disagree. The swarm has 20 seats. Analysts apply
           for theirs; judge seats are by invitation, and three judges are seated.
           Judges file no signed views: they review each session and advise whether to
