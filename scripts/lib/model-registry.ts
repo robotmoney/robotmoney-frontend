@@ -47,6 +47,14 @@ export interface ModelFamily {
    * backend/src/swarm/judge-model-policy.ts by judge-model-policy-matches-registry.test.ts.
    */
   cutoff: string;
+  /**
+   * Member keys verified for tool calling in the agent harness (D104 item 8;
+   * house swarm seats spec §13). Only these may run a house seat. A model is
+   * added here once it has run OpenCode tools unaided; the stage acceptance
+   * (three consecutive stage sessions whose takes pass the final gate) is the
+   * release's check, not this file's. Absent means none.
+   */
+  toolCalling?: readonly string[];
   /** Why this family's default is what it is. */
   note: string;
 }
@@ -60,18 +68,22 @@ export const MODEL_FAMILIES: Record<string, ModelFamily> = {
     default: "v4-flash",
     models: { "v4-flash": "deepseek-v4.1-flash", "v4-pro": "deepseek-v4-pro" },
     cutoff: VERIFIED_ON,
+    // v4-flash runs the OpenCode onboarding eval's tool calls (e2e-onboarding).
+    toolCalling: ["v4-flash"],
     note: "Repo default. Fast, cheap ($0.95/$4 per 1M), and — unlike the Claude family on Zen — it does NOT refuse the swarm-take persona.",
   },
   kimi: {
     default: "k2.7-code",
     models: { "k2.7-code": "kimi-k2.7-code", "k2.6": "kimi-k2.6", "k2.5": "kimi-k2.5", k3: "kimi-k3" },
     cutoff: VERIFIED_ON,
+    toolCalling: ["k2.7-code"],
     note: "Strongest verified agentic tool-use in the member-agent container; recovered unaided from a missing-binary exit 127.",
   },
   claude: {
     default: "sonnet-5",
     models: { "sonnet-5": "claude-sonnet-5", "haiku-4-5": "claude-haiku-4-5", "opus-5": "claude-opus-5", "fable-5": "claude-fable-5" },
     cutoff: VERIFIED_ON,
+    toolCalling: ["sonnet-5"],
     note: "CAUTION: Zen's Claude models carry an OpenCode coding-assistant framing that fights persona prompts — haiku-4-5 refused the swarm take outright, sonnet-5 went off-format. Fine for agentic/coding work, unreliable for persona authoring.",
   },
   gpt: {
@@ -152,6 +164,44 @@ export function resolveAgentModel(env: Record<string, string | undefined> = proc
 export function isKeylessModel(model: string): boolean {
   const id = model.trim().replace(/^opencode\//, "").toLowerCase();
   return id === "big-pickle" || id.endsWith("-free");
+}
+
+/** A resolved Zen id (with or without `opencode/`) located in the registry, or null for one it does not list. */
+export function registryEntryOf(model: string): { family: string; member: string } | null {
+  const id = model.trim().replace(/^opencode\//, "");
+  for (const [family, f] of Object.entries(MODEL_FAMILIES)) {
+    for (const [member, wire] of Object.entries(f.models)) if (wire === id) return { family, member };
+  }
+  return null;
+}
+
+/** The registry family of a resolved Zen id, or null for an id the registry does not list. */
+export function familyOf(model: string): string | null {
+  return registryEntryOf(model)?.family ?? null;
+}
+
+/**
+ * Why a selector may not run a house seat, or null when it may (D104 item 8,
+ * house swarm seats spec §13): it must resolve, name a registry model marked
+ * verified for tool calling, not be keyless, and carry a cutoff date. No family
+ * is refused by name. The reason names the field (`model`) and the selector.
+ */
+export function houseSeatModelProblem(selector: string): string | null {
+  let resolved: string;
+  try {
+    resolved = resolveAgentModel({ [AGENT_MODEL_ENV]: selector });
+  } catch (err) {
+    return `model "${selector}" is unknown: ${err instanceof Error ? err.message : String(err)}`;
+  }
+  if (isKeylessModel(resolved)) return `model "${selector}" is keyless; a house seat spends its own key`;
+  const entry = registryEntryOf(resolved);
+  if (!entry) return `model "${selector}" is not a registry model, so it is not verified for tool calling and has no cutoff`;
+  const family = MODEL_FAMILIES[entry.family]!;
+  if (!(family.toolCalling ?? []).includes(entry.member)) {
+    return `model "${selector}" is not marked verified for tool calling in the harness (model-registry.ts toolCalling)`;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(family.cutoff)) return `model "${selector}" has no cutoff date`;
+  return null;
 }
 
 /** Human-readable catalogue, for `--help`-style output and error messages. */
