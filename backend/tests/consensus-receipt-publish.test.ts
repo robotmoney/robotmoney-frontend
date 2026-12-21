@@ -262,6 +262,46 @@ test("a judged session publishes a receipt that is fetchable, verified, and byte
   expect(res.body.receipt).toEqual(row.receipt);
 });
 
+test("issue 1885: a drawn safe with a concern above min_takes publishes its receipt, never refused (D101)", async () => {
+  // Session ef458289 in production: the drawn judge answered `safe` and listed
+  // a concern, at or above min_takes. The draw published the session `judged`,
+  // then the 1.0 verifier recomputed `hold` from the concern and refused the
+  // receipt as semantics_invalid. Under D101 the concern rides beside the advice.
+  const { sessionId } = await collectingSession("rec1885", [[0.15, 0.55, 0.2, 0.1], [0.1, 0.65, 0.15, 0.1]]);
+  expect((await verbs.closeSessionAdmin(sessionId, undefined)).ok).toBe(true);
+  expect((await verbs.aggregateSessionAdmin(sessionId, undefined)).ok).toBe(true);
+  await judgeNow(sessionId, JSON.stringify({
+    rationale: "Both takes favour stable yield; one analyst's sources could not be checked.",
+    disagreements: [],
+    release_safety: { release: "safe", concerns: [{ text: "One analyst's sources could not be checked.", about: "session" }] },
+  }));
+  const drawn = await drawNow(sessionId);
+  expect(drawn.ok).toBe(true);
+  expect((drawn as any).outcome).toBe("judged");
+
+  // The same call the scheduler makes after the draw.
+  const published = await admin.publishConsensusReceiptAdmin(sessionId, "system-scheduler");
+  expect(published.ok).toBe(true);
+  const [stored] = (await sql`SELECT count(*)::int AS n FROM swarm_consensus_receipts WHERE session_id = ${sessionId}`) as any[];
+  expect(stored.n).toBe(1);
+  const refusals = (await sql`
+    SELECT count(*)::int AS n FROM audit_log
+     WHERE action = 'consensus_receipt_refused' AND scope->>'sessionId' = ${sessionId}`) as any[];
+  expect(refusals[0].n).toBe(0);
+
+  // The stored receipt carries the drawn advice as given, and verifies.
+  const res = (await get(path(ROUTES.swarm.sessionConsensusReceipt, { id: sessionId }))) as { status: number; body: any };
+  expect(res.status).toBe(200);
+  const rs = res.body.receipt.judge.release_safety;
+  expect(rs.release).toBe("safe");
+  expect(rs.thinly_supported).toBe(false);
+  expect(rs.concerns).toEqual(["One analyst's sources could not be checked."]);
+  // The read path runs receiptSemanticErrors() over the stored receipt with
+  // this session's bucket order; every invariant it reports lands here.
+  expect(res.body.unverifiedReasons).toEqual([]);
+  expect(res.body.verified).toBe(true);
+});
+
 test("a published receipt is IMMUTABLE: re-publishing returns the same bytes even after the session moves", async () => {
   const { sessionId } = await judgedSession("recimm", [[0.25, 0.25, 0.25, 0.25], [0.25, 0.25, 0.25, 0.25]]);
   const first = await publishConsensusReceipt(sessionId);

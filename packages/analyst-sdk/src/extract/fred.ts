@@ -1,11 +1,17 @@
 // Extract stage: FRED (St. Louis Fed) source client — KEYLESS.
 // Ported from agentjuno/robotmoney scripts/regime/fetchers/fred.js.
 //
-// Uses the public CSV download endpoint (no API key required):
-//   https://fred.stlouisfed.org/graph/fredgraph.csv?id=<SERIES>&cosd=<YYYY-MM-DD>
+// Reads each series' latest vintage from ALFRED's public CSV download (no API
+// key required):
+//   https://alfred.stlouisfed.org/graph/alfredgraph.csv?id=<SERIES>&cosd=<YYYY-MM-DD>
+// With no `vintage_date` ALFRED serves the current vintage, the values FRED
+// itself serves, under a `<SERIES>_<YYYYMMDD>` column header. FRED's own
+// `fred.stlouisfed.org/graph/fredgraph.csv` answers automated clients 403
+// Forbidden (an Akamai "Access Denied" page) since 2026-12-19 (issue 1927), and
+// FRED's documented API needs a key, so the client moved to ALFRED.
 //
-// The `cosd` (change-of-start-date) parameter forces FRED to serve from the
-// requested start rather than its default ~3y window (some series silently
+// The `cosd` (change-of-start-date) parameter forces the server to serve from
+// the requested start rather than its default ~3y window (some series silently
 // truncate otherwise). We pin to 2010-01-01 — well before our 2018 backfill —
 // so the whole window always comes back; append-only merge preserves older.
 // `cosd` does not widen BAMLH0A0HYM2 (HY_OAS): since April 2026 FRED serves
@@ -20,13 +26,14 @@
 import type { Point } from "../types.ts";
 import { fetchText } from "./http.ts";
 
-const BASE = "https://fred.stlouisfed.org/graph/fredgraph.csv";
+const ALFRED_BASE = "https://alfred.stlouisfed.org/graph/alfredgraph.csv";
 const COSD = "2010-01-01";
 
+// The series' latest vintage from `start` (issue 1927: not fredgraph.csv, which refuses automated clients).
 export const fredUrl = (seriesId: string, start = COSD) =>
-  `${BASE}?id=${encodeURIComponent(seriesId)}&cosd=${start}`;
+  `${ALFRED_BASE}?id=${encodeURIComponent(seriesId)}&cosd=${start}`;
 
-// Parse FRED's two-column CSV (DATE,VALUE). "." (missing) rows are dropped.
+// Parse FRED's two-column CSV (DATE,VALUE; ALFRED names the column <SERIES>_<YYYYMMDD>). "." (missing) rows are dropped.
 // FRED answers its maintenance page as HTTP 200 HTML (issue #1413), so a body
 // whose first line is not a two-column `DATE|observation_date,<column>` header
 // throws, and a row is kept only with an ISO YYYY-MM-DD date and a finite value.
@@ -63,7 +70,6 @@ export async function fetchFred(seriesId: string, timeoutMs = 15000, start = COS
 // `cosd` each take a comma-separated list, one entry per column. A requested
 // vintage date that is not itself a vintage answers the vintage in effect on
 // that date. The column header names the requested date (`<SERIES>_YYYYMMDD`).
-const ALFRED_BASE = "https://alfred.stlouisfed.org/graph/alfredgraph.csv";
 
 export interface AlfredVintage {
   // The requested vintage date (YYYY-MM-DD): the values known on that day.
