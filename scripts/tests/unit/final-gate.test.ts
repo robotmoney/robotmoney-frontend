@@ -94,9 +94,9 @@ describe("the final gate", () => {
   });
 
   test("citation matching: a tunnel vouches for its host only, an SDK source host by exact URL", () => {
-    const c = ctx({ fetchLog: ["https://fred.stlouisfed.org/series/DGS10", "https://query1.finance.yahoo.com/"] });
-    expect(citationFetched("https://fred.stlouisfed.org/series/DGS10", c).ok).toBe(true);
-    expect(citationFetched("https://fred.stlouisfed.org/series/DGS2", c).ok).toBe(false);
+    const c = ctx({ fetchLog: ["https://alfred.stlouisfed.org/series/DGS10", "https://query1.finance.yahoo.com/"] });
+    expect(citationFetched("https://alfred.stlouisfed.org/series/DGS10", c).ok).toBe(true);
+    expect(citationFetched("https://alfred.stlouisfed.org/series/DGS2", c).ok).toBe(false);
     expect(citationFetched("https://example.com/", c).ok).toBe(false);
   });
 });
