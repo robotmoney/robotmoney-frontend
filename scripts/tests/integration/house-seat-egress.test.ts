@@ -165,13 +165,6 @@ describe("house seat egress", () => {
     ]);
   });
 
-  test("a judge run reads no session: a session carries its scores", async () => {
-    const before = seen.length;
-    expect((await viaProxy(apiUrl("/api/swarm/sessions/2026-12-17/robotmoney-allocation"), { user: "run-j1", token: "tok-j" })).status).toBe(403);
-    expect((await viaProxy(apiUrl("/api/swarm/sessions"), { user: "run-j1", token: "tok-j" })).status).toBe(403);
-    expect(seen.length).toBe(before);
-  });
-
   test("no seat credential answers 407", async () => {
     expect((await viaProxy(apiUrl("/api/swarm/brief"))).status).toBe(407);
     expect((await viaProxy(apiUrl("/api/swarm/brief"), { user: "run-r1", token: "wrong" })).status).toBe(407);

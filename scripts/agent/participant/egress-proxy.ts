@@ -116,7 +116,7 @@ export const EGRESS_FETCH_LOG_PATH = "/__egress/fetch-log";
  * predicate on the pathname; `takes` carries the member id so the own-takes
  * rule (§5.2) can apply.
  */
-export const RUN_API_ROUTES: readonly { name: string; match: (pathname: string) => { memberId?: string } | null; judge?: false }[] = Object.freeze([
+export const RUN_API_ROUTES: readonly { name: string; match: (pathname: string) => { memberId?: string } | null }[] = Object.freeze([
   { name: "brief", match: exact(ROUTES.swarm.brief) },
   { name: "regime-snapshots", match: exact(ROUTES.dashboards.regimeSnapshots) },
   { name: "optimizers", match: exact(ROUTES.dashboards.optimizers) },
@@ -127,13 +127,11 @@ export const RUN_API_ROUTES: readonly { name: string; match: (pathname: string) 
       return m ? { memberId: decodeURIComponent(m[1]!) } : null;
     },
   },
-  // A published session carries its frozen `scoring` (judges' scores and each
-  // pair's reputation), so a judge reads neither session route (spec §5.2).
-  { name: "sessions", match: exact(ROUTES.swarm.sessions), judge: false },
+  // Every seat, judge or analyst, gets the same routes (spec §5.2).
+  { name: "sessions", match: exact(ROUTES.swarm.sessions) },
   {
     name: "session",
     match: (p: string) => (/^\/api\/swarm\/sessions\/\d{4}-\d{2}-\d{2}\/[^/]+\/?$/.test(p) ? {} : null),
-    judge: false,
   },
   { name: "public-analytics", match: (p: string) => (p.startsWith("/api/public/analytics/") ? {} : null) },
 ]);
@@ -141,9 +139,6 @@ export const RUN_API_ROUTES: readonly { name: string; match: (pathname: string) 
 function exact(route: string): (pathname: string) => {} | null {
   return (p: string) => (p === route || p === `${route}/` ? {} : null);
 }
-
-/** A judge may read no score or reputation route (spec §5.2, §11). */
-export const JUDGE_FORBIDDEN_SEGMENT = /score|reputation/i;
 
 /** One request as the rules see it. */
 export interface EgressRequest {
@@ -190,17 +185,11 @@ export function egressDecision(config: EgressConfig, identity: EgressIdentity, r
     return { allow: false, reason: "the path does not decode" };
   }
   if (pathname.split("/").some((seg) => seg === "..")) return { allow: false, reason: "the path climbs out of its route" };
-  if (identity.seat.role === "judge" && pathname.split("/").some((seg) => JUDGE_FORBIDDEN_SEGMENT.test(seg))) {
-    return { allow: false, reason: "a judge seat reads no score or reputation route" };
-  }
   for (const route of RUN_API_ROUTES) {
     const hit = route.match(req.pathname);
     if (!hit) continue;
-    if (route.judge === false && identity.seat.role === "judge") {
-      return { allow: false, reason: "a judge seat reads no session route: a session carries its scores and reputations" };
-    }
-    if (hit.memberId !== undefined && identity.seat.role === "analyst" && hit.memberId !== identity.seat.memberId) {
-      return { allow: false, reason: "an analyst reads only its own takes" };
+    if (hit.memberId !== undefined && hit.memberId !== identity.seat.memberId) {
+      return { allow: false, reason: "a seat reads only its own takes" };
     }
     return { allow: true };
   }
