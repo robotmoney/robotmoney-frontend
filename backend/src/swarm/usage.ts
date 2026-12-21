@@ -30,6 +30,8 @@ export const USAGE_REFUSAL_MAX_CHARS = 2000;
 const MAX_MODEL_CHARS = 200;
 const MAX_TEXT_CHARS = 4000;
 const MAX_OBJECT_BYTES = 16_384;
+/** The whole record's serialized JSON, in bytes (issue 1944). */
+export const USAGE_RECORD_MAX_BYTES = 65_536;
 
 /** The fields a judgement's usage gained in issue 1913, beside 0059's four. */
 export interface UsageDetail {
@@ -132,6 +134,11 @@ export const TAKE_USAGE_FIELDS = [
 export function parseTakeUsage(raw: unknown): UsageParse<TakeUsage> {
   if (raw === undefined || raw === null) return { ok: true, usage: null };
   if (!plainObject(raw)) return malformed("not_an_object");
+  try {
+    if (Buffer.byteLength(JSON.stringify(raw), "utf8") > USAGE_RECORD_MAX_BYTES) return malformed("record");
+  } catch {
+    return malformed("record");
+  }
   const unknownField = Object.keys(raw).find((k) => !(TAKE_USAGE_FIELDS as readonly string[]).includes(k));
   if (unknownField) return malformed(`unknown_field:${unknownField.slice(0, 40)}`);
   const usage: TakeUsage = {};
