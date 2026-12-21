@@ -224,3 +224,60 @@ test("the sweep takes at most its limit, oldest published_at first, and counts w
   expect(next.healed).toEqual([newer]);
   expect(next.remaining).toBe(0);
 });
+
+/** Thin support beside a `safe` release: the verifier refuses the receipt (semantics_invalid). */
+async function makeThin(sessionId: string, takeCount: number) {
+  await fixtureDb`
+    UPDATE swarm_session_judgements
+       SET opinion = jsonb_set(opinion, '{release_safety,take_count}', to_jsonb(${takeCount}::int))
+     WHERE session_id = ${sessionId}`;
+  await fixtureDb`
+    UPDATE swarm_sessions
+       SET swarm_recommendation = jsonb_set(swarm_recommendation, '{release_safety,take_count}', to_jsonb(${takeCount}::int))
+     WHERE id = ${sessionId}`;
+}
+
+test("two sweeps over a refused session leave one refused audit row, and a changed reason audits again (issue 1946)", async () => {
+  const sessionId = await judgedWithoutReceipt("sweepaudit");
+  await makeThin(sessionId, 1);
+  await sweepMissingReceipts(sql, 200, quiet);
+  const second = await sweepMissingReceipts(sql, 200, quiet);
+  expect(second.refused.length).toBe(1);
+  expect((await auditRows(sessionId, "consensus_receipt_refused")).length).toBe(1);
+
+  // A different recorded reason for the same session does not suppress this one.
+  const other = await judgedWithoutReceipt("sweepreason");
+  await makeThin(other, 1);
+  await fixtureDb`INSERT INTO audit_log (actor, action, scope)
+    VALUES ('system-scheduler', 'consensus_receipt_refused', ${fixtureDb.json({ sessionId: other, reason: "some_older_reason" })})`;
+  await sweepMissingReceipts(sql, 200, quiet);
+  const rows = await auditRows(other, "consensus_receipt_refused");
+  expect(rows.map((r) => r.scope.reason).sort()).toEqual(["semantics_invalid", "some_older_reason"]);
+});
+
+test("refused sessions older than a healable one do not crowd it out of a limit-2 sweep (issue 1946)", async () => {
+  const r1 = await judgedWithoutReceipt("crowd1");
+  const r2 = await judgedWithoutReceipt("crowd2");
+  const healable = await judgedWithoutReceipt("crowdok");
+  await makeThin(r1, 1);
+  await makeThin(r2, 1);
+  await fixtureDb`UPDATE swarm_sessions SET published_at = published_at - interval '40 days' WHERE id = ${r1}`;
+  await fixtureDb`UPDATE swarm_sessions SET published_at = published_at - interval '30 days' WHERE id = ${r2}`;
+
+  const first = await sweepMissingReceipts(sql, 2, quiet);
+  expect(first.healed).toEqual([]);
+  expect(first.refused.length).toBe(2);
+  const second = await sweepMissingReceipts(sql, 2, quiet);
+  expect(second.healed).toEqual([healable]);
+  expect((await receiptRows(healable)).length).toBe(1);
+});
+
+test("a refused session whose cause is fixed is healed by a later sweep with room (issue 1946)", async () => {
+  const sessionId = await judgedWithoutReceipt("fixlater");
+  await makeThin(sessionId, 1);
+  expect((await sweepMissingReceipts(sql, 200, quiet)).refused.length).toBe(1);
+  await makeThin(sessionId, 2);
+  const run = await sweepMissingReceipts(sql, 200, quiet);
+  expect(run.healed).toEqual([sessionId]);
+  expect((await receiptRows(sessionId)).length).toBe(1);
+});
