@@ -1,0 +1,304 @@
+// THE FINAL GATE (house swarm seats spec §9; D104 items 3 and 9; issue 1914).
+//
+// The runner, not the agent, checks the agent's draft before the participant
+// signs it. A draft that fails any of the eight checks is not submitted: the
+// agent gets ONE retry carrying the refusal text, and a second failure files
+// nothing and leaves the seat absent. No templated or fallback take is ever
+// submitted in its place (D53).
+//
+//   1. the weights sum to 1;
+//   2. they name the four canonical sleeves;
+//   3. `optimizer.riskOnShare` matches the regime;
+//   4. `optimizer.key` is in the persona's optimizers, the parameters the draft
+//      states (`optimizerParams`, beside the view fields) are parameters that
+//      optimizer takes and are in the persona's bounds, and `optimizer.mix`
+//      equals the runner's own recomputation with the SDK's shared solve
+//      function on the same /optimizers answer;
+//   5. `limitPp` equals the persona's;
+//   6. `gapPp` is at most `limitPp`, measured by the contract's `takeViewOf`;
+//   7. all five view fields and `profile` pass the contract's refusal functions;
+//   8. every citation is an https URL the run fetched from an allowed host, per
+//      the egress proxy's fetch log.
+//
+// Pure: it reads nothing and fetches nothing; the runner hands it the brief's
+// facts, the /optimizers answer and the fetch log. It ships in the participant
+// image, so it imports only the contract, the SDK's pure solver module and the
+// participant's own files.
+import {
+  isHttpsUrl, takeProfileRefusal, takeViewOf, takeViewRefusal, TAKE_VIEW_RISK_ON_SHARE,
+} from "@robotmoney/contract";
+import {
+  checkOptimizerParams, optimizerMix, solveInputOf, solveOptimizer, WEIGHTING_RULE_KEYS, type OptimizerParams, type WeightingRuleKey,
+} from "../../../packages/analyst-sdk/src/allocate/weighting-rules.ts";
+import { SDK_SOURCE_HOSTS } from "./egress-proxy.ts";
+import type { HousePersona, PersonaParam } from "./personas.ts";
+
+/** The weights sum to 1 within this (agents round; a sum off by more is a draft that did not normalize). */
+export const WEIGHT_SUM_TOLERANCE = 1e-6;
+/** The stated mix equals the recomputation within this per sleeve: finer than the site's 0.01 pp gap, coarser than a pasted double. */
+export const MIX_TOLERANCE = 1e-6;
+/** The persona's limit equals the draft's within this (float noise only). */
+export const LIMIT_TOLERANCE = 1e-9;
+/** The origins the public site serves the API under; a citation of a route the run read from the API names one of these. */
+export const DEFAULT_PUBLIC_ORIGINS: readonly string[] = Object.freeze(["https://robotmoney.network"]);
+
+/** The draft's own field for the parameters the optimizer ran with. It is stripped before signing and recorded in `usage.optimizer`. */
+export const OPTIMIZER_PARAMS_FIELD = "optimizerParams";
+
+/** Each check's number and name, as the refusal text and the usage record spell them. */
+export const GATE_CHECKS = [
+  "weights_sum", "weights_sleeves", "risk_on_share", "optimizer", "limit_pp", "gap", "view_fields", "citations",
+] as const;
+export type GateCheckName = (typeof GATE_CHECKS)[number];
+
+export interface GateContext {
+  persona: Pick<HousePersona, "handle" | "limitPp" | "optimizers" | "params">;
+  /** The session's sleeves in the brief's order (`takeSchema.optimizer.mix.buckets`). */
+  bucketOrder: readonly string[];
+  /** The brief's regime label, or null when it carries none (any of the three shares is then accepted). */
+  regimeLabel: string | null;
+  /** The body of GET /api/dashboards/optimizers (the whole answer or its `latest`). */
+  optimizers: unknown;
+  /** Every URL the run fetched, per the egress proxy's fetch log. */
+  fetchLog: readonly string[];
+  /** The API origin the fetch log names (the compose-internal one). */
+  apiOrigin: string;
+  /** The origins a citation names the API under. Default `DEFAULT_PUBLIC_ORIGINS`. */
+  publicOrigins?: readonly string[];
+  /** The SDK source hosts a citation may name. Default `SDK_SOURCE_HOSTS`. */
+  sourceHosts?: readonly string[];
+}
+
+export interface GateCheck {
+  /** 1 to 8. */
+  n: number;
+  name: GateCheckName;
+  ok: boolean;
+  /** The refusal, when `ok` is false. */
+  reason?: string;
+}
+
+export interface GateResult {
+  ok: boolean;
+  checks: GateCheck[];
+  /** The draft as it is signed: every field but the optimizer parameters. */
+  signed: Record<string, unknown>;
+  /** The optimizer parameters the draft stated (recorded unsigned in `usage.optimizer`). */
+  optimizerParams: Record<string, number>;
+  /** The draft's `gapPp` by the contract's `takeViewOf`, when it has a view. */
+  gapPp: number | null;
+  /** The refusal text the agent gets on its retry: every failing check by number and name. Null when the draft passes. */
+  refusal: string | null;
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** One persona parameter against a stated value: a fixed value must equal it, a bound must contain it. */
+function inBounds(bound: PersonaParam, value: number): boolean {
+  return Array.isArray(bound) ? value >= bound[0]! && value <= bound[1]! : Math.abs(value - (bound as number)) <= 1e-12;
+}
+
+function paramsOf(draft: Record<string, unknown>): { params: Record<string, number>; problem?: string } {
+  const raw = draft[OPTIMIZER_PARAMS_FIELD];
+  if (raw === undefined) return { params: {} };
+  if (!isObj(raw)) return { params: {}, problem: `${OPTIMIZER_PARAMS_FIELD} must be an object of name: number` };
+  const params: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!isNum(v)) return { params: {}, problem: `${OPTIMIZER_PARAMS_FIELD}.${k} must be a finite number` };
+    params[k] = v;
+  }
+  return { params };
+}
+
+/** The citations of every finding, in order. */
+function citationsOf(draft: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  if (Array.isArray(draft.findings)) for (const f of draft.findings) if (isObj(f) && Array.isArray(f.citations)) for (const c of f.citations) out.push(String(c));
+  return out;
+}
+
+function withoutFragment(url: string): string {
+  const at = url.indexOf("#");
+  return at < 0 ? url : url.slice(0, at);
+}
+
+/**
+ * Whether `citation` was fetched by the run from an allowed host. A request the
+ * run made to the API (a plain http URL on the compose network) is the public
+ * site's URL for the same path; a request to an SDK source host is its own URL;
+ * a CONNECT tunnel is logged as `https://<host>/` (the proxy cannot read the
+ * path inside it, issue 1913), so it vouches for its host only.
+ */
+export function citationFetched(citation: string, ctx: Pick<GateContext, "fetchLog" | "apiOrigin" | "publicOrigins" | "sourceHosts">): { ok: boolean; reason?: string } {
+  if (!isHttpsUrl(citation)) return { ok: false, reason: `${JSON.stringify(citation.slice(0, 120))} is not an https:// address` };
+  const publicOrigins = (ctx.publicOrigins ?? DEFAULT_PUBLIC_ORIGINS).map((o) => new URL(o).origin);
+  const sourceHosts = (ctx.sourceHosts ?? SDK_SOURCE_HOSTS).map((h) => h.toLowerCase());
+  const cited = new URL(withoutFragment(citation));
+  const publicSite = publicOrigins.includes(cited.origin);
+  if (!publicSite && !sourceHosts.includes(cited.hostname.toLowerCase())) {
+    return { ok: false, reason: `${cited.hostname} is not an allowed host (the API's public site or ${sourceHosts.join(", ")})` };
+  }
+  const api = new URL(ctx.apiOrigin);
+  const fetched = new Set<string>();
+  const tunnelled = new Set<string>();
+  for (const raw of ctx.fetchLog) {
+    let u: URL;
+    try {
+      u = new URL(withoutFragment(raw));
+    } catch {
+      continue;
+    }
+    if (u.origin === api.origin) {
+      for (const o of publicOrigins) fetched.add(`${o}${u.pathname}${u.search}`);
+    } else if (u.protocol === "https:" && u.pathname === "/" && u.search === "") {
+      tunnelled.add(u.hostname.toLowerCase());
+      fetched.add(u.href);
+    } else {
+      fetched.add(u.href);
+    }
+  }
+  if (fetched.has(cited.href) || fetched.has(cited.href.replace(/\/$/, ""))) return { ok: true };
+  if (!publicSite && tunnelled.has(cited.hostname.toLowerCase())) return { ok: true };
+  return { ok: false, reason: `${citation.slice(0, 160)} is not in this run's fetch log` };
+}
+
+/** The draft without the optimizer parameters: the bytes the member signs. */
+export function signedDraftOf(draft: Record<string, unknown>): Record<string, unknown> {
+  const { [OPTIMIZER_PARAMS_FIELD]: _params, ...signed } = draft;
+  return signed;
+}
+
+/**
+ * Run the eight checks. Never throws on a bad draft: every problem is a failing
+ * check with its reason, so the refusal text names all of them at once.
+ */
+export function runFinalGate(draft: Record<string, unknown>, ctx: GateContext): GateResult {
+  const checks: GateCheck[] = GATE_CHECKS.map((name, i) => ({ n: i + 1, name, ok: true }));
+  const fail = (name: GateCheckName, reason: string): void => {
+    const c = checks[GATE_CHECKS.indexOf(name)]!;
+    if (c.ok) {
+      c.ok = false;
+      c.reason = reason;
+    }
+  };
+  const signed = signedDraftOf(draft);
+  const { params, problem } = paramsOf(draft);
+
+  // 1 and 2: the weights.
+  const weights = Array.isArray(draft.weights) ? (draft.weights as unknown[]) : null;
+  if (weights === null || weights.length === 0) {
+    fail("weights_sum", "the draft carries no weights");
+    fail("weights_sleeves", "the draft carries no weights");
+  } else {
+    const entries = weights.filter(isObj);
+    const total = entries.reduce((a, e) => a + (isNum(e.weight) ? e.weight : NaN), 0);
+    if (entries.length !== weights.length || !Number.isFinite(total) || Math.abs(total - 1) > WEIGHT_SUM_TOLERANCE) {
+      fail("weights_sum", `the weights sum to ${Number.isFinite(total) ? total : "a value that is not a number"}, not 1 (within ${WEIGHT_SUM_TOLERANCE})`);
+    }
+    const named = entries.map((e) => String(e.bucket));
+    const missing = ctx.bucketOrder.filter((b) => !named.includes(b));
+    const foreign = named.filter((b) => !ctx.bucketOrder.includes(b));
+    const repeated = named.filter((b, i) => named.indexOf(b) !== i);
+    if (missing.length > 0 || foreign.length > 0 || repeated.length > 0 || entries.some((e) => !isNum(e.weight) || e.weight < 0)) {
+      fail("weights_sleeves", `the weights must name exactly ${ctx.bucketOrder.join(", ")}, once each, each at least 0${missing.length ? `; missing ${missing.join(", ")}` : ""}${foreign.length ? `; foreign ${foreign.join(", ")}` : ""}${repeated.length ? `; repeated ${repeated.join(", ")}` : ""}`);
+    }
+  }
+
+  const optimizer = isObj(draft.optimizer) ? draft.optimizer : null;
+
+  // 3: the risk-on share matches the regime.
+  const shares = TAKE_VIEW_RISK_ON_SHARE as Readonly<Record<string, number>>;
+  const expected = ctx.regimeLabel !== null && Object.hasOwn(shares, ctx.regimeLabel) ? shares[ctx.regimeLabel]! : null;
+  const share = optimizer?.riskOnShare;
+  if (!isNum(share)) fail("risk_on_share", "optimizer.riskOnShare is missing or not a number");
+  else if (expected !== null ? share !== expected : !Object.values(shares).includes(share)) {
+    fail("risk_on_share", expected !== null ? `optimizer.riskOnShare is ${share}; the session's regime (${ctx.regimeLabel}) sets ${expected}` : `optimizer.riskOnShare is ${share}; it must be one of ${Object.values(shares).join(", ")}`);
+  }
+
+  // 4: the optimizer, its parameters and its mix.
+  const key = optimizer?.key;
+  const allowed = ctx.persona.optimizers ?? [];
+  if (typeof key !== "string" || !(WEIGHTING_RULE_KEYS as readonly string[]).includes(key)) {
+    fail("optimizer", `optimizer.key ${JSON.stringify(key)} is not one of ${WEIGHTING_RULE_KEYS.join(", ")}`);
+  } else if (!allowed.includes(key as WeightingRuleKey)) {
+    fail("optimizer", `optimizer.key ${key} is not among ${ctx.persona.handle}'s optimizers (${allowed.join(", ")})`);
+  } else if (problem !== undefined) {
+    fail("optimizer", problem);
+  } else {
+    const bounds = ctx.persona.params?.[key as WeightingRuleKey] ?? {};
+    let solveInput: ReturnType<typeof solveInputOf> | null = null;
+    try {
+      solveInput = solveInputOf(ctx.optimizers);
+    } catch (e) {
+      fail("optimizer", `the runner cannot recompute the mix: ${(e as Error).message}`);
+    }
+    if (solveInput !== null) {
+      try {
+        checkOptimizerParams(key as WeightingRuleKey, params, solveInput.assets);
+        for (const [name, value] of Object.entries(params)) {
+          const bound = bounds[name];
+          if (bound === undefined) throw new RangeError(`parameter ${JSON.stringify(name)} of ${key} is not one ${ctx.persona.handle} may set (persona params: ${Object.keys(bounds).join(", ") || "none"})`);
+          if (!inBounds(bound, value)) throw new RangeError(`parameter ${JSON.stringify(name)} of ${key} is ${value}, outside ${ctx.persona.handle}'s bound ${Array.isArray(bound) ? `[${bound[0]}, ${bound[1]}]` : `fixed ${bound}`}`);
+        }
+        // The persona's fixed values stand for the parameters the draft does not state.
+        const effective: Record<string, number> = {};
+        for (const [name, bound] of Object.entries(bounds)) if (!Array.isArray(bound)) effective[name] = bound as number;
+        Object.assign(effective, params);
+        const recomputed = optimizerMix(solveOptimizer(key as WeightingRuleKey, solveInput, effective as OptimizerParams), isNum(share) ? share : 0, ctx.bucketOrder);
+        const stated = Array.isArray(optimizer?.mix) ? (optimizer!.mix as unknown[]) : [];
+        const gaps = recomputed.filter((r, i) => {
+          const s = stated[i];
+          return !isObj(s) || s.bucket !== r.bucket || !isNum(s.weight) || Math.abs(s.weight - r.weight) > MIX_TOLERANCE;
+        });
+        if (stated.length !== recomputed.length || gaps.length > 0) {
+          fail("optimizer", `optimizer.mix is not what the SDK's ${key} solve gives on the served /optimizers answer at riskOnShare ${share} (it differs on ${(gaps.length ? gaps.map((g) => g.bucket) : ctx.bucketOrder).join(", ")}; expected ${JSON.stringify(recomputed.map((r) => ({ bucket: r.bucket, weight: Number(r.weight.toPrecision(9)) })))})`);
+        }
+      } catch (e) {
+        fail("optimizer", (e as Error).message);
+      }
+    }
+  }
+
+  // 5: the limit is the persona's.
+  if (!isNum(draft.limitPp) || ctx.persona.limitPp === undefined || Math.abs(draft.limitPp - ctx.persona.limitPp) > LIMIT_TOLERANCE) {
+    fail("limit_pp", `limitPp is ${JSON.stringify(draft.limitPp)}; ${ctx.persona.handle}'s limit is ${ctx.persona.limitPp}`);
+  }
+
+  // 6: the gap is within the limit, by the contract's own measure.
+  const view = takeViewOf(signed);
+  const gapPp = view === null ? null : view.gapPp;
+  if (view === null) fail("gap", "the draft states no optimizer mix to measure the gap from");
+  else if (isNum(draft.limitPp) && view.gapPp > draft.limitPp) {
+    fail("gap", `the weights are ${view.gapPp} pp from optimizer.mix, above limitPp ${draft.limitPp}: pull them back toward the mix`);
+  }
+
+  // 7: the five view fields and the profile pass the contract's rules.
+  const viewRefusal = takeViewRefusal(signed, { weightsAllowed: weights !== null && weights.length > 0, bucketOrder: ctx.bucketOrder, regimeLabel: ctx.regimeLabel });
+  if (viewRefusal !== null && viewRefusal.code !== "view_risk_on_share_mismatch") fail("view_fields", viewRefusal.error);
+  if (draft.profile === undefined) fail("view_fields", "profile_required: a house analyst states its profile (risk budget, rule following, class multipliers, settings changes and the recheck result)");
+  else {
+    const profileRefusal = takeProfileRefusal(signed);
+    if (profileRefusal !== null) fail("view_fields", profileRefusal.error);
+  }
+
+  // 8: every citation was fetched in this run from an allowed host.
+  const cited = citationsOf(draft);
+  for (const citation of cited) {
+    const r = citationFetched(citation, ctx);
+    if (!r.ok) {
+      fail("citations", r.reason!);
+      break;
+    }
+  }
+
+  const failing = checks.filter((c) => !c.ok);
+  return {
+    ok: failing.length === 0,
+    checks,
+    signed,
+    optimizerParams: params,
+    gapPp,
+    refusal: failing.length === 0 ? null : `final gate refused the draft: ${failing.map((c) => `check ${c.n} (${c.name}): ${c.reason}`).join("; ")}`,
+  };
+}

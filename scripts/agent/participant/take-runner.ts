@@ -87,6 +87,8 @@ import { isAbsolute, join } from "node:path";
 import { ROUTES } from "@robotmoney/contract";
 import type { ParticipantConfig, PendingWork } from "./main.ts";
 import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
+import { DEFAULT_PUBLIC_ORIGINS, runFinalGate, type GateContext, type GateResult } from "./final-gate.ts";
+import { assertRunCannotWrite, refreshArchive } from "./archive-refresh.ts";
 import { handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
 
 /**
@@ -687,6 +689,12 @@ export interface TakeOutcome {
  */
 export interface TakeUsageRecord {
   model?: string;
+  /** Issue 1914: the optimizer the take ran and the parameters it ran with (not signed). */
+  optimizer?: { key: string; params: Record<string, number> };
+  /** Issue 1914: the regime recheck result the take states (`profile.recheck`). */
+  recheck?: Record<string, unknown>;
+  /** Issue 1914: the final gate's result and whether it refused once first. */
+  gate?: { result: string; retry: boolean };
   inputTokens?: number;
   outputTokens?: number;
   totalTokens?: number;
@@ -881,28 +889,38 @@ export async function runTake(
   let oneShotStatus: OneShotStatus = "crashed";
   // Set only when signed bytes are on disk and the server has not settled them.
   let keepForResend = false;
-  // One id per attempt: the egress proxy keys this run's fetch log by it.
-  const runId = randomUUID().replace(/-/g, "").slice(0, 24);
   let usage: TakeUsageRecord | undefined;
+  // A house analyst's draft goes through the runner's final gate (issue 1914).
+  const house = config.harness === true && config.persona?.role === "analyst" && config.persona.optimizers !== undefined && config.persona.limitPp !== undefined;
   try {
-    // The run owns its workspace while it runs, and loses it the moment it
-    // ends: every process of the run user is killed and the tree comes back
-    // to the participant before it signs or writes anything there.
-    if (config.runAs !== undefined) handOverWorkspace(workspace.path, config.runAs);
-    let oneShot: OneShotResult;
-    try {
-      oneShot = await runOneShot(
-        workspace,
-        config.takeCommand,
-        oneShotEnv(config, work, workspace, runId),
-        config.takeTimeoutMs,
-        config.runAs,
-      );
-    } finally {
-      if (config.runAs !== undefined) reclaimWorkspace(workspace.path, config.runAs);
+    if (house && config.archivePath !== undefined) {
+      // The copy the run reads, refreshed by the participant (spec section 5.1). A failed
+      // refresh is not a failed take: the recheck then reports what the copy holds.
+      if (config.runAs !== undefined) assertRunCannotWrite(config.archivePath, config.runAs);
+      const refreshed = await refreshArchive({ archivePath: config.archivePath, apiUrl: config.apiUrl, ...(config.csvbCommand === undefined ? {} : { command: config.csvbCommand }) });
+      if (config.runAs !== undefined) assertRunCannotWrite(config.archivePath, config.runAs);
+      if (!refreshed.ok) console.warn(`[participant] ${config.name}: ${refreshed.reason ?? "the archive refresh failed"}`);
     }
-    oneShotStatus = oneShot.status;
-    usage = await runUsage(config, oneShot, runId);
+    // One attempt: the one-shot in the fresh workspace, then its usage. The run
+    // owns its workspace while it runs, and loses it the moment it ends: every
+    // process of the run user is killed and the tree comes back to the
+    // participant before it signs or writes anything there. Each attempt has its
+    // own run id: the egress proxy keys a run's fetch log by it.
+    const attempt = async (refusal?: string): Promise<{ oneShot: OneShotResult; usage: TakeUsageRecord | undefined }> => {
+      const runId = randomUUID().replace(/-/g, "").slice(0, 24);
+      if (config.runAs !== undefined) handOverWorkspace(workspace.path, config.runAs);
+      let oneShot: OneShotResult;
+      try {
+        oneShot = await runOneShot(workspace, config.takeCommand, oneShotEnv(config, work, workspace, runId, refusal), config.takeTimeoutMs, config.runAs);
+      } finally {
+        if (config.runAs !== undefined) reclaimWorkspace(workspace.path, config.runAs);
+      }
+      oneShotStatus = oneShot.status;
+      return { oneShot, usage: await runUsage(config, oneShot, runId) };
+    };
+    const first = await attempt();
+    const oneShot = first.oneShot;
+    usage = first.usage;
     const withUsage = (extra: { reason?: string; nonce?: string }) => ({ ...extra, ...(usage === undefined ? {} : { usage }) });
     if (oneShot.status !== "ok") {
       return report(oneShot.status, null, withUsage({ reason: oneShot.stderr || `one-shot exited ${oneShot.exitCode}` }));
@@ -914,9 +932,51 @@ export async function runTake(
     }
     const parsed = parseDraftLine(oneShot.stdout);
     if (!parsed) return report("ok", null, withUsage({ reason: `the one-shot printed no ${TAKE_DRAFT_TAG} line` }));
+
+    let submitted: Record<string, unknown> = parsed;
+    if (house) {
+      // THE FINAL GATE (issue 1914, spec section 9): the runner checks the draft before it signs it.
+      const facts = await loadGateFacts(config, work);
+      const gateOf = (draft: Record<string, unknown>, fetchLog: readonly string[]): GateResult => runFinalGate(draft, { ...facts, persona: config.persona!, fetchLog, apiOrigin: new URL(config.apiUrl).origin });
+      let result = gateOf(parsed, usage?.fetchLog ?? []);
+      let retried = false;
+      let firstRefusal: string | undefined;
+      if (!result.ok) {
+        // ONE retry carrying the refusal text. The first draft goes: a retry that
+        // left it would be read as the agent's answer.
+        retried = true;
+        firstRefusal = result.refusal!;
+        rmSync(join(workspace.path, "draft.json"), { force: true });
+        const second = await attempt(firstRefusal);
+        usage = mergeUsage(usage, second.usage);
+        if (second.oneShot.status !== "ok") {
+          return report(second.oneShot.status, null, withUsage({ reason: `${firstRefusal}; the retry then ${second.oneShot.stderr || `exited ${second.oneShot.exitCode}`}` }));
+        }
+        const parsed2 = parseDraftLine(second.oneShot.stdout);
+        if (!parsed2) return report("ok", null, withUsage({ reason: `${firstRefusal}; the retry printed no ${TAKE_DRAFT_TAG} line` }));
+        result = gateOf(parsed2, usage?.fetchLog ?? []);
+      }
+      if (!result.ok) {
+        // A second failure files nothing and the seat is absent: no templated or fallback take (D53).
+        usage = { ...(usage ?? {}), gate: { result: result.refusal!.slice(0, 3_900), retry: true } };
+        return report("ok", null, withUsage({ reason: `${result.refusal} (the second refusal: nothing is filed)` }));
+      }
+      // What the gate learned rides the unsigned usage record; the signed draft carries no optimizer parameter.
+      const key = (result.signed.optimizer as { key: string }).key;
+      const recheck = (result.signed.profile as { recheck?: Record<string, unknown> } | undefined)?.recheck;
+      usage = {
+        ...(usage ?? {}),
+        optimizer: { key, params: result.optimizerParams },
+        ...(recheck === undefined ? {} : { recheck }),
+        gate: { result: "pass", retry: retried },
+        ...(firstRefusal === undefined ? {} : { refusals: [...(usage?.refusals ?? []), firstRefusal.slice(0, 500)].slice(0, 50) }),
+      };
+      submitted = result.signed;
+    }
+
     // The memo is the participant's to post (issue 1913): the one-shot holds no bearer.
-    const memoUrl = typeof parsed.body === "string" && parsed.body !== "" ? await postTakeMemo(config, work, parsed.body) : undefined;
-    const draft = memoUrl === undefined ? parsed : { ...parsed, memoUrl };
+    const memoUrl = typeof submitted.body === "string" && submitted.body !== "" ? await postTakeMemo(config, work, submitted.body) : undefined;
+    const draft = memoUrl === undefined ? submitted : { ...submitted, memoUrl };
     const submission = await submitTake(config, work, draft, workspace, usage);
     const nonce = readPersistedSubmission(workspace.path)?.nonce;
     keepForResend = !isSettled(submission.status);
@@ -943,6 +1003,51 @@ export async function runTake(
 }
 
 /**
+ * Two runs' usage as one: the spend cap counts both (issue 1914). Tokens, cost,
+ * tool calls and wall time add; the fetch logs join (a retry may cite what its
+ * first run fetched); the refusals follow in order.
+ */
+export function mergeUsage(a: TakeUsageRecord | undefined, b: TakeUsageRecord | undefined): TakeUsageRecord | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  const out: TakeUsageRecord = { ...a };
+  for (const k of ["inputTokens", "outputTokens", "totalTokens", "toolCalls", "wallMs"] as const) {
+    if (a[k] !== undefined || b[k] !== undefined) out[k] = (a[k] ?? 0) + (b[k] ?? 0);
+  }
+  if (a.costUsd !== undefined || b.costUsd !== undefined) out.costUsd = Number(((a.costUsd ?? 0) + (b.costUsd ?? 0)).toFixed(8));
+  if (a.fetchLog !== undefined || b.fetchLog !== undefined) out.fetchLog = [...new Set([...(a.fetchLog ?? []), ...(b.fetchLog ?? [])])].slice(0, 500);
+  if (a.refusals !== undefined || b.refusals !== undefined) out.refusals = [...(a.refusals ?? []), ...(b.refusals ?? [])].slice(0, 50);
+  return out;
+}
+
+/** What the final gate reads off the API for a session (the brief's facts and the served optimizers answer). */
+export type GateFacts = Pick<GateContext, "bucketOrder" | "regimeLabel" | "optimizers" | "publicOrigins">;
+
+/**
+ * Read the brief and the /optimizers answer the gate checks against. The runner
+ * recomputes the mix on the SAME answer the agent was served, so a failed read
+ * throws: the take is not gated on a guess and not filed.
+ */
+export async function loadGateFacts(config: Pick<ParticipantConfig, "apiUrl">, work: PendingWork, fetchImpl: typeof fetch = fetch): Promise<GateFacts> {
+  const get = async (path: string): Promise<unknown> => {
+    const res = await fetchImpl(`${config.apiUrl}${path}`);
+    if (!res.ok) throw new Error(`the final gate could not read ${path.split("?")[0]}: HTTP ${res.status}`);
+    return res.json();
+  };
+  const brief = (await get(`${ROUTES.swarm.brief}?session=${encodeURIComponent(work.sessionId)}`)) as { body?: { regime?: { regime?: unknown } | null; takeSchema?: { optimizer?: { mix?: { buckets?: unknown } } } } } | null;
+  const buckets = brief?.body?.takeSchema?.optimizer?.mix?.buckets;
+  if (!Array.isArray(buckets) || buckets.length === 0) throw new Error("the final gate found no sleeves in the session's brief (takeSchema.optimizer.mix.buckets)");
+  const label = brief?.body?.regime?.regime;
+  const publicOrigins = (process.env.RM_PUBLIC_ORIGINS ?? "").split(",").map((o) => o.trim()).filter((o) => o !== "");
+  return {
+    bucketOrder: buckets.map(String),
+    regimeLabel: typeof label === "string" ? label : null,
+    optimizers: await get(ROUTES.dashboards.optimizers),
+    publicOrigins: publicOrigins.length > 0 ? publicOrigins : DEFAULT_PUBLIC_ORIGINS,
+  };
+}
+
+/**
  * The run's usage record: what the one-shot reported, the wall time, the
  * persona version, and the URLs the egress proxy logged for this run. A proxy
  * that cannot be read leaves the log out rather than inventing an empty one.
@@ -956,8 +1061,9 @@ async function runUsage(config: ParticipantConfig, oneShot: OneShotResult, runId
   if (config.egress !== undefined) {
     try {
       const log = await readFetchLog(config.egress.url, config.egress.token, runId);
-      out.fetchLog = log.urls.slice(0, 500);
-      if (log.refused.length > 0) out.refusals = log.refused.slice(0, 100).map((r) => `${r.url} (${r.reason})`.slice(0, 500));
+      // The server's own bounds (backend/src/swarm/usage.ts): 500 URLs of at most 2048 characters, 50 refusals.
+      out.fetchLog = log.urls.filter((u) => u.length <= 2048).slice(0, 500);
+      if (log.refused.length > 0) out.refusals = log.refused.slice(0, 50).map((r) => `${r.url} (${r.reason})`.slice(0, 500));
     } catch {
       // No log read is not an empty log.
     }
@@ -981,6 +1087,7 @@ export function oneShotEnv(
   work: PendingWork,
   workspace: TakeWorkspace,
   runId: string = randomUUID().replace(/-/g, "").slice(0, 24),
+  gateRefusal?: string,
 ): Record<string, string> {
   const proxy = config.egress === undefined
     ? undefined
@@ -1002,12 +1109,19 @@ export function oneShotEnv(
     ...(config.skillsPath === undefined ? {} : { [SKILLS_PATH_ENV]: config.skillsPath }),
     ...(config.archivePath === undefined ? {} : { [ARCHIVE_PATH_ENV]: config.archivePath }),
     ...(proxy === undefined ? {} : { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, https_proxy: proxy }),
+    // The retry of the final gate (issue 1914): the refusal text of the first draft.
+    ...(gateRefusal === undefined ? {} : { [GATE_REFUSAL_ENV]: gateRefusal.slice(0, GATE_REFUSAL_MAX_CHARS) }),
     RM_SESSION_ID: work.sessionId,
     RM_SUBJECT_ID: work.subjectId,
     RM_SESSION_DATE: work.date,
     RM_WORKSPACE: workspace.path,
   };
 }
+
+/** The env name the final gate's refusal text reaches the retry run under (issue 1914). */
+export const GATE_REFUSAL_ENV = "RM_GATE_REFUSAL";
+/** The refusal text is bounded: a retry prompt, not a log. */
+export const GATE_REFUSAL_MAX_CHARS = 6_000;
 
 /** Where a harness seat's read-only skill directories are mounted (one directory per skill). */
 export const SKILLS_PATH_ENV = "RM_SKILLS_PATH";

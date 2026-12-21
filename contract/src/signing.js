@@ -28,8 +28,14 @@
 // `optimizer` alone decides the marker: `schemaVersion: "2.1"` first, with or
 // without `reportSnapshotId`, and the five appended after `weights` in that
 // order. A take without them signs exactly its 1.0 or 2.0 bytes.
+//
+// SCHEMA 2.2 (issue 1914): a take that also names a `profile` (its risk budget,
+// rule following, class multipliers, settings changes and recheck result)
+// signs `schemaVersion: "2.2"`, with the profile appended after `findings`. The
+// profile is optional for every member; a take without it signs exactly its
+// 2.1 bytes.
 export function canonicalizeSubmission(s) {
-  const schemaVersion = s.optimizer != null ? "2.1" : s.reportSnapshotId != null ? "2.0" : null;
+  const schemaVersion = s.profile != null ? "2.2" : s.optimizer != null ? "2.1" : s.reportSnapshotId != null ? "2.0" : null;
   const ordered = {
     ...(schemaVersion != null ? { schemaVersion } : {}),
     memberId: s.memberId,
@@ -60,6 +66,7 @@ export function canonicalizeSubmission(s) {
       feelings: (s.feelings ?? []).map((f) => ({ label: f.label, score: f.score })),
       findings: (s.findings ?? []).map((f) => ({ claim: f.claim, citations: [...(f.citations ?? [])] })),
     } : {}),
+    ...(s.profile != null ? { profile: canonicalProfile(s.profile) } : {}),
   };
   return JSON.stringify(ordered);
 }
@@ -101,4 +108,21 @@ export function canonicalizeJudgement(j) {
     inputsDigest: j.inputsDigest,
     opinion: j.opinion,
   });
+}
+
+// The profile's fixed key order (issue 1914): the same bytes whoever builds it.
+function canonicalProfile(p) {
+  const c = p.classMultipliers ?? {};
+  const r = p.recheck ?? {};
+  return {
+    riskBudget: p.riskBudget,
+    ruleFollowing: p.ruleFollowing,
+    classMultipliers: { crypto: c.crypto, us_equities: c.us_equities, gold: c.gold, cash: c.cash },
+    settingsChanges: (p.settingsChanges ?? []).map((e) => ({ setting: e.setting, old: e.old, new: e.new, event: e.event, rule: e.rule })),
+    recheck: {
+      result: r.result,
+      ...(r.fields != null ? { fields: r.fields.map((f) => ({ field: f.field, published: f.published, replayed: f.replayed })) } : {}),
+      ...(r.reason != null ? { reason: r.reason } : {}),
+    },
+  };
 }

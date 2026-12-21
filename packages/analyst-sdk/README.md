@@ -193,6 +193,38 @@ bun run replay --archive tests/fixtures/archive/model-runs --run 442307ce-1ff7-4
 bun run replay --archive tests/fixtures/archive/model-runs --run 94115169-70cb-4320-9a60-8147554b87d6 --json
 ```
 
+## Running one optimizer
+
+`bun run weighting` runs ONE of the six optimizers of the optimizers page on a saved
+answer of `GET /api/dashboards/optimizers` (the whole body or its `latest`) and prints
+its class weights and its mix on the four sleeves, in the session's sleeve order,
+summing to 1 (issue 1914). With no `--param` it runs the preset, so its class weights
+equal the answer's `engines[].money`:
+
+```sh
+curl -s "$RM_API_URL/api/dashboards/optimizers?include=backtests" > optimizers.json
+bun run weighting --optimizer markowitz --risk-on-share 0.5 --optimizers optimizers.json --json
+bun run weighting --optimizer risk_budget --risk-on-share 0.95 --optimizers optimizers.json --param cryptoRiskBudget=0.7
+```
+
+`--risk-on-share` is the regime's share: 0.05 (risk_off), 0.5 (neutral) or 0.95
+(risk_on). `--param <name>=<value>` repeats. `risk_budget` takes `cryptoRiskBudget` (the
+rest of the risk is split evenly) and `markowitz` takes `expectedReturn.<class>` (a
+class's expected total yearly return, in place of the served one). The other four take
+none, and a parameter an optimizer does not take exits 2 naming it. `--sleeves a,b,c,d`
+sets the session's sleeves in the brief's order (default `conservative_defi_yield,
+hard_assets, protocol_tokens, real_world_assets`). The class-to-sleeve map is crypto to
+`protocol_tokens`, us_equities to `real_world_assets`, gold to `hard_assets` and cash to
+`conservative_defi_yield` (`CLASS_TO_SLEEVE`). The five risk rules solve on `covariance_1y`
+and Markowitz on `covariance_full` with `expected_return` less `cash_rate`.
+
+In code, `solveNaive`, `solveInverseVol`, `solveEqualRisk`, `solveRiskBudget`,
+`solveMinVariance` and `solveMarkowitz` (also `OPTIMIZER_SOLVERS[key]` and
+`solveOptimizer(key, input, params)`) each take the answer's numbers
+(`solveInputOf(answer)`) and return the class weights; `optimizerMix` splits them over the
+sleeves. The command, an analyst's own script and the house runner's recomputation all
+call these functions.
+
 ## Package entries
 
 The package's `exports` map names four entries. A client imports them by package name:
@@ -1223,7 +1255,8 @@ src/allocate/rules.ts     rule files: validateRuleFile, parseRuleFile (types.ts 
 src/allocate/optimize.ts  the certified solvers: ERC and risk budgets, minimum variance, mean-variance, maximum Sharpe
 src/allocate/covariance.ts  annualCov, shrinkToDiagonal, shrunkCov
 src/allocate/markowitz.ts  Markowitz sizing, the point-in-time schedule and the Markowitz backtest
-src/allocate/weighting-rules.ts  the six weighting rules of the optimizers page, computePortfolioWeighting, OPTIMIZERS_PRESET
+src/allocate/weighting-rules.ts  the six weighting rules of the optimizers page, one solve function per rule (solveNaive ... solveMarkowitz, solveOptimizer, optimizerMix), computePortfolioWeighting, OPTIMIZERS_PRESET
+bin/weighting.ts                 `bun run weighting`: one optimizer's class weights and its mix on the four sleeves
 src/transform/linalg.ts   covarianceMatrix, correlationMatrix, solveRefined (dependency-free LU)
 bin/check-rule.ts the `bun run rules:check` entry
 universe/        base-universe.json (the shipped universe), groups.csv and series.csv (its export inputs)

@@ -249,3 +249,97 @@ export function takeViewOf(payload) {
     overLimit: gapPp > Number(payload.limitPp),
   };
 }
+
+// ── THE ANALYST'S PROFILE (issue 1914, take schema 2.2) ─────────────────────
+//
+// A take that carries the five view fields may also state the settings it was
+// filed under: `profile`, signed after `findings` under `schemaVersion: "2.2"`.
+// It holds the take's risk budget, its rule following, its multiplier for each
+// asset class, the settings it changed since its last take and the result of
+// its regime recheck. Optional for every member; a 2.1 take with none is valid
+// unchanged. The API applies the ONE rule below on submit, the dry run and the
+// signing payload, and the house participant applies it in its final gate.
+
+/** The asset classes a profile multiplies, in their signed order (the persona catalog's classes). */
+export const TAKE_PROFILE_CLASSES = /** @type {const} */ (["crypto", "us_equities", "gold", "cash"]);
+
+/** The largest class multiplier a profile may state (0 is a ban). */
+export const TAKE_PROFILE_MULTIPLIER_BOUND = 10;
+
+/** The three results of a regime recheck. */
+export const TAKE_PROFILE_RECHECK_RESULTS = /** @type {const} */ (["agree", "differ", "not_rechecked"]);
+
+/** The fields of a profile, in their signed order. */
+export const TAKE_PROFILE_FIELDS = /** @type {const} */ (["riskBudget", "ruleFollowing", "classMultipliers", "settingsChanges", "recheck"]);
+
+/** The most settings changes and recheck fields one profile carries. */
+export const TAKE_PROFILE_LIST_MAX = 20;
+
+const strIn = (v, min, max) => typeof v === "string" && v.length >= min && v.length <= max;
+
+/**
+ * Why a take's `profile` is refused, or null when it passes or the take names
+ * none. A profile goes only beside the five view fields (they carry the weights
+ * it describes), so a take that names a profile without all five is refused.
+ *
+ * @param {Record<string, unknown>} take
+ * @returns {{ code: string; error: string } | null}
+ */
+export function takeProfileRefusal(take) {
+  const p = take.profile;
+  if (p === undefined) return null;
+  const invalid = (path, why) => ({ code: "profile_invalid", error: `profile_invalid: ${path} ${why}` });
+  if (TAKE_VIEW_FIELDS.some((f) => take[f] === undefined)) {
+    return { code: "profile_needs_view_fields", error: `profile_needs_view_fields: a profile goes only on a take that names all five of ${TAKE_VIEW_FIELDS.join(", ")}` };
+  }
+  if (!isObj(p)) return invalid("profile", `must be an object with ${TAKE_PROFILE_FIELDS.join(", ")}`);
+  const extra = extraKey(p, TAKE_PROFILE_FIELDS);
+  if (extra !== undefined) return invalid(`profile.${extra}`, "is not a field");
+  const missing = TAKE_PROFILE_FIELDS.find((f) => p[f] === undefined);
+  if (missing !== undefined) return invalid(`profile.${missing}`, "is required");
+  if (!isNum(p.riskBudget) || p.riskBudget < 0 || p.riskBudget > 100) return invalid("profile.riskBudget", "must be a number in [0, 100]");
+  if (!unit(p.ruleFollowing)) return invalid("profile.ruleFollowing", "must be a number in [0, 1]");
+
+  const cm = p.classMultipliers;
+  if (!isObj(cm)) return invalid("profile.classMultipliers", `must be an object with ${TAKE_PROFILE_CLASSES.join(", ")}`);
+  const cmExtra = extraKey(cm, TAKE_PROFILE_CLASSES);
+  if (cmExtra !== undefined) return invalid(`profile.classMultipliers.${cmExtra}`, "is not an asset class");
+  for (const c of TAKE_PROFILE_CLASSES) {
+    if (!isNum(cm[c]) || cm[c] < 0 || cm[c] > TAKE_PROFILE_MULTIPLIER_BOUND) return invalid(`profile.classMultipliers.${c}`, `must be a number in [0, ${TAKE_PROFILE_MULTIPLIER_BOUND}]`);
+  }
+
+  const sc = p.settingsChanges;
+  if (!Array.isArray(sc) || sc.length > TAKE_PROFILE_LIST_MAX) return invalid("profile.settingsChanges", `must be an array of 0 to ${TAKE_PROFILE_LIST_MAX} { setting, old, new, event, rule }`);
+  for (let i = 0; i < sc.length; i++) {
+    const c = sc[i];
+    if (!isObj(c)) return invalid(`profile.settingsChanges[${i}]`, "must be { setting, old, new, event, rule }");
+    const cExtra = extraKey(c, ["setting", "old", "new", "event", "rule"]);
+    if (cExtra !== undefined) return invalid(`profile.settingsChanges[${i}].${cExtra}`, "is not a field");
+    if (!strIn(c.setting, 1, 80)) return invalid(`profile.settingsChanges[${i}].setting`, "must be a string of 1 to 80 characters");
+    if (!isNum(c.old)) return invalid(`profile.settingsChanges[${i}].old`, "must be a finite number");
+    if (!isNum(c.new)) return invalid(`profile.settingsChanges[${i}].new`, "must be a finite number");
+    if (!strIn(c.event, 1, 500)) return invalid(`profile.settingsChanges[${i}].event`, "must be a string of 1 to 500 characters");
+    if (!strIn(c.rule, 1, 500)) return invalid(`profile.settingsChanges[${i}].rule`, "must be a string of 1 to 500 characters");
+  }
+
+  const rc = p.recheck;
+  if (!isObj(rc)) return invalid("profile.recheck", "must be { result } with fields (differ) or reason (not_rechecked)");
+  if (typeof rc.result !== "string" || !TAKE_PROFILE_RECHECK_RESULTS.includes(/** @type {any} */ (rc.result))) {
+    return invalid("profile.recheck.result", `must be one of ${TAKE_PROFILE_RECHECK_RESULTS.join(", ")}`);
+  }
+  const allowed = rc.result === "differ" ? ["result", "fields"] : rc.result === "not_rechecked" ? ["result", "reason"] : ["result"];
+  const rcExtra = extraKey(rc, allowed);
+  if (rcExtra !== undefined) return invalid(`profile.recheck.${rcExtra}`, `is not a field of a ${rc.result} recheck`);
+  if (rc.result === "differ") {
+    const f = rc.fields;
+    if (!Array.isArray(f) || f.length < 1 || f.length > TAKE_PROFILE_LIST_MAX) return invalid("profile.recheck.fields", `must be an array of 1 to ${TAKE_PROFILE_LIST_MAX} { field, published, replayed }`);
+    for (let i = 0; i < f.length; i++) {
+      const e = f[i];
+      if (!isObj(e) || extraKey(e, ["field", "published", "replayed"]) !== undefined || !strIn(e.field, 1, 80) || !strIn(e.published, 1, 200) || !strIn(e.replayed, 1, 200)) {
+        return invalid(`profile.recheck.fields[${i}]`, "must be { field, published, replayed }, each a string (the field to 80 characters, the values to 200)");
+      }
+    }
+  }
+  if (rc.result === "not_rechecked" && !strIn(rc.reason, 1, 400)) return invalid("profile.recheck.reason", "must be a string of 1 to 400 characters");
+  return null;
+}

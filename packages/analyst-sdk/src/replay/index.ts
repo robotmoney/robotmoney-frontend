@@ -10,3 +10,4 @@ export {
   replayRun, publicationCandidates, historyOfInputs, UnknownRunError, UNLABELLED_REPLAY_VERSION,
   type ReplayOptions, type ReplayResult, type ReplayedRun, type ReplayKept, type PublishedRunCandidate,
 } from "./replay.ts";
+export { recheckRegime, RECHECK_FIELDS, type RegimeRecheck, type ServedRun } from "./recheck.ts";

@@ -33,6 +33,20 @@ COPY contract/ /contract/
 COPY packages/analyst-sdk/package.json /packages/analyst-sdk/package.json
 COPY packages/analyst-sdk/src/ /packages/analyst-sdk/src/
 COPY packages/analyst-sdk/inventory/ /packages/analyst-sdk/inventory/
+# A house analyst runs the SDK's commands (issue 1914): bin/ (regime, inputs, replay,
+# fetch, backtest, weighting), node/ (the archive and file readers they open) and the
+# rule and universe data the backtest reads. They sit beside src/, never in tests/.
+COPY packages/analyst-sdk/bin/ /packages/analyst-sdk/bin/
+COPY packages/analyst-sdk/node/ /packages/analyst-sdk/node/
+COPY packages/analyst-sdk/rules/ /packages/analyst-sdk/rules/
+COPY packages/analyst-sdk/rules-outside-universe/ /packages/analyst-sdk/rules-outside-universe/
+COPY packages/analyst-sdk/universe/ /packages/analyst-sdk/universe/
+# csvb refreshes a house analyst's local copy of the public archive (`csvb backup
+# --source api`). It reaches the contract at ../../../contract (this image's /contract)
+# and the SDK through its file: dependency (/packages/analyst-sdk).
+COPY packages/csvb/package.json packages/csvb/bun.lock* /packages/csvb/
+COPY packages/csvb/src/ /packages/csvb/src/
+RUN cd /packages/csvb && bun install --frozen-lockfile
 COPY backend/package.json backend/bun.lock* /app/
 RUN bun install
 
@@ -73,6 +87,11 @@ COPY scripts/lib/system-scheduler/ /app/scripts/lib/system-scheduler/
 COPY scripts/agent/participant/ /app/scripts/agent/participant/
 COPY scripts/lib/db-credential-keys.ts /app/scripts/lib/db-credential-keys.ts
 RUN ln -s . /app/backend
+# The final gate (issue 1914) recomputes an optimizer's mix with the SDK's solve
+# function, which it reaches by its repository path: from /app/scripts/agent/participant,
+# `../../../packages/analyst-sdk` is /app/packages/analyst-sdk. This symlink gives that
+# path its meaning here, the same files as /packages, never a second copy.
+RUN ln -s /packages /app/packages
 
 # HOUSE SEATS (issue 1913, house swarm seats spec §§2, 4, 13). A seat's persona
 # file, the model registry its entry's model is checked against at boot (pure

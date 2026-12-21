@@ -7,6 +7,7 @@ import type {
   SwarmSessionListItem,
   SwarmSubject,
   SwarmTake,
+  SwarmTakeProfile,
   SwarmTakeView,
   RegimeSummaryListItem,
   SubjectSnapshot,
@@ -176,9 +177,12 @@ function toReferenceAllocation(raw: unknown): SwarmSessionListItem["referenceAll
   return buckets.length ? { asof: a.asof == null ? null : String(a.asof), buckets } : null;
 }
 
-function withView(payload: unknown): { view?: SwarmTakeView } {
-  const view = takeViewOf(payload && typeof payload === "object" ? payload as Record<string, unknown> : null);
-  return view ? { view } : {};
+function withView(payload: unknown): { view?: SwarmTakeView; profile?: SwarmTakeProfile } {
+  const record = payload && typeof payload === "object" ? payload as Record<string, unknown> : null;
+  const view = takeViewOf(record);
+  // Issue 1914: the signed profile block, as filed, beside the view.
+  const profile = record?.profile && typeof record.profile === "object" ? record.profile as SwarmTakeProfile : undefined;
+  return { ...(view ? { view } : {}), ...(profile ? { profile } : {}) };
 }
 
 export function toTake(row: Row): SwarmTake {

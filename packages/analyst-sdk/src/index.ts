@@ -71,9 +71,10 @@ export {
   type EquityCurve, type EquityCurveKind, type Window, type Windows, type TrailingKey, type EvaluateOptions, type CurveGroup, type CurveGroupOptions, type CurveWindows,
 } from "./analyze/equity-curves.ts";
 export {
+  OPTIMIZER_SOLVERS, solveOptimizer, solveInputOf, solveNaive, solveInverseVol, solveEqualRisk, solveRiskBudget, solveMinVariance, solveMarkowitz, optimizerMix, optimizerParameterNames, checkOptimizerParams, CLASS_TO_SLEEVE, DEFAULT_SLEEVE_ORDER,
   WEIGHTING_RULE_KEYS, assetClassReturns, weightingRuleSchedule, labelScaledTargets, classWeightsInForce, yearlyCashRateBefore, computePortfolioWeighting, OPTIMIZERS_PRESET,
   type WeightingRuleKey, type AssetClasses, type ClassWeights, type MarkowitzParameters, type WeightingRuleScheduleOptions, type WeightingFigures, type RuleShares,
-  type WeightingRuleParameters, type PortfolioWeightingOptions, type PortfolioWeighting,
+  type WeightingRuleParameters, type PortfolioWeightingOptions, type PortfolioWeighting, type OptimizerSolveInput, type OptimizerParams,
 } from "./allocate/weighting-rules.ts";
 export {
   equityCurveViolations, crossCurveViolations, weightingRuleViolations,

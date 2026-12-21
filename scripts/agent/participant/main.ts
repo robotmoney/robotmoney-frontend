@@ -338,8 +338,10 @@ export interface ParticipantConfig {
   dailyTokenCap?: number;
   /** Where the seat's read-only skill directories are mounted. */
   skillsPath?: string;
-  /** The read-only archive copy, when this participant keeps one. */
+  /** The archive copy this participant refreshes before each take and a run reads, when it keeps one. */
   archivePath?: string;
+  /** The csvb argv the refresh runs (`RM_CSVB_COMMAND`, a JSON array); default the image's own. */
+  csvbCommand?: string[];
   /** The egress proxy this house seat reaches the network through, and its seat token. */
   egress?: { url: string; token: string };
   /** The uid and gid every run starts as (run-as.ts); required behind the egress proxy. */
@@ -473,7 +475,7 @@ export function readSeatSettings(
   kind: ParticipantKind,
   personaDir?: string,
   processUid: number | undefined = process.getuid?.(),
-): Pick<ParticipantConfig, "persona" | "harness" | "seatModel" | "dailyTokenCap" | "skillsPath" | "archivePath" | "egress" | "runAs"> {
+): Pick<ParticipantConfig, "persona" | "harness" | "seatModel" | "dailyTokenCap" | "skillsPath" | "archivePath" | "csvbCommand" | "egress" | "runAs"> {
   const entry = `${kind} "${(env.RM_MEMBER_NAME ?? "").trim() || "?"}"`;
   const out: ReturnType<typeof readSeatSettings> = {};
   const personaHandle = (env.RM_PERSONA ?? "").trim();
@@ -520,6 +522,8 @@ export function readSeatSettings(
   if (skillsPath !== "") out.skillsPath = skillsPath;
   const archivePath = (env[ARCHIVE_PATH_ENV] ?? "").trim();
   if (archivePath !== "") out.archivePath = archivePath;
+  const csvb = (env.RM_CSVB_COMMAND ?? "").trim();
+  if (csvb !== "") out.csvbCommand = parseTakeCommand(csvb);
   const egressUrl = (env.RM_EGRESS_URL ?? "").trim();
   const egressToken = (env.RM_EGRESS_TOKEN ?? "").trim();
   if ((egressUrl === "") !== (egressToken === "")) throw new SeatConfigError(entry, "egress", "needs both RM_EGRESS_URL and RM_EGRESS_TOKEN");
