@@ -1115,7 +1115,13 @@ function weightedSemanticErrors(receipt, submissions, memberIds, bucketOrder) {
     if (want.reason) errors.push(`scoring/${i}: portfolio cannot be recomputed — ${want.reason}`);
     else if (!sameBps(carried, want.bps)) errors.push(`scoring/${i}: portfolio_bps is not Σ w × weights / Σ w over its take weights`);
   }
-  if (receipt.no_portfolio !== computed.noPortfolio) errors.push(`no_portfolio: is ${receipt.no_portfolio}, but recomputes to ${computed.noPortfolio}`);
+  // A claimed no_portfolio must recompute. A denied one must too, unless no take
+  // carries a vector: a `position_actions` subject has no portfolio to miss, so
+  // finalize freezes false (not a hold), and the receipt does not carry the
+  // subject's type (issue 1930).
+  if (receipt.no_portfolio === true ? !computed.noPortfolio : computed.noPortfolio && vectors.length > 0) {
+    errors.push(`no_portfolio: is ${receipt.no_portfolio}, but recomputes to ${computed.noPortfolio}`);
+  }
   if (computed.result === null) {
     if (receipt.weights != null) errors.push("weights: present, but no judge has a portfolio");
   } else if (receipt.weights != null) {

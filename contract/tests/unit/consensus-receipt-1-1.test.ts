@@ -89,6 +89,33 @@ describe("consensus receipt 1.1", () => {
     expect(receiptSemanticErrors(lying).some((e) => e.startsWith("no_portfolio"))).toBe(true);
   });
 
+  test("no_portfolio is checked both ways, and a weightless (position_actions) session is not a no-portfolio hold (issue 1930)", () => {
+    // Claiming no portfolio while the judges recompute one is refused.
+    const claimed = structuredClone(valid11);
+    claimed.no_portfolio = true;
+    claimed.judge.release_safety.release = "hold";
+    expect(receiptSemanticErrors(claimed)).toContain("no_portfolio: is true, but recomputes to false");
+
+    // A position_actions subject: no take carries a vector, so no judge can have
+    // a portfolio. Finalize freezes no_portfolio false and publishes no weights.
+    const weightless = structuredClone(valid11);
+    for (const a of weightless.analyst_signatures) {
+      const p = JSON.parse(a.canonical_submission);
+      delete p.weights;
+      a.canonical_submission = JSON.stringify(p);
+    }
+    for (const j of weightless.scoring) delete j.portfolio_bps;
+    delete weightless.weights;
+    delete weightless.plain_mean;
+    expect(weightless.no_portfolio).toBe(false);
+    expect(receiptSemanticErrors(weightless)).toEqual([]);
+    // Either value is consistent there: the receipt does not carry the subject's type.
+    const weightlessHold = structuredClone(weightless);
+    weightlessHold.no_portfolio = true;
+    weightlessHold.judge.release_safety.release = "hold";
+    expect(receiptSemanticErrors(weightlessHold)).toEqual([]);
+  });
+
   test("a 1.1 receipt under the plain rule carries the plain mean as its weights and no scoring judge", () => {
     const plain = structuredClone(valid11);
     plain.consensus_rule = "plain-mean-v1";

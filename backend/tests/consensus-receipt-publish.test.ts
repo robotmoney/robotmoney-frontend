@@ -26,6 +26,7 @@ import { generateKeyPair, signMessage } from "../src/lib/signing.ts";
 import { setJudgeConfig } from "../src/swarm/judge-config.ts";
 import { ConsensusReceiptRefusal, publishConsensusReceipt, getConsensusReceipt, verifyAssembledReceipt } from "../src/swarm/consensus-receipt.ts";
 import { useCleanDatabasePerTest } from "./support/clean-db.ts";
+import { analyst as scoredAnalyst, judge as scoringJudge, scoredSession } from "./support/scored-session.ts";
 
 // A judgement is a model's opinion, signed by the judge that formed it: the
 // support module seats an in-house judge and submits its model's answer the way
@@ -913,4 +914,32 @@ test("the shipped verifier catches a submission filed under the wrong member, ov
   expect(verdict.signatures.every((s) => s.verified)).toBe(true);
   expect(verdict.verified).toBe(false);
   expect(verdict.unverifiedReasons.join(" ")).toContain("is filed under");
+});
+
+test("a judged position_actions session publishes a 1.1 receipt: no vector means no portfolio is possible, and it is not a hold (issue 1930)", async () => {
+  // A position_actions take carries no vector, so finalize freezes the weighted
+  // rule with no result and no_portfolio false. The verifier recomputed it as
+  // true and refused every such receipt as semantics_invalid.
+  const analysts = [await scoredAnalyst("pa_a0"), await scoredAnalyst("pa_a1")];
+  const judges = [await scoringJudge("pa_j0")];
+  const s = await scoredSession({
+    recommendationType: "position_actions",
+    takes: analysts.map((a) => ({ analyst: a, weights: null })),
+    judges: [{ judge: judges[0]!, scores: [0.9, 0.6] }],
+  });
+
+  const published = await admin.publishConsensusReceiptAdmin(s.sessionId);
+  expect((published as any).error).toBeUndefined();
+  expect(published.ok).toBe(true);
+  const [row] = (await sql`
+    SELECT schema_version, receipt FROM swarm_consensus_receipts WHERE session_id = ${s.sessionId}`) as any[];
+  expect(row.schema_version).toBe("1.1");
+  expect(row.receipt.consensus_rule).toBe("reputation-weighted-v1");
+  expect(row.receipt.no_portfolio).toBe(false);
+  expect(row.receipt.weights ?? null).toBeNull();
+  const [refused] = (await sql`
+    SELECT count(*)::int AS n FROM audit_log
+    WHERE action = 'consensus_receipt_refused' AND scope->>'sessionId' = ${s.sessionId}`) as any[];
+  expect(refused.n).toBe(0);
+  expect((await getConsensusReceipt(s.sessionId))!.verified).toBe(true);
 });
