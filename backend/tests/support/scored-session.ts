@@ -48,8 +48,8 @@ export function judgeAnswer(scores: { member_id: string; confidence: number }[] 
 }
 
 export interface ScoredSessionSpec {
-  /** Each analyst with its vector, in SLEEVES order (any non-negative numbers). */
-  takes: { analyst: Analyst; weights: number[] }[];
+  /** Each analyst with its vector, in SLEEVES order (any non-negative numbers); null for a weightless take. */
+  takes: { analyst: Analyst; weights: number[] | null }[];
   /** Each judge with its score per take (in `takes` order), or null for no scores block. */
   judges: { judge: TestJudge; scores: number[] | null; release?: "safe" | "hold"; late?: boolean }[];
   subjectId?: string;
@@ -58,6 +58,8 @@ export interface ScoredSessionSpec {
   random?: number;
   /** "off" closes the session under judging off: no judges are asked. */
   mode?: "off" | "enforce";
+  /** The subject's recommendation type; `position_actions` takes carry no vector (issue 1930). */
+  recommendationType?: "bucket_weights" | "position_actions";
 }
 
 /** Run one session to publication. Returns its id, subject and finalize result. */
@@ -66,7 +68,7 @@ export async function scoredSession(spec: ScoredSessionSpec) {
   await setJudgeConfig({ mode, minTakes: spec.minTakes ?? 2, model: mode === "off" ? null : STUB_JUDGE_MODEL });
   const subjectId = spec.subjectId ?? `scored_${crypto.randomUUID().slice(0, 8)}`;
   await ic.ensureSubject(subjectId, subjectId);
-  await sql`UPDATE swarm_subjects SET recommendation_type = 'bucket_weights' WHERE id = ${subjectId}`;
+  await sql`UPDATE swarm_subjects SET recommendation_type = ${spec.recommendationType ?? "bucket_weights"} WHERE id = ${subjectId}`;
   const session = await ic.openSession(subjectId);
   await ic.publishBrief(session.id, 60);
   const date = session.date instanceof Date ? session.date.toISOString().slice(0, 10) : String(session.date).slice(0, 10);
@@ -74,7 +76,7 @@ export async function scoredSession(spec: ScoredSessionSpec) {
     const sub = {
       memberId: t.analyst.id, date, subjectId, nonce: `n_${crypto.randomUUID()}`,
       stance: "neutral", confidence: 0.5, body: `${t.analyst.id} take`,
-      weights: SLEEVES.map((bucket, i) => ({ bucket, weight: t.weights[i]! })),
+      ...(t.weights ? { weights: SLEEVES.map((bucket, i) => ({ bucket, weight: t.weights![i]! })) } : {}),
     };
     const signature = await signMessage(canonicalizeSubmission(sub), t.analyst.privateKey);
     const res = await ic.submitRecommendation(t.analyst.token, { ...sub, signature });
