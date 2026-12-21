@@ -93,7 +93,9 @@ const HISTORY_PROBE = {
       JOIN swarm_sessions ss ON ss.id = w.session_id
       JOIN swarm_judgement_scores sc ON sc.judgement_id = ANY (w.candidate_judgement_ids)
       JOIN swarm_session_judgements j ON j.id = sc.judgement_id
+      LEFT JOIN swarm_sessions tgt ON tgt.id = $1
      WHERE ss.state = 'published' AND w.session_id <> $1
+       AND (tgt.published_at IS NULL OR (ss.published_at, ss.id) < (tgt.published_at, tgt.id))
      ORDER BY ss.published_at, ss.id, sc.judgement_id, sc.member_id`,
   params: [SAMPLE_UUID],
 } as const;
@@ -111,7 +113,7 @@ const historySessions = registerQuery({
   object: "swarm_sessions",
   privileges: ["SELECT"],
   site: "src/swarm/weighted-consensus:reputationHistory.sessions",
-  purpose: "Order the score history by publication, published sessions only (issue 1839).",
+  purpose: "Order the score history by publication, published sessions before the target only (issue 1839).",
   callers: [ADMIN_ROUTE, SWARM_ROUTE],
   probe: HISTORY_PROBE,
 });
@@ -138,8 +140,12 @@ const historyJudgements = registerQuery({
 export interface ScoreHistoryEntry { judge_member_id: string; analyst_member_id: string; confidence_e8: number }
 
 /**
- * The score history of every published session but `sessionId`, in
- * publication order: each on-time candidate's score of each final take. A
+ * The score history of every session published BEFORE `sessionId`, in
+ * publication order: each on-time candidate's score of each final take. At
+ * finalize the target is not yet published (`published_at` is NULL), so every
+ * published session is earlier. On replay the target is published, so only
+ * sessions strictly before it in the fold order `(published_at, id)` count, and
+ * a session published later never changes an older session's reputations. A
  * judge with no on-time answer has no entry, and neither does an absent
  * analyst, so neither moves a reputation. Judging `off` sessions freeze no
  * candidates and so move none.
@@ -151,7 +157,9 @@ export async function reputationHistory(h: DbHandle, sessionId: string): Promise
       JOIN swarm_sessions ss ON ss.id = w.session_id
       JOIN swarm_judgement_scores sc ON sc.judgement_id = ANY (w.candidate_judgement_ids)
       JOIN swarm_session_judgements j ON j.id = sc.judgement_id
+      LEFT JOIN swarm_sessions tgt ON tgt.id = ${sessionId}
      WHERE ss.state = 'published' AND w.session_id <> ${sessionId}
+       AND (tgt.published_at IS NULL OR (ss.published_at, ss.id) < (tgt.published_at, tgt.id))
      ORDER BY ss.published_at, ss.id, sc.judgement_id, sc.member_id`;
   return rows.map((r) => ({ judge_member_id: r.judge_member_id, analyst_member_id: r.analyst_member_id, confidence_e8: scoreToE8(Number(r.confidence)) }));
 }

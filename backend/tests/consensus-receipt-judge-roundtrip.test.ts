@@ -52,6 +52,9 @@ import { generateKeyPair, signMessage, verifyDetachedSignature } from "../src/li
 import { CONSENSUS_RULE_WEIGHTED, receiptSemanticErrors as semantic11 } from "@robotmoney/contract";
 import { publishConsensusReceipt, verifyAssembledReceipt } from "../src/swarm/consensus-receipt.ts";
 import { replaySessionJudge } from "../src/swarm/judge-replay.ts";
+import { reputationBefore } from "../src/swarm/weighted-consensus.ts";
+import { sql } from "../src/db/client.ts";
+import { REPUTATION_START_E8 } from "@robotmoney/contract";
 import { useCleanDatabasePerTest } from "./support/clean-db.ts";
 import { fixtureDb } from "./support/fixture-db.ts";
 import { analyst as scoredAnalyst, judge as scoringJudge, scoredSession, SLEEVES as SCORED_SLEEVES } from "./support/scored-session.ts";
@@ -434,6 +437,28 @@ test("a 1.1 receipt verifies, and changing one score, one reputation before, one
   expect(replay.weightsRule).toBe(CONSENSUS_RULE_WEIGHTED);
   expect(replay.weightsVerdict).toBe("reproduced");
   expect(replay.judgeWroteNothing).toBe(true);
+});
+
+test("judge-replay reproduces an OLDER weighted session: a session published after it never moves its reputations (issue 1839)", async () => {
+  const analysts = [await scoredAnalyst("rt_old_a0"), await scoredAnalyst("rt_old_a1"), await scoredAnalyst("rt_old_a2")];
+  const judges = [await scoringJudge("rt_old_j0"), await scoringJudge("rt_old_j1")];
+  const takes = analysts.map((a, i) => ({ analyst: a, weights: [[50, 20, 20, 10], [20, 30, 30, 20], [10, 10, 60, 20]][i]! }));
+  const first = await scoredSession({ takes, judges: [{ judge: judges[0]!, scores: [0.9, 1, 0.5] }, { judge: judges[1]!, scores: [1, 0.3, 0.7] }] });
+  // A later session with the same pairs, scored below 1, moves every pair's reputation.
+  const second = await scoredSession({ takes, judges: [{ judge: judges[0]!, scores: [0.2, 1, 0.6] }, { judge: judges[1]!, scores: [0.4, 0.9, 0.1] }] });
+
+  // The first session's reputations before are still the start value.
+  const before = await reputationBefore(sql, first.sessionId);
+  for (const j of judges) for (const a of analysts) expect(before(j.id, a.id)).toBe(REPUTATION_START_E8);
+  // The second session's are not: it folds the first.
+  const afterFirst = await reputationBefore(sql, second.sessionId);
+  expect(judges.some((j) => analysts.some((a) => afterFirst(j.id, a.id) !== REPUTATION_START_E8))).toBe(true);
+
+  const replay = (await replaySessionJudge(first.sessionId))!;
+  expect(replay.weightsRule).toBe(CONSENSUS_RULE_WEIGHTED);
+  expect(replay.weightsVerdict).toBe("reproduced");
+  // The newest session still reproduces too.
+  expect((await replaySessionJudge(second.sessionId))!.weightsVerdict).toBe("reproduced");
 });
 
 test("judge-replay recomputes the plain mean for an older session, published with no frozen weighted record (issue 1839)", async () => {
