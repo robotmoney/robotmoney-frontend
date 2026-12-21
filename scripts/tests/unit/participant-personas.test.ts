@@ -178,7 +178,7 @@ describe("IN_HOUSE_PERSONAS is gone", () => {
 });
 
 // Every in-house seat the migration-maintained source names (swarm_members.in_house,
-// seeded by handle in migration 0149) has a persona file that loads. A seat
+// seeded by handle in migration 0150) has a persona file that loads. A seat
 // added to the source without its persona fails here, not at boot on a host.
 describe("every active in-house seat has a persona file", () => {
   test("each handle the in-house migration seeds loads as a persona", () => {

@@ -150,7 +150,7 @@
     "0146_swarm_session_view_swing.sql",
     "0147_vintage_members_drop_version_fkeys.sql",
     "0148_model_portfolio_subject_text.sql",
-    "0149_house_seat_in_house_and_take_usage.sql"
+    "0150_house_seat_in_house_and_take_usage.sql"
   ],
   "exclusions": {
     "roles": [
@@ -163,7 +163,7 @@
       "plpgsql"
     ]
   },
-  "contentHash": "fc7569ce22d5d3330b4070febcbaaee19e69e31d50dd5b58c776051602c359e5",
+  "contentHash": "59dbda03aa4232d4cf734f62bf666ed79a70212156cabf457fb74e304de42082",
   "fingerprint": {
     "column public.admin_credential.claimed_at": {
       "type": "timestamp with time zone",

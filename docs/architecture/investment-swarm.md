@@ -421,7 +421,7 @@ and credential delivery are defined only by
 and [§6](../technical/smoke-production-spec.md#6-participants-agents-and-judges).
 The admin API remains the sole writer of `swarm_judge_config`. A judge whose
 `swarm_members.in_house` is true is in-house and passes the third-party gate
-(migration 0149 seeds it from the `robotmoney` operator and the house handles;
+(migration 0150 seeds it from the `robotmoney` operator and the house handles;
 only migrations and the roster seed write it);
 any other judge's judgement is refused while `third_party_enabled` is false
 ([smoke-production-spec §6.2](../technical/smoke-production-spec.md#62-standing-participant-containers)).

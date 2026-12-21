@@ -43,7 +43,7 @@ export const IN_FLIGHT_SQL = `SELECT id::text AS id, subject_id::text AS subject
 export interface InFlightSession { readonly id: string; readonly subject: string; readonly state: string; readonly window_closes_at: string | Date | null }
 
 /** The migration that made `swarm_members.in_house` the one in-house source (issue 1913). */
-export const IN_HOUSE_MIGRATION = "0149_house_seat_in_house_and_take_usage.sql";
+export const IN_HOUSE_MIGRATION = "0150_house_seat_in_house_and_take_usage.sql";
 
 /**
  * PURE. The seats `IN_HOUSE_MIGRATION` marks in-house by handle, read off the

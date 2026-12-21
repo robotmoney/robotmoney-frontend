@@ -6629,7 +6629,7 @@ export interface JudgementSubmission {
   usage?: unknown;
 }
 
-/** A judgement's validated spend, one field per `usage_*` column (migrations 0059 and 0149). */
+/** A judgement's validated spend, one field per `usage_*` column (migrations 0059 and 0150). */
 export interface JudgementUsage extends UsageDetail {
   inputTokens: number | null;
   outputTokens: number | null;
@@ -6720,7 +6720,7 @@ const refuseSubmission = (status: number, error: string): SubmitJudgementResult 
 export const IN_HOUSE_OPERATOR = "robotmoney";
 
 // IN-HOUSE IS ONE COLUMN, `swarm_members.in_house` (issue 1913, house seats
-// spec §4). Migration 0149 seeded it from the operator literal and the four
+// spec §4). Migration 0150 seeded it from the operator literal and the four
 // seats production's admin had relabelled (themis's operator became "RM
 // Protocol Labs" on 2026-09-29). Only a migration writes it: no route does, so
 // no member can make itself in-house. The third-party judge gate, dormancy and
