@@ -172,3 +172,51 @@ test("a signed view with no brief to set its weights against draws them alone", 
   await expect(rows.locator("th")).toHaveText(["Risk-off assets", "Small Cap Tokens", "Crypto", "US equities"]);
   await expect(rows.locator("td.q")).toHaveText(["91.0%", "2.0%", "2.0%", "5.0%"]);
 });
+
+// A still-collecting session serves another analyst's final take sealed (issue
+// 1921): who filed it and when, no signature and no content. Its receipt says
+// it is sealed until the window closes, never that its signature failed, and
+// draws none of the content it does not have (issue 1929).
+test("a sealed take's receipt reads sealed until the window closes, never not verified", async ({ page }) => {
+  const takeId = "6a1e2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b";
+  const take = { id: takeId, memberId: "athena", memberName: "Athena", revision: 1, receivedAt: "2026-12-20T09:15:00Z", sealed: true };
+  await page.route("**/api/swarm/**", (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === `/api/swarm/takes/${takeId}`) {
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ take, signer: { id: "athena", name: "Athena" }, memo: null, supersededBy: null }) });
+    }
+    return route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
+  });
+
+  await page.goto(`/swarm/takes/${takeId}`);
+  const receipt = page.locator("[data-swarm-take-receipt]");
+  const badge = receipt.locator("[data-verified-badge]");
+  await expect(badge).toHaveAttribute("data-verified-state", "sealed");
+  await expect(badge).not.toHaveClass(/sv__vfy--bad/);
+  await expect(receipt.locator("#signature")).toContainText("Sealed until the session's window closes");
+  await expect(receipt).not.toContainText("The signature does not match");
+  await expect(receipt.locator("#why, #landed, #reasons, #mix, #read")).toHaveCount(0);
+});
+
+// The regression guard beside it: a take that is not sealed and whose
+// signature fails still reads unverified on its receipt, with the line.
+test("an unsealed take whose signature fails reads not verified on its receipt", async ({ page }) => {
+  const takeId = "7b2f3c4d-5e6f-4071-9b8c-0d1e2f3a4b5c";
+  const take = {
+    id: takeId, memberId: "athena", memberName: "Athena", stance: "neutral", confidence: 0.5, verified: false, revision: 1,
+    receivedAt: "2026-12-20T09:15:00Z", body: "This take's stored payload no longer matches its signature.",
+  };
+  await page.route("**/api/swarm/**", (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === `/api/swarm/takes/${takeId}`) {
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ take, signer: { id: "athena", name: "Athena" }, memo: null, supersededBy: null }) });
+    }
+    return route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
+  });
+
+  await page.goto(`/swarm/takes/${takeId}`);
+  const receipt = page.locator("[data-swarm-take-receipt]");
+  await expectNegativeBadge(receipt.locator("[data-verified-badge]"));
+  await expect(receipt.locator("#signature")).toContainText("The signature does not match this analyst's key.");
+  await expect(receipt).not.toContainText("Sealed until the session's window closes");
+});

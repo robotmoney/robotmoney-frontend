@@ -75,7 +75,7 @@
              PART ONE, READS AND RESEARCHES: its words, as filed, less its
              Allocation lines (they go with its weights), and its memo. Its notes
              on the regime and its lens sit under the brief they answer. -->
-        <template x-if="readsParts().length || memoHref(take.memoUrl) || (memo && !memoIsEcho())">
+        <template x-if="!take.sealed && (readsParts().length || memoHref(take.memoUrl) || (memo && !memoIsEcho()))">
           <section class="rr-sec" id="why" aria-labelledby="why-h">
             <div class="rr-sec__head"><h2 class="rr-sec__h" id="why-h">The view</h2></div>
             <!-- Its words, verbatim, in the frame every model's words take
@@ -97,7 +97,7 @@
              stance and no judgement has nothing to set it against, so the
              section is left out. It follows the view it compares (David,
              8 Dec 2026). -->
-        <template x-if="published() && !averageRows().length && (swarmLean() || call())">
+        <template x-if="!take.sealed && published() && !averageRows().length && (swarmLean() || call())">
           <section class="rr-sec" id="landed" aria-labelledby="landed-h">
             <div class="rr-sec__head"><h2 class="rr-sec__h" id="landed-h">Against the swarm</h2></div>
             <div class="rr-split rr-split--rule">
@@ -190,7 +190,7 @@
              Weights with no brief to set them against (the archive's) show
              alone. A view that proposes no weights (a portfolio review's) has
              no such section. -->
-        <template x-if="hasWeights()">
+        <template x-if="!take.sealed && hasWeights()">
           <section class="rr-sec" id="mix" aria-labelledby="mix-h">
             <div class="rr-sec__head"><h2 class="rr-sec__h" id="mix-h">Recommended weights</h2></div>
             <div x-part:explorer="explorerPart()"></div>
@@ -218,7 +218,7 @@
         <!-- THE BRIEFING: the whole brief the session handed every analyst,
              as the session page draws it (the brief part, David, 9 Dec 2026):
              the regime, the weights handed and the rest of the brief. -->
-        <template x-if="briefShown()">
+        <template x-if="!take.sealed && briefShown()">
           <section class="rr-sec" id="read" aria-labelledby="read-h">
             <div class="rr-sec__head"><h2 class="rr-sec__h" id="read-h">The briefing</h2></div>
             <div x-part:brief="briefPart()"></div>
@@ -231,17 +231,22 @@
           <div class="rr-sec__head"><h2 class="rr-sec__h" id="signature-h">Signature</h2></div>
           <dl class="rr-dl">
             <div><dt>Signature</dt><dd>
-              <span class="sv__vfy rr-vfy" :class="{ 'sv__vfy--bad': !take.verified && !take.archival, 'sv__vfy--arch': take.archival }"
-                    data-verified-badge :data-take-id="take.id" :data-verified-state="verifyLabel(take.verified, take.archival)"
-                    tabindex="0" :aria-label="`${verifyLabel(take.verified, take.archival)}. ${verifyTip(take.verified, take.archival)}`">
+              <!-- A sealed take (issue 1929) reads "sealed", neutral: its
+                   signature is not checked until the window closes. -->
+              <span class="sv__vfy rr-vfy" :class="{ 'sv__vfy--bad': sealBad(), 'sv__vfy--arch': take.archival }"
+                    data-verified-badge :data-take-id="take.id" :data-verified-state="sealLabel()"
+                    tabindex="0" :aria-label="`${sealLabel()}. ${sealTip()}`">
                 <svg class="sv__vfy-mark" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                   <rect x="1.4" y="1.4" width="13.2" height="13.2" stroke="currentColor" stroke-width="1.2"/>
-                  <path :d="verifyPath(take.verified, take.archival)" stroke="currentColor" stroke-width="1.7" stroke-linecap="square"/>
+                  <path :d="sealPath()" stroke="currentColor" stroke-width="1.7" stroke-linecap="square"/>
                 </svg>
-                <span class="sv__vfy-label" x-text="verifyLabel(take.verified, take.archival)"></span>
-                <span class="sv__vfy-tip" aria-hidden="true" x-text="verifyTip(take.verified, take.archival)"></span>
+                <span class="sv__vfy-label" x-text="sealLabel()"></span>
+                <span class="sv__vfy-tip" aria-hidden="true" x-text="sealTip()"></span>
               </span>
-              <template x-if="!take.verified && !take.archival">
+              <template x-if="take.sealed">
+                <p class="rr-note" data-sealed-take x-text="sealedLine()"></p>
+              </template>
+              <template x-if="sealBad()">
                 <p class="rr-note tk__bad">The signature does not match this analyst's key. The view stays on the record.</p>
               </template>
             </dd></div>

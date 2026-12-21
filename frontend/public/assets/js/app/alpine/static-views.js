@@ -930,6 +930,15 @@ export function registerStaticViews(Alpine) {
       return parts.join(" · ");
     },
 
+    // The Signature block's seal. A take served sealed (issue 1921) has no
+    // signature to check until its window closes: it reads "sealed", neutral,
+    // never as a check that failed (issue 1929).
+    sealLabel() { return this.take?.sealed ? "sealed" : this.verifyLabel(this.take?.verified, this.take?.archival); },
+    sealTip() { return this.take?.sealed ? this.sealedLine() : this.verifyTip(this.take?.verified, this.take?.archival); },
+    sealPath() { return this.take?.sealed ? "M4.4 8h7.2" : this.verifyPath(this.take?.verified, this.take?.archival); },
+    sealBad() { return !this.take?.sealed && !this.take?.verified && !this.take?.archival; },
+    sealedLine() { return `Filed ${tkModel.fmtDayTime(this.take?.receivedAt)}. Sealed until the session's window closes.`; },
+
     // ── its weights against the targets it was briefed with ──────────────
     // The view's weights, in percent, by sleeve. Null when it proposed none
     // (a portfolio review's views, and the archive's).
