@@ -11,7 +11,7 @@
 //   - absolute-form http requests (`GET http://api:8787/api/... HTTP/1.1`) are
 //     checked against the rules and forwarded; the full URL is logged;
 //   - absolute-form https requests sent to the proxy over plain http
-//     (`GET https://fred.stlouisfed.org/... HTTP/1.1`) are checked and
+//     (`GET https://alfred.stlouisfed.org/... HTTP/1.1`) are checked and
 //     forwarded with TLS originated here; the full URL is logged;
 //   - CONNECT host:443 tunnels are checked by host only. The path inside a
 //     tunnel is encrypted, so a CONNECT is logged as `https://<host>/` and the
@@ -97,7 +97,6 @@ export interface EgressConfig {
 /** The analyst SDK's own source hosts (packages/analyst-sdk extract/yahoo.ts, extract/fred.ts). */
 export const SDK_SOURCE_HOSTS: readonly string[] = Object.freeze([
   "query2.finance.yahoo.com",
-  "fred.stlouisfed.org",
   "alfred.stlouisfed.org",
 ]);
 
