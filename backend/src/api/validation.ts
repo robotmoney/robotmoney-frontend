@@ -6,6 +6,8 @@ import { RECEIPT_CANONICAL_BUCKET_ORDER, RECEIPT_HARD_ASSETS_BUCKET_ORDER, STANC
 // Runtime (not type-only) and safe: signing.ts imports nothing from this
 // module — its only import is @robotmoney/contract — so there is no cycle.
 import { isRegistrablePublicKey, PUBLIC_KEY_REFUSAL } from "../lib/signing.ts";
+// Runtime and import-free: the take usage record's validator (issue 1913).
+import { parseTakeUsage } from "../swarm/usage.ts";
 
 export type JsonObject = Record<string, unknown>;
 
@@ -24,6 +26,8 @@ const SIGNING_KEYS = new Set([
   "weights",
   ...TAKE_VIEW_FIELDS,
   "sessionId",
+  // Accepted and dropped (issue 1913): the usage record is never signed.
+  "usage",
 ]);
 
 const SUBMISSION_KEYS = new Set([
@@ -40,6 +44,8 @@ const SUBMISSION_KEYS = new Set([
   ...TAKE_VIEW_FIELDS,
   "sessionId",
   "signature",
+  // The unsigned usage record beside the signed take (issue 1913, D55 (3)).
+  "usage",
 ]);
 
 export type ValidationResult<T> =
@@ -264,6 +270,9 @@ export function validateSubmission(
     return { ok: false, error: SESSION_ID_ERROR };
   }
 
+  const usage = parseTakeUsage(body.usage);
+  if (!usage.ok) return { ok: false, error: usage.error };
+
   if (
     !memberId || !date || !subjectId || !nonce || !stance || !signature ||
     typeof confidence !== "number"
@@ -287,6 +296,7 @@ export function validateSubmission(
       weights,
       ...viewFieldsAsSent(body),
       sessionId,
+      ...(usage.usage === null ? {} : { usage: usage.usage }),
     },
   };
 }

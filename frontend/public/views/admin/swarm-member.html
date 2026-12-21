@@ -61,6 +61,19 @@
           <dt>Activated</dt><dd x-text="member.activatedAt || '—'"></dd>
         </dl>
 
+        <!-- Seat activity (issue 1913, house swarm seats spec §15): the model the
+             seat last ran, its last session's tokens and outcome, and its
+             absences, for takes or judgements by role. -->
+        <section x-show="!editing" class="adm-seat" data-testid="member-seat">
+          <h2 class="adm-h2 adm-h2--flush">Seat activity</h2>
+          <dl class="adm-meta-grid">
+            <dt>Records</dt><dd x-text="seatKind()" data-testid="member-seat-kind"></dd>
+            <dt>Model</dt><dd x-text="seatModel()" data-testid="member-seat-model"></dd>
+            <dt>Last session</dt><dd x-text="seatLastSession()" data-testid="member-seat-last"></dd>
+            <dt>Absences</dt><dd x-text="seatAbsences()" data-testid="member-seat-absences"></dd>
+          </dl>
+        </section>
+
         <!-- Referral code (issue 1371, referrals-spec §5, §6). Read-only:
              codes are reviewed backend configuration shipped in a release,
              so nothing on this page changes them. State and both times are

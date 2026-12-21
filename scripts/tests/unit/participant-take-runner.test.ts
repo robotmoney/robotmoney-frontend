@@ -33,6 +33,7 @@
 // stubbed `fetch` — no Docker, no daemon, no network. A take is a PROCESS, not
 // a container (#1014's `agent-launcher` + `/var/run/docker.sock` is reverted),
 // which is exactly why this runs at the unit tier at all.
+import { egressRunToken } from "../../agent/participant/egress-proxy.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { generateKeyPairSync, verify } from "node:crypto";
@@ -50,6 +51,8 @@ import {
   SIGNED_SUBMISSION_FILE,
   submitTake,
   resolveOneShotArgv,
+  oneShotEnv,
+  parseUsageLine,
 } from "../../agent/participant/take-runner.ts";
 import type { ParticipantConfig, PendingWork } from "../../agent/participant/main.ts";
 
@@ -342,7 +345,8 @@ interface Row {
 }
 
 function canonicalOf(draft: Record<string, unknown>): string {
-  const { signature: _signature, ...rest } = draft;
+  // The usage record rides outside the signed bytes (issue 1913), as the real route strips it.
+  const { signature: _signature, usage: _usage, ...rest } = draft;
   return JSON.stringify(Object.fromEntries(Object.keys(rest).sort().map((k) => [k, rest[k]])));
 }
 
@@ -364,10 +368,16 @@ function fakeApi(
   const submits: string[] = [];
   const signingDrafts: Record<string, unknown>[] = [];
   const requests: string[] = [];
+  const memos: { auth: string | null; body: Record<string, unknown> }[] = [];
   globalThis.fetch = (async (input: any, init?: any): Promise<Response> => {
     const url = String(input);
     requests.push(url);
     const text = init?.body ? String(init.body) : "";
+    if (url.includes(ROUTES.swarm.memos)) {
+      // The long-running participant posts the memo on its own bearer (issue 1913).
+      memos.push({ auth: new Headers(init?.headers).get("authorization"), body: JSON.parse(text) as Record<string, unknown> });
+      return Response.json({ ok: true, url: `https://example.test/memo/${memos.length}` });
+    }
     if (url.includes(ROUTES.swarm.signingPayload)) {
       const draftBody = JSON.parse(text) as Record<string, unknown>;
       signingDrafts.push(draftBody);
@@ -413,7 +423,7 @@ function fakeApi(
     }
     throw new Error(`unexpected fetch: ${url}`);
   }) as typeof fetch;
-  return { rows, submits, signingDrafts, requests };
+  return { rows, submits, signingDrafts, requests, memos };
 }
 
 /** The persisted signed submission in a workspace, parsed. */
@@ -860,6 +870,7 @@ describe("runTake — fresh workspace → one-shot → sign → persist → subm
       if (url.includes(ROUTES.swarm.signingPayload)) {
         return new Response(JSON.stringify({ canonical: canonicalOf(JSON.parse(String(init?.body))) }), { status: 200 });
       }
+      if (url.includes(ROUTES.swarm.memos)) return Response.json({ ok: true, url: "https://example.test/memo/1" });
       return new Response(JSON.stringify({ ok: false, error: "window closed" }), { status: 409 });
     }) as typeof fetch;
     const outcome = await runTake(config({ workspaceRoot: root, takeCommand: authoringCommand(markers) }), work);
@@ -938,10 +949,12 @@ describe("runTake — fresh workspace → one-shot → sign → persist → subm
     const takeCommand = [...PARTICIPANT_TAKE_COMMAND];
     const seen: { auth: string | null; model: unknown; prompt: string }[] = [];
     const memos: { auth: string | null; body: Record<string, unknown> }[] = [];
+    const bearersSeen: string[] = [];
     const server = Bun.serve({
       port: 0,
       async fetch(req) {
         const url = new URL(req.url);
+        if (url.pathname.startsWith("/api/") && req.headers.get("authorization")) bearersSeen.push(url.pathname);
         if (url.pathname === ROUTES.swarm.brief) {
           return Response.json({ body: { subject: { recommendationType: "stance" }, regime: { composite: 0.412, regime: "neutral" }, prompt: "Assess woon." }, reportSnapshotId: "rs-7" });
         }
@@ -981,11 +994,14 @@ describe("runTake — fresh workspace → one-shot → sign → persist → subm
       expect(seen[0]?.prompt).toContain("through a macro risk lens");
       expect(seen[0]?.prompt).toContain("Composite 0.412");
       expect(seen[0]?.prompt).toContain("**SUBJECT**");
-      // The memo is posted on the member's own bearer, and the signed draft carries its url.
-      expect(memos).toHaveLength(1);
-      expect(memos[0]?.body).toMatchObject({ sessionId: SESSION_ID });
+      // Issue 1913: the one-shot sent no bearer anywhere and posted no memo.
+      expect(bearersSeen).toEqual([]);
+      expect(memos).toHaveLength(0);
+      // The LONG-RUNNING participant posted the memo on its own bearer, and the signed draft carries its url.
+      expect(api.memos).toHaveLength(1);
+      expect(api.memos[0]).toMatchObject({ auth: "Bearer member-bearer-token", body: { sessionId: SESSION_ID } });
       // The signed draft is what the model authored, bound to the brief's report.
-      expect(api.signingDrafts[0]).toMatchObject({ memberId: MEMBER_ID, subjectId: "woon", date: "2026-09-23", stance: "constructive", confidence: 0.72, reportSnapshotId: "rs-7", memoUrl: "https://example.test/memo/9" });
+      expect(api.signingDrafts[0]).toMatchObject({ memberId: MEMBER_ID, subjectId: "woon", date: "2026-09-23", stance: "constructive", confidence: 0.72, reportSnapshotId: "rs-7", memoUrl: "https://example.test/memo/1" });
       expect(String(api.signingDrafts[0]?.body)).toContain("**SUBJECT**");
     } finally {
       server.stop(true);
@@ -1059,7 +1075,8 @@ describe("runTake — fresh workspace → one-shot → sign → persist → subm
   });
 
   test("a failed take is a REPORTED OUTCOME, not a throw — one bad session must not kill the container", async () => {
-    globalThis.fetch = (async (_input?: any): Promise<Response> => {
+    globalThis.fetch = (async (input?: any): Promise<Response> => {
+      if (String(input).includes(ROUTES.swarm.memos)) return Response.json({ ok: true, url: "https://example.test/memo/1" });
       return new Response(JSON.stringify({ ok: false, error: "no session for subject" }), { status: 404 });
     }) as typeof fetch;
     const root = dir();
@@ -1150,3 +1167,132 @@ describe("resolveOneShotArgv — a relative script path means the participant's 
   });
 });
 
+
+// ── ISSUE 1913: THE ONE-SHOT HOLDS NO BEARER AND NO KEY; THE USAGE RECORD ──
+describe("issue 1913: the one-shot's env, the harness rule and the usage record", () => {
+  const realFetch = globalThis.fetch;
+  const dirs: string[] = [];
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    while (dirs.length) rmSync(dirs.pop() as string, { recursive: true, force: true });
+  });
+  const dir = (): string => {
+    const d = tempDir();
+    dirs.push(d);
+    return d;
+  };
+
+  /** A one-shot that dumps its env, reports a usage line, and prints a draft. */
+  function reportingCommand(markers: string, toolCalls: number): string[] {
+    const script = join(markers, "harness.sh");
+    writeFileSync(
+      script,
+      [
+        `env > '${markers}/env'`,
+        `printf 'RM_TAKE_USAGE {"model":"kimi-k2.7-code","inputTokens":1200,"outputTokens":300,"totalTokens":1500,"toolCalls":${toolCalls}}\\n'`,
+        `printf 'RM_TAKE_DRAFT {"memberId":"%s","date":"%s","subjectId":"%s","stance":"neutral","confidence":0.5,"body":"a take"}\\n' "$RM_MEMBER_ID" "$RM_SESSION_DATE" "$RM_SUBJECT_ID"`,
+        "",
+      ].join("\n"),
+    );
+    return ["/bin/sh", script];
+  }
+
+  /** fakeApi, plus the egress proxy's fetch log for any run. */
+  function withFetchLog(api: ReturnType<typeof fakeApi>, urls: string[]): { runs: string[] } {
+    const inner = globalThis.fetch;
+    const runs: string[] = [];
+    globalThis.fetch = (async (input: any, init?: any) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/__egress/fetch-log") {
+        runs.push(url.searchParams.get("run") ?? "");
+        return Response.json({ urls, refused: [] });
+      }
+      return inner(input, init);
+    }) as typeof fetch;
+    void api;
+    return { runs };
+  }
+
+  test("oneShotEnv carries no RM_MEMBER_IDENTITY and no RM_MEMBER_TOKEN, for a plain seat and a harness seat", () => {
+    const ws = createTakeWorkspace(dir(), SESSION_ID, MEMBER_ID);
+    const persona = { handle: "a1", version: 3 } as ParticipantConfig["persona"];
+    for (const cfg of [config(), config({ harness: true, persona, egress: { url: "http://egress-proxy:3128", token: "seat-token-123456" }, skillsPath: "/skills" })]) {
+      const env = oneShotEnv(cfg, work, ws, "run1");
+      expect(env).not.toHaveProperty("RM_MEMBER_IDENTITY");
+      expect(env).not.toHaveProperty("RM_MEMBER_TOKEN");
+      expect(Object.values(env).join("\n")).not.toContain("member-bearer-token");
+      expect(Object.values(env).join("\n")).not.toContain(String((REAL_PRIVATE_JWK as { d: string }).d));
+    }
+    const harnessEnv = oneShotEnv(config({ persona, egress: { url: "http://egress-proxy:3128", token: "seat-token-123456" }, skillsPath: "/skills" }), work, ws, "run1");
+    // The run's own credential: user run-<id>, secret HMAC(seat token, id). The
+    // seat token itself never reaches the one-shot.
+    expect(harnessEnv).toMatchObject({ RM_PERSONA: "a1", RM_SKILLS_PATH: "/skills", HTTPS_PROXY: `http://run-run1:${egressRunToken("seat-token-123456", "run1")}@egress-proxy:3128` });
+    expect(Object.values(harnessEnv).join("\n")).not.toContain("seat-token-123456");
+  });
+
+  test("a real one-shot run sees neither the bearer nor the signing key in its environment", async () => {
+    const root = dir();
+    const markers = dir();
+    fakeApi();
+    await runTake(config({ workspaceRoot: root, takeCommand: reportingCommand(markers, 0) }), work);
+    const env = readFileSync(join(markers, "env"), "utf8");
+    expect(env).not.toContain("RM_MEMBER_TOKEN");
+    expect(env).not.toContain("RM_MEMBER_IDENTITY");
+    expect(env).not.toContain("member-bearer-token");
+  }, 30_000);
+
+  test("a harness run that made no tool call files nothing: no memo, no signing, no submit", async () => {
+    const root = dir();
+    const markers = dir();
+    const api = fakeApi();
+    const outcome = await runTake(config({ workspaceRoot: root, harness: true, takeCommand: reportingCommand(markers, 0) }), work);
+    expect(outcome.submission).toBeNull();
+    expect(outcome.reason).toContain("no tool call");
+    expect(api.memos).toEqual([]);
+    expect(api.signingDrafts).toEqual([]);
+    expect(api.submits).toEqual([]);
+    // Its spend is still reported, so the cap counts it.
+    expect(outcome.usage?.totalTokens).toBe(1500);
+    expect(readdirSync(root)).toEqual([]);
+  }, 30_000);
+
+  test("a harness run that called tools and printed a draft is filed: the participant posts the memo, signs and submits", async () => {
+    const root = dir();
+    const markers = dir();
+    const api = fakeApi();
+    const log = withFetchLog(api, ["http://api:8787/api/swarm/brief?session=s", "https://fred.stlouisfed.org/series/DGS10"]);
+    const persona = { handle: "a1", version: 3 } as ParticipantConfig["persona"];
+    const outcome = await runTake(
+      config({ workspaceRoot: root, harness: true, persona, inferenceWireId: "kimi-k2.7-code", egress: { url: "http://egress-proxy:3128", token: "seat-token-123456" }, takeCommand: reportingCommand(markers, 4) }),
+      work,
+    );
+    expect(outcome.submission).toBe("submitted");
+    expect(api.memos).toHaveLength(1);
+    expect(api.signingDrafts[0]).not.toHaveProperty("usage");
+    // The usage record rides beside the signed take: the model it ran, the
+    // tokens and tool calls the harness reported, the wall time, the persona
+    // version and the run's fetch log.
+    const sent = JSON.parse(api.submits[0]!) as { usage?: Record<string, unknown> };
+    expect(sent.usage).toMatchObject({
+      model: "kimi-k2.7-code",
+      inputTokens: 1200,
+      outputTokens: 300,
+      totalTokens: 1500,
+      toolCalls: 4,
+      personaVersion: 3,
+      fetchLog: ["http://api:8787/api/swarm/brief?session=s", "https://fred.stlouisfed.org/series/DGS10"],
+    });
+    expect(typeof sent.usage?.wallMs).toBe("number");
+    // The fetch log read was this run's: the one-shot's proxy user names the same id.
+    const env = readFileSync(join(markers, "env"), "utf8");
+    expect(env).toContain(`HTTPS_PROXY=http://run-${log.runs[0]}:${egressRunToken("seat-token-123456", log.runs[0]!)}@egress-proxy:3128`);
+    expect(env).not.toContain("seat-token-123456");
+    expect(api.rows).toHaveLength(1);
+  }, 30_000);
+
+  test("parseUsageLine reads the last whole usage line and ignores a torn one", () => {
+    const out = 'RM_TAKE_USAGE {"model":"m","inputTokens":5,"outputTokens":2,"toolCalls":1}\nRM_TAKE_USAGE {"model":"m2","totalT';
+    expect(parseUsageLine(out)).toEqual({ model: "m", inputTokens: 5, outputTokens: 2, totalTokens: 7, toolCalls: 1 });
+    expect(parseUsageLine("nothing")).toBeNull();
+  });
+});

@@ -110,6 +110,7 @@ import {
   fetchMemberRoles,
   listRunningParticipants,
   participantContainerIds,
+  dropRefusedParticipants,
   renderParticipantServices,
   resolveParticipantImage,
   summarizeParticipantApply,
@@ -1199,14 +1200,16 @@ async function reconcileParticipants(apiUrl: string): Promise<ParticipantsReconc
     apiUrl: "http://api:8787",
     inference: { wireId: model.startsWith(ZEN_PREFIX) ? model.slice(ZEN_PREFIX.length) : model, baseUrl: ZEN_API_BASE_URL },
     image: apiImage,
+    skillsRoot: join(repoRoot, "frontend", "public", "skills"),
   });
+  dropRefusedParticipants(planned, running, rendered.refused, log);
   writeParticipantFiles(rendered, envDir, overlay);
   // `compose up` covers the kept services too, and compose recreates one whose
   // image or env file changed. The container ids before and after tell a kept
   // container from a recreated one, so the receipt never calls a replaced
   // participant untouched.
   const idsBefore = participantContainerIds(project, dockerRunIn(process.env));
-  applyParticipantPlan(planned, rendered.services.map((s) => s.service), {
+  applyParticipantPlan(planned, [...rendered.services.map((s) => s.service), ...rendered.supportServices], {
     project,
     composeFiles: [...composeFilesRun.split(":"), overlay],
     run: dockerRunIn(dockerEnv!),

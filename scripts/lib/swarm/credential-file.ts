@@ -95,7 +95,28 @@ export interface CredentialEntry extends PersonaIdentity {
   bearer: string;
   /** This participant's model (inference) key. Delivered to its container only. */
   modelKey: string;
+  /**
+   * Optional (D104 item 8, house swarm seats spec §13): the registry model this
+   * seat runs, spelled the way scripts/lib/model-registry.ts takes a selector
+   * (`<family>` or `<family>/<model>`). It replaces the shared `AGENT_MODEL`
+   * default for this seat, and for a judge the served `swarm_judge_config.model`.
+   */
+  model?: string;
+  /** Optional: the persona handle (scripts/agent/personas/<handle>.json) this seat runs. */
+  persona?: string;
+  /** Optional: the most tokens this seat's runs may spend in one UTC day. Required for a harness seat. */
+  dailyTokenCap?: number;
+  /** Optional: this seat's one-shot wall-clock timeout, in ms (default 600 000). */
+  takeTimeoutMs?: number;
 }
+
+/** The optional seat settings of an entry (issue 1913), validated by name. */
+const ENTRY_OPTIONAL_STRINGS = ["model", "persona"] as const;
+const ENTRY_OPTIONAL_POSITIVE_INTS = ["dailyTokenCap", "takeTimeoutMs"] as const;
+/** A model selector: `<family>` or `<family>/<model>`, the registry's spelling. */
+const MODEL_SELECTOR = /^[a-z0-9][a-z0-9.-]*(\/[a-z0-9][a-z0-9._-]*)?$/i;
+/** A persona handle: the member handle its file is named by. */
+const PERSONA_HANDLE = /^[a-z0-9][a-z0-9_-]*$/;
 
 /**
  * The two namespaces of spec §6.1. They are distinct on purpose: a name may
@@ -401,12 +422,40 @@ export function parseCredentialFile(text: string, path: string): CredentialFile 
           { path },
         );
       }
+      const seat: Pick<CredentialEntry, "model" | "persona" | "dailyTokenCap" | "takeTimeoutMs"> = {};
+      for (const field of ENTRY_OPTIONAL_STRINGS) {
+        const v = entry[field];
+        if (v === undefined) continue;
+        const pattern = field === "model" ? MODEL_SELECTOR : PERSONA_HANDLE;
+        if (typeof v !== "string" || !pattern.test(v.trim())) {
+          throw new CredentialFileRefusal(
+            "malformed",
+            `${path}: ${namespace} entry "${name}" has a malformed ${field}; `
+              + (field === "model" ? "it is a registry selector, <family> or <family>/<model>" : "it is a persona handle, lower-case letters, digits, - and _"),
+            { path },
+          );
+        }
+        seat[field] = v.trim();
+      }
+      for (const field of ENTRY_OPTIONAL_POSITIVE_INTS) {
+        const v = entry[field];
+        if (v === undefined) continue;
+        if (typeof v !== "number" || !Number.isSafeInteger(v) || v <= 0) {
+          throw new CredentialFileRefusal(
+            "malformed",
+            `${path}: ${namespace} entry "${name}" has a malformed ${field}; it is a positive integer`,
+            { path },
+          );
+        }
+        seat[field] = v;
+      }
       namespaces[kind][name] = {
         memberId: (entry.memberId as string).trim(),
         publicKeyB64: entry.publicKeyB64 as string,
         privateJwk: entry.privateJwk,
         bearer: entry.bearer as string,
         modelKey: entry.modelKey as string,
+        ...seat,
       };
     }
   }

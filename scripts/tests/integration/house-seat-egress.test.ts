@@ -1,0 +1,336 @@
+// THE HOUSE SEAT EGRESS PROXY over real sockets (house-swarm-seats-spec.md
+// §5.3, issue 1913). A house seat's container sits on an internal network whose
+// only way out is this proxy (the compose render pins that network); this file
+// drives the proxy itself with local stub upstreams: a stub "API" and a stub
+// standing in for an SDK source host (mapped through `resolveUpstream`, since a
+// test cannot reach the real hosts).
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createServer, request, type Server } from "node:http";
+import { connect } from "node:net";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createEgressProxy, egressRunToken, readFetchLog, type EgressConfig, type EgressProxy } from "../../agent/participant/egress-proxy.ts";
+import { HARNESS_SKILLS } from "../../agent/participant/agent-harness.ts";
+import type { ParticipantConfig, PendingWork } from "../../agent/participant/main.ts";
+import { runTake } from "../../agent/participant/take-runner.ts";
+
+let api: Server;
+let source: Server;
+let apiPort = 0;
+let sourcePort = 0;
+let proxy: EgressProxy;
+const seen: { method: string; url: string }[] = [];
+/** Every line the proxy logged, one per request. */
+const proxyLog: Record<string, unknown>[] = [];
+
+function listen(server: Server): Promise<number> {
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as { port: number }).port)));
+}
+
+beforeAll(async () => {
+  api = createServer((req, res) => {
+    seen.push({ method: req.method ?? "", url: req.url ?? "" });
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ stub: "api", path: req.url }));
+  });
+  source = createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.end(`source ${req.url}`);
+  });
+  apiPort = await listen(api);
+  sourcePort = await listen(source);
+  const config: EgressConfig = {
+    apiOrigin: `http://127.0.0.1:${apiPort}`,
+    inferenceHosts: ["inference.test"],
+    seats: { "tok-a": { memberId: "m-a", role: "analyst" }, "tok-j": { memberId: "m-j", role: "judge" } },
+    onLog: (line) => proxyLog.push(JSON.parse(line) as Record<string, unknown>),
+    resolveUpstream: (host, port) =>
+      host === "fred.stlouisfed.org" || host === "inference.test" ? { host: "127.0.0.1", port: sourcePort, tls: false } : { host, port, tls: port === 443 },
+  };
+  proxy = await createEgressProxy(config, 0, "127.0.0.1");
+});
+
+afterAll(async () => {
+  await proxy.close();
+  api.close();
+  source.close();
+});
+
+/** The seat tokens of this file's proxy. */
+const SEAT_TOKENS = new Set(["tok-a", "tok-j"]);
+/**
+ * The secret a user presents: a `run-<id>` user given a seat token presents
+ * that run's own token (HMAC), exactly as the participant hands it to a run.
+ * Pass `raw: true` to send the token as given (the forgery cases).
+ */
+function secretFor(user: string, token: string, raw = false): string {
+  return !raw && user.startsWith("run-") && SEAT_TOKENS.has(token) ? egressRunToken(token, user.slice(4)) : token;
+}
+
+/** One absolute-form request through the proxy, as an HTTP_PROXY client sends it. */
+function viaProxy(url: string, opts: { user?: string; token?: string; method?: string; body?: string; raw?: boolean } = {}): Promise<{ status: number; body: string }> {
+  const headers: Record<string, string> = {};
+  const user = opts.user ?? "participant";
+  if (opts.token !== undefined) headers["proxy-authorization"] = `Basic ${Buffer.from(`${user}:${secretFor(user, opts.token, opts.raw)}`).toString("base64")}`;
+  return new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port: proxy.port, method: opts.method ?? "GET", path: url, headers }, (res) => {
+      let body = "";
+      res.on("data", (c) => (body += c));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+    });
+    req.on("error", reject);
+    req.end(opts.body);
+  });
+}
+
+/** A CONNECT, returning the proxy's status line. */
+function connectVia(target: string, user: string, token: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const s = connect(proxy.port, "127.0.0.1", () => {
+      const auth = Buffer.from(`${user}:${secretFor(user, token)}`).toString("base64");
+      s.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\nProxy-Authorization: Basic ${auth}\r\n\r\n`);
+    });
+    s.once("data", (d) => {
+      resolve(d.toString().split("\r\n")[0]!);
+      s.destroy();
+    });
+    s.on("error", reject);
+  });
+}
+
+const apiUrl = (path: string) => `http://127.0.0.1:${apiPort}${path}`;
+
+describe("house seat egress", () => {
+  test("a request to a host outside the allowlist fails", async () => {
+    expect((await viaProxy("http://example.com/", { user: "run-r1", token: "tok-a" })).status).toBe(403);
+    expect(await connectVia("example.com:443", "run-r1", "tok-a")).toContain("403");
+  });
+
+  test("a GET to an allowlisted API route succeeds", async () => {
+    const r = await viaProxy(apiUrl("/api/swarm/brief?session=s1"), { user: "run-r1", token: "tok-a" });
+    expect(r.status).toBe(200);
+    expect(JSON.parse(r.body)).toEqual({ stub: "api", path: "/api/swarm/brief?session=s1" });
+  });
+
+  test("a POST from the one-shot fails and never reaches the API", async () => {
+    const before = seen.length;
+    const r = await viaProxy(apiUrl("/api/swarm/submit"), { user: "run-r1", token: "tok-a", method: "POST", body: "{}" });
+    expect(r.status).toBe(403);
+    expect(seen.length).toBe(before);
+  });
+
+  test("an analyst reads its own takes and not another member's", async () => {
+    expect((await viaProxy(apiUrl("/api/swarm/members/m-a/takes"), { user: "run-r1", token: "tok-a" })).status).toBe(200);
+    expect((await viaProxy(apiUrl("/api/swarm/members/m-b/takes"), { user: "run-r1", token: "tok-a" })).status).toBe(403);
+  });
+
+  test("a judge seat's read of a score route fails", async () => {
+    expect((await viaProxy(apiUrl("/api/public/analytics/scores"), { user: "run-r2", token: "tok-j" })).status).toBe(403);
+    expect((await viaProxy(apiUrl("/api/public/analytics/reputation"), { user: "run-r2", token: "tok-j" })).status).toBe(403);
+  });
+
+  test("the participant posts to the API through the proxy", async () => {
+    const r = await viaProxy(apiUrl("/api/swarm/submit"), { user: "participant", token: "tok-a", method: "POST", body: "{}" });
+    expect(r.status).toBe(200);
+    expect(seen.at(-1)).toEqual({ method: "POST", url: "/api/swarm/submit" });
+  });
+
+  test("a run that sends its credential as `participant` answers 407 and never reaches the API", async () => {
+    const before = seen.length;
+    const runSecret = egressRunToken("tok-a", "r1");
+    // The run's own credential renamed to the participant: refused, so no
+    // participant rule (POST, any route, no fetch log) is ever reachable.
+    const post = await viaProxy(apiUrl("/api/swarm/submit"), { user: "participant", token: runSecret, method: "POST", body: "{}" });
+    expect(post.status).toBe(407);
+    expect((await viaProxy(apiUrl("/api/swarm/members/m-b/takes"), { user: "participant", token: runSecret })).status).toBe(407);
+    expect(await connectVia("example.com:443", "participant", runSecret)).toContain("407");
+    // Nor is the seat token a run's credential, nor one run's token another's.
+    expect((await viaProxy(apiUrl("/api/swarm/brief"), { user: "run-r1", token: "tok-a", raw: true })).status).toBe(407);
+    expect((await viaProxy(apiUrl("/api/swarm/brief"), { user: "run-r2", token: runSecret, raw: true })).status).toBe(407);
+    expect(seen.length).toBe(before);
+  });
+
+  test("every request is logged, the participant's included, allowed or refused", async () => {
+    const from = proxyLog.length;
+    await viaProxy(apiUrl("/api/swarm/submit"), { user: "participant", token: "tok-a", method: "POST", body: "{}" });
+    await viaProxy("http://example.com/p", { user: "participant", token: "tok-a" });
+    await viaProxy(apiUrl("/api/swarm/brief"), { user: "run-lg", token: "tok-a" });
+    await viaProxy(apiUrl("/api/swarm/brief"), { user: "participant", token: egressRunToken("tok-a", "lg") });
+    expect(proxyLog.slice(from)).toEqual([
+      { egress: "allow", member: "m-a", principal: "participant", method: "POST", url: apiUrl("/api/swarm/submit") },
+      expect.objectContaining({ egress: "refuse", member: "m-a", principal: "participant", method: "GET", url: "http://example.com/p" }),
+      { egress: "allow", member: "m-a", principal: "run-lg", method: "GET", url: apiUrl("/api/swarm/brief") },
+      expect.objectContaining({ egress: "refuse", principal: null, reason: "no seat credential" }),
+    ]);
+  });
+
+  test("a judge run reads no session: a session carries its scores", async () => {
+    const before = seen.length;
+    expect((await viaProxy(apiUrl("/api/swarm/sessions/2026-12-17/robotmoney-allocation"), { user: "run-j1", token: "tok-j" })).status).toBe(403);
+    expect((await viaProxy(apiUrl("/api/swarm/sessions"), { user: "run-j1", token: "tok-j" })).status).toBe(403);
+    expect(seen.length).toBe(before);
+  });
+
+  test("no seat credential answers 407", async () => {
+    expect((await viaProxy(apiUrl("/api/swarm/brief"))).status).toBe(407);
+    expect((await viaProxy(apiUrl("/api/swarm/brief"), { user: "run-r1", token: "wrong" })).status).toBe(407);
+  });
+
+  test("an allowlisted https source is reached (absolute-form and CONNECT)", async () => {
+    const r = await viaProxy("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS3MO", { user: "run-r1", token: "tok-a" });
+    expect(r.status).toBe(200);
+    expect(r.body).toBe("source /graph/fredgraph.csv?id=DGS3MO");
+    expect(await connectVia("inference.test:443", "run-r1", "tok-a")).toContain("200");
+  });
+
+  test("each fetched URL appears in its run's fetch log, and only there", async () => {
+    await viaProxy(apiUrl("/api/dashboards/optimizers?include=backtests"), { user: "run-log1", token: "tok-a" });
+    await viaProxy("https://fred.stlouisfed.org/series/DGS10", { user: "run-log1", token: "tok-a" });
+    await viaProxy("http://example.com/x", { user: "run-log1", token: "tok-a" });
+    await viaProxy(apiUrl("/api/swarm/brief"), { user: "run-log2", token: "tok-a" });
+
+    const log = await readFetchLog(`http://127.0.0.1:${proxy.port}`, "tok-a", "log1");
+    expect(log.urls).toEqual([apiUrl("/api/dashboards/optimizers?include=backtests"), "https://fred.stlouisfed.org/series/DGS10"]);
+    expect(log.refused.map((r) => r.url)).toEqual(["http://example.com/x"]);
+    expect((await readFetchLog(`http://127.0.0.1:${proxy.port}`, "tok-a", "log2")).urls).toEqual([apiUrl("/api/swarm/brief")]);
+    // Another seat's token reads its own (empty) log for the same run id, never this seat's.
+    expect((await readFetchLog(`http://127.0.0.1:${proxy.port}`, "tok-j", "log1")).urls).toEqual([]);
+    expect(proxy.fetchLog("tok-a", "log1").urls.length).toBe(2);
+  });
+
+  test("an unreachable upstream answers 502, never a direct connection", async () => {
+    // Port 1 on loopback: nothing listens there, so the connect is refused. A
+    // port freed by a closed listener is no good: the proxy below binds port 0
+    // and can be handed that same port, so it would forward to itself.
+    const dead = 1;
+    const p2 = await createEgressProxy(
+      { apiOrigin: `http://127.0.0.1:${dead}`, inferenceHosts: [], seats: { t: { memberId: "m", role: "analyst" } } },
+      0,
+      "127.0.0.1",
+    );
+    try {
+      const r = await new Promise<number>((resolve, reject) => {
+        const req = request(
+          { host: "127.0.0.1", port: p2.port, path: `http://127.0.0.1:${dead}/api/swarm/brief`, headers: { "proxy-authorization": `Basic ${Buffer.from(`run-x:${egressRunToken("t", "x")}`).toString("base64")}` } },
+          (res) => {
+            res.resume();
+            resolve(res.statusCode ?? 0);
+          },
+        );
+        req.on("error", reject);
+        req.end();
+      });
+      expect(r).toBe(502);
+    } finally {
+      await p2.close();
+    }
+  });
+
+  test("the health path answers without a credential", async () => {
+    const r = await viaProxy("/__egress/health");
+    expect(r.status).toBe(200);
+  });
+});
+
+// ── THE PROXY IS THE ONLY WAY OUT: STOPPED, A HARNESS RUN FILES NOTHING ─────
+// A harness seat's run reaches its model only through the egress proxy (its
+// container has no other route). The real take runner drives the real agent
+// harness; OpenCode is a stub that calls its model through $HTTPS_PROXY, as
+// OpenCode does, and makes its tool call only when the model answered. With
+// the proxy up the draft reaches the runner (it posts the memo); with the proxy
+// stopped the run fails, nothing reaches the API, and the seat is absent.
+describe("a harness run with the egress proxy stopped", () => {
+  const harnessScript = join(import.meta.dir, "..", "..", "agent", "participant", "agent-harness.ts");
+  const work: PendingWork = { sessionId: "s-egress", subjectId: "robotmoney-allocation", date: "2026-12-17" };
+
+  function stubOpenCode(dir: string): string {
+    const bin = join(dir, "opencode");
+    writeFileSync(
+      bin,
+      [
+        "#!/bin/sh",
+        // The model call, through the proxy the harness handed on: a CONNECT
+        // tunnel to the provider's :443, as OpenCode's HTTPS call opens (the
+        // stub provider speaks plain HTTP inside the tunnel).
+        'curl -sf --max-time 5 -p -x "$HTTPS_PROXY" http://inference.test:443/v1/chat >/dev/null || { echo "model unreachable" >&2; exit 1; }',
+        `printf '%s\\n' '{"type":"tool_use","part":{"type":"tool","tool":"bash"}}'`,
+        `printf '%s' '{"memberId":"m-a","date":"2026-12-17","subjectId":"robotmoney-allocation","stance":"neutral","confidence":0.5,"body":"a take"}' > draft.json`,
+        `printf '%s\\n' '{"type":"step_finish","part":{"tokens":{"input":10,"output":5}}}'`,
+        "",
+      ].join("\n"),
+    );
+    chmodSync(bin, 0o755);
+    return bin;
+  }
+
+  function seatConfig(root: string, skills: string, bin: string, egressUrl: string): ParticipantConfig {
+    return {
+      apiUrl: "http://api.test",
+      name: "a",
+      kind: "agent",
+      memberId: "m-a",
+      token: "bearer-a",
+      identity: { publicKeyB64: "x", privateJwk: { kty: "OKP", crv: "Ed25519", x: "x", d: "d" } } as unknown as ParticipantConfig["identity"],
+      modelKey: "seat-key",
+      inferenceUrl: "http://inference.test/v1",
+      inferenceWireId: "kimi-k2.7-code",
+      takeCommand: ["/usr/bin/env", `RM_HARNESS_BIN=${bin}`, "bun", "run", harnessScript],
+      pollIntervalMs: 1_000,
+      takeTimeoutMs: 60_000,
+      workspaceRoot: root,
+      harness: true,
+      persona: { handle: "athena", version: 1 } as ParticipantConfig["persona"],
+      skillsPath: skills,
+      egress: { url: egressUrl, token: "tok-a" },
+    };
+  }
+
+  async function runWithApiRecorded(cfg: ParticipantConfig) {
+    const realFetch = globalThis.fetch;
+    const apiCalls: string[] = [];
+    globalThis.fetch = (async (input: any, init?: any) => {
+      const url = String(input);
+      if (url.includes("/__egress/")) return realFetch(input, init);
+      apiCalls.push(`${init?.method ?? "GET"} ${new URL(url).pathname}`);
+      return new Response(JSON.stringify({ ok: false, error: "stub api" }), { status: 503 });
+    }) as typeof fetch;
+    try {
+      return { outcome: await runTake(cfg, work), apiCalls };
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  }
+
+  function dirs() {
+    const root = mkdtempSync(join(tmpdir(), "rm-egress-take-"));
+    const skills = mkdtempSync(join(tmpdir(), "rm-egress-skills-"));
+    for (const skill of HARNESS_SKILLS.analyst) {
+      mkdirSync(join(skills, skill));
+      writeFileSync(join(skills, skill, "SKILL.md"), "# skill\n");
+    }
+    const bin = stubOpenCode(mkdtempSync(join(tmpdir(), "rm-egress-bin-")));
+    return { root, skills, bin };
+  }
+
+  test("control: with the proxy up, the run reaches its model and the draft is handed to the runner", async () => {
+    const { root, skills, bin } = dirs();
+    const { outcome, apiCalls } = await runWithApiRecorded(seatConfig(root, skills, bin, `http://127.0.0.1:${proxy.port}`));
+    expect(outcome.oneShot, JSON.stringify(outcome)).toBe("ok");
+    expect(outcome.usage?.toolCalls).toBe(1);
+    // The runner went on to file: its first API call is the memo.
+    expect(apiCalls[0]).toBe("POST /api/swarm/memos");
+    expect(outcome.usage?.fetchLog).toContain("https://inference.test/");
+  }, 60_000);
+
+  test("with the proxy stopped, the run files nothing: no memo, no signing, no submit, and the seat is absent", async () => {
+    const dead = createServer();
+    const deadPort = await listen(dead);
+    await new Promise((r) => dead.close(r));
+    const { root, skills, bin } = dirs();
+    const { outcome, apiCalls } = await runWithApiRecorded(seatConfig(root, skills, bin, `http://127.0.0.1:${deadPort}`));
+    expect(outcome.submission).toBeNull();
+    expect(outcome.oneShot).not.toBe("ok");
+    expect(apiCalls).toEqual([]);
+  }, 60_000);
+});

@@ -216,3 +216,51 @@ test("admin audit: actor/action/target filters re-issue the audit request with q
   ]);
   expect(auditRequest.method()).toBe("GET");
 });
+
+// Issue 1913 (house swarm seats spec §15): the admin swarm pages show, per seat,
+// the model, the last session's tokens and outcome, and the absences, for takes
+// (a member seat) and judgements (a judge seat), from the admin members list.
+const SEAT_MEMBERS = [
+  {
+    id: "athena", handle: "athena", status: "active", role: "member", version: 2, name: "Athena",
+    activatedAt: "2026-06-02T00:00:00.000Z", appliedAt: "2026-06-01T00:00:00.000Z", updatedAt: "2026-06-02T00:00:00.000Z",
+    silentSessions: 0, silentThreshold: 7, referral: null,
+    seat: { kind: "takes", model: "deepseek-v4.1-flash", lastSessionId: "s-1", lastSessionTokens: 123456, lastOutcome: "filed", lastAt: "2026-12-16T12:00:00.000Z", absences: 2 },
+  },
+  {
+    id: "themis", handle: "themis", status: "active", role: "judge", version: 1, name: "Themis",
+    activatedAt: "2026-06-02T00:00:00.000Z", appliedAt: null, updatedAt: "2026-06-02T00:00:00.000Z",
+    silentSessions: null, silentThreshold: 7, referral: null,
+    seat: { kind: "judgements", model: "kimi-k2.7-code", lastSessionId: "s-2", lastSessionTokens: null, lastOutcome: "absent", lastAt: "2026-12-16T18:00:00.000Z", absences: 1 },
+  },
+];
+
+function mockSwarmAdminSeats(page: Page): void {
+  page.route(/\/api\/swarm\/admin\/members$/, (route) => route.fulfill(jsonReply({ members: SEAT_MEMBERS, silenceFlags: {} })));
+  page.route(/\/api\/swarm\/admin\/subjects$/, (route) => route.fulfill(jsonReply({ subjects: [] })));
+  page.route(/\/api\/swarm\/admin\/applications(\?.*)?$/, (route) => route.fulfill(jsonReply({ applications: [] })));
+  page.route(/\/api\/swarm\/sessions(\?.*)?$/, (route) => route.fulfill(jsonReply({ sessions: [] })));
+}
+
+test("admin swarm: each seat shows its model, last session tokens and outcome, and absences (issue 1913)", async ({ page }) => {
+  mockAdminApi(page);
+  mockSwarmAdminSeats(page);
+  await login(page);
+
+  await page.goto("/admin/swarm");
+  const athena = page.locator("tr.adm-row", { hasText: "Athena" });
+  await expect(athena.getByTestId("member-seat-model")).toHaveText("deepseek-v4.1-flash");
+  await expect(athena.getByTestId("member-seat-last")).toHaveText("filed · 123,456 tokens");
+  await expect(athena.getByTestId("member-seat-absences")).toHaveText("2");
+  const themis = page.locator("tr.adm-row", { hasText: "Themis" });
+  await expect(themis.getByTestId("member-seat-model")).toHaveText("kimi-k2.7-code");
+  await expect(themis.getByTestId("member-seat-last")).toHaveText("absent");
+  await expect(themis.getByTestId("member-seat-absences")).toHaveText("1");
+
+  await page.goto("/admin/swarm/members/themis");
+  const seat = page.getByTestId("member-seat");
+  await expect(seat.getByTestId("member-seat-kind")).toHaveText("Judgements");
+  await expect(seat.getByTestId("member-seat-model")).toHaveText("kimi-k2.7-code");
+  await expect(seat.getByTestId("member-seat-last")).toHaveText("absent");
+  await expect(seat.getByTestId("member-seat-absences")).toHaveText("1");
+});

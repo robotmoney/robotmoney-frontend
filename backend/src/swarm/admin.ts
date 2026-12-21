@@ -30,6 +30,7 @@ import { deriveMemberHandle } from "./handle.ts";
 // Issue 1371 — the member's referral code from the reviewed registry (config, no DB read).
 import { memberReferral } from "../referrals/lookup.ts";
 import { dormancyThresholdSessions, silentSessionsByMember } from "./dormancy.ts";
+import { seatActivityByMember } from "./seat-activity.ts";
 // Issue #752 — the consensus judge's runtime switch. A DATABASE row, not an env
 // var, because the swarm is live and an operator must be able to take the
 // judge off without restarting anything. The judge itself is a participant
@@ -727,6 +728,9 @@ function toMemberAdmin(row: Record<string, any>): AdminMember {
     // its state and times, or null. Admin only: no public member projection
     // carries it.
     referral: memberReferral(row.id),
+    // Issue 1913: model, last-session tokens, last outcome and absences,
+    // read by listMembersAdmin() only; null on every other admin response.
+    seat: row.seat ?? null,
   };
 }
 
@@ -1046,11 +1050,12 @@ export async function activateSubjectAdmin(
 
 // ── Members ─────────────────────────────────────────────────────────────────
 export async function listMembersAdmin() {
-  const [rows, silent] = await Promise.all([
+  const [rows, silent, seats] = await Promise.all([
     on(sql, listMembers)<Row>`SELECT * FROM swarm_members ORDER BY id`,
     silentSessionsByMember(),
+    seatActivityByMember(),
   ]);
-  return rows.map((row) => toMemberAdmin({ ...row, silent_sessions: silent.get(row.id) ?? null }));
+  return rows.map((row) => toMemberAdmin({ ...row, silent_sessions: silent.get(row.id) ?? null, seat: seats.get(row.id) ?? null }));
 }
 
 // ── Silence flags (issue #563) ──────────────────────────────────────────────

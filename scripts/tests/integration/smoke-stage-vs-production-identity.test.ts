@@ -64,7 +64,10 @@ let db: RemoteDb;
 beforeAll(async () => {
   db = await startRemoteDb("matrix");
 }, 180_000);
-afterAll(() => db?.close());
+// close() is a synchronous `docker rm -f -v` of the database container and its
+// volume. On a CI runner that alone takes about 4 s, so bun's default 5 s hook
+// budget killed it ("killed 1 dangling process") and failed the file.
+afterAll(() => db?.close(), 60_000);
 
 function remoteArgv(op: Operator, instance: string | null, extra: readonly string[] = [], lockTimeoutSeconds = 10): string[] {
   holdTokenFiles(op, instance ?? PRODUCTION_INSTANCE);

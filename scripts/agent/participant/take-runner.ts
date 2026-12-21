@@ -73,6 +73,7 @@ import {
   closeSync,
   existsSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -85,6 +86,8 @@ import {
 import { isAbsolute, join } from "node:path";
 import { ROUTES } from "@robotmoney/contract";
 import type { ParticipantConfig, PendingWork } from "./main.ts";
+import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
+import { handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
 
 /**
  * The environment name the one-shot's argv is injected under (spec §6.2: a
@@ -119,6 +122,13 @@ export const INFERENCE_WIRE_ID_ENV = "RM_INFERENCE_WIRE_ID";
 
 /** The single stdout tag the one-shot prints its authored draft on. */
 export const TAKE_DRAFT_TAG = "RM_TAKE_DRAFT";
+
+/**
+ * The stdout tag a one-shot prints its run's spend on (issue 1913): `{ model,
+ * inputTokens, outputTokens, totalTokens, costUsd?, toolCalls }`. The agent
+ * harness reports it for every run; today's one-shot reports its model call's.
+ */
+export const TAKE_USAGE_TAG = "RM_TAKE_USAGE";
 
 /**
  * The file, inside a take's workspace, that holds its signed submission. It is
@@ -245,6 +255,7 @@ export async function runOneShot(
   argvAsGiven: readonly string[],
   env: Record<string, string>,
   timeoutMs: number,
+  runAs?: RunAs,
 ): Promise<OneShotResult> {
   const started = Date.now();
   const [command, ...args] = resolveOneShotArgv(argvAsGiven, START_DIR);
@@ -267,6 +278,9 @@ export async function runOneShot(
       // leaving grandchildren holding the workspace and the model credential.
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
+      // Its OWN uid (run-as.ts): a run as the participant's uid could read the
+      // bearer and the signing key out of /proc/<participant>/environ.
+      ...spawnIdentity(runAs),
     });
 
     // Both pipes are drained throughout: a child that fills a pipe buffer
@@ -329,7 +343,7 @@ function redact(text: string, env: Record<string, string>): string {
   let out = text;
   for (const [key, value] of Object.entries(env)) {
     if (!value || value.length < 8) continue;
-    if (!/KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|JWK/i.test(key)) continue;
+    if (!/KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|JWK|PROXY/i.test(key)) continue;
     out = out.split(value).join("[redacted]");
   }
   return out;
@@ -400,7 +414,10 @@ export interface PersistedSubmission {
 export function persistSignedSubmission(workspace: TakeWorkspace, record: PersistedSubmission): void {
   const target = join(workspace.path, SIGNED_SUBMISSION_FILE);
   const temp = `${target}.tmp`;
-  const fd = openSync(temp, "w", 0o600);
+  // A name the run left behind (a link to elsewhere, say) is removed, and the
+  // temp file is created fresh: `wx` never follows a link or reuses a file.
+  rmSync(temp, { force: true });
+  const fd = openSync(temp, "wx", 0o600);
   try {
     writeSync(fd, JSON.stringify(record));
     fsyncSync(fd);
@@ -424,6 +441,11 @@ function readPersistedSubmission(workspacePath: string): PersistedSubmission | n
   const file = join(workspacePath, SIGNED_SUBMISSION_FILE);
   if (!existsSync(file)) return null;
   try {
+    // Only a regular file this participant wrote is a submission it can vouch
+    // for: a link, or a file a run left behind as its own uid, is not.
+    const st = lstatSync(file);
+    const self = process.getuid?.();
+    if (!st.isFile() || (self !== undefined && st.uid !== self)) return null;
     const parsed = JSON.parse(readFileSync(file, "utf8")) as Partial<PersistedSubmission>;
     if (
       typeof parsed.sessionId === "string"
@@ -498,6 +520,7 @@ export async function submitTake(
   work: PendingWork,
   draft: Record<string, unknown>,
   workspace: TakeWorkspace,
+  usage?: TakeUsageRecord,
 ): Promise<SubmissionResult> {
   const nonce = typeof draft.nonce === "string" && draft.nonce.trim() !== "" ? draft.nonce : randomUUID();
   const unsigned = { ...draft, nonce };
@@ -521,7 +544,10 @@ export async function submitTake(
   }
 
   const signature = await signCanonical(canonical, config);
-  const bytes = JSON.stringify({ ...unsigned, signature });
+  // The usage record rides beside the signed take, outside the signed bytes
+  // (issue 1913, as a judgement's spend does, D55): the signing payload above
+  // never saw it.
+  const bytes = JSON.stringify({ ...unsigned, signature, ...(usage === undefined ? {} : { usage }) });
   // ON DISK BEFORE ON THE WIRE (D52): from here on this take is resent, never
   // re-authored, until the server settles it.
   persistSignedSubmission(workspace, { sessionId: work.sessionId, memberId: config.memberId, nonce, bytes });
@@ -649,6 +675,71 @@ export interface TakeOutcome {
   durationMs: number;
   /** Bounded operator-facing reason when the take did not submit. */
   reason?: string;
+  /** What the run reported it spent (issue 1913): the spend cap counts it whether or not a take was filed. */
+  usage?: TakeUsageRecord;
+}
+
+/**
+ * The unsigned usage record a take carries (issue 1913; house swarm seats spec
+ * §15): the model the run used, its tokens and tool calls, the wall time, the
+ * persona version and the URLs the egress proxy logged for the run. The tools
+ * feature fills `optimizer`, `recheck` and `gate`.
+ */
+export interface TakeUsageRecord {
+  model?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  costUsd?: number;
+  wallMs?: number;
+  toolCalls?: number;
+  personaVersion?: number;
+  fetchLog?: string[];
+  refusals?: string[];
+}
+
+/** The run's spend off the one-shot's LAST `RM_TAKE_USAGE` line; a torn or absent line is none. */
+export function parseUsageLine(stdout: string): TakeUsageRecord | null {
+  let found: TakeUsageRecord | null = null;
+  for (const raw of stdout.split("\n")) {
+    const line = raw.trim();
+    if (!line.startsWith(`${TAKE_USAGE_TAG} `)) continue;
+    try {
+      const parsed = JSON.parse(line.slice(TAKE_USAGE_TAG.length + 1)) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      const out: TakeUsageRecord = {};
+      if (typeof parsed.model === "string" && parsed.model.trim() !== "") out.model = parsed.model.trim();
+      for (const k of ["inputTokens", "outputTokens", "totalTokens", "toolCalls"] as const) {
+        const v = parsed[k];
+        if (typeof v === "number" && Number.isSafeInteger(v) && v >= 0) out[k] = v;
+      }
+      if (typeof parsed.costUsd === "number" && Number.isFinite(parsed.costUsd) && parsed.costUsd >= 0) out.costUsd = parsed.costUsd;
+      if (out.totalTokens === undefined && (out.inputTokens !== undefined || out.outputTokens !== undefined)) {
+        out.totalTokens = (out.inputTokens ?? 0) + (out.outputTokens ?? 0);
+      }
+      found = out;
+    } catch {
+      // Half a line reports nothing.
+    }
+  }
+  return found;
+}
+
+/**
+ * Post the take's body as this member's memo, with the participant's own
+ * bearer, and return its url. The one-shot holds no bearer (issue 1913), so the
+ * long-running participant posts it, before it signs: production posts the
+ * memo before it submits, and a memo that cannot be posted fails the take.
+ */
+export async function postTakeMemo(config: ParticipantConfig, work: PendingWork, body: string): Promise<string | undefined> {
+  const res = await fetch(`${config.apiUrl}${ROUTES.swarm.memos}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.token}` },
+    body: JSON.stringify({ sessionId: work.sessionId, title: `${config.name}'s analysis of ${work.subjectId}`, body }),
+  });
+  const parsed = (await res.json().catch(() => null)) as { ok?: boolean; url?: string; error?: unknown } | null;
+  if (!res.ok) throw new Error(`${ROUTES.swarm.memos} failed with HTTP ${res.status}${parsed?.error ? `: ${String(parsed.error)}` : ""}`);
+  return parsed?.ok ? parsed.url : undefined;
 }
 
 /** A settled submission: the workspace can go. `unconfirmed` keeps it. */
@@ -766,7 +857,7 @@ export async function runTake(
   const report = (
     oneShot: OneShotStatus | null,
     submission: SubmissionStatus | null,
-    extra: { reason?: string; nonce?: string } = {},
+    extra: { reason?: string; nonce?: string; usage?: TakeUsageRecord } = {},
   ): TakeOutcome => ({
     ...base,
     oneShot,
@@ -774,6 +865,7 @@ export async function runTake(
     ...(extra.nonce === undefined ? {} : { nonce: extra.nonce }),
     durationMs: Date.now() - started,
     ...(extra.reason === undefined ? {} : { reason: extra.reason.slice(0, 400) }),
+    ...(extra.usage === undefined ? {} : { usage: extra.usage }),
   });
 
   if (config.takeCommand.length === 0) {
@@ -789,36 +881,60 @@ export async function runTake(
   let oneShotStatus: OneShotStatus = "crashed";
   // Set only when signed bytes are on disk and the server has not settled them.
   let keepForResend = false;
+  // One id per attempt: the egress proxy keys this run's fetch log by it.
+  const runId = randomUUID().replace(/-/g, "").slice(0, 24);
+  let usage: TakeUsageRecord | undefined;
   try {
-    const oneShot = await runOneShot(
-      workspace,
-      config.takeCommand,
-      oneShotEnv(config, work, workspace),
-      config.takeTimeoutMs,
-    );
-    oneShotStatus = oneShot.status;
-    if (oneShot.status !== "ok") {
-      return report(oneShot.status, null, { reason: oneShot.stderr || `one-shot exited ${oneShot.exitCode}` });
+    // The run owns its workspace while it runs, and loses it the moment it
+    // ends: every process of the run user is killed and the tree comes back
+    // to the participant before it signs or writes anything there.
+    if (config.runAs !== undefined) handOverWorkspace(workspace.path, config.runAs);
+    let oneShot: OneShotResult;
+    try {
+      oneShot = await runOneShot(
+        workspace,
+        config.takeCommand,
+        oneShotEnv(config, work, workspace, runId),
+        config.takeTimeoutMs,
+        config.runAs,
+      );
+    } finally {
+      if (config.runAs !== undefined) reclaimWorkspace(workspace.path, config.runAs);
     }
-    const draft = parseDraftLine(oneShot.stdout);
-    if (!draft) return report("ok", null, { reason: `the one-shot printed no ${TAKE_DRAFT_TAG} line` });
-    const submission = await submitTake(config, work, draft, workspace);
+    oneShotStatus = oneShot.status;
+    usage = await runUsage(config, oneShot, runId);
+    const withUsage = (extra: { reason?: string; nonce?: string }) => ({ ...extra, ...(usage === undefined ? {} : { usage }) });
+    if (oneShot.status !== "ok") {
+      return report(oneShot.status, null, withUsage({ reason: oneShot.stderr || `one-shot exited ${oneShot.exitCode}` }));
+    }
+    // A harness run that made no tool call is a failed run (issue 1913): the
+    // model answered from memory, not from the API, the archive or the SDK.
+    if (config.harness && (usage?.toolCalls ?? 0) === 0) {
+      return report("crashed", null, withUsage({ reason: "the agent harness made no tool call; nothing is filed" }));
+    }
+    const parsed = parseDraftLine(oneShot.stdout);
+    if (!parsed) return report("ok", null, withUsage({ reason: `the one-shot printed no ${TAKE_DRAFT_TAG} line` }));
+    // The memo is the participant's to post (issue 1913): the one-shot holds no bearer.
+    const memoUrl = typeof parsed.body === "string" && parsed.body !== "" ? await postTakeMemo(config, work, parsed.body) : undefined;
+    const draft = memoUrl === undefined ? parsed : { ...parsed, memoUrl };
+    const submission = await submitTake(config, work, draft, workspace, usage);
     const nonce = readPersistedSubmission(workspace.path)?.nonce;
     keepForResend = !isSettled(submission.status);
-    return report("ok", submission.status, {
+    return report("ok", submission.status, withUsage({
       ...(submission.reason === undefined ? {} : { reason: submission.reason }),
       ...(nonce === undefined ? {} : { nonce }),
-    });
+    }));
   } catch (err) {
     // A take that fails is a REPORTED OUTCOME: one bad session must not take
     // down a container that has weeks of later sessions to serve. When the
     // signed bytes were already persisted, the send is merely unconfirmed.
     const persistedNow = readPersistedSubmission(workspace.path);
+    const spent = usage === undefined ? {} : { usage };
     if (persistedNow) {
       keepForResend = true;
-      return report(oneShotStatus, "unconfirmed", { reason: errorText(err), nonce: persistedNow.nonce });
+      return report(oneShotStatus, "unconfirmed", { reason: errorText(err), nonce: persistedNow.nonce, ...spent });
     }
-    return report(oneShotStatus, null, { reason: errorText(err) });
+    return report(oneShotStatus, null, { reason: errorText(err), ...spent });
   } finally {
     // Settled takes leave nothing behind. An unconfirmed signed submission
     // stays, because it is resent as it is.
@@ -826,35 +942,77 @@ export async function runTake(
   }
 }
 
+/**
+ * The run's usage record: what the one-shot reported, the wall time, the
+ * persona version, and the URLs the egress proxy logged for this run. A proxy
+ * that cannot be read leaves the log out rather than inventing an empty one.
+ */
+async function runUsage(config: ParticipantConfig, oneShot: OneShotResult, runId: string): Promise<TakeUsageRecord | undefined> {
+  const reported = parseUsageLine(oneShot.stdout);
+  const out: TakeUsageRecord = { ...(reported ?? {}) };
+  if (out.model === undefined && config.inferenceWireId !== undefined) out.model = config.inferenceWireId;
+  out.wallMs = oneShot.durationMs;
+  if (config.persona !== undefined) out.personaVersion = config.persona.version;
+  if (config.egress !== undefined) {
+    try {
+      const log = await readFetchLog(config.egress.url, config.egress.token, runId);
+      out.fetchLog = log.urls.slice(0, 500);
+      if (log.refused.length > 0) out.refusals = log.refused.slice(0, 100).map((r) => `${r.url} (${r.reason})`.slice(0, 500));
+    } catch {
+      // No log read is not an empty log.
+    }
+  }
+  return out;
+}
+
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Exactly what the one-shot is given: its coordinates, and nothing ambient. */
-function oneShotEnv(
+/**
+ * Exactly what the one-shot is given: its coordinates, and nothing ambient
+ * (house swarm seats spec §5.4; issue 1913). No bearer and no signing key:
+ * every route it reads is public, and the long-running participant posts the
+ * memo, signs and submits. A house seat behind the egress proxy reaches the
+ * network only through it, under this run's own id.
+ */
+export function oneShotEnv(
   config: ParticipantConfig,
   work: PendingWork,
   workspace: TakeWorkspace,
+  runId: string = randomUUID().replace(/-/g, "").slice(0, 24),
 ): Record<string, string> {
+  const proxy = config.egress === undefined
+    ? undefined
+    // The run's OWN credential (HMAC of the seat token and this run id): the
+    // seat token itself never reaches a child.
+    : egressRunProxyUrl(config.egress.url, config.egress.token, runId);
   return {
     PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
     HOME: workspace.path,
     RM_API_URL: config.apiUrl,
     RM_MEMBER_ID: config.memberId,
     RM_MEMBER_NAME: config.name,
-    RM_MEMBER_TOKEN: config.token,
-    RM_MEMBER_IDENTITY: JSON.stringify(config.identity),
     // The member's OWN model key: the one-shot authors on it, or cannot author.
     ...(config.modelKey === "" ? {} : { [INFERENCE_KEY_ENV]: config.modelKey }),
     // …and where to spend it: the endpoint and the model as it spells it.
     ...(config.inferenceUrl === undefined ? {} : { [INFERENCE_URL_ENV]: config.inferenceUrl }),
     ...(config.inferenceWireId === undefined ? {} : { [INFERENCE_WIRE_ID_ENV]: config.inferenceWireId }),
+    ...(config.persona === undefined ? {} : { RM_PERSONA: config.persona.handle }),
+    ...(config.skillsPath === undefined ? {} : { [SKILLS_PATH_ENV]: config.skillsPath }),
+    ...(config.archivePath === undefined ? {} : { [ARCHIVE_PATH_ENV]: config.archivePath }),
+    ...(proxy === undefined ? {} : { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, https_proxy: proxy }),
     RM_SESSION_ID: work.sessionId,
     RM_SUBJECT_ID: work.subjectId,
     RM_SESSION_DATE: work.date,
     RM_WORKSPACE: workspace.path,
   };
 }
+
+/** Where a harness seat's read-only skill directories are mounted (one directory per skill). */
+export const SKILLS_PATH_ENV = "RM_SKILLS_PATH";
+/** The read-only local copy of the public archive, when the participant keeps one (spec §5.1). */
+export const ARCHIVE_PATH_ENV = "RM_ARCHIVE_PATH";
 
 /**
  * The authored draft, read off the one-shot's LAST tagged line.

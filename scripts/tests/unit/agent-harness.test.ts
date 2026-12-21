@@ -1,0 +1,251 @@
+// The agent harness a house seat runs (scripts/agent/participant/agent-harness.ts;
+// house swarm seats spec §2, §5.3, §5.4; D104 items 1 and 4; issue 1913).
+//
+// The tests pin behaviour, not the binary: OpenCode is replaced by a stub
+// "model" — a shell script that speaks OpenCode's `--format json` events — so
+// the harness's real argv, config, env, skills link, tool-call rule and token
+// report are executed.
+//
+// Cost class `unit`: child processes in temp directories, no Docker, no network.
+import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  buildHarnessConfig,
+  HARNESS_DENIED_TOOLS,
+  HARNESS_SKILLS,
+  readHarnessEvents,
+  runHarness,
+  runTakeHarness,
+} from "../../agent/participant/agent-harness.ts";
+import { renderParticipantServices, SKILLS_MOUNT } from "../../lib/participant-compose.ts";
+import { PERSONA_DIR } from "../../agent/participant/personas.ts";
+import type { RosterEntry } from "../../lib/swarm/credential-file.ts";
+
+const dirs: string[] = [];
+afterEach(() => {
+  while (dirs.length) rmSync(dirs.pop() as string, { recursive: true, force: true });
+});
+const dir = (): string => {
+  const d = mkdtempSync(join(tmpdir(), "rm-harness-"));
+  dirs.push(d);
+  return d;
+};
+
+/** A skills root holding every skill a harness role needs. */
+function skillsRoot(): string {
+  const root = dir();
+  for (const skill of new Set([...HARNESS_SKILLS.analyst, ...HARNESS_SKILLS.judge])) {
+    mkdirSync(join(root, skill));
+    writeFileSync(join(root, skill, "SKILL.md"), `# ${skill}\n`);
+  }
+  return root;
+}
+
+/**
+ * A stub OpenCode: records its argv, env and config, then emits the events a
+ * run with `toolCalls` tool calls would, and (when `draft`) writes draft.json
+ * in its working directory as a tool-using agent would.
+ */
+function stubOpenCode(markers: string, opts: { toolCalls: number; draft?: Record<string, unknown>; exit?: number }): string {
+  const bin = join(markers, "opencode");
+  const events: string[] = [JSON.stringify({ type: "step_start", part: { type: "step-start" } })];
+  for (let i = 0; i < opts.toolCalls; i++) events.push(JSON.stringify({ type: "tool_use", part: { type: "tool", tool: "bash", state: { status: "completed" } } }));
+  events.push(JSON.stringify({ type: "text", part: { type: "text", text: "done" } }));
+  events.push(JSON.stringify({ type: "step_finish", part: { type: "step_finish", tokens: { input: 900, output: 200, reasoning: 50, cache: { read: 0, write: 0 } }, cost: 0.0012 } }));
+  events.push(JSON.stringify({ type: "step_finish", part: { type: "step_finish", tokens: { input: 300, output: 100, reasoning: 0 }, cost: 0.0003 } }));
+  writeFileSync(
+    bin,
+    [
+      "#!/bin/sh",
+      `printf '%s\\n' "$@" > '${markers}/argv'`,
+      `env > '${markers}/env'`,
+      `cp "$OPENCODE_CONFIG" '${markers}/config.json'`,
+      `pwd > '${markers}/cwd'`,
+      ...(opts.draft ? [`printf '%s' '${JSON.stringify(opts.draft)}' > draft.json`] : []),
+      ...events.map((e) => `printf '%s\\n' '${e}'`),
+      `exit ${opts.exit ?? 0}`,
+      "",
+    ].join("\n"),
+  );
+  chmodSync(bin, 0o755);
+  return bin;
+}
+
+describe("the seat's OpenCode config", () => {
+  const config = buildHarnessConfig({ model: "kimi-k2.7-code", baseUrl: "https://opencode.ai/zen/v1" });
+  const permission = config.permission as Record<string, string>;
+
+  test("denies every web-fetch and web-search tool", () => {
+    for (const tool of ["webfetch", "websearch", "codesearch"]) expect(permission[tool]).toBe("deny");
+    for (const tool of HARNESS_DENIED_TOOLS) expect(permission[tool]).toBe("deny");
+  });
+
+  test("holds no `\"*\": \"allow\"`: the default is deny", () => {
+    expect(permission["*"]).toBe("deny");
+    expect(JSON.stringify(config)).not.toContain('"*":"allow"');
+  });
+
+  test("limits edits to the workspace: no directory outside it", () => {
+    expect(permission.external_directory).toBe("deny");
+    expect(permission.edit).toBe("allow");
+  });
+
+  test("runs the seat's model, on Zen's namespace", () => {
+    expect(config.model).toBe("opencode/kimi-k2.7-code");
+    expect(config.autoupdate).toBe(false);
+  });
+});
+
+describe("the seat's skills are mounted read-only", () => {
+  const entry = (persona: string, kind: "agent" | "judge" = "agent"): RosterEntry => ({
+    name: persona,
+    kind,
+    credential: { memberId: `m-${persona}`, publicKeyB64: "p", privateJwk: { d: "x" }, bearer: `b-${persona}`, modelKey: "k", persona, dailyTokenCap: 1000 },
+  });
+  const options = (skills: string) => ({
+    instance: "rm_t",
+    envDir: dir(),
+    apiUrl: "http://api:8787",
+    inference: { wireId: "deepseek-v4.1-flash", baseUrl: "https://opencode.ai/zen/v1" },
+    image: "img",
+    skillsRoot: skills,
+  });
+
+  test("a harness seat gets each skill directory bind-mounted read-only; a persona with no optimizers gets none", () => {
+    const skills = skillsRoot();
+    const personaDir = dir();
+    const athena = JSON.parse(readFileSync(join(PERSONA_DIR, "athena.json"), "utf8"));
+    writeFileSync(join(personaDir, "a1.json"), JSON.stringify({ ...athena, handle: "a1", optimizers: ["naive"] }));
+    writeFileSync(join(personaDir, "athena.json"), JSON.stringify(athena));
+    const rendered = renderParticipantServices([entry("a1"), entry("athena")], { ...options(skills), personaDir });
+    const harness = rendered.compose.services["participant-agent-a1"]!;
+    expect(harness.volumes).toEqual(HARNESS_SKILLS.analyst.map((skill) => ({ type: "bind", source: join(skills, skill), target: `${SKILLS_MOUNT}/${skill}`, read_only: true })));
+    expect(rendered.envFiles[harness.env_file[0]!]).toContain(`RM_SKILLS_PATH='${SKILLS_MOUNT}'`);
+    expect(rendered.compose.services["participant-agent-athena"]?.volumes).toBeUndefined();
+  });
+});
+
+describe("runHarness and the take one-shot, on a stub model", () => {
+  const baseEnv = (workspace: string, skills: string): Record<string, string> => ({
+    RM_WORKSPACE: workspace,
+    RM_PERSONA: "athena",
+    RM_INFERENCE_WIRE_ID: "kimi-k2.7-code",
+    RM_INFERENCE_KEY: "seat-key-0123456789",
+    RM_INFERENCE_URL: "http://model.test/v1",
+    RM_API_URL: "http://api:8787",
+    RM_MEMBER_ID: "m-a1",
+    RM_MEMBER_NAME: "a1",
+    RM_SESSION_ID: "s-1",
+    RM_SUBJECT_ID: "robotmoney-allocation",
+    RM_SESSION_DATE: "2026-12-17",
+    RM_SKILLS_PATH: skills,
+    HTTPS_PROXY: "http://run-r1:tok@egress-proxy:3128",
+  });
+
+  async function captured(fn: () => Promise<number>): Promise<{ code: number; out: string; err: string }> {
+    const out: string[] = [];
+    const err: string[] = [];
+    const log = console.log;
+    const error = console.error;
+    console.log = (...a: unknown[]) => void out.push(a.join(" "));
+    console.error = (...a: unknown[]) => void err.push(a.join(" "));
+    try {
+      return { code: await fn(), out: out.join("\n"), err: err.join("\n") };
+    } finally {
+      console.log = log;
+      console.error = error;
+    }
+  }
+
+  test("a run that makes no tool call prints no draft, exits non-zero, and still reports its spend", async () => {
+    const workspace = dir();
+    const markers = dir();
+    const bin = stubOpenCode(markers, { toolCalls: 0, draft: { memberId: "m-a1", stance: "neutral" } });
+    const r = await captured(() => runTakeHarness(baseEnv(workspace, skillsRoot()), bin));
+    expect(r.code).toBe(3);
+    expect(r.out).not.toContain("RM_TAKE_DRAFT");
+    expect(r.err).toContain("no tool call");
+    expect(r.out).toContain('RM_TAKE_USAGE {"model":"kimi-k2.7-code","inputTokens":1200,"outputTokens":350,"totalTokens":1550,"costUsd":0.0015,"toolCalls":0}');
+  });
+
+  test("a run that calls tools and writes a draft hands that draft on, with its tokens and tool calls", async () => {
+    const workspace = dir();
+    const markers = dir();
+    const skills = skillsRoot();
+    const draft = { memberId: "m-a1", date: "2026-12-17", subjectId: "robotmoney-allocation", stance: "neutral", confidence: 0.6, body: "the take" };
+    const bin = stubOpenCode(markers, { toolCalls: 3, draft });
+    const r = await captured(() => runTakeHarness(baseEnv(workspace, skills), bin));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`RM_TAKE_DRAFT ${JSON.stringify(draft)}`);
+    expect(r.out).toContain('"toolCalls":3');
+    // OpenCode ran in the workspace, on the seat's model, with JSON events.
+    expect(readFileSync(join(markers, "cwd"), "utf8").trim()).toBe(workspace);
+    const argv = readFileSync(join(markers, "argv"), "utf8").split("\n");
+    expect(argv.slice(0, 5)).toEqual(["run", "--model", "opencode/kimi-k2.7-code", "--format", "json"]);
+    expect(argv).not.toContain("--auto");
+    // Its config is the seat config: web tools denied, no allow-all.
+    const config = JSON.parse(readFileSync(join(markers, "config.json"), "utf8"));
+    expect(config.permission.webfetch).toBe("deny");
+    expect(config.permission["*"]).toBe("deny");
+    // The skills are linked into the workspace from the read-only mount.
+    for (const skill of HARNESS_SKILLS.analyst) {
+      const link = join(workspace, ".opencode", "skill", skill);
+      expect(lstatSync(link).isSymbolicLink()).toBe(true);
+      expect(readlinkSync(link)).toBe(join(skills, skill));
+    }
+  });
+
+  test("OpenCode's env holds the seat key and the proxy, and no bearer or signing key", async () => {
+    const workspace = dir();
+    const markers = dir();
+    const bin = stubOpenCode(markers, { toolCalls: 1, draft: { memberId: "m-a1" } });
+    await captured(() => runTakeHarness({ ...baseEnv(workspace, skillsRoot()), RM_MEMBER_TOKEN: "bearer-xyz", RM_MEMBER_IDENTITY: '{"d":"secret"}' }, bin));
+    const env = readFileSync(join(markers, "env"), "utf8");
+    expect(env).toContain("OPENCODE_API_KEY=seat-key-0123456789");
+    expect(env).toContain(`HOME=${workspace}`);
+    expect(env).toContain("HTTPS_PROXY=http://run-r1:tok@egress-proxy:3128");
+    expect(env).not.toContain("bearer-xyz");
+    expect(env).not.toContain("RM_MEMBER_IDENTITY");
+    expect(env).not.toContain("RM_MEMBER_TOKEN");
+  });
+
+  test("a missing skill directory stops the run naming the skill", async () => {
+    const empty = dir();
+    await expect(runHarness({ workspace: dir(), model: "m", apiKey: "k", prompt: "p", skillsPath: empty, skills: ["swarm-onboarding"], timeoutMs: 5_000, executable: "/bin/true" }))
+      .rejects.toThrow(/skill "swarm-onboarding" has no SKILL.md/);
+  });
+
+  test("a run past its wall clock is a timeout and its process group is killed", async () => {
+    const markers = dir();
+    const bin = join(markers, "opencode");
+    writeFileSync(bin, "#!/bin/sh\nsleep 30 &\necho $! > '" + markers + "/child'\nwait\n");
+    chmodSync(bin, 0o755);
+    const result = await runHarness({ workspace: dir(), model: "m", apiKey: "k", prompt: "p", skillsPath: skillsRoot(), skills: [], timeoutMs: 300, executable: bin });
+    expect(result.status).toBe("timeout");
+    const child = Number(readFileSync(join(markers, "child"), "utf8"));
+    await new Promise((r) => setTimeout(r, 300));
+    let alive = true;
+    try {
+      process.kill(child, 0);
+      const stat = `/proc/${child}/stat`;
+      if (existsSync(stat) && /\) Z /.test(readFileSync(stat, "utf8"))) alive = false;
+    } catch {
+      alive = false;
+    }
+    expect(alive).toBe(false);
+  });
+});
+
+describe("readHarnessEvents", () => {
+  test("counts tool calls, sums tokens over steps, and keeps the assistant's words", () => {
+    const report = readHarnessEvents([
+      '{"type":"tool_use","part":{"type":"tool"}}',
+      "not json",
+      '{"type":"text","part":{"type":"text","text":"hello"}}',
+      '{"type":"step_finish","part":{"tokens":{"input":10,"output":5,"reasoning":1},"cost":0.5}}',
+    ].join("\n"));
+    expect(report).toEqual({ toolCalls: 1, inputTokens: 10, outputTokens: 6, totalTokens: 16, costUsd: 0.5, steps: 1, texts: ["hello"] });
+  });
+});

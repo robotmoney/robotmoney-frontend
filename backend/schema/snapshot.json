@@ -150,7 +150,8 @@
     "0146_swarm_session_view_swing.sql",
     "0147_vintage_members_drop_version_fkeys.sql",
     "0148_model_portfolio_subject_text.sql",
-    "0149_swarm_judge_scores_and_weighted_consensus.sql"
+    "0149_swarm_judge_scores_and_weighted_consensus.sql",
+    "0150_house_seat_in_house_and_take_usage.sql"
   ],
   "exclusions": {
     "roles": [
@@ -163,7 +164,7 @@
       "plpgsql"
     ]
   },
-  "contentHash": "388fb01058ad2ba8562d252ad739ccd1f08138d107d6f9894cad6c83d3f7899a",
+  "contentHash": "21e56871d61fa527f91f4862660988967356edcd56b459b7cc273cc0277b64c2",
   "fingerprint": {
     "column public.admin_credential.claimed_at": {
       "type": "timestamp with time zone",
@@ -2806,6 +2807,11 @@
       "type": "text",
       "notnull": "yes"
     },
+    "column public.swarm_members.in_house": {
+      "type": "boolean",
+      "notnull": "yes",
+      "default": "false"
+    },
     "column public.swarm_members.key_hash": {
       "type": "text",
       "notnull": "no"
@@ -2965,6 +2971,10 @@
       "type": "text",
       "notnull": "yes"
     },
+    "column public.swarm_recommendations.usage": {
+      "type": "jsonb",
+      "notnull": "no"
+    },
     "column public.swarm_recommendations.verified": {
       "type": "boolean",
       "notnull": "yes",
@@ -3095,6 +3105,10 @@
       "type": "numeric(18,8)",
       "notnull": "no"
     },
+    "column public.swarm_session_judgements.usage_fetch_log": {
+      "type": "jsonb",
+      "notnull": "no"
+    },
     "column public.swarm_session_judgements.usage_input_tokens": {
       "type": "integer",
       "notnull": "no"
@@ -3103,7 +3117,19 @@
       "type": "integer",
       "notnull": "no"
     },
+    "column public.swarm_session_judgements.usage_persona_version": {
+      "type": "integer",
+      "notnull": "no"
+    },
+    "column public.swarm_session_judgements.usage_tool_calls": {
+      "type": "integer",
+      "notnull": "no"
+    },
     "column public.swarm_session_judgements.usage_total_tokens": {
+      "type": "integer",
+      "notnull": "no"
+    },
+    "column public.swarm_session_judgements.usage_wall_ms": {
       "type": "integer",
       "notnull": "no"
     },
@@ -4985,6 +5011,9 @@
     "constraint public.swarm_recommendations.swarm_recommendations_subject_fk": {
       "definition": "FOREIGN KEY (subject_id) REFERENCES public.swarm_subjects(id)"
     },
+    "constraint public.swarm_recommendations.swarm_recommendations_usage_object_check": {
+      "definition": "CHECK (((usage IS NULL) OR (jsonb_typeof(usage) = 'object'::text)))"
+    },
     "constraint public.swarm_session_events.committee_session_events_job_id_fkey": {
       "definition": "FOREIGN KEY (job_id) REFERENCES public.jobs(id) ON DELETE SET NULL"
     },
@@ -5035,6 +5064,9 @@
     },
     "constraint public.swarm_session_judgements.swarm_session_judgements_usage_cost_usd_check": {
       "definition": "CHECK (((usage_cost_usd IS NULL) OR (usage_cost_usd >= (0)::numeric)))"
+    },
+    "constraint public.swarm_session_judgements.swarm_session_judgements_usage_detail_check": {
+      "definition": "CHECK ((((usage_wall_ms IS NULL) OR (usage_wall_ms >= 0)) AND ((usage_tool_calls IS NULL) OR (usage_tool_calls >= 0)) AND ((usage_persona_version IS NULL) OR (usage_persona_version >= 1)) AND ((usage_fetch_log IS NULL) OR (jsonb_typeof(usage_fetch_log) = 'array'::text))))"
     },
     "constraint public.swarm_session_judgements.swarm_session_judgements_usage_input_tokens_check": {
       "definition": "CHECK (((usage_input_tokens IS NULL) OR (usage_input_tokens >= 0)))"

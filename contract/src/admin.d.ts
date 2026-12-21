@@ -371,6 +371,28 @@ export interface AdminMember {
    * null when the member has none. Admin only; no public member response
    * carries it (docs/technical/referrals-spec.md §6). */
   referral: AdminMemberReferral | null;
+  /** Issue 1913: the seat's model, last-session tokens, last outcome and
+   * absences, on the admin list only; null on every single-member response. */
+  seat: AdminSeatActivity | null;
+}
+
+/** A seat's activity on the admin list (issue 1913, house swarm seats spec §15).
+ * A member seat is read from its takes (`kind: "takes"`), a judge seat from its
+ * judgements (`kind: "judgements"`). */
+export interface AdminSeatActivity {
+  kind: "takes" | "judgements";
+  /** The model its newest take's usage record or newest judgement names; null when none reported one. */
+  model: string | null;
+  /** The session of `lastOutcome`, or null. */
+  lastSessionId: string | null;
+  /** Tokens its records reported for that session; null when it filed nothing there or reported no total. */
+  lastSessionTokens: number | null;
+  /** How its newest session ended: filed, late (a judgement after the deadline),
+   * refused (a refused take, or a judge's own refusal report) or absent. */
+  lastOutcome: "filed" | "late" | "refused" | "absent" | null;
+  lastAt: string | null;
+  /** Agent-health absences for a member seat; judging sessions owed and unanswered for a judge. */
+  absences: number;
 }
 
 /** GET .../applications row. listApplicationsAdmin() returns raw, unprojected

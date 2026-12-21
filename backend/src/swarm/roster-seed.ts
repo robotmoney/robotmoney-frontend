@@ -81,12 +81,12 @@ const upsertMember = registerQuery({
   callers: ROSTER_CALLERS,
   probe: {
     statement:
-      "INSERT INTO swarm_members (id, handle, status, role, name, tagline, lens, mandate, biases, mode, operator, avatar) " +
-      "SELECT $1, $2, 'active', $3, $4, $5, $6, $7, $8, $9, $10, $11 WHERE false " +
+      "INSERT INTO swarm_members (id, handle, status, role, name, tagline, lens, mandate, biases, mode, operator, avatar, in_house) " +
+      "SELECT $1, $2, 'active', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12 WHERE false " +
       "ON CONFLICT (handle) DO UPDATE SET status = 'active', name = EXCLUDED.name, tagline = EXCLUDED.tagline, " +
       "lens = EXCLUDED.lens, mandate = EXCLUDED.mandate, biases = EXCLUDED.biases, mode = EXCLUDED.mode, " +
-      "operator = EXCLUDED.operator, avatar = EXCLUDED.avatar",
-    params: ["i", "h", "member", "n", "t", "l", "m", "[]", "pull", "o", "{}"],
+      "operator = EXCLUDED.operator, avatar = EXCLUDED.avatar, in_house = swarm_members.in_house OR EXCLUDED.in_house",
+    params: ["i", "h", "member", "n", "t", "l", "m", "[]", "pull", "o", "{}", true],
   },
 });
 
@@ -270,9 +270,10 @@ export async function seedLiveRoster(): Promise<number> {
     const found = (await on(sql, findMemberId)<{ id: string }>`SELECT id FROM swarm_members WHERE handle = ${m.handle}`)[0];
     const id = found?.id ?? crypto.randomUUID();
     await on(sql, upsertMember)`
-      INSERT INTO swarm_members (id, handle, status, role, name, tagline, lens, mandate, biases, mode, operator, avatar)
+      INSERT INTO swarm_members (id, handle, status, role, name, tagline, lens, mandate, biases, mode, operator, avatar, in_house)
       VALUES (${id}, ${m.handle}, 'active', ${m.role}, ${m.name}, ${m.tagline}, ${m.lens}, ${m.mandate},
-              ${sql.json(jsonValue(m.biases))}, ${m.mode}, ${m.operator}, ${sql.json(jsonValue(m.avatar))})
+              ${sql.json(jsonValue(m.biases))}, ${m.mode}, ${m.operator}, ${sql.json(jsonValue(m.avatar))},
+              ${m.operator === "robotmoney"})
       ON CONFLICT (handle) DO UPDATE SET
         status = 'active',
         name = EXCLUDED.name,
@@ -282,7 +283,11 @@ export async function seedLiveRoster(): Promise<number> {
         biases = EXCLUDED.biases,
         mode = EXCLUDED.mode,
         operator = EXCLUDED.operator,
-        avatar = EXCLUDED.avatar
+        avatar = EXCLUDED.avatar,
+        -- A seated house member is a house seat (issue 1913); the seed is
+        -- repo data, like the migrations that set the column on production.
+        -- It only ever adds the mark: a seat a migration marked stays marked.
+        in_house = swarm_members.in_house OR EXCLUDED.in_house
     `;
   }
   return LIVE_ROSTER.length;

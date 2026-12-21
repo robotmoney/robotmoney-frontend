@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import { homeEnvFilePath, loadEnvFile } from "../../../lib/env-role.ts";
 import { loadCredentialFile } from "../../../lib/swarm/credential-file.ts";
 
-/** The in-house agents, in the order a check tries them (scripts/release/baseline.ts IN_HOUSE_HANDLES, judges excluded). */
+/** The in-house agents, in the order a check tries them (the in-house seats of migration 0150, judges excluded). */
 export const IN_HOUSE_AGENTS: readonly string[] = Object.freeze(["noop-analyst", "athena", "robot-money"]);
 
 export interface InHouseMember {

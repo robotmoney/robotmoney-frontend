@@ -560,3 +560,28 @@ test("the judge fault-injection route, table and admin functions are gone, and t
   expect("getJudgeFaultInjectionAdmin" in admin).toBe(false);
   expect("setJudgeFaultInjectionAdmin" in admin).toBe(false);
 });
+
+// ── Issue 1913: each seat's model, last-session tokens, last outcome and absences ──
+test("members list: each seat carries its model, last-session tokens, last outcome and absences (issue 1913)", async () => {
+  const quiet = await activeMember("quiet");
+  const busy = await activeMember("busy");
+  const subjectId = await activeSubject();
+  const { sessionId, date } = await openedEpoch(subjectId);
+
+  const usage = { model: "deepseek-v4.1-flash", totalTokens: 4_200 };
+  const filed = await ic.submitRecommendation(busy.token, { ...(await signedSubmission(busy, date, subjectId)), usage });
+  expect(filed.status).toBe(201);
+  // An amendment in the same session adds to the session's tokens.
+  const amended = await ic.submitRecommendation(busy.token, { ...(await signedSubmission(busy, date, subjectId)), usage: { ...usage, totalTokens: 800 } });
+  expect(amended.status).toBe(201);
+  await sql`INSERT INTO swarm_agent_health_events (event_type, session_id, member_id, detail)
+            VALUES ('absent', ${sessionId}, ${quiet.id}, '{}'::jsonb)`;
+
+  const listed = new Map((await admin.listMembersAdmin()).map((m: any) => [m.id, m]));
+  expect(listed.get(busy.id).seat).toMatchObject({
+    kind: "takes", model: "deepseek-v4.1-flash", lastSessionId: sessionId, lastSessionTokens: 5_000, lastOutcome: "filed", absences: 0,
+  });
+  expect(listed.get(quiet.id).seat).toMatchObject({
+    kind: "takes", model: null, lastSessionId: sessionId, lastSessionTokens: null, lastOutcome: "absent", absences: 1,
+  });
+});

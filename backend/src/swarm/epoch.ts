@@ -29,8 +29,6 @@ import {
   appendBriefRevision,
   applyOpinion,
   buildBriefBody,
-  IN_HOUSE_OPERATOR,
-  IN_HOUSE_SEAT_HANDLES,
   recordAbsencesTx,
   weightedConsensus,
 } from "./domain.ts";
@@ -871,12 +869,12 @@ const DRAW_CANDIDATES_PROBE = {
                   WHERE f.session_id = j.session_id AND f.judged_by_member_id = j.judged_by_member_id
                     AND f.mode = 'enforce' AND f.source = 'model' AND f.applied_skipped_reason = 'awaiting_draw')
      AND m.role = 'judge' AND m.status = 'active'
-     AND (m.operator = $2 OR m.handle = ANY(string_to_array($3, ','))
+     AND (m.in_house
           OR COALESCE((SELECT c.third_party_enabled FROM swarm_judge_config c WHERE c.id = 1), false))
      AND NOT EXISTS (SELECT 1 FROM swarm_recommendations r
                       WHERE r.session_id = j.session_id AND r.member_id = m.id)
    ORDER BY j.id`,
-  params: [SAMPLE_UUID, "robotmoney", "athena,noop-analyst,robot-money,themis"],
+  params: [SAMPLE_UUID],
 } as const;
 const drawCandidatesJudgements = registerQuery({
   role: "rm_app",
@@ -937,7 +935,7 @@ async function drawCandidatesTx(tx: DbHandle, sessionId: string): Promise<DrawCa
                     WHERE f.session_id = j.session_id AND f.judged_by_member_id = j.judged_by_member_id
                       AND f.mode = 'enforce' AND f.source = 'model' AND f.applied_skipped_reason = 'awaiting_draw')
        AND m.role = 'judge' AND m.status = 'active'
-       AND (m.operator = ${IN_HOUSE_OPERATOR} OR m.handle = ANY(string_to_array(${IN_HOUSE_SEAT_HANDLES.join(",")}, ','))
+       AND (m.in_house
             OR COALESCE((SELECT c.third_party_enabled FROM swarm_judge_config c WHERE c.id = 1), false))
        AND NOT EXISTS (SELECT 1 FROM swarm_recommendations r
                         WHERE r.session_id = j.session_id AND r.member_id = m.id)
