@@ -200,12 +200,10 @@ describe("house seat egress", () => {
   });
 
   test("an unreachable upstream answers 502, never a direct connection", async () => {
-    const dead = await (async () => {
-      const s = createServer();
-      const p = await listen(s);
-      await new Promise<void>((r) => s.close(() => r()));
-      return p;
-    })();
+    // Port 1 on loopback: nothing listens there, so the connect is refused. A
+    // port freed by a closed listener is no good: the proxy below binds port 0
+    // and can be handed that same port, so it would forward to itself.
+    const dead = 1;
     const p2 = await createEgressProxy(
       { apiOrigin: `http://127.0.0.1:${dead}`, inferenceHosts: [], seats: { t: { memberId: "m", role: "analyst" } } },
       0,

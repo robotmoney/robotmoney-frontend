@@ -115,9 +115,9 @@ const insertMember = registerQuery({
   purpose: "Insert an archived member missing from this database.",
   callers: BOOTSTRAP_CALLERS,
   probe: {
-    statement: `INSERT INTO swarm_members (id, handle, status, name, tagline, lens, mandate, biases, voice_md, mode, submit, operator, avatar)
-      SELECT $1, $2, $3, $4, NULL, NULL, NULL, NULL::jsonb, $5, NULL, NULL::jsonb, NULL, NULL::jsonb WHERE false`,
-    params: [SAMPLE_ID, "probe-member", "inactive", "Probe", ""],
+    statement: `INSERT INTO swarm_members (id, handle, status, name, tagline, lens, mandate, biases, voice_md, mode, submit, operator, avatar, in_house)
+      SELECT $1, $2, $3, $4, NULL, NULL, NULL, NULL::jsonb, $5, NULL, NULL::jsonb, NULL, NULL::jsonb, $6 WHERE false`,
+    params: [SAMPLE_ID, "probe-member", "inactive", "Probe", "", false],
   },
 });
 
