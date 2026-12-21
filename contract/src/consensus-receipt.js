@@ -1110,11 +1110,13 @@ function weightedSemanticErrors(receipt, submissions, memberIds, bucketOrder) {
     if (want.reason) errors.push(`scoring/${i}: portfolio cannot be recomputed — ${want.reason}`);
     else if (!sameBps(carried, want.bps)) errors.push(`scoring/${i}: portfolio_bps is not Σ w × weights / Σ w over its take weights`);
   }
-  // A claimed no_portfolio must recompute. A denied one must too, unless no take
-  // carries a vector: a `position_actions` subject has no portfolio to miss, so
-  // finalize freezes false (not a hold), and the receipt does not carry the
-  // subject's type (issue 1930).
-  if (receipt.no_portfolio === true ? !computed.noPortfolio : computed.noPortfolio && vectors.length > 0) {
+  // A claimed no_portfolio must recompute. A denied one must too, but only for a
+  // weighted (`bucket_weights`) subject, marked by the signed `plain_mean`:
+  // finalize writes it only there, and every such take carries a vector. A
+  // `position_actions` subject has no portfolio to miss, so finalize freezes
+  // false (not a hold) even when a take carries an optional vector every judge
+  // scores 0; the receipt does not carry the subject's type (issues 1930, 1935).
+  if (receipt.no_portfolio === true ? !computed.noPortfolio : computed.noPortfolio && receipt.plain_mean != null) {
     errors.push(`no_portfolio: is ${receipt.no_portfolio}, but recomputes to ${computed.noPortfolio}`);
   }
   if (computed.result === null) {

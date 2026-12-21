@@ -903,3 +903,43 @@ test("a judged position_actions session publishes a 1.1 receipt: no vector means
   expect(refused.n).toBe(0);
   expect((await getConsensusReceipt(s.sessionId))!.verified).toBe(true);
 });
+
+test("a judged position_actions session whose only vector take every judge scores 0 publishes a verified 1.1 receipt (issue 1935)", async () => {
+  // A position_actions take may carry an optional vector. Scored 0 by every
+  // judge, it recomputes no_portfolio true, but finalize froze false. The
+  // verifier recomputed a denied no_portfolio whenever a take carried a vector
+  // and refused the receipt; it now keys on plain_mean, which finalize writes
+  // only for bucket_weights subjects.
+  const analysts = [await scoredAnalyst("pz_a0"), await scoredAnalyst("pz_a1")];
+  const judges = [await scoringJudge("pz_j0"), await scoringJudge("pz_j1")];
+  const s = await scoredSession({
+    recommendationType: "position_actions",
+    takes: [{ analyst: analysts[0]!, weights: [0.25, 0.25, 0.25, 0.25] }, { analyst: analysts[1]!, weights: null }],
+    judges: [{ judge: judges[0]!, scores: [0, 0.8] }, { judge: judges[1]!, scores: [0, 0.6] }],
+  });
+
+  const published = await admin.publishConsensusReceiptAdmin(s.sessionId);
+  expect((published as any).error).toBeUndefined();
+  expect(published.ok).toBe(true);
+  const [row] = (await sql`
+    SELECT schema_version, receipt FROM swarm_consensus_receipts WHERE session_id = ${s.sessionId}`) as any[];
+  expect(row.schema_version).toBe("1.1");
+  expect(row.receipt.consensus_rule).toBe("reputation-weighted-v1");
+  expect(row.receipt.no_portfolio).toBe(false);
+  expect(row.receipt.plain_mean ?? null).toBeNull();
+  expect(row.receipt.weights ?? null).toBeNull();
+  // The vector really is in the signed take, and every judge weighted it 0.
+  const vectorTakes = row.receipt.analyst_signatures.filter((a: any) => JSON.parse(a.canonical_submission).weights);
+  expect(vectorTakes.length).toBe(1);
+  for (const j of row.receipt.scoring) {
+    expect(j.scored).toBe(true);
+    expect(j.takes.find((t: any) => t.member_id === analysts[0]!.id).take_weight_e8).toBe(0);
+  }
+  const [refused] = (await sql`
+    SELECT count(*)::int AS n FROM audit_log
+    WHERE action = 'consensus_receipt_refused' AND scope->>'sessionId' = ${s.sessionId}`) as any[];
+  expect(refused.n).toBe(0);
+  const stored = (await getConsensusReceipt(s.sessionId))!;
+  expect(stored.verified).toBe(true);
+  expect(stored.unverifiedReasons).toEqual([]);
+});
