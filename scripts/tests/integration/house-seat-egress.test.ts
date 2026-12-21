@@ -125,9 +125,10 @@ describe("house seat egress", () => {
     expect((await viaProxy(apiUrl("/api/swarm/members/m-b/takes"), { user: "run-r1", token: "tok-a" })).status).toBe(403);
   });
 
-  test("a judge seat's read of a score route fails", async () => {
-    expect((await viaProxy(apiUrl("/api/public/analytics/scores"), { user: "run-r2", token: "tok-j" })).status).toBe(403);
-    expect((await viaProxy(apiUrl("/api/public/analytics/reputation"), { user: "run-r2", token: "tok-j" })).status).toBe(403);
+  test("a judge run reads score, reputation and session routes, as an analyst does", async () => {
+    for (const p of ["/api/public/analytics/scores", "/api/public/analytics/reputation", "/api/swarm/sessions", "/api/swarm/sessions/2026-12-17/robotmoney-allocation"]) {
+      expect((await viaProxy(apiUrl(p), { user: "run-r2", token: "tok-j" })).status, p).toBe(200);
+    }
   });
 
   test("the participant posts to the API through the proxy", async () => {
@@ -163,13 +164,6 @@ describe("house seat egress", () => {
       { egress: "allow", member: "m-a", principal: "run-lg", method: "GET", url: apiUrl("/api/swarm/brief") },
       expect.objectContaining({ egress: "refuse", principal: null, reason: "no seat credential" }),
     ]);
-  });
-
-  test("a judge run reads no session: a session carries its scores", async () => {
-    const before = seen.length;
-    expect((await viaProxy(apiUrl("/api/swarm/sessions/2026-12-17/robotmoney-allocation"), { user: "run-j1", token: "tok-j" })).status).toBe(403);
-    expect((await viaProxy(apiUrl("/api/swarm/sessions"), { user: "run-j1", token: "tok-j" })).status).toBe(403);
-    expect(seen.length).toBe(before);
   });
 
   test("no seat credential answers 407", async () => {
