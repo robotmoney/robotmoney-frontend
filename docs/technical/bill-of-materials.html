@@ -1044,7 +1044,7 @@ footer {
     <h4>Indicator Fetchers — <span class="file-path">extract/</span></h4>
     <ul>
       <li><strong>edgar.ts</strong> — SEC EDGAR full-text search (keyless); plus edgar-fetch-plan.ts and the seed loaders</li>
-      <li><strong>fred.ts</strong> — FRED macro series, fetched as keyless CSV from <code>fredgraph.csv</code></li>
+      <li><strong>fred.ts</strong> — FRED macro series, fetched as keyless CSV from the <code>alfred</code> graph CSV endpoint</li>
       <li><strong>yahoo.ts</strong> — Stock/index historical prices</li>
       <li><strong>coinmetrics.ts</strong> — Crypto on-chain and market data</li>
       <li><strong>defillama.ts</strong> — DeFi TVL metrics (one word, no hyphen)</li>
@@ -1913,7 +1913,7 @@ footer {
       <tr>
         <td><strong>FRED</strong></td>
         <td>Macro indicators (T10Y2Y, HY_OAS, ICSA, UMCSENT, …)</td>
-        <td>Keyless CSV (<code>fredgraph.csv</code>) via fred.ts — <code>FRED_API_KEY</code> is <em>not</em> read</td>
+        <td>Keyless CSV (the <code>alfred</code> graph CSV endpoint) via fred.ts — <code>FRED_API_KEY</code> is <em>not</em> read</td>
       </tr>
       <tr>
         <td><strong>Yahoo Finance</strong></td>
