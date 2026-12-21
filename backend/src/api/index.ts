@@ -17,6 +17,7 @@ import { apiVersionResponse } from "../ops/api-version.ts";
 import { maintenanceStatus } from "../ops/maintenance.ts";
 import { analyticsLedgerGuardOutcome, assertAnalyticsLedgerGuardArmed } from "../db/analytics-ledger-guard.ts";
 import { runStartupPreflight } from "../db/preflight.ts";
+import { startReceiptSweep } from "../swarm/receipt-backfill.ts";
 import { createComment, listComments } from "./routes/comments.ts";
 import { serveOptimizers, regimeSnapshotsResponse, getResearchSignal, getVaultEconomics, getWalletBalances, getBuybacks, getTokenMetrics, getWalletSleeves, getAllocation, getEntities, getMarketOverview, getList2, getLeaderboard, getActivityLog, getAgentsDirectory, getAgentDetail, getCoinsList, getVaultsList, getWalletsList, getCoinProfile, getVaultProfile, getWalletProfile } from "./routes/dashboards.ts";
 import { createSubmission } from "./routes/submissions.ts";
@@ -550,6 +551,12 @@ async function route(req: Request, url: URL, pathname: string, clientIp: string)
 }
 
 console.log(`api listening on :${server.port}`);
+
+// THE BOOT RECEIPT SWEEP (issue 1938). Once per process, after the port is
+// bound and in the background: every published `judged` session with no
+// consensus receipt gets the receipt the fixed publish path would have
+// written. A failure is logged and never refuses the boot or the health check.
+void startReceiptSweep();
 
 // SIGTERM DRAIN (issue 1378). bun runs as PID 1's child under `init: true`
 // (docker-compose.yml), so `docker stop` now reaches this process. Without a

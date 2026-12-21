@@ -164,7 +164,7 @@ const insertReceipt = registerQuery({
   probe: {
     statement:
       "INSERT INTO swarm_consensus_receipts (session_id, subject_id, schema_version, judgement_id, session_version, receipt, canonical_bytes) " +
-      "SELECT $1, $2, $3, $4, $5, $6, $7 WHERE false ON CONFLICT (session_id) DO NOTHING",
+      "SELECT $1, $2, $3, $4, $5, $6, $7 WHERE false ON CONFLICT (session_id) DO NOTHING RETURNING session_id",
     params: [SESSION_ID_PROBE, "probe", "1.0", 1, 1, "{}", "probe"],
   },
 });
@@ -1168,21 +1168,28 @@ export interface StoredConsensusReceipt {
  * be replaced by a re-run over changed state. Migration 0042 refuses the UPDATE
  * even if this code were wrong.
  */
-export async function publishConsensusReceipt(sessionId: string, now: Date = new Date()): Promise<StoredConsensusReceipt> {
+export async function publishConsensusReceipt(
+  sessionId: string,
+  now: Date = new Date(),
+): Promise<StoredConsensusReceipt & { inserted: boolean }> {
   const existing = await readStoredReceipt(sessionId);
-  if (existing) return existing;
+  if (existing) return { ...existing, inserted: false };
 
   const input = await loadAssemblyInput(sessionId, now);
   const { receipt, canonicalBytes } = assembleConsensusReceipt(input);
-  await on(sql, insertReceipt)`
+  const written = await on(sql, insertReceipt)`
     INSERT INTO swarm_consensus_receipts
       (session_id, subject_id, schema_version, judgement_id, session_version, receipt, canonical_bytes)
     VALUES (${sessionId}, ${input.subject_id}, ${String(receipt.schema_version)}, ${input.judgementId},
             ${input.sessionVersion}, ${sql.json(receipt as never)}, ${canonicalBytes})
-    ON CONFLICT (session_id) DO NOTHING`;
+    ON CONFLICT (session_id) DO NOTHING
+    RETURNING session_id`;
+  // `inserted` is false when a concurrent publish of the same session won the
+  // insert (issue 1938: the boot sweep racing finalize). The row on file is
+  // the winner's, and the caller must not audit a publish it did not make.
   const stored = await readStoredReceipt(sessionId);
   if (!stored) throw new ConsensusReceiptRefusal("no_session", `receipt for ${sessionId} vanished immediately after being written`);
-  return stored;
+  return { ...stored, inserted: written.length > 0 };
 }
 
 async function readStoredReceipt(sessionId: string): Promise<StoredConsensusReceipt | null> {

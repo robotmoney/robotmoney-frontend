@@ -2042,10 +2042,20 @@ export async function getJudgementAdmin(id: string): Promise<AdminResult> {
 // schema 1.0 cannot carry is refused here rather than published with the
 // allocation silently dropped, which would have the signed artifact contradict
 // what GET /api/swarm/sessions/:id serves for the same session.
-export async function publishConsensusReceiptAdmin(sessionId: string, actor: Actor = ADMIN_ACTOR) {
+//
+// `createdAt` (issue 1938) stamps the receipt's `created_at` with an instant
+// other than now: the boot sweep passes the session's own `published_at`, so a
+// receipt written late carries the bytes the publish path would have written.
+// ONE AUDIT ROW PER RECEIPT: a call that finds the row already on file, or
+// loses the insert to a concurrent publish, writes no `published` audit row.
+export async function publishConsensusReceiptAdmin(
+  sessionId: string,
+  actor: Actor = ADMIN_ACTOR,
+  opts: { createdAt?: Date } = {},
+) {
   let stored;
   try {
-    stored = await publishConsensusReceipt(sessionId);
+    stored = await publishConsensusReceipt(sessionId, opts.createdAt);
   } catch (e) {
     if (e instanceof ConsensusReceiptRefusal) {
       await audit(actor, "consensus_receipt_refused", { sessionId, reason: e.reason, details: e.details.slice(0, 10) });
@@ -2060,10 +2070,12 @@ export async function publishConsensusReceiptAdmin(sessionId: string, actor: Act
     }
     throw e;
   }
-  await audit(actor, "consensus_receipt_published", {
-    sessionId, subjectId: stored.subjectId, schemaVersion: stored.schemaVersion,
-    canonicalByteLength: stored.canonicalBytes.length,
-  });
+  if (stored.inserted) {
+    await audit(actor, "consensus_receipt_published", {
+      sessionId, subjectId: stored.subjectId, schemaVersion: stored.schemaVersion,
+      canonicalByteLength: stored.canonicalBytes.length,
+    });
+  }
   return {
     ok: true as const, status: 200, sessionId,
     receipt: {

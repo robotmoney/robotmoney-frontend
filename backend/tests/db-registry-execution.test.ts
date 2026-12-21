@@ -814,6 +814,22 @@ describe("every registered query runs as its declared role on a disposable datab
     expect([...ranBy.values()].reduce((a, b) => a + b, 0)).toBe(probed.length);
   }, 120_000);
 
+  test("the boot receipt sweep's scan (issue 1938) is registered for rm_app and its probe runs as rm_app", async () => {
+    const { sites } = await childSites();
+    const sweep = sites.filter((s) => s.site.startsWith("src/swarm/receipt-backfill:"));
+    expect(sweep.map((s) => s.site).sort()).toEqual([
+      "src/swarm/receipt-backfill:sweepMissingReceipts.receipts",
+      "src/swarm/receipt-backfill:sweepMissingReceipts.sessions",
+    ]);
+    const failures: string[] = [];
+    for (const declaration of sweep) {
+      expect(declaration.role).toBe("rm_app");
+      expect(declaration.probe).toBeDefined();
+      failures.push(...(await executeSite(declaration, sweep)));
+    }
+    expect(failures).toEqual([]);
+  });
+
   test("every on(...) call site is readable and names only registered sites", async () => {
     const { sites } = await childSites();
     const registered = new Set(sites.map((s) => s.site));
