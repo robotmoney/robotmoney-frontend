@@ -68,6 +68,12 @@ describe("evaluateSessions", () => {
     expect(v.failures).toContain("session 1 (a) published without a consensus receipt");
   });
 
+  test("a receipt refusal is reported with its reason (issue 1885)", () => {
+    const refusal = "schema_invalid: /weights: missing";
+    const v = evaluateSessions([good("1", "a", { receipt: false, receiptRefusal: refusal }), good("2", "b")], subjects, 8, opts);
+    expect(v.failures).toContain(`session 1 (a) published without a consensus receipt (refused: ${refusal})`);
+  });
+
   test("a judge switched off (not_judged) fails the same way", () => {
     const v = evaluateSessions([good("1", "a", { outcome: "not_judged", judged: false, receipt: false }), good("2", "b")], subjects, 8, opts);
     expect(v.failures.join("\n")).toContain("judging outcome 'not_judged'");

@@ -209,6 +209,18 @@ export const JUDGED_COLUMN_SQL =
   "                      AND (j.applied OR j.id = (s.swarm_recommendation->'judge'->>'judgement_id')::bigint)) AS judged";
 
 /**
+ * Why a published session has no receipt: the newest `consensus_receipt_refused`
+ * audit row since it published, as "<reason>: <first detail>" (issue 1885).
+ * Read only when the receipt is missing, so the audit scan runs for those
+ * sessions alone. Both gates select it.
+ */
+export const RECEIPT_REFUSAL_COLUMN_SQL =
+  "CASE WHEN s.published_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM swarm_consensus_receipts r WHERE r.session_id = s.id) THEN\n" +
+  "              (SELECT concat_ws(': ', a.scope->>'reason', a.scope->'details'->>0) FROM audit_log a\n" +
+  "                WHERE a.action = 'consensus_receipt_refused' AND a.at >= s.published_at AND a.scope->>'sessionId' = s.id::text\n" +
+  "                ORDER BY a.id DESC LIMIT 1) END AS receipt_refusal";
+
+/**
  * The sessions a twin boot is graded on, as one SELECT through the api
  * container. A session is admitted by what THIS boot did to it: it convened
  * after T0, it published after T0 (an adopted session the boot closed), or it
@@ -224,6 +236,7 @@ export function sessionsQuery(t0: string): string {
             (SELECT count(DISTINCT r.member_id) FROM swarm_recommendations r WHERE r.session_id = s.id)::text AS takes,
             ${JUDGED_COLUMN_SQL},
             EXISTS (SELECT 1 FROM swarm_consensus_receipts r WHERE r.session_id = s.id) AS receipt,
+            ${RECEIPT_REFUSAL_COLUMN_SQL},
             (s.swarm_recommendation -> 'held') IS NOT NULL AS held
        FROM swarm_sessions s
       WHERE s.convened_at >= '${t0}'::timestamptz
@@ -232,7 +245,7 @@ export function sessionsQuery(t0: string): string {
       ORDER BY s.convened_at`;
 }
 
-interface SessionRaw { id: string; subject: string; state: string; outcome: string | null; age: string; overdue?: string | null; pub: string | null; takes: string; judged: boolean; receipt: boolean; held?: boolean }
+interface SessionRaw { id: string; subject: string; state: string; outcome: string | null; age: string; overdue?: string | null; pub: string | null; takes: string; judged: boolean; receipt: boolean; receipt_refusal?: string | null; held?: boolean }
 
 /** PURE. A database row as a SessionRow. */
 export function toSessionRow(r: SessionRaw): SessionRow {
@@ -240,6 +253,7 @@ export function toSessionRow(r: SessionRaw): SessionRow {
     id: r.id, subject: r.subject, state: r.state, outcome: r.outcome, ageMin: Number(r.age),
     overdueMin: r.overdue == null ? null : Number(r.overdue),
     publishedAtMs: r.pub ? Number(r.pub) : null, takes: Number(r.takes), judged: r.judged, receipt: r.receipt,
+    ...(r.receipt_refusal ? { receiptRefusal: r.receipt_refusal } : {}),
     ...(r.held ? { held: true } : {}),
   };
 }

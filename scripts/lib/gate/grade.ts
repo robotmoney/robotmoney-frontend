@@ -36,6 +36,8 @@ export interface SessionRow {
   judged: boolean;
   /** A consensus receipt exists. */
   receipt: boolean;
+  /** The newest `consensus_receipt_refused` audit for a receiptless session: "<reason>: <first detail>" (issue 1885). */
+  receiptRefusal?: string | null;
   /** Finalize held the session below its minimum (issue 1805): no swarm average, no receipt owed. */
   held?: boolean;
 }
@@ -111,7 +113,10 @@ export function evaluateSessions(
       } else {
         if (r.outcome !== "judged") failures.push(`session ${r.id} (${r.subject}) published unjudged (judging outcome '${r.outcome ?? "none"}')`);
         if (!r.judged) failures.push(`session ${r.id} (${r.subject}) published without a judged model/enforce answer (applied or drawn)`);
-        if (!r.receipt) failures.push(`session ${r.id} (${r.subject}) published without a consensus receipt`);
+        if (!r.receipt) {
+          const refused = r.receiptRefusal ? ` (refused: ${r.receiptRefusal})` : "";
+          failures.push(`session ${r.id} (${r.subject}) published without a consensus receipt${refused}`);
+        }
       }
       if (r.takes < need) warnings.push(`session ${r.id} (${r.subject}) published with ${r.takes} take(s), under ${need} of ${activeAnalysts} active`);
       if (r.outcome === "judged" && r.judged && r.receipt && r.takes >= need) goodBySubject.set(r.subject, (goodBySubject.get(r.subject) ?? 0) + 1);

@@ -67,10 +67,10 @@ describe("consensus receipt 1.1", () => {
     const hold = structuredClone(withConcern);
     hold.judge.release_safety.release = "hold";
     expect(ok(hold)).toEqual([]);
-    // 1.0 keeps its own rule: there a concern forces the recomputed hold (issue 1885 is not folded in).
+    // 1.0 follows D101 too (issue 1885): a drawn safe beside a concern verifies.
     const v10 = readJson("consensus-receipt.valid.json");
     v10.judge.release_safety.concerns = ["a concern"];
-    expect(receiptSemanticErrors(v10, spec10)).toContain("release_safety: release is not recomputable from thin support and concerns");
+    expect(receiptSemanticErrors(v10, spec10)).toEqual([]);
 
     // No judge portfolio: every take weight 0, no result, and the advice must be hold.
     const none = structuredClone(valid11);
