@@ -28,7 +28,7 @@ import { beforeAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sql } from "../src/db/client.ts";
-import { runV0SeedBootstrap } from "../scripts/v0-seed-bootstrap.ts";
+import { MIGRATION_0150_HOUSE_HANDLES, runV0SeedBootstrap } from "../scripts/v0-seed-bootstrap.ts";
 import { loadV0Archive, V0_ARCHIVE_PUBLIC_KEY_B64 } from "../src/swarm/v0-archive.ts";
 import { verifyStoredSubmissionSignature } from "../src/lib/signing.ts";
 import { getMemberTakes, getSession, getTakeReceipt } from "../src/swarm/domain.ts";
@@ -91,6 +91,19 @@ test("cold DB: every dataset in the archive is inserted at its manifest count", 
   expect(await count("swarm_recommendations", "subject_id", SUBJECT_IDS)).toBe(expectedTakes);
   expect(await count("swarm_subject_snapshots", "subject_id", SUBJECT_IDS)).toBe(manifest.counts.snapshots);
   expect(await count("swarm_briefs", "subject_id", SUBJECT_IDS)).toBe(manifest.counts.briefs);
+});
+
+test("a fresh install marks the house seats in-house exactly as migration 0150 does on production (issue 1913)", async () => {
+  // The migration's own handle list is the seed's list.
+  const migration = readFileSync(join(import.meta.dir, "..", "migrations", "0150_house_seat_in_house_and_take_usage.sql"), "utf8");
+  const listed = /handle IN \(([^)]*)\)/.exec(migration)?.[1] ?? "";
+  expect(listed.split(",").map((h) => h.trim().replace(/^'|'$/g, "")).sort()).toEqual([...MIGRATION_0150_HOUSE_HANDLES].sort());
+  // Every seeded member the migration names is in-house after a cold seed,
+  // noop-analyst included (operator 'peaq'), as on production.
+  await runV0SeedBootstrap();
+  const rows = await sql<{ handle: string; in_house: boolean }[]>`SELECT handle, in_house FROM swarm_members WHERE handle = ANY(${MEMBER_HANDLES})`;
+  expect(rows.length).toBe(MEMBER_HANDLES.length);
+  for (const r of rows) expect({ handle: r.handle, in_house: r.in_house }).toEqual({ handle: r.handle, in_house: true });
 });
 
 test("takes land in swarm_recommendations, signed but NOT verifiable as a member submission", async () => {

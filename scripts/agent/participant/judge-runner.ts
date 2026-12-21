@@ -110,6 +110,11 @@ export interface JudgeUsage {
   outputTokens?: number;
   totalTokens?: number;
   costUsd?: number;
+  /** A persona judge's harness run (issue 1913): its wall time, tool calls, persona version and the URLs the egress proxy logged. */
+  wallMs?: number;
+  toolCalls?: number;
+  personaVersion?: number;
+  fetchLog?: string[];
 }
 
 /**

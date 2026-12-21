@@ -65,7 +65,8 @@ describe("frontend/package.json declares an API range that admits this tree's co
     // Issue 1363: each coin's liquidityUsd is additive within 0.5.x, so the served site accepts 0.5.25 and the API before it.
     // Issue 1834: a session's stored viewSwing is additive within 0.5.x, so the served site accepts 0.5.26 and the API before it.
     // Issue 1921: a still-collecting session's take and memo read sealed to all but their author; the served site renders the sealed shape, so it accepts 0.5.27 and the API before it.
-    expect(version).toBe("0.5.27");
+    // Issue 1913: the take usage record, the judgement usage additions, the seat's usageToday and the admin seat activity are additive within 0.5.x, so the served site accepts 0.5.28 and the API before it.
+    expect(version).toBe("0.5.28");
     for (const v of ["0.5.14", "0.5.15"]) expect(apiVersionInRange(v, range), v).toBe(true);
   });
 

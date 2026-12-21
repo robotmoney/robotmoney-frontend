@@ -36,16 +36,39 @@ import { parsePendingHeader } from "../../backend/src/db/schema-compat.ts";
 import { releaseStateDir } from "./release-state.ts";
 import { loadReleaseRunbook } from "./runbook.ts";
 
-/** The in-house seats migration 0101 must never clear (runbook Q12-state-baseline/P07-state-baseline). */
 /** Sessions in flight at the baseline; Q35-subject-spacing/C23-subject-spacing checks each one published on its normal close. */
 export const IN_FLIGHT_SQL = `SELECT id::text AS id, subject_id::text AS subject, state, window_closes_at
   FROM swarm_sessions WHERE state NOT IN ('published', 'cancelled') ORDER BY window_closes_at NULLS LAST, id`;
 
 export interface InFlightSession { readonly id: string; readonly subject: string; readonly state: string; readonly window_closes_at: string | Date | null }
 
-export const IN_HOUSE_HANDLES: readonly string[] = Object.freeze(["athena", "noop-analyst", "robot-money", "themis"]);
+/** The migration that made `swarm_members.in_house` the one in-house source (issue 1913). */
+export const IN_HOUSE_MIGRATION = "0150_house_seat_in_house_and_take_usage.sql";
 
-/** Runbook Q12-state-baseline/P07-state-baseline's would-clear query, verbatim. Read-only; it mirrors migration 0101's rule. */
+/**
+ * PURE. The seats `IN_HOUSE_MIGRATION` marks in-house by handle, read off the
+ * migration's own seed clause: the one place the list is written. The baseline
+ * runs before the release migrates, so on a database without the column this
+ * is what in-house means.
+ */
+export function inHouseSeedHandles(migrationText: string = readFileSync(join(MIGRATIONS_DIR, IN_HOUSE_MIGRATION), "utf8")): string[] {
+  const clause = /handle IN \(([^)]*)\)/.exec(migrationText);
+  if (!clause) throw new Error(`${IN_HOUSE_MIGRATION} carries no "handle IN (...)" seed clause`);
+  const handles = [...clause[1]!.matchAll(/'([a-z0-9-]+)'/g)].map((m) => m[1]!);
+  if (handles.length === 0) throw new Error(`${IN_HOUSE_MIGRATION}'s seed clause names no handle`);
+  return handles;
+}
+
+/**
+ * In-house, as SQL over `m`: `swarm_members.in_house` where it exists, else the
+ * migration's handle seed. `to_jsonb(m)` reads the column by name without
+ * failing on a database the release has not migrated yet.
+ */
+export function inHouseSql(handles: readonly string[] = inHouseSeedHandles()): string {
+  return `COALESCE((to_jsonb(m)->>'in_house')::boolean, m.handle = ANY (ARRAY[${handles.map((h) => `'${h}'`).join(",")}]))`;
+}
+
+/** Runbook Q12-state-baseline/P07-state-baseline's would-clear query. Read-only; it mirrors migration 0101's rule, with the in-house seats read from the one source (issue 1913). */
 export const WOULD_CLEAR_SQL = `WITH self_writes AS (
   SELECT scope->>'memberId' AS member_id, max(id) AS last_id FROM audit_log
    WHERE action = 'update_profile' AND scope ? 'memberId'
@@ -56,27 +79,32 @@ admin_writes AS (
    WHERE action = 'member_update' AND scope ? 'memberId'
      AND jsonb_typeof(scope->'fields') = 'array' AND (scope->'fields') ? 'operator'
    GROUP BY 1)
-SELECT m.id, m.handle, m.operator, s.last_id AS self_write_audit_id, w.last_id AS admin_write_audit_id
+SELECT m.id, m.handle, m.operator, ${inHouseSql()} AS in_house, s.last_id AS self_write_audit_id, w.last_id AS admin_write_audit_id
   FROM swarm_members m
   JOIN self_writes s ON s.member_id = m.id
   LEFT JOIN admin_writes w ON w.member_id = m.id
  WHERE lower(trim(m.operator)) = 'robotmoney'
    AND (w.last_id IS NULL OR w.last_id < s.last_id)
-   AND m.handle <> ALL (ARRAY['athena','noop-analyst','robot-money','themis'])
+   AND NOT ${inHouseSql()}
  ORDER BY m.id;`;
 
 export interface WouldClearRow {
   readonly id: string;
   readonly handle: string;
   readonly operator: string | null;
+  readonly in_house?: boolean;
   readonly self_write_audit_id: string | number | null;
   readonly admin_write_audit_id: string | number | null;
 }
 
 /** PURE. The refusals Q12-state-baseline/P07-state-baseline names, empty when the baseline may stand. `repo` defaults to backend/migrations. */
-export function baselineProblems(reconcile: ReconcileReceipt, wouldClear: readonly Pick<WouldClearRow, "handle">[]): string[] {
+export function baselineProblems(
+  reconcile: ReconcileReceipt,
+  wouldClear: readonly Pick<WouldClearRow, "handle" | "in_house">[],
+  seedHandles: readonly string[] = inHouseSeedHandles(),
+): string[] {
   const out: string[] = [];
-  const inHouse = wouldClear.filter((r) => IN_HOUSE_HANDLES.includes(r.handle)).map((r) => r.handle);
+  const inHouse = wouldClear.filter((r) => r.in_house === true || seedHandles.includes(r.handle)).map((r) => r.handle);
   if (inHouse.length > 0) out.push(`migration 0101 would clear in-house seats: ${inHouse.join(", ")} (a defect: stop)`);
   out.push(...ledgerProblems(reconcile));
   return out;

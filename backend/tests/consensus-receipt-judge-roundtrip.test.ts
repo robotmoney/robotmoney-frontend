@@ -39,9 +39,10 @@ import {
   validateReceipt,
 } from "@robotmoney/contract";
 import {
-  inputsDigest, parseJudgeResponse, renderJudgePrompt,
+  inputsDigest, JUDGE_PROMPT_HASH, parseJudgeResponse, renderJudgePrompt,
   type JudgeInput, type JudgeOpinion,
 } from "../src/swarm/judge.ts";
+import { judgePromptHash } from "../../scripts/agent/participant/judge-client.ts";
 import { runJudge } from "../../scripts/agent/participant/judge-runner.ts";
 import { judgeInputFromFrozen, TAKE_REVISION_DEFAULT, takeRevision, type FrozenTakeSet } from "../src/swarm/domain.ts";
 import { toTake } from "../src/swarm/projections.ts";
@@ -182,6 +183,21 @@ test("the receipt carries the drawn answer's opinion in the unchanged byte forma
   for (const word of ["judgement_id", "random_value", "drawn_index", "candidate_", "draw_rule", "drawn_at"]) {
     expect(bytes).not.toContain(word);
   }
+});
+
+test("a receipt of a session drawn from a PERSONA judge verifies: its prompt hash covers the template and the judge block (issue 1913)", async () => {
+  // A house judge with a judgeBlock submits sha256(template, then its block)
+  // as the judgement's prompt hash; the drawn judgement's hash is the
+  // receipt's prompt_hash. Nothing else in the receipt changes.
+  const block = "You are J1. Weigh evidence of drawdown risk above all else.";
+  const hash = judgePromptHash(block);
+  expect(hash).not.toBe(JUDGE_PROMPT_HASH);
+  const receipt = { ...assembleReceipt(parseJudgeResponse(ONE_POSITION_ANSWER, input), "model"), prompt_hash: `0x${hash}` };
+  assertAnchorable(receipt);
+  const bytes = canonicalizeReceipt(receipt, spec);
+  expect(bytes).toContain(hash);
+  const signer = await generateKeyPair();
+  expect(await verifyDetachedSignature(bytes, await signMessage(bytes, signer.privateKey), signer.publicKeyB64)).toBe(true);
 });
 
 test("the two lower bounds coincide: zero positions is refused by the parser AND by the schema", () => {

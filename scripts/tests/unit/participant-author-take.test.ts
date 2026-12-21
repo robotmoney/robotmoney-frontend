@@ -3,7 +3,8 @@
 // Production's analysts wrote persona-voiced, sectioned takes with a memo:
 // the prompt carries the member's lens and bias, the regime numbers and the
 // three bold sections (guidance, owner 2026-10-06), a take the judge cannot read
-// marks the member absent, and every take posts a memo whose url rides the signed draft. The one-shot used to ask
+// marks the member absent, and every take posts a memo whose url rides the signed draft (since issue 1913 the
+// long-running participant posts it: the one-shot holds no bearer). The one-shot used to ask
 // one generic "your reasoning in plain prose" question. These tests pin the
 // production shape at the one-shot's own seams, with a stubbed `fetch`.
 //
@@ -17,14 +18,13 @@ import {
   STRUCTURE_ATTEMPTS,
   takePrompt,
 } from "../../agent/participant/author-take.ts";
-import { IN_HOUSE_PERSONAS, judgeShortfalls, MIN_TAKE_WORDS, promptFor, regimeFromBrief, takeSectionLeadIns } from "../../agent/participant/take-prompt.ts";
-import { DEMO_MEMBERS } from "../../lib/smoke-mode.ts";
+import { judgeShortfalls, MIN_TAKE_WORDS, promptFor, regimeFromBrief, takeSectionLeadIns } from "../../agent/participant/take-prompt.ts";
 
 const ENV = {
   RM_API_URL: "http://api.test",
   RM_MEMBER_ID: "athena",
   RM_MEMBER_NAME: "Athena",
-  RM_MEMBER_TOKEN: "tok",
+  RM_PERSONA: "athena",
   RM_SESSION_ID: "s-1",
   RM_SUBJECT_ID: "woon",
   RM_SESSION_DATE: "2026-10-03",
@@ -64,6 +64,8 @@ function fakeFetch(api: Api): typeof fetch {
       // Issue 1695: in-house agents read the brief, never this feed.
       throw new Error("in-house agents read the regime from the brief, not the dashboard feed");
     }
+    // Every read is public: the one-shot holds no bearer (issue 1913).
+    if (url.host === "api.test" && new Headers(init?.headers).has("authorization")) throw new Error(`the one-shot sent a bearer to ${url.pathname}`);
     if (url.pathname.startsWith("/api/swarm/members/")) return Response.json({ id: "athena", lens: "macro risk" });
     if (url.pathname === ROUTES.swarm.memos) {
       api.calls.memos.push(JSON.parse(String(init?.body)));
@@ -137,15 +139,16 @@ describe("the take prompt is production's persona prompt", () => {
     expect(prompt).not.toMatch(/\d+th percentile/);
   });
 
-  test("the in-house lens and bias table is the one the scenario roster uses", () => {
-    for (const [id, persona] of Object.entries(IN_HOUSE_PERSONAS)) {
-      const member = DEMO_MEMBERS.find((m) => m.memberId === id);
-      expect({ id, lens: member?.lens, bias: member?.bias }).toEqual({ id, lens: persona.lens, bias: persona.bias });
-    }
+  test("issue 1913: the bias is the persona file's; an entry with no persona runs at bias 0", async () => {
+    const { RM_PERSONA: _none, ...noPersona } = ENV;
+    const cfg = readAuthorTakeEnv(noPersona);
+    const context = await readTakeContext(cfg, fakeFetch(newApi([])));
+    expect(context.persona.bias).toBe(0);
+    expect(takePrompt(cfg, context)).not.toContain("leans cautious");
   });
 });
 
-describe("the one-shot refuses a take the judge cannot read, and posts a memo for one it can", () => {
+describe("the one-shot refuses a take the judge cannot read, and never posts a memo itself", () => {
   test("a stub is asked for again, then refused: no memo, no draft", async () => {
     const api = newApi(["Athena thinks it is fine.\nSTANCE: cautious | CONFIDENCE: 0.6", "Still a stub.\nSTANCE: cautious | CONFIDENCE: 0.6"]);
     await expect(authorTakeDraft(ENV, fakeFetch(api))).rejects.toThrow(new RegExp(`at least ${MIN_TAKE_WORDS}`));
@@ -157,30 +160,24 @@ describe("the one-shot refuses a take the judge cannot read, and posts a memo fo
     const api = newApi([`${ENOUGH}\nSTANCE: cautious | CONFIDENCE: 0.6`]);
     const draft = await authorTakeDraft(ENV, fakeFetch(api));
     expect(api.calls.model).toBe(1);
-    expect(draft).toMatchObject({ memberId: "athena", stance: "cautious", confidence: 0.6, memoUrl: "https://example.test/memo/1" });
+    expect(draft).toMatchObject({ memberId: "athena", stance: "cautious", confidence: 0.6 });
   });
 
   test("a stub is re-sampled, and the second, readable sample is published", async () => {
     const api = newApi(["**REGIME**\n- only this\n\nSTANCE: cautious | CONFIDENCE: 0.6", GOOD_SUBJECT]);
     const draft = await authorTakeDraft(ENV, fakeFetch(api));
     expect(api.calls.model).toBe(2);
-    expect(draft).toMatchObject({ memberId: "athena", subjectId: "woon", stance: "cautious", confidence: 0.6, memoUrl: "https://example.test/memo/1" });
+    expect(draft).toMatchObject({ memberId: "athena", subjectId: "woon", stance: "cautious", confidence: 0.6 });
   });
 
-  test("a good take posts its body as the member's memo and carries the memo url", async () => {
+  test("issue 1913: a good take is printed with no memo url — the long-running participant posts the memo", async () => {
     const api = newApi([GOOD_SUBJECT]);
     const draft = await authorTakeDraft(ENV, fakeFetch(api));
-    expect(api.calls.memos).toEqual([{ sessionId: "s-1", title: "Athena's analysis of woon", body: draft.body }]);
-    expect(draft.memoUrl).toBe("https://example.test/memo/1");
+    expect(api.calls.memos).toEqual([]);
+    expect(draft).not.toHaveProperty("memoUrl");
     expect(String(draft.body)).toContain("**SUBJECT**");
     expect(String(draft.body)).not.toContain("STANCE:");
     expect(draft).not.toHaveProperty("weights");
-  });
-
-  test("a memo that cannot be posted fails the take", async () => {
-    const api = newApi([GOOD_SUBJECT]);
-    api.memoStatus = 500;
-    await expect(authorTakeDraft(ENV, fakeFetch(api))).rejects.toThrow(/memos failed with HTTP 500/);
   });
 
   test("a bucket_weights take carries exactly the four weights, and one without them is refused", async () => {
@@ -201,11 +198,10 @@ describe("the one-shot refuses a take the judge cannot read, and posts a memo fo
     expect(api.calls.model).toBe(1);
   });
 
-  test("cygnus keeps production's provenance footnote on the stored body and the memo; no other member gets it", async () => {
+  test("cygnus keeps production's provenance footnote on the stored body; no other member gets it", async () => {
     const api = newApi([GOOD_SUBJECT]);
     const draft = await authorTakeDraft({ ...ENV, RM_MEMBER_ID: "cygnus", RM_MEMBER_NAME: "Cygnus" }, fakeFetch(api));
     expect(String(draft.body)).toEndWith("_Provenance: RM classifier: composite 0.412 → neutral_");
-    expect(api.calls.memos[0]?.body).toBe(draft.body);
     const other = await authorTakeDraft(ENV, fakeFetch(newApi([GOOD_SUBJECT])));
     expect(String(other.body)).not.toContain("Provenance");
   });

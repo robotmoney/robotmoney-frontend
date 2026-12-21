@@ -225,7 +225,7 @@ export const ROUTES = {
     claimToken: "/api/swarm/token-claim", // POST — first valid key proof returns the sole bearer token
     register: "/api/swarm/register", // POST (privileged) — apply+activate shortcut for demo/E2E
     regime: "/api/swarm/regime", // POST (analytics-provider bearer) — provider SUBMITS computed snapshots ({ snapshots }); never a server-side recompute
-    submit: "/api/swarm/submit", // POST (member bearer, ed25519-signed)
+    submit: "/api/swarm/submit", // POST (member bearer, ed25519-signed) — optional unsigned `usage` beside the signed take (SwarmTakeUsage, issue 1913)
     submitDryRun: "/api/swarm/submit/dry-run", // POST (member bearer): every submit check, the signature included, and nothing written (RM-178)
 
     // ── The scheduler's stream (issue #1026 W4.4, system-scheduler-spec.md §6.3)
@@ -270,8 +270,9 @@ export const ROUTES = {
       judgeSubscribe: "/api/swarm/participants/judge/subscribe", // GET (judge bearer) → text/event-stream: pending | keepalive
       // POST (judge bearer) { sessionId, opinion, model, promptHash,
       // inputsDigest, nonce, signature, usage? } — `usage` is the model call's
-      // spend { inputTokens?, outputTokens?, totalTokens?, costUsd? } (D55
-      // decision 3), outside the signed bytes.
+      // spend { inputTokens?, outputTokens?, totalTokens?, costUsd?, wallMs?,
+      // toolCalls?, personaVersion?, fetchLog? } (D55 decision 3, issue 1913),
+      // outside the signed bytes.
       judgement: "/api/swarm/participants/judgement",
       // POST (judge bearer) { sessionId, reason, detail?, attempt? } — a judge
       // reporting that one attempt submitted nothing, by its D-A7 name. It
@@ -281,7 +282,9 @@ export const ROUTES = {
       // (issue 1495): role, active key fingerprint, last take, consecutive
       // missed sessions, its most recent refusals with reason codes, and for a
       // judge its recent judgements each marked on_time, after_deadline,
-      // late_evidence or drawn. `?member=<id>` must be the bearer's own id.
+      // late_evidence or drawn, and `usageToday` { day, totalTokens }: the
+      // tokens its takes and judgements recorded this UTC day (issue 1913).
+      // `?member=<id>` must be the bearer's own id.
       health: "/api/swarm/participants/health",
     },
 

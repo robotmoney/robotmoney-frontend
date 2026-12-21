@@ -27,11 +27,17 @@
 // arm asserts its D-A7 NAME — the thing an operator acts on — and that NO POST
 // was made, because an implementation that submitted a placeholder AND
 // reported a refusal would pass a weaker assertion.
+import { egressRunToken } from "../../agent/participant/egress-proxy.ts";
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { HarnessRunResult } from "../../agent/participant/agent-harness.ts";
 import { canonicalizeJudgement, ROUTES } from "@robotmoney/contract";
 import {
   judgeOne,
+  judgePromptFor,
+  judgePromptHash,
   JudgeClientConfigError,
   readJudgeClientConfig,
   readPendingFrames,
@@ -662,5 +668,111 @@ describe("a refused judgement is retried until the deadline (#1117)", () => {
     });
     expect(asked).toBe(1);
     expect(h.calls.filter((c) => c.path === ROUTES.swarm.participants.judgement)).toHaveLength(0);
+  });
+});
+
+// ── ISSUE 1913: A JUDGE SEAT'S OWN MODEL, ITS JUDGE BLOCK AND ITS USAGE ────
+describe("issue 1913: a judge seat's own model, its judge block and its usage record", () => {
+  const persona = (judgeBlock?: string) => ({ handle: "j1", version: 2, role: "judge", ...(judgeBlock === undefined ? {} : { judgeBlock }) }) as unknown as JudgeClientConfig["persona"];
+  const harnessResult = (toolCalls: number) => async (): Promise<HarnessRunResult> => ({
+    status: "ok",
+    exitCode: 0,
+    stderr: "",
+    durationMs: 4_321,
+    report: { toolCalls, inputTokens: 2_000, outputTokens: 500, totalTokens: 2_500, costUsd: 0.004, steps: 3, texts: [ANSWER] },
+  });
+
+  test("a judge entry with an eligible non-pinned model calls THAT model on the acceptance path and submits it as the model", async () => {
+    const asked: string[] = [];
+    const { calls, impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
+    const outcome = await judgeOne({ ...CONFIG, seatModel: "kimi-k2.7-code" }, PENDING, {
+      fetchImpl: impl,
+      runJudgeImpl: async (run) => {
+        asked.push(run.model);
+        return { kind: "ok", body: ANSWER };
+      },
+    });
+    expect(outcome.kind).toBe("submitted");
+    expect(asked).toEqual(["kimi-k2.7-code"]);
+    expect((calls.find((c) => c.method === "POST")!.body as { model: string }).model).toBe("kimi-k2.7-code");
+  });
+
+  test("a seat model not verified for tool calling is refused, even on the development path", async () => {
+    const { impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
+    for (const modelPath of [{}, { path: "development" as const }]) {
+      const outcome = await judgeOne({ ...CONFIG, seatModel: "kimi-k3" }, PENDING, { fetchImpl: impl, modelPath, runJudgeImpl: async () => ({ kind: "ok", body: ANSWER }) });
+      expect(outcome).toMatchObject({ kind: "refused", reason: "model_disallowed" });
+    }
+  });
+
+  test("a judge with no entry model is still refused anything but the pinned model on the acceptance path", async () => {
+    const { impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
+    const outcome = await judgeOne(CONFIG, { ...PENDING, model: "kimi-k2.7-code" }, { fetchImpl: impl, runJudgeImpl: async () => ({ kind: "ok", body: ANSWER }) });
+    expect(outcome).toMatchObject({ kind: "refused", reason: "model_disallowed" });
+  });
+
+  test("a judge with a judge block submits sha256(template, then the block); one without submits JUDGE_PROMPT_HASH", async () => {
+    const block = "You are J1. Weigh evidence of drawdown risk above all.";
+    expect(judgePromptHash(block)).toBe(createHash("sha256").update(`${JUDGE_PROMPT_TEMPLATE}\n\n${block}`, "utf8").digest("hex"));
+    expect(judgePromptHash(undefined)).toBe(JUDGE_PROMPT_HASH);
+    expect(judgePromptHash(block)).not.toBe(JUDGE_PROMPT_HASH);
+
+    const withBlock = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
+    const prompts: string[] = [];
+    await judgeOne({ ...CONFIG, persona: persona(block), skillsPath: "/skills" }, PENDING, {
+      fetchImpl: withBlock.impl,
+      runHarnessImpl: async (opts) => {
+        prompts.push(readFileSync(join(opts.workspace, "prompt.txt"), "utf8"));
+        return harnessResult(2)();
+      },
+    });
+    const sent = withBlock.calls.find((c) => c.method === "POST")!.body as { promptHash: string };
+    expect(sent.promptHash).toBe(judgePromptHash(block));
+    expect(prompts[0]).toContain(block);
+    expect(prompts[0]).toBe(judgePromptFor(INPUT, block));
+
+    const plain = await judgeWith({ kind: "ok", body: ANSWER });
+    expect((plain.posts[0]!.body as { promptHash: string }).promptHash).toBe(JUDGE_PROMPT_HASH);
+  });
+
+  test("a persona judge sends model, tokens, toolCalls, wallMs, personaVersion and fetchLog with its judgement", async () => {
+    const realFetch = globalThis.fetch;
+    const fetchLogRuns: string[] = [];
+    globalThis.fetch = (async (input: any) => {
+      const url = new URL(String(input));
+      fetchLogRuns.push(url.searchParams.get("run") ?? "");
+      return Response.json({ urls: ["http://api:8787/api/swarm/sessions/s-1/takes"], refused: [] });
+    }) as typeof fetch;
+    try {
+      const { calls, impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
+      const proxies: string[] = [];
+      const outcome = await judgeOne(
+        { ...CONFIG, seatModel: "claude-sonnet-5", persona: persona("block"), skillsPath: "/skills", egress: { url: "http://egress-proxy:3128", token: "tok-0123456789" } },
+        PENDING,
+        {
+          fetchImpl: impl,
+          runHarnessImpl: async (opts) => {
+            proxies.push(String(opts.passEnv?.HTTPS_PROXY));
+            return harnessResult(3)();
+          },
+        },
+      );
+      expect(outcome.kind).toBe("submitted");
+      const body = calls.find((c) => c.method === "POST")!.body as { model: string; usage: Record<string, unknown> };
+      expect(body.model).toBe("claude-sonnet-5");
+      expect(body.usage).toMatchObject({ inputTokens: 2_000, outputTokens: 500, totalTokens: 2_500, toolCalls: 3, wallMs: 4_321, personaVersion: 2, fetchLog: ["http://api:8787/api/swarm/sessions/s-1/takes"] });
+      // The log read was this run's own.
+      expect(proxies[0]).toBe(`http://run-${fetchLogRuns[0]}:${egressRunToken("tok-0123456789", fetchLogRuns[0]!)}@egress-proxy:3128`);
+      expect(proxies[0]).not.toContain("tok-0123456789");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  test("a persona judge's harness run that made no tool call submits nothing", async () => {
+    const { calls, impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
+    const outcome = await judgeOne({ ...CONFIG, persona: persona("block"), skillsPath: "/skills" }, PENDING, { fetchImpl: impl, runHarnessImpl: harnessResult(0) });
+    expect(outcome.kind).toBe("refused");
+    expect(calls.filter((c) => c.method === "POST")).toEqual([]);
   });
 });

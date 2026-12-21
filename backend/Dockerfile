@@ -74,5 +74,34 @@ COPY scripts/agent/participant/ /app/scripts/agent/participant/
 COPY scripts/lib/db-credential-keys.ts /app/scripts/lib/db-credential-keys.ts
 RUN ln -s . /app/backend
 
+# HOUSE SEATS (issue 1913, house swarm seats spec §§2, 4, 13). A seat's persona
+# file, the model registry its entry's model is checked against at boot (pure
+# data, no secret), and OpenCode, the agent harness a persona with optimizers or
+# a judge block runs. OpenCode is the member-agent image's exact pinned release
+# and checksum (scripts/lib/member-agent/Dockerfile; bump both together): the
+# build FAILS when the downloaded archive's sha256 differs. `--checksum` makes
+# the pinned sum the layer's cache key: a rebuild with the layer cached never
+# re-fetches the archive, so a boot's build does no network fetch and writes no
+# new content once the image exists. Without it BuildKit fetched the URL on
+# every build.
+COPY scripts/agent/personas/ /app/scripts/agent/personas/
+COPY scripts/lib/model-registry.ts /app/scripts/lib/model-registry.ts
+ARG OPENCODE_VERSION=1.18.1
+ARG OPENCODE_LINUX_X64_SHA256=9ecce27cf529ade5f177fab478b4876b5c31d9ddc8216b994816acf192159511
+ADD --checksum=sha256:${OPENCODE_LINUX_X64_SHA256} https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-x64.tar.gz /tmp/opencode.tar.gz
+RUN echo "${OPENCODE_LINUX_X64_SHA256}  /tmp/opencode.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/opencode.tar.gz -C /usr/local/bin \
+    && rm /tmp/opencode.tar.gz \
+    && opencode --version
+
+# THE RUN USER (issue 1913, house swarm seats spec §5.4). The participant runs
+# as root and holds the member's bearer, signing key and egress token in its
+# env. Every one-shot it starts (the take shim, the agent harness, OpenCode and
+# the agent's own tools) runs as this unprivileged user instead
+# (scripts/agent/participant/run-as.ts, SEAT_RUN_UID): Linux refuses a process
+# of another uid the participant's /proc environ, its memory and ptrace.
+RUN groupadd --gid 10001 seatrun \
+    && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin seatrun
+
 # Overridden by compose command (api vs worker vs system-scheduler vs participant).
 CMD ["bun", "run", "src/api/index.ts"]

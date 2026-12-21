@@ -185,6 +185,7 @@ const NOT_IN_PRODUCTION = [
   "0147_vintage_members_drop_version_fkeys.sql",
   "0148_model_portfolio_subject_text.sql",
   "0149_swarm_judge_scores_and_weighted_consensus.sql",
+  "0150_house_seat_in_house_and_take_usage.sql",
 ] as const;
 
 useCleanDatabase(import.meta.file);
