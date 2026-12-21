@@ -4,7 +4,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { configureHttp, fetchJson, fetchText, type FetchRecord } from "../src/extract/http.ts";
-import { fetchFred, parseFredCsv } from "../src/extract/fred.ts";
+import { fetchFred, fredUrl, parseFredCsv } from "../src/extract/fred.ts";
 import { fetchYahoo, fetchYahooClose, parseYahooClose } from "../src/extract/yahoo.ts";
 import { fetchEdgarMonthCount } from "../src/extract/edgar.ts";
 import { createFetchMemo, fetchAll, fetchOne, mergeRatioSeries, mergeYahooPlans, registryYahooPlan, type AcquisitionMeta } from "../src/extract/sources.ts";
@@ -50,8 +50,37 @@ test("fetchFred and fetchYahoo turn real recorded response bodies into the commi
   expect(JSON.parse(yahooBody).chart.result[0].timestamp.length).toBe(expected.yahoo.points.length + 1); // one null bar dropped
   expect(expected.fred.points.length).toBeGreaterThan(15);
   expect(urls).toHaveLength(2);
-  expect(urls[0]).toContain("fredgraph.csv?id=T10Y2Y");
+  expect(urls[0]).toContain("alfredgraph.csv?id=T10Y2Y");
   expect(urls[1]).toContain("/v8/finance/chart/%5EVIX");
+});
+
+// Issue 1927: since 2026-12-19 fred.stlouisfed.org/graph/fredgraph.csv answers
+// automated clients 403 Forbidden. fetchFred reads the series' latest vintage
+// from ALFRED instead. fixtures/extract/alfred-T10Y2Y.csv is a real
+// alfredgraph.csv body, captured 2026-12-21 with the fetcher's own user-agent
+// and accept headers (2026-11-02..2026-12-18; header `T10Y2Y_20261221`; the
+// 2026-11-11 and 2026-11-26 holidays are empty values).
+const alfredBody = await Bun.file(join(FIX, "alfred-T10Y2Y.csv")).text();
+
+test("issue 1927: fetchFred requests ALFRED's latest-vintage CSV, never fredgraph.csv, with the fetcher's headers, and parses the recorded body", async () => {
+  const requests: { url: string; headers: Record<string, string> }[] = [];
+  configureHttp({
+    fetch: (async (input: string, init?: RequestInit) => {
+      requests.push({ url: String(input), headers: { ...(init?.headers as Record<string, string>) } });
+      return new Response(alfredBody, { headers: { "content-type": "application/csv" } });
+    }) as unknown as typeof fetch,
+  });
+  const points = await fetchFred("T10Y2Y", 15000, "2026-11-02");
+  expect(requests).toEqual([{
+    url: "https://alfred.stlouisfed.org/graph/alfredgraph.csv?id=T10Y2Y&cosd=2026-11-02",
+    headers: { "user-agent": "robotmoney-regime/1.0", accept: "text/csv,text/plain,*/*" },
+  }]);
+  expect(fredUrl("T10Y2Y")).toBe("https://alfred.stlouisfed.org/graph/alfredgraph.csv?id=T10Y2Y&cosd=2010-01-01");
+  expect(alfredBody.split("\n")[0]).toBe("observation_date,T10Y2Y_20261221");
+  expect(points).toHaveLength(alfredBody.trimEnd().split("\n").length - 1 - 2); // header and two empty-value holidays dropped
+  expect(points[0]).toEqual({ date: "2026-11-02", value: 0.32 });
+  expect(points.at(-1)).toEqual({ date: "2026-12-18", value: 0.17 });
+  expect(points.some((p) => p.date === "2026-11-11" || p.date === "2026-11-26")).toBe(false);
 });
 
 // FRED's HTTP 200 maintenance page (issue #1413): the old parser read its
@@ -128,19 +157,19 @@ test("fetchAll calls the acquire hook once per indicator with the ledger metadat
 // fredgraph.csv body (2026-10-20..2026-11-17; 2026-11-11 is empty, a holiday).
 const baa10yBody = await Bun.file(join(FIX, "fred-BAA10Y.csv")).text();
 
-test("issue 1653: fetchAll with its default list requests fredgraph.csv?id=BAA10Y and returns its points under BAA10Y", async () => {
+test("issue 1653: fetchAll with its default list requests alfredgraph.csv?id=BAA10Y and returns its points under BAA10Y", async () => {
   const urls: string[] = [];
   configureHttp({
     fetch: (async (input: string) => {
       const url = String(input);
       urls.push(url);
-      if (url.includes("fredgraph.csv?id=BAA10Y&")) return new Response(baa10yBody, { headers: { "content-type": "text/csv" } });
+      if (url.includes("alfredgraph.csv?id=BAA10Y&")) return new Response(baa10yBody, { headers: { "content-type": "text/csv" } });
       throw new Error("offline");
     }) as unknown as typeof fetch,
   });
   const logs = { error: [] as string[], warn: [] as string[] };
   const out = await fetchAll({ logger: { log() {}, error: (m) => logs.error.push(m), warn: (m) => logs.warn.push(m) } });
-  expect(urls.filter((u) => u.includes("id=BAA10Y"))).toEqual(["https://fred.stlouisfed.org/graph/fredgraph.csv?id=BAA10Y&cosd=2010-01-01"]);
+  expect(urls.filter((u) => u.includes("id=BAA10Y"))).toEqual(["https://alfred.stlouisfed.org/graph/alfredgraph.csv?id=BAA10Y&cosd=2010-01-01"]);
   const points = out.BAA10Y!;
   expect(points).toHaveLength(20);
   expect(points[0]).toEqual({ date: "2026-10-20", value: 1.44 });

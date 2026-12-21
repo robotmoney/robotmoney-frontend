@@ -346,10 +346,10 @@
   },
   {
     "id": "external-fred-series-http-error",
-    "match": "^\\[extract\\] fetch \\S+ \\(fred\\) FAILED: (404 Not Found|5[0-9][0-9] [A-Za-z ]+) for https://fred\\.stlouisfed\\.org/graph/fredgraph\\.csv\\?id=[A-Z0-9_]+&cosd=\\d{4}-\\d{2}-\\d{2}$",
+    "match": "^\\[extract\\] fetch \\S+ \\(fred\\) FAILED: (404 Not Found|429 Too Many Requests|5[0-9][0-9] [A-Za-z ]+) for https://(fred\\.stlouisfed\\.org/graph/fredgraph|alfred\\.stlouisfed\\.org/graph/alfredgraph)\\.csv\\?id=[A-Z0-9_]+&cosd=\\d{4}-\\d{2}-\\d{2}$",
     "source": "analytics-producer",
     "class": "external",
-    "reason": "FRED answering a series download with a 404 or a 5xx. backend/src/analytics/access/data-source.ts safe() drops only that series for the run and the extractor keeps its persisted real floor, as with external-fred-series-timeout. Seen on production between 2026-11-26 and 2026-11-27: DFII10, MTSDS133FMS and T10Y2Y each 404 on 2 of about 13 ticks, and the same URLs answered 200 again (issue 1754). Held to the analytics-producer, to the fredgraph.csv URL shape and to 404 and 5xx: a 400 or 403 says the request is wrong and stays unclassified."
+    "reason": "FRED answering a series download with a 404 or a 5xx. backend/src/analytics/access/data-source.ts safe() drops only that series for the run and the extractor keeps its persisted real floor, as with external-fred-series-timeout. Seen on production between 2026-11-26 and 2026-11-27: DFII10, MTSDS133FMS and T10Y2Y each 404 on 2 of about 13 ticks, and the same URLs answered 200 again (issue 1754). Issue 1927 moved the series download to ALFRED's latest-vintage alfredgraph.csv, because fredgraph.csv answers automated clients 403 since 2026-12-19; both URL shapes match so a log from either side of that release is read. A 429 is FRED throttling and is handled the same way. Held to the analytics-producer, to those two URL shapes and to 404, 429 and 5xx: a 400 or 403 says the request is wrong and stays unclassified, because a classified 403 would have hidden issue 1927's refusal while ten series went stale."
   },
   {
     "id": "external-shiller-multpl-unreachable",

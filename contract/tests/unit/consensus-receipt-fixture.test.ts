@@ -727,9 +727,31 @@ describe("Project Fusion consensus-receipt shared fixture", () => {
     for (const receipt of [valid, validNoWeights, escaping]) {
       const r = receipt.judge.release_safety;
       expect(r.thinly_supported).toBe(r.take_count < r.min_takes);
-      expect(r.release).toBe(r.thinly_supported || r.concerns.length > 0 ? "hold" : "safe");
+      if (r.thinly_supported) expect(r.release).toBe("hold");
       expect(r.take_count).toBe(receipt.quorum.submitted);
     }
+  });
+
+  test("D101 under 1.0 (issue 1885): a drawn safe with concerns verifies, a thin safe does not", () => {
+    // Session ef458289's shape: the drawn judge said `safe` and listed a concern
+    // at or above min_takes. The old 1.0 rule recomputed `hold` and refused it.
+    const drawnSafe = structuredClone(valid);
+    drawnSafe.judge.release_safety.concerns = ["One analyst's sources could not be checked."];
+    expect(drawnSafe.judge.release_safety.release).toBe("safe");
+    expect(receiptSemanticErrors(drawnSafe, spec)).toEqual([]);
+    const drawnHold = structuredClone(drawnSafe);
+    drawnHold.judge.release_safety.release = "hold";
+    expect(receiptSemanticErrors(drawnHold, spec)).toEqual([]);
+
+    // Thin support still overrides: below min_takes the release must be hold.
+    const thin = structuredClone(valid);
+    thin.judge.release_safety.min_takes = thin.judge.release_safety.take_count + 1;
+    thin.judge.release_safety.thinly_supported = true;
+    thin.judge.release_safety.concerns = ["Thin support."];
+    const thinErrors = receiptSemanticErrors(thin, spec);
+    expect(thinErrors).toContain("release_safety: a thin session must be a hold");
+    thin.judge.release_safety.release = "hold";
+    expect(receiptSemanticErrors(thin, spec)).toEqual([]);
   });
 
   // ── the canonicalizer refuses rather than emits ───────────────────────────

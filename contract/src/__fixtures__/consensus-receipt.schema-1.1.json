@@ -222,7 +222,7 @@
     },
     "no_portfolio": {
       "type": "boolean",
-      "description": "True when every scoring judge's take weights sum to 0: no result is published and the session is a hold."
+      "description": "True when every scoring judge's take weights sum to 0: no result is published and the session is a hold. False when no take carries a vector (a position_actions subject): there is no portfolio to miss, so it is not a hold."
     },
     "plain_mean": {
       "type": "array",

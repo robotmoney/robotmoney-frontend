@@ -51,7 +51,7 @@ import { classify, inventory, inventoryVerdict, renderInventory, validateRules, 
 import { containerLogs, dbQuery, projectContainers, sh, type ContainerState } from "./lib/gate/io.ts";
 import { DEFAULT_STUCK_AFTER_MIN, evaluateContainers, evaluateJudgeConfig, evaluateParticipants, evaluateSessions, logWindowStart, stackStartMs, type CheckRecord, type SessionRow } from "./lib/gate/grade.ts";
 import { resolveGateStack } from "./lib/gate/stack.ts";
-import { CLASSIFICATIONS_PATH, JUDGED_COLUMN_SQL, toSessionRow } from "./twin-gate.ts";
+import { CLASSIFICATIONS_PATH, JUDGED_COLUMN_SQL, RECEIPT_REFUSAL_COLUMN_SQL, toSessionRow } from "./twin-gate.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const NAME = "prod:gate";
@@ -151,6 +151,7 @@ export function sessionsQuery(since: string): string {
             (SELECT count(DISTINCT r.member_id) FROM swarm_recommendations r WHERE r.session_id = s.id)::text AS takes,
             ${JUDGED_COLUMN_SQL},
             EXISTS (SELECT 1 FROM swarm_consensus_receipts r WHERE r.session_id = s.id) AS receipt,
+            ${RECEIPT_REFUSAL_COLUMN_SQL},
             (s.swarm_recommendation -> 'held') IS NOT NULL AS held
        FROM swarm_sessions s
       WHERE s.published_at >= '${since}'::timestamptz OR s.state NOT IN ('published', 'cancelled')
