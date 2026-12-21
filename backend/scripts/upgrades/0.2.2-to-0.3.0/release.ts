@@ -92,6 +92,10 @@ export const THIS_RELEASE_MIGRATIONS = [
   // same reason as 0061: the v0.2.2 baseline would otherwise replay it before
   // 0039.
   "0149_swarm_judge_scores_and_weighted_consensus.sql",
+  // 0150 (issue 1913): alters swarm_session_judgements, created by 0039 above.
+  // Declared here for the same reason as 0061: the v0.2.2 baseline would
+  // otherwise replay it before 0039.
+  "0150_house_seat_in_house_and_take_usage.sql",
 ] as const;
 
 /**
