@@ -204,8 +204,9 @@ proxy that allows:
 - the API host, GET only, on the routes of §5.1 and the rules of §5.2;
 - the inference provider's host;
 - the SDK's source hosts: `query2.finance.yahoo.com`
-  (`packages/analyst-sdk/src/extract/yahoo.ts:76`), `fred.stlouisfed.org` and
-  `alfred.stlouisfed.org` (`extract/fred.ts:23,66`).
+  (`packages/analyst-sdk/src/extract/yahoo.ts:76`) and `alfred.stlouisfed.org`
+  (`extract/fred.ts:29`), which serves every FRED series since
+  `fred.stlouisfed.org` refuses automated clients (issue 1927).
 
 The proxy logs every URL each run fetched, for check 8 (§9). The
 participant's own submit and memo calls use the same proxy under its own rule.
