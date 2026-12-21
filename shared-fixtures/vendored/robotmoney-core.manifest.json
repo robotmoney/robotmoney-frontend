@@ -9,8 +9,11 @@
   "frontend_only_not_shared": [
     "consensus-receipt.assembler-input.json",
     "consensus-receipt.bps-conversion.conformance.json",
-    "consensus-receipt.refused-variants.json"
+    "consensus-receipt.refused-variants.json",
+    "consensus-receipt.schema-1.1.json",
+    "consensus-receipt.valid-1.1.json"
   ],
+  "frontend_only_not_shared_note": "consensus-receipt.schema-1.1.json and consensus-receipt.valid-1.1.json are receipt schema 1.1 (issue 1839, D104). The frontend is ahead: robotmoney-core has no 1.1 at the pinned commit. When core adopts receipt schema 1.1 with byte-identical copies, move both out of this list and re-vendor them into files[].",
   "core_only_not_shared": [
     "consensus-receipt.anchor-digest.json",
     "consensus-receipt.legacy-weights.json",

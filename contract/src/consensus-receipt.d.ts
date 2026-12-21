@@ -49,6 +49,32 @@ export interface ConsensusReceiptAnalystSignature {
   revision: number;
 }
 
+/** One take under one judge in a 1.1 receipt; integers in units of 1e-8. */
+export interface ConsensusReceiptScoredTake {
+  member_id: string;
+  confidence_e8: number;
+  reputation_before_e8: number;
+  take_weight_e8: number;
+}
+
+/** One on-time judge in a 1.1 receipt. `portfolio_bps` is absent when its take weights sum to 0. */
+export interface ConsensusReceiptScoring {
+  judgement_id: number;
+  member_id: string;
+  scored: boolean;
+  takes: ConsensusReceiptScoredTake[];
+  portfolio_bps?: ConsensusReceiptBucketWeight[];
+}
+
+/** Schema 1.1 (issue 1839, D104): 1.0 plus the reputation-weighted result. `weights` is the published result. */
+export interface ConsensusReceipt11 extends Omit<ConsensusReceipt, "schema_version"> {
+  schema_version: "1.1";
+  consensus_rule: "reputation-weighted-v1" | "plain-mean-v1";
+  no_portfolio: boolean;
+  plain_mean?: ConsensusReceiptBucketWeight[];
+  scoring: ConsensusReceiptScoring[];
+}
+
 export interface ConsensusReceipt {
   schema_version: "1.0";
   session_id: string;
@@ -83,6 +109,7 @@ export interface ConsensusReceiptCanonicalizationSpec {
 
 export const RECEIPT_DOMAIN_SEPARATOR: string;
 export const RECEIPT_SCHEMA_VERSION: string;
+export const RECEIPT_SCHEMA_VERSION_1_1: "1.1";
 export const RECEIPT_TRAILING_NEWLINE: boolean;
 export const RECEIPT_STANCE_KEYS: readonly string[];
 /** The published spec's bucket list (the pre-Hard-Assets list); past receipts verify against it. */
@@ -137,9 +164,9 @@ export function bucketSharesToBps(
   shares: ReadonlyMap<string, number> | Readonly<Record<string, number>>,
   bucketOrder: readonly string[],
 ): ConsensusReceiptBucketWeight[];
-/** Omit `spec` for the pin; a supplied spec must be complete or it is refused. */
+/** Omit `spec` for the pin of the receipt's own version (1.0 or 1.1); a supplied spec must be complete or it is refused. */
 export function canonicalizeReceipt(
-  receipt: ConsensusReceipt,
+  receipt: ConsensusReceipt | ConsensusReceipt11,
   spec?: ConsensusReceiptCanonicalizationSpec,
 ): string;
 export function validateReceipt(
@@ -149,9 +176,9 @@ export function validateReceipt(
   path?: string,
   errors?: string[],
 ): string[];
-/** Omit `spec` for the pin; a supplied spec must be complete or it is refused. */
+/** Omit `spec` for the pin of the receipt's own version (1.0 or 1.1); a supplied spec must be complete or it is refused. */
 export function receiptSemanticErrors(
-  receipt: ConsensusReceipt,
+  receipt: ConsensusReceipt | ConsensusReceipt11,
   spec?: ConsensusReceiptCanonicalizationSpec,
   options?: { frameworkAsOf?: string },
 ): string[];

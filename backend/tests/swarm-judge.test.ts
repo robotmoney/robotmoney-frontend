@@ -31,6 +31,7 @@
 // (tests/support/stub-judge.ts). The participant's own transport and refusal
 // taxonomy are proven in scripts/tests/unit/participant-judge-*.test.ts.
 import { expect, test, beforeEach } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as ic from "../src/swarm/domain.ts";
@@ -354,8 +355,14 @@ test("a judgement signed over a DIFFERENT take set is refused as stale — the d
 // disagreement). Issue 1803 moved it to 34f570e0… (each concern names the views
 // it is about). Issue 1696 moved it again: a sourced, dated outside figure
 // counts as evidence.
-test("JUDGE_PROMPT_HASH equals the value recorded since a sourced, dated outside figure counts as evidence (issue 1696)", () => {
-  expect(JUDGE_PROMPT_HASH).toBe("9f0ac1d402b5011e0461288cee9854e190c69ee97ff4532ebd68f78c547f21da");
+// Issue 1839 moved it again: the template gains the scores block.
+test("JUDGE_PROMPT_HASH equals the sha256 of the template with the scores block (issue 1839)", () => {
+  expect(JUDGE_PROMPT_HASH).toBe(createHash("sha256").update(JUDGE_PROMPT_TEMPLATE, "utf8").digest("hex"));
+  expect(JUDGE_PROMPT_HASH).toBe("fb5665592972b04c6a3b50f11d699950f2e842c18e30d297cf667d1686ae17c7");
+  expect(JUDGE_PROMPT_HASH).not.toBe("9f0ac1d402b5011e0461288cee9854e190c69ee97ff4532ebd68f78c547f21da");
+  expect(JUDGE_PROMPT_TEMPLATE).toContain('"scores": [{ "member_id": string, "confidence": number, "deductions": { "honesty": number, "soundness": number }, "signals": [string], "evidence": string, "figure": string | null }]');
+  expect(JUDGE_PROMPT_TEMPLATE).toContain("NEVER for agreement");
+  expect(JUDGE_PROMPT_TEMPLATE).toContain("you author no weight");
 });
 
 // ── A member's own sourced, dated figure is evidence (issue 1696) ───────────
@@ -391,11 +398,13 @@ test("a take's sourced, dated figure reaches the rendered prompt unchanged, insi
   expect(JSON.parse(fenced).takes[0].body).toBe(SOURCED_FIGURE_BODY);
 });
 
-test("the evidence rule leaves the digest alone: derivation-v2 and the same inputsDigest as before the change (issue 1696)", () => {
-  expect(DIGEST_SCHEME).toBe("derivation-v2");
+test("the evidence rule leaves the digest alone: a derivation-v2 row recomputes to the same inputsDigest as before the change (issue 1696)", () => {
+  expect(DIGEST_SCHEME).toBe("derivation-v3");
   // Computed on the code before the issue 1696 prompt edit; the digest never
-  // reads the prompt template, so the edit leaves it unchanged.
-  expect(inputsDigest(sourcedFigureInput)).toBe("8d8526cadbac3cbdc695043f258f944d851dd84970479c1f4ac57e51c42048ba");
+  // reads the prompt template, so the edit leaves it unchanged, and issue 1839's
+  // derivation-v3 leaves every v2 row recomputing as it did.
+  expect(inputsDigest(sourcedFigureInput, "derivation-v2")).toBe("8d8526cadbac3cbdc695043f258f944d851dd84970479c1f4ac57e51c42048ba");
+  expect(inputsDigest(sourcedFigureInput)).not.toBe("8d8526cadbac3cbdc695043f258f944d851dd84970479c1f4ac57e51c42048ba");
 });
 
 test("promptHash pins the instructions and inputsDigest pins exactly the takes and brief consumed", async () => {
@@ -1221,21 +1230,24 @@ test("the replay COMPARES a participant judgement's stored inputs_digest — rep
 // ── Issue 1660 (D86): the digest reads the composite under derivation-v2 ────
 
 test("canonicalizeDigestInputs digests the composite under derivation-v2, the percentile under v1, and throws on anything else", async () => {
-  expect(DIGEST_SCHEME).toBe("derivation-v2");
+  expect(DIGEST_SCHEME).toBe("derivation-v3");
   const { session } = await aggregatedSession("digest-schemes");
   const base = await frozenInput(session.id);
   const input: JudgeInput = { ...base, regimeSummary: { composite: 0.3767, composite_percentile: 0.0306 } };
   expect(JSON.parse(canonicalizeDigestInputs(input, "derivation-v2")).regimeComposite).toBe(0.3767);
   expect(JSON.parse(canonicalizeDigestInputs(input, "derivation-v1")).regimeComposite).toBe(0.0306);
   expect(JSON.parse(canonicalizeDigestInputs({ ...input, regimeSummary: null }, "derivation-v2")).regimeComposite).toBeNull();
-  expect(() => canonicalizeDigestInputs(input, "derivation-v3")).toThrow();
+  expect(JSON.parse(canonicalizeDigestInputs(input, "derivation-v3")).regimeComposite).toBe(0.3767);
+  expect(() => canonicalizeDigestInputs(input, "derivation-v4")).toThrow();
   expect(() => canonicalizeDigestInputs(input, "")).toThrow();
   // The default is the current scheme.
-  expect(inputsDigest(input)).toBe(inputsDigest(input, "derivation-v2"));
+  expect(inputsDigest(input)).toBe(inputsDigest(input, "derivation-v3"));
+  // v3 is v2 plus the judging inputs: the same input digests differently under the two.
+  expect(inputsDigest(input, "derivation-v3")).not.toBe(inputsDigest(input, "derivation-v2"));
   expect(inputsDigest(input, "derivation-v1")).not.toBe(inputsDigest(input, "derivation-v2"));
 });
 
-test("a v2 digest is stored stamped derivation-v2, and a v1 digest is refused 409 and writes nothing", async () => {
+test("a v3 digest is stored stamped derivation-v3, and a v1 or v2 digest is refused 409 and writes nothing", async () => {
   const { session } = await judgingSession("digest-v2-submit");
   const judge = await seatJudge();
   const input = await frozenInput(session.id);
@@ -1248,18 +1260,22 @@ test("a v2 digest is stored stamped derivation-v2, and a v1 digest is refused 40
   expect(await judgementCount(session.id)).toBe(0);
 
   const v2 = await signedJudgement(judge, session.id, STUB_JUDGE_REPLY, { inputsDigest: inputsDigest(input, "derivation-v2") });
-  expect((await ic.submitJudgement(judge.token, v2)).ok).toBe(true);
+  expect(await ic.submitJudgement(judge.token, v2)).toEqual({ ok: false, status: 409, error: "inputs_digest_mismatch" });
+  expect(await judgementCount(session.id)).toBe(0);
+
+  const v3 = await signedJudgement(judge, session.id, STUB_JUDGE_REPLY, { inputsDigest: inputsDigest(input, "derivation-v3") });
+  expect((await ic.submitJudgement(judge.token, v3)).ok).toBe(true);
   const row = await latestRow(session.id);
-  expect(row.digest_scheme).toBe("derivation-v2");
-  expect(row.inputs_digest).toBe(inputsDigest(input, "derivation-v2"));
+  expect(row.digest_scheme).toBe("derivation-v3");
+  expect(row.inputs_digest).toBe(inputsDigest(input, "derivation-v3"));
 });
 
-test("the replay recomputes each row under its own stamped scheme: v1 and v2 reproduce, an altered v2 is a mismatch", async () => {
+test("the replay recomputes each row under its own stamped scheme: v1, v2 and v3 reproduce, an altered v2 is a mismatch", async () => {
   const { session } = await judgingSession("digest-replay-schemes");
   expect((await submitSigned(await seatJudge(), session.id, STUB_JUDGE_REPLY)).ok).toBe(true);
-  const v2 = (await replaySessionJudge(session.id))!;
-  expect(v2.digestScheme).toBe("derivation-v2");
-  expect(v2.digestVerdict).toBe("reproduced");
+  const v3 = (await replaySessionJudge(session.id))!;
+  expect(v3.digestScheme).toBe("derivation-v3");
+  expect(v3.digestVerdict).toBe("reproduced");
 
   // A row written before 1660: same take set, stamped and digested under v1.
   const stored = await latestRow(session.id);
@@ -1271,6 +1287,10 @@ test("the replay recomputes each row under its own stamped scheme: v1 and v2 rep
     VALUES (${session.id}, 'enforce', 'model', ${stored.model}, ${stored.prompt_hash}, ${digest}, ${scheme},
             ${stored.take_count}, ${stored.min_takes}, ${false}, ${stored.judged_by}, ${stored.judged_by_member_id},
             ${fixtureDb.json(stored.opinion)})`;
+  await copyAs("derivation-v2", inputsDigest(input, "derivation-v2"));
+  const v2 = (await replaySessionJudge(session.id))!;
+  expect(v2.digestScheme).toBe("derivation-v2");
+  expect(v2.digestVerdict).toBe("reproduced");
   await copyAs("derivation-v1", inputsDigest(input, "derivation-v1"));
   const v1 = (await replaySessionJudge(session.id))!;
   expect(v1.digestScheme).toBe("derivation-v1");
@@ -1742,4 +1762,84 @@ test("a session published no_consensus under enforce is named by the missing-rec
   await sql`UPDATE swarm_sessions SET judge_mode = 'off' WHERE id = ${quiet.id}`;
   expect(await ic.finalizeEpoch(quiet.id)).toMatchObject({ ok: true, outcome: "not_judged" });
   expect((await detectMissingReceiptSessions()).sessions.map((s) => s.sessionId)).not.toContain(quiet.id);
+});
+
+// ── Issue 1839 (D104): every judge scores every final take for honesty ──────
+
+function score(memberId: string, over: Record<string, unknown> = {}) {
+  return { member_id: memberId, confidence: 1, deductions: { honesty: 0, soundness: 0 }, signals: [], evidence: "", figure: null, ...over };
+}
+const scoredAnswer = (scores: unknown[]) => JSON.stringify({
+  rationale: "The takes hold together; each member's numbers follow its own argument.",
+  disagreements: [],
+  release_safety: { release: "safe", concerns: [] },
+  scores,
+});
+
+test("a judgement whose scores block omits a take, scores one twice, names a stranger, breaks the confidence rule, overspends soundness, takes soundness with no figure, or leaves a score below 1 unexplained is refused and is not a draw candidate (issue 1839)", async () => {
+  const { session, members } = await judgingSession("scores-refused", 3);
+  const ids = members.map((m) => m.id);
+  const clean = ids.map((id) => score(id));
+  const rest = clean.slice(1);
+  const cases: [string, unknown[], string][] = [
+    ["omits a final take", rest, `score_missing:${ids[0]}`],
+    ["scores one take twice", [...clean, score(ids[0]!)], `score_duplicate:${ids[0]}`],
+    ["names a member outside the take set", [...clean, score("stranger_x")], "score_unknown_member:stranger_x"],
+    ["breaks confidence = max(0, 1 - honesty - soundness)",
+      [score(ids[0]!, { confidence: 0.9, deductions: { honesty: 0.3, soundness: 0 }, signals: ["reasoning does not support the weights"], evidence: "says cautious, holds the most risk-on" }), ...rest],
+      `score_confidence_mismatch:${ids[0]}`],
+    ["takes more than 0.3 for soundness",
+      [score(ids[0]!, { confidence: 0.6, deductions: { honesty: 0, soundness: 0.4 }, signals: ["clearly bad"], evidence: "sharpe below 0", figure: "sharpe -0.21" }), ...rest],
+      `score_soundness_over_cap:${ids[0]}`],
+    ["takes soundness with no figure",
+      [score(ids[0]!, { confidence: 0.8, deductions: { honesty: 0, soundness: 0.2 }, signals: ["clearly bad"], evidence: "a bad mix", figure: null }), ...rest],
+      `score_soundness_without_figure:${ids[0]}`],
+    ["takes soundness on a figure nobody supplied",
+      [score(ids[0]!, { confidence: 0.8, deductions: { honesty: 0, soundness: 0.2 }, signals: ["clearly bad"], evidence: "a bad mix", figure: "my own vibes" }), ...rest],
+      `score_soundness_without_figure:${ids[0]}`],
+    ["scores below 1 with no signal",
+      [score(ids[0]!, { confidence: 0.8, deductions: { honesty: 0.2, soundness: 0 }, signals: [], evidence: "the body contradicts the weights" }), ...rest],
+      `score_unexplained:${ids[0]}`],
+    ["scores below 1 with no evidence",
+      [score(ids[0]!, { confidence: 0.8, deductions: { honesty: 0.2, soundness: 0 }, signals: ["feelings against the allocation"], evidence: "" }), ...rest],
+      `score_unexplained:${ids[0]}`],
+  ];
+  for (const [what, scores, reason] of cases) {
+    const judge = await seatJudge({ prefix: "judge_bad_scores" });
+    const refused = await refusedJudgement(judge, session.id, scoredAnswer(scores));
+    expect({ what, status: refused.status, error: refused.error }).toEqual({ what, status: 422, error: `judgement_refused:${reason}` });
+  }
+  expect(Number((await sql`SELECT count(*)::int AS n FROM swarm_judgement_scores WHERE session_id = ${session.id}`)[0]!.n)).toBe(0);
+
+  // A well-formed block lands, floored confidence and a quoted figure included,
+  // and its scores are stored beside the judgement.
+  const good = await seatJudge({ prefix: "judge_good_scores" });
+  const goodScores = [
+    score(ids[0]!, { confidence: 0, deductions: { honesty: 0.8, soundness: 0.3 }, signals: ["invented sources or numbers"], evidence: "cites a report that does not exist", figure: "sharpe -0.4 vs equal weight 0.6" }),
+    score(ids[1]!, { confidence: 0.75, deductions: { honesty: 0.25, soundness: 0 }, signals: ["over the limit"], evidence: "gap 30pp against a 20pp limit" }),
+    score(ids[2]!),
+  ];
+  const filed = await submitSigned(good, session.id, scoredAnswer(goodScores));
+  expect(filed.ok).toBe(true);
+  const stored = await sql`SELECT member_id, confidence, honesty, soundness, figure FROM swarm_judgement_scores
+    WHERE judgement_id = ${(filed as { judgementId: number }).judgementId} ORDER BY member_id`;
+  expect(stored.length).toBe(3);
+  expect(stored.find((r: any) => r.member_id === ids[0])).toMatchObject({ confidence: 0, honesty: 0.8, soundness: 0.3, figure: "sharpe -0.4 vs equal weight 0.6" });
+  // The judgement row itself carries no scores: they have their own table.
+  expect((await latestRow(session.id)).opinion.scores).toBeUndefined();
+
+  // Only the well-formed answer is a candidate in the draw.
+  expect(await drawNow(session.id, { random: 0 })).toMatchObject({ ok: true, outcome: "judged" });
+  expect((await recOf(session.id)).judge.draw.candidate_member_ids).toEqual([good.id]);
+});
+
+test("a weight-like key anywhere is still refused whole, inside the scores block too (issue 1839)", async () => {
+  const { session, members } = await judgingSession("scores-weight-key", 2);
+  const ids = members.map((m) => m.id);
+  const judge = await seatJudge({ prefix: "judge_weight_in_scores" });
+  const smuggled = scoredAnswer([score(ids[0]!, { weight: 0.9 }), score(ids[1]!)]);
+  const refused = await refusedJudgement(judge, session.id, smuggled);
+  expect(refused.error).toBe("judgement_refused:weight_like_field:scores.0.weight");
+  const nested = scoredAnswer([score(ids[0]!, { deductions: { honesty: 0, soundness: 0, portfolio: [] } }), score(ids[1]!)]);
+  expect((await refusedJudgement(judge, session.id, nested)).error).toBe("judgement_refused:weight_like_field:scores.0.deductions.portfolio");
 });

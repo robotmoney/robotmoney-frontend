@@ -3,7 +3,9 @@
 // When a `robotmoney-allocation` session publishes and its DRAWN judgement
 // advises Update (`release_safety.release` is `safe`), the targets in force
 // become that session's swarm average, as whole percents, in force from the
-// session's date. `epoch.finalizeEpoch` calls `applyModelPortfolioUpdate` in
+// session's date. Since issue 1839 that average is the session's result:
+// reputation-weighted (`reputation-weighted-v1`), or the plain mean under judging
+// off or when no candidate scored. `epoch.finalizeEpoch` calls `applyModelPortfolioUpdate` in
 // the transaction that publishes the session, so a published Update is never
 // left unapplied and an apply never exists without its published session.
 //
@@ -128,6 +130,11 @@ export async function applyModelPortfolioUpdate(tx: DbHandle, sessionId: string,
   const [s] = await on(tx, readUpdateSession)<{ subject_id: string; date: string; swarm_recommendation: Record<string, unknown> | null }>`
     SELECT subject_id, date::text AS date, swarm_recommendation FROM swarm_sessions WHERE id = ${sessionId}`;
   if (!s || s.subject_id !== MODEL_PORTFOLIO_SUBJECT) return false;
+  // A program override on the record (thin support, or no judge portfolio,
+  // issue 1839) turns the drawn Update into a Hold.
+  if ((s.swarm_recommendation?.release_safety as { release?: unknown } | undefined)?.release === "hold") return false;
+  // The result weightedConsensus wrote (issue 1839): reputation-weighted, or
+  // the plain mean under judging off or when no candidate scored.
   const average = s.swarm_recommendation?.weights;
   if (!Array.isArray(average) || average.length === 0) return false;
 

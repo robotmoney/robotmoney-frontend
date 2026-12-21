@@ -297,8 +297,11 @@ test("enforce: after the deadline with no consensus, no_consensus publishes and 
   const changed = Object.keys(s).filter((k) => JSON.stringify(s[k]) !== JSON.stringify(beforeRow[k])).sort();
   expect(changed).toEqual(["judging_outcome", "published_at", "state", "swarm_recommendation", "version", "view_swing"]);
   expect(s.view_swing).toEqual({ covarianceDate: null, current: null, recommendation: null, views: {} });
-  const { held, ...rest } = s.swarm_recommendation as Record<string, unknown>;
+  // No on-time judge publishes no result (issue 1839, D104): no rule, and the
+  // plain mean (none here, with no takes) is kept beside it.
+  const { held, consensus_rule, plain_mean, ...rest } = s.swarm_recommendation as Record<string, unknown>;
   expect(held).toEqual({ submitted: 0, minimum: 3 });
+  expect({ consensus_rule, plain_mean }).toEqual({ consensus_rule: null, plain_mean: null });
   expect(rest).toEqual(beforeRow.swarm_recommendation as Record<string, unknown>);
   expect(s.state).toBe("published");
   expect(s.judging_outcome).toBe("no_consensus");

@@ -1061,6 +1061,54 @@ export function sessionRecord() {
         views,
       };
     },
+    // HOW THE JUDGES SCORED EACH VIEW (issue 1839, D104): the session read's
+    // `scoring`, as finalize froze it. Each judge's score of each view, the
+    // pair's reputation before the session and the view's weight under that
+    // judge, the judge's portfolio, then the plain mean beside the result.
+    // Null on a session with no frozen record.
+    scoringPart() {
+      const self = /** @type {any} */ (this);
+      const sc = self.session?.scoring;
+      if (!sc || !Array.isArray(sc.judges)) return null;
+      const weighted = sc.rule === "reputation-weighted-v1";
+      const two = (/** @type {number} */ v) => (Number.isFinite(Number(v)) ? Number(v).toFixed(2) : "–");
+      const share = (/** @type {any} */ list) => /** @type {Record<string, number>} */ (Object.fromEntries((list || []).map((/** @type {any} */ e) => [e.bucket, Number(e.weight)])));
+      const plain = share(sc.plainMean);
+      const result = share(sc.result);
+      const buckets = [...new Set([...Object.keys(plain), ...Object.keys(result)])].sort((a, b) => bucketRank(a) - bucketRank(b));
+      const nameOf = (/** @type {string} */ id) => self.memberById(id)?.name || (self.takes || []).find((/** @type {any} */ t) => t.memberId === id)?.memberName || id;
+      const ruleLine = !weighted
+        ? "No judge scored the views, so the result is the plain mean of the views."
+        : sc.noPortfolio
+        ? "Every judge gave the views no weight, so the session publishes no result and holds."
+        : sc.held
+        ? "The session was held, so it publishes no result. Its scores still count toward each judge's trust in each analyst."
+        : "Each judge scored every view for honesty. A view's weight is the lower of its score and the average of its score and the judge's trust in that analyst. The result is the average of the judges' portfolios.";
+      return {
+        weighted,
+        ruleLine,
+        mix: buckets.map((b) => ({ bucket: b, label: bucketLabel(b), plain: b in plain ? pct(plain[b] * 100) : "–", result: b in result ? pct(result[b] * 100) : "–" })),
+        judges: sc.judges.map((/** @type {any} */ j) => ({
+          judgementId: j.judgementId,
+          memberId: j.memberId,
+          title: `Scored by ${nameOf(j.memberId)}`,
+          scored: j.scored,
+          takes: (j.takes || []).map((/** @type {any} */ t) => ({
+            memberId: t.memberId,
+            name: nameOf(t.memberId),
+            score: two(t.confidence),
+            rep: two(t.reputationBefore),
+            weight: two(t.takeWeight),
+            why: t.confidence < 1 ? [...(t.signals || []), t.evidence, t.figure].filter(Boolean).join(". ") : "",
+          })),
+          portfolioLine: !j.scored
+            ? "This judge sent no scores."
+            : j.portfolio
+            ? `Portfolio: ${j.portfolio.slice().sort((/** @type {any} */ a, /** @type {any} */ b) => bucketRank(a.bucket) - bucketRank(b.bucket)).map((/** @type {any} */ e) => `${bucketLabel(e.bucket)} ${pct(e.weight * 100)}`).join(", ")}`
+            : "No portfolio: this judge gave every view a weight of 0.",
+        })),
+      };
+    },
     spreadPart() {
       const self = /** @type {any} */ (this);
       const risk = /** @type {any} */ (this.storedRisk());

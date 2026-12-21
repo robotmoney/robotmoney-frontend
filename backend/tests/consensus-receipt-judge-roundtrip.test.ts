@@ -49,6 +49,22 @@ import type { DbHandle } from "../src/db/client.ts";
 import { assembleConsensusReceipt } from "../src/swarm/consensus-receipt.ts";
 import { generateKeyPair, signMessage, verifyDetachedSignature } from "../src/lib/signing.ts";
 
+import { CONSENSUS_RULE_WEIGHTED, receiptSemanticErrors as semantic11 } from "@robotmoney/contract";
+import { publishConsensusReceipt, verifyAssembledReceipt } from "../src/swarm/consensus-receipt.ts";
+import { replaySessionJudge } from "../src/swarm/judge-replay.ts";
+import { reputationBefore } from "../src/swarm/weighted-consensus.ts";
+import { sql } from "../src/db/client.ts";
+import { REPUTATION_START_E8 } from "@robotmoney/contract";
+import { useCleanDatabasePerTest } from "./support/clean-db.ts";
+import { fixtureDb } from "./support/fixture-db.ts";
+import { analyst as scoredAnalyst, judge as scoringJudge, scoredSession, SLEEVES as SCORED_SLEEVES } from "./support/scored-session.ts";
+import * as swarmDomain from "../src/swarm/domain.ts";
+import * as sessionVerbs from "./support/session-verbs.ts";
+import { setJudgeConfig as setScoredJudgeConfig } from "../src/swarm/judge-config.ts";
+import { canonicalizeSubmission as canonicalSub } from "@robotmoney/contract";
+
+useCleanDatabasePerTest(import.meta.file);
+
 const FIXTURES = join(import.meta.dir, "../../contract/src/__fixtures__");
 const readJson = (name: string): any => JSON.parse(readFileSync(join(FIXTURES, name), "utf8"));
 
@@ -373,4 +389,99 @@ test("a 2.1 take's canonical submission in the consensus receipt verifies", asyn
     expect(entry.canonical_submission).toContain('"limitPp":40');
     expect(await verifyDetachedSignature(entry.canonical_submission, entry.signature, entry.public_key)).toBe(true);
   }
+});
+
+// ── Issue 1839 (D104): a session judged by scoring judges publishes a 1.1
+// receipt carrying the weighted result and every number it is computed from.
+// A stranger's verifier recomputes it; the replay audit recomputes it from the
+// stored scores; an older session still replays to its plain mean.
+
+
+test("a 1.1 receipt verifies, and changing one score, one reputation before, one take weight or one portfolio makes the verifier refuse it; judge-replay recomputes the weighted result for it (issue 1839)", async () => {
+  const analysts = [await scoredAnalyst("rt_a0"), await scoredAnalyst("rt_a1"), await scoredAnalyst("rt_a2")];
+  const judges = [await scoringJudge("rt_j0"), await scoringJudge("rt_j1")];
+  const takes = analysts.map((a, i) => ({ analyst: a, weights: [[50, 20, 20, 10], [20, 30, 30, 20], [10, 10, 60, 20]][i]! }));
+  // A first session moves reputation, so the second's take weights read it.
+  await scoredSession({ takes, judges: [{ judge: judges[0]!, scores: [0.4, 1, 0.8] }, { judge: judges[1]!, scores: [1, 0.6, 0.6] }] });
+  const s = await scoredSession({ takes, judges: [{ judge: judges[0]!, scores: [0.9, 1, 0.5] }, { judge: judges[1]!, scores: [1, 0.3, 0.7], release: "safe" }] });
+
+  const stored = await publishConsensusReceipt(s.sessionId);
+  const receipt = stored.receipt as any;
+  expect(stored.schemaVersion).toBe("1.1");
+  expect(receipt.consensus_rule).toBe(CONSENSUS_RULE_WEIGHTED);
+  expect(receipt.scoring).toHaveLength(2);
+  expect(receipt.scoring[0].takes.some((t: any) => t.reputation_before_e8 !== 100_000_000)).toBe(true);
+  expect(receipt.weights).not.toEqual(receipt.plain_mean);
+  const verdict = await verifyAssembledReceipt(receipt, stored.canonicalBytes);
+  expect(verdict.unverifiedReasons).toEqual([]);
+  expect(verdict.verified).toBe(true);
+  // The contract's own verifier, with the receipt alone, agrees.
+  expect(semantic11(receipt, undefined, { frameworkAsOf: "2026-01-01" })).toEqual([]);
+
+  const tamper = async (edit: (r: any) => void) => {
+    const r = structuredClone(receipt);
+    edit(r);
+    const v = await verifyAssembledReceipt(r, stored.canonicalBytes);
+    expect(v.verified).toBe(false);
+    return v.unverifiedReasons.join("\n");
+  };
+  expect(await tamper((r) => { r.scoring[0].takes[2].confidence_e8 = 20_000_000; })).toContain("take_weight_e8");
+  expect(await tamper((r) => { r.scoring[1].takes[0].reputation_before_e8 = 10_000_000; })).toContain("take_weight_e8");
+  expect(await tamper((r) => { r.scoring[1].takes[1].take_weight_e8 += 1; })).toContain("take_weight_e8");
+  expect(await tamper((r) => { r.scoring[0].portfolio_bps[0].weight_bps += 1; r.scoring[0].portfolio_bps[1].weight_bps -= 1; })).toContain("portfolio_bps");
+  // Any edit also breaks the published bytes.
+  expect(await tamper((r) => { r.scoring[0].takes[2].confidence_e8 = 20_000_000; })).toContain("altered since publication");
+
+  // The replay recomputes the weighted result from the stored scores and the folded reputations.
+  const replay = (await replaySessionJudge(s.sessionId))!;
+  expect(replay.weightsRule).toBe(CONSENSUS_RULE_WEIGHTED);
+  expect(replay.weightsVerdict).toBe("reproduced");
+  expect(replay.judgeWroteNothing).toBe(true);
+});
+
+test("judge-replay reproduces an OLDER weighted session: a session published after it never moves its reputations (issue 1839)", async () => {
+  const analysts = [await scoredAnalyst("rt_old_a0"), await scoredAnalyst("rt_old_a1"), await scoredAnalyst("rt_old_a2")];
+  const judges = [await scoringJudge("rt_old_j0"), await scoringJudge("rt_old_j1")];
+  const takes = analysts.map((a, i) => ({ analyst: a, weights: [[50, 20, 20, 10], [20, 30, 30, 20], [10, 10, 60, 20]][i]! }));
+  const first = await scoredSession({ takes, judges: [{ judge: judges[0]!, scores: [0.9, 1, 0.5] }, { judge: judges[1]!, scores: [1, 0.3, 0.7] }] });
+  // A later session with the same pairs, scored below 1, moves every pair's reputation.
+  const second = await scoredSession({ takes, judges: [{ judge: judges[0]!, scores: [0.2, 1, 0.6] }, { judge: judges[1]!, scores: [0.4, 0.9, 0.1] }] });
+
+  // The first session's reputations before are still the start value.
+  const before = await reputationBefore(sql, first.sessionId);
+  for (const j of judges) for (const a of analysts) expect(before(j.id, a.id)).toBe(REPUTATION_START_E8);
+  // The second session's are not: it folds the first.
+  const afterFirst = await reputationBefore(sql, second.sessionId);
+  expect(judges.some((j) => analysts.some((a) => afterFirst(j.id, a.id) !== REPUTATION_START_E8))).toBe(true);
+
+  const replay = (await replaySessionJudge(first.sessionId))!;
+  expect(replay.weightsRule).toBe(CONSENSUS_RULE_WEIGHTED);
+  expect(replay.weightsVerdict).toBe("reproduced");
+  // The newest session still reproduces too.
+  expect((await replaySessionJudge(second.sessionId))!.weightsVerdict).toBe("reproduced");
+});
+
+test("judge-replay recomputes the plain mean for an older session, published with no frozen weighted record (issue 1839)", async () => {
+  // A session published by the code before issue 1839: aggregated, then marked
+  // published by hand, so finalize never wrote a weighted record.
+  await setScoredJudgeConfig({ mode: "off", model: null });
+  const subjectId = `older_${crypto.randomUUID().slice(0, 8)}`;
+  await swarmDomain.ensureSubject(subjectId, subjectId);
+  await fixtureDb`UPDATE swarm_subjects SET recommendation_type = 'bucket_weights' WHERE id = ${subjectId}`;
+  const session = await swarmDomain.openSession(subjectId);
+  await swarmDomain.publishBrief(session.id, 60);
+  const date = session.date instanceof Date ? session.date.toISOString().slice(0, 10) : String(session.date).slice(0, 10);
+  for (const w of [[40, 20, 20, 20], [10, 30, 30, 30]]) {
+    const a = await scoredAnalyst("older");
+    const sub = { memberId: a.id, date, subjectId, nonce: `n_${crypto.randomUUID()}`, stance: "neutral", confidence: 0.5, body: "a take", weights: SCORED_SLEEVES.map((bucket, i) => ({ bucket, weight: w[i]! })) };
+    const res = await swarmDomain.submitRecommendation(a.token, { ...sub, signature: await signMessage(canonicalSub(sub), a.privateKey) });
+    if (res.status !== 201) throw new Error(`submit: ${JSON.stringify(res)}`);
+  }
+  await sessionVerbs.closeSessionAdmin(session.id, undefined);
+  await sessionVerbs.aggregateSessionAdmin(session.id, undefined);
+  await fixtureDb`UPDATE swarm_sessions SET state = 'published', judging_outcome = 'not_judged', published_at = now() WHERE id = ${session.id}`;
+  expect((await fixtureDb`SELECT count(*)::int AS n FROM swarm_session_weighted_consensus WHERE session_id = ${session.id}`)[0]!.n).toBe(0);
+  const replay = (await replaySessionJudge(String(session.id)))!;
+  expect(replay.weightsRule).toBe("plain-mean-v1");
+  expect(replay.weightsVerdict).toBe("reproduced");
 });
