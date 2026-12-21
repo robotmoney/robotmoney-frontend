@@ -125,9 +125,10 @@ describe("house seat egress", () => {
     expect((await viaProxy(apiUrl("/api/swarm/members/m-b/takes"), { user: "run-r1", token: "tok-a" })).status).toBe(403);
   });
 
-  test("a judge seat's read of a score route fails", async () => {
-    expect((await viaProxy(apiUrl("/api/public/analytics/scores"), { user: "run-r2", token: "tok-j" })).status).toBe(403);
-    expect((await viaProxy(apiUrl("/api/public/analytics/reputation"), { user: "run-r2", token: "tok-j" })).status).toBe(403);
+  test("a judge run reads score, reputation and session routes, as an analyst does", async () => {
+    for (const p of ["/api/public/analytics/scores", "/api/public/analytics/reputation", "/api/swarm/sessions", "/api/swarm/sessions/2026-12-17/robotmoney-allocation"]) {
+      expect((await viaProxy(apiUrl(p), { user: "run-r2", token: "tok-j" })).status, p).toBe(200);
+    }
   });
 
   test("the participant posts to the API through the proxy", async () => {

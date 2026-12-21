@@ -3,6 +3,7 @@
 // scripts/tests/integration/house-seat-egress.test.ts; this file pins the
 // decision table and the credential parsing with no network.
 import { describe, expect, test } from "bun:test";
+import * as proxyModule from "../../agent/participant/egress-proxy.ts";
 import {
   egressDecision,
   egressProxyUrl,
@@ -60,6 +61,11 @@ describe("egressDecision: a one-shot run", () => {
     expect(egressDecision(config, analystRun, api("/api/swarm/members/m-a/takes")).allow).toBe(true);
     const other = egressDecision(config, analystRun, api("/api/swarm/members/m-b/takes"));
     expect(other).toEqual({ allow: false, reason: "a seat reads only its own takes" });
+  });
+
+  test("no judge-only rule remains: no export and no judge flag on a route", () => {
+    expect("JUDGE_FORBIDDEN_SEGMENT" in proxyModule).toBe(false);
+    for (const r of RUN_API_ROUTES) expect("judge" in r, r.name).toBe(false);
   });
 
   test("a judge is decided exactly as an analyst across the route table", () => {
