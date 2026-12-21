@@ -19,7 +19,7 @@ import {
   runHarness,
   runTakeHarness,
 } from "../../agent/participant/agent-harness.ts";
-import { renderParticipantServices, SKILLS_MOUNT } from "../../lib/participant-compose.ts";
+import { renderParticipantServices, ARCHIVE_MOUNT, SKILLS_MOUNT } from "../../lib/participant-compose.ts";
 import { PERSONA_DIR } from "../../agent/participant/personas.ts";
 import type { RosterEntry } from "../../lib/swarm/credential-file.ts";
 
@@ -121,7 +121,13 @@ describe("the seat's skills are mounted read-only", () => {
     writeFileSync(join(personaDir, "athena.json"), JSON.stringify(athena));
     const rendered = renderParticipantServices([entry("a1"), entry("athena")], { ...options(skills), personaDir });
     const harness = rendered.compose.services["participant-agent-a1"]!;
-    expect(harness.volumes).toEqual(HARNESS_SKILLS.analyst.map((skill) => ({ type: "bind", source: join(skills, skill), target: `${SKILLS_MOUNT}/${skill}`, read_only: true })));
+    // The skills read-only, then the seat's own archive volume (issue 1914), which the participant refreshes.
+    expect(harness.volumes).toEqual([
+      ...HARNESS_SKILLS.analyst.map((skill) => ({ type: "bind" as const, source: join(skills, skill), target: `${SKILLS_MOUNT}/${skill}`, read_only: true as const })),
+      { type: "volume" as const, source: "rm_t-archive-participant-agent-a1", target: ARCHIVE_MOUNT },
+    ]);
+    expect(rendered.compose.volumes).toEqual({ "rm_t-archive-participant-agent-a1": {} });
+    expect(rendered.envFiles[harness.env_file[0]!]).toContain(`RM_ARCHIVE_PATH='${ARCHIVE_MOUNT}'`);
     expect(rendered.envFiles[harness.env_file[0]!]).toContain(`RM_SKILLS_PATH='${SKILLS_MOUNT}'`);
     expect(rendered.compose.services["participant-agent-athena"]?.volumes).toBeUndefined();
   });
@@ -141,6 +147,8 @@ describe("runHarness and the take one-shot, on a stub model", () => {
     RM_SUBJECT_ID: "robotmoney-allocation",
     RM_SESSION_DATE: "2026-12-17",
     RM_SKILLS_PATH: skills,
+    // The analyst SDK the harness links into the workspace (issue 1914).
+    RM_SDK_PATH: join(import.meta.dir, "..", "..", "..", "packages", "analyst-sdk"),
     HTTPS_PROXY: "http://run-r1:tok@egress-proxy:3128",
   });
 

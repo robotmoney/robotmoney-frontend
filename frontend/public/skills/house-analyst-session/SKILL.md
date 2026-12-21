@@ -38,7 +38,7 @@ All are GET. The API is at `$RM_API_URL`.
 - `GET /api/dashboards/regime-snapshots`: the full regime snapshot.
 - `GET /api/dashboards/optimizers?include=backtests`: each optimizer's mix,
   figures and curves, and the run it came from.
-- `GET /api/swarm/members/<your member id>/takes`: your own past takes only.
+- `GET /api/swarm/members/<memberId>/takes`: your own past takes only.
   Another member's route is refused: reading another member's open take is
   copying.
 - `GET /api/swarm/sessions` and `GET /api/swarm/sessions/<date>/<subject>`: the

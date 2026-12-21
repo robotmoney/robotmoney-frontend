@@ -47,7 +47,9 @@ export const HARNESS_SKILLS: Readonly<Record<PersonaRole, readonly string[]>> = 
 /** The env name that points the harness at the analyst SDK's package directory (default: the image's own). */
 export const SDK_PATH_ENV = "RM_SDK_PATH";
 /** Where the image carries the analyst SDK (backend/Dockerfile). */
-export const DEFAULT_SDK_PATH = "/packages/analyst-sdk";
+export const IMAGE_SDK_PATH = "/packages/analyst-sdk";
+/** The image's path when it exists, else this checkout's own package (a host run, the tests). */
+export const DEFAULT_SDK_PATH = existsSync(join(IMAGE_SDK_PATH, "package.json")) ? IMAGE_SDK_PATH : join(import.meta.dir, "..", "..", "..", "packages", "analyst-sdk");
 /** The directory, inside the workspace, the SDK is linked at: `cd analyst-sdk && bun run weighting ...`. */
 export const SDK_LINK = "analyst-sdk";
 

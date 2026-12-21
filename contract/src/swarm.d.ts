@@ -251,6 +251,7 @@ export interface SwarmSealedTake {
   weights?: undefined;
   cites?: undefined;
   view?: undefined;
+  profile?: undefined;
   verified?: undefined;
   archival?: undefined;
 }
