@@ -20,7 +20,7 @@ import * as ic from "../src/swarm/domain.ts";
 import { handleSwarm } from "../src/api/routes/swarm.ts";
 import { handleJudgeParticipant } from "../src/api/routes/swarm-judge-participant.ts";
 import { generateKeyPair, signMessage, verifySubmissionSignature } from "../src/lib/signing.ts";
-import { parseTakeUsage } from "../src/swarm/usage.ts";
+import { parseTakeUsage, USAGE_RECORD_MAX_BYTES } from "../src/swarm/usage.ts";
 import { useCleanDatabasePerTest } from "./support/clean-db.ts";
 import { fixtureDb } from "./support/fixture-db.ts";
 import { activeSubject, rid, sessionDate, sessionRow, setJudgeMode } from "./support/epoch-fixtures.ts";
@@ -209,4 +209,24 @@ test("the seat's health carries usageToday: its takes' and judgements' tokens on
   // Yesterday's spend is not today's.
   await fixtureDb`UPDATE swarm_session_judgements SET created_at = created_at - interval '1 day' WHERE judged_by_member_id = ${judge.id}`;
   expect((await getHealth(judge.token)).body.usageToday).toEqual({ day: today, totalTokens: 0 });
+});
+
+test("parseTakeUsage: the whole record is capped at 64 KiB of JSON (issue 1944)", () => {
+  // 50 refusals of 1300 chars, then one more padded to hit an exact byte size.
+  const recordOf = (bytes: number) => {
+    const refusals = Array.from({ length: 50 }, () => "x".repeat(1300));
+    const base = Buffer.byteLength(JSON.stringify({ refusals }), "utf8");
+    refusals[0] += "y".repeat(bytes - base);
+    const rec = { refusals };
+    expect(Buffer.byteLength(JSON.stringify(rec), "utf8")).toBe(bytes);
+    return rec;
+  };
+  expect(parseTakeUsage(recordOf(USAGE_RECORD_MAX_BYTES)).ok).toBe(true);
+  expect(parseTakeUsage(recordOf(USAGE_RECORD_MAX_BYTES + 1))).toEqual({ ok: false, error: "usage_malformed:record" });
+});
+
+test("parseTakeUsage: a record at the old per-field maxima is refused whole", () => {
+  const fetchLog = Array.from({ length: 500 }, () => "https://example.com/" + "a".repeat(2048 - 20));
+  const refusals = Array.from({ length: 50 }, () => "r".repeat(2000));
+  expect(parseTakeUsage({ fetchLog, refusals })).toEqual({ ok: false, error: "usage_malformed:record" });
 });
