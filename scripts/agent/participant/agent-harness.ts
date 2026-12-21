@@ -28,6 +28,7 @@ import { join } from "node:path";
 import { INFERENCE_KEY_ENV, INFERENCE_URL_ENV, INFERENCE_WIRE_ID_ENV, SKILLS_PATH_ENV, TAKE_DRAFT_TAG, TAKE_USAGE_TAG, ARCHIVE_PATH_ENV, parseDraftLine } from "./take-runner.ts";
 import { loadPersona, type HousePersona, type PersonaRole } from "./personas.ts";
 import { handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
+import { isStubModelId } from "../../lib/model-registry.ts";
 
 /** The one-shot argv a harness analyst runs per take (resolved against /app by the take runner). */
 export const HARNESS_COMMAND: readonly string[] = Object.freeze(["bun", "run", "scripts/agent/participant/agent-harness.ts"]);
@@ -65,6 +66,7 @@ export const HARNESS_ALLOWED_TOOLS: readonly string[] = Object.freeze(["read", "
  */
 export function buildHarnessConfig(options: { model: string; baseUrl?: string }): Record<string, unknown> {
   const model = options.model.trim();
+  const wire = model.startsWith(ZEN_PREFIX) ? model.slice(ZEN_PREFIX.length) : model;
   if (model === "") throw new Error("the harness needs the seat's model");
   const permission: Record<string, string> = { "*": "deny" };
   for (const tool of HARNESS_ALLOWED_TOOLS) permission[tool] = "allow";
@@ -78,7 +80,34 @@ export function buildHarnessConfig(options: { model: string; baseUrl?: string })
     autoupdate: false,
     share: "disabled",
     permission,
-    ...(options.baseUrl ? { provider: { opencode: { options: { baseURL: options.baseUrl } } } } : {}),
+    ...(options.baseUrl
+      ? {
+        provider: {
+          opencode: {
+            options: { baseURL: options.baseUrl },
+            // The e2e stub model (issue 1928) is in no provider catalog, so
+            // OpenCode must be told it exists, speaks tool calls and is served
+            // over chat completions. A real model is never declared here: its
+            // catalog entry stays the provider's.
+            ...(isStubModelId(wire)
+              ? {
+                models: {
+                  [wire]: {
+                    name: wire,
+                    tool_call: true,
+                    reasoning: false,
+                    attachment: false,
+                    provider: { npm: "@ai-sdk/openai-compatible" },
+                    limit: { context: 128_000, output: 8_192 },
+                    cost: { input: 0, output: 0 },
+                  },
+                },
+              }
+              : {}),
+          },
+        },
+      }
+      : {}),
   };
 }
 

@@ -123,6 +123,8 @@ export interface JudgeClientConfig {
    * `swarm_judge_config.model` and passes the per-seat allowlist.
    */
   seatModel?: string;
+  /** True in an e2e stub seat's container (RM_E2E_STUB_MODEL=1): the stub judge model passes the model policy (issue 1928). */
+  e2eStub?: boolean;
   /** This judge's persona. One with a `judgeBlock` is prompted with it and judges in the agent harness. */
   persona?: HousePersona;
   /** Where the judge's read-only skills are mounted (a harness judge only). */
@@ -293,7 +295,7 @@ export async function judgeOne(
     // everywhere; a seat model must be verified for tool calling (the per-seat
     // allowlist, D104 item 8); and a judge with no entry model runs only the
     // pinned model on an acceptance path.
-    assertJudgeModelAllowed(model, { ...(deps.modelPath ?? {}), ...(seatModel === undefined ? {} : { seatModel: true }) });
+    assertJudgeModelAllowed(model, { ...(deps.modelPath ?? {}), ...(seatModel === undefined ? {} : { seatModel: true }), ...(config.e2eStub === true ? { e2eStub: true } : {}) });
   } catch (err) {
     const detail = (err instanceof Error ? err.message : String(err)).slice(0, DETAIL_MAX);
     return { kind: "refused", sessionId: pending.sessionId, reason: "model_disallowed", detail };

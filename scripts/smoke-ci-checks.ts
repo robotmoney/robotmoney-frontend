@@ -10,7 +10,7 @@
 // sessions, the cross-role denials), `starter-agent` (with its two
 // missing-credential guards), `frontend` (the core-surface checks), `browser`
 // (the Playwright specs that need a live api), `live-smoke` (the live steady-state assertions),
-// `verify-live` (the product invariants, tier readonly), and `onboarding` (the
+// `verify-live` (the product invariants, tier readonly), `stub-model-session` (one session on the e2e-only stub model: a harness analyst, two scoring judges, a weighted consensus whose 1.1 receipt verifies), and `onboarding` (the
 // real-inference admission sweep, §11 R8). With no `--check` every one runs in
 // that order, `onboarding` only when ONBOARDING_REAL_EVAL=1. Every check exits
 // non-zero on failure. The stack is left up: the caller ends with `bun
@@ -22,12 +22,13 @@
 // session driver registers its own simulation members beside them, and the
 // starter agent and the sweep register their own.
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { hostBackendUrl, instanceComposeEnv } from "./stack/config.ts";
 import { buildSmokeLifecycleComposeEnv } from "./lib/smoke-lifecycle-env.ts";
 import { instanceFlag, readStackState, selectExistingInstance, stateRoot } from "./lib/smoke-state.ts";
 import { OPERATOR_TOKEN_FILE_ENV } from "./lib/operator-token.ts";
 import { BROWSER_REPORT, browserCheckCommand, onboardingSweepModels, selectChecks, type CheckName } from "./lib/smoke-ci-check-select.ts";
+import { runStubModelSession } from "./lib/swarm/stub-session.ts";
 import { liveSpecFiles } from "./web-client/static-specs.ts";
 import {
   admissionRecord,
@@ -133,6 +134,24 @@ async function verifyLive(): Promise<void> {
   await run(["bun", "run", "scripts/verify-live.ts", "--base", backendUrl, "--tier", "readonly"], childEnv(), "live product verification");
 }
 
+async function stubModelSession(): Promise<void> {
+  // Issue 1928: one session on the deterministic stub model (scripts/stub-model/):
+  // a harness analyst files a take, two scoring judges score it, and the session
+  // publishes a reputation-weighted consensus whose 1.1 receipt verifies offline.
+  // Runs with OPENCODE_API_KEY unset (the workflow step sets none) and AFTER the
+  // checks that read the stack's live steady state: it re-boots the roster and
+  // turns judging on.
+  console.log("\n[ci-checks] running the stub-model session…");
+  await runStubModelSession({
+    repoRoot,
+    stateDir: paths.dir,
+    instance: basename(paths.dir),
+    backendUrl,
+    operatorToken,
+    run: (cmd, env, label) => run(cmd, env, label),
+  });
+}
+
 async function onboarding(): Promise<void> {
   // REAL-INFERENCE onboarding admission sweep (§11 R8). Selected by name only
   // on e2e-onboarding.yml's runs that asked for it (the nightly `schedule`
@@ -192,6 +211,7 @@ const CHECKS: Record<CheckName, () => Promise<void>> = {
   browser,
   "live-smoke": liveSmoke,
   "verify-live": verifyLive,
+  "stub-model-session": stubModelSession,
   onboarding,
 };
 

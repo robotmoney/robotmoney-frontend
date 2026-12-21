@@ -52,7 +52,8 @@ import { HARNESS_SKILLS } from "../agent/participant/agent-harness.ts";
 import { loadPersona, runsHarness, type HousePersona } from "../agent/participant/personas.ts";
 import { EGRESS_HEALTH_PATH } from "../agent/participant/egress-proxy.ts";
 import { RUN_GID_ENV, RUN_UID_ENV, SEAT_RUN_GID, SEAT_RUN_UID } from "../agent/participant/run-as.ts";
-import { AGENT_MODEL_ENV, familyOf, resolveAgentModel } from "./model-registry.ts";
+import { AGENT_MODEL_ENV, E2E_STUB_ENV, familyOf, isStubSelector, resolveAgentModel } from "./model-registry.ts";
+import { STUB_MODEL_PORT, STUB_MODEL_PORT_ENV } from "../stub-model/constants.ts";
 import { PINNED_JUDGE_MODEL } from "../../backend/src/swarm/judge-model-policy.ts";
 
 /** Label every participant container carries, so a boot can find them again. */
@@ -104,6 +105,40 @@ export interface ParticipantRenderOptions {
   readonly skillsRoot?: string;
   /** Where persona files are read from. Default: scripts/agent/personas (personas.ts PERSONA_DIR). */
   readonly personaDir?: string;
+  /**
+   * Present ONLY in the e2e stack's boot (issue 1928): the stub model service
+   * is rendered and a roster entry may name a stub model. Absent everywhere
+   * else, so an entry that names a stub model is refused and no stub service
+   * exists. The boot sets it only for a CI boot of a local stack that was told
+   * to (smoke-main.ts `stubModelOption`), never for a standing stack.
+   */
+  readonly stubModel?: { readonly baseUrl: string };
+}
+
+/** The e2e stub model service (issue 1928): its compose service name, and the base URL seats reach it at. */
+export const STUB_MODEL_SERVICE = "stub-model";
+export const STUB_MODEL_BASE_URL = `http://${STUB_MODEL_SERVICE}:${STUB_MODEL_PORT}/v1`;
+/** The env name a boot is told it is the e2e stack with. */
+export const STUB_MODEL_BOOT_ENV = "RM_E2E_STUB_BOOT";
+
+/**
+ * The `stubModel` option of a boot, or undefined (issue 1928). Only a CI boot
+ * of a LOCAL stack that was told it is the e2e stack (STUB_MODEL_BOOT_ENV=1)
+ * admits the stub. A standing stack (stage), an acceptance boot (production
+ * policy) and any boot outside CI get none, whatever the env says.
+ */
+export function stubModelOption(
+  env: Readonly<Record<string, string | undefined>>,
+  boot: { standingStack: boolean; acceptanceBoot: boolean },
+): { baseUrl: string } | undefined {
+  if (boot.standingStack || boot.acceptanceBoot) return undefined;
+  if (env.CI !== "true" || env[STUB_MODEL_BOOT_ENV] !== "1") return undefined;
+  return { baseUrl: STUB_MODEL_BASE_URL };
+}
+
+/** True when an entry runs the e2e stub model. */
+export function entryUsesStub(entry: RosterEntry): boolean {
+  return entry.credential.model !== undefined && isStubSelector(entry.credential.model);
 }
 
 /** The egress proxy service every house seat reaches the network through (house swarm seats spec §5.3). */
@@ -236,12 +271,19 @@ export function participantEnv(entry: RosterEntry, options: ParticipantRenderOpt
     env[RUN_UID_ENV] = String(SEAT_RUN_UID);
     env[RUN_GID_ENV] = String(SEAT_RUN_GID);
   }
+  if (entryUsesStub(entry) && options.stubModel !== undefined) {
+    // The e2e stub (issue 1928): the one flag that admits its model id in this
+    // container, and the stub service as the endpoint. The seat's model key
+    // stays the fixture key its entry holds: the stub reads no credential.
+    env[E2E_STUB_ENV] = "1";
+    if (entry.kind === "agent") env[INFERENCE_URL_ENV] = options.stubModel.baseUrl;
+  }
   if (entry.kind === "judge") {
     // The judge client's own name, read from it rather than spelled twice. The
     // MODEL is not delivered here: the judge runs `swarm_judge_config.model`,
     // served with each judging request (issue 1118), unless its entry names
     // its own (`AGENT_MODEL` above, issue 1913).
-    env[JUDGE_CLIENT_ENV.endpoint] = options.inference.baseUrl;
+    env[JUDGE_CLIENT_ENV.endpoint] = entryUsesStub(entry) && options.stubModel !== undefined ? options.stubModel.baseUrl : options.inference.baseUrl;
   }
   if (entry.generation !== undefined) env.RM_SPOOF_GENERATION_ID = entry.generation;
   return env;
@@ -300,7 +342,7 @@ export function renderParticipantServices(
   const services: Record<string, ParticipantService> = {};
   const envFiles: Record<string, string> = {};
   const index: Array<{ service: string; name: string; kind: ParticipantKind; generation?: string }> = [];
-  const refused = familySpreadRefusals(entries, options);
+  const refused = [...familySpreadRefusals(entries, options), ...stubModelRefusals(entries, options)];
   const refusedKeys = new Set(refused.map((r) => `${r.kind}:${r.name}`));
   const houseSeats: RosterEntry[] = [];
   for (const entry of entries) {
@@ -349,7 +391,11 @@ export function renderParticipantServices(
     envFiles[envFile] = envFileText({
       RM_EGRESS_PORT: String(EGRESS_PROXY_PORT),
       RM_EGRESS_API_ORIGIN: new URL(options.apiUrl).origin,
-      RM_EGRESS_INFERENCE_HOSTS: new URL(options.inference.baseUrl).hostname,
+      RM_EGRESS_INFERENCE_HOSTS: [
+        new URL(options.inference.baseUrl).hostname,
+        // The e2e stub is plain http on its own port: an `host:port` entry (egress-proxy.ts).
+        ...(options.stubModel !== undefined && houseSeats.some(entryUsesStub) ? [`${STUB_MODEL_SERVICE}:${STUB_MODEL_PORT}`] : []),
+      ].join(","),
       RM_EGRESS_SEATS: JSON.stringify(seats),
     });
     services[EGRESS_PROXY_SERVICE] = {
@@ -364,7 +410,33 @@ export function renderParticipantServices(
     supportServices.push(EGRESS_PROXY_SERVICE);
     networks = { [HOUSE_EGRESS_NETWORK]: { internal: true } };
   }
+  if (options.stubModel !== undefined && entries.some((e) => entryUsesStub(e) && !refusedKeys.has(`${e.kind}:${e.name}`))) {
+    // The e2e stub service (issue 1928), on the default network the plain judges and the egress proxy reach it on.
+    const envFile = join(options.envDir, `${options.instance}.${STUB_MODEL_SERVICE}.env`);
+    envFiles[envFile] = envFileText({ [STUB_MODEL_PORT_ENV]: String(STUB_MODEL_PORT) });
+    services[STUB_MODEL_SERVICE] = {
+      image: options.image,
+      command: ["bun", "run", "scripts/stub-model/server.ts"],
+      env_file: [envFile],
+      labels: { "robotmoney.instance": options.instance, "robotmoney.stub-model": "1" },
+      restart: "unless-stopped",
+      logging: { driver: "json-file", options: { "max-size": "10m", "max-file": "3" } },
+    };
+    supportServices.push(STUB_MODEL_SERVICE);
+  }
   return { compose: { services, ...(networks === undefined ? {} : { networks }) }, envFiles, services: index, refused, supportServices };
+}
+
+/**
+ * Entries that name the e2e stub model where the boot did not admit it
+ * (issue 1928): not rendered, each named with the reason. The stub service
+ * exists only in the e2e stack's boot.
+ */
+export function stubModelRefusals(entries: readonly RosterEntry[], options: Pick<ParticipantRenderOptions, "stubModel">): RefusedParticipant[] {
+  if (options.stubModel !== undefined) return [];
+  return entries
+    .filter(entryUsesStub)
+    .map((e) => ({ kind: e.kind, name: e.name, reason: `model "${e.credential.model}" is the e2e-only stub model, and this boot is not the e2e stack` }));
 }
 
 /** The most house analysts that may run on one model family (D104 item 8). */

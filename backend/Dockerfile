@@ -85,6 +85,9 @@ RUN ln -s . /app/backend
 # new content once the image exists. Without it BuildKit fetched the URL on
 # every build.
 COPY scripts/agent/personas/ /app/scripts/agent/personas/
+# The e2e-only stub model service (issue 1928). Nothing starts it but the e2e boot's participants overlay
+# (scripts/lib/participant-compose.ts renders it only for a roster entry that names a stub model).
+COPY scripts/stub-model/ /app/scripts/stub-model/
 COPY scripts/lib/model-registry.ts /app/scripts/lib/model-registry.ts
 ARG OPENCODE_VERSION=1.18.1
 ARG OPENCODE_LINUX_X64_SHA256=9ecce27cf529ade5f177fab478b4876b5c31d9ddc8216b994816acf192159511

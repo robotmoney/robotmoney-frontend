@@ -97,8 +97,21 @@ export const TOOL_CALLING_MODELS: readonly string[] = Object.freeze([
   "claude-sonnet-5",
 ]);
 
+/**
+ * The e2e-only stub judge model (issue 1928): a deterministic scripted model
+ * the e2e stack's stub service serves (scripts/stub-model/). It is no registry
+ * model and no provider serves it. A judge seat may run it ONLY when the caller
+ * says `e2eStub`, which the participant sets from RM_E2E_STUB_MODEL=1, an env
+ * only the e2e participants renderer writes. Kept in lockstep with
+ * E2E_STUB_MODELS.judge in scripts/lib/model-registry.ts by
+ * judge-model-policy-matches-registry.test.ts.
+ */
+export const E2E_STUB_JUDGE_MODEL = "stub-judge";
+
 /** Options for `assertJudgeModelAllowed`: the path, and whether the id is the judge seat's own entry model. */
 export type JudgeModelPolicyOptions = InferencePathOptions & {
+  /** True only in an e2e stub seat's container: the stub judge model passes as a seat model. */
+  e2eStub?: boolean;
   /**
    * True when the model is the judge seat's own `credential.json` model (D104
    * item 8), not `swarm_judge_config.model`. A seat model passes on every path
@@ -146,6 +159,7 @@ export function assertJudgeModelAllowed(
   if (opts.seatModel === true) {
     // The per-seat allowlist: no family is refused by name (D104 item 8).
     const wire = id.replace(/^opencode\//, "");
+    if (opts.e2eStub === true && wire === E2E_STUB_JUDGE_MODEL) return;
     if (!TOOL_CALLING_MODELS.includes(wire)) {
       throw new Error(`judge seat model "${id}" is not verified for tool calling in the harness; a judge seat runs only a verified model (D104 item 8)`);
     }

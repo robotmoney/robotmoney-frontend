@@ -76,7 +76,11 @@ export interface EgressIdentity {
 export interface EgressConfig {
   /** The API origin seats reach, e.g. `http://api:8787`. */
   apiOrigin: string;
-  /** The inference provider's hostnames. */
+  /**
+   * The inference provider's hostnames. An entry is a bare hostname (port 443
+   * only) or `host:port` (that port only, plain http: the e2e stub model
+   * service, issue 1928).
+   */
   inferenceHosts: readonly string[];
   /** Seat token → seat. */
   seats: Readonly<Record<string, EgressSeat>>;
@@ -158,6 +162,14 @@ export interface EgressRequest {
 
 export type EgressDecision = { allow: true } | { allow: false; reason: string };
 
+/** Whether an inference allowlist `entry` (`host` or `host:port`) admits `host:port`. */
+function inferenceEntryMatches(entry: string, host: string, port: number): boolean {
+  const e = entry.trim().toLowerCase();
+  const colon = e.lastIndexOf(":");
+  if (colon > 0 && /^\d+$/.test(e.slice(colon + 1))) return e.slice(0, colon) === host && Number(e.slice(colon + 1)) === port;
+  return e === host && port === 443;
+}
+
 function defaultPort(scheme: "http" | "https"): number {
   return scheme === "https" ? 443 : 80;
 }
@@ -171,7 +183,7 @@ export function egressDecision(config: EgressConfig, identity: EgressIdentity, r
   const apiPort = api.port === "" ? defaultPort(apiScheme) : Number(api.port);
   const host = req.host.toLowerCase();
   const isApi = host === api.hostname.toLowerCase() && req.port === apiPort;
-  const isInference = config.inferenceHosts.some((h) => h.toLowerCase() === host) && req.port === 443;
+  const isInference = config.inferenceHosts.some((entry) => inferenceEntryMatches(entry, host, req.port));
   const isSource = (config.sourceHosts ?? SDK_SOURCE_HOSTS).some((h) => h.toLowerCase() === host) && req.port === 443;
 
   if (identity.user.kind === "participant") {

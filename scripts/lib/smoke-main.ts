@@ -112,6 +112,7 @@ import {
   participantContainerIds,
   dropRefusedParticipants,
   renderParticipantServices,
+  stubModelOption,
   resolveParticipantImage,
   summarizeParticipantApply,
   type DockerRun,
@@ -1194,6 +1195,7 @@ async function reconcileParticipants(apiUrl: string): Promise<ParticipantsReconc
   const model = desired.length > 0 ? resolveAgentModel(process.env) : "";
   const envDir = join(paths.dir, "participants");
   const overlay = join(paths.overlaysDir, "participants.json");
+  const stubModel = stubModelOption(process.env, { standingStack: staticPortMode, acceptanceBoot });
   const rendered = renderParticipantServices(desired, {
     instance: instance.name,
     envDir,
@@ -1201,6 +1203,8 @@ async function reconcileParticipants(apiUrl: string): Promise<ParticipantsReconc
     inference: { wireId: model.startsWith(ZEN_PREFIX) ? model.slice(ZEN_PREFIX.length) : model, baseUrl: ZEN_API_BASE_URL },
     image: apiImage,
     skillsRoot: join(repoRoot, "frontend", "public", "skills"),
+    // The e2e stack's stub model (issue 1928): only a CI boot of a local stack told so; never stage or production.
+    ...(stubModel === undefined ? {} : { stubModel }),
   });
   dropRefusedParticipants(planned, running, rendered.refused, log);
   writeParticipantFiles(rendered, envDir, overlay);

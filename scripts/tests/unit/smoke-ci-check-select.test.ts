@@ -15,7 +15,7 @@ const repoRoot = join(import.meta.dir, "..", "..", "..");
 
 describe("selectChecks", () => {
   test("no --check runs every check in order, without the opt-in onboarding sweep", () => {
-    expect(selectChecks([], {})).toEqual(["swarm-session", "starter-agent", "frontend", "browser", "live-smoke", "verify-live"]);
+    expect(selectChecks([], {})).toEqual(["swarm-session", "starter-agent", "frontend", "browser", "live-smoke", "verify-live", "stub-model-session"]);
   });
 
   test("no --check adds the onboarding sweep only when ONBOARDING_REAL_EVAL=1", () => {

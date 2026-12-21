@@ -197,6 +197,9 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
     // Each domain's own entry points and its own workflow file.
     ["scripts/system-scheduler.ts", ["integration.yml"]],
     ["scripts/starter-swarm-agent.ts", ["integration.yml", "e2e-swarm.yml"]],
+    // Issue 1928: the e2e-only stub model service selects the swarm e2e (its stub-model-session check seats it).
+    ["scripts/stub-model/server.ts", ["e2e-swarm.yml"]],
+    ["scripts/stub-model/scripts/judge.ts", ["e2e-swarm.yml"]],
     ["scripts/verify-live.ts", ["integration.yml", "e2e-swarm.yml"]],
     ["evals/onboarding/isolated.ts", ["integration.yml", "e2e-onboarding.yml"]],
     [".github/workflows/e2e-web.yml", ["integration.yml", "e2e-web.yml"]],
@@ -397,7 +400,8 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
     // scripts/ci: CI's own tooling, the minutes report and the tree proof
     // (docs/plans/ci-reduction-engineering.md); the unit tier tests their pure
     // parts, and no integration suite loads them.
-    const SKIPPED_BY_INTEGRATION = new Set(["scripts/tests/unit", "scripts/vendor", "scripts/optimizers", "scripts/ci"]);
+    const SKIPPED_BY_INTEGRATION = new Set(["scripts/tests/unit", "scripts/vendor", "scripts/optimizers", "scripts/ci", "scripts/stub-model"]);
+    // scripts/stub-model is the e2e-only stub model service (issue 1928): its own unit test runs in unit.yml and e2e-swarm.yml runs the service.
     const patterns = patternsFor("integration.yml");
     const dirs = [
       ...readdirSync(join(repoRoot, "scripts"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => `scripts/${d.name}`),

@@ -1,0 +1,28 @@
+{
+  "note": "FIXTURE KEYS ONLY. The e2e stub-model session (issue 1928, scripts/lib/swarm/stub-session.ts): one harness analyst and two scoring judges that run on the scripted stub model, never a real provider. The model keys are fixture strings the stub never checks; the judge key suffix (-a, -b) picks a scripted score variant.",
+  "agents": {
+    "stubanalyst": {
+      "name": "Stub Analyst E2E",
+      "privateD": "_ZdmIicmnwK4_j_7kJ7SwSdi0oZVCid76BXljnJUrrE",
+      "modelKey": "fixture-model-key-stub-analyst",
+      "model": "stub/analyst",
+      "persona": "e2e-stub-analyst",
+      "dailyTokenCap": 5000000,
+      "takeTimeoutMs": 300000
+    }
+  },
+  "judges": {
+    "stubjudgea": {
+      "name": "Stub Judge A E2E",
+      "privateD": "_FqB0KlCS4ddeIN0PPsrR7Ng9nCmDFBX7MTKtMo3RgQ",
+      "modelKey": "fixture-model-key-stub-judge-a",
+      "model": "stub/judge"
+    },
+    "stubjudgeb": {
+      "name": "Stub Judge B E2E",
+      "privateD": "h_fQ_8s8alLxc--ZPwONzUJAY8k2fGMXRpmMAxOmUHw",
+      "modelKey": "fixture-model-key-stub-judge-b",
+      "model": "stub/judge"
+    }
+  }
+}

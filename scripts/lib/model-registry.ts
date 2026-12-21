@@ -104,6 +104,32 @@ export const MODEL_FAMILIES: Record<string, ModelFamily> = {
   },
 };
 
+// ── The e2e-only stub model (issue 1928) ────────────────────────────────────
+// A deterministic stub that speaks the chat-completions tool-call protocol
+// (scripts/stub-model/). It is NOT a registry family: MODEL_FAMILIES lists only
+// models a real provider serves, so no operator selection, default or onboarding
+// sweep can reach it. A selector in the `stub` family resolves ONLY when the
+// caller's env carries E2E_STUB_ENV=1, which scripts/lib/participant-compose.ts
+// sets in a stub seat's container alone, and only when the e2e boot rendered the
+// stub service (`stubModel`). Anywhere else the selector throws.
+/** The env flag that admits the stub family. Set by the participants renderer for a stub seat, never by an operator. */
+export const E2E_STUB_ENV = "RM_E2E_STUB_MODEL";
+/** The stub's selector family. */
+export const E2E_STUB_FAMILY = "stub";
+/** Member key -> the wire id the stub serves. Kept in lockstep with backend/src/swarm/judge-model-policy.ts by judge-model-policy-matches-registry.test.ts. */
+export const E2E_STUB_MODELS: Readonly<Record<"analyst" | "judge", string>> = Object.freeze({ analyst: "stub-analyst", judge: "stub-judge" });
+
+/** True when `selector` names the stub family (admitted or not). */
+export function isStubSelector(selector: string): boolean {
+  return selector.trim().split("/")[0] === E2E_STUB_FAMILY;
+}
+
+/** True when `wire` (with or without `opencode/`) is a stub model id. */
+export function isStubModelId(wire: string): boolean {
+  const id = wire.trim().replace(/^opencode\//, "");
+  return Object.values(E2E_STUB_MODELS).includes(id);
+}
+
 /** The family used when AGENT_MODEL is unset. */
 export const DEFAULT_FAMILY = "deepseek";
 
@@ -128,6 +154,14 @@ export function resolveAgentModel(env: Record<string, string | undefined> = proc
   if (raw.startsWith(ZEN_PREFIX)) return raw;
 
   const [familyName, memberName, ...rest] = raw.split("/");
+  if (familyName === E2E_STUB_FAMILY && rest.length === 0) {
+    if (env[E2E_STUB_ENV] !== "1") {
+      throw new Error(`${AGENT_MODEL_ENV}=${raw} names the e2e-only stub model, which only the e2e stack admits (${E2E_STUB_ENV}=1 in a stub seat's container). Refusing it here.`);
+    }
+    const wire = (E2E_STUB_MODELS as Record<string, string | undefined>)[memberName?.trim() ?? ""];
+    if (!wire) throw new Error(`${AGENT_MODEL_ENV}=${raw} names an unknown stub model. Known: ${Object.keys(E2E_STUB_MODELS).map((m) => `${E2E_STUB_FAMILY}/${m}`).join(", ")}.`);
+    return `${ZEN_PREFIX}${wire}`;
+  }
   if (rest.length > 0) {
     throw new Error(
       `${AGENT_MODEL_ENV}=${raw} is malformed. Expected "<family>", "<family>/<model>", or a raw "${ZEN_PREFIX}<id>".`,
@@ -186,13 +220,15 @@ export function familyOf(model: string): string | null {
  * verified for tool calling, not be keyless, and carry a cutoff date. No family
  * is refused by name. The reason names the field (`model`) and the selector.
  */
-export function houseSeatModelProblem(selector: string): string | null {
+export function houseSeatModelProblem(selector: string, env: Record<string, string | undefined> = {}): string | null {
   let resolved: string;
   try {
-    resolved = resolveAgentModel({ [AGENT_MODEL_ENV]: selector });
+    resolved = resolveAgentModel({ [AGENT_MODEL_ENV]: selector, [E2E_STUB_ENV]: env[E2E_STUB_ENV] });
   } catch (err) {
     return `model "${selector}" is unknown: ${err instanceof Error ? err.message : String(err)}`;
   }
+  // The e2e stub is verified for tool calling by its own tests (scripts/tests/unit/stub-model.test.ts); it is admitted only past the env flag above.
+  if (isStubSelector(selector) && isStubModelId(resolved)) return null;
   if (isKeylessModel(resolved)) return `model "${selector}" is keyless; a house seat spends its own key`;
   const entry = registryEntryOf(resolved);
   if (!entry) return `model "${selector}" is not a registry model, so it is not verified for tool calling and has no cutoff`;

@@ -23,6 +23,7 @@ export const CHECK_NAMES = [
   "browser",
   "live-smoke",
   "verify-live",
+  "stub-model-session",
   "onboarding",
 ] as const;
 

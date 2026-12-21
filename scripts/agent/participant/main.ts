@@ -84,7 +84,7 @@ import { HARNESS_COMMAND, HARNESS_SKILLS } from "./agent-harness.ts";
 import { loadPersona, PersonaError, runsHarness, type HousePersona } from "./personas.ts";
 import { seedSpendCapFromServer, SpendCap } from "./spend-cap.ts";
 import { readRunAs, RUN_UID_ENV, type RunAs } from "./run-as.ts";
-import { AGENT_MODEL_ENV, houseSeatModelProblem, resolveAgentModel, ZEN_PREFIX } from "../../lib/model-registry.ts";
+import { AGENT_MODEL_ENV, E2E_STUB_ENV, houseSeatModelProblem, isStubSelector, resolveAgentModel, ZEN_PREFIX } from "../../lib/model-registry.ts";
 import { readJudgeClientConfig, runJudgeClient } from "./judge-client.ts";
 import type { ParticipantKind, PersonaIdentity } from "../../lib/swarm/credential-file.ts";
 import { isDbCredentialKey, looksLikeConnectionString } from "../../lib/db-credential-keys.ts";
@@ -334,6 +334,8 @@ export interface ParticipantConfig {
   harness?: boolean;
   /** This seat's own model as the endpoint spells it, when its entry names one (`AGENT_MODEL` in its env). */
   seatModel?: string;
+  /** True when this seat runs the e2e-only stub model (`RM_E2E_STUB_MODEL=1`, issue 1928). */
+  e2eStub?: boolean;
   /** The most tokens this seat's runs may spend per UTC day (`RM_DAILY_TOKEN_CAP`). */
   dailyTokenCap?: number;
   /** Where the seat's read-only skill directories are mounted. */
@@ -473,7 +475,7 @@ export function readSeatSettings(
   kind: ParticipantKind,
   personaDir?: string,
   processUid: number | undefined = process.getuid?.(),
-): Pick<ParticipantConfig, "persona" | "harness" | "seatModel" | "dailyTokenCap" | "skillsPath" | "archivePath" | "egress" | "runAs"> {
+): Pick<ParticipantConfig, "persona" | "harness" | "seatModel" | "e2eStub" | "dailyTokenCap" | "skillsPath" | "archivePath" | "egress" | "runAs"> {
   const entry = `${kind} "${(env.RM_MEMBER_NAME ?? "").trim() || "?"}"`;
   const out: ReturnType<typeof readSeatSettings> = {};
   const personaHandle = (env.RM_PERSONA ?? "").trim();
@@ -492,14 +494,15 @@ export function readSeatSettings(
   if (selector !== "") {
     // A house seat's model must be verified for tool calling, keyed and dated;
     // no family is refused by name (D104 item 8).
-    const problem = out.persona !== undefined ? houseSeatModelProblem(selector) : null;
+    const problem = out.persona !== undefined ? houseSeatModelProblem(selector, env) : null;
     if (problem !== null) throw new SeatConfigError(entry, "model", problem);
     let resolved: string;
     try {
-      resolved = resolveAgentModel({ [AGENT_MODEL_ENV]: selector });
+      resolved = resolveAgentModel({ [AGENT_MODEL_ENV]: selector, [E2E_STUB_ENV]: env[E2E_STUB_ENV] });
     } catch (err) {
       throw new SeatConfigError(entry, "model", err instanceof Error ? err.message : String(err));
     }
+    if (isStubSelector(selector)) out.e2eStub = true;
     out.seatModel = resolved.startsWith(ZEN_PREFIX) ? resolved.slice(ZEN_PREFIX.length) : resolved;
   }
   const capRaw = (env.RM_DAILY_TOKEN_CAP ?? "").trim();
@@ -989,6 +992,7 @@ export async function runParticipant(
   const judgeConfig: ReturnType<typeof readJudgeClientConfig> = {
     ...readJudgeClientConfig(env),
     ...(config.seatModel === undefined ? {} : { seatModel: config.seatModel }),
+    ...(config.e2eStub === true ? { e2eStub: true } : {}),
     ...(config.persona === undefined ? {} : { persona: config.persona }),
     ...(config.skillsPath === undefined ? {} : { skillsPath: config.skillsPath }),
     ...(config.egress === undefined ? {} : { egress: config.egress }),

@@ -132,6 +132,8 @@ jobs:
               - 'packages/analyst-sdk/**'
               - 'website-server/**'
               - 'scripts/starter-swarm-agent.ts'
+              # The e2e-only stub model service the stub-model-session check seats (issue 1928).
+              - 'scripts/stub-model/**'
               - 'scripts/verify-live.ts'
               # Same-tree reuse (part 8): the proof action and its decision.
               - '.github/actions/tree-proof/**'
@@ -218,6 +220,17 @@ jobs:
           CI: "true"
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL || '' }}
+      # Issue 1928: one session on the deterministic stub model. A harness analyst
+      # files a take, two scoring judges score it and the session publishes a
+      # reputation-weighted consensus whose 1.1 receipt verifies offline. It reads no
+      # model credential: OPENCODE_API_KEY is deliberately NOT set on this step, and
+      # the check refuses to run if it is. It re-boots the roster and turns judging
+      # on, so it runs after the checks that read the stack's live steady state.
+      - name: Stub-model session (harness analyst, two scoring judges, weighted consensus receipt)
+        if: steps.proof.outputs.hit != 'true'
+        run: bun --no-env-file scripts/smoke-ci-checks.ts --check stub-model-session
+        env:
+          CI: "true"
       # Issue 1814: every member's whole transcript, OpenCode's own
       # --print-logs lines, timing and container state, whatever happened.
       # Redacted at write time (scripts/lib/swarm/telemetry.ts).
