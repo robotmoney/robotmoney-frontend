@@ -3,6 +3,7 @@
 // scripts/tests/integration/house-seat-egress.test.ts; this file pins the
 // decision table and the credential parsing with no network.
 import { describe, expect, test } from "bun:test";
+import * as proxyModule from "../../agent/participant/egress-proxy.ts";
 import {
   egressDecision,
   egressProxyUrl,
@@ -10,6 +11,7 @@ import {
   egressRunToken,
   identityFromAuthorization,
   readEgressConfig,
+  RUN_API_ROUTES,
   SDK_SOURCE_HOSTS,
   type EgressConfig,
   type EgressIdentity,
@@ -55,26 +57,32 @@ describe("egressDecision: a one-shot run", () => {
     }
   });
 
-  test("an analyst reads only its own takes", () => {
+  test("a seat reads only its own takes", () => {
     expect(egressDecision(config, analystRun, api("/api/swarm/members/m-a/takes")).allow).toBe(true);
     const other = egressDecision(config, analystRun, api("/api/swarm/members/m-b/takes"));
-    expect(other).toEqual({ allow: false, reason: "an analyst reads only its own takes" });
+    expect(other).toEqual({ allow: false, reason: "a seat reads only its own takes" });
   });
 
-  test("a judge reads no score or reputation route", () => {
-    expect(egressDecision(config, judgeRun, api("/api/public/analytics/scores")).allow).toBe(false);
-    expect(egressDecision(config, judgeRun, api("/api/public/analytics/reputation/m-a")).allow).toBe(false);
-    expect(egressDecision(config, judgeRun, api("/api/swarm/brief")).allow).toBe(true);
+  test("no judge-only rule remains: no export and no judge flag on a route", () => {
+    expect("JUDGE_FORBIDDEN_SEGMENT" in proxyModule).toBe(false);
+    for (const r of RUN_API_ROUTES) expect("judge" in r, r.name).toBe(false);
   });
 
-  test("a judge reads no session route: a published session carries its scores and reputations", () => {
-    for (const p of ["/api/swarm/sessions", "/api/swarm/sessions/", "/api/swarm/sessions/2026-12-17/robotmoney-allocation"]) {
-      const d = egressDecision(config, judgeRun, api(p));
-      expect(d.allow, p).toBe(false);
-      expect((d as { reason: string }).reason).toMatch(/session/);
-      // An analyst still reads them.
-      expect(egressDecision(config, analystRun, api(p)).allow, p).toBe(true);
+  test("a judge is decided exactly as an analyst across the route table", () => {
+    const judgeSameId: EgressIdentity = { seat: { memberId: "m-a", role: "judge" }, user: { kind: "run", runId: "r2" } };
+    const paths = [
+      ...RUN_API_ROUTES.map((r) => (r.name === "member-takes" ? "/api/swarm/members/m-a/takes" : r.name === "session" ? "/api/swarm/sessions/2026-12-17/robotmoney-allocation" : r.name === "public-analytics" ? "/api/public/analytics/scores" : r.name === "sessions" ? "/api/swarm/sessions" : r.name === "brief" ? "/api/swarm/brief" : r.name === "regime-snapshots" ? "/api/dashboards/regime-snapshots" : "/api/dashboards/optimizers")),
+      "/api/swarm/members/m-b/takes",
+      "/api/public/analytics/reputation/m-a",
+      "/api/swarm/submit",
+      "/api/swarm/admin/members",
+    ];
+    for (const p of paths) {
+      expect(egressDecision(config, judgeSameId, api(p)), p).toEqual(egressDecision(config, analystRun, api(p)));
     }
+    expect(egressDecision(config, judgeRun, api("/api/swarm/sessions")).allow).toBe(true);
+    expect(egressDecision(config, judgeRun, api("/api/public/analytics/scores")).allow).toBe(true);
+    expect(egressDecision(config, judgeRun, api("/api/swarm/members/m-b/takes")).allow).toBe(false);
   });
 
   test("reaches the inference provider and the SDK's source hosts, and nothing else", () => {
