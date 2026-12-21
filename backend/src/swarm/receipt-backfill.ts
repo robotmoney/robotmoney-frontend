@@ -44,7 +44,9 @@ const SCAN_PROBE = {
        AND s.published_at IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM swarm_consensus_receipts rc WHERE rc.session_id = s.id)
        AND (s.swarm_recommendation -> 'held') IS NULL
-     ORDER BY s.published_at ASC, s.id ASC
+     ORDER BY EXISTS (SELECT 1 FROM audit_log a WHERE a.action = 'consensus_receipt_refused'
+                         AND a.scope->>'sessionId' = s.id::text) ASC,
+              s.published_at ASC, s.id ASC
      LIMIT $1`,
   params: [1],
 };
@@ -69,6 +71,16 @@ const scanReceipts = registerQuery({
   probe: SCAN_PROBE,
 });
 
+const scanRefusals = registerQuery({
+  role: "rm_app",
+  object: "audit_log",
+  privileges: ["SELECT"],
+  site: "src/swarm/receipt-backfill:sweepMissingReceipts.refusals",
+  purpose: "Order never-refused sessions before already-refused ones in the boot receipt sweep scan.",
+  callers: [API_ENTRY],
+  probe: SCAN_PROBE,
+});
+
 export interface ReceiptSweepRefusal {
   sessionId: string;
   reason: string;
@@ -88,7 +100,7 @@ export interface ReceiptSweepResult {
 
 /**
  * Write the receipt of every published `judged` session that has none and is
- * not held, oldest `published_at` first, at most `limit` per run. No lookback:
+ * not held, never-refused first then oldest `published_at`, at most `limit` per run. No lookback:
  * the sessions this exists for are older than the gap report's window.
  *
  * The held predicate is receipt-gap.ts's: a session finalize marked `held`
@@ -99,7 +111,7 @@ export async function sweepMissingReceipts(
   limit: number = RECEIPT_SWEEP_LIMIT,
   log: (line: string) => void = console.log,
 ): Promise<ReceiptSweepResult> {
-  const rows = await on(db, scanSessions, scanReceipts)<{ id: string; published_at: Date | string; total: number }>`
+  const rows = await on(db, scanSessions, scanReceipts, scanRefusals)<{ id: string; published_at: Date | string; total: number }>`
     SELECT s.id, s.published_at, count(*) OVER ()::int AS total
       FROM swarm_sessions s
      WHERE s.state = 'published'
@@ -107,7 +119,9 @@ export async function sweepMissingReceipts(
        AND s.published_at IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM swarm_consensus_receipts rc WHERE rc.session_id = s.id)
        AND (s.swarm_recommendation -> 'held') IS NULL
-     ORDER BY s.published_at ASC, s.id ASC
+     ORDER BY EXISTS (SELECT 1 FROM audit_log a WHERE a.action = 'consensus_receipt_refused'
+                         AND a.scope->>'sessionId' = s.id::text) ASC,
+              s.published_at ASC, s.id ASC
      LIMIT ${limit}`;
 
   const result: ReceiptSweepResult = {
@@ -121,7 +135,7 @@ export async function sweepMissingReceipts(
     // The instant the fixed publish path would have stamped: the session's own
     // publish. The assembler truncates it to seconds-precision UTC.
     const createdAt = row.published_at instanceof Date ? row.published_at : new Date(String(row.published_at));
-    const published = await publishConsensusReceiptAdmin(sessionId, SWEEP_ACTOR, { createdAt });
+    const published = await publishConsensusReceiptAdmin(sessionId, SWEEP_ACTOR, { createdAt, auditRefusalOnce: true });
     if (published.ok) {
       result.healed.push(sessionId);
       continue;
