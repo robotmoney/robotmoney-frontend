@@ -863,6 +863,8 @@ export function receiptSemanticErrors(receipt, spec, options) {
     // scored, so the old rule (any concern forces `hold`) refused a valid drawn
     // `safe` beside a concern and left a judged session with no receipt. Only
     // thin support is a program override here; 1.0 carries no `no_portfolio`.
+    // The shared canonicalization fixture still words the old rule: its bytes
+    // change only by re-vendoring from robotmoney-core (core issue 2084).
     errors.push("release_safety: a thin session must be a hold");
   }
 
