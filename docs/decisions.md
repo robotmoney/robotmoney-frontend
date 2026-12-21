@@ -7082,3 +7082,5 @@ This amendment replaces items 2, 3, 9 and 10, and the first rejection, for the p
 **Why.** The owner's intent was agents that do the work the workbench design describes, and judges whose scores decide how much each analyst's view counts. D103 recorded a runner that computes and a model that writes, and a judge that only explains. A plain mean gives an analyst that games the average the same say as an honest one.
 
 **Rejected.** A judge that sets weights directly: a model talked into a number is a model talked into the wrong number, and D42's ban stays. Counting only the drawn judge's scores: one judge's blind spot would decide the result. Open web research: a citation the platform cannot reach cannot be checked. Keeping the plain mean for outside members while house seats are weighted: two rules for one result.
+
+**Judge sandbox (owner, 2026-12-21, issue 1950).** A judge seat has the same sandbox and egress allowlist as an analyst. The proxy holds no judge-only rule. A judge's independence is enforced server-side.
