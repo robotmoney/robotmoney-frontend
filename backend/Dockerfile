@@ -79,12 +79,16 @@ RUN ln -s . /app/backend
 # data, no secret), and OpenCode, the agent harness a persona with optimizers or
 # a judge block runs. OpenCode is the member-agent image's exact pinned release
 # and checksum (scripts/lib/member-agent/Dockerfile; bump both together): the
-# build FAILS when the downloaded archive's sha256 differs.
+# build FAILS when the downloaded archive's sha256 differs. `--checksum` makes
+# the pinned sum the layer's cache key: a rebuild with the layer cached never
+# re-fetches the archive, so a boot's build does no network fetch and writes no
+# new content once the image exists. Without it BuildKit fetched the URL on
+# every build.
 COPY scripts/agent/personas/ /app/scripts/agent/personas/
 COPY scripts/lib/model-registry.ts /app/scripts/lib/model-registry.ts
 ARG OPENCODE_VERSION=1.18.1
 ARG OPENCODE_LINUX_X64_SHA256=9ecce27cf529ade5f177fab478b4876b5c31d9ddc8216b994816acf192159511
-ADD https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-x64.tar.gz /tmp/opencode.tar.gz
+ADD --checksum=sha256:${OPENCODE_LINUX_X64_SHA256} https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-x64.tar.gz /tmp/opencode.tar.gz
 RUN echo "${OPENCODE_LINUX_X64_SHA256}  /tmp/opencode.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/opencode.tar.gz -C /usr/local/bin \
     && rm /tmp/opencode.tar.gz \

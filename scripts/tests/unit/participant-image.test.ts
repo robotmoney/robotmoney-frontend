@@ -37,6 +37,8 @@ describe("the participant image's OpenCode is the member-agent image's pinned re
     expect(untar).toBeGreaterThan(run);
     // The download names the pinned version, from the same release host.
     expect(backend).toContain("https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-x64.tar.gz");
+    // The pinned sum is the ADD's cache key, so a cached rebuild never re-fetches the archive.
+    expect(backend).toContain("ADD --checksum=sha256:${OPENCODE_LINUX_X64_SHA256} https://github.com/anomalyco/opencode/releases/download/");
   });
 
   test("the check fails the build when the downloaded archive's checksum differs", () => {
