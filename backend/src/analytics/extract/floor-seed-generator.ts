@@ -148,7 +148,7 @@ export function replaceFloorSeedAtomically(seedPath: string, generated: { gz: Bu
 //     regardless of the `cosd` start-date override — pre-window history exists
 //     only in the persisted floor. Verified directly (not merely asserted):
 //     the above review's finding D7 (§14.4) hit the anonymous
-//     fredgraph.csv?id=BAMLH0A0HYM2&cosd=2010-01-01 endpoint and got rows
+//     the anonymous FRED graph CSV ?id=BAMLH0A0HYM2&cosd=2010-01-01 endpoint and got rows
 //     starting 2023-08-15 (787 observations), not 2010. [That D-number is
 //     THIS review doc's own finding numbering, unrelated to docs/decisions.md's
 //     D-series — issue #634.] Re-verify anytime the truncation window is in

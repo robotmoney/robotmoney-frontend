@@ -88,8 +88,10 @@ describe("egressDecision: a one-shot run", () => {
   test("reaches the inference provider and the SDK's source hosts, and nothing else", () => {
     expect(egressDecision(config, analystRun, tls("opencode.ai")).allow).toBe(true);
     for (const h of SDK_SOURCE_HOSTS) expect(egressDecision(config, analystRun, tls(h)).allow).toBe(true);
+    expect(egressDecision(config, analystRun, tls("alfred.stlouisfed.org")).allow).toBe(true);
+    expect(egressDecision(config, analystRun, tls("fred.stlouisfed.org")).allow).toBe(false);
     expect(egressDecision(config, analystRun, tls("example.com")).allow).toBe(false);
-    expect(egressDecision(config, analystRun, { ...tls("fred.stlouisfed.org"), port: 8443 }).allow).toBe(false);
+    expect(egressDecision(config, analystRun, { ...tls("alfred.stlouisfed.org"), port: 8443 }).allow).toBe(false);
     expect(egressDecision(config, analystRun, tls("api")).allow).toBe(false);
   });
 });

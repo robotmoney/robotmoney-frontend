@@ -46,7 +46,7 @@ beforeAll(async () => {
     seats: { "tok-a": { memberId: "m-a", role: "analyst" }, "tok-j": { memberId: "m-j", role: "judge" } },
     onLog: (line) => proxyLog.push(JSON.parse(line) as Record<string, unknown>),
     resolveUpstream: (host, port) =>
-      host === "fred.stlouisfed.org" || host === "inference.test" ? { host: "127.0.0.1", port: sourcePort, tls: false } : { host, port, tls: port === 443 },
+      host === "alfred.stlouisfed.org" || host === "fred.stlouisfed.org" || host === "inference.test" ? { host: "127.0.0.1", port: sourcePort, tls: false } : { host, port, tls: port === 443 },
   };
   proxy = await createEgressProxy(config, 0, "127.0.0.1");
 });
@@ -172,20 +172,27 @@ describe("house seat egress", () => {
   });
 
   test("an allowlisted https source is reached (absolute-form and CONNECT)", async () => {
-    const r = await viaProxy("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS3MO", { user: "run-r1", token: "tok-a" });
+    const r = await viaProxy("https://alfred.stlouisfed.org/graph/alfredgraph.csv?id=DGS3MO", { user: "run-r1", token: "tok-a" });
     expect(r.status).toBe(200);
-    expect(r.body).toBe("source /graph/fredgraph.csv?id=DGS3MO");
+    expect(r.body).toBe("source /graph/alfredgraph.csv?id=DGS3MO");
     expect(await connectVia("inference.test:443", "run-r1", "tok-a")).toContain("200");
+  });
+
+  test("a run request to fred.stlouisfed.org is refused and appears in the refused log", async () => {
+    const r = await viaProxy("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS3MO", { user: "run-fred1", token: "tok-a" });
+    expect(r.status).toBe(403);
+    const log = await readFetchLog(`http://127.0.0.1:${proxy.port}`, "tok-a", "fred1");
+    expect(log.refused.map((x) => x.url)).toEqual(["https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS3MO"]);
   });
 
   test("each fetched URL appears in its run's fetch log, and only there", async () => {
     await viaProxy(apiUrl("/api/dashboards/optimizers?include=backtests"), { user: "run-log1", token: "tok-a" });
-    await viaProxy("https://fred.stlouisfed.org/series/DGS10", { user: "run-log1", token: "tok-a" });
+    await viaProxy("https://alfred.stlouisfed.org/series/DGS10", { user: "run-log1", token: "tok-a" });
     await viaProxy("http://example.com/x", { user: "run-log1", token: "tok-a" });
     await viaProxy(apiUrl("/api/swarm/brief"), { user: "run-log2", token: "tok-a" });
 
     const log = await readFetchLog(`http://127.0.0.1:${proxy.port}`, "tok-a", "log1");
-    expect(log.urls).toEqual([apiUrl("/api/dashboards/optimizers?include=backtests"), "https://fred.stlouisfed.org/series/DGS10"]);
+    expect(log.urls).toEqual([apiUrl("/api/dashboards/optimizers?include=backtests"), "https://alfred.stlouisfed.org/series/DGS10"]);
     expect(log.refused.map((r) => r.url)).toEqual(["http://example.com/x"]);
     expect((await readFetchLog(`http://127.0.0.1:${proxy.port}`, "tok-a", "log2")).urls).toEqual([apiUrl("/api/swarm/brief")]);
     // Another seat's token reads its own (empty) log for the same run id, never this seat's.
