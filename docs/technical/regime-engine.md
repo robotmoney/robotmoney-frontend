@@ -2486,6 +2486,7 @@ Every field the swarm brief body and the judge input carry, with its source and 
 | judge | `byStance` | swarm_sessions.swarm_recommendation | Aggregated at close | yes |
 | judge | `meanConfidence` | swarm_sessions.swarm_recommendation | Aggregated at close | yes |
 | judge | `regimeSummary` | swarm_sessions.regime_summary | Stored when the session aggregated | yes |
+| judge | `judgingInputs` | swarm_sessions.swarm_recommendation.judging_inputs (flags, SDK backtests of each mix) | Aggregated at close; prices cut at the session date | yes |
 
 ### 12.1 Findings: fields not cut at the session date
 

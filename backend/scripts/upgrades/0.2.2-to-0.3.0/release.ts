@@ -87,6 +87,11 @@ export const THIS_RELEASE_MIGRATIONS = [
   // asset_prices, created by 0046 above. Declared here for the same reason as
   // 0061: the v0.2.2 baseline would otherwise replay it before 0046.
   "0128_asset_prices_overwrite_events.sql",
+  // 0149 (issue 1839): swarm_judgement_scores references
+  // swarm_session_judgements, created by 0039 above. Declared here for the
+  // same reason as 0061: the v0.2.2 baseline would otherwise replay it before
+  // 0039.
+  "0149_swarm_judge_scores_and_weighted_consensus.sql",
 ] as const;
 
 /**

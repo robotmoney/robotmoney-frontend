@@ -7154,3 +7154,49 @@ CREATE TRIGGER flow_vault_samples_immutable BEFORE DELETE OR UPDATE OR TRUNCATE 
 ALTER TABLE public.flow_vault_samples ENABLE ALWAYS TRIGGER flow_vault_samples_immutable;
 CREATE TRIGGER flow_vault_samples_immutable_row BEFORE DELETE OR UPDATE ON public.flow_vault_samples FOR EACH ROW EXECUTE FUNCTION public.rm_flow_vault_samples_immutable();
 ALTER TABLE public.flow_vault_samples ENABLE ALWAYS TRIGGER flow_vault_samples_immutable_row;
+
+
+CREATE TABLE public.swarm_judgement_scores (
+    judgement_id bigint NOT NULL REFERENCES public.swarm_session_judgements (id),
+    session_id uuid NOT NULL REFERENCES public.swarm_sessions (id),
+    member_id text NOT NULL,
+    confidence double precision NOT NULL CHECK (((confidence >= (0)::double precision) AND (confidence <= (1)::double precision))),
+    honesty double precision NOT NULL CHECK (((honesty >= (0)::double precision) AND (honesty <= (1)::double precision))),
+    soundness double precision NOT NULL CHECK (((soundness >= (0)::double precision) AND (soundness <= (0.3)::double precision))),
+    signals jsonb DEFAULT '[]'::jsonb NOT NULL CHECK ((jsonb_typeof(signals) = 'array'::text)),
+    evidence text NOT NULL,
+    figure text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    PRIMARY KEY (judgement_id, member_id)
+);
+CREATE INDEX swarm_judgement_scores_session ON public.swarm_judgement_scores (session_id);
+COMMENT ON TABLE public.swarm_judgement_scores IS 'Append-only honesty scores, one per judgement and final take (issue 1839, D104). A judge authors scores, never weights.';
+CREATE TABLE public.swarm_session_weighted_consensus (
+    session_id uuid PRIMARY KEY REFERENCES public.swarm_sessions (id),
+    rule text NOT NULL CHECK ((rule = ANY (ARRAY['reputation-weighted-v1'::text, 'plain-mean-v1'::text]))),
+    candidate_judgement_ids bigint[] DEFAULT '{}'::bigint[] NOT NULL,
+    judges jsonb DEFAULT '[]'::jsonb NOT NULL CHECK ((jsonb_typeof(judges) = 'array'::text)),
+    plain_mean jsonb,
+    result jsonb,
+    no_portfolio boolean DEFAULT false NOT NULL,
+    held boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+COMMENT ON TABLE public.swarm_session_weighted_consensus IS 'The frozen reputation-weighted result of each published session, written at finalize (issue 1839, D104). Never recomputed.';
+CREATE FUNCTION public.rm_swarm_scoring_immutable() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+  RAISE EXCEPTION 'judge scores and frozen weighted results are immutable: % is not permitted on %', TG_OP, TG_TABLE_NAME
+    USING ERRCODE = 'feature_not_supported';
+END;
+$$;
+CREATE TRIGGER swarm_judgement_scores_immutable BEFORE DELETE OR UPDATE OR TRUNCATE ON public.swarm_judgement_scores FOR EACH STATEMENT EXECUTE FUNCTION public.rm_swarm_scoring_immutable();
+ALTER TABLE public.swarm_judgement_scores ENABLE ALWAYS TRIGGER swarm_judgement_scores_immutable;
+CREATE TRIGGER swarm_judgement_scores_immutable_row BEFORE DELETE OR UPDATE ON public.swarm_judgement_scores FOR EACH ROW EXECUTE FUNCTION public.rm_swarm_scoring_immutable();
+ALTER TABLE public.swarm_judgement_scores ENABLE ALWAYS TRIGGER swarm_judgement_scores_immutable_row;
+CREATE TRIGGER swarm_session_weighted_consensus_immutable BEFORE DELETE OR UPDATE OR TRUNCATE ON public.swarm_session_weighted_consensus FOR EACH STATEMENT EXECUTE FUNCTION public.rm_swarm_scoring_immutable();
+ALTER TABLE public.swarm_session_weighted_consensus ENABLE ALWAYS TRIGGER swarm_session_weighted_consensus_immutable;
+CREATE TRIGGER swarm_session_weighted_consensus_immutable_row BEFORE DELETE OR UPDATE ON public.swarm_session_weighted_consensus FOR EACH ROW EXECUTE FUNCTION public.rm_swarm_scoring_immutable();
+ALTER TABLE public.swarm_session_weighted_consensus ENABLE ALWAYS TRIGGER swarm_session_weighted_consensus_immutable_row;

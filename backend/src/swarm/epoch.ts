@@ -29,8 +29,8 @@ import {
   appendBriefRevision,
   applyOpinion,
   buildBriefBody,
-  holdThinSession,
   recordAbsencesTx,
+  weightedConsensus,
 } from "./domain.ts";
 import { assertSessionNotBeforeModelCutoff } from "./model-cutoff.ts";
 import { DRAW_RULE, drawIndex, type JudgeDraw } from "./judge-draw.ts";
@@ -1081,7 +1081,8 @@ export type FinalizeResult = {
  *   mode `off`                   : outcome `not_judged`.
  *
  * Whatever the outcome, a session with fewer final takes than its minimum is
- * HELD before it publishes (`domain.holdThinSession`, issue 1805).
+ * HELD before it publishes (`domain.holdThinSession`, issue 1805), and its
+ * result is written by `weightedConsensus` alone (issue 1839, D104).
  *
  * ONE CLOCK READING (§4.2). `readPresent` is read once, on the locked row, and
  * reused for the deadline test (inclusive: finalize is accepted AT the
@@ -1136,6 +1137,8 @@ export async function finalizeEpoch(sessionId: string): Promise<FinalizeResult |
     // The judgement THIS finalize drew onto the session, and nothing else: a
     // late, fallback or legacy judgement never moves the targets (issue 1813).
     let drawnOpinion: JudgeOpinion | null = null;
+    // The on-time candidates the draw listed, whose scores make the result.
+    let candidateJudgementIds: number[] = [];
     if (s.judge_mode === "off") {
       if (s.state !== "aggregated") return refuse(409, "session_not_publishable");
       outcome = "not_judged";
@@ -1161,6 +1164,7 @@ export async function finalizeEpoch(sessionId: string): Promise<FinalizeResult |
         if (candidates.length === 0) {
           outcome = "no_consensus";
         } else {
+          candidateJudgementIds = candidates.map((c) => Number(c.id));
           const { randomValue, drawnIndex } = drawIndex(candidates.length);
           const winner = candidates[drawnIndex]!;
           const draw: JudgeDraw = {
@@ -1198,10 +1202,14 @@ export async function finalizeEpoch(sessionId: string): Promise<FinalizeResult |
       }
     }
 
-    // HELD (issue 1805): fewer final takes than the minimum in force, and the
-    // session records it and publishes no swarm average. After the draw, so a
-    // judged session is held against the minimum its judgement was formed under.
-    await holdThinSession(tx, sessionId);
+    // THE RESULT (issue 1839, D104): the reputation-weighted result from the
+    // on-time candidates, or the plain mean under judging `off` or when no
+    // candidate scored, or none on `no_consensus`, written by weightedConsensus
+    // alone, in this transaction. It then HOLDS a thin session (issue 1805):
+    // fewer final takes than the minimum in force, and the session publishes no
+    // result. After the draw, so a judged session is held against the minimum
+    // its judgement was formed under.
+    await weightedConsensus(tx, sessionId, { outcome, candidateJudgementIds });
 
     // THE MODEL PORTFOLIO FOLLOWS THE JUDGE (issue 1813). A drawn Update on the
     // model portfolio makes its swarm average the targets in force, in this
@@ -1210,6 +1218,8 @@ export async function finalizeEpoch(sessionId: string): Promise<FinalizeResult |
     // repeated finalize returns at the published replay above and never
     // reaches here, so a session published before this shipped is never
     // applied.
+    // It applies the result weightedConsensus wrote, and nothing under a
+    // `no judge portfolio` hold, which writes no result.
     if (drawnOpinion) await applyModelPortfolioUpdate(tx, sessionId, drawnOpinion);
 
     // THE SWING IT STORES (issue 1834). Each view's, the weights in force' and

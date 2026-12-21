@@ -5,6 +5,7 @@ export * from "./dashboards";
 export * from "./swarm";
 export * from "./swarm-application";
 export * from "./consensus-receipt";
+export * from "./weighted-consensus";
 export * from "./projects";
 export * from "./admin";
 export * from "./public-analytics";

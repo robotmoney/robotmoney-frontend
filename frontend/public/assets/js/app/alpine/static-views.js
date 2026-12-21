@@ -229,6 +229,8 @@ export function camelSession(raw) {
     // (#1802); absent on every other state.
     // The swings the session stored when it published (#1834); null on a session published before that.
     viewSwing: raw.viewSwing && typeof raw.viewSwing === "object" ? raw.viewSwing : raw.view_swing && typeof raw.view_swing === "object" ? raw.view_swing : null,
+    // The judges' scores behind the result (#1839); null on a session finalize froze none for.
+    scoring: raw.scoring && typeof raw.scoring === "object" ? raw.scoring : null,
     ...(Array.isArray(raw.seated) ? { seated: raw.seated, stillToFile: Array.isArray(raw.stillToFile) ? raw.stillToFile : [] } : {}),
   };
 }

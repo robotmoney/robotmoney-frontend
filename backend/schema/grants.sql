@@ -48,7 +48,9 @@ DECLARE
     -- 0140 (issue 1786): the target change record's refusal and write triggers.
     'rm_allocation_target_changes_immutable()', 'rm_record_allocation_target_change()',
     -- 0143 (issue 1788): the fund sample table's refusal trigger.
-    'rm_flow_vault_samples_immutable()'
+    'rm_flow_vault_samples_immutable()',
+    -- 0149 (issue 1839): the judge scores' and frozen weighted results' refusal trigger.
+    'rm_swarm_scoring_immutable()'
   ];
   fn text;
   -- Tables a later migration narrowed on purpose; the sweep below must not hand them
@@ -116,7 +118,9 @@ DECLARE
     -- a replaced sample's evidence row is written once and never changed.
     'wallet_balance_sample_evidence', 'wallet_sleeve_sample_evidence',
     -- 0143 (issue 1788): an hourly fund sample is written once and never changed.
-    'flow_vault_samples'
+    'flow_vault_samples',
+    -- 0149 (issue 1839): a judge's scores and a session's frozen weighted result are written once.
+    'swarm_judgement_scores', 'swarm_session_weighted_consensus'
   ];
   rel record;
   usurped text;

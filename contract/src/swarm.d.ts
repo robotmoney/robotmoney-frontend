@@ -684,6 +684,48 @@ export interface SwarmSession {
    * were stored (nothing is backfilled).
    */
   viewSwing?: SwarmSessionViewSwing | null;
+  /**
+   * Issue 1839 (D104). On a published session finalize froze a weighted
+   * record for: each judge's scores, each pair's reputation before and take
+   * weight, each judge's portfolio, the plain mean and the published result.
+   * null on any other session, and on one published before it existed.
+   */
+  scoring?: SwarmSessionScoring | null;
+}
+
+/** One judge's score of one take, with the pair's reputation before the session and the take's weight under that judge. */
+export interface SwarmSessionScoredTake {
+  memberId: string;
+  /** max(0, 1 - honesty - soundness). */
+  confidence: number;
+  deductions: { honesty: number; soundness: number };
+  signals: string[];
+  evidence: string;
+  /** The supplied figure a soundness deduction names; null with none. */
+  figure: string | null;
+  reputationBefore: number;
+  /** min(confidence, (confidence + reputationBefore) / 2). */
+  takeWeight: number;
+}
+
+/** One on-time judge. `portfolio` is null when its take weights sum to 0, or when it sent no scores. */
+export interface SwarmSessionScoringJudge {
+  judgementId: number;
+  memberId: string;
+  scored: boolean;
+  takes: SwarmSessionScoredTake[];
+  portfolio: { bucket: string; weight: number }[] | null;
+}
+
+export interface SwarmSessionScoring {
+  /** "reputation-weighted-v1" when an on-time judge scored; "plain-mean-v1" otherwise. */
+  rule: "reputation-weighted-v1" | "plain-mean-v1";
+  plainMean: { bucket: string; weight: number }[] | null;
+  /** The published result; null when held or when no judge has a portfolio. */
+  result: { bucket: string; weight: number }[] | null;
+  noPortfolio: boolean;
+  held: boolean;
+  judges: SwarmSessionScoringJudge[];
 }
 
 /**
