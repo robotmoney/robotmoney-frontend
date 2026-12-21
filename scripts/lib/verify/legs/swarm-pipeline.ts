@@ -51,7 +51,46 @@ interface SessionRow {
   state: string;
   windowClosesAt: string | null;
   publishedAt: string | null;
-  swarmRecommendation: { type?: string; weights?: { bucket: string; weight: number }[] } | null;
+  swarmRecommendation: {
+    type?: string;
+    weights?: { bucket: string; weight: number }[];
+    /** Set when the session was held below its minimum (issue 1805). */
+    held?: { submitted: number; minimum: number } | null;
+  } | null;
+  /** Served on a published session's detail (issue 1839). */
+  scoring?: { noPortfolio?: boolean; held?: boolean } | null;
+}
+
+type ServedTake = { weights?: { bucket: string; weight: number }[] | null };
+
+/**
+ * How `swarm:lifecycle-complete` reads a published session that carries no
+ * weights (issue 1939). A `position_actions` session never has a vector. A
+ * `bucket_weights` one with no weighted take on file is an empty epoch. One
+ * with weighted takes on file is legitimate only when it was held below its
+ * minimum (issue 1805) or no scoring judge had a portfolio (issue 1922).
+ * Anything else is the partial row the check exists to catch.
+ */
+export type NoWeightsVerdict =
+  | { kind: "not-weighted" }
+  | { kind: "empty-epoch" }
+  | { kind: "held" }
+  | { kind: "no-portfolio" }
+  | { kind: "incomplete"; message: string };
+
+export function classifyNoWeightsSession(
+  session: Pick<SessionRow, "id" | "swarmRecommendation" | "scoring">,
+  takes: ServedTake[],
+): NoWeightsVerdict {
+  if (session.swarmRecommendation?.type !== "bucket_weights") return { kind: "not-weighted" };
+  const weighted = takes.filter((t) => (t.weights?.length ?? 0) > 0);
+  if (weighted.length === 0) return { kind: "empty-epoch" };
+  if (session.swarmRecommendation.held || session.scoring?.held === true) return { kind: "held" };
+  if (session.scoring?.noPortfolio === true) return { kind: "no-portfolio" };
+  return {
+    kind: "incomplete",
+    message: `${session.id}: bucket_weights session published no weights though ${weighted.length} weighted take(s) are on file`,
+  };
 }
 /**
  * GET /api/swarm/sessions/:id returns `{ session, takes }` — the
@@ -156,6 +195,8 @@ export const swarmPipelineLeg: VerifyLeg = {
 
     const incomplete: string[] = [];
     const emptyEpochs: string[] = [];
+    const heldSessions: string[] = [];
+    const noPortfolio: string[] = [];
     const divergent: string[] = [];
     const unverifiable: string[] = [];
     const archivalClaims: string[] = [];
@@ -193,20 +234,13 @@ export const swarmPipelineLeg: VerifyLeg = {
       const published = session.swarmRecommendation.weights;
       const takes = detail.takes ?? [];
       if (!published || published.length === 0) {
-        // Legitimate for a position_actions subject. For a bucket_weights one
-        // it depends on what was filed: an epoch nobody filed a weighted take
-        // in has nothing to aggregate, and the scheduler publishes it with no
-        // vector rather than inventing one (nothing is fabricated). A vector
-        // missing while weighted takes ARE on file is the partial row this
-        // check exists to catch.
-        if (session.swarmRecommendation.type === "bucket_weights") {
-          const weighted = takes.filter((t) => (t.weights?.length ?? 0) > 0);
-          if (weighted.length > 0) {
-            incomplete.push(`${session.id}: bucket_weights session published no weights though ${weighted.length} weighted take(s) are on file`);
-          } else {
-            emptyEpochs.push(session.id);
-          }
-        }
+        // An empty epoch, a held session and a session with no judge
+        // portfolio all publish no vector legitimately (classifyNoWeightsSession).
+        const verdict = classifyNoWeightsSession(session, takes);
+        if (verdict.kind === "incomplete") incomplete.push(verdict.message);
+        else if (verdict.kind === "empty-epoch") emptyEpochs.push(session.id);
+        else if (verdict.kind === "held") heldSessions.push(session.id);
+        else if (verdict.kind === "no-portfolio") noPortfolio.push(session.id);
         continue;
       }
 
@@ -233,7 +267,9 @@ export const swarmPipelineLeg: VerifyLeg = {
       incomplete.length
         ? incomplete
         : `${recent.length} newest published session(s) carry a complete recommendation` +
-          (emptyEpochs.length ? ` (${emptyEpochs.length} of them an empty epoch: no weighted take filed, no vector published)` : ""),
+          (emptyEpochs.length ? ` (${emptyEpochs.length} of them an empty epoch: no weighted take filed, no vector published)` : "") +
+          (heldSessions.length ? ` (${heldSessions.length} held below its minimum)` : "") +
+          (noPortfolio.length ? ` (${noPortfolio.length} with no judge portfolio)` : ""),
       "A published session missing its recommendation or publish timestamp means the aggregate/publish step wrote a partial row.",
     );
 
