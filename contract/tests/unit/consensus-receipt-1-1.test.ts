@@ -116,6 +116,52 @@ describe("consensus receipt 1.1", () => {
     expect(receiptSemanticErrors(weightlessHold)).toEqual([]);
   });
 
+  test("a stated no_portfolio=false recomputes only when plain_mean marks a weighted subject (issue 1935)", () => {
+    // Every judge scores every take 0: no judge portfolio, so it recomputes true.
+    const zeroScored = (r: any) => {
+      for (const j of r.scoring) {
+        for (const t of j.takes) { t.confidence_e8 = 0; t.take_weight_e8 = 0; }
+        delete j.portfolio_bps;
+      }
+      delete r.weights;
+    };
+
+    // A position_actions subject whose takes carry the optional vector: finalize
+    // writes no plain_mean and freezes no_portfolio false. It verifies.
+    const positionActions = structuredClone(valid11);
+    zeroScored(positionActions);
+    delete positionActions.plain_mean;
+    expect(positionActions.analyst_signatures.every((a: any) => JSON.parse(a.canonical_submission).weights)).toBe(true);
+    expect(positionActions.no_portfolio).toBe(false);
+    expect(receiptSemanticErrors(positionActions)).toEqual([]);
+    expect(ok(positionActions)).toEqual([]);
+
+    // Only one take carries a vector, still scored 0 by every judge.
+    const oneVector = structuredClone(positionActions);
+    for (const a of oneVector.analyst_signatures.slice(1)) {
+      const p = JSON.parse(a.canonical_submission);
+      delete p.weights;
+      a.canonical_submission = JSON.stringify(p);
+    }
+    expect(receiptSemanticErrors(oneVector)).toEqual([]);
+
+    // A bucket_weights subject (plain_mean present) that recomputes true is refused.
+    const bucketWeights = structuredClone(valid11);
+    zeroScored(bucketWeights);
+    bucketWeights.judge.release_safety.release = "hold";
+    expect(bucketWeights.plain_mean).toBeDefined();
+    expect(receiptSemanticErrors(bucketWeights)).toContain("no_portfolio: is false, but recomputes to true");
+
+    // A claimed true that recomputes false is refused, with or without plain_mean.
+    for (const plainMean of [true, false]) {
+      const claimed = structuredClone(valid11);
+      if (!plainMean) delete claimed.plain_mean;
+      claimed.no_portfolio = true;
+      claimed.judge.release_safety.release = "hold";
+      expect(receiptSemanticErrors(claimed)).toContain("no_portfolio: is true, but recomputes to false");
+    }
+  });
+
   test("a 1.1 receipt under the plain rule carries the plain mean as its weights and no scoring judge", () => {
     const plain = structuredClone(valid11);
     plain.consensus_rule = "plain-mean-v1";
