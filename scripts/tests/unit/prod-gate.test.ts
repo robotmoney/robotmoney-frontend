@@ -2,7 +2,7 @@
 // production actually did on 2026-09-24/25 that no runbook step caught.
 import { describe, expect, test } from "bun:test";
 import { evaluateCapacity, parseProdGateArgs, renderProdReport, sessionsQuery } from "../../prod-gate.ts";
-import { sessionsQuery as twinSessionsQuery } from "../../twin-gate.ts";
+import { sessionsQuery as twinSessionsQuery, toSessionRow } from "../../twin-gate.ts";
 
 const GB = 1024 ** 3;
 
@@ -141,6 +141,15 @@ describe("the prod gate's sessions query", () => {
     const predicate = (q: string) => /EXISTS \(SELECT 1 FROM swarm_session_judgements j WHERE j\.session_id = s\.id[\s\S]*?\) AS judged/.exec(q)?.[0];
     expect(predicate(sessionsQuery("2026-10-20T00:00:00.000Z"))).toBeDefined();
     expect(predicate(sessionsQuery("2026-10-20T00:00:00.000Z"))).toBe(predicate(twinSessionsQuery("2026-10-20T00:00:00.000Z")));
+  });
+
+  test("both gates read the newest receipt refusal for a receiptless session (issue 1885)", () => {
+    const q = sessionsQuery("2026-10-20T00:00:00.000Z");
+    expect(q).toContain("a.action = 'consensus_receipt_refused'");
+    expect(q).toContain("AS receipt_refusal");
+    expect(twinSessionsQuery("2026-10-20T00:00:00.000Z")).toContain("AS receipt_refusal");
+    expect(toSessionRow({ id: "s", subject: "a", state: "published", outcome: "judged", age: "1", pub: "1", takes: "3", judged: true, receipt: false, receipt_refusal: "semantics_invalid: x" }).receiptRefusal)
+      .toBe("semantics_invalid: x");
   });
 
   test("it grades sessions published in the window or still open", () => {

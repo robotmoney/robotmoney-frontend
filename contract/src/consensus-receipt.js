@@ -854,13 +854,18 @@ export function receiptSemanticErrors(receipt, spec, options) {
     // D101 UNDER 1.1: `release` is the drawn judge's advice. Only the program's
     // overrides are recomputable: a thin session, or one with no judge
     // portfolio, is a hold. A drawn `safe` beside a concern is the advice as
-    // given, and verifies. (1.0 keeps its own rule below, unchanged.)
+    // given, and verifies. (1.0 follows D101 too, below; issue 1885.)
     if ((thin || receipt.no_portfolio === true) && rs.release !== "hold") {
       errors.push("release_safety: a thin session or one with no judge portfolio must be a hold");
     }
-  } else {
-    const release = thin || rs.concerns.length > 0 ? "hold" : "safe";
-    if (rs.release !== release) errors.push("release_safety: release is not recomputable from thin support and concerns");
+  } else if (thin && rs.release !== "hold") {
+    // D101 UNDER 1.0 (issue 1885): the backend still emits 1.0 when no judge
+    // scored, so the old rule (any concern forces `hold`) refused a valid drawn
+    // `safe` beside a concern and left a judged session with no receipt. Only
+    // thin support is a program override here; 1.0 carries no `no_portfolio`.
+    // The shared canonicalization fixture still words the old rule: its bytes
+    // change only by re-vendoring from robotmoney-core (core issue 2084).
+    errors.push("release_safety: a thin session must be a hold");
   }
 
   for (const d of receipt.judge.disagreements) {
