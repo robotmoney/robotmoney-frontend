@@ -629,6 +629,19 @@ const listAudit = registerQuery({
   },
 });
 
+const refusalAuditSeen = registerQuery({
+  role: "rm_app", object: "audit_log", privileges: ["SELECT"],
+  site: "src/swarm/admin:publishConsensusReceiptAdmin.refusalSeen",
+  purpose: "Test whether a consensus_receipt_refused audit row already exists for a session and reason, so the boot sweep audits a repeat refusal once.",
+  callers: [...ADMIN_CALLERS, "src/api/index"],
+  probe: {
+    statement:
+      "SELECT 1 FROM audit_log WHERE action = 'consensus_receipt_refused' " +
+      "AND scope->>'sessionId' = $1 AND scope->>'reason' = $2 LIMIT 1",
+    params: ["s", "r"],
+  },
+});
+
 type Actor = string;
 export const ADMIN_ACTOR = "admin";
 
@@ -2051,14 +2064,21 @@ export async function getJudgementAdmin(id: string): Promise<AdminResult> {
 export async function publishConsensusReceiptAdmin(
   sessionId: string,
   actor: Actor = ADMIN_ACTOR,
-  opts: { createdAt?: Date } = {},
+  opts: { createdAt?: Date; auditRefusalOnce?: boolean } = {},
 ) {
   let stored;
   try {
     stored = await publishConsensusReceipt(sessionId, opts.createdAt);
   } catch (e) {
     if (e instanceof ConsensusReceiptRefusal) {
-      await audit(actor, "consensus_receipt_refused", { sessionId, reason: e.reason, details: e.details.slice(0, 10) });
+      // The boot sweep retries a refused session every boot: it audits a
+      // (session, reason) pair once, and a changed reason audits again.
+      const seen = opts.auditRefusalOnce
+        ? (await on(sql, refusalAuditSeen)`
+            SELECT 1 FROM audit_log WHERE action = 'consensus_receipt_refused'
+              AND scope->>'sessionId' = ${sessionId} AND scope->>'reason' = ${e.reason} LIMIT 1`).length > 0
+        : false;
+      if (!seen) await audit(actor, "consensus_receipt_refused", { sessionId, reason: e.reason, details: e.details.slice(0, 10) });
       return {
         ok: false as const,
         status: e.reason === "no_session" ? 404 : 409,

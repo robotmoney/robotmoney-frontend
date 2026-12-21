@@ -819,6 +819,7 @@ describe("every registered query runs as its declared role on a disposable datab
     const sweep = sites.filter((s) => s.site.startsWith("src/swarm/receipt-backfill:"));
     expect(sweep.map((s) => s.site).sort()).toEqual([
       "src/swarm/receipt-backfill:sweepMissingReceipts.receipts",
+      "src/swarm/receipt-backfill:sweepMissingReceipts.refusals",
       "src/swarm/receipt-backfill:sweepMissingReceipts.sessions",
     ]);
     const failures: string[] = [];
