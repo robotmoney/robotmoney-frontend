@@ -16,6 +16,8 @@ import { INDICATORS } from "../src/analytics/analyze/indicators.ts";
 import { liveDataSource, liveYahooPlan } from "../src/analytics/access/data-source.ts";
 import type { AcquisitionSink, SourceAcquisitionEvidence } from "../src/analytics/source-ledger.ts";
 import { TOP7 } from "../src/analytics/analyze/research-signals.ts";
+import { changedPoints, committedFloorOf } from "../src/analytics/extract.ts";
+import { mergeSeries } from "../src/analytics/transform/math.ts";
 
 const TS = 1700000000; // seconds → 2023-11-14T22:13:20Z
 const DAY = "2023-11-14";
@@ -73,6 +75,22 @@ test("parseFredCsv: DATE,VALUE rows; '.' (missing) dropped; header skipped", () 
   ]);
   expect(parseFredCsv("DATE,X\n", "X")).toEqual([]); // header only
   expect(parseFredCsv("", "X")).toEqual([]);
+});
+
+// Issue 1927: from 2026-12-19 every FRED fetch was refused, so the stored floor
+// of each FRED series stops at its last good fetch. The first fetch that
+// succeeds reads the whole window from 2010, so the write fills every date the
+// floor lacks: the gap heals on the next run, with no hand-written row.
+test("issue 1927: a stale FRED floor plus one ALFRED fetch commits every fetched date, so no gap is left after the outage", async () => {
+  const body = await Bun.file(new URL("../../packages/analyst-sdk/tests/fixtures/extract/alfred-T10Y2Y.csv", import.meta.url)).text();
+  const fetched = parseFredCsv(body, "T10Y2Y");
+  const floor = { T10Y2Y: fetched.filter((p) => p.date <= "2026-12-04") }; // the refused fetches left it stale
+  const merged = { T10Y2Y: mergeSeries(floor.T10Y2Y, fetched) };
+  const changed = changedPoints(floor, merged);
+  expect(changed.T10Y2Y!.map((p) => p.date)).toEqual(fetched.filter((p) => p.date > "2026-12-04").map((p) => p.date));
+  const committed = committedFloorOf(floor, changed).T10Y2Y!;
+  expect(committed).toEqual(fetched);
+  expect(committed.at(-1)).toEqual({ date: "2026-12-18", value: 0.17 });
 });
 
 test("parseFredCsv drops a row whose date is not YYYY-MM-DD even when its value is numeric (issue #1413)", () => {

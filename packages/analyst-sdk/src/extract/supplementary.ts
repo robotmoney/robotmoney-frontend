@@ -73,7 +73,7 @@ export async function fetchSupplementary(id: string, window: SupplementaryWindow
         ? { points: await fetchYahoo(symbol, p1, p2), field: "adjusted close (the close where Yahoo gives no adjusted close)", endpoint: yfUrl(symbol, p1, p2) }
         : { points: (field === "close" ? parseYahooClose : parseYahooVolume)(await fetchYahooChart(symbol, p1, p2)), field, endpoint: yfUrl(symbol, p1, p2) };
   } else if (provider === "fred") {
-    fetched = { points: await fetchFred(symbol, 15000, window.start), field: "value", endpoint: `FRED fredgraph.csv?id=${symbol}` };
+    fetched = { points: await fetchFred(symbol, 15000, window.start), field: "value", endpoint: `ALFRED alfredgraph.csv?id=${symbol}` };
   } else {
     throw new SupplementaryError(`${id}: no source client for provider ${provider}; the SDK fetches ${SUPPLEMENTARY_PROVIDERS.join(" and ")}`);
   }
