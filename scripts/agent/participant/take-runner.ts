@@ -73,6 +73,7 @@ import {
   closeSync,
   existsSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -85,7 +86,8 @@ import {
 import { isAbsolute, join } from "node:path";
 import { ROUTES } from "@robotmoney/contract";
 import type { ParticipantConfig, PendingWork } from "./main.ts";
-import { EGRESS_RUN_USER_PREFIX, egressProxyUrl, readFetchLog } from "./egress-proxy.ts";
+import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
+import { handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
 
 /**
  * The environment name the one-shot's argv is injected under (spec §6.2: a
@@ -253,6 +255,7 @@ export async function runOneShot(
   argvAsGiven: readonly string[],
   env: Record<string, string>,
   timeoutMs: number,
+  runAs?: RunAs,
 ): Promise<OneShotResult> {
   const started = Date.now();
   const [command, ...args] = resolveOneShotArgv(argvAsGiven, START_DIR);
@@ -275,6 +278,9 @@ export async function runOneShot(
       // leaving grandchildren holding the workspace and the model credential.
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
+      // Its OWN uid (run-as.ts): a run as the participant's uid could read the
+      // bearer and the signing key out of /proc/<participant>/environ.
+      ...spawnIdentity(runAs),
     });
 
     // Both pipes are drained throughout: a child that fills a pipe buffer
@@ -408,7 +414,10 @@ export interface PersistedSubmission {
 export function persistSignedSubmission(workspace: TakeWorkspace, record: PersistedSubmission): void {
   const target = join(workspace.path, SIGNED_SUBMISSION_FILE);
   const temp = `${target}.tmp`;
-  const fd = openSync(temp, "w", 0o600);
+  // A name the run left behind (a link to elsewhere, say) is removed, and the
+  // temp file is created fresh: `wx` never follows a link or reuses a file.
+  rmSync(temp, { force: true });
+  const fd = openSync(temp, "wx", 0o600);
   try {
     writeSync(fd, JSON.stringify(record));
     fsyncSync(fd);
@@ -432,6 +441,11 @@ function readPersistedSubmission(workspacePath: string): PersistedSubmission | n
   const file = join(workspacePath, SIGNED_SUBMISSION_FILE);
   if (!existsSync(file)) return null;
   try {
+    // Only a regular file this participant wrote is a submission it can vouch
+    // for: a link, or a file a run left behind as its own uid, is not.
+    const st = lstatSync(file);
+    const self = process.getuid?.();
+    if (!st.isFile() || (self !== undefined && st.uid !== self)) return null;
     const parsed = JSON.parse(readFileSync(file, "utf8")) as Partial<PersistedSubmission>;
     if (
       typeof parsed.sessionId === "string"
@@ -871,12 +885,22 @@ export async function runTake(
   const runId = randomUUID().replace(/-/g, "").slice(0, 24);
   let usage: TakeUsageRecord | undefined;
   try {
-    const oneShot = await runOneShot(
-      workspace,
-      config.takeCommand,
-      oneShotEnv(config, work, workspace, runId),
-      config.takeTimeoutMs,
-    );
+    // The run owns its workspace while it runs, and loses it the moment it
+    // ends: every process of the run user is killed and the tree comes back
+    // to the participant before it signs or writes anything there.
+    if (config.runAs !== undefined) handOverWorkspace(workspace.path, config.runAs);
+    let oneShot: OneShotResult;
+    try {
+      oneShot = await runOneShot(
+        workspace,
+        config.takeCommand,
+        oneShotEnv(config, work, workspace, runId),
+        config.takeTimeoutMs,
+        config.runAs,
+      );
+    } finally {
+      if (config.runAs !== undefined) reclaimWorkspace(workspace.path, config.runAs);
+    }
     oneShotStatus = oneShot.status;
     usage = await runUsage(config, oneShot, runId);
     const withUsage = (extra: { reason?: string; nonce?: string }) => ({ ...extra, ...(usage === undefined ? {} : { usage }) });
@@ -960,7 +984,9 @@ export function oneShotEnv(
 ): Record<string, string> {
   const proxy = config.egress === undefined
     ? undefined
-    : egressProxyUrl(config.egress.url, `${EGRESS_RUN_USER_PREFIX}${runId}`, config.egress.token);
+    // The run's OWN credential (HMAC of the seat token and this run id): the
+    // seat token itself never reaches a child.
+    : egressRunProxyUrl(config.egress.url, config.egress.token, runId);
   return {
     PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
     HOME: workspace.path,

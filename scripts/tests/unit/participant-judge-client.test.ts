@@ -27,6 +27,7 @@
 // arm asserts its D-A7 NAME — the thing an operator acts on — and that NO POST
 // was made, because an implementation that submitted a placeholder AND
 // reported a refusal would pass a weaker assertion.
+import { egressRunToken } from "../../agent/participant/egress-proxy.ts";
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -761,7 +762,8 @@ describe("issue 1913: a judge seat's own model, its judge block and its usage re
       expect(body.model).toBe("claude-sonnet-5");
       expect(body.usage).toMatchObject({ inputTokens: 2_000, outputTokens: 500, totalTokens: 2_500, toolCalls: 3, wallMs: 4_321, personaVersion: 2, fetchLog: ["http://api:8787/api/swarm/sessions/s-1/takes"] });
       // The log read was this run's own.
-      expect(proxies[0]).toBe(`http://run-${fetchLogRuns[0]}:tok-0123456789@egress-proxy:3128`);
+      expect(proxies[0]).toBe(`http://run-${fetchLogRuns[0]}:${egressRunToken("tok-0123456789", fetchLogRuns[0]!)}@egress-proxy:3128`);
+      expect(proxies[0]).not.toContain("tok-0123456789");
     } finally {
       globalThis.fetch = realFetch;
     }

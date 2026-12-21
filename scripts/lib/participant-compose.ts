@@ -51,6 +51,7 @@ import { INFERENCE_KEY_ENV, INFERENCE_URL_ENV, INFERENCE_WIRE_ID_ENV, SKILLS_PAT
 import { HARNESS_SKILLS } from "../agent/participant/agent-harness.ts";
 import { loadPersona, runsHarness, type HousePersona } from "../agent/participant/personas.ts";
 import { EGRESS_HEALTH_PATH } from "../agent/participant/egress-proxy.ts";
+import { RUN_GID_ENV, RUN_UID_ENV, SEAT_RUN_GID, SEAT_RUN_UID } from "../agent/participant/run-as.ts";
 import { AGENT_MODEL_ENV, familyOf, resolveAgentModel } from "./model-registry.ts";
 import { PINNED_JUDGE_MODEL } from "../../backend/src/swarm/judge-model-policy.ts";
 
@@ -230,6 +231,10 @@ export function participantEnv(entry: RosterEntry, options: ParticipantRenderOpt
     env.HTTP_PROXY = proxy;
     env.HTTPS_PROXY = proxy;
     env.NO_PROXY = EGRESS_PROXY_SERVICE;
+    // Every run starts as the image's own unprivileged user, never as the
+    // participant: a run as the same uid could read this env from /proc.
+    env[RUN_UID_ENV] = String(SEAT_RUN_UID);
+    env[RUN_GID_ENV] = String(SEAT_RUN_GID);
   }
   if (entry.kind === "judge") {
     // The judge client's own name, read from it rather than spelled twice. The

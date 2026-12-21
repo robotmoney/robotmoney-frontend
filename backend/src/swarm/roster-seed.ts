@@ -85,7 +85,7 @@ const upsertMember = registerQuery({
       "SELECT $1, $2, 'active', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12 WHERE false " +
       "ON CONFLICT (handle) DO UPDATE SET status = 'active', name = EXCLUDED.name, tagline = EXCLUDED.tagline, " +
       "lens = EXCLUDED.lens, mandate = EXCLUDED.mandate, biases = EXCLUDED.biases, mode = EXCLUDED.mode, " +
-      "operator = EXCLUDED.operator, avatar = EXCLUDED.avatar, in_house = EXCLUDED.in_house",
+      "operator = EXCLUDED.operator, avatar = EXCLUDED.avatar, in_house = swarm_members.in_house OR EXCLUDED.in_house",
     params: ["i", "h", "member", "n", "t", "l", "m", "[]", "pull", "o", "{}", true],
   },
 });
@@ -286,7 +286,8 @@ export async function seedLiveRoster(): Promise<number> {
         avatar = EXCLUDED.avatar,
         -- A seated house member is a house seat (issue 1913); the seed is
         -- repo data, like the migrations that set the column on production.
-        in_house = EXCLUDED.in_house
+        -- It only ever adds the mark: a seat a migration marked stays marked.
+        in_house = swarm_members.in_house OR EXCLUDED.in_house
     `;
   }
   return LIVE_ROSTER.length;

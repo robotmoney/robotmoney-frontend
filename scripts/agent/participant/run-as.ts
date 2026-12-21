@@ -1,0 +1,133 @@
+// THE RUN USER: a one-shot runs as its own unprivileged uid (house swarm seats
+// spec §5.4, issue 1913).
+//
+// The long-running participant holds the member's bearer, its Ed25519 signing
+// key and the seat's egress token in its own environment. A one-shot (the take
+// shim, the agent harness, OpenCode and every tool it runs) is handed none of
+// them. Handing it a clean env is not enough on its own: a child that runs
+// under the SAME uid can read `/proc/<participant pid>/environ`, or ptrace the
+// participant, and take them anyway.
+//
+// So the participant starts as root in its container and starts every run as
+// `RM_RUN_UID:RM_RUN_GID` (the image's `seatrun` user). Dropping from root to a
+// non-zero uid clears every capability and every supplementary group. Linux
+// then refuses the run `/proc/<pid>/environ`, `/proc/<pid>/mem` and ptrace of
+// any process of another uid, the participant included.
+//
+// A run writes only inside its workspace. Before the run the workspace is
+// handed to the run user; after it, every process of the run user is killed
+// and the workspace is taken back (owner and mode), so nothing the run left
+// can race or redirect the participant's own writes there.
+import { chmodSync, lchownSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+/** The uid and gid a run is started as. */
+export interface RunAs {
+  uid: number;
+  gid: number;
+}
+
+/** The image's run user (`seatrun` in backend/Dockerfile): its uid and gid. */
+export const SEAT_RUN_UID = 10001;
+export const SEAT_RUN_GID = 10001;
+
+/** The env names a house seat's container is given the run user's ids under. */
+export const RUN_UID_ENV = "RM_RUN_UID";
+export const RUN_GID_ENV = "RM_RUN_GID";
+
+/**
+ * The run user from the env, or undefined when neither id is set. Throws a
+ * plain message (the caller names the entry) for one id without the other, a
+ * non-integer, or root.
+ */
+export function readRunAs(env: Record<string, string | undefined>): RunAs | undefined {
+  const uidRaw = (env[RUN_UID_ENV] ?? "").trim();
+  const gidRaw = (env[RUN_GID_ENV] ?? "").trim();
+  if (uidRaw === "" && gidRaw === "") return undefined;
+  if (uidRaw === "" || gidRaw === "") throw new Error(`needs both ${RUN_UID_ENV} and ${RUN_GID_ENV}`);
+  const uid = Number(uidRaw);
+  const gid = Number(gidRaw);
+  if (!Number.isSafeInteger(uid) || uid <= 0 || !Number.isSafeInteger(gid) || gid <= 0) {
+    throw new Error(`${RUN_UID_ENV} and ${RUN_GID_ENV} must be positive integers (a run never runs as root)`);
+  }
+  return { uid, gid };
+}
+
+/** The spawn options that start a child as the run user (none when there is no run user). */
+export function spawnIdentity(runAs: RunAs | undefined): { uid?: number; gid?: number } {
+  return runAs === undefined ? {} : { uid: runAs.uid, gid: runAs.gid };
+}
+
+/** Change the owner of `path` and everything under it, never following a link. */
+function chownTree(path: string, uid: number, gid: number): void {
+  const st = lstatSync(path);
+  lchownSync(path, uid, gid);
+  if (!st.isDirectory()) return;
+  for (const name of readdirSync(path)) chownTree(join(path, name), uid, gid);
+}
+
+/** Give the run user its workspace: owner of the tree, mode 0700 at the top. */
+export function handOverWorkspace(dir: string, runAs: RunAs): void {
+  chownTree(dir, runAs.uid, runAs.gid);
+  chmodSync(dir, 0o700);
+}
+
+/**
+ * The process ids owned by `uid`, read from /proc. Empty where there is no
+ * /proc (a test host other than Linux).
+ */
+export function processesOf(uid: number, procRoot = "/proc"): number[] {
+  let names: string[];
+  try {
+    names = readdirSync(procRoot);
+  } catch {
+    return [];
+  }
+  const pids: number[] = [];
+  for (const name of names) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      const status = readFileSync(join(procRoot, name, "status"), "utf8");
+      const m = /^Uid:\s+(\d+)/m.exec(status);
+      if (m && Number(m[1]) === uid) pids.push(Number(name));
+    } catch {
+      // Gone between the listing and the read.
+    }
+  }
+  return pids;
+}
+
+/**
+ * Kill every process of the run user: a run that put a process in its own
+ * session or group escapes the group kill, never this one.
+ */
+export function killRunUser(runAs: RunAs): void {
+  for (let round = 0; round < 3; round += 1) {
+    const pids = processesOf(runAs.uid);
+    if (pids.length === 0) return;
+    for (const pid of pids) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }
+  }
+}
+
+/**
+ * Take the workspace back after a run: kill every process of the run user,
+ * then return the tree to the participant (owner and mode 0700). From here the
+ * run user can neither read nor change anything the participant writes there.
+ */
+export function reclaimWorkspace(dir: string, runAs: RunAs): void {
+  killRunUser(runAs);
+  const uid = process.getuid?.() ?? 0;
+  const gid = process.getgid?.() ?? 0;
+  try {
+    chownTree(dir, uid, gid);
+    chmodSync(dir, 0o700);
+  } catch {
+    // A workspace already disposed has nothing left to take back.
+  }
+}

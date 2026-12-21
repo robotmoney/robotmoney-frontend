@@ -21,13 +21,29 @@
 //     when a citation needs its full URL.
 //
 // ── WHO IS ASKING ───────────────────────────────────────────────────────────
-// Every request carries `Proxy-Authorization: Basic base64("<user>:<token>")`.
-// The token is a per-seat secret: the proxy's config maps it to the seat's
-// member id and role, so a seat can only ever speak as itself. The user is
-// `participant` for the long-running participant process (its own submit,
-// memo, judgement and health calls, and a judge's model call) or
-// `run-<runId>` for one one-shot run, whose fetches are logged under that run.
-// No token, or an unknown one, answers 407.
+// Every request carries `Proxy-Authorization: Basic base64("<user>:<secret>")`,
+// and the SECRET alone decides who is asking; the user name only has to match
+// it. Each credential is bound to exactly one principal:
+//
+//   - `participant:<seat token>` is the long-running participant (its own
+//     submit, memo, judgement and health calls, and a judge's model call). The
+//     seat token is a per-seat secret the proxy's config maps to the seat's
+//     member id and role, so a seat can only ever speak as itself. It is never
+//     handed to a child process.
+//   - `run-<runId>:<run token>` is one one-shot run, whose fetches are logged
+//     under that run. The run token is HMAC-SHA256(seat token, runId)
+//     (`egressRunToken`): the participant mints one per run and the proxy
+//     checks it against every seat. A run token is valid only for its own run
+//     id, never as `participant`, and the seat token is never valid as a run.
+//
+// A run therefore cannot claim the participant's rule by renaming itself: its
+// credential holds no seat token, and a run token sent as `participant`
+// answers 407. No credential, or an unknown one, answers 407.
+//
+// ── EVERY REQUEST IS LOGGED ─────────────────────────────────────────────────
+// Each request, allowed or refused, writes one JSON line to the proxy's
+// stdout naming the member, the principal, the method and the URL. A run's
+// requests are also kept in its fetch log, which the participant reads back.
 //
 // ── IT FAILS CLOSED ─────────────────────────────────────────────────────────
 // A refused request answers 403 with a short reason. An upstream that cannot
@@ -37,6 +53,7 @@
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { connect as netConnect, type Socket } from "node:net";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { ROUTES } from "@robotmoney/contract";
 
 /** The seat roles the rules know. */
@@ -70,6 +87,8 @@ export interface EgressConfig {
    * (real DNS). Tests map an allowlisted https host to a local stub.
    */
   resolveUpstream?: (host: string, port: number) => { host: string; port: number; tls: boolean };
+  /** Where the one line per request goes. Default: stdout. */
+  onLog?: (line: string) => void;
   /** Fetch-log bounds. */
   maxRuns?: number;
   maxEntriesPerRun?: number;
@@ -97,7 +116,7 @@ export const EGRESS_FETCH_LOG_PATH = "/__egress/fetch-log";
  * predicate on the pathname; `takes` carries the member id so the own-takes
  * rule (§5.2) can apply.
  */
-export const RUN_API_ROUTES: readonly { name: string; match: (pathname: string) => { memberId?: string } | null }[] = Object.freeze([
+export const RUN_API_ROUTES: readonly { name: string; match: (pathname: string) => { memberId?: string } | null; judge?: false }[] = Object.freeze([
   { name: "brief", match: exact(ROUTES.swarm.brief) },
   { name: "regime-snapshots", match: exact(ROUTES.dashboards.regimeSnapshots) },
   { name: "optimizers", match: exact(ROUTES.dashboards.optimizers) },
@@ -108,10 +127,13 @@ export const RUN_API_ROUTES: readonly { name: string; match: (pathname: string) 
       return m ? { memberId: decodeURIComponent(m[1]!) } : null;
     },
   },
-  { name: "sessions", match: exact(ROUTES.swarm.sessions) },
+  // A published session carries its frozen `scoring` (judges' scores and each
+  // pair's reputation), so a judge reads neither session route (spec §5.2).
+  { name: "sessions", match: exact(ROUTES.swarm.sessions), judge: false },
   {
     name: "session",
     match: (p: string) => (/^\/api\/swarm\/sessions\/\d{4}-\d{2}-\d{2}\/[^/]+\/?$/.test(p) ? {} : null),
+    judge: false,
   },
   { name: "public-analytics", match: (p: string) => (p.startsWith("/api/public/analytics/") ? {} : null) },
 ]);
@@ -174,6 +196,9 @@ export function egressDecision(config: EgressConfig, identity: EgressIdentity, r
   for (const route of RUN_API_ROUTES) {
     const hit = route.match(req.pathname);
     if (!hit) continue;
+    if (route.judge === false && identity.seat.role === "judge") {
+      return { allow: false, reason: "a judge seat reads no session route: a session carries its scores and reputations" };
+    }
     if (hit.memberId !== undefined && identity.seat.role === "analyst" && hit.memberId !== identity.seat.memberId) {
       return { allow: false, reason: "an analyst reads only its own takes" };
     }
@@ -182,40 +207,60 @@ export function egressDecision(config: EgressConfig, identity: EgressIdentity, r
   return { allow: false, reason: `${req.pathname} is not an API route a house seat may read` };
 }
 
-/** Parse `Proxy-Authorization` (or `Authorization`) Basic credentials into an identity. */
-export function identityFromAuthorization(config: EgressConfig, header: string | undefined): EgressIdentity | null {
+/**
+ * The secret a run of `runId` presents: HMAC-SHA256 keyed by the seat token.
+ * The participant mints it per run; the proxy recomputes it. Holding a run
+ * token reveals nothing of the seat token and is valid for that run id only.
+ */
+export function egressRunToken(seatToken: string, runId: string): string {
+  return createHmac("sha256", seatToken).update(`rm-egress-run:${runId}`, "utf8").digest("hex");
+}
+
+function sameSecret(a: string, b: string): boolean {
+  const x = Buffer.from(a, "utf8");
+  const y = Buffer.from(b, "utf8");
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+/**
+ * Who presented `header`, and the seat token that identity belongs to. The
+ * secret decides the principal: a seat token is the participant and only the
+ * participant; a run token is its own run and only that run.
+ */
+function authenticate(config: EgressConfig, header: string | undefined): { identity: EgressIdentity; seatToken: string } | null {
   if (!header) return null;
   const m = /^Basic\s+(.+)$/i.exec(header.trim());
   if (!m) return null;
-  let decoded: string;
+  let user: string;
+  let secret: string;
   try {
-    decoded = Buffer.from(m[1]!, "base64").toString("utf8");
+    const decoded = Buffer.from(m[1]!, "base64").toString("utf8");
+    const colon = decoded.indexOf(":");
+    if (colon < 0) return null;
+    user = decodeURIComponent(decoded.slice(0, colon));
+    secret = decodeURIComponent(decoded.slice(colon + 1));
   } catch {
     return null;
   }
-  const colon = decoded.indexOf(":");
-  if (colon < 0) return null;
-  const user = decodeURIComponent(decoded.slice(0, colon));
-  const token = decodeURIComponent(decoded.slice(colon + 1));
-  const seat = Object.prototype.hasOwnProperty.call(config.seats, token) ? config.seats[token] : undefined;
-  if (!seat) return null;
-  if (user === EGRESS_PARTICIPANT_USER) return { seat, user: { kind: "participant" } };
-  if (user.startsWith(EGRESS_RUN_USER_PREFIX)) {
-    const runId = user.slice(EGRESS_RUN_USER_PREFIX.length);
-    if (RUN_ID_PATTERN.test(runId)) return { seat, user: { kind: "run", runId } };
+  if (secret === "") return null;
+  if (user === EGRESS_PARTICIPANT_USER) {
+    for (const [seatToken, seat] of Object.entries(config.seats)) {
+      if (sameSecret(secret, seatToken)) return { identity: { seat, user: { kind: "participant" } }, seatToken };
+    }
+    return null;
+  }
+  if (!user.startsWith(EGRESS_RUN_USER_PREFIX)) return null;
+  const runId = user.slice(EGRESS_RUN_USER_PREFIX.length);
+  if (!RUN_ID_PATTERN.test(runId)) return null;
+  for (const [seatToken, seat] of Object.entries(config.seats)) {
+    if (sameSecret(secret, egressRunToken(seatToken, runId))) return { identity: { seat, user: { kind: "run", runId } }, seatToken };
   }
   return null;
 }
 
-function tokenOf(config: EgressConfig, header: string | undefined): string | null {
-  if (!header) return null;
-  const m = /^Basic\s+(.+)$/i.exec(header.trim());
-  if (!m) return null;
-  const decoded = Buffer.from(m[1]!, "base64").toString("utf8");
-  const colon = decoded.indexOf(":");
-  if (colon < 0) return null;
-  const token = decodeURIComponent(decoded.slice(colon + 1));
-  return Object.prototype.hasOwnProperty.call(config.seats, token) ? token : null;
+/** Parse `Proxy-Authorization` (or `Authorization`) Basic credentials into an identity. */
+export function identityFromAuthorization(config: EgressConfig, header: string | undefined): EgressIdentity | null {
+  return authenticate(config, header)?.identity ?? null;
 }
 
 /** What one run fetched and was refused. */
@@ -253,7 +298,17 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
     }
     return log;
   };
-  const record = (identity: EgressIdentity, token: string, url: string, refusal?: string): void => {
+  const emit = config.onLog ?? ((line: string) => console.log(line));
+  const record = (identity: EgressIdentity, token: string, method: string, url: string, refusal?: string): void => {
+    // Every request, whoever made it, is one log line (allowed or refused).
+    emit(JSON.stringify({
+      egress: refusal === undefined ? "allow" : "refuse",
+      member: identity.seat.memberId,
+      principal: identity.user.kind === "run" ? `${EGRESS_RUN_USER_PREFIX}${identity.user.runId}` : EGRESS_PARTICIPANT_USER,
+      method,
+      url,
+      ...(refusal === undefined ? {} : { reason: refusal }),
+    }));
     if (identity.user.kind !== "run") return;
     const log = logFor(token, identity.user.runId);
     if (refusal === undefined) {
@@ -282,10 +337,9 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
         return;
       }
       if (u.pathname === EGRESS_FETCH_LOG_PATH && req.method === "GET") {
-        const header = req.headers["proxy-authorization"] ?? req.headers.authorization;
-        const identity = identityFromAuthorization(config, header);
-        const token = tokenOf(config, header);
-        if (!identity || !token || identity.user.kind !== "participant") return deny(res, 407, "the fetch log is read by the seat's participant");
+        const auth = authenticate(config, req.headers["proxy-authorization"] ?? req.headers.authorization);
+        if (!auth || auth.identity.user.kind !== "participant") return deny(res, 407, "the fetch log is read by the seat's participant");
+        const token = auth.seatToken;
         const runId = u.searchParams.get("run") ?? "";
         if (!RUN_ID_PATTERN.test(runId)) return deny(res, 400, "run must be [A-Za-z0-9_-]{1,64}");
         const log = logs.get(`${token}\u0000${runId}`) ?? { urls: [], refused: [] };
@@ -302,18 +356,21 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
       return deny(res, 400, "the request target is not an absolute URL");
     }
     if (url.protocol !== "http:" && url.protocol !== "https:") return deny(res, 400, "only http and https are proxied");
-    const identity = identityFromAuthorization(config, req.headers["proxy-authorization"]);
-    const token = tokenOf(config, req.headers["proxy-authorization"]);
-    if (!identity || !token) return deny(res, 407, "no seat credential");
+    const auth = authenticate(config, req.headers["proxy-authorization"]);
+    if (!auth) {
+      emit(JSON.stringify({ egress: "refuse", principal: null, method: req.method ?? "GET", url: target, reason: "no seat credential" }));
+      return deny(res, 407, "no seat credential");
+    }
+    const { identity, seatToken: token } = auth;
     const scheme = url.protocol === "https:" ? "https" : "http";
     const portNum = url.port === "" ? defaultPort(scheme) : Number(url.port);
     const decision = egressDecision(config, identity, { method: req.method ?? "GET", scheme, host: url.hostname, port: portNum, pathname: url.pathname });
     const logged = url.toString();
     if (!decision.allow) {
-      record(identity, token, logged, decision.reason);
+      record(identity, token, req.method ?? "GET", logged, decision.reason);
       return deny(res, 403, decision.reason);
     }
-    record(identity, token, logged);
+    record(identity, token, req.method ?? "GET", logged);
     const upstream = resolve(url.hostname, portNum);
     const headers: Record<string, string | string[]> = {};
     for (const [k, v] of Object.entries(req.headers)) {
@@ -355,17 +412,20 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
     };
     const [hostPart = "", portPart = "443"] = (req.url ?? "").split(":");
     const portNum = Number(portPart);
-    const identity = identityFromAuthorization(config, req.headers["proxy-authorization"]);
-    const token = tokenOf(config, req.headers["proxy-authorization"]);
-    if (!identity || !token) return refuse(407, "no seat credential");
+    const auth = authenticate(config, req.headers["proxy-authorization"]);
+    if (!auth) {
+      emit(JSON.stringify({ egress: "refuse", principal: null, method: "CONNECT", url: req.url ?? "", reason: "no seat credential" }));
+      return refuse(407, "no seat credential");
+    }
+    const { identity, seatToken: token } = auth;
     // The path inside a tunnel is encrypted: the log can only say the host.
     const logged = `https://${hostPart}/`;
     const decision = egressDecision(config, identity, { method: "CONNECT", scheme: "https", host: hostPart, port: portNum, pathname: null });
     if (!decision.allow) {
-      record(identity, token, logged, decision.reason);
+      record(identity, token, "CONNECT", logged, decision.reason);
       return refuse(403, decision.reason);
     }
-    record(identity, token, logged);
+    record(identity, token, "CONNECT", logged);
     const upstream = resolve(hostPart, portNum);
     const server = netConnect(upstream.port, upstream.host, () => {
       client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
@@ -400,7 +460,7 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
   };
 }
 
-/** `http://<user>:<token>@host:port` for a proxy base like `http://egress-proxy:3128`. */
+/** `http://<user>:<secret>@host:port` for a proxy base like `http://egress-proxy:3128`. */
 export function egressProxyUrl(proxyBase: string, user: string, token: string): string {
   const u = new URL(proxyBase);
   u.username = encodeURIComponent(user);
@@ -409,6 +469,11 @@ export function egressProxyUrl(proxyBase: string, user: string, token: string): 
 }
 
 /** The fetch log of one run of this seat, read by its participant. Throws on any non-200. */
+/** The proxy URL one run is handed: its own user and its own run token, never the seat token. */
+export function egressRunProxyUrl(proxyBase: string, seatToken: string, runId: string): string {
+  return egressProxyUrl(proxyBase, `${EGRESS_RUN_USER_PREFIX}${runId}`, egressRunToken(seatToken, runId));
+}
+
 export async function readFetchLog(
   proxyBase: string,
   token: string,

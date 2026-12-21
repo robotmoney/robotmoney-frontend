@@ -10,7 +10,7 @@ import { connect } from "node:net";
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createEgressProxy, readFetchLog, type EgressConfig, type EgressProxy } from "../../agent/participant/egress-proxy.ts";
+import { createEgressProxy, egressRunToken, readFetchLog, type EgressConfig, type EgressProxy } from "../../agent/participant/egress-proxy.ts";
 import { HARNESS_SKILLS } from "../../agent/participant/agent-harness.ts";
 import type { ParticipantConfig, PendingWork } from "../../agent/participant/main.ts";
 import { runTake } from "../../agent/participant/take-runner.ts";
@@ -21,6 +21,8 @@ let apiPort = 0;
 let sourcePort = 0;
 let proxy: EgressProxy;
 const seen: { method: string; url: string }[] = [];
+/** Every line the proxy logged, one per request. */
+const proxyLog: Record<string, unknown>[] = [];
 
 function listen(server: Server): Promise<number> {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as { port: number }).port)));
@@ -42,6 +44,7 @@ beforeAll(async () => {
     apiOrigin: `http://127.0.0.1:${apiPort}`,
     inferenceHosts: ["inference.test"],
     seats: { "tok-a": { memberId: "m-a", role: "analyst" }, "tok-j": { memberId: "m-j", role: "judge" } },
+    onLog: (line) => proxyLog.push(JSON.parse(line) as Record<string, unknown>),
     resolveUpstream: (host, port) =>
       host === "fred.stlouisfed.org" || host === "inference.test" ? { host: "127.0.0.1", port: sourcePort, tls: false } : { host, port, tls: port === 443 },
   };
@@ -54,10 +57,22 @@ afterAll(async () => {
   source.close();
 });
 
+/** The seat tokens of this file's proxy. */
+const SEAT_TOKENS = new Set(["tok-a", "tok-j"]);
+/**
+ * The secret a user presents: a `run-<id>` user given a seat token presents
+ * that run's own token (HMAC), exactly as the participant hands it to a run.
+ * Pass `raw: true` to send the token as given (the forgery cases).
+ */
+function secretFor(user: string, token: string, raw = false): string {
+  return !raw && user.startsWith("run-") && SEAT_TOKENS.has(token) ? egressRunToken(token, user.slice(4)) : token;
+}
+
 /** One absolute-form request through the proxy, as an HTTP_PROXY client sends it. */
-function viaProxy(url: string, opts: { user?: string; token?: string; method?: string; body?: string } = {}): Promise<{ status: number; body: string }> {
+function viaProxy(url: string, opts: { user?: string; token?: string; method?: string; body?: string; raw?: boolean } = {}): Promise<{ status: number; body: string }> {
   const headers: Record<string, string> = {};
-  if (opts.token !== undefined) headers["proxy-authorization"] = `Basic ${Buffer.from(`${opts.user ?? "participant"}:${opts.token}`).toString("base64")}`;
+  const user = opts.user ?? "participant";
+  if (opts.token !== undefined) headers["proxy-authorization"] = `Basic ${Buffer.from(`${user}:${secretFor(user, opts.token, opts.raw)}`).toString("base64")}`;
   return new Promise((resolve, reject) => {
     const req = request({ host: "127.0.0.1", port: proxy.port, method: opts.method ?? "GET", path: url, headers }, (res) => {
       let body = "";
@@ -73,7 +88,7 @@ function viaProxy(url: string, opts: { user?: string; token?: string; method?: s
 function connectVia(target: string, user: string, token: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const s = connect(proxy.port, "127.0.0.1", () => {
-      const auth = Buffer.from(`${user}:${token}`).toString("base64");
+      const auth = Buffer.from(`${user}:${secretFor(user, token)}`).toString("base64");
       s.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\nProxy-Authorization: Basic ${auth}\r\n\r\n`);
     });
     s.once("data", (d) => {
@@ -121,6 +136,42 @@ describe("house seat egress", () => {
     expect(seen.at(-1)).toEqual({ method: "POST", url: "/api/swarm/submit" });
   });
 
+  test("a run that sends its credential as `participant` answers 407 and never reaches the API", async () => {
+    const before = seen.length;
+    const runSecret = egressRunToken("tok-a", "r1");
+    // The run's own credential renamed to the participant: refused, so no
+    // participant rule (POST, any route, no fetch log) is ever reachable.
+    const post = await viaProxy(apiUrl("/api/swarm/submit"), { user: "participant", token: runSecret, method: "POST", body: "{}" });
+    expect(post.status).toBe(407);
+    expect((await viaProxy(apiUrl("/api/swarm/members/m-b/takes"), { user: "participant", token: runSecret })).status).toBe(407);
+    expect(await connectVia("example.com:443", "participant", runSecret)).toContain("407");
+    // Nor is the seat token a run's credential, nor one run's token another's.
+    expect((await viaProxy(apiUrl("/api/swarm/brief"), { user: "run-r1", token: "tok-a", raw: true })).status).toBe(407);
+    expect((await viaProxy(apiUrl("/api/swarm/brief"), { user: "run-r2", token: runSecret, raw: true })).status).toBe(407);
+    expect(seen.length).toBe(before);
+  });
+
+  test("every request is logged, the participant's included, allowed or refused", async () => {
+    const from = proxyLog.length;
+    await viaProxy(apiUrl("/api/swarm/submit"), { user: "participant", token: "tok-a", method: "POST", body: "{}" });
+    await viaProxy("http://example.com/p", { user: "participant", token: "tok-a" });
+    await viaProxy(apiUrl("/api/swarm/brief"), { user: "run-lg", token: "tok-a" });
+    await viaProxy(apiUrl("/api/swarm/brief"), { user: "participant", token: egressRunToken("tok-a", "lg") });
+    expect(proxyLog.slice(from)).toEqual([
+      { egress: "allow", member: "m-a", principal: "participant", method: "POST", url: apiUrl("/api/swarm/submit") },
+      expect.objectContaining({ egress: "refuse", member: "m-a", principal: "participant", method: "GET", url: "http://example.com/p" }),
+      { egress: "allow", member: "m-a", principal: "run-lg", method: "GET", url: apiUrl("/api/swarm/brief") },
+      expect.objectContaining({ egress: "refuse", principal: null, reason: "no seat credential" }),
+    ]);
+  });
+
+  test("a judge run reads no session: a session carries its scores", async () => {
+    const before = seen.length;
+    expect((await viaProxy(apiUrl("/api/swarm/sessions/2026-12-17/robotmoney-allocation"), { user: "run-j1", token: "tok-j" })).status).toBe(403);
+    expect((await viaProxy(apiUrl("/api/swarm/sessions"), { user: "run-j1", token: "tok-j" })).status).toBe(403);
+    expect(seen.length).toBe(before);
+  });
+
   test("no seat credential answers 407", async () => {
     expect((await viaProxy(apiUrl("/api/swarm/brief"))).status).toBe(407);
     expect((await viaProxy(apiUrl("/api/swarm/brief"), { user: "run-r1", token: "wrong" })).status).toBe(407);
@@ -163,7 +214,7 @@ describe("house seat egress", () => {
     try {
       const r = await new Promise<number>((resolve, reject) => {
         const req = request(
-          { host: "127.0.0.1", port: p2.port, path: `http://127.0.0.1:${dead}/api/swarm/brief`, headers: { "proxy-authorization": `Basic ${Buffer.from("run-x:t").toString("base64")}` } },
+          { host: "127.0.0.1", port: p2.port, path: `http://127.0.0.1:${dead}/api/swarm/brief`, headers: { "proxy-authorization": `Basic ${Buffer.from(`run-x:${egressRunToken("t", "x")}`).toString("base64")}` } },
           (res) => {
             res.resume();
             resolve(res.statusCode ?? 0);

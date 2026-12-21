@@ -6,6 +6,8 @@ import { describe, expect, test } from "bun:test";
 import {
   egressDecision,
   egressProxyUrl,
+  egressRunProxyUrl,
+  egressRunToken,
   identityFromAuthorization,
   readEgressConfig,
   SDK_SOURCE_HOSTS,
@@ -65,6 +67,16 @@ describe("egressDecision: a one-shot run", () => {
     expect(egressDecision(config, judgeRun, api("/api/swarm/brief")).allow).toBe(true);
   });
 
+  test("a judge reads no session route: a published session carries its scores and reputations", () => {
+    for (const p of ["/api/swarm/sessions", "/api/swarm/sessions/", "/api/swarm/sessions/2026-12-17/robotmoney-allocation"]) {
+      const d = egressDecision(config, judgeRun, api(p));
+      expect(d.allow, p).toBe(false);
+      expect((d as { reason: string }).reason).toMatch(/session/);
+      // An analyst still reads them.
+      expect(egressDecision(config, analystRun, api(p)).allow, p).toBe(true);
+    }
+  });
+
   test("reaches the inference provider and the SDK's source hosts, and nothing else", () => {
     expect(egressDecision(config, analystRun, tls("opencode.ai")).allow).toBe(true);
     for (const h of SDK_SOURCE_HOSTS) expect(egressDecision(config, analystRun, tls(h)).allow).toBe(true);
@@ -87,15 +99,34 @@ describe("egressDecision: the participant", () => {
 
 describe("credentials", () => {
   const basic = (user: string, token: string) => `Basic ${Buffer.from(`${user}:${token}`).toString("base64")}`;
-  test("a seat token and a user name an identity", () => {
+  const runToken = (seatToken: string, runId: string) => egressRunToken(seatToken, runId);
+  test("the seat token is the participant; a run token is its own run", () => {
     expect(identityFromAuthorization(config, basic("participant", "tok-a"))).toEqual(participant);
-    expect(identityFromAuthorization(config, basic("run-r1", "tok-a"))).toEqual(analystRun);
+    expect(identityFromAuthorization(config, basic("run-r1", runToken("tok-a", "r1")))).toEqual(analystRun);
+    expect(identityFromAuthorization(config, basic("run-r2", runToken("tok-j", "r2")))).toEqual(judgeRun);
+  });
+  test("each credential is bound to exactly one principal: the user name cannot change it", () => {
+    // A run that renames itself `participant` keeps no credential.
+    expect(identityFromAuthorization(config, basic("participant", runToken("tok-a", "r1")))).toBeNull();
+    // The seat token is never a run's credential.
+    expect(identityFromAuthorization(config, basic("run-r1", "tok-a"))).toBeNull();
+    // A run token is valid for its own run id only.
+    expect(identityFromAuthorization(config, basic("run-r2", runToken("tok-a", "r1")))).toBeNull();
+    // A token derived from an unknown seat names nobody.
+    expect(identityFromAuthorization(config, basic("run-r1", runToken("tok-x", "r1")))).toBeNull();
   });
   test("an unknown token, a bad user or no header names none", () => {
     expect(identityFromAuthorization(config, basic("participant", "nope"))).toBeNull();
+    expect(identityFromAuthorization(config, basic("participant", ""))).toBeNull();
     expect(identityFromAuthorization(config, basic("admin", "tok-a"))).toBeNull();
-    expect(identityFromAuthorization(config, basic("run-a/b", "tok-a"))).toBeNull();
+    expect(identityFromAuthorization(config, basic("run-a/b", runToken("tok-a", "a/b")))).toBeNull();
     expect(identityFromAuthorization(config, undefined)).toBeNull();
+  });
+  test("a run's proxy URL carries its own run token, never the seat token", () => {
+    const url = egressRunProxyUrl("http://egress-proxy:3128", "tok-a", "r1");
+    expect(url).toBe(`http://run-r1:${runToken("tok-a", "r1")}@egress-proxy:3128`);
+    expect(url).not.toContain("tok-a@");
+    expect(runToken("tok-a", "r1")).not.toBe(runToken("tok-a", "r2"));
   });
   test("egressProxyUrl carries the user and token", () => {
     expect(egressProxyUrl("http://egress-proxy:3128", "run-r1", "tok-a")).toBe("http://run-r1:tok-a@egress-proxy:3128");

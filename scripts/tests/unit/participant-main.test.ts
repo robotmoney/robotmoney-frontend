@@ -909,6 +909,31 @@ describe("issue 1913: a seat's persona, model, cap and skills decide its one-sho
     }
   });
 
+  test("a seat behind the egress proxy must start its runs as their own uid, from a root participant", () => {
+    const egress = { RM_EGRESS_URL: "http://egress-proxy:3128", RM_EGRESS_TOKEN: "seat-token" };
+    const fieldOf = (env: Record<string, string | undefined>, processUid: number): string => {
+      try {
+        readParticipantConfig(env, { dockerSocketProbePaths: [], personaDir: personas(), processUid });
+      } catch (e) {
+        if (e instanceof SeatConfigError) return `${e.field}: ${e.message}`;
+        throw e;
+      }
+      return "none";
+    };
+    const athena = { ...ENV, RM_PERSONA: "athena", ...egress };
+    // No run user: refused, naming the field.
+    expect(fieldOf(athena, 0)).toMatch(/^runUser: .*RM_RUN_UID/);
+    // A run user, but a participant that is not root and so cannot drop to it.
+    expect(fieldOf({ ...athena, RM_RUN_UID: "10001", RM_RUN_GID: "10001" }, 1003)).toMatch(/^runUser: .*not root/);
+    // Root, a run user that is root, or one id without the other.
+    expect(fieldOf({ ...athena, RM_RUN_UID: "0", RM_RUN_GID: "0" }, 0)).toMatch(/^runUser: .*never runs as root/);
+    expect(fieldOf({ ...athena, RM_RUN_UID: "10001" }, 0)).toMatch(/^runUser: .*both/);
+    // The shape the image runs: root, with the run user set.
+    const cfg = readParticipantConfig({ ...athena, RM_RUN_UID: "10001", RM_RUN_GID: "10001" }, { dockerSocketProbePaths: [], personaDir: personas(), processUid: 0 });
+    expect(cfg.runAs).toEqual({ uid: 10001, gid: 10001 });
+    expect(cfg.egress).toEqual({ url: "http://egress-proxy:3128", token: "seat-token" });
+  });
+
   test("a missing persona file, a missing cap on a harness seat and a missing skill each stop the container by field", () => {
     const dir = personas();
     const fieldOf = (env: Record<string, string | undefined>): string => {

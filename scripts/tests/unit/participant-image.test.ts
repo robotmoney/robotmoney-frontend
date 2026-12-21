@@ -59,4 +59,12 @@ describe("the participant image's OpenCode is the member-agent image's pinned re
     expect(backend).toMatch(/^COPY scripts\/agent\/personas\/ \/app\/scripts\/agent\/personas\/$/m);
     expect(backend).toMatch(/^COPY scripts\/lib\/model-registry\.ts \/app\/scripts\/lib\/model-registry\.ts$/m);
   });
+
+  test("the image has the run user every one-shot drops to, at the uid the participant starts runs as", async () => {
+    const { SEAT_RUN_GID, SEAT_RUN_UID } = await import("../../agent/participant/run-as.ts");
+    expect(backend).toContain(`groupadd --gid ${SEAT_RUN_GID} seatrun`);
+    expect(backend).toContain(`useradd --uid ${SEAT_RUN_UID} --gid ${SEAT_RUN_GID}`);
+    // The participant itself stays root: only root can start a run as another uid.
+    expect(backend).not.toMatch(/^USER /m);
+  });
 });

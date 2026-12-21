@@ -94,5 +94,14 @@ RUN echo "${OPENCODE_LINUX_X64_SHA256}  /tmp/opencode.tar.gz" | sha256sum -c - \
     && rm /tmp/opencode.tar.gz \
     && opencode --version
 
+# THE RUN USER (issue 1913, house swarm seats spec §5.4). The participant runs
+# as root and holds the member's bearer, signing key and egress token in its
+# env. Every one-shot it starts (the take shim, the agent harness, OpenCode and
+# the agent's own tools) runs as this unprivileged user instead
+# (scripts/agent/participant/run-as.ts, SEAT_RUN_UID): Linux refuses a process
+# of another uid the participant's /proc environ, its memory and ptrace.
+RUN groupadd --gid 10001 seatrun \
+    && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin seatrun
+
 # Overridden by compose command (api vs worker vs system-scheduler vs participant).
 CMD ["bun", "run", "src/api/index.ts"]

@@ -27,6 +27,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { join } from "node:path";
 import { INFERENCE_KEY_ENV, INFERENCE_URL_ENV, INFERENCE_WIRE_ID_ENV, SKILLS_PATH_ENV, TAKE_DRAFT_TAG, TAKE_USAGE_TAG, ARCHIVE_PATH_ENV, parseDraftLine } from "./take-runner.ts";
 import { loadPersona, type HousePersona, type PersonaRole } from "./personas.ts";
+import { handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
 
 /** The one-shot argv a harness analyst runs per take (resolved against /app by the take runner). */
 export const HARNESS_COMMAND: readonly string[] = Object.freeze(["bun", "run", "scripts/agent/participant/agent-harness.ts"]);
@@ -162,6 +163,12 @@ export interface HarnessRunOptions {
   passEnv?: Record<string, string>;
   /** The OpenCode binary. Default `opencode` on PATH. */
   executable?: string;
+  /**
+   * The uid and gid OpenCode starts as, when the caller is the root
+   * participant (a persona judge). A take's harness is already the run user:
+   * the take runner started it as one.
+   */
+  runAs?: RunAs;
 }
 
 export interface HarnessRunResult {
@@ -191,12 +198,21 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
     OPENCODE_CONFIG: configPath,
     ...(options.passEnv ?? {}),
   };
+  // The run owns the workspace while it runs (its config, its skill links, the
+  // prompt), and the participant takes it back when it ends (run-as.ts).
+  if (options.runAs !== undefined) handOverWorkspace(options.workspace, options.runAs);
   return new Promise<HarnessRunResult>((resolve) => {
     let stdout = "";
     let stderr = "";
     let status: HarnessRunResult["status"] = "ok";
     let settled = false;
-    const child = spawn(options.executable ?? "opencode", args, { cwd: options.workspace, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(options.executable ?? "opencode", args, {
+      cwd: options.workspace,
+      env,
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      ...spawnIdentity(options.runAs),
+    });
     child.stdout?.on("data", (c: Buffer) => {
       if (stdout.length < 8 * 1024 * 1024) stdout += c.toString();
     });
@@ -215,6 +231,7 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
       killGroup(child.pid, "SIGKILL");
+      if (options.runAs !== undefined) reclaimWorkspace(options.workspace, options.runAs);
       resolve({ status, exitCode: code, report: readHarnessEvents(stdout), stderr, durationMs: Date.now() - started });
     };
     child.on("error", (err: Error) => {

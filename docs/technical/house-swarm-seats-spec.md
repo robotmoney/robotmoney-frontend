@@ -210,6 +210,12 @@ proxy that allows:
 The proxy logs every URL each run fetched, for check 8 (§9). The
 participant's own submit and memo calls use the same proxy under its own rule.
 
+Each proxy credential names exactly one principal, and the secret decides it,
+never the user name. The participant presents the seat token. A run presents
+its own run token, HMAC-SHA256(seat token, run id), valid only for that run id.
+A run token sent as `participant` is refused 407. The proxy logs one line for
+every request, the participant's included (`scripts/agent/participant/egress-proxy.ts`).
+
 ### 5.4 Env
 
 The one-shot gets `PATH`, `HOME` (the workspace), `RM_API_URL`, the session
@@ -217,6 +223,14 @@ coordinates, the seat's inference key, endpoint and model, and the skills
 path. No bearer: every route it reads is public. No signing key: today it gets
 `RM_MEMBER_IDENTITY` (`take-runner.ts:846`). The runner posts the memo and
 signs after the final gate.
+
+A clean env is not enough on its own: a run under the participant's uid could
+read the bearer and the signing key from `/proc/<pid>/environ`. The
+participant runs as root and starts every run as the image's unprivileged
+`seatrun` user (`RM_RUN_UID`, `scripts/agent/participant/run-as.ts`). Linux
+refuses that user the participant's environ, memory and ptrace. The run owns
+its workspace while it runs. When it ends, every process of the run user is
+killed and the workspace goes back to the participant before it signs.
 
 ## 6. Skills
 

@@ -33,6 +33,7 @@
 // stubbed `fetch` — no Docker, no daemon, no network. A take is a PROCESS, not
 // a container (#1014's `agent-launcher` + `/var/run/docker.sock` is reverted),
 // which is exactly why this runs at the unit tier at all.
+import { egressRunToken } from "../../agent/participant/egress-proxy.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { generateKeyPairSync, verify } from "node:crypto";
@@ -1223,7 +1224,10 @@ describe("issue 1913: the one-shot's env, the harness rule and the usage record"
       expect(Object.values(env).join("\n")).not.toContain(String((REAL_PRIVATE_JWK as { d: string }).d));
     }
     const harnessEnv = oneShotEnv(config({ persona, egress: { url: "http://egress-proxy:3128", token: "seat-token-123456" }, skillsPath: "/skills" }), work, ws, "run1");
-    expect(harnessEnv).toMatchObject({ RM_PERSONA: "a1", RM_SKILLS_PATH: "/skills", HTTPS_PROXY: "http://run-run1:seat-token-123456@egress-proxy:3128" });
+    // The run's own credential: user run-<id>, secret HMAC(seat token, id). The
+    // seat token itself never reaches the one-shot.
+    expect(harnessEnv).toMatchObject({ RM_PERSONA: "a1", RM_SKILLS_PATH: "/skills", HTTPS_PROXY: `http://run-run1:${egressRunToken("seat-token-123456", "run1")}@egress-proxy:3128` });
+    expect(Object.values(harnessEnv).join("\n")).not.toContain("seat-token-123456");
   });
 
   test("a real one-shot run sees neither the bearer nor the signing key in its environment", async () => {
@@ -1281,7 +1285,8 @@ describe("issue 1913: the one-shot's env, the harness rule and the usage record"
     expect(typeof sent.usage?.wallMs).toBe("number");
     // The fetch log read was this run's: the one-shot's proxy user names the same id.
     const env = readFileSync(join(markers, "env"), "utf8");
-    expect(env).toContain(`HTTPS_PROXY=http://run-${log.runs[0]}:seat-token-123456@egress-proxy:3128`);
+    expect(env).toContain(`HTTPS_PROXY=http://run-${log.runs[0]}:${egressRunToken("seat-token-123456", log.runs[0]!)}@egress-proxy:3128`);
+    expect(env).not.toContain("seat-token-123456");
     expect(api.rows).toHaveLength(1);
   }, 30_000);
 

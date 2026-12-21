@@ -73,7 +73,8 @@ import type { PersonaIdentity } from "../../lib/swarm/credential-file.ts";
 import { runJudge, type JudgeAnswer, type JudgeUsage } from "./judge-runner.ts";
 import { INFERENCE_KEY_ENV } from "./take-runner.ts";
 import { HARNESS_SKILLS, runHarness, type HarnessRunResult } from "./agent-harness.ts";
-import { EGRESS_RUN_USER_PREFIX, egressProxyUrl, readFetchLog } from "./egress-proxy.ts";
+import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
+import type { RunAs } from "./run-as.ts";
 import type { HousePersona } from "./personas.ts";
 import type { SpendCap } from "./spend-cap.ts";
 import {
@@ -128,6 +129,8 @@ export interface JudgeClientConfig {
   skillsPath?: string;
   /** The egress proxy a house judge reaches the network through. */
   egress?: { url: string; token: string };
+  /** The uid and gid a harness run starts as (run-as.ts), never the participant's own. */
+  runAs?: RunAs;
   /** The seat's daily token cap (issue 1913). */
   spendCap?: SpendCap | null;
 }
@@ -355,7 +358,7 @@ async function judgeInHarness(
 ): Promise<JudgeAnswer> {
   if (config.skillsPath === undefined) return { kind: "runner", message: "a harness judge has no skills mounted" };
   const runId = crypto.randomUUID().replace(/-/g, "").slice(0, 24);
-  const proxy = config.egress === undefined ? undefined : egressProxyUrl(config.egress.url, `${EGRESS_RUN_USER_PREFIX}${runId}`, config.egress.token);
+  const proxy = config.egress === undefined ? undefined : egressRunProxyUrl(config.egress.url, config.egress.token, runId);
   let result: HarnessRunResult;
   try {
     result = await harness({
@@ -367,6 +370,7 @@ async function judgeInHarness(
       skillsPath: config.skillsPath,
       skills: HARNESS_SKILLS.judge,
       timeoutMs: config.timeoutMs,
+      ...(config.runAs === undefined ? {} : { runAs: config.runAs }),
       passEnv: {
         RM_API_URL: config.apiUrl,
         RM_SESSION_ID: pending.sessionId,

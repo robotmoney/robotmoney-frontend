@@ -1668,7 +1668,8 @@ describe("house seats: seat settings, the egress network, skills, family spread 
   }
   /** Boot a rendered participant's env the way its container does. */
   const boot = (env: Record<string, string | null> | undefined, personas: string) =>
-    readParticipantConfig(Object.fromEntries(Object.entries(env ?? {}).map(([k, v]) => [k, v ?? undefined])), { dockerSocketProbePaths: [], personaDir: personas });
+    // processUid 0: the participant image runs as root, so it can start its runs as the run user.
+    readParticipantConfig(Object.fromEntries(Object.entries(env ?? {}).map(([k, v]) => [k, v ?? undefined])), { dockerSocketProbePaths: [], personaDir: personas, processUid: 0 });
 
   let personas: string;
   let skills: string;
@@ -1697,9 +1698,11 @@ describe("house seats: seat settings, the egress network, skills, family spread 
     expect(env).toMatchObject({ AGENT_MODEL: "kimi/k2.7-code", RM_PERSONA: "h1", RM_DAILY_TOKEN_CAP: "2000000", RM_TAKE_TIMEOUT_MS: "900000", RM_SKILLS_PATH: "/skills" });
     expect(env.RM_EGRESS_URL).toBe("http://egress-proxy:3128");
     expect(env.HTTPS_PROXY).toMatch(/^http:\/\/participant:[0-9a-f]{40}@egress-proxy:3128$/);
+    // Its runs start as the image's run user, never as the participant (run-as.ts).
+    expect(env).toMatchObject({ RM_RUN_UID: "10001", RM_RUN_GID: "10001" });
     // An entry with no persona is not a house seat and is untouched.
     const plain = mixed.cfg.services["participant-agent-plain"]?.environment ?? {};
-    for (const k of ["AGENT_MODEL", "RM_PERSONA", "HTTPS_PROXY", "RM_EGRESS_URL"]) expect(plain[k]).toBeUndefined();
+    for (const k of ["AGENT_MODEL", "RM_PERSONA", "HTTPS_PROXY", "RM_EGRESS_URL", "RM_RUN_UID"]) expect(plain[k]).toBeUndefined();
   });
 
   test("house seats sit on an internal network; the egress proxy is on it and on the default network, and is not a participant", () => {

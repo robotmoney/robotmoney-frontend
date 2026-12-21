@@ -6742,8 +6742,10 @@ export const IN_HOUSE_OPERATOR = "robotmoney";
 // IN-HOUSE IS ONE COLUMN, `swarm_members.in_house` (issue 1913, house seats
 // spec §4). Migration 0150 seeded it from the operator literal and the four
 // seats production's admin had relabelled (themis's operator became "RM
-// Protocol Labs" on 2026-09-29). Only a migration writes it: no route does, so
-// no member can make itself in-house. The third-party judge gate, dormancy and
+// Protocol Labs" on 2026-09-29). No route writes it, so no member can make
+// itself in-house. Besides migrations, only repo data sets it, and only ever to
+// true: the live roster seed (roster-seed.ts, for a `robotmoney` seat) and the
+// v0 seed (scripts/v0-seed-bootstrap.ts, 0150's own rule on a fresh install). The third-party judge gate, dormancy and
 // the draw's candidate read all read it.
 
 /** The raw answer a judge may submit. Far above any real answer; a bound, not a budget. */

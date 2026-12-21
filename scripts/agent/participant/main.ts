@@ -83,6 +83,7 @@ import {
 import { HARNESS_COMMAND, HARNESS_SKILLS } from "./agent-harness.ts";
 import { loadPersona, PersonaError, runsHarness, type HousePersona } from "./personas.ts";
 import { seedSpendCapFromServer, SpendCap } from "./spend-cap.ts";
+import { readRunAs, RUN_UID_ENV, type RunAs } from "./run-as.ts";
 import { AGENT_MODEL_ENV, houseSeatModelProblem, resolveAgentModel, ZEN_PREFIX } from "../../lib/model-registry.ts";
 import { readJudgeClientConfig, runJudgeClient } from "./judge-client.ts";
 import type { ParticipantKind, PersonaIdentity } from "../../lib/swarm/credential-file.ts";
@@ -341,6 +342,8 @@ export interface ParticipantConfig {
   archivePath?: string;
   /** The egress proxy this house seat reaches the network through, and its seat token. */
   egress?: { url: string; token: string };
+  /** The uid and gid every run starts as (run-as.ts); required behind the egress proxy. */
+  runAs?: RunAs;
 }
 
 /** Options for `readParticipantConfig`; the gates inject the socket probes. */
@@ -349,6 +352,8 @@ export interface ReadParticipantConfigOptions {
   dockerSocketProbePaths?: readonly string[];
   /** Where persona files are read from. Default: the image's scripts/agent/personas. */
   personaDir?: string;
+  /** This process's uid. Default: `process.getuid()`. A run user needs a participant started as root. */
+  processUid?: number;
 }
 
 /**
@@ -423,7 +428,7 @@ export function readParticipantConfig(
   }
 
   const generationId = (env.RM_SPOOF_GENERATION_ID ?? "").trim();
-  const seat = readSeatSettings(env, kindValue, options.personaDir);
+  const seat = readSeatSettings(env, kindValue, options.personaDir, options.processUid);
   // An agent whose entry names its own model runs it instead of the shared default.
   const wireOverride = kindValue === "agent" ? seat.seatModel : undefined;
   return {
@@ -467,7 +472,8 @@ export function readSeatSettings(
   env: Record<string, string | undefined>,
   kind: ParticipantKind,
   personaDir?: string,
-): Pick<ParticipantConfig, "persona" | "harness" | "seatModel" | "dailyTokenCap" | "skillsPath" | "archivePath" | "egress"> {
+  processUid: number | undefined = process.getuid?.(),
+): Pick<ParticipantConfig, "persona" | "harness" | "seatModel" | "dailyTokenCap" | "skillsPath" | "archivePath" | "egress" | "runAs"> {
   const entry = `${kind} "${(env.RM_MEMBER_NAME ?? "").trim() || "?"}"`;
   const out: ReturnType<typeof readSeatSettings> = {};
   const personaHandle = (env.RM_PERSONA ?? "").trim();
@@ -518,6 +524,25 @@ export function readSeatSettings(
   const egressToken = (env.RM_EGRESS_TOKEN ?? "").trim();
   if ((egressUrl === "") !== (egressToken === "")) throw new SeatConfigError(entry, "egress", "needs both RM_EGRESS_URL and RM_EGRESS_TOKEN");
   if (egressUrl !== "") out.egress = { url: egressUrl, token: egressToken };
+  // THE RUN USER (run-as.ts). The participant holds the bearer, the signing key
+  // and the seat token in its own env; a run as the same uid could read them
+  // from /proc. A seat behind the egress proxy must start its runs as their own
+  // uid, and only a participant started as root can do that.
+  let runAs: RunAs | undefined;
+  try {
+    runAs = readRunAs(env);
+  } catch (err) {
+    throw new SeatConfigError(entry, "runUser", err instanceof Error ? err.message : String(err));
+  }
+  if (runAs === undefined && out.egress !== undefined) {
+    throw new SeatConfigError(entry, "runUser", `is not set (${RUN_UID_ENV}); a seat behind the egress proxy runs every one-shot as its own uid`);
+  }
+  if (runAs !== undefined) {
+    if (processUid !== 0) {
+      throw new SeatConfigError(entry, "runUser", `${runAs.uid} cannot be reached: this participant runs as uid ${processUid ?? "?"}, not root`);
+    }
+    out.runAs = runAs;
+  }
   return out;
 }
 
@@ -967,6 +992,7 @@ export async function runParticipant(
     ...(config.persona === undefined ? {} : { persona: config.persona }),
     ...(config.skillsPath === undefined ? {} : { skillsPath: config.skillsPath }),
     ...(config.egress === undefined ? {} : { egress: config.egress }),
+    ...(config.runAs === undefined ? {} : { runAs: config.runAs }),
   };
   const diagnostic = await diagnoseUntilAnswered(config, loops.diagnose, signal, options.startupRetry);
   if (signal?.aborted && !diagnostic.apiReachable) return "judge";
