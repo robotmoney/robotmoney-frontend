@@ -1,7 +1,7 @@
 // The harness slots (issue 1974): at most four runs at once on one egress proxy, freed when the holder's connection
 // closes, two of them the judges'. The proxy is the real one on loopback, and the crash case kills a real process.
 import { afterEach, describe, expect, test } from "bun:test";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,7 +23,9 @@ const seats: EgressConfig["seats"] = Object.fromEntries([
 ]);
 const open: EgressProxy[] = [];
 const dirs: string[] = [];
+const children: ChildProcess[] = [];
 afterEach(async () => {
+  for (const c of children.splice(0)) c.kill("SIGKILL");
   await Promise.all(open.splice(0).map((p) => p.close()));
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
@@ -81,7 +83,8 @@ describe("a slot is freed when its holder dies", () => {
     const { url } = await proxy({ harnessSlots: 1, harnessJudgeSlots: 0 });
     const src = `import { takeSlot } from ${JSON.stringify(join(import.meta.dir, "../../agent/participant/harness-slot.ts"))};
       await takeSlot({ url: ${JSON.stringify(url)}, token: ${JSON.stringify(analysts[0])} }); console.log("held"); setInterval(() => {}, 1000);`;
-    const child = spawn(process.execPath, ["-e", src], { stdio: ["ignore", "pipe", "inherit"] });
+    const child = spawn(process.execPath, ["-e", src], { stdio: ["ignore", "pipe", "ignore"] });
+    children.push(child);
     await new Promise<void>((r) => child.stdout.on("data", (c: Buffer) => { if (c.toString().includes("held")) r(); }));
     let got = false;
     const next = takeSlot({ url, token: analysts[1]!, maxWaitMs: 20_000 }).then((s) => { got = true; return s; });
