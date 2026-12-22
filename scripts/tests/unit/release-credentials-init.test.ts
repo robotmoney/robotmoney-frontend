@@ -91,6 +91,16 @@ describe("the file it writes", () => {
     expect(rosterDifferences(buildCredentialFile(IDS, MODEL_KEY), { ...IDS, themis: "m-other" }).join()).toContain("judges.themis names member m-themis");
   });
 
+  test("red: an existing file that is not JSON refuses with its path and never its unquoted model key (issue 1974)", () => {
+    // Assembled at run time, so no secret scanner reads it as a key.
+    const fakeKey = ["fake", "Model", "Key", "1974"].join("");
+    const path = join(mkdtempSync(join(tmpdir(), "creds-")), "credential.json");
+    writeFileSync(path, JSON.stringify(buildCredentialFile(IDS, fakeKey)).replace(`"${fakeKey}"`, fakeKey), { mode: 0o600 });
+    const plan = planInit(input({ homeEnv: { RM_CREDENTIALS: path }, exists: () => true }));
+    expect(JSON.stringify(plan)).not.toContain(fakeKey);
+    expect(plan).toEqual({ action: "refuse", path, problems: [`${path} exists and does not load: ${path} is not JSON`] });
+  });
+
   test("red: RM_CREDENTIALS naming a missing file refuses; it never creates a file at a path the operator named", () => {
     expect(planInit(input({ homeEnv: { RM_CREDENTIALS: "/nowhere/c.json", OPENCODE_API_KEY: MODEL_KEY } })).action).toBe("refuse");
   });

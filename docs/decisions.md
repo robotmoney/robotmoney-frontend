@@ -7039,12 +7039,12 @@ This amendment replaces items 2, 3, 9 and 10, and the first rejection, for the p
 <a id="d103"></a>
 ## D103 — In-house swarm seats: one identity per seat, one shared model key, constructors run by the participant (issue 1912; item 2 amended by the owner, 2026-12-22)
 
-**Status:** proposed. Drafted by the agent from the v0.14 release spec, issue 1912, whose open questions the owner settled on 2026-12-17. Not yet shipped. **Superseded in part by [D104](#d104)** (owner, 2026-12-17): items 3 (non-Claude only), 7 (the participant runs the constructor in process), 8 ("the API contract is unchanged in this release"), 12 (honesty scores and reputation not ported) and the rejected item "porting the workbench's honesty scores and reputation weighting". Item 5's cap is sized from a measured run (D104 item 8). The rest stands. The prescriptive design is [`docs/technical/house-swarm-seats-spec.md`](technical/house-swarm-seats-spec.md). `scripts/lib/swarm/credential-file.ts`, `scripts/lib/participant-compose.ts`, `scripts/lib/model-registry.ts`, `scripts/agent/participant/take-runner.ts`, `scripts/agent/participant/take-prompt.ts`, `scripts/agent/participant/judge-client.ts`, `backend/src/swarm/domain.ts` (`IN_HOUSE_SEAT_HANDLES`, `VIEW_FIELDS_REQUIRED`), `backend/src/swarm/judge.ts` (`JUDGE_PROMPT_TEMPLATE`), `contract/src/swarm.js` (`takeViewRefusal`, `takeViewOf`), `packages/analyst-sdk/src/allocate/weighting-rules.ts`.
+**Status:** proposed. Drafted by the agent from the v0.14 release spec, issue 1912, whose open questions the owner settled on 2026-12-17. The owner decided on 2026-12-22 that the house roster uses one key, the one in the `.env` file. The rules and trade-offs of that amendment are drafted by the agent, proposed. Not yet shipped. **Superseded in part by [D104](#d104)** (owner, 2026-12-17): items 3 (non-Claude only), 7 (the participant runs the constructor in process), 8 ("the API contract is unchanged in this release"), 12 (honesty scores and reputation not ported) and the rejected item "porting the workbench's honesty scores and reputation weighting". Item 5's cap is sized from a measured run (D104 item 8). The rest stands. The prescriptive design is [`docs/technical/house-swarm-seats-spec.md`](technical/house-swarm-seats-spec.md). `scripts/lib/swarm/credential-file.ts`, `scripts/lib/participant-compose.ts`, `scripts/lib/model-registry.ts`, `scripts/agent/participant/take-runner.ts`, `scripts/agent/participant/take-prompt.ts`, `scripts/agent/participant/judge-client.ts`, `backend/src/swarm/domain.ts` (`IN_HOUSE_SEAT_HANDLES`, `VIEW_FIELDS_REQUIRED`), `backend/src/swarm/judge.ts` (`JUDGE_PROMPT_TEMPLATE`), `contract/src/swarm.js` (`takeViewRefusal`, `takeViewOf`), `packages/analyst-sdk/src/allocate/weighting-rules.ts`.
 
 **Decision.**
 
 1. **The roster.** Ten analyst seats and two persona judge seats join the swarm as in-house members (`operator: "robotmoney"`), added by migration (D66). Each analyst runs one analyst SDK weighting rule, or an investor character that picks one of the six.
-2. **One identity per seat, one model key for all.** Each seat has its own `credential.json` entry with its own Ed25519 identity and its own bearer token. The entry's `modelKey` holds the one OpenCode Zen key that every in-house seat runs on, the four older seats included (owner, 2026-12-22; see the amendment below). There is no Anthropic connection. Rotating one seat's identity and bearer touches no other. Rotating the model key covers every entry.
+2. **One identity per seat, one model key for all.** Each seat has its own `credential.json` entry with its own Ed25519 identity and its own bearer token. The entry's `modelKey` holds the one OpenCode Zen key that the house roster shares (owner, 2026-12-22; see the amendment below). The four older seats run on it too. There is no Anthropic connection. Rotating one seat's identity and bearer touches no other. Rotating the model key covers every entry.
 3. **Non-Claude families.** Each entry names its Zen model from the model registry. Zen's Claude family is excluded because it fights persona prompts (`scripts/lib/model-registry.ts:75`). Seats use a mix of families. The model is config, so it changes without a release.
 4. **Judges on different families.** The two persona judges run on different model families. A persona judge's entry model replaces the shared `swarm_judge_config.model` for that judge.
 5. **A spend cap per seat.** Each seat has a daily token cap in config, set low at first and tuned from stage usage. A seat at its cap is absent for the rest of the UTC day.
@@ -7061,7 +7061,17 @@ This amendment replaces items 2, 3, 9 and 10, and the first rejection, for the p
 
 **Rejected.** A separate model key for each seat: the operator would fund and rotate twelve more keys. Zen's Claude models: they refuse or go off-format under persona prompts. Moving the optimizer check into the API in this release: it changes the contract for every member, where the house seats need it only for themselves. Porting the workbench's honesty scores and reputation weighting: they make the judge decide, against D42. Running the workbench at run time: it is an exploratory sketch with no keys, API or database.
 
-**Amendment (one shared model key, owner, 2026-12-22, issue 1974).** The owner: "You need to refactor the code so that the house roster uses the same key". This reverses item 2's key rule of 2026-12-17. A new house seat takes the key the existing `credential.json` entries carry. A new non-production host with no such file takes the `OPENCODE_API_KEY` line of `~/.env`, and a twin takes the one in the process environment. The seat file holds no key. The accepted trade-offs:
+**Amendment (one shared model key, owner, 2026-12-22, issue 1974).** The owner decided exactly two things: "You need to refactor the code so that the house roster uses the same key" and "In that case let's use the key that's in the /.env file". The first reverses item 2's key rule of 2026-12-17. The rest of this amendment is drafted by the agent, proposed.
+
+Rules (drafted by the agent, proposed):
+
+- **An existing `credential.json`.** A new house seat takes the key its existing entries carry. An `OPENCODE_API_KEY` in `~/.env` or the process environment is ignored. This meets the owner's second decision: the credential step seeded the existing entries from the `~/.env` key, and the release's env rewrite later removes that line from `~/.env`.
+- **No such file, on a new non-production host.** The key is the `OPENCODE_API_KEY` line of `~/.env`.
+- **A twin.** The key is the `OPENCODE_API_KEY` of the process environment.
+- **Entries that disagree.** When a seat must be added and the existing entries carry more than one key, the step refuses and writes nothing.
+- **The seat file holds no key.**
+
+Trade-offs (drafted by the agent, proposed):
 
 - **Leak.** A leaked seat leaks the model key every in-house seat uses, so the rotation covers all of them.
 - **Balance and rate limit.** One provider balance and one rate limit cover all seats. An exhausted balance or a revoked key silences the whole in-house roster.
@@ -7089,7 +7099,7 @@ This amendment replaces items 2, 3, 9 and 10, and the first rejection, for the p
 
 **Rejected.** A judge that sets weights directly: a model talked into a number is a model talked into the wrong number, and D42's ban stays. Counting only the drawn judge's scores: one judge's blind spot would decide the result. Open web research: a citation the platform cannot reach cannot be checked. Keeping the plain mean for outside members while house seats are weighted: two rules for one result.
 
-**Amendment (one shared model key, owner, 2026-12-22, issue 1974).** Items 8 and 10 no longer give each seat a model key. Every in-house seat runs on the shared one, with the trade-offs [D103](#d103) states.
+**Amendment (one shared model key, owner, 2026-12-22, issue 1974).** The owner decided exactly two things: "You need to refactor the code so that the house roster uses the same key" and "In that case let's use the key that's in the /.env file". So items 8 and 10 no longer give each seat a model key. The rules for the key's source and the trade-offs are in [D103](#d103), drafted by the agent, proposed.
 
 **Judge sandbox (owner, 2026-12-21, issue 1950).** A judge seat has the same sandbox and egress allowlist as an analyst. The proxy holds no judge-only rule. A judge's independence is enforced server-side.
 

@@ -159,8 +159,10 @@ existing entries carry. Before the cutover, count the distinct model keys in the
 only reads, and it prints only the number:
 
 ```bash
-bun -e 'const f = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(new Set([...Object.values(f.agents), ...Object.values(f.judges)].map((e) => e.modelKey)).size)' ~/.config/robotmoney/credential.json
+bun -e 'try { const f = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(new Set([...Object.values(f.agents), ...Object.values(f.judges)].map((e) => e.modelKey)).size) } catch { console.error("The credential file cannot be read as a roster. No key was counted."); process.exit(1) }' ~/.config/robotmoney/credential.json
 ```
+
+A file it cannot read or parse prints a fixed message with no value from the file, and the command exits 1.
 
 The answer must be 1. With any other answer the step refuses: put one key in every entry first (section 2). Then run the step
 after the migration and before the rebind of section 1:

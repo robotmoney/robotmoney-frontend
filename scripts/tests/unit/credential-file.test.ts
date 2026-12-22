@@ -168,6 +168,18 @@ describe("parseCredentialFile — the spec §6.1 shape, validated in full", () =
     expect(refusal(() => parseCredentialFile("not json at all", "/etc/rm/credential.json")).reason).toBe("malformed");
   });
 
+  test("red: text that is not JSON never puts an unquoted model key in the refusal (issue 1974)", () => {
+    // Assembled at run time, so no secret scanner reads it as a key. JSON.parse quotes such a bare word in its message.
+    const fakeKey = ["fake", "Model", "Key", "1974"].join("");
+    const text = `{"agents":{"athena":{"modelKey":${fakeKey}}},"judges":{}}`;
+    const r = refusal(() => parseCredentialFile(text, "/rm/credential.json"));
+    expect(r.reason).toBe("malformed");
+    // The stack, and everything Bun prints for an uncaught error.
+    expect(`${r.stack}\n${Bun.inspect(r)}`).not.toContain(fakeKey);
+    expect(r.message).toBe("/rm/credential.json is not JSON");
+    expect(r.cause).toBeUndefined();
+  });
+
   test("a missing `judges` namespace is `malformed` — both keys are required", () => {
     const r = refusal(() => parseCredentialFile('{"agents":{}}', "/etc/rm/credential.json"));
     expect(r.reason).toBe("malformed");

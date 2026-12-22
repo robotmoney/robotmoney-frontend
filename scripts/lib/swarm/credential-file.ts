@@ -349,12 +349,9 @@ export function parseCredentialFile(text: string, path: string): CredentialFile 
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
-  } catch (err) {
-    throw new CredentialFileRefusal(
-      "malformed",
-      `${path} is not JSON: ${err instanceof Error ? err.message : String(err)}`,
-      { path },
-    );
+  } catch {
+    // The parser's own message quotes the text it stopped at, which can be a key.
+    throw new CredentialFileRefusal("malformed", `${path} is not JSON`, { path });
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new CredentialFileRefusal("malformed", `${path} must be a JSON object`, { path });

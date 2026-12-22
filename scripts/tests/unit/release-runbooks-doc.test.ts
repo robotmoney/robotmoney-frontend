@@ -227,6 +227,18 @@ describe("the house seats run on one shared model key (issue 1974)", () => {
     expect(count()).toEqual({ code: 0, out: "2\n", err: "" });
   });
 
+  test("red: the key count on a file that is not JSON prints a fixed message, never the unquoted key, and exits nonzero", () => {
+    // Assembled at run time, so no secret scanner reads it as a key.
+    const fakeKey = ["fake", "Model", "Key", "1974"].join("");
+    const command = /^bun -e .*credential\.json$/m.exec(section(doc, /^## 4\. Seat production/))![0];
+    const path = join(mkdtempSync(join(tmpdir(), "key-count-")), "credential.json");
+    writeFileSync(path, `{"agents":{"athena":{"modelKey":${fakeKey}}},"judges":{}}`, { mode: 0o600 });
+    const r = Bun.spawnSync(["bash", "-c", command.replace("~/.config/robotmoney/credential.json", path)], { stdout: "pipe", stderr: "pipe" });
+    const out = { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+    expect(`${out.out}${out.err}`).not.toContain(fakeKey);
+    expect(out).toEqual({ code: 1, out: "", err: "The credential file cannot be read as a roster. No key was counted.\n" });
+  });
+
   test("rotation edits every entry and boots again", () => {
     const f = flat(section(doc, /^### Rotate the shared model key/));
     expect(f).toContain("as `modelKey` in every entry of `credential.json`");
@@ -239,6 +251,13 @@ describe("the house seats run on one shared model key (issue 1974)", () => {
     for (const n of ["103", "104"]) {
       expect(decisions, n).toContain(`<a id="d${n}"></a>\n## D${n} `);
       expect(flat(section(decisions, new RegExp(`^## D${n} `))), n).toContain("**Amendment (one shared model key, owner, 2026-12-22, issue 1974).**");
+    }
+    // The owner's two decisions, verbatim. Every other rule is the agent's, proposed.
+    for (const n of ["103", "104"]) {
+      const amended = flat(section(decisions, new RegExp(`^## D${n} `)));
+      for (const said of ["You need to refactor the code so that the house roster uses the same key", "In that case let's use the key that's in the /.env file"]) expect(amended, n).toContain(`"${said}"`);
+      expect(amended, n).toContain("drafted by the agent, proposed");
+      expect(amended, n).toContain("**Status:** proposed");
     }
     const d103 = flat(section(decisions, /^## D103 /));
     for (const fact of ["A leaked seat leaks the model key every in-house seat uses", "One provider balance and one rate limit cover all seats", "bill does not split by seat"]) expect(d103).toContain(fact);
