@@ -119,6 +119,21 @@ test("a handle held by another member aborts the migration with no row written",
   expect((await houseRows())[0]!.id).toBe("squatter-id");
 });
 
+test("a non-house member whose id equals a seat handle aborts the migration with no row written", async () => {
+  await seedProductionShape();
+  const held = NEW_SEATS[4]!.handle;
+  await fixtureDb`INSERT INTO swarm_members (id, handle, status, name, lens, operator)
+    VALUES (${held}, 'someone-elses-handle', 'active', 'squatter', 'lens', 'someone-else')`;
+  let error: unknown = null;
+  try {
+    await fixtureDb.unsafe(MIGRATION);
+  } catch (e) {
+    error = e;
+  }
+  expect(String((error as Error | null)?.message)).toContain(`house seat handle already held by another member: ${held}`);
+  expect(await houseRows()).toHaveLength(0);
+});
+
 test("a second run writes nothing", async () => {
   await fixtureDb.unsafe(MIGRATION);
   const first = await houseRows();

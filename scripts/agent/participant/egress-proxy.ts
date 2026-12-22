@@ -15,7 +15,8 @@
 //     forwarded with TLS originated here; the full URL is logged;
 //   - CONNECT host:443 tunnels are checked by host only. The path inside a
 //     tunnel is encrypted, so a CONNECT is logged as `https://<host>/` and the
-//     route rules (GET only, own takes, no score reads) cannot apply to it.
+//     route rules (GET only, own takes) cannot apply to it. A judge seat takes the
+//     same egress decision as an analyst seat.
 //     That is why the API is reached over plain http on the compose network,
 //     and why a seat's SDK fetches should use the absolute-form https request
 //     when a citation needs its full URL.

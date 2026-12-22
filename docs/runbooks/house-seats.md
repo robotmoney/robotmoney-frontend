@@ -21,7 +21,7 @@ beside each other, and it is a 0600 file the script reads and never copies.
    ```
 
    The first caps are generous. The receipt of the measured run (section 3) replaces them before production.
-3. Run the credential step after the migration that seats the roster:
+3. Run the database migration (0151) before seedLiveRoster, because seedLiveRoster first would make 0151 abort. Then run the credential step after the migration that seats the roster:
 
    ```bash
    bun scripts/release/credentials-init.ts --receipt-dir <dir> --seat-file ~/.config/robotmoney/house-seats.json

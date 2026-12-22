@@ -629,8 +629,7 @@ const MAX_FIELD_CHARS = 2000;
  * never truncate a real answer, and it follows the roster if the cap moves. It
  * caps the worst case at MAX_DISAGREEMENTS x SWARM_ROSTER_CAP x 10,000 chars
  * instead of unbounded. The de-duplication below is what makes the REAL bound
- * the number of takers rather than this number. It was a literal 20, with 2x
- * headroom over a ten-seat roster, until RM-126 made the roster 20.
+ * the number of takers rather than this number. The cap follows SWARM_ROSTER_CAP.
  */
 const MAX_POSITIONS = SWARM_ROSTER_CAP;
 
