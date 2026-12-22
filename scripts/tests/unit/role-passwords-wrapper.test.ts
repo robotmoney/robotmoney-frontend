@@ -81,7 +81,7 @@ describe("bun run role-passwords", () => {
     );
     // A target holds no running-stack checkout (issue 1272): the command names the release checkout only.
     expect(remote).not.toContain("legacy");
-    expect(sshArgv(STAGE, { target: "stage", doadminStdin: false }).slice(0, 5)).toEqual(["ssh", "-T", "-o", "BatchMode=yes", "rm-frontend-stage-2"]);
+    expect(sshArgv(STAGE, { target: "stage", doadminStdin: false }).slice(0, 5)).toEqual(["ssh", "-T", "-o", "BatchMode=yes", STAGE.host]);
   });
 
   test("a fresh clone detaches at the control machine's commit, never staying on main (v0.7.3's second stage run)", () => {

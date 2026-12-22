@@ -8,7 +8,6 @@
   "instance": "rm_prod",
   "publicOrigin": "https://robotmoney.network",
   "capture": {
-    "host": "rm-frontend-stage-2",
     "home": "/home/stage-server",
     "checkout": "/home/stage-server/rm-capture"
   },

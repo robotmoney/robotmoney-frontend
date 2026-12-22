@@ -235,6 +235,7 @@ function baseEnv(): Record<string, string> {
   // docker-compose.yml requires the instance and its state directory (`${RM_INSTANCE_STATE_DIR:?…}`, no
   // checkout fallback; smoke spec §1.1). Nothing is mounted by `config`, so any absolute path renders.
   env.RM_INSTANCE = "rm_local_nosocket";
+  env.RM_STATIC_WEB_PORT = "48787"; // the stage overlay requires it
   env.RM_INSTANCE_STATE_DIR = "/var/empty/rm_local_nosocket";
   env.WEB_PORT = "18787";
   env.POSTGRES_PORT = "15432";

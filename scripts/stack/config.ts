@@ -24,6 +24,7 @@ import {
   ENV_HASH_COMPOSE_VAR,
   type StackEnvironment,
 } from "./naming.ts";
+import { staticWebPort } from "./ports.ts";
 
 // ── Profiles ────────────────────────────────────────────────────────────────
 // `core` is postgres + api + website-server: everything apply/approve/claim
@@ -133,8 +134,8 @@ export function buildContextsFor(
 // own copy out, take this one as they adopt the module.
 export const DEFAULT_COMPOSE_FILES = ["docker-compose.yml"];
 
-// The `bun run smoke -- --stage` overlay: the ONLY file in the repo that names a
-// host port. APPENDED to the list above (never a replacement, and never
+// The `bun smoke --static-port` overlay: the ONLY compose file that publishes a
+// fixed host port. APPENDED to the list above (never a replacement, and never
 // selected from the environment) exactly the way the generated `--pg-data` bind
 // overlay is. See docker-compose.stage.yml's header for why it uses
 // `ports: !override` rather than a plain `ports:`.
@@ -321,9 +322,13 @@ export interface StackInstance {
 /** The compose interpolation variables that carry {@link StackConfig.instance}. */
 export const INSTANCE_COMPOSE_VAR = "RM_INSTANCE";
 export const INSTANCE_STATE_DIR_COMPOSE_VAR = "RM_INSTANCE_STATE_DIR";
+/** The instance's static web port; only docker-compose.stage.yml reads it. */
+export const STATIC_WEB_PORT_COMPOSE_VAR = "RM_STATIC_WEB_PORT";
 
 /**
- * `RM_INSTANCE` and `RM_INSTANCE_STATE_DIR` for one instance. Also what
+ * `RM_INSTANCE`, `RM_INSTANCE_STATE_DIR` and `RM_STATIC_WEB_PORT` for one
+ * instance. The port is computed from the instance name (./ports.ts
+ * staticWebPort), never read from a shell. Also what
  * `smoke:status` / `smoke:down` add when they rebuild a stopped stack's env,
  * because compose refuses to parse the file without them.
  *
@@ -336,7 +341,11 @@ export function instanceComposeEnv(instance: StackInstance): Record<string, stri
       `Refusing: instance ${instance.name}'s state directory ${instance.stateDir} is relative; compose would resolve it inside the checkout.`,
     );
   }
-  return { [INSTANCE_COMPOSE_VAR]: instance.name, [INSTANCE_STATE_DIR_COMPOSE_VAR]: instance.stateDir };
+  return {
+    [INSTANCE_COMPOSE_VAR]: instance.name,
+    [INSTANCE_STATE_DIR_COMPOSE_VAR]: instance.stateDir,
+    [STATIC_WEB_PORT_COMPOSE_VAR]: String(staticWebPort(instance.name)),
+  };
 }
 
 // ── Compose env (PURE) ──────────────────────────────────────────────────────
@@ -355,7 +364,7 @@ export function buildComposeEnv(cfg: StackConfig): Record<string, string> {
   if (cfg.extraComposeEnv && "RM_ALLOW_INSECURE" in cfg.extraComposeEnv) {
     throw new Error("RM_ALLOW_INSECURE is retired (issue #973): no stack runs an insecure mode, and no compose env carries the variable.");
   }
-  for (const key of [INSTANCE_COMPOSE_VAR, INSTANCE_STATE_DIR_COMPOSE_VAR]) {
+  for (const key of [INSTANCE_COMPOSE_VAR, INSTANCE_STATE_DIR_COMPOSE_VAR, STATIC_WEB_PORT_COMPOSE_VAR]) {
     if (cfg.extraComposeEnv && key in cfg.extraComposeEnv) {
       throw new Error(`${key} must not be passed through extraComposeEnv; it comes from StackConfig.instance.`);
     }

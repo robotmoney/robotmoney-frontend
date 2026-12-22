@@ -12,8 +12,8 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { releaseRunbookNames, TEMPLATE_NAMES } from "../../release/runbook.ts";
 import { loadTarget } from "../../release/target.ts";
@@ -24,6 +24,7 @@ import { BUNDLE_MANIFEST_FILENAME, serialiseBundleManifest } from "../../lib/web
 import { WEBSITE_SECURITY_HEADERS } from "../../lib/website-image.ts";
 import { IMAGE_JOURNAL_FILE, type ImageReceipt } from "../../lib/website-release.ts";
 import {
+  originShaCommand,
   classifyContentDiff, GATE_RUNS, gateTriggerProblems, isCommentOnlyChange, isDocPath, isTestPath, loadWebRunbook, parseWebRunbook, preflight, rerunCommand, runWebRelease,
   WEB_RUNBOOK_PATH, webTargetOf,
   bundleCommands, bundleDigest, bundlePathOf, checkReleaseStep, deployArgv, deployDigestProblem, headerProblems, healthProblem, hostReadyCommand, labelProblems, manifestUrlPath,
@@ -498,7 +499,7 @@ describe("the CLI and the target", () => {
   test("W05, W10 and W11 run smoke:web's image mode from the control machine, always with --origin", () => {
     expect(deployArgv(PROD, "/b.tar.gz")).toEqual(["bun", "run", "smoke:web", "--host", "rm-frontend-prod-1", "--instance", "rm_prod", "--bundle", "/b.tar.gz",
       "--server-image", "robotmoney-website-server:rm_prod", "--origin", "https://robotmoney.network"]);
-    expect(rollbackArgv(STAGE)).toEqual(["bun", "run", "smoke:web", "--host", "rm-frontend-stage-2", "--instance", "stage_target", "--rollback", "--origin", "https://stage.robotmoney-labs.dev"]);
+    expect(rollbackArgv(STAGE)).toEqual(["bun", "run", "smoke:web", "--host", STAGE.host, "--instance", "stage_target", "--rollback", "--origin", STAGE.publicOrigin]);
   });
 });
 
@@ -1187,7 +1188,7 @@ describe("W04 to W06: stage QA before any production step writes", () => {
     const digest = createHash("sha256").update(h.bytes.get(bundlePathOf(inputs(f, []), { tag: "web-v0.2.0", version: "0.2.0", commit: tip }))!).digest("hex");
     const pass = JSON.parse(h.files.get(join(f.workDir, "web-v0.2.0-stage-pass.json"))!) as { commit: string; digest: string; origin: string };
     expect(pass).toMatchObject({ commit: tip, digest, origin: STAGE.publicOrigin });
-    expect(at(h, "[W06-stage-check] done: stage QA passed on https://stage.robotmoney-labs.dev")).toBeLessThan(at(h, "[W07-tag] done"));
+    expect(at(h, `[W06-stage-check] done: stage QA passed on ${STAGE.publicOrigin}`)).toBeLessThan(at(h, "[W07-tag] done"));
     // Nothing is cloned, installed or built on the stage host.
     expect(h.stageSsh.some((c) => /git clone|bun install|smoke:web/.test(c))).toBe(false);
     const firstStage = h.httpBytes.findIndex((u) => u.startsWith(STAGE.publicOrigin));
@@ -1227,7 +1228,7 @@ describe("W04 to W06: stage QA before any production step writes", () => {
     const h = harness(f, { stageServedOverride: { "/": "home v1 (stale)\n" } });
     expect(await runWebRelease(runbook, inputs(f, [f.m1, f.m2]), h.deps)).toBe(1);
     const log = h.out.join("\n");
-    expect(log).toMatch(/FAILED at W06-stage-check: stage QA failed on https:\/\/stage\.robotmoney-labs\.dev: GET \/ serves sha256 [0-9a-f]{16}, not the manifest's index\.html .*Nothing reached production/);
+    expect(log).toMatch(/FAILED at W06-stage-check: stage QA failed on http:\/\/127\.0\.0\.1:28787: GET \/ serves sha256 [0-9a-f]{16}, not the manifest's index\.html .*Nothing reached production/);
     expect(remoteRef(f, "refs/tags/web-v0.2.0")).toBeUndefined();
     expect(hostWrites(h)).toEqual([]);
     expect(h.state.stageUp).toBe(true);
@@ -1333,7 +1334,7 @@ describe("W04 to W06: stage QA before any production step writes", () => {
     const log = h.out.join("\n");
     expect(log).toContain("[W03-gate] plan: bun install --frozen-lockfile --cwd");
     expect(log).toContain("[W04-stage-up] not done: the stage target is not up");
-    expect(log).toContain("[W06-stage-check] plan: version.json, the labels, the served files, the header table, every sitemap route and an unchanged api on https://stage.robotmoney-labs.dev");
+    expect(log).toContain(`[W06-stage-check] plan: version.json, the labels, the served files, the header table, every sitemap route and an unchanged api on ${STAGE.publicOrigin}`);
     expect(log).toContain("[W07-tag] not done (IRREVERSIBLE, would write): web-v0.2.0 is absent");
     expect(log).toContain("it refuses until stage QA passes for this bundle's digest");
     expect(h.state.execCalls).toEqual([]);
@@ -1372,5 +1373,43 @@ describe("W12-release", () => {
     expect(releaseAssets(inputs(f, []), rel).map((p) => p.slice(p.lastIndexOf("/") + 1))).toEqual([
       `robotmoney-web-0.2.0-${rel.commit}.tar.gz`, `robotmoney-web-0.2.0-${rel.commit}.tar.gz.sha256`, `robotmoney-web-0.2.0-${rel.commit}.tar.gz.sha256.sig`,
     ]);
+  });
+});
+
+describe("the origin file check on a host with two stacks (issue 1969)", () => {
+  /** A host whose first website-server is the preview's: `docker` and `curl` answer as the real ones do for that pair. */
+  function twoStacks(withStage: boolean): { sha: (command: string) => string | undefined; close(): void } {
+    const bin = mkdtempSync(join(tmpdir(), "rm-two-stacks-"));
+    writeFileSync(join(bin, "docker"), `#!/bin/sh
+case "$1 $*" in
+  "ps "*label=robotmoney.instance=stage_target*label=com.docker.compose.service=website-server*) ${withStage ? "echo stageweb" : ":"} ;;
+  "ps "*) echo previewweb; ${withStage ? "echo stageweb" : ":"} ;;
+  "port "*previewweb*) echo 0.0.0.0:48787 ;;
+  "port "*stageweb*) echo 0.0.0.0:28787 ;;
+  *) exit 1 ;;
+esac
+`);
+    writeFileSync(join(bin, "curl"), '#!/bin/sh\nfor a; do u=$a; done\nprintf "%s" "$u"\n');
+    for (const f of ["docker", "curl"]) chmodSync(join(bin, f), 0o755);
+    return {
+      sha(command) {
+        const r = Bun.spawnSync(["sh", "-c", command], { env: { PATH: `${bin}:/usr/bin:/bin` }, stdout: "pipe", stderr: "pipe" });
+        return r.exitCode === 0 ? /^[0-9a-f]{64}/.exec(r.stdout.toString())?.[0] : undefined;
+      },
+      close: () => rmSync(bin, { recursive: true, force: true }),
+    };
+  }
+  test("it reads the instance's own website-server, not the first on the host", () => {
+    const host = twoStacks(true);
+    try {
+      expect(host.sha(originShaCommand(STAGE, "/robots.txt"))).toBe(sha("http://127.0.0.1:28787/robots.txt"));
+      // red control: the lookup it replaced takes the preview's container.
+      const first = `c=$(docker ps --filter name=website-server --format '{{.Names}}' | head -1); p=$(docker port "$c" 8080/tcp | head -1 | sed 's/.*://'); curl -fsS "http://127.0.0.1:$p/robots.txt" | sha256sum`;
+      expect(host.sha(first)).toBe(sha("http://127.0.0.1:48787/robots.txt"));
+    } finally { host.close(); }
+  });
+  test("with no website-server of the instance it reads nothing, never another stack's", () => {
+    const host = twoStacks(false);
+    try { expect(host.sha(originShaCommand(STAGE, "/robots.txt"))).toBeUndefined(); } finally { host.close(); }
   });
 });
