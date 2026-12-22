@@ -19,7 +19,7 @@ import { loadTarget } from "../../release/target.ts";
 import type { VersionCheckContext } from "../../release/version-check.ts";
 import apiContract, { apiContractProblems, expectedContract } from "../../release/version-checks/v0.14.0/api-contract.ts";
 import { pollReceipts, SESSIONS, type ReceiptRow } from "../../release/version-checks/v0.14.0/consensus-receipts.ts";
-import { checkSeries, GAP_AFTER, producerFredSeries } from "../../release/version-checks/v0.14.0/fred-series.ts";
+import { checkSeries, COMPARE_AFTER, producerFredSeries } from "../../release/version-checks/v0.14.0/fred-series.ts";
 import houseRoster, { HOUSE_SEATS } from "../../release/version-checks/v0.14.0/house-roster.ts";
 import houseSeats, {
   DEFAULT_SESSIONS, PREDATING, decide, readBrief, receiptProblems, recheckOf, sessionsAsked, sizing, usageProblems, viewProblems,
@@ -373,8 +373,17 @@ describe("consensus-receipts", () => {
 });
 
 describe("fred-series", () => {
-  const SERVED = [GAP_AFTER, "2026-12-21", "2026-12-22"];
-  const stored = (skip?: { key: string; date: string }) => dbOf(() => producerFredSeries().flatMap((s) => SERVED.slice(1).map((date) => ({ key: s.storageKey, date }))).filter((r) => r.key !== skip?.key || r.date !== skip.date));
+  // The newest dates ALFRED served on 2026-12-22, by publication lag: daily, daily a week late, weekly, monthly, quarterly.
+  const DAILY = ["2026-10-30", "2026-11-02", "2026-12-11", "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18"];
+  const SERVED: Record<string, string[]> = {
+    ICSA: ["2026-10-31", "2026-11-07", "2026-12-05", "2026-12-12"],
+    MTSDS133FMS: ["2026-10-01", "2026-11-01"], UMCSENT: ["2026-10-01", "2026-11-01"],
+    GDP: ["2026-04-01", "2026-07-01"], BOGZ1FL663067003Q: ["2026-04-01", "2026-07-01"],
+  };
+  const served = async (symbol: string) => SERVED[symbol] ?? DAILY;
+  /** A store that holds every served row except the ones `skip` names. */
+  const stored = (skip: (symbol: string, date: string) => boolean = () => false) =>
+    dbOf(() => producerFredSeries().flatMap((s) => (SERVED[s.symbol] ?? DAILY).filter((d) => !skip(s.symbol, d)).map((date) => ({ key: s.storageKey, date }))));
 
   test("its series are the twelve the producer reads", () => {
     expect(producerFredSeries().map((s) => s.symbol).sort()).toEqual(["BAA10Y", "BAMLH0A0HYM2", "BOGZ1FL663067003Q", "DFII10", "DTB3", "DTWEXBGS", "GDP", "ICSA", "MTSDS133FMS", "T10Y2Y", "T5YIE", "UMCSENT"]);
@@ -384,14 +393,37 @@ describe("fred-series", () => {
     expect(inline).toEqual([['"research:MARGIN"', '"BOGZ1FL663067003Q"'], ['"research:CONF"', '"UMCSENT"'], ["W.tbill3m", "X.tbill3m.symbol"]]);
     for (const [key, symbol] of inline.slice(0, 2)) expect(producerFredSeries()).toContainEqual({ symbol: JSON.parse(symbol!), storageKey: JSON.parse(key!) });
   });
-  test("passes when every served date after 2026-12-18 is stored; that date itself and a series with no new date need no row", async () => {
-    expect((await checkSeries(stored(), async () => SERVED)).problems).toEqual([]);
-    expect((await checkSeries(dbOf(() => []), async () => [GAP_AFTER])).problems).toEqual([]);
+  test("passes when each served date after 2026-10-31 and each newest date is stored; an older date that is not the newest needs no row", async () => {
+    expect(COMPARE_AFTER).toBe("2026-10-31");
+    expect((await checkSeries(stored(), served)).problems).toEqual([]);
+    expect((await checkSeries(stored((_s, d) => ["2026-10-30", "2026-10-31", "2026-10-01", "2026-04-01"].includes(d)), served)).problems).toEqual([]);
   });
-  test("red: a gap names the series and the date, and a series ALFRED does not answer fails by name", async () => {
-    expect((await checkSeries(stored({ key: "raw_indicator_history:HY_OAS", date: "2026-12-21" }), async () => SERVED)).problems).toEqual(["BAMLH0A0HYM2 (raw_indicator_history:HY_OAS): no stored row for 2026-12-21, which ALFRED serves"]);
-    const r = await checkSeries(stored(), async (s) => { if (s === "GDP") throw new Error("HTTP 403"); return SERVED; });
-    expect(r.problems).toEqual(["GDP (raw_indicator_history:US_GDP): ALFRED could not be read: HTTP 403"]);
+  test("it reads the store from the oldest date it requires, a quarterly newest date included", async () => {
+    const seen: string[] = [];
+    await checkSeries(dbOf((sql) => { seen.push(sql); return []; }), served);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toContain("market_date >= '2026-07-01'");
+  });
+  test("red: a gap before the outage's own date, in a series published a week late, names each date", async () => {
+    expect((await checkSeries(stored((s, d) => s === "DTWEXBGS" && d > "2026-12-11"), served)).problems).toEqual(
+      ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18"].map((d) => `DTWEXBGS (raw_indicator_history:DXY): no stored row for ${d}, which ALFRED serves`),
+    );
+  });
+  test("red: an empty store fails for all twelve series", async () => {
+    const { problems } = await checkSeries(dbOf(() => []), served);
+    for (const s of producerFredSeries()) expect(problems.some((p) => p.startsWith(`${s.symbol} (${s.storageKey}): no stored row for `)), s.symbol).toBe(true);
+  });
+  test("red: a monthly or quarterly series without its newest row fails by name", async () => {
+    const newest: Record<string, string> = { GDP: "2026-07-01", BOGZ1FL663067003Q: "2026-07-01", UMCSENT: "2026-11-01" };
+    expect((await checkSeries(stored((s, d) => newest[s] === d), served)).problems.toSorted()).toEqual([
+      "BOGZ1FL663067003Q (research:MARGIN): no stored row for 2026-07-01, which ALFRED serves",
+      "GDP (raw_indicator_history:US_GDP): no stored row for 2026-07-01, which ALFRED serves",
+      "UMCSENT (research:CONF): no stored row for 2026-11-01, which ALFRED serves",
+    ]);
+  });
+  test("red: a series ALFRED does not answer, or answers with no row, fails by name", async () => {
+    const r = await checkSeries(stored(), async (s) => { if (s === "GDP") throw new Error("HTTP 403"); return s === "ICSA" ? [] : served(s); });
+    expect(r.problems.toSorted()).toEqual(["GDP (raw_indicator_history:US_GDP): ALFRED could not be read: HTTP 403", "ICSA (raw_indicator_history:ICSA): ALFRED serves no row"]);
   });
 });
 

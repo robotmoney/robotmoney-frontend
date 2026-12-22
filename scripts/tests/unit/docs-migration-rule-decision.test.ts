@@ -47,7 +47,7 @@ function hasOnlyRebindException(root: string): boolean {
   const entry = text.slice(from, end < 0 ? undefined : end).replace(/\s+/g, " ");
   return (entry.match(/exception/gi) ?? []).length === 1 &&
     /\*\*One exception \(issue 1961\):\*\* `prod-init rebind-members` is credential setup, not a production data change/.test(entry) &&
-    entry.includes("covers only a member's public key and token hash, for a member a migration already seated.") &&
+    entry.includes("covers only a member's public key and token hash, for a member already seated.") &&
     entry.includes("Every other admin-route write stays forbidden. **Status:** proposed. Default taken with issue 1961; the owner can reverse it, and the production rebind step (`C09a-house-seats-rebind`) must then be replaced before the cutover.");
 }
 

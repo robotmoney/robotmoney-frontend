@@ -5856,8 +5856,8 @@ Carried into the release standing runbook as rule 7 by the v0.6.1 runbook pr
 5. **One exception (issue 1961):** `prod-init rebind-members` is credential
    setup, not a production data change, because a migration cannot carry a
    host's key. It calls the admin `rotate-key` route and covers only a member's
-   public key and token hash, for a member a migration already seated. The
-   command's receipt is the record. Every other admin-route write stays
+   public key and token hash, for a member already seated. The command's
+   receipt is the record. Every other admin-route write stays
    forbidden.
 
    **Status:** proposed. Default taken with issue 1961; the owner can reverse

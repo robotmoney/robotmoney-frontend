@@ -108,7 +108,7 @@ scope:
   - {pr: 1924, what: "A final take of a still-collecting session is served only to its author until the window closes (the contract version moves with it)", check: "Q38-api-contract"}
   - {pr: 1926, what: "Docs lint checks link anchors", none: "docs and docs lint only"}
   - {pr: 1931, what: "A judged session with thin support or concerns publishes its consensus receipt (issue 1885)", check: "Q40-consensus-receipts"}
-  - {pr: 1932, what: "FRED series are fetched from ALFRED's keyless CSV, so the gap after 2026-12-18 heals (issue 1927)", check: "Q34b-fred-series"}
+  - {pr: 1932, what: "FRED series are fetched from ALFRED's keyless CSV, so the observations missing since the refusals of 2026-12-19 are stored (issue 1927)", check: "Q34b-fred-series"}
   - {pr: 1933, what: "The take receipt page shows a sealed take as sealed until the window closes", check: "Q24c-site-check"}
   - {pr: 1934, what: "The receipt verifier accepts the schema 1.1 receipt of a judged position_actions session", none: "verifier rule held by contract/tests/unit/consensus-receipt-1-1.test.ts in CI; the twin receipt recomputes the model portfolio's 1.1 receipts"}
   - {pr: 1937, what: "The receipt verifier accepts a position_actions session whose only vector take every judge scores 0", none: "verifier rule held by contract/tests/unit/consensus-receipt-1-1.test.ts in CI; it needs a session no run can order"}
@@ -827,7 +827,7 @@ steps:
     phase: "qa"
     added: "v0.14.0"
     stageOnly: true
-    description: "Every FRED series the producer reads has a stored row for each date ALFRED serves after 2026-12-18 (issue 1927). It waits for the producer run Q34a-analytics-load follows. Every problem names the series and the date. Stage only: production's producer runs on its own schedule, so the same check is a report there after the cutover. Reads only"
+    description: "Every FRED series the producer reads has a stored row for each observation date ALFRED serves after 2026-10-31, and for the newest date it serves (issue 1927). The start is well before FRED's first refusal on 2026-12-19, because an observation is published days to months after its date. It waits for the producer run Q34a-analytics-load follows. Every problem names the series and the date. Stage only: production's producer runs on its own schedule, so the same check is a report there after the cutover. Reads only"
     cmds:
       - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "fred-series", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
     expectExit: 0
