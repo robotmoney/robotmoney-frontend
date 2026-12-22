@@ -184,7 +184,7 @@ describe("the house seats runbook (issue 1918)", () => {
     const pkg = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: Record<string, string> }).scripts;
     const sources = ["scripts/*.ts", "scripts/lib/*.ts"].flatMap((g) => [...new Bun.Glob(g).scanSync(root)]).map((f) => readFileSync(join(root, f), "utf8")).join("\n");
     const named = [...doc.matchAll(/^\s*bun (?:run )?(smoke(?::[a-z]+)?|twin:[a-z]+)([^\n]*)$/gm)];
-    expect(named.map((m) => m[1])).toEqual(["smoke", "smoke", "twin:accelerate", "smoke:down"]);
+    expect(named.map((m) => m[1])).toEqual(["smoke", "smoke", "smoke", "twin:accelerate", "smoke:down"]);
     for (const [, script, args] of named) {
       expect(pkg, script).toHaveProperty([script!]);
       for (const flagName of args!.match(/--[a-z][a-z-]*/g) ?? []) expect(sources, `${script} ${flagName}`).toContain(`"${flagName}"`);

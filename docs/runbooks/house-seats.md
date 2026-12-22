@@ -58,7 +58,7 @@ file the script reads and never copies.
 
 - An identity and bearer: delete that seat's entry and the `house-seats.seated` marker beside the file, then run the credential
   step (section 1, step 3) and the rebind (step 4), and boot the instance again. The step rewrites the one missing entry
-  and keeps every other entry's values. The rebind then writes a new bearer for every entry, so each running participant
+  and leaves every other entry's values unchanged (the file is re-serialised). The rebind then writes a new bearer for every entry, so each running participant
   gets 401 until the boot recreates it.
 - A model, persona, cap or timeout: edit those fields in that seat's entry, then boot the instance again. Keep the family
   spread of section 1.
