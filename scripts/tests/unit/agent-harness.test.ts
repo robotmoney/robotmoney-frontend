@@ -18,8 +18,10 @@ import {
   readHarnessEvents,
   runHarness,
   runTakeHarness,
+  skipPluginInstall,
 } from "../../agent/participant/agent-harness.ts";
 import { renderParticipantServices, ARCHIVE_MOUNT, SKILLS_MOUNT } from "../../lib/participant-compose.ts";
+import { MODEL_FAMILIES, resolveAgentModel } from "../../lib/model-registry.ts";
 import { PERSONA_DIR } from "../../agent/participant/personas.ts";
 import type { RosterEntry } from "../../lib/swarm/credential-file.ts";
 
@@ -95,6 +97,39 @@ describe("the seat's OpenCode config", () => {
   test("runs the seat's model, on Zen's namespace", () => {
     expect(config.model).toBe("opencode/kimi-k3");
     expect(config.autoupdate).toBe(false);
+  });
+
+  test("declares every tool-calling member, with tool calling, limits and prices (issue 1974)", () => {
+    for (const [family, f] of Object.entries(MODEL_FAMILIES)) {
+      expect(Object.keys(f.harness ?? {}).sort(), family).toEqual([...(f.toolCalling ?? [])].sort());
+      for (const member of f.toolCalling ?? []) {
+        const id = f.models[member]!;
+        // An analyst's wire id and a judge's model reach the harness as the bare id; the prefixed form declares the same.
+        for (const model of [id, resolveAgentModel({ AGENT_MODEL: `${family}/${member}` })]) {
+          const { provider } = buildHarnessConfig({ model, baseUrl: "https://opencode.ai/zen/v1" }) as { provider: { opencode: { models: Record<string, any>; options: unknown } } };
+          expect(Object.keys(provider.opencode.models), model).toEqual([id]);
+          const declared = provider.opencode.models[id];
+          expect(declared, model).toMatchObject({ tool_call: true });
+          for (const n of [declared.limit.context, declared.limit.output, declared.cost.input, declared.cost.output, declared.cost.cache_read]) expect(n, model).toBeGreaterThan(0);
+          expect(provider.opencode.options).toEqual({ baseURL: "https://opencode.ai/zen/v1" });
+        }
+      }
+    }
+    expect(resolveAgentModel({ AGENT_MODEL: "deepseek/v4-flash" })).toBe("opencode/deepseek-v4.1-flash");
+  });
+});
+
+describe("OpenCode's own npm install (issue 1974)", () => {
+  test("both of a run's config directories hold what makes OpenCode skip it, and the skills stay", async () => {
+    const workspace = dir();
+    const r = await runHarness({ workspace, model: "kimi-k3", apiKey: "k", prompt: "p", skillsPath: skillsRoot(), skills: ["analyst-sdk"], timeoutMs: 20_000, executable: stubOpenCode(dir(), { toolCalls: 1 }) });
+    expect(r.status).toBe("ok");
+    for (const d of [join(workspace, ".opencode"), join(workspace, ".config", "opencode")]) {
+      expect(existsSync(join(d, "node_modules")), d).toBe(true);
+      expect(JSON.parse(readFileSync(join(d, "package-lock.json"), "utf8")).packages[""].dependencies, d).toHaveProperty("@opencode-ai/plugin");
+    }
+    expect(existsSync(join(workspace, ".opencode", "skill", "analyst-sdk", "SKILL.md"))).toBe(true);
+    expect(() => skipPluginInstall(workspace)).not.toThrow();
   });
 });
 

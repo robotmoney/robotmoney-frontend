@@ -7,11 +7,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createServer, request, type Server } from "node:http";
 import { connect } from "node:net";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEgressProxy, egressRunToken, readFetchLog, type EgressConfig, type EgressProxy } from "../../agent/participant/egress-proxy.ts";
-import { HARNESS_SKILLS } from "../../agent/participant/agent-harness.ts";
+import { HARNESS_SKILLS, runHarness } from "../../agent/participant/agent-harness.ts";
+import { harnessModels, MODEL_FAMILIES } from "../../lib/model-registry.ts";
 import type { ParticipantConfig, PendingWork } from "../../agent/participant/main.ts";
 import { runTake } from "../../agent/participant/take-runner.ts";
 
@@ -334,6 +335,107 @@ describe("a harness run with the egress proxy stopped", () => {
     expect(outcome.oneShot).not.toBe("ok");
     expect(apiCalls).toEqual([]);
   }, 60_000);
+});
+
+// ── THE REAL OPENCODE REACHES EVERY SEAT MODEL (issue 1974) ─────────────────
+// OpenCode's built-in model list predates the seat models, and the proxy refuses models.dev, where it would read a newer
+// one. So the seat's config must declare its model, or the run ends with no model request. This runs the image's own
+// pinned OpenCode release (backend/Dockerfile), checksum checked, through the real harness and the real proxy. The
+// provider is a local stub: no key, no inference. A failed download or a wrong checksum fails the test.
+describe("the pinned OpenCode with models.dev refused", () => {
+  const MODELS = Object.values(MODEL_FAMILIES).flatMap((f) => (f.toolCalling ?? []).map((m) => f.models[m]!));
+  const UNDECLARED = "constructed-undeclared-model";
+  let box = "";
+  let bin = "";
+  let provider: Server;
+  let gate: EgressProxy;
+  const asked: { path: string; model: string; tools: number }[] = [];
+  const log: { egress: string; url: string }[] = [];
+
+  /** One streamed answer, in the shape of the endpoint asked: 100 fresh and 900 cached prompt tokens, 50 answered. */
+  function answer(path: string, model: string): string {
+    const sse = (events: [string | null, unknown][]) => events.map(([name, data]) => `${name === null ? "" : `event: ${name}\n`}data: ${typeof data === "string" ? data : JSON.stringify(data)}\n\n`).join("");
+    if (path.endsWith("/messages")) {
+      return sse([
+        ["message_start", { type: "message_start", message: { id: "m", type: "message", role: "assistant", model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, cache_read_input_tokens: 900, cache_creation_input_tokens: 0, output_tokens: 0 } } }],
+        ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }],
+        ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "stub" } }],
+        ["content_block_stop", { type: "content_block_stop", index: 0 }],
+        ["message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 50 } }],
+        ["message_stop", { type: "message_stop" }],
+      ]);
+    }
+    const chunk = (delta: unknown, finish: string | null) => ({ id: "c", object: "chat.completion.chunk", created: 1, model, choices: [{ index: 0, delta, finish_reason: finish }] });
+    return sse([
+      [null, chunk({ role: "assistant", content: "stub" }, null)],
+      [null, chunk({}, "stop")],
+      [null, { id: "c", object: "chat.completion.chunk", created: 1, model, choices: [], usage: { prompt_tokens: 1000, completion_tokens: 50, total_tokens: 1050, prompt_tokens_details: { cached_tokens: 900 } } }],
+      [null, "[DONE]"],
+    ]);
+  }
+
+  beforeAll(async () => {
+    box = mkdtempSync(join(tmpdir(), "rm-real-opencode-"));
+    const dockerfile = readFileSync(join(import.meta.dir, "..", "..", "..", "backend", "Dockerfile"), "utf8");
+    const arg = (name: string) => new RegExp(`^ARG ${name}=(\\S+)$`, "m").exec(dockerfile)![1]!;
+    const res = await fetch(`https://github.com/anomalyco/opencode/releases/download/v${arg("OPENCODE_VERSION")}/opencode-linux-x64.tar.gz`);
+    if (!res.ok) throw new Error(`the pinned OpenCode release did not download: HTTP ${res.status}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    expect(new Bun.CryptoHasher("sha256").update(bytes).digest("hex")).toBe(arg("OPENCODE_LINUX_X64_SHA256"));
+    writeFileSync(join(box, "oc.tgz"), bytes);
+    const untar = Bun.spawnSync(["tar", "-xzf", join(box, "oc.tgz"), "-C", box]);
+    if (untar.exitCode !== 0) throw new Error(`the OpenCode archive did not unpack: ${untar.stderr}`);
+    bin = join(box, "opencode");
+    provider = createServer((req, res2) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        const sent = JSON.parse(body) as { model: string; tools?: unknown[] };
+        asked.push({ path: req.url ?? "", model: sent.model, tools: sent.tools?.length ?? 0 });
+        res2.writeHead(200, { "content-type": "text/event-stream" });
+        res2.end(answer(req.url ?? "", sent.model));
+      });
+    });
+    const port = await listen(provider);
+    gate = await createEgressProxy(
+      { apiOrigin: "http://127.0.0.1:1", inferenceHosts: ["inference.test"], seats: { "tok-a": { memberId: "m-a", role: "analyst" } }, onLog: (line) => log.push(JSON.parse(line)), resolveUpstream: () => ({ host: "127.0.0.1", port, tls: false }) },
+      0,
+      "127.0.0.1",
+    );
+  }, 300_000);
+  afterAll(async () => {
+    await gate?.close();
+    provider?.close();
+    if (box !== "") rmSync(box, { recursive: true, force: true });
+  });
+
+  const runModel = async (model: string) => {
+    asked.length = 0;
+    log.length = 0;
+    const workspace = mkdtempSync(join(box, "work-"));
+    const via = `http://run-r1:${egressRunToken("tok-a", "r1")}@127.0.0.1:${gate.port}`;
+    return runHarness({ workspace, model, apiKey: "constructed", baseUrl: "http://inference.test:443/v1", prompt: "Say stub.", skillsPath: workspace, skills: [], timeoutMs: 150_000, executable: bin, passEnv: { HTTP_PROXY: via, HTTPS_PROXY: via, http_proxy: via, https_proxy: via } });
+  };
+
+  test("every tool-calling member sends its model request, is billed at its declared price with cached tokens once, and installs nothing", async () => {
+    expect(MODELS.length).toBeGreaterThan(0);
+    for (const model of MODELS) {
+      const r = await runModel(model);
+      const { cost, provider: sdk } = harnessModels(model)[model]!;
+      expect(asked[0], `${model}: ${r.stderr}`).toMatchObject({ model, path: sdk.npm === "@ai-sdk/anthropic" ? "/v1/messages" : "/v1/chat/completions" });
+      expect(asked[0]!.tools, model).toBeGreaterThan(0);
+      expect(r.status, `${model}: ${r.stderr}`).toBe("ok");
+      expect(r.report, model).toMatchObject({ steps: 1, inputTokens: 1000, outputTokens: 50, totalTokens: 1050, costUsd: Number(((100 * cost.input + 900 * cost.cache_read + 50 * cost.output) / 1e6).toFixed(8)) });
+      // The proxy still refuses the model list, and OpenCode asks no package registry.
+      expect([...new Set(log.filter((l) => l.egress === "refuse").map((l) => l.url))], model).toEqual(["https://models.dev/"]);
+    }
+  }, 600_000);
+
+  test("red control: a model neither declared nor built in sends no request and fails the run", async () => {
+    const r = await runModel(UNDECLARED);
+    expect(r.status).toBe("crashed");
+    expect(asked).toEqual([]);
+  }, 200_000);
 });
 
 // ── THE ARCHIVE COPY IS READ-ONLY TO A RUN (issue 1914, spec section 5.1) ───

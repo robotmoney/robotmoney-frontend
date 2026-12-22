@@ -21,11 +21,12 @@
 //
 // Swap the harness by swapping this module; the tests pin the behaviour, not
 // the binary. It ships in the participant image, so it imports only node
-// builtins, the contract and its own directory.
+// builtins, the contract, the model registry and its own directory.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INFERENCE_KEY_ENV, INFERENCE_URL_ENV, INFERENCE_WIRE_ID_ENV, SKILLS_PATH_ENV, TAKE_DRAFT_TAG, TAKE_USAGE_TAG, ARCHIVE_PATH_ENV, GATE_REFUSAL_ENV, GATE_REFUSAL_MAX_CHARS, parseDraftLine } from "./take-runner.ts";
+import { harnessModels } from "../../lib/model-registry.ts";
 import { loadPersona, type HousePersona, type PersonaRole } from "./personas.ts";
 import { handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
 
@@ -71,7 +72,9 @@ export const HARNESS_ALLOWED_TOOLS: readonly string[] = Object.freeze(["read", "
 
 /**
  * The seat's OpenCode config. Pure. `model` is the wire id (no `opencode/`
- * prefix); `baseUrl` is the inference endpoint the seat's key is spent at.
+ * prefix); `baseUrl` is the inference endpoint the seat's key is spent at. The
+ * registry's declaration of the model goes in with it: OpenCode's built-in list
+ * lacks it, and the egress proxy refuses the list OpenCode would fetch.
  */
 export function buildHarnessConfig(options: { model: string; baseUrl?: string }): Record<string, unknown> {
   const model = options.model.trim();
@@ -88,7 +91,7 @@ export function buildHarnessConfig(options: { model: string; baseUrl?: string })
     autoupdate: false,
     share: "disabled",
     permission,
-    ...(options.baseUrl ? { provider: { opencode: { options: { baseURL: options.baseUrl } } } } : {}),
+    provider: { opencode: { models: harnessModels(model), ...(options.baseUrl ? { options: { baseURL: options.baseUrl } } : {}) } },
   };
 }
 
@@ -120,6 +123,19 @@ export function linkSdk(workspace: string, sdkPath: string): string {
   const link = join(workspace, SDK_LINK);
   symlinkSync(sdkPath, link, "dir");
   return link;
+}
+
+/**
+ * Stop OpenCode's own npm install (issue 1814 did it in the member-agent image). On each start OpenCode 1.18.1 installs
+ * `@opencode-ai/plugin` into both of a run's config directories, inside its own process: with open internet one take
+ * reached 6.6 GB and the kernel killed it. It skips a directory that has a `node_modules` and a lockfile naming the
+ * package (packages/core/src/npm.ts `install`). A seat loads no plugin, so the package itself is not needed.
+ */
+export function skipPluginInstall(workspace: string): void {
+  for (const dir of [join(workspace, ".opencode"), join(workspace, ".config", "opencode")]) {
+    mkdirSync(join(dir, "node_modules"), { recursive: true });
+    writeFileSync(join(dir, "package-lock.json"), `${JSON.stringify({ lockfileVersion: 3, packages: { "": { dependencies: { "@opencode-ai/plugin": "*" } } } })}\n`);
+  }
 }
 
 /** What one harness run reported, read off OpenCode's JSON events. */
@@ -217,6 +233,7 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
   const configPath = join(options.workspace, ".opencode-seat.json");
   writeFileSync(configPath, `${JSON.stringify(buildHarnessConfig({ model: options.model, baseUrl: options.baseUrl }), null, 2)}\n`, { mode: 0o600 });
   linkSkills(options.workspace, options.skillsPath, options.skills);
+  skipPluginInstall(options.workspace);
   if (options.sdkPath !== undefined) linkSdk(options.workspace, options.sdkPath);
   const model = options.model.startsWith(ZEN_PREFIX) ? options.model : `${ZEN_PREFIX}${options.model}`;
   const args = ["run", "--model", model, "--format", "json", "--title", "house-seat", "--dir", options.workspace, options.prompt];

@@ -543,6 +543,14 @@ refusal shows up as an absence on stage, not as a bad take. Spread: no more
 than four analysts on one family; J1, J2 and Themis on three different
 families. No keyless model.
 
+**Declared to the harness.** A seat's OpenCode config declares its model, with
+tool calling, limits and prices, from the registry (`harness` in
+`model-registry.ts`). OpenCode's built-in list may lack the model, and the
+egress proxy refuses models.dev. A model marked for tool calling has a
+declaration. The proxy's allowlist does not grow for it.
+
+A harness run installs no package at start.
+
 **Stage exception.** The spread is waived on an explicit `RM_ENV=stage` and on
 a twin, so a rehearsal may run every seat on one model. A production signal
 always wins, and an unset or unknown `RM_ENV` is no stage signal
