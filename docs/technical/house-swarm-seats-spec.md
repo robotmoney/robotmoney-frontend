@@ -580,9 +580,13 @@ families.
   convenes once a day (`backend/migrations/0121_subject_closes_six_hours_apart.sql:45`).
 - **The twin's first caps.** A cap counts one UTC day. A twin runs many sessions
   in one day, so its first caps cover all of them.
+- **Runs at once.** At most four harness runs are open at once on one stack: the egress proxy hands out the slots, one per
+  persona judge is never an analyst's, a dead holder's slot is free again, and each house seat container is limited to 1.5 GB
+  with no swap (`scripts/agent/participant/harness-slot.ts`).
 - **The twin's epochs.** `twin:accelerate` gives an epoch of at least twice the
-  largest analyst timeout + 120 s (a take may run twice, one gate retry) and a
-  judging time of at least the largest judge timeout + 120 s.
+  largest analyst timeout for each wave of analysts, + 120 s (a take may run
+  twice, one gate retry). The judging time is at least the largest judge timeout
+  for each wave of judges, + 120 s.
 - The same run sizes `RM_TAKE_TIMEOUT_MS` per seat, and the subject's
   `judging_duration_seconds`, default 900
   (`backend/migrations/0090_subject_grid_columns.sql:82`), changed by

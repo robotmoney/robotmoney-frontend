@@ -34,8 +34,9 @@
 // checks that need sessions to publish (twin:gate, soak window, the judge).
 //
 // HOUSE SEATS (issue 1960). A house seat's take may run to its own timeout, and the runner may run it
-// twice (one gate retry), so on a twin that seats them the epoch is at least 2 x the largest analyst
-// timeout + 120 s and the judging time at least the largest judge timeout + 120 s. With no flag each is
+// twice (one gate retry). Seats share the harness slots (issue 1974), so they run in waves: with 4 slots and 2
+// judges, the analysts have 2. On a twin that seats them the epoch is at least waves x 2 x the largest analyst
+// timeout + 120 s and the judging time at least waves x the largest judge timeout + 120 s. With no flag each is
 // the larger of today's value and that minimum; a shorter flag refuses and names the minimum. The first
 // close waits for one such epoch too.
 //
@@ -48,6 +49,7 @@ import { ROUTES, path as routePath } from "@robotmoney/contract";
 import { resolveGateStack, liveApiBase } from "./lib/gate/stack.ts";
 import { serviceContainer, sh } from "./lib/gate/io.ts";
 import { houseSeatTimeouts, type HouseSeatTimeouts } from "./lib/participant-compose.ts";
+import { HARNESS_SLOTS, judgeSlotsFor } from "./agent/participant/harness-slot.ts";
 import { readServiceToken } from "./lib/smoke-secret.ts";
 
 const NAME = "twin:accelerate";
@@ -63,11 +65,17 @@ export const MARGIN_SECONDS = 120;
 /** The shortest epoch and judging time the instance's house seats fit in; null when it seats none of that kind. */
 export interface Minimum { epoch: number | null; judging: number | null }
 
-/** PURE. The minimum from the house seats' take timeouts. */
+/**
+ * PURE. The minimum from the house seats' take timeouts. A judge's own slots never go to an analyst
+ * (harness-slot.ts), so each kind's waves are its seats over its own slots.
+ */
 export function minimumFor(timeouts: HouseSeatTimeouts): Minimum {
+  const judgeSlots = judgeSlotsFor(HARNESS_SLOTS, timeouts.judges);
+  const analystWaves = Math.ceil(timeouts.analysts / (HARNESS_SLOTS - judgeSlots));
+  const judgeWaves = judgeSlots === 0 ? 0 : Math.ceil(timeouts.judges / judgeSlots);
   return {
-    epoch: timeouts.analystMs === null ? null : Math.ceil((2 * timeouts.analystMs) / 1000) + MARGIN_SECONDS,
-    judging: timeouts.judgeMs === null ? null : Math.ceil(timeouts.judgeMs / 1000) + MARGIN_SECONDS,
+    epoch: timeouts.analystMs === null ? null : Math.ceil((analystWaves * 2 * timeouts.analystMs) / 1000) + MARGIN_SECONDS,
+    judging: timeouts.judgeMs === null ? null : Math.ceil((judgeWaves * timeouts.judgeMs) / 1000) + MARGIN_SECONDS,
   };
 }
 
@@ -97,8 +105,8 @@ export function parseArgs(argv: readonly string[], minimum: Minimum = { epoch: n
   const e = epoch ?? Math.max(DEFAULT_EPOCH_SECONDS, minimum.epoch ?? 0);
   if (e < MIN_EPOCH_SECONDS) return { error: `--epoch ${e} is under ${MIN_EPOCH_SECONDS} s: one round of takes and a judgement does not fit.` };
   if (judging !== null && judging < 60) return { error: `--judging ${judging} is under 60 s.` };
-  if (minimum.epoch !== null && e < minimum.epoch) return { error: `--epoch ${e} is under ${minimum.epoch} s, the shortest epoch this twin's house analysts fit in (two takes at the largest timeout + ${MARGIN_SECONDS} s).` };
-  if (minimum.judging !== null && judging !== null && judging < minimum.judging) return { error: `--judging ${judging} is under ${minimum.judging} s, the shortest judging time this twin's house judges fit in (the largest timeout + ${MARGIN_SECONDS} s).` };
+  if (minimum.epoch !== null && e < minimum.epoch) return { error: `--epoch ${e} is under ${minimum.epoch} s, the shortest epoch this twin's house analysts fit in (two takes at the largest timeout per wave of the ${HARNESS_SLOTS} harness slots + ${MARGIN_SECONDS} s).` };
+  if (minimum.judging !== null && judging !== null && judging < minimum.judging) return { error: `--judging ${judging} is under ${minimum.judging} s, the shortest judging time this twin's house judges fit in (the largest timeout per wave + ${MARGIN_SECONDS} s).` };
   return { epoch: e, judging };
 }
 

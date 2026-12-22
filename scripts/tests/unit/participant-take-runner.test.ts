@@ -33,7 +33,7 @@
 // stubbed `fetch` — no Docker, no daemon, no network. A take is a PROCESS, not
 // a container (#1014's `agent-launcher` + `/var/run/docker.sock` is reverted),
 // which is exactly why this runs at the unit tier at all.
-import { egressRunToken } from "../../agent/participant/egress-proxy.ts";
+import { createEgressProxy, egressRunToken } from "../../agent/participant/egress-proxy.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { generateKeyPairSync, verify } from "node:crypto";
@@ -1267,10 +1267,12 @@ describe("issue 1913: the one-shot's env, the harness rule and the usage record"
     const api = fakeApi();
     const log = withFetchLog(api, ["http://api:8787/api/swarm/brief?session=s", "https://fred.stlouisfed.org/series/DGS10"]);
     const persona = { handle: "a1", version: 3 } as ParticipantConfig["persona"];
+    // The real proxy: the run takes its harness slot there (issue 1974).
+    const proxy = await createEgressProxy({ apiOrigin: "http://api:8787", inferenceHosts: [], seats: { "seat-token-123456": { memberId: MEMBER_ID, role: "analyst" } }, onLog: () => {} }, 0, "127.0.0.1");
     const outcome = await runTake(
-      config({ workspaceRoot: root, harness: true, persona, inferenceWireId: "kimi-k3", egress: { url: "http://egress-proxy:3128", token: "seat-token-123456" }, takeCommand: reportingCommand(markers, 4) }),
+      config({ workspaceRoot: root, harness: true, persona, inferenceWireId: "kimi-k3", egress: { url: `http://127.0.0.1:${proxy.port}`, token: "seat-token-123456" }, takeCommand: reportingCommand(markers, 4) }),
       work,
-    );
+    ).finally(() => proxy.close());
     expect(outcome.submission).toBe("submitted");
     expect(api.memos).toHaveLength(1);
     expect(api.signingDrafts[0]).not.toHaveProperty("usage");
@@ -1290,7 +1292,7 @@ describe("issue 1913: the one-shot's env, the harness rule and the usage record"
     expect(typeof sent.usage?.wallMs).toBe("number");
     // The fetch log read was this run's: the one-shot's proxy user names the same id.
     const env = readFileSync(join(markers, "env"), "utf8");
-    expect(env).toContain(`HTTPS_PROXY=http://run-${log.runs[0]}:${egressRunToken("seat-token-123456", log.runs[0]!)}@egress-proxy:3128`);
+    expect(env).toContain(`HTTPS_PROXY=http://run-${log.runs[0]}:${egressRunToken("seat-token-123456", log.runs[0]!)}@127.0.0.1:${proxy.port}`);
     expect(env).not.toContain("seat-token-123456");
     expect(api.rows).toHaveLength(1);
   }, 30_000);

@@ -213,6 +213,8 @@ export interface HarnessRunOptions {
    * the take runner started it as one.
    */
   runAs?: RunAs;
+  /** Aborted when the run loses its harness slot (harness-slot.ts): the run is killed at once. */
+  signal?: AbortSignal;
 }
 
 export interface HarnessRunResult {
@@ -271,9 +273,17 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
       killGroup(child.pid, "SIGTERM");
       killTimer = setTimeout(() => killGroup(child.pid, "SIGKILL"), 2_000);
     }, options.timeoutMs);
+    const lost = (): void => {
+      status = "crashed";
+      stderr += "\nthe run lost its harness slot and was killed";
+      killGroup(child.pid, "SIGKILL");
+    };
+    if (options.signal?.aborted) lost();
+    else options.signal?.addEventListener("abort", lost, { once: true });
     const finish = (code: number | null): void => {
       if (settled) return;
       settled = true;
+      options.signal?.removeEventListener("abort", lost);
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
       killGroup(child.pid, "SIGKILL");

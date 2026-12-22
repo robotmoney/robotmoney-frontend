@@ -27,7 +27,7 @@
 // arm asserts its D-A7 NAME — the thing an operator acts on — and that NO POST
 // was made, because an implementation that submitted a placeholder AND
 // reported a refusal would pass a weaker assertion.
-import { egressRunToken } from "../../agent/participant/egress-proxy.ts";
+import { createEgressProxy, egressRunToken } from "../../agent/participant/egress-proxy.ts";
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -740,6 +740,8 @@ describe("issue 1913: a judge seat's own model, its judge block and its usage re
   test("a persona judge sends model, tokens, toolCalls, wallMs, personaVersion and fetchLog with its judgement", async () => {
     const realFetch = globalThis.fetch;
     const fetchLogRuns: string[] = [];
+    // The real proxy: the run takes its harness slot there (issue 1974).
+    const proxy = await createEgressProxy({ apiOrigin: "http://api:8787", inferenceHosts: [], seats: { "tok-0123456789": { memberId: "j", role: "judge" } }, onLog: () => {} }, 0, "127.0.0.1");
     globalThis.fetch = (async (input: any) => {
       const url = new URL(String(input));
       fetchLogRuns.push(url.searchParams.get("run") ?? "");
@@ -749,8 +751,8 @@ describe("issue 1913: a judge seat's own model, its judge block and its usage re
       const { calls, impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
       const proxies: string[] = [];
       const outcome = await judgeOne(
-        { ...CONFIG, seatModel: "claude-sonnet-5-6", persona: persona("block"), skillsPath: "/skills", egress: { url: "http://egress-proxy:3128", token: "tok-0123456789" } },
-        PENDING,
+        { ...CONFIG, seatModel: "claude-sonnet-5-6", persona: persona("block"), skillsPath: "/skills", egress: { url: `http://127.0.0.1:${proxy.port}`, token: "tok-0123456789" } },
+        { ...PENDING, judgingDeadlineAt: new Date(Date.now() + 60_000).toISOString() },
         {
           fetchImpl: impl,
           runHarnessImpl: async (opts) => {
@@ -764,9 +766,10 @@ describe("issue 1913: a judge seat's own model, its judge block and its usage re
       expect(body.model).toBe("claude-sonnet-5-6");
       expect(body.usage).toMatchObject({ inputTokens: 2_000, outputTokens: 500, totalTokens: 2_500, toolCalls: 3, wallMs: 4_321, personaVersion: 2, fetchLog: ["http://api:8787/api/swarm/sessions/s-1/takes"] });
       // The log read was this run's own.
-      expect(proxies[0]).toBe(`http://run-${fetchLogRuns[0]}:${egressRunToken("tok-0123456789", fetchLogRuns[0]!)}@egress-proxy:3128`);
+      expect(proxies[0]).toBe(`http://run-${fetchLogRuns[0]}:${egressRunToken("tok-0123456789", fetchLogRuns[0]!)}@127.0.0.1:${proxy.port}`);
       expect(proxies[0]).not.toContain("tok-0123456789");
     } finally {
+      await proxy.close();
       globalThis.fetch = realFetch;
     }
   });

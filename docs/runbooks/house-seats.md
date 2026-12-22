@@ -136,9 +136,11 @@ this run ([release runbooks section 4.3](../technical/release-runbooks.md#43-bac
    bun run twin:accelerate --instance house_seats_twin
    ```
 
-   It reads the house seats' take timeouts. The epoch is at least twice the largest analyst timeout plus 120 seconds, because
-   the runner may run a take twice. The judging time is at least the largest judge timeout plus 120 seconds. With 900000 ms
-   timeouts that is 1920 and 1020 seconds. A shorter `--epoch` or `--judging` refuses and names the minimum.
+   At most four seats run at once, two of the four places are the judges', and a seat that waits logs `waiting for a harness slot`.
+   So ten analysts run in five waves. The epoch is at least twice the largest analyst timeout per wave plus 120 seconds,
+   because the runner may run a take twice. The judging time is at least the largest judge timeout plus 120 seconds. With
+   900000 ms timeouts that is 9120 and 1020 seconds, so three sessions take about eight hours. A shorter `--epoch` or
+   `--judging` refuses and names the minimum.
 5. Wait until three model portfolio sessions have published. A window that was already about to close at step 4 stays short.
    If the seats missed that session, wait for one more. Then run the check:
 

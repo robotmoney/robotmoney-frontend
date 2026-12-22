@@ -87,6 +87,7 @@ import { isAbsolute, join } from "node:path";
 import { ROUTES } from "@robotmoney/contract";
 import type { ParticipantConfig, PendingWork } from "./main.ts";
 import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
+import { withSlot } from "./harness-slot.ts";
 import { DEFAULT_PUBLIC_ORIGINS, runFinalGate, type GateContext, type GateResult } from "./final-gate.ts";
 import { assertRunCannotWrite, refreshArchive } from "./archive-refresh.ts";
 import { handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
@@ -258,6 +259,8 @@ export async function runOneShot(
   env: Record<string, string>,
   timeoutMs: number,
   runAs?: RunAs,
+  /** Aborted when the run loses its harness slot: the group is killed at once. */
+  signal?: AbortSignal,
 ): Promise<OneShotResult> {
   const started = Date.now();
   const [command, ...args] = resolveOneShotArgv(argvAsGiven, START_DIR);
@@ -301,9 +304,18 @@ export async function runOneShot(
       killTimer = setTimeout(() => killGroup(child.pid, "SIGKILL"), 2_000);
     }, timeoutMs);
 
+    const lost = (): void => {
+      status = "crashed";
+      stderr += "\nthe run lost its harness slot and was killed";
+      killGroup(child.pid, "SIGKILL");
+    };
+    if (signal?.aborted) lost();
+    else signal?.addEventListener("abort", lost, { once: true });
+
     const finish = (exitCode: number | null): void => {
       if (settled) return;
       settled = true;
+      signal?.removeEventListener("abort", lost);
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
       // The group is killed on every exit path, not only on timeout: a child
@@ -906,12 +918,19 @@ export async function runTake(
     // process of the run user is killed and the tree comes back to the
     // participant before it signs or writes anything there. Each attempt has its
     // own run id: the egress proxy keys a run's fetch log by it.
-    const attempt = async (refusal?: string): Promise<{ oneShot: OneShotResult; usage: TakeUsageRecord | undefined }> => {
+    // A house seat's run holds a harness slot (harness-slot.ts) from before its
+    // timer starts until its processes are gone, so waiting costs no take time.
+    const closesMs = Date.parse(work.windowClosesAt ?? "");
+    const attempt = (refusal?: string) => withSlot(config.harness ? config.egress : undefined, {
+      ...(Number.isFinite(closesMs) ? { maxWaitMs: closesMs - Date.now() } : {}),
+      onWait: () => console.log(`[participant] ${config.name}: waiting for a harness slot for ${work.sessionId}`),
+    }, (signal) => runOnce(signal, refusal));
+    const runOnce = async (signal: AbortSignal | undefined, refusal?: string): Promise<{ oneShot: OneShotResult; usage: TakeUsageRecord | undefined }> => {
       const runId = randomUUID().replace(/-/g, "").slice(0, 24);
       if (config.runAs !== undefined) handOverWorkspace(workspace.path, config.runAs);
       let oneShot: OneShotResult;
       try {
-        oneShot = await runOneShot(workspace, config.takeCommand, oneShotEnv(config, work, workspace, runId, refusal), config.takeTimeoutMs, config.runAs);
+        oneShot = await runOneShot(workspace, config.takeCommand, oneShotEnv(config, work, workspace, runId, refusal), config.takeTimeoutMs, config.runAs, signal);
       } finally {
         if (config.runAs !== undefined) reclaimWorkspace(workspace.path, config.runAs);
       }

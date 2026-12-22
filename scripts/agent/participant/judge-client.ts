@@ -74,6 +74,7 @@ import { runJudge, type JudgeAnswer, type JudgeUsage } from "./judge-runner.ts";
 import { INFERENCE_KEY_ENV } from "./take-runner.ts";
 import { DEFAULT_SDK_PATH, HARNESS_SKILLS, runHarness, type HarnessRunResult } from "./agent-harness.ts";
 import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
+import { withSlot } from "./harness-slot.ts";
 import type { RunAs } from "./run-as.ts";
 import type { HousePersona } from "./personas.ts";
 import type { SpendCap } from "./spend-cap.ts";
@@ -357,19 +358,24 @@ async function judgeInHarness(
   workspace: string,
   harness: typeof runHarness,
 ): Promise<JudgeAnswer> {
-  if (config.skillsPath === undefined) return { kind: "runner", message: "a harness judge has no skills mounted" };
+  const skillsPath = config.skillsPath;
+  if (skillsPath === undefined) return { kind: "runner", message: "a harness judge has no skills mounted" };
   const runId = crypto.randomUUID().replace(/-/g, "").slice(0, 24);
   const proxy = config.egress === undefined ? undefined : egressRunProxyUrl(config.egress.url, config.egress.token, runId);
   let result: HarnessRunResult;
   try {
-    result = await harness({
+    // A judge waits for its harness slot no longer than the judging deadline;
+    // the wait is outside the run's own timeout (harness-slot.ts).
+    const deadline = Date.parse(pending.judgingDeadlineAt);
+    result = await withSlot(config.egress, Number.isFinite(deadline) ? { maxWaitMs: deadline - Date.now() } : {}, (signal) => harness({
+      ...(signal === undefined ? {} : { signal }),
       workspace,
       model,
       apiKey: config.apiKey,
       baseUrl: config.endpoint,
       // Not part of the hashed instruction (judge-prompt.ts).
       prompt: "Your judging instructions and the session's frozen inputs are in ./prompt.txt. Read it. Follow the skill house-judge-scoring to score every take. Use your tools to test what the takes claim: the analyst SDK is linked at ./analyst-sdk, and the skill analyst-sdk names its commands. Answer with exactly the JSON the instructions ask for, and nothing else.",
-      skillsPath: config.skillsPath,
+      skillsPath,
       skills: HARNESS_SKILLS.judge,
       sdkPath: DEFAULT_SDK_PATH,
       timeoutMs: config.timeoutMs,
@@ -382,7 +388,7 @@ async function judgeInHarness(
         RM_WORKSPACE: workspace,
         ...(proxy === undefined ? {} : { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, https_proxy: proxy }),
       },
-    });
+    }));
   } catch (err) {
     return { kind: "runner", message: `the agent harness did not start: ${err instanceof Error ? err.message : String(err)}` };
   }

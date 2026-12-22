@@ -585,6 +585,9 @@ describe("pollForWork — at most ONE item, a 401 is terminal, a 404 is an error
       pending: [{ sessionId: "s-1", subjectId: "woon", date: "2026-09-23" }],
     });
     expect(await pollForWork(config())).toEqual({ sessionId: "s-1", subjectId: "woon", date: "2026-09-23" });
+    // The close bounds a wait for a harness slot (issue 1974).
+    respond({ pending: [{ sessionId: "s-1", subjectId: "woon", date: "2026-09-23", windowClosesAt: "2026-09-24T00:00:00.000Z" }] });
+    expect(await pollForWork(config())).toMatchObject({ windowClosesAt: "2026-09-24T00:00:00.000Z" });
   });
 
   test("THREE pending sessions still return exactly ONE — one take in flight per participant", async () => {

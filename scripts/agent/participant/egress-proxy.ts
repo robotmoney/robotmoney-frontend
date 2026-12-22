@@ -56,6 +56,7 @@ import { request as httpsRequest } from "node:https";
 import { connect as netConnect, type Socket } from "node:net";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { ROUTES } from "@robotmoney/contract";
+import { EGRESS_SLOT_PATH, HARNESS_SLOTS, HarnessSlots, SLOT_BEAT_MS } from "./harness-slot.ts";
 
 /** The seat roles the rules know. */
 export type EgressRole = "analyst" | "judge";
@@ -92,6 +93,9 @@ export interface EgressConfig {
   onLog?: (line: string) => void;
   /** Fetch-log bounds. */
   maxRuns?: number;
+  /** The most harness runs at once (harness-slot.ts), and how many of them only a judge may take. */
+  harnessSlots?: number;
+  harnessJudgeSlots?: number;
   maxEntriesPerRun?: number;
 }
 
@@ -274,6 +278,7 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
   const maxRuns = config.maxRuns ?? 500;
   const maxEntries = config.maxEntriesPerRun ?? 2_000;
   const logs = new Map<string, FetchLog>();
+  const slots = new HarnessSlots(config.harnessSlots ?? HARNESS_SLOTS, config.harnessJudgeSlots ?? 0);
   const resolve = config.resolveUpstream ?? ((host: string, p: number) => ({ host, port: p, tls: p === 443 }));
 
   const logFor = (token: string, runId: string): FetchLog => {
@@ -315,6 +320,32 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
     res.end(body);
   };
 
+  /** Hold one slot connection open (harness-slot.ts): beats while it waits, `granted` once, and free when it closes. */
+  const holdSlot = (seat: EgressSeat, token: string, res: ServerResponse): void => {
+    const note = (slot: string): void => emit(JSON.stringify({ slot, member: seat.memberId, held: slots.held(), waiting: slots.waiting() }));
+    res.writeHead(200, { "content-type": "text/plain", "cache-control": "no-store" });
+    let granted = false;
+    const leave = slots.enter(token, seat.role === "judge", () => {
+      granted = true;
+      res.write("granted\n");
+      note("granted");
+    }, () => res.destroy());
+    if (!granted) {
+      res.write("wait\n");
+      note("waiting");
+    }
+    const beat = setInterval(() => res.write(granted ? "held\n" : "wait\n"), SLOT_BEAT_MS);
+    const free = (): void => {
+      clearInterval(beat);
+      leave();
+    };
+    res.on("error", free);
+    res.on("close", () => {
+      free();
+      note("released");
+    });
+  };
+
   const onRequest = (req: IncomingMessage, res: ServerResponse): void => {
     const target = req.url ?? "/";
     // Origin-form: the proxy's own control paths.
@@ -335,6 +366,11 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify(log));
         return;
+      }
+      if (u.pathname === EGRESS_SLOT_PATH && req.method === "GET") {
+        const auth = authenticate(config, req.headers["proxy-authorization"] ?? req.headers.authorization);
+        if (!auth || auth.identity.user.kind !== "participant") return deny(res, 407, "a harness slot is taken by the seat's participant");
+        return holdSlot(auth.identity.seat, auth.seatToken, res);
       }
       return deny(res, 404, "not a proxy control path");
     }
@@ -503,7 +539,11 @@ export function readEgressConfig(env: Record<string, string | undefined>): { con
     seats[token] = { memberId: s.memberId, role: s.role };
   }
   const port = Number.parseInt((env.RM_EGRESS_PORT ?? "").trim(), 10);
-  return { config: { apiOrigin, inferenceHosts, seats }, port: Number.isFinite(port) && port > 0 ? port : 3128 };
+  const harnessSlots = Number((env.RM_EGRESS_HARNESS_SLOTS ?? "").trim() || HARNESS_SLOTS);
+  const harnessJudgeSlots = Number((env.RM_EGRESS_HARNESS_JUDGE_SLOTS ?? "").trim() || 0);
+  if (!Number.isSafeInteger(harnessSlots) || harnessSlots < 1) throw new Error("RM_EGRESS_HARNESS_SLOTS is not a positive integer");
+  if (!Number.isSafeInteger(harnessJudgeSlots) || harnessJudgeSlots < 0 || harnessJudgeSlots >= harnessSlots) throw new Error("RM_EGRESS_HARNESS_JUDGE_SLOTS must leave the analysts a slot");
+  return { config: { apiOrigin, inferenceHosts, seats, harnessSlots, harnessJudgeSlots }, port: Number.isFinite(port) && port > 0 ? port : 3128 };
 }
 
 if (import.meta.main) {

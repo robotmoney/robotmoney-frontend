@@ -675,6 +675,8 @@ export interface PendingWork {
   sessionId: string;
   subjectId: string;
   date: string;
+  /** When the session stops taking takes, as the API served it. A seat waits for a harness slot no longer than this. */
+  windowClosesAt?: string;
 }
 
 /**
@@ -754,8 +756,11 @@ export async function pollForWork(config: ParticipantConfig): Promise<PendingWor
       );
     }
   }
-  const item = first as { sessionId: string; subjectId: string; date: string };
-  return { sessionId: item.sessionId, subjectId: item.subjectId, date: item.date };
+  const item = first as { sessionId: string; subjectId: string; date: string; windowClosesAt?: unknown };
+  return {
+    sessionId: item.sessionId, subjectId: item.subjectId, date: item.date,
+    ...(typeof item.windowClosesAt === "string" ? { windowClosesAt: item.windowClosesAt } : {}),
+  };
 }
 
 /**

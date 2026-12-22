@@ -51,6 +51,7 @@ import { ARCHIVE_PATH_ENV, INFERENCE_KEY_ENV, INFERENCE_URL_ENV, INFERENCE_WIRE_
 import { HARNESS_SKILLS } from "../agent/participant/agent-harness.ts";
 import { loadPersona, runsHarness, type HousePersona } from "../agent/participant/personas.ts";
 import { EGRESS_HEALTH_PATH } from "../agent/participant/egress-proxy.ts";
+import { HARNESS_SLOTS, judgeSlotsFor } from "../agent/participant/harness-slot.ts";
 import { RUN_GID_ENV, RUN_UID_ENV, SEAT_RUN_GID, SEAT_RUN_UID } from "../agent/participant/run-as.ts";
 import { AGENT_MODEL_ENV, familyOf, resolveAgentModel } from "./model-registry.ts";
 import { familyWaiverLine } from "./family-rules.ts";
@@ -154,6 +155,12 @@ function personaOf(entry: RosterEntry, personaDir?: string): HousePersona | null
   }
 }
 
+/**
+ * A house seat container's memory limit (issue 1974): one harness run measured about 470 MB, and a runaway seat must die
+ * alone. `memswap_limit` is the same value: without it Docker lets a container use as much again in swap.
+ */
+export const HOUSE_SEAT_MEM_LIMIT = "1536m";
+
 /** One rendered compose service (the fields the overlay carries). */
 export interface ParticipantService {
   image: string;
@@ -164,6 +171,9 @@ export interface ParticipantService {
   logging: { driver: "json-file"; options: { "max-size": string; "max-file": string } };
   /** A house seat: the internal network only. The egress proxy: both. */
   networks?: string[];
+  /** A house seat: HOUSE_SEAT_MEM_LIMIT, for memory and for memory plus swap. */
+  mem_limit?: string;
+  memswap_limit?: string;
   /** A harness seat's skill directories, bind-mounted read-only. */
   volumes?: Array<{ type: "bind"; source: string; target: string; read_only: true } | { type: "volume"; source: string; target: string }>;
 }
@@ -356,7 +366,7 @@ export function renderParticipantServices(
       },
       restart: "unless-stopped",
       logging: { driver: "json-file", options: { "max-size": "10m", "max-file": "3" } },
-      ...(isHouseSeat(entry) ? { networks: [HOUSE_EGRESS_NETWORK] } : {}),
+      ...(isHouseSeat(entry) ? { networks: [HOUSE_EGRESS_NETWORK], mem_limit: HOUSE_SEAT_MEM_LIMIT, memswap_limit: HOUSE_SEAT_MEM_LIMIT } : {}),
       ...(volumes.length > 0 ? { volumes } : {}),
     };
     if (isHouseSeat(entry)) houseSeats.push(entry);
@@ -374,6 +384,8 @@ export function renderParticipantServices(
       RM_EGRESS_API_ORIGIN: new URL(options.apiUrl).origin,
       RM_EGRESS_INFERENCE_HOSTS: new URL(options.inference.baseUrl).hostname,
       RM_EGRESS_SEATS: JSON.stringify(seats),
+      RM_EGRESS_HARNESS_SLOTS: String(HARNESS_SLOTS),
+      RM_EGRESS_HARNESS_JUDGE_SLOTS: String(judgeSlotsFor(HARNESS_SLOTS, houseSeats.filter((e) => e.kind === "judge" && runsHarness(personaOf(e, options.personaDir))).length)),
     });
     services[EGRESS_PROXY_SERVICE] = {
       image: options.image,
@@ -506,6 +518,9 @@ const DEFAULT_JUDGE_TIMEOUT_MS = 300_000;
 export interface HouseSeatTimeouts {
   readonly analystMs: number | null;
   readonly judgeMs: number | null;
+  /** How many seats of each kind there are: they share the harness slots. */
+  readonly analysts: number;
+  readonly judges: number;
 }
 
 /**
@@ -516,14 +531,15 @@ export interface HouseSeatTimeouts {
  * such line runs its participant's default. No overlay means no house seat.
  */
 export function houseSeatTimeouts(overlayPath: string): HouseSeatTimeouts {
-  if (!existsSync(overlayPath)) return { analystMs: null, judgeMs: null };
+  if (!existsSync(overlayPath)) return { analystMs: null, judgeMs: null, analysts: 0, judges: 0 };
   const { services } = JSON.parse(readFileSync(overlayPath, "utf8")) as RenderedParticipants["compose"];
-  const out: { analystMs: number | null; judgeMs: number | null } = { analystMs: null, judgeMs: null };
+  const out: { -readonly [K in keyof HouseSeatTimeouts]: HouseSeatTimeouts[K] } = { analystMs: null, judgeMs: null, analysts: 0, judges: 0 };
   for (const service of Object.values(services)) {
     if (service.labels[PARTICIPANT_LABEL] !== "1" || !service.networks?.includes(HOUSE_EGRESS_NETWORK)) continue;
     const judge = service.labels[PARTICIPANT_KIND_LABEL] === "judge";
     const line = service.env_file.map((f) => /^RM_TAKE_TIMEOUT_MS='(\d+)'$/m.exec(readFileSync(f, "utf8"))?.[1]).find((v) => v !== undefined);
     const ms = line !== undefined ? Number(line) : judge ? DEFAULT_JUDGE_TIMEOUT_MS : DEFAULT_TAKE_TIMEOUT_MS;
+    out[judge ? "judges" : "analysts"] += 1;
     if (judge) out.judgeMs = Math.max(out.judgeMs ?? 0, ms);
     else out.analystMs = Math.max(out.analystMs ?? 0, ms);
   }
