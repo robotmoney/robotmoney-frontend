@@ -19,8 +19,8 @@ import { buildCredentialFile, parseSeatFile } from "../../release/credentials-in
 import { readFileSync } from "node:fs";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { REHEARSAL_CREDENTIAL_FILE } from "../../release/credentials-init.ts";
-import { parseStep } from "../../release/runbook.ts";
+import { HOUSE_SEATS_MARKER, REHEARSAL_CREDENTIAL_FILE } from "../../release/credentials-init.ts";
+import { loadReleaseRunbook } from "../../release/runbook.ts";
 
 const root = join(import.meta.dir, "..", "..", "..");
 const policy = readFileSync(join(root, "docs", "technical", "release-runbooks.md"), "utf8");
@@ -129,35 +129,15 @@ describe("the owner's go is the only human step (issue 1860)", () => {
 
 describe("the house seats runbook (issue 1918)", () => {
   const doc = readFileSync(join(root, "docs", "runbooks", "house-seats.md"), "utf8");
-  const block = /```yaml house-seats-steps\n([\s\S]*?)```/.exec(doc);
-  const entries = (block ? Bun.YAML.parse(block[1]!) : []) as Record<string, unknown>[];
 
-  test("every step entry parses under parseStep, every step is onlyFor stage, the check reads the twin with no wait, and the credential step confirms its target", () => {
-    expect(entries.length).toBe(3);
-    for (const raw of entries) {
-      const parsed = parseStep(raw, "house-seats.md");
-      expect("errors" in parsed ? parsed.errors : [], String(raw.id)).toEqual([]);
-    }
-    const byId = Object.fromEntries(entries.map((e) => [String(e.id), e]));
-    const cmdOf = (id: string) => (byId[id]!.cmds as string[][])[0]!;
-    const check = cmdOf("Q48-house-seats");
-    expect(byId["Q48-house-seats"]!.onlyFor).toBe("stage");
-    expect(byId["Q48-house-seats"]).not.toHaveProperty("notBefore");
-    expect(check).toContain("--twin");
-    expect(check).not.toContain("--origin");
-    // It grades the twin the runbook boots, never the stage target's own instance.
-    const instance = check[check.indexOf("--instance") + 1]!;
-    expect(instance).toBe("house_seats_twin");
-    expect(check[check.indexOf("--credentials") + 1]).toBe(`{home}/.local/state/robotmoney-smoke/${instance}/${REHEARSAL_CREDENTIAL_FILE}`);
-    const credentials = cmdOf("Q18d-house-seats-credentials");
-    expect(credentials.slice(credentials.indexOf("--confirm-target"))).toEqual(["--confirm-target", "{confirmTarget}"]);
-    expect(String(byId["Q18d-house-seats-credentials"]!.gateAbsent)).toContain("house-seats.seated");
-    expect(readFileSync(join(root, "scripts", "release", "credentials-init.ts"), "utf8")).toContain('HOUSE_SEATS_MARKER = "house-seats.seated"');
-    for (const raw of entries) expect(raw.added).toBe("v0.14.0");
-    for (const id of ["Q18d-house-seats-credentials", "Q21a-house-seats-rebind"]) {
-      expect(byId[id]!.onlyFor, id).toBe("stage");
-      expect(JSON.stringify(byId[id]!.cmds), id).toContain('"--instance","{instance}"');
-    }
+  test("it holds no step entry and points at the v0.14.0 runbook file, which holds them (issue 1961)", () => {
+    expect(doc).not.toMatch(/```yaml|^\s*- id:|parseStep/m);
+    const link = /\]\((\S+\/v0\.14\.0\.yaml)\)/.exec(section(doc, /^## 5\. /));
+    expect(link).not.toBeNull();
+    expect(existsSync(join(root, "docs", "runbooks", link![1]!))).toBe(true);
+    const names = loadReleaseRunbook("v0.14.0").steps.map((s) => s.id.replace(/^[A-Z]\d+[a-z]?-/, ""));
+    for (const n of ["house-seat-file", "house-seats-credentials", "house-seats-rebind", "house-roster"]) expect(names, n).toContain(n);
+    expect(HOUSE_SEATS_MARKER).toBe("house-seats.seated");
     expect(doc).not.toContain("byte for byte");
     expect(flat(doc)).toContain("values unchanged");
   });
@@ -176,6 +156,11 @@ describe("the house seats runbook (issue 1918)", () => {
     const at = order.map((c) => twin.indexOf(c));
     for (const [i, c] of order.entries()) expect(at[i], c).toBeGreaterThan(i === 0 ? -1 : at[i - 1]!);
     expect(twin).toContain('{ "agents": {}, "judges": {} }');
+    // The check reads the twin's own credential file, and its caps go into the seat file before the stage run.
+    expect(twin).toContain(`--twin --credentials ~/.local/state/robotmoney-smoke/house_seats_twin/${REHEARSAL_CREDENTIAL_FILE}`);
+    expect(twin).toMatch(/Copy each seat's suggested cap into `dailyTokenCap` and its timeout into `takeTimeoutMs`/);
+    expect(flat(twin)).toContain("It is a precondition of the stage go.");
+    expect(flat(twin)).toContain("edit its entry in `credential.json` and boot the instance again");
     expect(section(doc, /^## 4\. Seat production/)).toMatch(/credentials-init\.ts --receipt-dir <dir> --seat-file \S+ --instance rm_prod --confirm-target <host:port\/database>/);
     // The first caps cover every session of a day: the example allows more than three runs of 3 million tokens.
     const cap = Number(/"dailyTokenCap": (\d+)/.exec(doc)![1]);
@@ -194,6 +179,15 @@ describe("the house seats runbook (issue 1918)", () => {
       expect(existsSync(join(root, script)), script).toBe(true);
       const src = readFileSync(join(root, script), "utf8");
       for (const flagName of args.match(/--[a-z][a-z-]*/g) ?? []) expect(src, `${script} ${flagName}`).toContain(flagName);
+    }
+    // The package scripts it names, with flags any file of the script's own tree parses.
+    const pkg = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: Record<string, string> }).scripts;
+    const sources = ["scripts/*.ts", "scripts/lib/*.ts"].flatMap((g) => [...new Bun.Glob(g).scanSync(root)]).map((f) => readFileSync(join(root, f), "utf8")).join("\n");
+    const named = [...doc.matchAll(/^\s*bun (?:run )?(smoke(?::[a-z]+)?|twin:[a-z]+)([^\n]*)$/gm)];
+    expect(named.map((m) => m[1])).toEqual(["smoke", "smoke", "twin:accelerate", "smoke:down"]);
+    for (const [, script, args] of named) {
+      expect(pkg, script).toHaveProperty([script!]);
+      for (const flagName of args!.match(/--[a-z][a-z-]*/g) ?? []) expect(sources, `${script} ${flagName}`).toContain(`"${flagName}"`);
     }
     expect(readFileSync(join(root, "scripts", "prod-init.ts"), "utf8")).toContain("rebind-members");
     expect(existsSync(join(root, "scripts", "release", "version-checks", "v0.14.0", "house-seats.ts"))).toBe(true);

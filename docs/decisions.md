@@ -5853,6 +5853,16 @@ Carried into the release standing runbook as rule 7 by the v0.6.1 runbook pr
    columns. That write is `backend/src/swarm/admin.ts`, reached through
    `backend/src/api/routes/swarm-admin.ts`; it has no deployment guard. The
    rule, not the code, keeps it off production and stage.
+5. **One exception (issue 1961):** `prod-init rebind-members` is credential
+   setup, not a production data change, because a migration cannot carry a
+   host's key. It calls the admin `rotate-key` route and covers only a member's
+   public key and token hash, for a member already seated. The command's
+   receipt is the record. Every other admin-route write stays
+   forbidden.
+
+   **Status:** proposed. Default taken with issue 1961; the owner can reverse
+   it, and the production rebind step (`C09a-house-seats-rebind`) must then be
+   replaced before the cutover.
 
 **Why.** On 2026-10-09 an operator set the 24 h epoch duration on production by
 hand through the admin route at 16:55 UTC. The change was correct and still left

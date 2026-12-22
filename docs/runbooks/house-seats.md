@@ -150,11 +150,22 @@ date beside it.
 Its receipt, `version-check-house-seats.json`, holds per seat and session the model, tokens, wall time, tool calls, retries
 and recheck result, the number of sessions on each UTC day, and per seat the largest run, the suggested daily cap (1.5 times
 the largest run times one session a day, which is production's pace) and the suggested take timeout (1.5 times the largest
-wall time, in whole seconds). Before production, copy each seat's suggested cap into `dailyTokenCap` and its timeout into
-`takeTimeoutMs` in the production seat file. For a seat that is already seated, edit its entry in `credential.json` and
-restart its container.
+wall time, in whole seconds).
 
-On production the same check, with `--origin <url>` and no `--twin`, is a report after the cutover, not a gate.
+6. Copy each seat's suggested cap into `dailyTokenCap` and its timeout into `takeTimeoutMs`, in the stage host's seat file
+   and in production's. Do it before the stage run starts: the run copies the file from the login user's home into the
+   stage target's home. For a seat that is already seated, edit its entry in `credential.json` and boot the instance again
+   (`bun run smoke --static-port --instance <name>`, with the target file's `bootEnv`). A container restart does not load
+   the edit, because the boot renders each participant's settings from `credential.json`.
+7. Name the receipt's path and result in the release runbook's `notes`. It is a precondition of the stage go.
+8. Stop the twin, which spends inference credits while it runs.
+
+   ```bash
+   bun smoke:down --instance house_seats_twin
+   ```
+
+On production the same check, with `--origin <url>`, `--sessions 1` and no `--twin`, is a report after the cutover, not a
+gate. The release runbook's `notes` give the exact command.
 
 ## 4. Seat production
 
@@ -184,57 +195,19 @@ wrong one refuses, and the credential file, `~/.env` and the marker stay as they
 names must exist already. The step only adds the house seats it lacks. Each existing entry keeps its values. A second run
 changes nothing. A stage run needs no confirmation, and one that is given must match.
 
-## 5. The release's step entries
+## 5. The release runbook runs these steps
 
-These entries parse under the runner's own step parser (`parseStep`). They live here until the release's runbook file exists.
-Then they go into it with `added: v0.14.0`, and this document points at them. The credential step runs once: it is gated on
-the marker the credential step leaves beside `credential.json` once every house seat has an entry. The check is the stage-only
-observation. It runs against the twin of section 3, on the stage host, once three sessions have published there. All three
-entries are `onlyFor: stage`. The production steps belong to the release's runbook file.
+The v0.14.0 release runbook, [`v0.14.0.yaml`](../../scripts/release/runbooks/releases/v0.14.0.yaml), holds the step
+entries: the seat file, the credential step, the rebind before the rolling boot, and the `house-roster` check after
+READY. An operator runs none of them by hand in a release. This document holds what comes before and after them: the
+seat file (section 1), the measured run (section 3) and rotation (section 2).
 
-```yaml house-seats-steps
-- id: "Q18d-house-seats-credentials"
-  standing: ["SC.5"]
-  host: "target"
-  phase: "qa"
-  added: "v0.14.0"
-  description: "Seat the house seats' credential.json entries (issue 1918): one entry per in-house seat with none, each with its own identity, placeholder bearer, model, persona, cap and timeout from the 0600 seat file, on the model key the existing entries share; every existing entry keeps its values unchanged (the file is re-serialised). Skipped once the house-seats marker exists. Handles and field names only"
-  cmds:
-    - ["bun", "scripts/release/credentials-init.ts", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}", "--seat-file", "{home}/.config/robotmoney/house-seats.json", "--instance", "{instance}", "--confirm-target", "{confirmTarget}"]
-  expectExit: 0
-  receipts:
-    - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "credentials-init.json", "required": true}
-  irreversible: false
-  onlyFor: "stage"
-  gateAbsent: "{home}/.config/robotmoney/house-seats.seated"
-  after: ["Q18-migrate"]
-- id: "Q21a-house-seats-rebind"
-  standing: ["SC.5"]
-  host: "target"
-  phase: "qa"
-  added: "v0.14.0"
-  description: "Rebind every credential.json entry onto its public key and write the bearer the API returns into it (prod-init rebind-members), so the house seats' containers can authenticate at the rolling boot"
-  cmds:
-    - ["bun", "scripts/prod-init.ts", "rebind-members", "--instance", "{instance}", "--confirm-target", "{confirmTarget}"]
-  expectExit: 0
-  receipts:
-    - {"dir": "{home}/.local/state/robotmoney-smoke/{instance}/prod-init", "pattern": "rebind-members-*.json", "required": true}
-  irreversible: false
-  onlyFor: "stage"
-  after: ["Q21-tokens", "Q18d-house-seats-credentials"]
-- id: "Q48-house-seats"
-  standing: ["SV.7"]
-  host: "target"
-  phase: "qa"
-  added: "v0.14.0"
-  description: "The twelve house seats work and the measured run is recorded (issue 1918): over the last three consecutive model portfolio sessions of the accelerated twin house_seats_twin each is published with a drawn judgement, every analyst filed an accepted take with the five view fields, a tool call, the brief and /optimizers reads, a recheck result and a passed final gate, J1, J2 and Themis scored every take on time on three families, the result is reputation-weighted-v1 with a schema 1.1 receipt that recomputes, and every seat stayed under its daily cap. Reads only. Its receipt sizes each seat's cap and timeout"
-  cmds:
-    - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "house-seats", "--instance", "house_seats_twin", "--twin", "--credentials", "{home}/.local/state/robotmoney-smoke/house_seats_twin/rehearsal-credential.json", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
-  expectExit: 0
-  receipts:
-    - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-house-seats.json", "required": true}
-  irreversible: false
-  onlyFor: "stage"
-  after: ["Q23-ready", "Q24c-site-check"]
-  maxMinutes: 5
-```
+Place each host's seat file before its run starts. The runbook refuses a missing or empty one, on production in the
+preflight.
+
+The credential step is gated on the `house-seats.seated` marker beside `credential.json`, so a rerun of the release skips
+it. The rebind rotates every entry, and each running participant gets 401 until the rolling boot recreates it.
+
+The seat run is no runner step. Short-epoch checks run on a twin
+([release runbooks section 4.4](../technical/release-runbooks.md#44-stage-qa)), `release:precheck` would repeat hours of
+paid inference, and the caps it measures must be in the seat file before the stage run starts.
