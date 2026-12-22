@@ -13,11 +13,13 @@
 //   - §4, §4.2 and §4.9: an agent records a stage acceptance and the baseline triage, each with an issue,
 //     and the production go's operator line is the report's sign-off (issue 1860).
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { buildCredentialFile, parseSeatFile } from "../../release/credentials-init.ts";
+import { readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { buildCredentialFile, parseSeatFile, REHEARSAL_CREDENTIAL_FILE } from "../../release/credentials-init.ts";
+import { REHEARSAL_CREDENTIAL_FILE } from "../../release/credentials-init.ts";
 import { parseStep } from "../../release/runbook.ts";
 
 const root = join(import.meta.dir, "..", "..", "..");
