@@ -7,7 +7,8 @@
 // projects/projections.ts convention. Sibling to entities-projections.ts
 // (#384) / agents-projections.ts (#385) — same directory, same "thin route
 // over a projection module" split, one file per phase-2 feed.
-import { sql } from "../db/client.ts";
+import { sql, type DbHandle } from "../db/client.ts";
+import { oneAtATime } from "../db/pool-gate.ts";
 import { on, registerQuery } from "../db/registry.ts";
 import type {
   CoinsListResponse,
@@ -192,11 +193,11 @@ export async function fetchVaultsList(): Promise<VaultsListResponse> {
 // with agent-derived wallets (openclaw_agents rows carrying a wallet_address),
 // deduped by lowercased address — a tracked_wallets row wins the dedup (it is
 // the more specific, purpose-tracked record) when both name the same address.
-export async function fetchWalletsList(): Promise<WalletsListResponse> {
-  const [tracked, agentWallets] = await Promise.all([
-    on(sql, trackedWallets)`SELECT id, label, chain, balance_usd, address, last_tx_at, refreshed_at
+export async function fetchWalletsList(db: DbHandle = sql): Promise<WalletsListResponse> {
+  const [tracked, agentWallets] = await oneAtATime([
+    on(db, trackedWallets)`SELECT id, label, chain, balance_usd, address, last_tx_at, refreshed_at
         FROM tracked_wallets WHERE is_active = true`,
-    on(sql, agentWalletsList)`SELECT id, name, wallet_address, protocol_standard, enriched_at
+    on(db, agentWalletsList)`SELECT id, name, wallet_address, protocol_standard, enriched_at
         FROM openclaw_agents WHERE is_active = true AND wallet_address IS NOT NULL`,
   ]);
 

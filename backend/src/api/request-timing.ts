@@ -34,7 +34,7 @@ export async function withRequestTiming(
   const now = opts.now ?? Date.now;
   const log = opts.log ?? console;
   const started = now();
-  const waits: RequestWaits = { limiterMs: 0, poolMs: 0 };
+  const waits: RequestWaits = { path: pathname, limiterMs: 0, poolMs: 0 };
   let status: number | string = "threw";
   try {
     const res = await withRequestWaits(waits, run);

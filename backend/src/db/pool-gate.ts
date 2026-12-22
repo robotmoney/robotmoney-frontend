@@ -25,7 +25,8 @@ import { requestWaits } from "../lib/request-waits.ts";
 /** A query refused because its pool had no free connection within the admission wait. */
 export class DbSaturatedError extends Error {
   readonly code = "DB_SATURATED";
-  constructor(readonly pool: string, readonly waitMs: number) {
+  /** `heldBy`: who held the gate's permits at the refusal, e.g. "/api/dashboards/list2 x4, background x2" (issue 1907). */
+  constructor(readonly pool: string, readonly waitMs: number, readonly heldBy?: string) {
     super(`database pool "${pool}" is saturated: no connection became free within ${waitMs}ms`);
     this.name = "DbSaturatedError";
   }
@@ -58,6 +59,8 @@ export function createPoolGate(name: string, permits: number, waitMs: number): P
   let admitted = 0;
   let refused = 0;
   let timeouts = 0;
+  /** Permits held now, by the path of the request that took them (issue 1907). */
+  const holders = new Map<string, number>();
   const queue: { grant: () => void; timer: ReturnType<typeof setTimeout> }[] = [];
 
   const release = () => {
@@ -69,12 +72,16 @@ export function createPoolGate(name: string, permits: number, waitMs: number): P
       active--;
     }
   };
-  const permit = () => {
+  const permitFor = (holder: string) => () => {
     admitted++;
+    holders.set(holder, (holders.get(holder) ?? 0) + 1);
     let done = false;
     return () => {
       if (done) return;
       done = true;
+      const left = holders.get(holder)! - 1;
+      if (left > 0) holders.set(holder, left);
+      else holders.delete(holder);
       release();
     };
   };
@@ -83,6 +90,7 @@ export function createPoolGate(name: string, permits: number, waitMs: number): P
     name,
     acquire: () =>
       new Promise<() => void>((resolve, reject) => {
+        const permit = permitFor(requestWaits()?.path ?? "background");
         if (active < permits) {
           active++;
           resolve(permit());
@@ -94,7 +102,7 @@ export function createPoolGate(name: string, permits: number, waitMs: number): P
             const at = queue.indexOf(entry);
             if (at >= 0) queue.splice(at, 1);
             refused++;
-            reject(new DbSaturatedError(name, waitMs));
+            reject(new DbSaturatedError(name, waitMs, [...holders].map(([path, n]) => `${path} x${n}`).join(", ")));
           }, waitMs),
         };
         queue.push(entry);
@@ -112,6 +120,18 @@ export function createPoolGate(name: string, permits: number, waitMs: number): P
       timeout_total: timeouts,
     }),
   };
+}
+
+/**
+ * Run `queries` one after another and return their rows in order, so a request
+ * holds one permit where `Promise.all` holds one per statement (issues 1690 and
+ * 1907). It relies on a postgres.js query being lazy: each reaches the pool only
+ * when awaited here. Never pass it work that has already started.
+ */
+export async function oneAtATime<T extends readonly unknown[]>(queries: readonly [...T]): Promise<{ -readonly [K in keyof T]: Awaited<T[K]> }> {
+  const rows: unknown[] = [];
+  for (const query of queries) rows.push(await query);
+  return rows as { -readonly [K in keyof T]: Awaited<T[K]> };
 }
 
 type AnyQuery = Promise<unknown> & {
