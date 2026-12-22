@@ -17,7 +17,6 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalizeApplication } from "@robotmoney/contract";
-import { sql } from "../src/db/client.ts";
 import * as ic from "../src/swarm/domain.ts";
 import { SWARM_ROSTER_CAP, countActiveMembers } from "../src/swarm/domain.ts";
 import { LIVE_ROSTER } from "../src/swarm/roster-seed.ts";
@@ -69,7 +68,8 @@ test("the migration seats twelve active in-house members and leaves the four exi
     expect(r.public_key).toBeNull();
   }
   expect(await fixtureDb`SELECT * FROM swarm_members WHERE handle = ANY(${[...EXISTING]}) ORDER BY handle`).toEqual(before);
-  expect(await fixtureDb`SELECT count(*)::int AS n FROM swarm_member_keys WHERE member_id = ANY(${rows.map((r) => r.id as string)})`).toEqual([{ n: 0 }]);
+  const keys = await fixtureDb<{ n: number }[]>`SELECT count(*)::int AS n FROM swarm_member_keys WHERE member_id = ANY(${rows.map((r) => String(r.id))})`;
+  expect(keys[0]!.n).toBe(0);
 });
 
 test("each migrated row equals its LIVE_ROSTER row field for field", async () => {
@@ -124,5 +124,5 @@ test("a second run writes nothing", async () => {
   const first = await houseRows();
   await fixtureDb.unsafe(MIGRATION);
   expect(await houseRows()).toEqual(first);
-  expect(await sql`SELECT count(*)::int AS n FROM swarm_members`).toEqual([{ n: 12 }]);
+  expect(await countActiveMembers()).toBe(12);
 });
