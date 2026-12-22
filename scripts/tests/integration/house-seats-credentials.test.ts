@@ -242,6 +242,23 @@ describe("against a database enrolled production", () => {
     expect((await run(args, PROD)).code).toBe(0);
   }, 120_000);
 
+  test("red: a key pasted as a memberId or an entry name is in neither the output nor the refusal's receipt (issue 1974)", async () => {
+    const fakeKey = ["sk", "fake", "pasted", "1974"].join("-");
+    const four = JSON.parse(fourText) as CredentialFile;
+    const spare = loadCredentialFile(credentialPath).agents.athena!;
+    for (const [file, why] of [
+      [{ ...four, judges: { themis: { ...four.judges.themis!, memberId: fakeKey } } }, "judges.themis names another member"],
+      [{ agents: { "robot-money": four.agents["robot-money"]!, "noop-analyst": four.agents["noop-analyst"]!, [fakeKey]: spare }, judges: four.judges }, "entry 3 (name not shown)"],
+    ] as const) {
+      writeFileSync(credentialPath, JSON.stringify(file), { mode: 0o600 });
+      const r = await run(["--instance", "rm_prod", "--confirm-target", target()], PROD);
+      expect(r.code).toBe(1);
+      expect(r.screen).toContain(why);
+      expect(r.receipts).toContain(why);
+      expect((r.screen + r.receipts).includes(fakeKey), "the pasted key in the output or the receipt").toBe(false);
+    }
+  }, 120_000);
+
   test("red: no credential file, and production signals that disagree, refuse even with the exact target", async () => {
     const before = hostFiles();
     for (const [args, env] of [

@@ -68,7 +68,7 @@ import { homeEnvFilePath, loadEnvFile } from "../lib/env-role.ts";
 import { DEFAULT_AGENT_MODEL, familyOf, houseSeatModelProblem, resolveAgentModel } from "../lib/model-registry.ts";
 import { confirmTargetFlag, homeEnvTarget, requireConfirmTarget } from "../lib/privileged-env.ts";
 import { PRODUCTION_INSTANCE, type InstancePaths } from "../lib/smoke-state.ts";
-import { loadCredentialFile, parseCredentialFile, type CredentialEntry, type CredentialFile } from "../lib/swarm/credential-file.ts";
+import { loadCredentialFile, parseCredentialFile, printableName, type CredentialEntry, type CredentialFile } from "../lib/swarm/credential-file.ts";
 import { namedTwin, openReadOnly, openReadOnlyAt, type ReadOnlySession } from "./db-read.ts";
 
 /** The in-house roster (runbook C07-env-rewrite, R6.7): who the credential file seats. */
@@ -121,7 +121,10 @@ export function houseSeatRows(rows: readonly MemberRow[]): MemberRow[] {
   return rows.filter((r) => r.inHouse === true && r.status === "active" && !FOUR.has(r.handle)).sort((a, b) => a.handle.localeCompare(b.handle));
 }
 
-/** PURE. A seat file's text as seats, or every reason it is not one. Names fields, never values. */
+/** A seat file's handle as a refusal names it: an unknown one can be a pasted key, so it is named by its position. */
+const seatLabel = (handle: string, index: number): string => (printableName(handle) ? handle : `seat ${index + 1} (handle not shown)`);
+
+/** A seat file's text as seats, or every reason it is not one. Names known fields and handles, never anything else it holds. */
 export function parseSeatFile(text: string): { seats: SeatFile } | { problems: string[] } {
   let raw: unknown;
   try {
@@ -132,13 +135,14 @@ export function parseSeatFile(text: string): { seats: SeatFile } | { problems: s
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return { problems: ["the seat file is not an object of handle to settings"] };
   const problems: string[] = [];
   const seats: Record<string, SeatSettings> = {};
-  for (const [handle, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (v === null || typeof v !== "object" || Array.isArray(v)) { problems.push(`${handle}: the settings are not an object`); continue; }
+  for (const [index, [handle, v]] of Object.entries(raw as Record<string, unknown>).entries()) {
+    const label = seatLabel(handle, index);
+    if (v === null || typeof v !== "object" || Array.isArray(v)) { problems.push(`${label}: the settings are not an object`); continue; }
     const e = v as Record<string, unknown>;
-    for (const k of Object.keys(e)) if (!(SEAT_FIELDS as readonly string[]).includes(k)) problems.push(`${handle}: ${k} is not a seat field`);
-    for (const f of ["model", "persona"] as const) if (typeof e[f] !== "string" || (e[f] as string).trim() === "") problems.push(`${handle}: ${f} is missing`);
-    for (const f of ["dailyTokenCap", "takeTimeoutMs"] as const) if (typeof e[f] !== "number" || !Number.isSafeInteger(e[f]) || (e[f] as number) <= 0) problems.push(`${handle}: ${f} is not a positive integer`);
-    if (typeof e.persona === "string" && !/^[a-z0-9][a-z0-9_-]*$/.test(e.persona.trim())) problems.push(`${handle}: persona is not a persona handle`);
+    for (const k of Object.keys(e)) if (!(SEAT_FIELDS as readonly string[]).includes(k)) problems.push(k === "modelKey" ? `${label}: modelKey is not a seat field` : `${label}: an unknown field (name not shown)`);
+    for (const f of ["model", "persona"] as const) if (typeof e[f] !== "string" || (e[f] as string).trim() === "") problems.push(`${label}: ${f} is missing`);
+    for (const f of ["dailyTokenCap", "takeTimeoutMs"] as const) if (typeof e[f] !== "number" || !Number.isSafeInteger(e[f]) || (e[f] as number) <= 0) problems.push(`${label}: ${f} is not a positive integer`);
+    if (typeof e.persona === "string" && !/^[a-z0-9][a-z0-9_-]*$/.test(e.persona.trim())) problems.push(`${label}: persona is not a persona handle`);
     seats[handle] = e as unknown as SeatSettings;
   }
   return problems.length > 0 ? { problems } : { seats };
@@ -166,7 +170,7 @@ export function seatFileProblems(
 ): string[] {
   const out: string[] = [];
   const held = new Map(houseRows.map((r) => [r.handle, r]));
-  for (const handle of Object.keys(seats)) if (!held.has(handle)) out.push(`${handle}: the seat file names a seat the database does not hold as a house seat`);
+  for (const [index, handle] of Object.keys(seats).entries()) if (!held.has(handle)) out.push(`${seatLabel(handle, index)}: the seat file names a seat the database does not hold as a house seat`);
   for (const handle of held.keys()) if (seats[handle] === undefined) out.push(`${handle}: the seat file omits a seat the database holds`);
   const family = new Map<string, string>();
   for (const [handle, s] of Object.entries(seats)) {
@@ -235,18 +239,20 @@ export function rosterDifferences(
   house: { readonly agents: Readonly<Record<string, string>>; readonly judges: Readonly<Record<string, string>> } = { agents: {}, judges: {} },
 ): string[] {
   const out: string[] = [];
+  const known = [...Object.keys(house.agents), ...Object.keys(house.judges)];
   const compare = (namespace: "agents" | "judges", want: readonly string[]) => {
     const names = Object.keys(file[namespace]);
     const extras = names.filter((n) => !want.includes(n) && house[namespace][n] !== undefined);
     const have = names.filter((n) => !extras.includes(n)).sort();
     const expected = [...want].sort();
-    if (have.join(",") !== expected.join(",")) out.push(`${namespace} are [${have.join(", ")}], expected [${expected.join(", ")}]`);
+    const shown = have.map((n) => (printableName(n, known) ? n : `entry ${names.indexOf(n) + 1} (name not shown)`));
+    if (have.join(",") !== expected.join(",")) out.push(`${namespace} are [${shown.join(", ")}], expected [${expected.join(", ")}]`);
     for (const h of want) {
       const e = file[namespace][h];
-      if (e && e.memberId !== ids[h]) out.push(`${namespace}.${h} names member ${e.memberId}, the database has ${ids[h]}`);
+      if (e && e.memberId !== ids[h]) out.push(`${namespace}.${h} names another member (its memberId is not shown), the database has ${ids[h]}`);
     }
     for (const h of extras) {
-      if (file[namespace][h]!.memberId !== house[namespace][h]) out.push(`${namespace}.${h} names member ${file[namespace][h]!.memberId}, the database has ${house[namespace][h]}`);
+      if (file[namespace][h]!.memberId !== house[namespace][h]) out.push(`${namespace}.${h} names another member (its memberId is not shown), the database has ${house[namespace][h]}`);
     }
   };
   compare("agents", IN_HOUSE_ROSTER.agents);
@@ -287,7 +293,7 @@ export interface InitInput {
   readonly homeEnv: Record<string, string>;
   readonly rows: readonly MemberRow[];
   /** Reads an existing credential file (credential-file.ts loadCredentialFile). */
-  readonly load: (path: string) => CredentialFile;
+  readonly load: (path: string, known?: readonly string[]) => CredentialFile;
   readonly exists: (path: string) => boolean;
   /** The parsed `--seat-file` (issue 1918); absent for the four-seat step. */
   readonly seats?: SeatFile;
@@ -390,7 +396,7 @@ export function planInit(input: InitInput, identity = freshIdentity): InitPlan {
   let existing: CredentialFile | null = null;
   if (input.exists(path)) {
     try {
-      existing = input.load(path);
+      existing = input.load(path, input.rows.map((r) => r.handle));
     } catch (error) {
       return { action: "refuse", path, problems: [`${path} exists and does not load: ${error instanceof Error ? error.message : String(error)}`] };
     }

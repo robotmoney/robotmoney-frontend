@@ -13,7 +13,7 @@
 //   - §4, §4.2 and §4.9: an agent records a stage acceptance and the baseline triage, each with an issue,
 //     and the production go's operator line is the report's sign-off (issue 1860).
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { buildCredentialFile, parseSeatFile } from "../../release/credentials-init.ts";
 import { readFileSync } from "node:fs";
@@ -211,32 +211,45 @@ describe("the house seats run on one shared model key (issue 1974)", () => {
     expect(parseSeatFile(old)).toEqual({ problems: ["evenfold: modelKey is not a seat field"] });
   });
 
-  test("the pre-cutover key count prints only the number of distinct keys", () => {
-    const command = /^bun -e .*credential\.json$/m.exec(section(doc, /^## 4\. Seat production/))![0];
-    const path = join(mkdtempSync(join(tmpdir(), "key-count-")), "credential.json");
-    const file = buildCredentialFile({ athena: "a", "noop-analyst": "n", "robot-money": "r", themis: "t" }, "fake-key-one");
-    const count = () => {
-      const text = JSON.stringify(file);
-      writeFileSync(path, text, { mode: 0o600 });
-      const r = Bun.spawnSync(["bash", "-c", command.replace("~/.config/robotmoney/credential.json", path)], { stdout: "pipe", stderr: "pipe" });
-      expect(readFileSync(path, "utf8")).toBe(text);
-      return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
-    };
-    expect(count()).toEqual({ code: 0, out: "1\n", err: "" });
-    file.judges.themis!.modelKey = "fake-key-two";
-    expect(count()).toEqual({ code: 0, out: "2\n", err: "" });
+  /** The key count as the operator pastes it, with a temporary HOME. The shell's own RM_CREDENTIALS names no file. */
+  const keyCount = (home: string) => {
+    const command = /^bun -e .*$/m.exec(section(doc, /^## 4\. Seat production/))![0];
+    const r = Bun.spawnSync(["bash", "-c", command], { cwd: root, env: { ...process.env, HOME: home, RM_CREDENTIALS: join(home, "nowhere.json") }, stdout: "pipe", stderr: "pipe" });
+    return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+  };
+  /** A HOME whose credential file sits where ~/.env's RM_CREDENTIALS says, or at the default path with no such line. */
+  const hosts = (): { home: string; path: string }[] => [true, false].map((named) => {
+    const home = mkdtempSync(join(tmpdir(), "key-count-"));
+    const path = named ? join(home, "elsewhere.json") : join(home, ".config", "robotmoney", "credential.json");
+    mkdirSync(join(home, ".config", "robotmoney"), { recursive: true });
+    writeFileSync(join(home, ".env"), `host = h\n${named ? `RM_CREDENTIALS = ${path}\n` : ""}`, { mode: 0o600 });
+    return { home, path };
   });
 
-  test("red: the key count on a file that is not JSON prints a fixed message, never the unquoted key, and exits nonzero", () => {
+  test("the pre-cutover key count reads the path ~/.env names, or the default one, and prints only the number of distinct keys", () => {
+    for (const { home, path } of hosts()) {
+      const file = buildCredentialFile({ athena: "a", "noop-analyst": "n", "robot-money": "r", themis: "t" }, "fake-key-one");
+      for (const [key, want] of [["fake-key-one", "1\n"], ["fake-key-two", "2\n"]] as const) {
+        file.judges.themis!.modelKey = key;
+        const text = JSON.stringify(file);
+        writeFileSync(path, text, { mode: 0o600 });
+        expect(keyCount(home), path).toEqual({ code: 0, out: want, err: "" });
+        expect(readFileSync(path, "utf8")).toBe(text);
+      }
+    }
+  });
+
+  test("red: the key count on a missing file or one that is not JSON prints a fixed message, never the unquoted key, and exits 1", () => {
     // Assembled at run time, so no secret scanner reads it as a key.
     const fakeKey = ["fake", "Model", "Key", "1974"].join("");
-    const command = /^bun -e .*credential\.json$/m.exec(section(doc, /^## 4\. Seat production/))![0];
-    const path = join(mkdtempSync(join(tmpdir(), "key-count-")), "credential.json");
-    writeFileSync(path, `{"agents":{"athena":{"modelKey":${fakeKey}}},"judges":{}}`, { mode: 0o600 });
-    const r = Bun.spawnSync(["bash", "-c", command.replace("~/.config/robotmoney/credential.json", path)], { stdout: "pipe", stderr: "pipe" });
-    const out = { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
-    expect(`${out.out}${out.err}`).not.toContain(fakeKey);
-    expect(out).toEqual({ code: 1, out: "", err: "The credential file cannot be read as a roster. No key was counted.\n" });
+    const refused = { code: 1, out: "", err: "The credential file cannot be read as a roster. No key was counted.\n" };
+    for (const { home, path } of hosts()) {
+      expect(keyCount(home)).toEqual(refused);
+      writeFileSync(path, `{"agents":{"athena":{"modelKey":${fakeKey}}},"judges":{}}`, { mode: 0o600 });
+      const r = keyCount(home);
+      expect(`${r.out}${r.err}`).not.toContain(fakeKey);
+      expect(r).toEqual(refused);
+    }
   });
 
   test("rotation edits every entry and boots again", () => {
@@ -245,6 +258,9 @@ describe("the house seats run on one shared model key (issue 1974)", () => {
     expect(f).toContain("Boot the instance again");
     expect(f).toContain("bun run smoke --static-port --instance <name>");
     expect(f).toContain("A plain container restart does not read the new key");
+    const one = flat(section(doc, /^## 2\. Rotate one seat/));
+    expect(one).toContain("and the rebind (step 4), and boot the instance again");
+    expect(one).not.toContain("its container is not restarted");
   });
 
   test("D103 and D104 carry the 2026-12-22 owner amendment under their anchors, and D103 states the trade-offs", () => {

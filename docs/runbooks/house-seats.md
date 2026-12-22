@@ -57,9 +57,13 @@ file the script reads and never copies.
 ## 2. Rotate one seat without touching another
 
 - An identity and bearer: delete that seat's entry and the `house-seats.seated` marker beside the file, then run the credential
-  step (section 1, step 3) and the rebind (step 4). The step rewrites the one missing entry. Every other entry is
-  values unchanged (the file is re-serialised), and its container is not restarted.
-- A model, persona, cap or timeout: edit those fields in that seat's entry. Keep the family spread of section 1.
+  step (section 1, step 3) and the rebind (step 4), and boot the instance again. The step rewrites the one missing entry
+  and keeps every other entry's values. The rebind then writes a new bearer for every entry, so each running participant
+  gets 401 until the boot recreates it.
+- A model, persona, cap or timeout: edit those fields in that seat's entry, then boot the instance again. Keep the family
+  spread of section 1.
+
+The boot command is step 3 of the next section. A plain container restart loads none of these changes.
 
 ### Rotate the shared model key
 
@@ -155,11 +159,13 @@ On production the same check, with `--origin <url>` and no `--twin`, is a report
 ## 4. Seat production
 
 Production needs its own seat file, with the measured caps and timeouts and no key. The house seats take the key production's
-existing entries carry. Before the cutover, count the distinct model keys in the file `RM_CREDENTIALS` names. This command
-only reads, and it prints only the number:
+existing entries carry. Before the cutover, count the distinct model keys in the credential file. Run this from the
+repository root on the host. Like the credential step, it reads the path from the `RM_CREDENTIALS` line of `~/.env`, never
+from the shell, and takes `~/.config/robotmoney/credential.json` when there is no such line. It only reads, and it prints
+only the number:
 
 ```bash
-bun -e 'try { const f = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(new Set([...Object.values(f.agents), ...Object.values(f.judges)].map((e) => e.modelKey)).size) } catch { console.error("The credential file cannot be read as a roster. No key was counted."); process.exit(1) }' ~/.config/robotmoney/credential.json
+bun -e 'import { homeEnvFilePath, loadEnvFile } from "./scripts/lib/env-role.ts"; import { defaultCredentialPath } from "./scripts/release/credentials-init.ts"; try { const home = process.env.HOME; const path = (loadEnvFile(homeEnvFilePath(home))?.RM_CREDENTIALS ?? "").trim() || defaultCredentialPath(home); const f = JSON.parse(require("fs").readFileSync(path, "utf8")); console.log(new Set([...Object.values(f.agents), ...Object.values(f.judges)].map((e) => e.modelKey)).size) } catch { console.error("The credential file cannot be read as a roster. No key was counted."); process.exit(1) }'
 ```
 
 A file it cannot read or parse prints a fixed message with no value from the file, and the command exits 1.

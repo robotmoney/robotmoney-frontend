@@ -88,7 +88,7 @@ describe("the file it writes", () => {
     const plan = planInit(input({ homeEnv: { RM_CREDENTIALS: path }, exists: () => true }));
     expect(plan.action).toBe("refuse");
     expect(plan.action === "refuse" && plan.problems.join()).toContain("agents are [athena, noop-analyst]");
-    expect(rosterDifferences(buildCredentialFile(IDS, MODEL_KEY), { ...IDS, themis: "m-other" }).join()).toContain("judges.themis names member m-themis");
+    expect(rosterDifferences(buildCredentialFile(IDS, MODEL_KEY), { ...IDS, themis: "m-other" }).join()).toContain("judges.themis names another member (its memberId is not shown), the database has m-other");
   });
 
   test("red: an existing file that is not JSON refuses with its path and never its unquoted model key (issue 1974)", () => {
@@ -99,6 +99,30 @@ describe("the file it writes", () => {
     const plan = planInit(input({ homeEnv: { RM_CREDENTIALS: path }, exists: () => true }));
     expect(JSON.stringify(plan)).not.toContain(fakeKey);
     expect(plan).toEqual({ action: "refuse", path, problems: [`${path} exists and does not load: ${path} is not JSON`] });
+  });
+
+  test("red: a key pasted as a memberId or an entry name is in no refusal, so in no receipt (issue 1974)", () => {
+    const fakeKey = ["sk", "fake", "pasted", "1974"].join("-");
+    const base = buildCredentialFile(IDS, MODEL_KEY);
+    const spare = buildCredentialFile(IDS, "fake-second-key").agents.athena!;
+    // `problems` is what the command prints and what its receipt holds.
+    for (const [file, why] of [
+      [{ ...base, judges: { themis: { ...base.judges.themis!, memberId: fakeKey } } }, "judges.themis names another member (its memberId is not shown)"],
+      // On its own model key too: an unknown name is refused before the entries are grouped by key.
+      [{ ...base, agents: { ...base.agents, [fakeKey]: { ...spare, memberId: "m-x" } } }, "entry 4 (name not shown)"],
+      [{ ...base, agents: { ...base.agents, [fakeKey]: { ...spare, memberId: "m-x", bearer: "" } } }, "agents entry 4 (name not shown) has no usable bearer"],
+    ] as const) {
+      const path = onDisk(file);
+      const plan = planInit(seated({ homeEnv: { RM_CREDENTIALS: path }, exists: () => true }));
+      expect(plan.action).toBe("refuse");
+      expect(JSON.stringify(plan)).not.toContain(fakeKey);
+      expect(problemsOf(plan)).toContain(why);
+      expect(problemsOf(plan)).not.toContain("different model keys");
+    }
+    const path = onDisk({ ...base, agents: { ...base.agents, "house-a1": { ...spare, memberId: fakeKey } } });
+    const house = planInit(seated({ homeEnv: { RM_CREDENTIALS: path }, exists: () => true }));
+    expect(JSON.stringify(house)).not.toContain(fakeKey);
+    expect(problemsOf(house)).toContain("agents.house-a1 names another member");
   });
 
   test("red: RM_CREDENTIALS naming a missing file refuses; it never creates a file at a path the operator named", () => {
@@ -279,9 +303,32 @@ describe("red: the seat file refuses, and nothing is written", () => {
   const withSeat = (handle: string, patch: Record<string, unknown>): SeatFile => ({ ...SEATS, [handle]: { ...SEATS[handle]!, ...patch } as never });
 
   test("a seat file that still has modelKey refuses by handle and field, and prints no value", () => {
-    expect(parseSeatFile(JSON.stringify({ a: { ...seatOf("a", MODELS[0]!), modelKey: OTHER_KEY } }))).toEqual({ problems: ["a: modelKey is not a seat field"] });
+    expect(parseSeatFile(JSON.stringify({ evenfold: { ...seatOf("evenfold", MODELS[0]!), modelKey: OTHER_KEY } }))).toEqual({ problems: ["evenfold: modelKey is not a seat field"] });
     // Control: the same seat without it parses.
-    expect(parseSeatFile(JSON.stringify({ a: seatOf("a", MODELS[0]!) }))).toHaveProperty("seats");
+    expect(parseSeatFile(JSON.stringify({ evenfold: seatOf("evenfold", MODELS[0]!) }))).toHaveProperty("seats");
+  });
+  test("red: a key pasted as a field name or as a handle is never printed, by the parser or the command (issue 1974)", () => {
+    const fakeKey = ["sk", "fake", "pasted", "1974"].join("-");
+    const good = seatOf("evenfold", MODELS[0]!);
+    const home = mkdtempSync(join(tmpdir(), "creds-pasted-"));
+    writeFileSync(join(home, ".env"), "host = h\n", { mode: 0o600 });
+    for (const [file, why] of [
+      [{ evenfold: { ...good, [fakeKey]: "" } }, "evenfold: an unknown field (name not shown)"],
+      [{ evenfold: good, [fakeKey]: "" }, "seat 2 (handle not shown): the settings are not an object"],
+      [{ evenfold: good, [fakeKey]: { ...good, model: "", persona: "A B", dailyTokenCap: 0 } }, "seat 2 (handle not shown): model is missing"],
+    ] as const) {
+      expect(JSON.stringify(parseSeatFile(JSON.stringify(file)))).not.toContain(fakeKey);
+      const path = join(home, "seats.json");
+      writeFileSync(path, JSON.stringify(file), { mode: 0o600 });
+      const r = Bun.spawnSync(["bun", "--no-env-file", join(import.meta.dir, "..", "..", "release", "credentials-init.ts"), "--receipt-dir", join(home, "receipts"), "--seat-file", path], { env: { PATH: process.env.PATH ?? "", HOME: home }, stdout: "pipe", stderr: "pipe" });
+      const screen = `${r.stdout}${r.stderr}`;
+      expect(r.exitCode).toBe(1);
+      expect(screen).toContain(why);
+      expect(screen).not.toContain(fakeKey);
+    }
+    const unheld = problemsOf(refuse({ ...SEATS, [fakeKey]: seatOf("evenfold", MODELS[0]!) }));
+    expect(unheld).not.toContain(fakeKey);
+    expect(unheld).toContain("seat 13 (handle not shown)");
   });
   test("an unknown, a keyless and a not tool-calling-verified model", () => {
     for (const model of ["nosuchfamily", "opencode/big-pickle", "gpt/5.4"]) {
@@ -294,7 +341,7 @@ describe("red: the seat file refuses, and nothing is written", () => {
   test("a seat the database holds that the file omits, and a seat the database does not hold", () => {
     const { "house-a5": _omitted, ...fewer } = SEATS;
     expect(problemsOf(refuse(fewer))).toContain("house-a5: the seat file omits a seat the database holds");
-    expect(problemsOf(refuse({ ...SEATS, stranger: seatOf("stranger", MODELS[0]!) }))).toContain("stranger: the seat file names a seat the database does not hold");
+    expect(problemsOf(refuse({ ...SEATS, stranger: seatOf("stranger", MODELS[0]!) }))).toContain("seat 13 (handle not shown): the seat file names a seat the database does not hold");
   });
   test("five analysts on one family", () => {
     const plan = refuse(withSeat("house-a5", { model: "deepseek/v4-flash" }));
@@ -307,7 +354,7 @@ describe("red: the seat file refuses, and nothing is written", () => {
     expect(problemsOf(refuse(withSeat("house-j2", { model: "deepseek/v4-flash" })))).toContain("run on one family (deepseek)");
   });
   test("a bad cap, timeout or persona, and a file that is not an object", () => {
-    expect(parseSeatFile(JSON.stringify({ a: { ...seatOf("a", MODELS[0]!), dailyTokenCap: 0 } }))).toEqual({ problems: ["a: dailyTokenCap is not a positive integer"] });
+    expect(parseSeatFile(JSON.stringify({ evenfold: { ...seatOf("evenfold", MODELS[0]!), dailyTokenCap: 0 } }))).toEqual({ problems: ["evenfold: dailyTokenCap is not a positive integer"] });
     expect(parseSeatFile("[]")).toEqual({ problems: ["the seat file is not an object of handle to settings"] });
     expect(parseSeatFile("not json")).toEqual({ problems: ["the seat file is not JSON"] });
   });
