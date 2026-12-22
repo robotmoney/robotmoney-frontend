@@ -25,12 +25,12 @@ test("the shared query returns the active subject alone, with its durations and 
   // Two publishes, both before a 24 h window; a newer cancelled and an open session; a retired subject's newer publish.
   const now = Date.now();
   const ago = (h: number) => new Date(now - h * 3_600_000);
-  await sql`INSERT INTO swarm_sessions (subject_id, state, published_at) VALUES
-    ('robotmoney-allocation', 'published', ${ago(49)}),
-    ('robotmoney-allocation', 'published', ${ago(25)}),
-    ('robotmoney-allocation', 'cancelled', ${ago(2)}),
-    ('robotmoney-allocation', 'collecting', NULL),
-    ('woon', 'published', ${ago(1)})`;
+  await sql`INSERT INTO swarm_sessions (subject_id, state, convened_at, published_at) VALUES
+    ('robotmoney-allocation', 'published', ${ago(73)}, ${ago(49)}),
+    ('robotmoney-allocation', 'published', ${ago(49)}, ${ago(25)}),
+    ('robotmoney-allocation', 'cancelled', ${ago(26)}, ${ago(2)}),
+    ('robotmoney-allocation', 'collecting', ${ago(25)}, NULL),
+    ('woon', 'published', ${ago(25)}, ${ago(1)})`;
   expect(await read()).toEqual([{ id: "robotmoney-allocation", epochSeconds: 86_400, judgingSeconds: 900, lastPublishedAtMs: now - 25 * 3_600_000 }]);
 
   // twin:accelerate shortens the epoch on the same row.
