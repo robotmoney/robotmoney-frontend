@@ -157,6 +157,7 @@ describe("the house seats runbook (issue 1918)", () => {
     expect(twin).toContain(`--twin --credentials ~/.local/state/robotmoney-smoke/house_seats_twin/${REHEARSAL_CREDENTIAL_FILE}`);
     expect(twin).toMatch(/Copy each seat's suggested cap into `dailyTokenCap` and its timeout into `takeTimeoutMs`/);
     expect(flat(twin)).toContain("It is a precondition of the stage go.");
+    expect(flat(twin)).toContain("edit its entry in `credential.json` and boot the instance again");
     expect(section(doc, /^## 4\. Seat production/)).toMatch(/credentials-init\.ts --receipt-dir <dir> --seat-file \S+ --instance rm_prod --confirm-target <host:port\/database>/);
     // The first caps cover every session of a day: the example allows more than three runs of 3 million tokens.
     const cap = Number(/"dailyTokenCap": (\d+)/.exec(doc)![1]);

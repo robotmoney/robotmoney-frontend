@@ -121,7 +121,9 @@ wall time, in whole seconds).
 
 6. Copy each seat's suggested cap into `dailyTokenCap` and its timeout into `takeTimeoutMs`, in the stage host's seat file
    and in production's. Do it before the stage run starts: the run copies the file from the login user's home into the
-   stage target's home. For a seat that is already seated, edit its entry in `credential.json` and restart its container.
+   stage target's home. For a seat that is already seated, edit its entry in `credential.json` and boot the instance again
+   (`bun run smoke --static-port --instance <name>`, with the target file's `bootEnv`). A container restart does not load
+   the edit, because the boot renders each participant's settings from `credential.json`.
 7. Name the receipt's path and result in the release runbook's `notes`. It is a precondition of the stage go.
 8. Stop the twin, which spends inference credits while it runs.
 

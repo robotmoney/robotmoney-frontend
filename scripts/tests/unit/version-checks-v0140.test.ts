@@ -507,6 +507,11 @@ describe("the v0.14.0 runbook", () => {
     const r = flat(rb.recovery);
     expect(r).toMatch(/A failed rebind \(C09a-house-seats-rebind\): run it again\. It rotates every entry each time/);
     expect(r).toContain("A failed seat is no reason to roll back.");
+    // The boot renders each participant's env file from credential.json, so an edited entry needs a boot, not a restart.
+    expect(r).toContain("Fix one bad seat by editing its entry in credential.json and booting the instance again.");
+    const boot = stepOf("C10-rolling-boot").cmds[0]!.join(" ").replace("{instance}", targets.prod.instance);
+    expect(r).toContain(`RM_ENV=prod ${boot} `);
+    expect(r).not.toContain("restarting its container");
     expect(r).toMatch(/A rollback to the v0\.13\.2 images: first remove the twelve house seat entries from credential\.json.*ignores `model` and `persona`.*open egress/);
   });
 });

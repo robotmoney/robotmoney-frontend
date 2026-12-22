@@ -85,8 +85,12 @@ recovery: |
   no repair. Until it completes and C10-rolling-boot runs, a rotated seat's running container gets 401. The site and
   the api keep serving.
   A failed seat is no reason to roll back. It files nothing and is recorded absent, and the other seats and the site
-  keep running. Fix one bad seat by editing its entry in credential.json and restarting its container. Take a seat out
-  by removing its entry and booting again. Its member row changes only by migration.
+  keep running. Fix one bad seat by editing its entry in credential.json and booting the instance again. Take a seat
+  out by removing its entry and booting again. A container restart loads neither edit, because the boot renders each
+  participant's settings from credential.json. The boot is C10-rolling-boot's command, in the release checkout, with
+  the `bootEnv` of targets/prod.json exported:
+    RM_ENV=prod bun run smoke --static-port --instance rm_prod
+  A seat's member row changes only by migration.
   A rollback to the v0.13.2 images: first remove the twelve house seat entries from credential.json, and the
   house-seats.seated marker beside it. The v0.13.2 release ignores `model` and `persona`, so it would run them as
   plain seats with open egress. Keep the four older entries: their rebound keys stay valid.
