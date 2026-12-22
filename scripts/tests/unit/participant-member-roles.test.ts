@@ -112,3 +112,25 @@ describe("unseatedTwinMembers — the twin seats every active restored member (i
     expect(unseatedTwinMembers(roster, ["athena", "zyfai", "dualmint", "nohandle"])).toEqual([]);
   });
 });
+
+import { assertTwinSeatsEveryActiveMember } from "../../lib/participant-compose.ts";
+
+describe("assertTwinSeatsEveryActiveMember — a twin boot's seating check (issues #1152 and 1960)", () => {
+  const listed = [
+    { id: "a1", handle: "athena", status: "active", role: "member" },
+    { id: "e1", handle: "evenfold", status: "active", role: "member" },
+    { id: "t1", handle: "themis", status: "active", role: "judge" },
+  ];
+  const api = (async () => members(listed as never)) as unknown as typeof fetch;
+  const agent = (name: string) => ({ kind: "agent" as const, name });
+  test("an explicit empty roster is accepted: it asks for no participant", async () => {
+    await assertTwinSeatsEveryActiveMember("http://api", [], api);
+  });
+  test("a full roster is accepted, and one that omits one active member refuses naming it", async () => {
+    await assertTwinSeatsEveryActiveMember("http://api", [agent("athena"), agent("evenfold")], api);
+    await expect(assertTwinSeatsEveryActiveMember("http://api", [agent("athena")], api)).rejects.toThrow(/leaves 1 active member\(s\) unseated: evenfold/);
+  });
+  test("red: a roster of judges only is not an empty roster", async () => {
+    await expect(assertTwinSeatsEveryActiveMember("http://api", [{ kind: "judge", name: "themis" }], api)).rejects.toThrow(/unseated: athena, evenfold/);
+  });
+});

@@ -342,7 +342,9 @@ too. Accepted risk: the checks that overlap Q34a's window add their own api requ
 grades. They are light reads, and Q34a's report lists every route, so their requests are visible.
 
 Checks that need a seated roster and short epochs run on a twin (`--local dump`, spoofed keys,
-`bun run twin:accelerate`, `bun run twin:gate`). **The runner tears stage down after a pass (issue
+`bun run twin:accelerate`, `bun run twin:gate`). The house seats' three consecutive sessions run there
+too: `version-check.ts --twin --credentials <file>` reads the named instance's twin, never `~/.env`
+([house-seats.md](../runbooks/house-seats.md)). **The runner tears stage down after a pass (issue
 1684).** A stage run that ends passed (every step ok, skipped or accepted, including through
 `--accept`) runs `bun scripts/release/stage-target.ts down` on the control machine once, because a
 stage stack spends inference credits, and records `stageDown: {at, exit}` in `run.json`. A failed

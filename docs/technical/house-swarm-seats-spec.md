@@ -530,7 +530,8 @@ change without a release.
 **The family rule for tool-calling agents.** A model is eligible for a house
 seat when the registry marks that exact model verified for tool calling in
 the harness, and it passes the stage acceptance (three consecutive stage
-sessions whose takes pass the final gate). No family is excluded by name. The
+sessions whose takes pass the final gate). They run on an accelerated twin and
+may share one UTC day (§14). No family is excluded by name. The
 earlier Claude exclusion rested on persona authoring under a bare prompt: the
 registry says Zen's Claude models are "fine for agentic/coding work,
 unreliable for persona authoring" (`model-registry.ts:75`). An agent seat gets
@@ -550,10 +551,19 @@ families.
 - One Zen key and one daily token cap per seat, in its entry. Agentic runs cost
   far more than one completion: the workbench's 2 July 2026 session used 14.6
   million tokens for twelve seats. A cap is sized from a measured run.
-- **Measured run.** On stage, each seat runs three sessions on its own model.
-  The release records tokens and wall time per seat per session. The cap is
-  1.5 × the largest measured run × sessions per day. The model portfolio
+- **Measured run.** On a twin on the stage host, each seat runs three
+  consecutive sessions on its own model
+  ([house-seats.md §3](../runbooks/house-seats.md)). The check grades sessions,
+  not days: each is the `successor_session_id` of the one before it. The release
+  records tokens and wall time per seat per session. The cap is
+  1.5 × the largest measured run × sessions per day. Sessions per day is
+  production's one, whatever the twin's pace: the model portfolio
   convenes once a day (`backend/migrations/0121_subject_closes_six_hours_apart.sql:45`).
+- **The twin's first caps.** A cap counts one UTC day. A twin runs many sessions
+  in one day, so its first caps cover all of them.
+- **The twin's epochs.** `twin:accelerate` gives an epoch of at least twice the
+  largest analyst timeout + 120 s (a take may run twice, one gate retry) and a
+  judging time of at least the largest judge timeout + 120 s.
 - The same run sizes `RM_TAKE_TIMEOUT_MS` per seat, and the subject's
   `judging_duration_seconds`, default 900
   (`backend/migrations/0090_subject_grid_columns.sql:82`), changed by

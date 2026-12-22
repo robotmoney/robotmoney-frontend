@@ -106,8 +106,9 @@ import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homeEnvFilePath, loadEnvFile, redactedTarget, urlForRole } from "./lib/env-role.ts";
-import { instanceFlag, instancePaths, readRolePasswords, readStackState, resolveInstance, stateRoot as resolveStateRoot, type InstancePaths } from "./lib/smoke-state.ts";
+import { instanceFlag, instancePaths, readStackState, resolveInstance, stateRoot as resolveStateRoot, type InstancePaths } from "./lib/smoke-state.ts";
 import { readServiceToken } from "./lib/smoke-secret.ts";
+import { twinReaderUrl } from "./release/db-read.ts";
 import { loadCredentialFile, resolveCredentialPath, writeCredentialBearer, type CredentialEntry, type ParticipantKind } from "./lib/swarm/credential-file.ts";
 import { resolveStackEnvironment } from "./stack/naming.ts";
 import { describeUnmatchedLedger, matchSupportedRelease } from "../backend/src/db/supported-releases.ts";
@@ -516,33 +517,6 @@ export async function runProdInit(argv: readonly string[], deps: ProdInitDeps): 
   deps.log(`receipt: ${receiptFile}`);
   if (failure !== undefined) throw failure;
   return receipt;
-}
-
-/**
- * The instance's own smoke-owned twin as a reader URL, or undefined when the
- * instance records no twin (no stack state, an external database, or no
- * generated role passwords). The twin's connection is stack state's
- * `databaseUrl` with the generated `rm_readonly` login (runbook section 3:
- * a twin's credentials are generated, nobody types them).
- */
-function twinReaderUrl(paths: InstancePaths): string | undefined {
-  let recorded;
-  try {
-    recorded = readStackState(paths);
-  } catch {
-    return undefined;
-  }
-  if (!recorded || recorded.db !== "smoke-twin" || !recorded.databaseUrl) return undefined;
-  let url: URL;
-  try {
-    url = new URL(recorded.databaseUrl);
-  } catch {
-    return undefined;
-  }
-  const passwords = readRolePasswords(paths);
-  url.username = "rm_readonly";
-  url.password = passwords.rm_readonly;
-  return url.toString();
 }
 
 /** Replace the `~/.env` role and doadmin passwords, raw or URL-encoded, with `***`. */
