@@ -76,7 +76,7 @@ export function lineLevel(text: string): Level | null {
 }
 
 /** Collapse ids, numbers and timestamps so repeats of one message count as one. */
-export function normalizeLogLine(line: string): string {
+export function normalizeLogLine(line: string, max = 240): string {
   return line
     .replace(/\d{4}-\d{2}-\d{2}[T ][\d:.]+(Z|[+-]\d{2}:?\d{2})?/g, "<ts>")
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<uuid>")
@@ -84,7 +84,7 @@ export function normalizeLogLine(line: string): string {
     .replace(/\d+(\.\d+)?/g, "<n>")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 240);
+    .slice(0, max);
 }
 
 /**
@@ -134,7 +134,8 @@ function graded(raw: string): { text: string; key: string } {
   const abort = caddyAbortProjection(raw);
   if (abort) return { text: abort.text, key: `${normalizeLogLine(abort.text)} ${abort.id}` };
   const status = JUDGE_REFUSAL_STATUS.exec(raw.trim())?.[1];
-  return { text: raw, key: status ? `${normalizeLogLine(raw)} [status ${status}]` : normalizeLogLine(raw) };
+  // The whole refusal: a long judge name would push the end of the provider's message past the cut.
+  return { text: raw, key: status ? `${normalizeLogLine(raw, Infinity)} [status ${status}]` : normalizeLogLine(raw) };
 }
 
 /** PURE. Group one source's error- and warning-like lines. */

@@ -38,9 +38,10 @@ const expectSeparate = (known: string, other: string, source: string, id: string
   }
 };
 
-// Recorded verbatim: production run 20261215T020501Z, C22-collect-logs, website-server, 2026-12-15T03:20:27Z
-// (the docker timestamp is stripped, as the gate reads it).
-const ABORT = String.raw`{"level":"warn","ts":1797304827.1558514,"logger":"http.handlers.reverse_proxy","msg":"aborting with incomplete response","upstream":"api:8787","duration":0.006812194,"request":{"remote_ip":"172.18.0.1","remote_port":"49164","client_ip":"2.24.223.6","proto":"HTTP/1.1","method":"GET","host":"robotmoney.network","uri":"/api/swarm/participants/judge/subscribe","headers":{"X-Forwarded-For":["2.24.223.6, 172.18.0.1"],"Cdn-Loop":["cloudflare; loops=1"],"Authorization":["REDACTED"],"X-Forwarded-Proto":["https"],"X-Client-Ip":["2.24.223.6"],"Accept":["text/event-stream"],"Sec-Fetch-Mode":["cors"],"Cf-Connecting-Ip":["2.24.223.6"],"User-Agent":["node"],"Cf-Warp-Tag-Id":["2ef7452b-0f11-454a-a552-e371ed9a7a97"],"X-Forwarded-Host":["robotmoney.network"],"Accept-Language":["*"],"Cf-Visitor":["{\"scheme\":\"https\"}"],"Via":["1.1 Caddy"],"Cf-Ipcountry":["US"],"Cf-Ray":["a6a228923decb637-EWR"],"Accept-Encoding":["gzip, br"]}},"error":"reading: context canceled"}`;
+// The recorded line of production run 20261215T020501Z, C22-collect-logs, website-server, 2026-12-15T03:20:27Z,
+// with its client address and Cloudflare ids masked at equal length. Every header and the field order are kept;
+// the docker timestamp is stripped, as the gate reads it.
+const ABORT = String.raw`{"level":"warn","ts":1797304827.1558514,"logger":"http.handlers.reverse_proxy","msg":"aborting with incomplete response","upstream":"api:8787","duration":0.006812194,"request":{"remote_ip":"172.18.0.1","remote_port":"49164","client_ip":"192.0.2.10","proto":"HTTP/1.1","method":"GET","host":"robotmoney.network","uri":"/api/swarm/participants/judge/subscribe","headers":{"X-Forwarded-For":["192.0.2.10, 172.18.0.1"],"Cdn-Loop":["cloudflare; loops=1"],"Authorization":["REDACTED"],"X-Forwarded-Proto":["https"],"X-Client-Ip":["192.0.2.10"],"Accept":["text/event-stream"],"Sec-Fetch-Mode":["cors"],"Cf-Connecting-Ip":["192.0.2.10"],"User-Agent":["node"],"Cf-Warp-Tag-Id":["00000000-0000-4000-8000-000000000000"],"X-Forwarded-Host":["robotmoney.network"],"Accept-Language":["*"],"Cf-Visitor":["{\"scheme\":\"https\"}"],"Via":["1.1 Caddy"],"Cf-Ipcountry":["US"],"Cf-Ray":["0000000000000000-XXX"],"Accept-Encoding":["gzip, br"]}},"error":"reading: context canceled"}`;
 const ABORT_RULE = "expected-caddy-judge-stream-client-abort";
 const SUBSCRIBE = "/api/swarm/participants/judge/subscribe";
 const OTHER_URIS = ["/api/swarm/participants/agent/subscribe", `${SUBSCRIBE}?x=1`, "/api/swarm/sessions"].map((uri) => swap(ABORT, `"uri":"${SUBSCRIBE}"`, `"uri":"${uri}"`));
@@ -71,7 +72,7 @@ describe("a judge client dropping its subscribe stream is expected", () => {
   });
 
   test("repeats of the recorded abort at another time and from another client are one group", () => {
-    const later = swap(swap(ABORT, "1797304827.1558514", "1797381256.0348792"), "2.24.223.6", "203.0.113.7");
+    const later = swap(swap(ABORT, "1797304827.1558514", "1797381256.0348792"), "192.0.2.10", "203.0.113.7");
     expect(groupsOf([ABORT, later], WEB).map((g) => [g.count, g.rule?.id])).toEqual([[2, ABORT_RULE]]);
   });
 });
@@ -100,5 +101,12 @@ describe("a judge refused by an overloaded model provider is external", () => {
 
   test("a 503 with the same text, and every other refusal, never shares its group, in either order", () => {
     for (const other of OTHER_REFUSALS) expectSeparate(OVERLOADED, other, JUDGE, OVERLOADED_RULE);
+  });
+
+  test("with a long judge name, text after the message never shares the group, in either order", () => {
+    const named = swap(OVERLOADED, "[judge:themis]", `[judge:${"n".repeat(60)}]`);
+    expectSeparate(named, swap(named, MESSAGE, `${MESSAGE} Account limit reached.`), JUDGE, OVERLOADED_RULE);
+    const repeat = swap(named, "ef458289-2d59-4dd7-9f9b-2649bd996245", "3bd2d2ae-43d7-4bb4-9f6a-c4477e135775");
+    expect(groupsOf([named, repeat], JUDGE).map((g) => [g.count, g.rule?.id])).toEqual([[2, OVERLOADED_RULE]]);
   });
 });
