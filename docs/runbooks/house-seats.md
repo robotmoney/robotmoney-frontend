@@ -46,7 +46,7 @@ beside each other, and it is a 0600 file the script reads and never copies.
 - A Zen key: edit that seat's `modelKey` in `credential.json`, then restart that seat's container only.
 - An identity and bearer: delete that seat's entry and the `house-seats.seated` marker beside the file, then run the credential
   step (section 1, step 3) and the rebind (step 4). The step rewrites the one missing entry. Every other entry is
-  byte for byte unchanged, and its container is not restarted.
+  values unchanged (the file is re-serialised), and its container is not restarted.
 - A model, persona, cap or timeout: edit those fields in that seat's entry. Keep the family spread of section 1.
 
 ## 3. Set the caps from the measured run
@@ -79,9 +79,9 @@ observation. It runs once three daily sessions have published after READY.
   host: "target"
   phase: "qa"
   added: "v0.14.0"
-  description: "Seat the house seats' credential.json entries (issue 1918): one entry per in-house seat with none, each with its own identity, placeholder bearer, Zen key, model, persona, cap and timeout from the 0600 seat file; every existing entry stays byte for byte. Skipped once the house-seats marker exists. Handles and field names only"
+  description: "Seat the house seats' credential.json entries (issue 1918): one entry per in-house seat with none, each with its own identity, placeholder bearer, Zen key, model, persona, cap and timeout from the 0600 seat file; every existing entry keeps its values unchanged (the file is re-serialised). Skipped once the house-seats marker exists. Handles and field names only"
   cmds:
-    - ["bun", "scripts/release/credentials-init.ts", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}", "--seat-file", "{home}/.config/robotmoney/house-seats.json"]
+    - ["bun", "scripts/release/credentials-init.ts", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}", "--seat-file", "{home}/.config/robotmoney/house-seats.json", "--instance", "{instance}"]
   expectExit: 0
   receipts:
     - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "credentials-init.json", "required": true}

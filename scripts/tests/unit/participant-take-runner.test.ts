@@ -34,7 +34,7 @@
 // a container (#1014's `agent-launcher` + `/var/run/docker.sock` is reverted),
 // which is exactly why this runs at the unit tier at all.
 import { egressRunToken } from "../../agent/participant/egress-proxy.ts";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { generateKeyPairSync, verify } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -57,6 +57,7 @@ import {
   GATE_REFUSAL_ENV,
 } from "../../agent/participant/take-runner.ts";
 import { loadPersona } from "../../agent/participant/personas.ts";
+import { filesOf } from "../../../packages/csvb/src/api-fill.ts";
 import { assertRunCannotWrite, participantCanWrite, refreshArchive } from "../../agent/participant/archive-refresh.ts";
 import type { ParticipantConfig, PendingWork } from "../../agent/participant/main.ts";
 
@@ -1331,6 +1332,8 @@ describe("runTake — the final gate, one retry, no fallback (issue 1914)", () =
     return d;
   };
 
+  let optimizerReads = 0;
+  beforeEach(() => { optimizerReads = 0; });
   /** The API of the session plus the brief and the served optimizers the gate reads. */
   function api() {
     const fake = fakeApi();
@@ -1338,7 +1341,7 @@ describe("runTake — the final gate, one retry, no fallback (issue 1914)", () =
     globalThis.fetch = (async (input: any, init?: any): Promise<Response> => {
       const url = String(input);
       if (url.includes(ROUTES.swarm.brief)) return Response.json({ body: { regime: { regime: "neutral" }, takeSchema: { optimizer: { mix: { buckets: SLEEVES } } } } });
-      if (url.includes(ROUTES.dashboards.optimizers)) return Response.json(OPTIMIZERS);
+      if (url.includes(ROUTES.dashboards.optimizers)) { optimizerReads++; return Response.json(OPTIMIZERS); }
       return inner(input, init);
     }) as typeof fetch;
     return fake;
@@ -1386,6 +1389,8 @@ describe("runTake — the final gate, one retry, no fallback (issue 1914)", () =
     expect(out.usage?.refusals?.[0]).toContain("limit_pp");
     // Both runs' spend counts.
     expect(out.usage?.toolCalls).toBe(8);
+    // Two gate passes, one /optimizers answer: a changed second answer cannot cause a mix mismatch.
+    expect(optimizerReads).toBe(1);
   }, 60_000);
 
   test("a second failure submits nothing and the seat is absent: no fallback take", async () => {
@@ -1462,6 +1467,32 @@ describe("the archive copy of a house seat (issue 1914)", () => {
     expect(() => assertRunCannotWrite(copy, { uid: owner + 1, gid: 99999 })).toThrow("writable by the run user");
     chmodSync(copy, 0o700);
     expect(() => assertRunCannotWrite(copy, { uid: owner + 1, gid: 99999 })).toThrow("not readable");
+  });
+
+  test("assertRunCannotWrite walks nested entries: a nested file or directory the run user owns or can write refuses", () => {
+    const copy = dir();
+    chmodSync(copy, 0o755);
+    const owner = statSync(copy).uid;
+    mkdirSync(join(copy, "csv", "b1"), { recursive: true });
+    writeFileSync(join(copy, "csv", "b1", "f.csv.gz"), "x");
+    for (const p of [join(copy, "csv"), join(copy, "csv", "b1")]) chmodSync(p, 0o755);
+    chmodSync(join(copy, "csv", "b1", "f.csv.gz"), 0o644);
+    expect(() => assertRunCannotWrite(copy, { uid: owner + 1, gid: 99999 })).not.toThrow();
+    expect(() => assertRunCannotWrite(copy, { uid: owner, gid: 99999 })).toThrow("owned by the run user");
+    chmodSync(join(copy, "csv", "b1", "f.csv.gz"), 0o666);
+    expect(() => assertRunCannotWrite(copy, { uid: owner + 1, gid: 99999 })).toThrow("f.csv.gz is writable by the run user");
+    chmodSync(join(copy, "csv", "b1", "f.csv.gz"), 0o644);
+    chmodSync(join(copy, "csv", "b1"), 0o777);
+    expect(() => assertRunCannotWrite(copy, { uid: owner + 1, gid: 99999 })).toThrow("b1 is writable by the run user");
+  });
+
+  test("csvb refresh refuses an API-derived file name that is absolute or holds a dot-dot segment", () => {
+    const id = "2001-01-02T000000Z";
+    const rec = (path: string) => ({ format: 1, backup: id, source: "api", consistency: "paged", append_only: { t: { files: [{ path, rows: 1, bytes_raw: 1, sha256_raw: "0".repeat(64) }] } } });
+    for (const bad of ["/root/passwd", `csv/${id}/data/../../../x.csv.gz`, `csv/${id}/data/a/b.csv.gz`, `/csv/${id}/data/a.csv.gz`]) {
+      expect(() => filesOf(id, rec(bad)), bad).toThrow("bad path");
+    }
+    expect(filesOf(id, rec(`csv/${id}/data/t.csv.gz`))).toHaveLength(1);
   });
 
   test("a write into a read-only copy fails, and the participant's refresh is what fills it", async () => {
