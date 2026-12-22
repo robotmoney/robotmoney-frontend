@@ -15,8 +15,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 export interface RequestWaits {
-  /** The request's path: the name a pool permit it holds is reported under (issue 1907). */
-  path?: string;
+  /** The request's route pattern (api/route-label.ts): the name a pool permit it holds is reported under (issue 1907). */
+  route?: string;
   /** Time spent in a route's concurrency limiter (analytics slots, the per-token pipeline gate). */
   limiterMs: number;
   /** Time spent waiting for a database pool permit (pool-gate.ts). */

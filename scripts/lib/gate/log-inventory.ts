@@ -150,12 +150,24 @@ export function caddyAbortProjection(text: string): { text: string; id: string }
 /** A judge refusal's HTTP status, which normalisation turns into <n>: a 503 must not share a 429's group (issue 1890). */
 const JUDGE_REFUSAL_STATUS = /^\[judge:[^\]]+\] \{"kind":"refused",.*?"reason":"model_unavailable:(\d+)"/;
 
+/**
+ * A request-pool refusal (issue 1907). The `held by <route> x<n>, …;` after the gate says who held the pool, not what
+ * failed, so it is dropped before a rule reads the line. A route holds no space, so the list ends at its last `x<n>;`.
+ */
+const POOL_REFUSAL = /^(api error \(\d+ \S+\) db_saturated gate=request:)(?: held by \S+ x\d+(?:, \S+ x\d+)*;(?=\s|$))?/;
+
 /** PURE. The text a line is graded on, and its group key. */
 function graded(raw: string): { text: string; key: string } {
   const access = caddyAccessProjection(raw);
   if (access) return { text: access.text, key: `${normalizeLogLine(access.text)} [status ${access.status}]` };
   const abort = caddyAbortProjection(raw);
   if (abort) return { text: abort.text, key: `${normalizeLogLine(abort.text)} ${abort.id}` };
+  const refusal = POOL_REFUSAL.exec(raw.trim());
+  if (refusal) {
+    const rest = raw.trim().slice(refusal[0].length);
+    // The path stays as logged: normalising or cutting it could put two paths in one group.
+    return { text: refusal[1] + rest, key: `${refusal[1]} ${normalizeLogLine(rest)}` };
+  }
   const status = JUDGE_REFUSAL_STATUS.exec(raw.trim())?.[1];
   // The whole refusal: a long judge name would push the end of the provider's message past the cut.
   return { text: raw, key: status ? `${normalizeLogLine(raw, Infinity)} [status ${status}]` : normalizeLogLine(raw) };

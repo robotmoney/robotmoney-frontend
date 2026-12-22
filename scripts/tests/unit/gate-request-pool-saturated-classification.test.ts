@@ -59,6 +59,45 @@ test("a refusal the current code logs still matches, with its holders named on t
   expect(groupsOf(`api error (503 /api/swarm/brief) db_saturated gate=request: held by /api/dashboards/list2 x6; ${excerpt}`)[0]!.rule?.id).toBe("known-request-pool-saturated-brief");
 });
 
+// The refusal text names who held the pool; a rule reads only what refused and where.
+const held = (line: string, holders: string) => line.replace("gate=request:", `gate=request: held by ${holders};`);
+const SESSIONS = BRIEF.replace("/api/swarm/brief", "/api/swarm/sessions");
+const HOLDERS = [
+  "/api/projects/:slug x6",
+  "/api/dashboards/list2 x4, background x2",
+  "/api/projects/geckoterminal-throttled x6",
+  "/api/projects/a;geckoterminal-throttled x5, background x1",
+  "/api/projects/a%3Bgeckoterminal-throttled x6",
+  "/api/projects/a;CONNECT_TIMEOUT;b x1, /api/projects/x1;source_value_versions_one_successor_idx x5",
+];
+
+describe("the holders named on a refusal do not change how it is graded", () => {
+  for (const holders of HOLDERS) {
+    test(holders, () => {
+      const sessions = groupsOf(held(SESSIONS, holders));
+      expect(sessions.map((g) => g.rule)).toEqual([null]);
+      expect(inventoryVerdict(sessions, "post-release", "v0.14.0").unclassifiedErrors).toBe(1);
+      for (const [line, id] of [[BRIEF, "known-request-pool-saturated-brief"], [PENDING, "known-request-pool-saturated-pending"]] as const) {
+        const groups = groupsOf(held(line, holders));
+        expect(groups.map((g) => g.rule?.id)).toEqual([id]);
+        expect(inventoryVerdict(groups, "post-release", "v0.14.0").failures.join("\n")).toContain("still present after the release that fixes it");
+      }
+    });
+  }
+
+  test("refusals of one path share a group whoever held the pool; refusals of two paths never do", () => {
+    const lines = [
+      ...HOLDERS.flatMap((h) => [held(BRIEF, h), held(SESSIONS, h)]),
+      BRIEF,
+      BRIEF.replace("/api/swarm/brief", "/api/projects/1"),
+      BRIEF.replace("/api/swarm/brief", "/api/projects/2"),
+      ...["a", "b"].map((end) => BRIEF.replace("/api/swarm/brief", `/api/projects/${"x".repeat(500)}${end}`)),
+    ];
+    const groups = inventory(SOURCE, lines.map((text) => ({ ts: null, text })));
+    expect(groups.map((g) => g.count).sort((a, b) => b - a)).toEqual([HOLDERS.length + 1, HOLDERS.length, 1, 1, 1, 1]);
+  });
+});
+
 describe("RED CONTROLS: these lines stay unclassified", () => {
   const failed = "allocation-framework: target change record read failed, serving none:";
   for (const line of [
@@ -66,6 +105,11 @@ describe("RED CONTROLS: these lines stay unclassified", () => {
     PENDING.replace("gate=request", "gate=batch"),
     BRIEF.replace("/api/swarm/brief", "/api/swarm/sessions"),
     BRIEF.replace("/api/swarm/brief", "/api/swarm/brief/history"),
+    BRIEF.replace("/api/swarm/brief", "/api/projects/geckoterminal-throttled"),
+    BRIEF.replace("/api/swarm/brief", "/api/projects/[geckoterminal]:throttled"),
+    BRIEF.replace("/api/swarm/brief", "/api/projects/CONNECTION_CLOSED"),
+    BRIEF.replace("/api/swarm/brief", "/api/projects/CONNECT_TIMEOUT"),
+    BRIEF.replace("/api/swarm/brief", "/api/projects/source_value_versions_one_successor_idx"),
     PENDING.replace("/api/swarm/participants/pending", "/api/dashboards/list2"),
     `${failed} PostgresError: relation "allocation_target_changes" does not exist`,
     `${failed} 512 |     const err = new Error("boom");`,

@@ -26,8 +26,11 @@ import { requestWaits } from "../lib/request-waits.ts";
 export class DbSaturatedError extends Error {
   readonly code = "DB_SATURATED";
   /** `heldBy`: who held the gate's permits at the refusal, e.g. "/api/dashboards/list2 x4, background x2" (issue 1907). */
-  constructor(readonly pool: string, readonly waitMs: number, readonly heldBy?: string) {
+  declare readonly heldBy?: string;
+  constructor(readonly pool: string, readonly waitMs: number, heldBy?: string) {
     super(`database pool "${pool}" is saturated: no connection became free within ${waitMs}ms`);
+    // Not enumerable: Bun prints an error's enumerable properties as log lines of their own.
+    Object.defineProperty(this, "heldBy", { value: heldBy, enumerable: false });
     this.name = "DbSaturatedError";
   }
 }
@@ -59,7 +62,7 @@ export function createPoolGate(name: string, permits: number, waitMs: number): P
   let admitted = 0;
   let refused = 0;
   let timeouts = 0;
-  /** Permits held now, by the path of the request that took them (issue 1907). */
+  /** Permits held now, by the route of the request that took them (issue 1907). */
   const holders = new Map<string, number>();
   const queue: { grant: () => void; timer: ReturnType<typeof setTimeout> }[] = [];
 
@@ -90,7 +93,7 @@ export function createPoolGate(name: string, permits: number, waitMs: number): P
     name,
     acquire: () =>
       new Promise<() => void>((resolve, reject) => {
-        const permit = permitFor(requestWaits()?.path ?? "background");
+        const permit = permitFor(requestWaits()?.route ?? "background");
         if (active < permits) {
           active++;
           resolve(permit());
@@ -102,7 +105,7 @@ export function createPoolGate(name: string, permits: number, waitMs: number): P
             const at = queue.indexOf(entry);
             if (at >= 0) queue.splice(at, 1);
             refused++;
-            reject(new DbSaturatedError(name, waitMs, [...holders].map(([path, n]) => `${path} x${n}`).join(", ")));
+            reject(new DbSaturatedError(name, waitMs, [...holders].map(([route, n]) => `${route} x${n}`).join(", ")));
           }, waitMs),
         };
         queue.push(entry);

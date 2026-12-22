@@ -10,7 +10,7 @@
 // a GET /api/comments and a GET /api/dashboards/coins each hold a request-pool
 // connection, blocked on the lock, and the pool is full.
 //
-// The refused request's error line names those two paths (issue 1907): the
+// The refused request's error line names those two routes (issue 1907): the
 // refusals of 2026-12-15 named only their victims.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { dbFailureLogPrefix } from "../src/api/db-failure.ts";
@@ -114,9 +114,50 @@ test("with every request-pool connection held, the next DB-backed request answer
   expect((await requestPool()).in_use).toBe(0);
 }, 60_000);
 
-test("a refusal counts each path's permits, names work outside a request background, and forgets a released permit", async () => {
+test("a refusal names a holder by its route pattern, and only on the refusal's own line", async () => {
+  let releaseLock!: () => void;
+  const lockReleased = new Promise<void>((resolve) => (releaseLock = resolve));
+  let lockHeld!: () => void;
+  const lockTaken = new Promise<void>((resolve) => (lockHeld = resolve));
+  const holder = fixtureDb.begin(async (tx) => {
+    await tx`LOCK TABLE projects IN ACCESS EXCLUSIVE MODE`;
+    lockHeld();
+    await lockReleased;
+  });
+  await lockTaken;
+  const seen = api.stderr().length;
+  const slugs = ["held-slug;first", "held-slug%3Bsecond"];
+  const held = slugs.map((slug) => timed(`/api/projects/${slug}`));
+  try {
+    const deadline = Date.now() + 5_000;
+    for (;;) {
+      const [{ n }] = await fixtureDb<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%projects%'`;
+      if (n === 2) break;
+      if (Date.now() > deadline) throw new Error(`expected 2 requests blocked on the lock, saw ${n}`);
+      await Bun.sleep(25);
+    }
+    expect((await timed("/api/dashboards/coins")).status).toBe(503);
+    const line = () => api.stderr().slice(seen).split("\n").find((l) => l.startsWith("api error (503 /api/dashboards/coins) db_saturated"));
+    for (let i = 0; i < 100 && !line(); i++) await Bun.sleep(20);
+    expect(line()).toMatch(/^api error \(503 \/api\/dashboards\/coins\) db_saturated gate=request: held by \/api\/projects\/:slug x2; /);
+    // Bun prints an error's own enumerable properties on lines of their own.
+    for (let i = 0; i < 100 && !api.stderr().slice(seen).includes("waitMs:"); i++) await Bun.sleep(20);
+    const printed = api.stderr().slice(seen);
+    expect(printed).toContain("waitMs:");
+    expect(printed).not.toContain("held-slug");
+    expect(printed).not.toContain("heldBy");
+  } finally {
+    releaseLock();
+    await holder;
+  }
+  for (const response of await Promise.all(held)) expect(response.status).toBe(404);
+}, 60_000);
+
+test("a refusal counts each route's permits, names work outside a request background, and forgets a released permit", async () => {
   const gate = createPoolGate("request", 4, 0);
-  const inRequest = (path: string) => withRequestWaits({ path, limiterMs: 0, poolMs: 0 }, () => gate.acquire());
+  const inRequest = (route: string) => withRequestWaits({ route, limiterMs: 0, poolMs: 0 }, () => gate.acquire());
   const refusal = async () => dbFailureLogPrefix(503, "/api/swarm/brief", await gate.acquire().then(() => { throw new Error("expected a refusal"); }, (err: unknown) => err));
   const list = [await inRequest("/api/dashboards/list2"), await inRequest("/api/dashboards/list2")];
   const brief = await inRequest("/api/swarm/brief");

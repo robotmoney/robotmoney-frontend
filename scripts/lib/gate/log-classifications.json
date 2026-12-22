@@ -262,7 +262,7 @@
   },
   {
     "id": "external-geckoterminal",
-    "match": "geckoterminal.*(throttled|retry budget exhausted|HTTP <n> — retrying|HTTP 429)",
+    "match": "(^\\[geckoterminal\\] |(^|\\s)geckoterminal: ).*(throttled|retry budget exhausted|HTTP <n> — retrying|HTTP 429)",
     "class": "external",
     "reason": "GeckoTerminal rate limiting; the code retries, then degrades to last-persisted data."
   },
@@ -430,7 +430,7 @@
   },
   {
     "id": "known-db-connection-dropped",
-    "match": "CONNECTION_CLOSED|CONNECT_TIMEOUT|terminating connection due to administrator command|database unavailable|connect ECONNREFUSED [0-9.]+:25060",
+    "match": "^(?!api error \\(\\S+ \\S*(CONNECTION_CLOSED|CONNECT_TIMEOUT))[\\s\\S]*(CONNECTION_CLOSED|CONNECT_TIMEOUT)|terminating connection due to administrator command|database unavailable|connect ECONNREFUSED [0-9.]+:25060",
     "class": "known-issue",
     "issue": "1035",
     "fixedIn": "0.5.2",
@@ -566,7 +566,7 @@
   },
   {
     "id": "known-ledger-successor-refused-overlapping-runs",
-    "match": "source_value_versions_one_successor_idx|POST /api/analytics/source-acquisitions failed: HTTP 500",
+    "match": "^(?!api error \\(\\S+ \\S*(source_value_versions_one_successor_idx))[\\s\\S]*source_value_versions_one_successor_idx|POST /api/analytics/source-acquisitions failed: HTTP 500",
     "class": "known-issue",
     "issue": "1035",
     "fixedIn": "0.5.2",

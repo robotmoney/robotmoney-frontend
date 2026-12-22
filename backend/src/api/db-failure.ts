@@ -26,9 +26,9 @@ export function dbFailureResponse(err: unknown): Response | null {
  * longer stands in for the error on the line the log gate classifies. The
  * "api error (<status> <path>)" prefix is kept for every reader of the old line.
  *
- * A refusal by the request pool then names each request path that held a permit,
- * and how many (issue 1907): the three refusals of 2026-12-15 named only their
- * victims, so what filled the pool stayed a guess.
+ * A refusal by the request pool then names each route that held a permit, by its
+ * ROUTES pattern, and how many (issue 1907): the three refusals of 2026-12-15
+ * named only their victims, so what filled the pool stayed a guess.
  */
 export function dbFailureLogPrefix(status: number, pathname: string, err: unknown): string {
   if (err instanceof DbSaturatedError) {
