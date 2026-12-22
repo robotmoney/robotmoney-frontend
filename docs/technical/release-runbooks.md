@@ -1076,7 +1076,7 @@ platform release builds. The steps run in order:
   the control machine: the same command W10 runs on production. Nothing is cloned, installed or
   built on the stage host.
 - **W06-stage-check.** W11's live check, all of it, against the stage origin
-  (`https://stage.robotmoney-labs.dev`). It reads, as the kitchen sink's product checks do; it
+  (`publicOrigin` in `targets/stage.json`). It reads, as the kitchen sink's product checks do; it
   writes nothing to stage. On a pass the runner records it for the release commit and the bundle's
   sha256 digest (`<tag>-stage-pass.json` in its work directory) and tears the stage target down
   (`stage-target.ts down`), as the kitchen sink does after a pass. On a failure nothing has reached
