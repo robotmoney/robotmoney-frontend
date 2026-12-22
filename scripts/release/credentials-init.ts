@@ -68,7 +68,7 @@ import { homeEnvFilePath, loadEnvFile } from "../lib/env-role.ts";
 import { DEFAULT_AGENT_MODEL, familyOf, houseSeatModelProblem, resolveAgentModel } from "../lib/model-registry.ts";
 import { confirmTargetFlag, homeEnvTarget, requireConfirmTarget } from "../lib/privileged-env.ts";
 import { PRODUCTION_INSTANCE, type InstancePaths } from "../lib/smoke-state.ts";
-import { loadCredentialFile, parseCredentialFile, rosterEntries, type CredentialEntry, type CredentialFile } from "../lib/swarm/credential-file.ts";
+import { loadCredentialFile, parseCredentialFile, type CredentialEntry, type CredentialFile } from "../lib/swarm/credential-file.ts";
 import { namedTwin, openReadOnly, openReadOnlyAt, type ReadOnlySession } from "./db-read.ts";
 
 /** The in-house roster (runbook C07-env-rewrite, R6.7): who the credential file seats. */
@@ -346,7 +346,7 @@ export function buildHouseEntries(houseRows: readonly MemberRow[], seats: SeatFi
 /** PURE. The handles of a file's entries grouped by the model key they carry, one group per distinct key. */
 function modelKeyGroups(file: CredentialFile): { modelKey: string; handles: string[] }[] {
   const groups = new Map<string, string[]>();
-  for (const { name, credential } of rosterEntries(file)) groups.set(credential.modelKey, [...(groups.get(credential.modelKey) ?? []), name]);
+  for (const [handle, { modelKey }] of [...Object.entries(file.agents), ...Object.entries(file.judges)]) groups.set(modelKey, [...(groups.get(modelKey) ?? []), handle]);
   return [...groups].map(([modelKey, handles]) => ({ modelKey, handles }));
 }
 
