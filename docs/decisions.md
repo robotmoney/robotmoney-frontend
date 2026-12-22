@@ -5860,6 +5860,10 @@ Carried into the release standing runbook as rule 7 by the v0.6.1 runbook pr
    command's receipt is the record. Every other admin-route write stays
    forbidden.
 
+   **Status:** proposed. Default taken with issue 1961; the owner can reverse
+   it, and the production rebind step (`C09a-house-seats-rebind`) must then be
+   replaced before the cutover.
+
 **Why.** On 2026-10-09 an operator set the 24 h epoch duration on production by
 hand through the admin route at 16:55 UTC. The change was correct and still left
 no record a later release could read, replay on stage or roll back. The
