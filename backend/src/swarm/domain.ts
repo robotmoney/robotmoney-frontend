@@ -1698,8 +1698,8 @@ export type SubmitTakeResult =
       verified: boolean;
       revision: number;
       final: boolean;
-      /** Issue 1898: additive notices, e.g. the view fields' required-from date. */
-      warnings?: { code: string; missing: string[]; requiredFrom: string; docs: string }[];
+      /** Additive notices, e.g. that the view fields will become required (D105). */
+      warnings?: { code: string; missing: string[]; docs: string }[];
       error?: undefined;
     }
   | { ok: false; status: number; error: string; verified?: undefined };
@@ -1736,28 +1736,30 @@ export async function frameworkAsOf(h: DbHandle = sql): Promise<string> {
 }
 
 /**
- * Issue 1898: the date from which a model portfolio view must state how it was
- * built (ISO date, UTC). ONE constant, read by the submit check and the brief
- * builder. The release owner sets it at least 7 days after the release that
- * ships the warning.
+ * D105: whether a model portfolio view must state how it was built. ONE switch,
+ * read by the submit check, the warning and the brief builder. An owner
+ * decision turns it on, in a reviewed one-line change; a date never does.
  */
-export const VIEW_FIELDS_REQUIRED_FROM = "2026-12-29";
+export const VIEW_FIELDS_REQUIRED: boolean = false;
 /** Where the skill describes the five view fields. */
 export const VIEW_FIELDS_DOCS = "frontend/public/skills/swarm-onboarding/SKILL.md (view fields)";
 const VIEW_FIELDS_WARNING_CODE = "view_fields_required_from";
 
-/** A test's clock: when set, it stands in for the current UTC date. */
-let viewFieldsToday: string | null = null;
-export function setViewFieldsToday(d: string | null): void {
-  viewFieldsToday = d;
+/** Test hook: when set, it stands in for VIEW_FIELDS_REQUIRED; null restores the shipped value. */
+let viewFieldsRequiredForTest: boolean | null = null;
+export function setViewFieldsRequired(required: boolean | null): void {
+  viewFieldsRequiredForTest = required;
 }
-function utcToday(): string {
-  return viewFieldsToday ?? new Date().toISOString().slice(0, 10);
+function viewFieldsRequired(): boolean {
+  return viewFieldsRequiredForTest ?? VIEW_FIELDS_REQUIRED;
 }
 
-/** The brief's sentence naming the cutoff date. */
-export function viewFieldsDateSentence(): string {
-  return `From ${VIEW_FIELDS_REQUIRED_FROM} (UTC) a model portfolio view must state how it was built: ${TAKE_VIEW_FIELDS.join(", ")} are required. Before then a view without them is accepted with a warning.`;
+/** The brief's sentence saying whether the view fields are required. */
+export function viewFieldsSentence(): string {
+  const fields = TAKE_VIEW_FIELDS.join(", ");
+  return viewFieldsRequired()
+    ? `A model portfolio view must state how it was built: ${fields} are required. A view without them is refused.`
+    : `A model portfolio view should state how it was built: ${fields} will become required. Until then a view without them is accepted with a warning.`;
 }
 
 /**
@@ -1786,7 +1788,7 @@ export function briefTaskText(t: {
     "Start from one of the six optimizers on https://robotmoney.network/optimizers, or run your own with the analyst SDK (its newest analyst-sdk-v* release).",
     "State the optimizer, the limit, the reasons and sourced findings with the weights.",
     "Put the source and date beside every figure the brief does not carry.",
-    viewFieldsDateSentence(),
+    viewFieldsSentence(),
   ].join(" ");
 }
 
@@ -1850,7 +1852,6 @@ export async function weightsRefusal(
  */
 export async function viewRefusal(
   sub: Pick<SubmissionInput, "subjectId" | "date" | "weights" | "sessionId"> & Partial<SwarmTakeViewFields> & { profile?: SwarmTakeProfile },
-  today: string = utcToday(),
 ): Promise<{ ok: false; status: 400; error: string; code: string } | null> {
   // Issue 1914: a profile is judged by the contract's takeProfileRefusal, which
   // also refuses it on a take that does not name all five view fields.
@@ -1858,13 +1859,13 @@ export async function viewRefusal(
   if (profileRefused) return { ok: false, status: 400, error: profileRefused.error, code: profileRefused.code };
   if (sub.optimizer === undefined && sub.limitPp === undefined && sub.reasoningWeights === undefined &&
     sub.feelings === undefined && sub.findings === undefined) {
-    // Issue 1898: from the cutoff a model portfolio view must carry the fields.
-    if (today >= VIEW_FIELDS_REQUIRED_FROM && (await isModelPortfolioSubject(sub.subjectId))) {
+    // D105: once the switch is on, a model portfolio view must carry the fields.
+    if (viewFieldsRequired() && (await isModelPortfolioSubject(sub.subjectId))) {
       return {
         ok: false,
         status: 400,
         code: "view_fields_required",
-        error: `view_fields_required: from ${VIEW_FIELDS_REQUIRED_FROM} a model portfolio view must name all five of ${TAKE_VIEW_FIELDS.join(", ")}; this take omits ${TAKE_VIEW_FIELDS.join(", ")}. See ${VIEW_FIELDS_DOCS}`,
+        error: `view_fields_required: a model portfolio view must name all five of ${TAKE_VIEW_FIELDS.join(", ")}; this take names none of them. See ${VIEW_FIELDS_DOCS}`,
       };
     }
     return null;
@@ -1889,16 +1890,15 @@ async function isModelPortfolioSubject(subjectId: string): Promise<boolean> {
   return row?.recommendation_type === "bucket_weights";
 }
 
-/** Issue 1898: the warning a model portfolio view with none of the fields gets before the cutoff, or null. */
+/** The warning a model portfolio view with none of the fields gets while they are not yet required (D105), or null. */
 export async function viewFieldsWarning(
   sub: Pick<SubmissionInput, "subjectId"> & Partial<SwarmTakeViewFields>,
-  today: string = utcToday(),
-): Promise<{ code: string; missing: string[]; requiredFrom: string; docs: string } | null> {
-  if (today >= VIEW_FIELDS_REQUIRED_FROM) return null;
+): Promise<{ code: string; missing: string[]; docs: string } | null> {
+  if (viewFieldsRequired()) return null;
   const missing = TAKE_VIEW_FIELDS.filter((f) => (sub as Record<string, unknown>)[f] === undefined);
   if (missing.length !== TAKE_VIEW_FIELDS.length) return null;
   if (!(await isModelPortfolioSubject(sub.subjectId))) return null;
-  return { code: VIEW_FIELDS_WARNING_CODE, missing: [...missing], requiredFrom: VIEW_FIELDS_REQUIRED_FROM, docs: VIEW_FIELDS_DOCS };
+  return { code: VIEW_FIELDS_WARNING_CODE, missing: [...missing], docs: VIEW_FIELDS_DOCS };
 }
 
 const SUBMIT_INSERT_PROBE = {
@@ -2088,7 +2088,7 @@ interface CheckedTake {
   checks: TakeCheckOutcome[];
 }
 
-async function checkTake(token: string, sub: SubmissionInput, collectAll: boolean, today?: string): Promise<CheckedTake> {
+async function checkTake(token: string, sub: SubmissionInput, collectAll: boolean): Promise<CheckedTake> {
   const out: CheckedTake = { memberId: null, session: null, key: null, latestRevision: 0, retryOf: null, checks: [] };
   // Record one check's outcome. True when the caller must stop here: submit
   // stops at its first refusal, a dry run only where no later check can run.
@@ -2244,7 +2244,7 @@ async function checkTake(token: string, sub: SubmissionInput, collectAll: boolea
 
   // HOW THE VIEW WAS BUILT (issue 1811): checked against the session the take
   // resolved to, after its weights (the fields need them) and before the verify.
-  const viewRefused = await viewRefusal({ ...sub, sessionId: out.session ? String(out.session.id) : sub.sessionId }, today);
+  const viewRefused = await viewRefusal({ ...sub, sessionId: out.session ? String(out.session.id) : sub.sessionId });
   if (record(viewRefused
     ? { check: "view", ok: false, status: viewRefused.status, error: viewRefused.error, record: { rejectedTake: viewRefused.code } }
     : { check: "view", ok: true })) return out;
@@ -2517,8 +2517,8 @@ async function refuseAsSubmit(
  * its setup before it is seated on a session that is still collecting.
  * `setupOk` ignores the situational checks (window, roster, amendment cap).
  */
-export async function dryRunSubmission(token: string, sub: SubmissionInput, today?: string): Promise<SwarmSubmitDryRunResult> {
-  const checked = await checkTake(token, sub, true, today);
+export async function dryRunSubmission(token: string, sub: SubmissionInput): Promise<SwarmSubmitDryRunResult> {
+  const checked = await checkTake(token, sub, true);
   const checks: SwarmTakeCheck[] = [
     { check: "fields", ok: true },
     ...checked.checks.map(({ record: _record, ...check }) => check),
@@ -2544,8 +2544,8 @@ export function dryRunFieldsRefusal(error: string): SwarmSubmitDryRunResult {
   };
 }
 
-export async function submitRecommendation(token: string, sub: SubmissionInput, today?: string): Promise<SubmitTakeResult> {
-  const checked = await checkTake(token, sub, false, today);
+export async function submitRecommendation(token: string, sub: SubmissionInput): Promise<SubmitTakeResult> {
+  const checked = await checkTake(token, sub, false);
   if (checked.retryOf) return alreadySubmitted(checked.retryOf);
   const refused = checked.checks.find((c) => !c.ok);
   if (refused) return refuseAsSubmit(checked, sub, refused);
@@ -2667,7 +2667,7 @@ export async function submitRecommendation(token: string, sub: SubmissionInput, 
       return { ok: false, status: 409, error: windowClosedError };
     }
     const revision = Number(rows[0].revision);
-    const warning = await viewFieldsWarning(sub, today);
+    const warning = await viewFieldsWarning(sub);
     await on(sql, submitAudit)`INSERT INTO audit_log (actor, action, scope) VALUES (${memberId}, ${revision > 1 ? "amend_recommendation" : "submit_recommendation"}, ${sql.json({ sessionId: session.id, revision, supersedes: revision > 1 ? latestRevision : null })})`;
     return {
       ok: true,

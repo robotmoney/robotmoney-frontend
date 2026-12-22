@@ -1,7 +1,9 @@
 // prod:gate's pure decisions (scripts/prod-gate.ts). Each case is something
 // production actually did on 2026-09-24/25 that no runbook step caught.
 import { describe, expect, test } from "bun:test";
-import { evaluateCapacity, parseProdGateArgs, renderProdReport, sessionsQuery } from "../../prod-gate.ts";
+import { evaluateCapacity, parseProdGateArgs, renderProdReport, sessionGradeOptions, sessionsQuery, type ProdGateArgs } from "../../prod-gate.ts";
+import { evaluateSessions, type SessionRow } from "../../lib/gate/grade.ts";
+import type { ConveningSubject } from "../../lib/gate/subjects.ts";
 import { sessionsQuery as twinSessionsQuery, toSessionRow } from "../../twin-gate.ts";
 
 const GB = 1024 ** 3;
@@ -159,11 +161,59 @@ describe("the prod gate's sessions query", () => {
   });
 });
 
-describe("baseline liveness runs from the stack start (issue 1701)", () => {
-  test("baseline passes the stack start to evaluateSessions and post-release keeps the wall clock", async () => {
+describe("liveness follows each active subject's own epoch (issues 1701, 1911)", () => {
+  const H = 3_600_000;
+  const NOW = Date.parse("2026-12-17T01:52:00Z");
+  const args = (...argv: string[]): ProdGateArgs => {
+    const a = parseProdGateArgs(argv);
+    if ("error" in a) throw new Error(a.error);
+    return a;
+  };
+  const post = (...argv: string[]) => args("--mode", "post-release", "--release", "v0.13.1", ...argv);
+  const startedAgo = (h: number) => [{ startedAt: new Date(NOW - h * H).toISOString() }];
+  const daily = (idleH: number): ConveningSubject => ({ id: "robotmoney-allocation", epochSeconds: 86_400, judgingSeconds: 900, lastPublishedAtMs: NOW - idleH * H });
+  const open: SessionRow = { id: "s1", subject: "robotmoney-allocation", state: "collecting", outcome: null, ageMin: 780, overdueMin: -660, publishedAtMs: null, takes: 6, judged: false, receipt: false };
+  const grade = (a: ProdGateArgs, stackAgeH: number, idleH: number, rows: SessionRow[] = []) =>
+    evaluateSessions(rows, [daily(idleH)], 8, sessionGradeOptions(a, NOW, startedAgo(stackAgeH))).failures;
+
+  test("--liveness-hours has no default; given, it is read as a number", () => {
+    expect(args().livenessHours).toBeUndefined();
+    expect(post().livenessHours).toBeUndefined();
+    expect(args("--liveness-hours", "6").livenessHours).toBe(6);
+    expect(parseProdGateArgs(["--liveness-hours", "0"])).toHaveProperty("error");
+  });
+
+  test("--liveness-hours N replaces the derived limit in both modes", () => {
+    for (const mode of [args, post]) {
+      const idle = (idleH: number, ...argv: string[]) => grade(mode(...argv), 100, idleH).filter((f) => f.includes("limit"));
+      expect(idle(25)).toEqual([]);
+      expect(idle(25, "--liveness-hours", "12")).toEqual([
+        "subject robotmoney-allocation: idle for 25.0 h (limit 12 h) with no open session on schedule: its sessions have stopped"]);
+      expect(idle(30, "--liveness-hours", "48")).toEqual([]);
+      expect(idle(30).join()).toContain("limit 26.25 h");
+    }
+  });
+
+  test("a baseline passes a healthy 24 h cadence on a stack up for days, its last publish outside the 24 h window", () => {
+    expect(grade(args(), 96, 24.2, [open])).toEqual([]);
+    expect(grade(args(), 96, 24.2)).toEqual([]);
+  });
+
+  test("a baseline of a stopped subject on an old stack fails; a stack started an hour ago has time to convene", () => {
+    expect(grade(args(), 96, 30)).toEqual(["subject robotmoney-allocation: idle for 30.0 h (limit 26.25 h) with no open session on schedule: its sessions have stopped"]);
+    expect(grade(args(), 1, 30)).toEqual([]);
+  });
+
+  test("a post-release grade measures from the last publish, whenever the stack started, and needs the minimum", () => {
+    expect(grade(post(), 1, 30).join()).toContain("idle for 30.0 h");
+    expect(grade(post(), 1, 13, [open])).toEqual(["subject robotmoney-allocation: 0 published, judged, attended session(s) in the window; need 1"]);
+  });
+
+  test("the gate reads its subjects from the shared query, in both modes, never a fixed list", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync(new URL("../../prod-gate.ts", import.meta.url), "utf8");
-    expect(src).toContain("{ ...args, minSessions: 0, nowMs: Date.parse(now), livenessSinceMs: stackStartMs(containers) }");
-    expect(src).toContain("{ ...args, livenessHours: args.livenessHours, nowMs: Date.parse(now) }");
+    expect(src).not.toContain("SMOKE_SUBJECTS");
+    expect(src).toContain("dbQuery<ConveningSubjectRaw>(api, CONVENING_SUBJECTS_SQL).map(toConveningSubject)");
+    expect(src.match(/evaluateSessions\(rows, subjects, active, gradeOpts\)/g)).toHaveLength(2);
   });
 });

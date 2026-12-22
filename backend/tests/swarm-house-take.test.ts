@@ -3,8 +3,8 @@
 // scripts/tests/fixtures/house-take/constructed-draft.json is a hand-built draft
 // that satisfies the runner's eight final-gate checks. Here the gate accepts it,
 // and the API accepts its signed form with no `view_fields_required_from` warning
-// the day before the grace date and no `view_fields_required` refusal on it,
-// with `overLimit` false. Real inference is proven on the stage rehearsal.
+// while the view-fields switch is off and no `view_fields_required` refusal once
+// it is on, with `overLimit` false. Real inference is proven on the stage rehearsal.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,7 +24,6 @@ const SLEEVES = [...RECEIPT_HARD_ASSETS_BUCKET_ORDER];
 const API = "http://api:8787";
 const rid = (p: string) => `${p}_${crypto.randomUUID().slice(0, 8)}`;
 const dayOf = (d: unknown) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
-const dayBefore = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 
 const gateCtx: GateContext = {
   persona: { handle: "fixture", limitPp: 50, optimizers: ["min_variance"], params: {} },
@@ -35,16 +34,16 @@ const gateCtx: GateContext = {
   apiOrigin: API,
 };
 
-async function atDate<T>(today: string, fn: () => Promise<T>): Promise<T> {
-  ic.setViewFieldsToday(today);
+async function withRequired<T>(required: boolean, fn: () => Promise<T>): Promise<T> {
+  ic.setViewFieldsRequired(required);
   try {
     return await fn();
   } finally {
-    ic.setViewFieldsToday("2000-01-01");
+    ic.setViewFieldsRequired(false);
   }
 }
 
-async function houseTake(today: string) {
+async function houseTake(required: boolean) {
   const subjectId = rid("house");
   await ic.ensureSubject(subjectId, "house subject");
   await sql`UPDATE swarm_subjects SET recommendation_type = 'bucket_weights' WHERE id = ${subjectId}`;
@@ -60,7 +59,7 @@ async function houseTake(today: string) {
   const gate = runFinalGate(draft, gateCtx);
   const signed = { ...gate.signed, nonce: draft.nonce };
   const signature = await signMessage(canonicalizeSubmission(signed as any), privateKey);
-  const result: any = await atDate(today, () => ic.submitRecommendation(reg.token!, { ...(signed as any), signature }));
+  const result: any = await withRequired(required, () => ic.submitRecommendation(reg.token!, { ...(signed as any), signature }));
   return { gate, result, session: String(s.id), memberId: id };
 }
 
@@ -75,10 +74,8 @@ test("the constructed draft passes all eight checks and carries no optimizer par
   expect("optimizerParams" in gate.signed).toBe(false);
 });
 
-test("the API accepts it the day before the grace date with no view_fields_required_from warning, and overLimit is false", async () => {
-  const day = dayBefore(ic.VIEW_FIELDS_REQUIRED_FROM);
-  expect(day).toBe("2026-12-28");
-  const { gate, result, session, memberId } = await houseTake(day);
+test("with the view-fields switch off the API accepts it with no view_fields_required_from warning, and overLimit is false", async () => {
+  const { gate, result, session, memberId } = await houseTake(false);
   expect(gate.ok).toBe(true);
   expect(result.ok).toBe(true);
   expect(result.warnings).toBeUndefined();
@@ -89,9 +86,8 @@ test("the API accepts it the day before the grace date with no view_fields_requi
   expect(take.profile!.recheck).toEqual({ result: "agree" });
 });
 
-test("on the grace date it is accepted with no view_fields_required refusal", async () => {
-  expect(ic.VIEW_FIELDS_REQUIRED_FROM).toBe("2026-12-29");
-  const { result } = await houseTake(ic.VIEW_FIELDS_REQUIRED_FROM);
+test("with the switch on it is accepted with no view_fields_required refusal", async () => {
+  const { result } = await houseTake(true);
   expect(result.ok).toBe(true);
   expect(String(result.error ?? "")).not.toContain("view_fields_required");
   expect(result.warnings).toBeUndefined();

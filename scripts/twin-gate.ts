@@ -15,7 +15,8 @@
 // container log (participants included: a participant is a standing container).
 // No SMOKE_PROJECT, no --db, no host driver, no Docker socket, no admin token.
 //
-//   1. sessions     Every SMOKE_SUBJECTS subject has at least --min-sessions
+//   1. sessions     Every active subject (swarm_subjects.status) has at least
+//                   --min-sessions
 //                   sessions that published after the boot started (T0) with
 //                   judging outcome `judged`, an applied model/enforce
 //                   judgement, a consensus receipt and enough takes. A session
@@ -23,7 +24,9 @@
 //                   `no_consensus` is an acceptable outcome (a warning, never
 //                   counted as good). A session open more than
 //                   --stuck-after minutes past its own deadline (window close,
-//                   or judging deadline) is stuck.
+//                   or judging deadline) is stuck. An inactive subject has no
+//                   minimum; its sessions are graded all the same. No active
+//                   subject at all FAILS.
 //   2. participants At least one judge and one agent participant container is
 //                   running and has never restarted.
 //   3. judge        swarm_judge_config is `enforce`.
@@ -46,12 +49,12 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SMOKE_SUBJECTS } from "./lib/smoke-mode.ts";
 import { classify, inventory, inventoryVerdict, renderInventory, validateRules, type ClassifiedGroup, type RawLine } from "./lib/gate/log-inventory.ts";
 import { readSourceFetches, type SourceFetchRow } from "./lib/gate/log-inventory.ts";
 import { containerLogs, dbQuery, projectContainers, sh, type ContainerState } from "./lib/gate/io.ts";
 import { DEFAULT_STUCK_AFTER_MIN, evaluateContainers, evaluateJudgeConfig, evaluateParticipants, evaluateSessions, type CheckRecord, type SessionRow } from "./lib/gate/grade.ts";
 import { resolveGateStack } from "./lib/gate/stack.ts";
+import { CONVENING_SUBJECTS_SQL, toConveningSubject, type ConveningSubjectRaw } from "./lib/gate/subjects.ts";
 
 export type { CheckRecord, SessionRow } from "./lib/gate/grade.ts";
 export { evaluateSessions } from "./lib/gate/grade.ts";
@@ -383,7 +386,7 @@ async function main(): Promise<number> {
   const t0 = parsed.since ?? new Date(sh(["docker", "inspect", stack.api, "--format", "{{.State.StartedAt}}"]).out.trim()).toISOString();
   log(`instance ${stack.instance}, project ${stack.project}, T0 ${t0}`);
 
-  const subjects = SMOKE_SUBJECTS.map((s) => s.id);
+  const subjects = dbQuery<ConveningSubjectRaw>(stack.api, CONVENING_SUBJECTS_SQL).map(toConveningSubject);
   const gradeOpts = (nowMs: number) => ({ ...parsed, nowMs });
   const active = Number(dbQuery<{ n: string }>(stack.api, "SELECT count(*)::text AS n FROM swarm_members WHERE status = 'active' AND role = 'member'")[0]?.n ?? 0);
   const readRows = () => dbQuery<SessionRaw>(stack.api, sessionsQuery(t0)).map(toSessionRow);
@@ -401,7 +404,7 @@ async function main(): Promise<number> {
   const add = (id: string, title: string, failures: string[], detail: string[], warn = false) =>
     checks.push({ id, title, status: failures.length ? "FAIL" : warn ? "WARN" : "PASS", detail: [...failures, ...detail] });
 
-  add("sessions", "Every subject published a judged, attended session after T0", verdict.failures,
+  add("sessions", "Every active subject published a judged, attended session after T0", verdict.failures,
     [...verdict.warnings, `${[...verdict.goodBySubject].map(([s, n]) => `${s}: ${n} good`).join("; ")}`, `active analysts ${active}`], verdict.warnings.length > 0);
 
   const containers = projectContainers(stack.project);
@@ -478,7 +481,7 @@ async function main(): Promise<number> {
     console.error(`[${NAME}] FAIL — ${failed.length} check(s) failed. This rehearsal does NOT support the release.`);
     return 1;
   }
-  log("PASS — every subject closed a judged session this boot, no job died, no container restarted, no unclassified error.");
+  log("PASS — every active subject closed a judged session this boot, no job died, no container restarted, no unclassified error.");
   return 0;
 }
 

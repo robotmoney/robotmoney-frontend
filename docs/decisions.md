@@ -7039,7 +7039,7 @@ This amendment replaces items 2, 3, 9 and 10, and the first rejection, for the p
 <a id="d103"></a>
 ## D103 — In-house swarm seats: one identity and one Zen key per seat, constructors run by the participant (issue 1912)
 
-**Status:** proposed. Drafted by the agent from the v0.14 release spec, issue 1912, whose open questions the owner settled on 2026-12-17. Not yet shipped. **Superseded in part by [D104](#d104)** (owner, 2026-12-17): items 3 (non-Claude only), 7 (the participant runs the constructor in process), 8 ("the API contract is unchanged in this release"), 12 (honesty scores and reputation not ported) and the rejected item "porting the workbench's honesty scores and reputation weighting". Item 5's cap is sized from a measured run (D104 item 8). The rest stands. The prescriptive design is [`docs/technical/house-swarm-seats-spec.md`](technical/house-swarm-seats-spec.md). `scripts/lib/swarm/credential-file.ts`, `scripts/lib/participant-compose.ts`, `scripts/lib/model-registry.ts`, `scripts/agent/participant/take-runner.ts`, `scripts/agent/participant/take-prompt.ts`, `scripts/agent/participant/judge-client.ts`, `backend/src/swarm/domain.ts` (`IN_HOUSE_SEAT_HANDLES`, `VIEW_FIELDS_REQUIRED_FROM`), `backend/src/swarm/judge.ts` (`JUDGE_PROMPT_TEMPLATE`), `contract/src/swarm.js` (`takeViewRefusal`, `takeViewOf`), `packages/analyst-sdk/src/allocate/weighting-rules.ts`.
+**Status:** proposed. Drafted by the agent from the v0.14 release spec, issue 1912, whose open questions the owner settled on 2026-12-17. Not yet shipped. **Superseded in part by [D104](#d104)** (owner, 2026-12-17): items 3 (non-Claude only), 7 (the participant runs the constructor in process), 8 ("the API contract is unchanged in this release"), 12 (honesty scores and reputation not ported) and the rejected item "porting the workbench's honesty scores and reputation weighting". Item 5's cap is sized from a measured run (D104 item 8). The rest stands. The prescriptive design is [`docs/technical/house-swarm-seats-spec.md`](technical/house-swarm-seats-spec.md). `scripts/lib/swarm/credential-file.ts`, `scripts/lib/participant-compose.ts`, `scripts/lib/model-registry.ts`, `scripts/agent/participant/take-runner.ts`, `scripts/agent/participant/take-prompt.ts`, `scripts/agent/participant/judge-client.ts`, `backend/src/swarm/domain.ts` (`IN_HOUSE_SEAT_HANDLES`, `VIEW_FIELDS_REQUIRED`), `backend/src/swarm/judge.ts` (`JUDGE_PROMPT_TEMPLATE`), `contract/src/swarm.js` (`takeViewRefusal`, `takeViewOf`), `packages/analyst-sdk/src/allocate/weighting-rules.ts`.
 
 **Decision.**
 
@@ -7057,7 +7057,7 @@ This amendment replaces items 2, 3, 9 and 10, and the first rejection, for the p
 12. **Honesty scores and reputation are not ported.** A judge explains and never decides (D42), and the published weights stay the mean of final takes.
 13. **Refuse rather than fake.** A seat whose model call fails files nothing and is absent (D53). The one-shot take process no longer receives the signing key.
 
-**Why.** From 2026-12-29 a model portfolio take must state how it was built. Today's house analysts share one prompt on one model and name an optimizer without running one. Separate seats with separate keys, models and methods give the swarm real diversity, and a leaked seat leaks one key.
+**Why.** A model portfolio take will have to state how it was built, once the owner turns that rule on ([D105](#d105)). Today's house analysts share one prompt on one model and name an optimizer without running one. Separate seats with separate keys, models and methods give the swarm real diversity, and a leaked seat leaks one key.
 
 **Rejected.** One shared Zen key for all seats: one leak or one exhausted balance silences the roster. Zen's Claude models: they refuse or go off-format under persona prompts. Moving the optimizer check into the API in this release: it changes the contract for every member, where the house seats need it only for themselves. Porting the workbench's honesty scores and reputation weighting: they make the judge decide, against D42. Running the workbench at run time: it is an exploratory sketch with no keys, API or database.
 
@@ -7084,3 +7084,20 @@ This amendment replaces items 2, 3, 9 and 10, and the first rejection, for the p
 **Rejected.** A judge that sets weights directly: a model talked into a number is a model talked into the wrong number, and D42's ban stays. Counting only the drawn judge's scores: one judge's blind spot would decide the result. Open web research: a citation the platform cannot reach cannot be checked. Keeping the plain mean for outside members while house seats are weighted: two rules for one result.
 
 **Judge sandbox (owner, 2026-12-21, issue 1950).** A judge seat has the same sandbox and egress allowlist as an analyst. The proxy holds no judge-only rule. A judge's independence is enforced server-side.
+
+<a id="d105"></a>
+## D105 — An owner decision makes the five view fields required, never a date (issue 1958; replaces the date of issue 1898)
+
+**Status:** proposed. Drafted by the agent with issue 1958, from the owner's instruction that no date turns this rule on. `backend/src/swarm/domain.ts` (`VIEW_FIELDS_REQUIRED`, `viewRefusal`, `viewFieldsWarning`, `viewFieldsSentence`), `frontend/public/skills/swarm-onboarding/SKILL.md`, `frontend/public/views/docs/investment-swarm/participation.html`, `frontend/public/views/docs/investment-swarm/api-reference.html`.
+
+**Decision.**
+
+1. **One switch.** `VIEW_FIELDS_REQUIRED` is a boolean constant and ships `false`. The submit check, the warning and the brief's task text all read it. The passing of time never changes the rule.
+2. **Off.** A model portfolio take with none of `optimizer`, `limitPp`, `reasoningWeights`, `feelings` and `findings` is accepted with the warning `view_fields_required_from`, which holds `code`, `missing` and `docs`. The brief, the skill and the docs say the fields will become required, and name no date.
+3. **On.** The same take is refused `400 view_fields_required`, the brief says the fields are required, and no warning is sent.
+4. **Turning it on** is a one-line reviewed change that cites the owner's decision, made after operators are told. It ships in a release. There is no env key, no admin route and no database row, so D66 is not involved.
+5. **Unchanged.** A partial or malformed set is refused as before. Stored takes and stored briefs do not change.
+
+**Why.** Issue 1898 set the date as a placeholder that no owner confirmed, and it shipped in v0.13.2. Left alone it would have refused outside members who still file without the fields, before anyone told them.
+
+**Rejected.** A later date: it is still a guess that acts on its own. An env key or a database flag: the rule could then differ between instances and change with no review.

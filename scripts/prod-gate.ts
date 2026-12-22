@@ -32,8 +32,13 @@
 //                 same rules as the logs; after a release any dead job fails
 //   sessions      baseline: no session --stuck-after minutes past its own
 //                 deadline (window close or judging deadline); post-release:
-//                 every subject publishes --min-sessions judged, attended
-//                 sessions in the window, and sessions have not stopped. A
+//                 every active subject (swarm_subjects.status) publishes
+//                 --min-sessions judged, attended sessions in the window. Both
+//                 modes: every active subject still convenes. It has an open
+//                 session on schedule, or it published within its own epoch
+//                 plus its judging duration plus --stuck-after
+//                 (--liveness-hours replaces that limit), and at least one
+//                 subject is active. An inactive subject has no minimum. A
 //                 session that published unjudged (not_judged, no model
 //                 judgement, no receipt) fails; `no_consensus` is an acceptable
 //                 outcome, listed as a warning and never counted as good
@@ -46,11 +51,11 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SMOKE_SUBJECTS } from "./lib/smoke-mode.ts";
 import { classify, inventory, inventoryVerdict, renderInventory, validateRules, type ClassifiedGroup, type InventoryMode } from "./lib/gate/log-inventory.ts";
 import { readSourceFetches, type SourceFetchRow } from "./lib/gate/log-inventory.ts";
 import { containerLogs, dbQuery, projectContainers, sh, type ContainerState } from "./lib/gate/io.ts";
-import { DEFAULT_STUCK_AFTER_MIN, evaluateContainers, evaluateJudgeConfig, evaluateParticipants, evaluateSessions, logWindowStart, stackStartMs, type CheckRecord, type SessionRow } from "./lib/gate/grade.ts";
+import { DEFAULT_STUCK_AFTER_MIN, evaluateContainers, evaluateJudgeConfig, evaluateParticipants, evaluateSessions, logWindowStart, stackStartMs, type CheckRecord, type SessionGradeOptions, type SessionRow } from "./lib/gate/grade.ts";
+import { CONVENING_SUBJECTS_SQL, toConveningSubject, type ConveningSubjectRaw } from "./lib/gate/subjects.ts";
 import { resolveGateStack } from "./lib/gate/stack.ts";
 import { CLASSIFICATIONS_PATH, JUDGED_COLUMN_SQL, RECEIPT_REFUSAL_COLUMN_SQL, toSessionRow } from "./twin-gate.ts";
 
@@ -71,12 +76,12 @@ export interface ProdGateArgs {
   stuckAfterMin: number;
   /** The release being graded; a known issue fixed by no release up to it is a warning, not a failure. post-release requires it (issue 1684). */
   release?: string;
-  /** post-release: FAIL when no session has published for this many hours (sessions stopped). */
-  livenessHours: number;
+  /** Replaces every active subject's derived liveness limit. No default: without it each subject's own epoch sets the limit. */
+  livenessHours?: number;
 }
 
 export function parseProdGateArgs(argv: readonly string[]): ProdGateArgs | { error: string } {
-  const out: ProdGateArgs = { mode: "baseline", windowHours: 24, deferSessions: false, minSessions: 1, minAttendance: 0.5, stuckAfterMin: DEFAULT_STUCK_AFTER_MIN, livenessHours: 12 };
+  const out: ProdGateArgs = { mode: "baseline", windowHours: 24, deferSessions: false, minSessions: 1, minAttendance: 0.5, stuckAfterMin: DEFAULT_STUCK_AFTER_MIN };
   // `--sessions graded|deferred` is the value form of `--defer-sessions`: the
   // release run renders it from target data (`watchSessions`), so one step
   // template grades on production and defers on stage (D61 rule 2).
@@ -137,6 +142,18 @@ export function parseProdGateArgs(argv: readonly string[]): ProdGateArgs | { err
   // A post-release verdict grades the release it runs for (issue 1684): never a default the gate would grade against instead.
   if (out.mode === "post-release" && out.release === undefined) return { error: "--mode post-release needs --release vA.B.C, the release it grades (the runbook passes {release})." };
   return out;
+}
+
+/**
+ * PURE. How each mode grades the sessions: a baseline asks for no minimum, and
+ * measures idle time from the stack's start when that is later than the last
+ * publish; a post-release grade keeps the wall clock.
+ */
+export function sessionGradeOptions(args: ProdGateArgs, nowMs: number, containers: readonly { startedAt: string }[]): SessionGradeOptions {
+  const { minSessions, minAttendance, stuckAfterMin, livenessHours: limitHours } = args;
+  return args.mode === "baseline"
+    ? { minSessions: 0, minAttendance, stuckAfterMin, nowMs, liveness: { limitHours, sinceMs: stackStartMs(containers) } }
+    : { minSessions, minAttendance, stuckAfterMin, nowMs, liveness: { limitHours } };
 }
 
 /**
@@ -201,7 +218,7 @@ async function main(): Promise<number> {
   const args = parseProdGateArgs(process.argv.slice(2));
   if ("error" in args) {
     console.error(`[${NAME}] ${args.error}`);
-    console.error(`[${NAME}] usage: bun run prod:gate --mode baseline|post-release --db-capacity-gb N [--instance NAME] [--since ISO] [--defer-sessions | --sessions graded|deferred] [--window-hours H] [--report FILE.md] [--min-sessions N] [--min-attendance 0..1] [--stuck-after MIN] [--release VERSION]`);
+    console.error(`[${NAME}] usage: bun run prod:gate --mode baseline|post-release --db-capacity-gb N [--instance NAME] [--since ISO] [--defer-sessions | --sessions graded|deferred] [--window-hours H] [--report FILE.md] [--min-sessions N] [--min-attendance 0..1] [--stuck-after MIN] [--liveness-hours H] [--release VERSION]`);
     return 2;
   }
   let stack;
@@ -269,17 +286,18 @@ async function main(): Promise<number> {
   const rows: SessionRow[] = raw.map(toSessionRow);
   const [{ n: activeRaw } = { n: "0" }] = dbQuery<{ n: string }>(api, "SELECT count(*)::text AS n FROM swarm_members WHERE status = 'active' AND role = 'member'");
   const active = Number(activeRaw);
-  const subjects = SMOKE_SUBJECTS.map((s) => s.id);
+  const subjects = dbQuery<ConveningSubjectRaw>(api, CONVENING_SUBJECTS_SQL).map(toConveningSubject);
+  const gradeOpts = sessionGradeOptions(args, Date.parse(now), containers);
   if (args.mode === "post-release" && args.deferSessions) {
-    add("sessions", "Every subject published a judged, attended session in the window", "WARN",
+    add("sessions", "Every active subject published a judged, attended session in the window", "WARN",
       ["DEFERRED (--defer-sessions): the first session after the release can publish hours later; the soak grades this", `${rows.length} session(s) in or open during the window`]);
   } else if (args.mode === "post-release") {
-    const v = evaluateSessions(rows, subjects, active, { ...args, livenessHours: args.livenessHours, nowMs: Date.parse(now) });
-    add("sessions", "Every subject published a judged, attended session in the window, and sessions have not stopped", v.failures.length ? "FAIL" : v.warnings.length ? "WARN" : "PASS",
+    const v = evaluateSessions(rows, subjects, active, gradeOpts);
+    add("sessions", "Every active subject published a judged, attended session in the window, and sessions have not stopped", v.failures.length ? "FAIL" : v.warnings.length ? "WARN" : "PASS",
       [...v.failures, ...v.warnings, `${rows.filter((r) => r.state === "published").length} session(s) published in the window`, [...v.goodBySubject].map(([s, n]) => `${s}: ${n} good`).join("; "), `active analysts ${active}`]);
   } else {
-    const v = evaluateSessions(rows, subjects, active, { ...args, minSessions: 0, nowMs: Date.parse(now), livenessSinceMs: stackStartMs(containers) });
-    add("sessions", `No session is open more than ${args.stuckAfterMin} min past its own deadline, and none published unjudged`, v.failures.length ? "FAIL" : "PASS",
+    const v = evaluateSessions(rows, subjects, active, gradeOpts);
+    add("sessions", `No session is open more than ${args.stuckAfterMin} min past its own deadline, none published unjudged, and sessions have not stopped`, v.failures.length ? "FAIL" : "PASS",
       [...v.failures, `${rows.length} session(s) in or open during the window`]);
   }
 

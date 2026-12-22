@@ -112,3 +112,41 @@ describe("investment-swarm docs", () => {
     expect(flat(RUNBOOK)).toContain("Do the analysis");
   });
 });
+
+describe("the view fields will become required, on no date (issue 1958, D105)", () => {
+  const CALENDAR_DATE = /\d{4}-\d{2}-\d{2}|\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d/;
+  const problems = (passage: string) => {
+    const text = flat(passage);
+    return [
+      ...(text.includes("will become required") ? [] : ["does not say the fields will become required"]),
+      ...(/view_fields_required(?!_from)/.test(text) ? [] : ["does not name view_fields_required"]),
+      ...(CALENDAR_DATE.test(text) ? ["holds a calendar date"] : []),
+    ];
+  };
+  const PASSAGES: Record<string, string> = {
+    "the skill": section(SKILL, /^- \*\*How your view was built/m, /^- \*\*/m),
+    "participation.html": section(PARTICIPATION, /<h3 id="view-fields">/, /<h[23]/),
+    "api-reference.html, the warning": section(API, /<strong>The view-fields warning\.<\/strong>/, /<\/p>/),
+    "api-reference.html, the error row": section(API, /<code>view_fields_required: …<\/code>/, /<\/tr>/),
+  };
+
+  for (const [name, passage] of Object.entries(PASSAGES)) {
+    test(`${name} says so`, () => {
+      expect(problems(passage)).toEqual([]);
+    });
+  }
+
+  test("the skill and api-reference document the warning code", () => {
+    expect(PASSAGES["the skill"]).toContain("view_fields_required_from");
+    expect(PASSAGES["api-reference.html, the warning"]).toContain("view_fields_required_from");
+  });
+
+  test("a passage that holds a date fails", () => {
+    const good = "They will become required. Then the take is refused `400 view_fields_required`.";
+    expect(problems(good)).toEqual([]);
+    for (const date of ["2030-01-02", "2 Jan 2030", "January 2, 2030"]) {
+      expect(problems(`${good} That is on ${date}.`)).toEqual(["holds a calendar date"]);
+    }
+    expect(problems("The fields are optional; see view_fields_required_from.")).toHaveLength(2);
+  });
+});
