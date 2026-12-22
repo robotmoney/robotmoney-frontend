@@ -54,8 +54,9 @@ import {
   stackProjectName,
   stalePortEnvWarnings,
   STAGE_COMPOSE_FILE,
-  STAGE_WEB_PORT,
-  STAGE_WEB_PORT_PURPOSE,
+  STATIC_WEB_PORT,
+  STATIC_WEB_PORT_PURPOSE,
+  staticWebPort,
   type Stack,
   type StackConfig,
   type StackEvent,
@@ -157,15 +158,17 @@ if (retiredEnv) {
 // container or host port; members reach the swarm REST API on the api port.)
 //
 // THE ONE EXCEPTION: `bun run smoke -- --static-port` appends docker-compose.stage.yml,
-// which pins the api's host port (only) to 48787, the tunnel origin. It is a
+// which pins website-server's host port (only) to the instance's static web port:
+// `webPort` of scripts/release/targets/stage.json for `stage_target`, 48787 for
+// every other instance (scripts/stack/ports.ts staticWebPort). It is a
 // CLI ARGUMENT, never an env var — the same hard rule every data-path flag follows (no
 // per-property env config) — because pinning the tunnel port is a property of
 // one deliberate invocation, never of a shell that happens to have something
 // exported. It FAILS LOUDLY when the port is held rather than falling back,
-// because cloudflared routes 48787 and nothing else: a fallback would produce a
-// green boot serving a 502. Postgres stays Docker-assigned even when pinned.
+// because the public origin forwards to that port and nothing else: a fallback
+// would produce a green boot serving a 502. Postgres stays Docker-assigned even when pinned.
 // `--static-port` says what the flag DOES: it pins the web/api host port to the
-// one fixed number in the system instead of letting Docker assign one. The old
+// instance's fixed number instead of letting Docker assign one. The old
 // name, `--stage`, described an environment rather than an effect, which made it
 // read like "boot the staging environment" — it never did that; it only pinned a
 // port. `--stage` is now refused by name (smoke-db-mode.ts RETIRED_FLAGS).
@@ -209,31 +212,27 @@ for (const warning of shadowingStackEnvWarnings(process.env)) console.warn(`[smo
   if (dropped) console.warn(`[smoke] ${dropped}`);
 }
 
-if (staticPortMode) {
-  console.warn(
-    `[smoke] ############################################################\n` +
-      `[smoke] # --static-port: the web/api host port is PINNED to ${STAGE_WEB_PORT}.\n` +
-      `[smoke] # This is the ONE fixed port in the system — cloudflared routes\n` +
-      `[smoke] # stage.robotmoney-labs.dev to it and to nothing else. Only one\n` +
-      `[smoke] # stack can hold it at a time, so do not run --static-port\n` +
-      `[smoke] # alongside another pinned boot or CI's smoke. Postgres (and every\n` +
-      `[smoke] # other published port) is still DOCKER-ASSIGNED.\n` +
-      `[smoke] ############################################################`,
-  );
-}
-
 // --static-port PRE-FLIGHT. The pin lives entirely in docker-compose.stage.yml,
-// so a held 48787 would surface as compose's own bind failure — accurate but
+// so a held port would surface as compose's own bind failure — accurate but
 // opaque, and silent about WHO holds the port. This check runs BEFORE `compose
 // up` so the operator gets the actionable version: name the holder, refuse to
 // boot, exit non-zero. A diagnostic, not an allocation.
-async function stagePreflight(ownProject: string): Promise<void> {
+async function stagePreflight(ownProject: string, port: number): Promise<void> {
+  console.warn(
+    `[smoke] ############################################################\n` +
+      `[smoke] # --static-port: the web/api host port is PINNED to ${port}\n` +
+      `[smoke] # (instance ${instance.name}). The public origin forwards to it\n` +
+      `[smoke] # and to nothing else, and only one stack can hold it at a time.\n` +
+      `[smoke] # Postgres (and every other published port) is still\n` +
+      `[smoke] # DOCKER-ASSIGNED.\n` +
+      `[smoke] ############################################################`,
+  );
   // A rerun after replace resumes over this instance's own website-server (ports.ts heldOnlyByOwnInstance); any other holder refuses.
   const own = { project: ownProject, run: makeCommandRunner(process.env) };
   try {
-    await assertStageWebPortFree(STAGE_WEB_PORT, STAGE_WEB_PORT_PURPOSE, own);
-    if (heldOnlyByOwnInstance(STAGE_WEB_PORT, own)) {
-      console.error(`[smoke] :${STAGE_WEB_PORT} is held by this instance's own containers (project ${ownProject}); resuming over them`);
+    await assertStageWebPortFree(port, STATIC_WEB_PORT_PURPOSE, own);
+    if (heldOnlyByOwnInstance(port, own)) {
+      console.error(`[smoke] :${port} is held by this instance's own containers (project ${ownProject}); resuming over them`);
     }
   } catch (err) {
     if (err instanceof PortUnavailableError) {
@@ -241,7 +240,7 @@ async function stagePreflight(ownProject: string): Promise<void> {
       console.error(`[smoke] what currently holds :${err.port}:`);
       console.error(describePortHolders(err.port, makeCommandRunner(process.env)));
       console.error(
-        `[smoke] NOT falling back to another port: cloudflared routes only :${STAGE_WEB_PORT}, so a\n` +
+        `[smoke] NOT falling back to another port: the public origin forwards only to :${port}, so a\n` +
           `[smoke] fallback would boot green and serve a 502 to every visitor. Free the port\n` +
           `[smoke] (e.g. \`bun run smoke:down\` for a standing smoke) and re-run, or drop --static-port\n` +
           `[smoke] to boot on a Docker-assigned port with no tunnel.`,
@@ -386,7 +385,9 @@ const stackEnvironment = resolveStackEnvironment(process.env, { seed: instance.n
 // with no alias (refused at the top of this file).
 const project = stackProjectName("stack", stackEnvironment);
 // Here, not earlier: the pre-flight needs the project name to tell this instance's own website-server (a resume) from a conflict.
-if (staticPortMode) await stagePreflight(project);
+/** The host port `--static-port` pins for this instance; the overlay gets the same value (scripts/stack/config.ts instanceComposeEnv). */
+const pinnedWebPort = staticWebPort(instance.name);
+if (staticPortMode) await stagePreflight(project, pinnedWebPort);
 /** The pgdata volume compose creates for this instance's own postgres. */
 const instanceVolume = `${project}_pgdata`;
 
@@ -793,7 +794,7 @@ if (dataPath.kind === "ephemeral" && !reattachedVolume) {
 log(
   `instance=${instance.name} (${instance.source})  project=${project}  ` +
     `env=${stackEnvironment.class}/${stackEnvironment.hash}  ` +
-    `host ports=(assigned by Docker at start${staticPortMode ? "; web PINNED to :" + STAGE_WEB_PORT + " by --static-port" : ""})`,
+    `host ports=(assigned by Docker at start${staticPortMode ? "; web PINNED to :" + pinnedWebPort + " by --static-port" : ""})`,
 );
 log(`state: ${paths.dir}`);
 
@@ -807,13 +808,13 @@ function applyHostPorts(ports: StackHostPorts): void {
   pgPort = ports.pgPort;
   backendUrl = hostBackendUrl(webPort);
   log(
-    `host ports (Docker-assigned): api=:${apiPort} web=:${webPort}${staticPortMode ? " (web STAGE-PINNED — cloudflared origin)" : ""}  ` +
+    `host ports (Docker-assigned): api=:${apiPort} web=:${webPort}${staticPortMode ? " (web PINNED by --static-port)" : ""}  ` +
       `pg=${pgPort === null ? `${dataPath.kind.toUpperCase()} (${redactedDbUrl()}) — no container, no published port` : `:${pgPort}`}`,
   );
-  if (!staticPortMode && webPort === STAGE_WEB_PORT) {
+  if (!staticPortMode && webPort === STATIC_WEB_PORT) {
     log(
-      `WARNING: Docker assigned this NON-stage smoke the tunnel origin :${STAGE_WEB_PORT}. ` +
-        `stage.robotmoney-labs.dev will resolve to THIS stack until it is torn down.`,
+      `WARNING: Docker assigned this NON-static-port smoke the tunnel origin :${STATIC_WEB_PORT}. ` +
+        `A tunnel on this host will serve THIS stack until it is torn down.`,
     );
   }
 }

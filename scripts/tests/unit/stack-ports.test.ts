@@ -24,10 +24,12 @@ import {
   PortDiscoveryError,
   PortUnavailableError,
   stalePortEnvWarnings,
-  STAGE_WEB_PORT,
+  STATIC_WEB_PORT,
+  staticWebPort,
   type CommandResult,
 } from "../../stack/ports.ts";
-import { API_CONTAINER_PORT, portArgs, POSTGRES_CONTAINER_PORT, STAGE_COMPOSE_FILE, WEBSITE_SERVER_CONTAINER_PORT } from "../../stack/config.ts";
+import { API_CONTAINER_PORT, buildSpawnEnv, DEFAULT_STACK_DATABASE, instanceComposeEnv, portArgs, POSTGRES_CONTAINER_PORT, STAGE_COMPOSE_FILE, WEBSITE_SERVER_CONTAINER_PORT } from "../../stack/config.ts";
+import STAGE_TARGET_FILE from "../../release/targets/stage.json";
 
 const repoRoot = join(import.meta.dir, "..", "..", "..");
 
@@ -135,7 +137,7 @@ describe("parseComposePortOutput — reading back what Docker assigned", () => {
   });
 });
 
-describe("--stage — the ONE pinned port, and its pre-flight", () => {
+describe("--static-port — the ONE pinned port, and its pre-flight", () => {
   test("a FREE port passes the pre-flight silently", async () => {
     await expect(assertStageWebPortFree(await recentlyFreePort(), "test")).resolves.toBeUndefined();
   });
@@ -160,7 +162,43 @@ describe("--stage — the ONE pinned port, and its pre-flight", () => {
   });
 
   test("the default subject is the cloudflared tunnel origin", () => {
-    expect(STAGE_WEB_PORT).toBe(48787);
+    expect(STATIC_WEB_PORT).toBe(48787);
+  });
+
+  test("the port follows from the instance: stage_target pins its target file's webPort, every other instance 48787 (issue 1969)", () => {
+    expect(STAGE_TARGET_FILE.webPort).toBe(28787);
+    expect(staticWebPort("stage_target")).toBe(28787);
+    for (const other of ["rm_prod", "rm_local_abc", "stage_target_2", ""]) expect(staticWebPort(other), other).toBe(48787);
+  });
+
+  test("the pre-flight for stage_target passes while the preview holds 48787, and refuses while another project holds 28787", async () => {
+    const held = (ports: Record<number, string>) => ({
+      probe: (port: number) => Promise.resolve(!(port in ports)),
+      own: { project: "rm_smoke_stack_stage", run: (cmd: string[]) => ({ exitCode: 0, stdout: `${ports[Number(cmd[3]!.replace("publish=", ""))] ?? ""}\tweb\n`, stderr: "" }) },
+    });
+    const stage = staticWebPort("stage_target");
+    const preview = held({ 48787: "rm_smoke_stack_preview" });
+    await expect(assertStageWebPortFree(stage, "test", preview.own, preview.probe)).resolves.toBeUndefined();
+    // red control: the same host refuses an instance that pins 48787.
+    await expect(assertStageWebPortFree(staticWebPort("rm_prod"), "test", preview.own, preview.probe)).rejects.toThrow("host port 48787 is already in use");
+    const other = held({ 28787: "rm_smoke_stack_other" });
+    await expect(assertStageWebPortFree(stage, "test", other.own, other.probe)).rejects.toThrow("host port 28787 is already in use");
+    const resumed = held({ 28787: "rm_smoke_stack_stage" });
+    await expect(assertStageWebPortFree(stage, "test", resumed.own, resumed.probe)).resolves.toBeUndefined();
+  });
+
+  test("the overlay's port is what the instance computes; an exported variable of the same name never wins", () => {
+    const portOf = (name: string) => buildSpawnEnv(
+      { repoRoot, project: "p", profile: "core", composeFiles: ["docker-compose.yml", STAGE_COMPOSE_FILE], database: DEFAULT_STACK_DATABASE, environment: { class: "local", hash: "0123456789" }, instance: { name, stateDir: "/s" } },
+      { PATH: "/bin", RM_STATIC_WEB_PORT: "9999" },
+    ).RM_STATIC_WEB_PORT;
+    expect(portOf("stage_target")).toBe("28787");
+    expect(portOf("rm_prod")).toBe("48787");
+    // smoke:down and smoke:status rebuild the same value.
+    expect(instanceComposeEnv({ name: "stage_target", stateDir: "/s" }).RM_STATIC_WEB_PORT).toBe("28787");
+    expect(() => buildSpawnEnv(
+      { repoRoot, project: "p", profile: "core", composeFiles: [], database: DEFAULT_STACK_DATABASE, environment: { class: "local", hash: "0123456789" }, extraComposeEnv: { RM_STATIC_WEB_PORT: "9999" } }, {},
+    )).toThrow("RM_STATIC_WEB_PORT must not be passed");
   });
 
   test("the pre-flight RELEASES the port it probed — it is a check, not a reservation", async () => {
@@ -188,7 +226,7 @@ describe("stale WEB_PORT / POSTGRES_PORT are IGNORED, loudly", () => {
     expect(w[1]).toContain("IGNORED");
     // It must point at the remaining sanctioned mechanism, or the operator's
     // next move is to re-export the variable somewhere else.
-    for (const line of w) expect(line).toContain("--stage");
+    for (const line of w) expect(line).toContain("--static-port");
   });
 
   test("the ignored-var list is exactly the two names that used to pin a host port", () => {
@@ -277,7 +315,7 @@ describe("no host port is named anywhere except the stage overlay", () => {
   test("no fixed host port appears in the base compose file at all", () => {
     // A `HOST:CONTAINER` mapping is exactly the shape that raced the tunnel.
     expect(composeLines.filter((l) => /^\s*-\s*"\d+:\d+"/.test(l))).toEqual([]);
-    expect(compose).not.toContain(String(STAGE_WEB_PORT));
+    expect(compose).not.toContain(String(STATIC_WEB_PORT));
   });
 
   test("the container-internal api port stays the literal 8787 and is not a knob", () => {
@@ -293,7 +331,9 @@ describe("no host port is named anywhere except the stage overlay", () => {
     const portLines = stageLines.filter((l) => l.includes("ports:"));
     expect(portLines).toHaveLength(1);
     expect(portLines[0]).toContain("!override");
-    expect(portLines[0]).toContain(`"${STAGE_WEB_PORT}:${WEBSITE_SERVER_CONTAINER_PORT}"`);
+    // The host half is the instance's port, required with no default, and no fixed number is left in the file.
+    expect(portLines[0]).toMatch(new RegExp(`\\["\\$\\{RM_STATIC_WEB_PORT:\\?[^}"]+\\}:${WEBSITE_SERVER_CONTAINER_PORT}"\\]$`));
+    expect(stageLines.join("\n")).not.toMatch(/48787|28787/);
     // ...and it pins website-server ONLY (issue #892 — the tunnel serves the
     // public HTML/static/API origin, proxied through to api by
     // website-server/nginx.conf): postgres and api stay Docker-assigned under
@@ -320,6 +360,10 @@ describe("no host port is named anywhere except the stage overlay", () => {
     expect(src).not.toContain("stackPortRequests");
     // ...and it does still WARN about a stale pin, which is the loud half.
     expect(src).toContain("stalePortEnvWarnings");
+    // The one pin comes from the instance name, and the pre-flight checks that same number.
+    expect(src).toContain("const pinnedWebPort = staticWebPort(instance.name);");
+    expect(src).toContain("if (staticPortMode) await stagePreflight(project, pinnedWebPort);");
+    expect(src).not.toContain("process.env.RM_STATIC_WEB_PORT");
   });
 
   test("the pre-bind allocator is gone from the stack module, not just from its call sites", () => {

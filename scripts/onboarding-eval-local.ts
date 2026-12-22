@@ -33,7 +33,7 @@ import {
   throwawayStackDatabase,
   resolveStackEnvironment,
   stackProjectName,
-  STAGE_WEB_PORT,
+  STATIC_WEB_PORT,
 } from "./stack/index.ts";
 import { throwawayInstance } from "./lib/smoke-state.ts";
 import { readServiceToken } from "./lib/smoke-secret.ts";
@@ -175,9 +175,9 @@ const cleanup: Record<string, unknown> = {};
 try {
   const { apiPort, pgPort } = await stack.up();
   console.log(`[eval] host ports (Docker-assigned): api=${apiPort} pg=${pgPort}`);
-  if (apiPort === STAGE_WEB_PORT) {
+  if (apiPort === STATIC_WEB_PORT) {
     throw new Error(
-      `Docker published the api on ${STAGE_WEB_PORT}, the stage tunnel origin; refusing to run the eval on it.`,
+      `Docker published the api on ${STATIC_WEB_PORT}, the stage tunnel origin; refusing to run the eval on it.`,
     );
   }
   await stack.waitForHttp(`${stack.backendUrl}${ROUTES.swarm.members}`, 30_000);

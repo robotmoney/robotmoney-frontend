@@ -4,9 +4,9 @@
 // plan replays the dump's own ledger at the tag and commit production reports,
 // with no past-upgrade constant in the tool (issue 1272).
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { parseEnvFile } from "../../lib/env-role.ts";
 import {
@@ -32,11 +32,14 @@ import {
   roleShapeProblems,
   rolePasswordSql,
   STAGE_TARGET,
+  portEdit,
   upPlan,
   type StageHomeEnv,
 } from "../../release/stage-target-lib.ts";
 import { CAPTURE_CHECKOUT } from "../../release/target.ts";
 import { RELEASE_REPO_URL } from "../../release/steps.ts";
+import { forwardPort, forwardRuns, forwardSshArgv, openForward, processStart, readForward, stopForward, type OpenForwardOptions } from "../../release/stage-forward.ts";
+import { controlDown, controlForward, controlUp, pinRunningCheckoutPort, type ControlDeps } from "../../release/stage-target.ts";
 
 const VALUES: StageHomeEnv = {
   rm_app: "app-pw",
@@ -286,13 +289,15 @@ describe("the capture checkout is the release runner's, never the stage target's
   const keep = [CAPTURE_CHECKOUT.checkout];
 
   test("the stage target's folders and the capture checkout are distinct, and none holds it", () => {
-    const own = [...stageTargetDirs(), STAGE_TARGET.referenceClone, STAGE_TARGET.toolDir];
+    const own = [...stageTargetDirs(), STAGE_TARGET.toolDir];
     for (const dir of own) {
       expect(dir).not.toBe(CAPTURE_CHECKOUT.checkout);
       expect(CAPTURE_CHECKOUT.checkout.startsWith(`${dir}/`)).toBe(false);
     }
     expect(STAGE_TARGET.host).toBe(CAPTURE_CHECKOUT.host);
     expect(STAGE_TARGET.repoUrl).toBe(RELEASE_REPO_URL);
+    // The clone borrows objects from the capture checkout, the one checkout the host always has.
+    expect(STAGE_TARGET.referenceClone).toBe(CAPTURE_CHECKOUT.checkout);
   });
 
   test("down removes its own folders and refuses the capture checkout", () => {
@@ -419,5 +424,209 @@ describe("writeEnvFiles", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// ── issue 1969: the stage target's own port beside the preview stack ─────────
+
+const FIXTURES = join(import.meta.dir, "..", "fixtures", "release", "v0.13.2");
+/** v0.13.2's two files, byte for byte (`git show v0.13.2:<path>`). */
+const V0132 = { ports: readFileSync(join(FIXTURES, "ports.ts.txt"), "utf8"), overlay: readFileSync(join(FIXTURES, "docker-compose.stage.yml.txt"), "utf8") };
+const REPO = join(import.meta.dir, "..", "..", "..");
+const CURRENT = { ports: readFileSync(join(REPO, "scripts/stack/ports.ts"), "utf8"), overlay: readFileSync(join(REPO, "docker-compose.stage.yml"), "utf8") };
+const changedLines = (a: string, b: string) => b.split("\n").filter((l, i) => l !== a.split("\n")[i]);
+
+/** A git checkout holding these files, committed. */
+function checkout(files: Record<string, string>): { dir: string; git: (...args: string[]) => string; close(): void } {
+  const dir = mkdtempSync(join(tmpdir(), "rm-running-checkout-"));
+  const git = (...args: string[]) => {
+    const r = Bun.spawnSync(["git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { stdout: "pipe", stderr: "pipe" });
+    if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+    return r.stdout.toString();
+  };
+  git("init", "-q");
+  for (const [path, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), text); }
+  git("add", ".");
+  git("commit", "-q", "-m", "release");
+  return { dir, git, close: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+describe("the running checkout's web port", () => {
+  test("v0.13.2's two files: exactly the two pinned-port places change", () => {
+    const edit = portEdit(V0132, 28787);
+    if (!("kind" in edit) || edit.kind !== "edit") throw new Error("no edit");
+    expect(changedLines(V0132.ports, edit.files.ports)).toEqual(["export const STAGE_WEB_PORT = 28787;"]);
+    expect(changedLines(V0132.overlay, edit.files.overlay)).toEqual(['    ports: !override ["28787:8080"]']);
+  });
+
+  test("on a v0.13.2 checkout the edit leaves git status empty and HEAD where it was, and says what it is", () => {
+    const c = checkout({ "scripts/stack/ports.ts": V0132.ports, "docker-compose.stage.yml": V0132.overlay });
+    try {
+      const head = c.git("rev-parse", "HEAD");
+      const done = pinRunningCheckoutPort(c.dir, 28787)!;
+      expect(done).toMatchObject({ port: 28787, files: ["scripts/stack/ports.ts", "docker-compose.stage.yml"] });
+      expect(done.note).toContain("the running checkout is the previous release with one local port edit");
+      expect(done.note).toContain("the release checkout is never edited");
+      expect(readFileSync(join(c.dir, "docker-compose.stage.yml"), "utf8")).toContain('["28787:8080"]');
+      expect(readFileSync(join(c.dir, "scripts/stack/ports.ts"), "utf8")).toContain("STAGE_WEB_PORT = 28787;");
+      // The build identity adds +dirty for any line here (scripts/stack/build-identity.ts).
+      expect(c.git("status", "--porcelain")).toBe("");
+      expect(c.git("rev-parse", "HEAD")).toBe(head);
+      // red control: without skip-worktree the same edit is a dirty checkout.
+      c.git("update-index", "--no-skip-worktree", "scripts/stack/ports.ts", "docker-compose.stage.yml");
+      expect(c.git("status", "--porcelain")).not.toBe("");
+    } finally { c.close(); }
+  });
+
+  test("an unknown shape of either file refuses, and nothing is written", () => {
+    const shapes = [
+      { ...V0132, ports: V0132.ports.replace("= 48787;", "= 48788;") },
+      { ...V0132, ports: `${V0132.ports}\nexport const STAGE_WEB_PORT = 48787;\n` },
+      { ...V0132, overlay: V0132.overlay.replace('["48787:8080"]', '["48787:8080", "9:9"]') },
+      { ...V0132, overlay: `${V0132.overlay}  api:\n    ports: ["1:8787"]\n` },
+      { ports: CURRENT.ports, overlay: V0132.overlay },
+      { ports: V0132.ports, overlay: CURRENT.overlay },
+      { ports: "", overlay: "" },
+    ];
+    for (const s of shapes) expect(portEdit(s, 28787)).toHaveProperty("error");
+    const c = checkout({ "scripts/stack/ports.ts": V0132.ports, "docker-compose.stage.yml": shapes[2]!.overlay });
+    try {
+      expect(() => pinRunningCheckoutPort(c.dir, 28787)).toThrow("docker-compose.stage.yml has neither the per-instance port nor the one 48787 pin");
+      expect(readFileSync(join(c.dir, "scripts/stack/ports.ts"), "utf8")).toBe(V0132.ports);
+    } finally { c.close(); }
+  });
+
+  test("a checkout with the per-instance port is left alone; one whose own file names another port refuses", () => {
+    expect(portEdit(CURRENT, 28787)).toEqual({ kind: "own" });
+    const files = (webPort: number) => ({ "scripts/stack/ports.ts": CURRENT.ports, "docker-compose.stage.yml": CURRENT.overlay, "scripts/release/targets/stage.json": JSON.stringify({ webPort }) });
+    const same = checkout(files(28787));
+    const other = checkout(files(30000));
+    try {
+      expect(pinRunningCheckoutPort(same.dir, 28787)).toBeNull();
+      expect(readFileSync(join(same.dir, "scripts/stack/ports.ts"), "utf8")).toBe(CURRENT.ports);
+      expect(() => pinRunningCheckoutPort(other.dir, 28787)).toThrow("serves the stage target on port 30000, not 28787");
+    } finally { same.close(); other.close(); }
+  });
+
+  test("up edits the running checkout only, before anything boots, and records it in stage-target.json", () => {
+    const src = readFileSync(join(REPO, "scripts/release/stage-target.ts"), "utf8");
+    expect(src.match(/pinRunningCheckoutPort\((?!dir)[^)]*\)/g)).toEqual(["pinRunningCheckoutPort(T.runningCheckout, T.webPort)"]);
+    expect(src).toContain("runningCheckoutPortEdit: portEdited,");
+    expect(STAGE_TARGET.webPort).toBe(28787);
+  });
+});
+
+describe("the control machine's forward to the stage origin", () => {
+  const freePort = () => { const s = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = s.port; s.stop(true); return p; };
+  /** Stands in for ssh: serves the port until it is killed. */
+  const serve = (port: number) => [process.execPath, "-e", `Bun.serve({ hostname: "127.0.0.1", port: ${port}, fetch: () => new Response("stage") })`];
+  const childOf = (pid: number) => Number(readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").trim().split(" ")[0]);
+  const running = (pid: number) => { try { process.kill(pid, 0); return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return false; } };
+  const answer = (port: number) => fetch(`http://127.0.0.1:${port}/`).then((r) => r.text()).catch(() => "none");
+
+  async function withForward(body: (o: OpenForwardOptions, d: (code: number) => ControlDeps) => Promise<void>): Promise<void> {
+    const dir = mkdtempSync(join(tmpdir(), "rm-stage-forward-"));
+    const port = freePort();
+    const o: OpenForwardOptions = { file: join(dir, "stage-forward.json"), host: "stage-host", port, argv: serve(port), pauseSeconds: 1, waitMs: 20_000 };
+    try {
+      await body(o, (code) => ({ file: o.file, forward: o, remote: () => Promise.resolve(code) }));
+    } finally {
+      await stopForward(o.file);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("only a loopback origin is forwarded, same port on both ends, over a connection of its own", () => {
+    expect(forwardPort(STAGE_TARGET.publicOrigin)).toBe(STAGE_TARGET.webPort);
+    expect(forwardPort("https://stage.example.test")).toBeUndefined();
+    const argv = forwardSshArgv("h", 28787);
+    expect(argv.slice(-3)).toEqual(["-L", "127.0.0.1:28787:127.0.0.1:28787", "h"]);
+    for (const opt of ["BatchMode=yes", "ExitOnForwardFailure=yes", "ServerAliveInterval=15", "ControlPath=none"]) expect(argv).toContain(opt);
+  });
+
+  test("up opens it after success, it reconnects by itself, and down stops exactly the recorded process and its ssh", async () => {
+    await withForward(async (o, d) => {
+      const calls: string[] = [];
+      const deps: ControlDeps = { ...d(0), remote: (c, a) => { calls.push([c, ...a].join(" ")); return Promise.resolve(0); } };
+      expect(await controlUp(["--dump", "newest"], deps)).toBe(0);
+      const record = readForward(o.file)!;
+      expect(record).toMatchObject({ host: "stage-host", port: o.port });
+      expect(forwardRuns(record)).toBe(true);
+      expect(await answer(o.port)).toBe("stage");
+      // It leads its own process group, so killing the runner's step group never reaches it.
+      expect(processStart(record.pid)).toBe(record.start);
+
+      const ssh = childOf(record.pid);
+      process.kill(ssh, "SIGKILL");
+      for (let i = 0; i < 100 && (running(ssh) || (await answer(o.port)) !== "stage"); i++) await Bun.sleep(100);
+      expect(await answer(o.port)).toBe("stage");
+      const second = childOf(record.pid);
+      expect(second).not.toBe(ssh);
+
+      // A process with the very same command line is not the recorded one.
+      const bystander = Bun.spawn(["sh", "-c", 'while :; do sleep 1; done', "stage-forward"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      try {
+        expect(await controlDown([], deps)).toBe(0);
+        expect(running(record.pid)).toBe(false);
+        expect(running(second)).toBe(false);
+        expect(running(bystander.pid)).toBe(true);
+      } finally { bystander.kill("SIGKILL"); await bystander.exited; }
+      expect(existsSync(o.file)).toBe(false);
+      expect(await answer(o.port)).toBe("none");
+      expect(calls).toEqual(["up --dump newest", "down"]);
+    });
+  }, 60_000);
+
+  test("forward opens it again; a failed up opens none; a down whose host command throws still closes it", async () => {
+    await withForward(async (o, d) => {
+      expect(await controlUp([], d(1))).toBe(1);
+      expect(readForward(o.file)).toBeNull();
+      expect(await controlForward(d(0))).toBe(0);
+      const first = readForward(o.file)!;
+      expect(await controlForward(d(0))).toBe(0);
+      const second = readForward(o.file)!;
+      expect(second.pid).not.toBe(first.pid);
+      expect(running(first.pid)).toBe(false);
+      await expect(controlDown([], { ...d(0), remote: () => Promise.reject(new Error("ssh failed")) })).rejects.toThrow("ssh failed");
+      expect(running(second.pid)).toBe(false);
+      // A public origin needs none.
+      expect(await controlForward({ ...d(0), forward: undefined })).toBe(0);
+      expect(readForward(o.file)).toBeNull();
+    });
+  }, 60_000);
+
+  test("one that cannot open fails with the port, the host and ssh's own words, and leaves nothing behind", async () => {
+    await withForward(async (o) => {
+      const failing = { ...o, waitMs: 1_500, argv: ["sh", "-c", "echo 'Connection refused' >&2; exit 255"] };
+      await expect(openForward(failing)).rejects.toThrow(`the forward of 127.0.0.1:${o.port} to stage-host did not open: the site did not answer through it (Connection refused)`);
+      expect(readForward(o.file)).toBeNull();
+    });
+  }, 30_000);
+
+  test("a port another process holds refuses before the build, and another process's answer never passes for the forward", async () => {
+    await withForward(async (o, d) => {
+      const other = Bun.serve({ hostname: "127.0.0.1", port: o.port, fetch: () => new Response("not stage") });
+      try {
+        let built = false;
+        const deps: ControlDeps = { ...d(0), remote: () => { built = true; return Promise.resolve(0); } };
+        await expect(controlUp([], deps)).rejects.toThrow(`127.0.0.1:${o.port} on this machine is held by a process stage-target did not record, so it cannot forward to stage-host`);
+        expect(built).toBe(false);
+        await expect(openForward(o)).rejects.toThrow("is held by a process");
+      } finally { await other.stop(true); }
+    });
+  }, 30_000);
+
+  test("a record whose pid now belongs to another process signals nothing", async () => {
+    await withForward(async (o) => {
+      const other = Bun.spawn(["setsid", "sleep", "60"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      try {
+        writeFileSync(o.file, JSON.stringify({ host: "stage-host", port: o.port, pid: other.pid, start: "another-boot:1", openedAt: "x" }));
+        expect(await stopForward(o.file)).toContain("no longer runs; nothing signalled");
+        expect(running(other.pid)).toBe(true);
+      } finally { other.kill("SIGKILL"); await other.exited; }
+      writeFileSync(o.file, "{}");
+      expect(() => readForward(o.file)).toThrow("is not a forward record");
+      rmSync(o.file);
+    });
   });
 });

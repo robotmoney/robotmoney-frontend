@@ -26,7 +26,7 @@ import { resolveSmokeEnv } from "../../smoke.ts";
 import { COMMITTED_REGIME_CRON, COMMITTED_RESEARCH_CRON, resolveSmokeCadence } from "../../lib/smoke-cadence.ts";
 import { scenarioPlan } from "../../lib/smoke-mode.ts";
 import { instancePaths } from "../../lib/smoke-state.ts";
-import { SERVICE_BUILD_CONTEXTS, WEBSITE_IMAGE_COMPOSE_FILE } from "../../stack/config.ts";
+import { instanceComposeEnv, SERVICE_BUILD_CONTEXTS, WEBSITE_IMAGE_COMPOSE_FILE } from "../../stack/config.ts";
 import { randomBytes } from "node:crypto";
 import { planParticipants, type CredentialEntry, type CredentialFile } from "../../lib/swarm/credential-file.ts";
 import {
@@ -59,6 +59,7 @@ interface ComposeConfig {
   services: Record<string, {
     build?: { context?: string; dockerfile?: string; args?: Record<string, string | null> };
     environment?: Record<string, string | null>;
+    ports?: Array<{ target?: number; published?: string }>;
     secrets?: Array<{ source: string; target: string }>;
     volumes?: Array<{ source?: string; target?: string; read_only?: boolean }>;
     image?: string;
@@ -88,7 +89,7 @@ function baseEnv(): Record<string, string> {
     if ([
       "BASE_RPC_URL", "BASE_RPC_SOURCE", "ANALYTICS_SOURCE", "ANALYTICS_FLOOR_SEED",
       // The instance is set below for every render, never inherited.
-      "RM_INSTANCE", "RM_INSTANCE_STATE_DIR",
+      "RM_INSTANCE", "RM_INSTANCE_STATE_DIR", "RM_STATIC_WEB_PORT",
       "HTTP_FETCH_CACHE_TTL_MS", "TOKEN_PRICE_CACHE_TTL_MS",
       "ANALYTICS_TOKEN", "ANALYTICS_TOKEN_FILE_HOST", "COMPOSE_FILE", "COMPOSE_PROJECT_NAME",
       // Cadence knobs (issue #371): only resolveSmokeEnv's stage path may set
@@ -127,6 +128,8 @@ function baseEnv(): Record<string, string> {
   // mount interpolate (criteria 40, 113).
   env.RM_INSTANCE = INSTANCE;
   env.RM_INSTANCE_STATE_DIR = INSTANCE_DIR;
+  // Required by the stage overlay alone (issue 1969): the static web port the instance pins.
+  env.RM_STATIC_WEB_PORT = "48787";
   return env;
 }
 
@@ -256,7 +259,12 @@ interface RenderArgs {
 // The INPUT knobs are duplicated here on purpose: the values a case asserts on
 // stay written out in the case itself, so mutating an expected value still
 // turns that case red.
+/** The stage overlay as `--static-port --instance <name>` renders it: the values are the stack's own (instanceComposeEnv). */
+const staticPortKnobs = (instance: string) => instanceComposeEnv({ name: instance, stateDir: INSTANCE_DIR });
+
 const PREWARM: readonly RenderArgs[] = [
+  // "--static-port publishes website-server on the instance's port only" (issue 1969).
+  ...["stage_target", "rm_prod"].map((instance): RenderArgs => ({ knobs: staticPortKnobs(instance), files: STAGE_COMPOSE_FILES })),
   ...ALL_COMPOSITIONS.flatMap((files): RenderArgs[] => [
     // "AUM producer revision reaches every backend image build", explicit.
     { knobs: { AUM_PRODUCER_REVISION: "git-fixture-abc123" }, files },
@@ -384,6 +392,17 @@ const HTTP_CACHE_CONSUMERS = [...RPC_CONSUMERS, "analytics-producer"] as const;
 // build args must reach it) while reading none of that image's data-path
 // configuration.
 const BACKEND_IMAGE_BUILDS = [...RPC_CONSUMERS, "system-scheduler", "analytics-producer"] as const;
+
+describe("--static-port publishes website-server on the instance's port only (issue 1969)", () => {
+  for (const [instance, port] of [["stage_target", "28787"], ["rm_prod", "48787"]] as const) {
+    test(`--instance ${instance}: one website-server mapping, on ${port}, and no other fixed port in the stack`, () => {
+      const services = composeConfig(staticPortKnobs(instance), STAGE_COMPOSE_FILES).services ?? {};
+      expect((services["website-server"]!.ports ?? []).map((p) => [p.target, p.published])).toEqual([[8080, port]]);
+      const fixed = Object.entries(services).flatMap(([name, s]) => (s.ports ?? []).filter((p) => p.published).map(() => name));
+      expect(fixed).toEqual(["website-server"]);
+    });
+  }
+});
 
 describe("AUM producer revision reaches every backend image build", () => {
   // The same three file lists PREWARM renders — shared so a case can never ask

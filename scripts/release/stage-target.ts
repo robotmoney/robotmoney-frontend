@@ -1,22 +1,32 @@
 #!/usr/bin/env bun
-// The stage target: a production-shaped target on stage-2 for unmodified
+// The stage target: a production-shaped target on the stage host for unmodified
 // rehearsals (D61 rule 2, docs/runbooks/stage-target.md).
 //
 //   bun scripts/release/stage-target.ts dump      (Q02-dump: reuse the newest dump at most 24 h old, else capture one from production's read replica)
-//   bun scripts/release/stage-target.ts up --dump <dir on stage-2 | newest> [--replace] [--connection-limits <max>/<su>/<reserved>]
+//   bun scripts/release/stage-target.ts up --dump <dir on the stage host | newest> [--replace] [--connection-limits <max>/<su>/<reserved>]
 //   bun scripts/release/stage-target.ts status
 //   bun scripts/release/stage-target.ts down
+//   bun scripts/release/stage-target.ts forward   (open the control machine's forward to the stage origin again)
 //   bun scripts/release/stage-target.ts doadmin   (stage only: a fresh doadmin password on stdout, for a pipe)
 //
 // Run from the CONTROL machine. It bundles itself, copies the bundle to the
 // stage host and runs it there over ssh with stdin closed (`remote <command>`).
+// The host is `host` in targets/stage.json and nowhere else (issue 1969). It
+// also runs the preview stack: everything here goes by this instance's own
+// compose project, labels and names, and touches nothing of another project.
+//
+// The stage origin is a loopback port. After `up` succeeds the control machine
+// opens a detached ssh forward to it (./stage-forward.ts); `down` closes it.
+//
 // Every secret is generated and written on the host: no password crosses ssh,
 // appears in a process argument or reaches this terminal.
 //
 // What `up` builds, in order. It holds no past-upgrade fact (issue 1272):
 // the tag and commit come from production's /api/version, the ledger from the
 // dump itself, and the running checkout is whatever production runs.
-//   1. the running checkout, at the tag production reports (else its commit);
+//   1. the running checkout, at the tag production reports (else its commit).
+//      A release that only knows port 48787 gets one local port edit there
+//      (pinRunningCheckoutPort); the release checkout is never edited;
 //   2. `$HOME` for the target, with a self-signed TLS certificate;
 //   3. a long-lived Postgres 18 container over TLS on a fixed port, its data in
 //      a named volume, with production's max_connections and reserved
@@ -57,6 +67,7 @@ import { POSTGRES_IMAGE } from "../lib/postgres-image.ts";
 import { resolveBackupFiles, restorePipelineArgv, SHM_FLAGS } from "../lib/restore-container.ts";
 import { instanceStackProject } from "../lib/smoke-state.ts";
 import { repoMigrations } from "./ledger.ts";
+import { assertForwardable, forwardFile, forwardPort, forwardRuns, openForward, readForward, stopForward, type OpenForwardOptions } from "./stage-forward.ts";
 import { CAPTURE_CHECKOUT } from "./target.ts";
 import {
   ACL_EXPORT_SQL,
@@ -86,6 +97,8 @@ import {
   parseKeyValues,
   parseRunningVersion,
   pgHbaConf,
+  portEdit,
+  PORT_FILES,
   STAGE_HOME_ENV_KEYS,
   removalRefusal,
   replayMigrationScript,
@@ -238,6 +251,37 @@ function cloneAt(dir: string, ref: string): void {
   }
   must(["git", "-C", dir, "fetch", "--quiet", "--tags", "origin"], "git fetch --tags");
   must(["git", "-C", dir, "-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", ref], `git checkout ${ref}`);
+}
+
+/**
+ * Give the running checkout the stage target's web port when its release only
+ * knows 48787 (portEdit). THE RUNNING CHECKOUT IS THEN THE PREVIOUS RELEASE
+ * WITH ONE LOCAL PORT EDIT, in two files. git is told to skip the two files, so
+ * the build identity still names production's commit and tag with no `+dirty`
+ * (Q05-scope reads them from /api/version). That hides the edit from git, so it
+ * is logged here and recorded in stage-target.json. The release checkout, the
+ * code under test, never passes through here. Returns the record, or null when
+ * the checkout has the per-instance port and was left alone.
+ */
+export function pinRunningCheckoutPort(dir: string, port: number): { port: number; files: string[]; note: string } | null {
+  const paths = { ports: join(dir, PORT_FILES.ports), overlay: join(dir, PORT_FILES.overlay) };
+  const edit = portEdit({ ports: readFileSync(paths.ports, "utf8"), overlay: readFileSync(paths.overlay, "utf8") }, port);
+  if ("error" in edit) throw new Refusal(edit.error);
+  if (edit.kind === "own") {
+    const own = (JSON.parse(readFileSync(join(dir, "scripts/release/targets/stage.json"), "utf8")) as { webPort?: number }).webPort;
+    if (own !== port) throw new Refusal(`the running checkout serves the stage target on port ${own ?? "48787"}, not ${port}: production must first run a release whose targets/stage.json names webPort ${port}`);
+    log(`the running checkout has the per-instance port ${port}; it is left unedited`);
+    return null;
+  }
+  const files = [PORT_FILES.ports, PORT_FILES.overlay];
+  must(["git", "-C", dir, "update-index", "--skip-worktree", ...files], "git update-index --skip-worktree");
+  writeFileSync(paths.ports, edit.files.ports);
+  writeFileSync(paths.overlay, edit.files.overlay);
+  const status = must(["git", "-C", dir, "status", "--porcelain"], "git status").trim();
+  if (status !== "") throw new Error(`the running checkout is not clean after the port edit, so its build identity would read +dirty: ${status}`);
+  const note = `the running checkout is the previous release with one local port edit: 48787 became ${port} in ${files.join(" and ")}, hidden from git status with skip-worktree; the release checkout is never edited`;
+  log(note);
+  return { port, files, note };
 }
 
 /** What production runs, from its /api/version: the commit the dump's world is at, and the tag the boot carried. */
@@ -605,6 +649,7 @@ async function remoteUp(args: string[]): Promise<number> {
   cloneAt(T.runningCheckout, running.tag ?? running.commit);
   const head = run(["git", "-C", T.runningCheckout, "rev-parse", "HEAD"]).stdout.trim();
   if (head !== running.commit) throw new Error(`the running checkout is at ${head}, but production's ${running.tag ?? "commit"} is ${running.commit}`);
+  const portEdited = pinRunningCheckoutPort(T.runningCheckout, T.webPort);
   await bunInstall(T.runningCheckout, [".", "backend"]);
 
   const { passwords, plan } = await buildDatabase(backup, running, limits);
@@ -620,6 +665,7 @@ async function remoteUp(args: string[]): Promise<number> {
     dump: dumpDir,
     stamp: backup.stamp,
     running: { commit: running.commit, tag: running.tag, ref: plan.ref },
+    runningCheckoutPortEdit: portEdited,
     ledger: plan.replay.length,
     pg: `${T.pgContainer} ${POSTGRES_IMAGE} ${T.pgBindHost}:${T.pgPort}/${T.database}`,
     connectionLimits: limits,
@@ -794,7 +840,53 @@ async function control(command: string, args: string[]): Promise<number> {
   return await p.exited;
 }
 
-const USAGE = `usage: bun scripts/release/stage-target.ts dump | up --dump <dir on ${T.host} | newest> [--replace] [--connection-limits <max>/<su>/<reserved>] | status | down | doadmin`;
+/** What the control machine's half needs. The tests give their own host command and forward. */
+export interface ControlDeps {
+  readonly remote: (command: string, args: string[]) => Promise<number>;
+  /** The forward to the stage origin, or undefined when `publicOrigin` is a public name. */
+  readonly forward: OpenForwardOptions | undefined;
+  /** Where the forward is recorded: `down` closes a recorded one even after `publicOrigin` became a public name. */
+  readonly file: string;
+}
+
+function controlDeps(): ControlDeps {
+  const port = forwardPort(T.publicOrigin);
+  return { remote: control, file: forwardFile(), forward: port === undefined ? undefined : { file: forwardFile(), host: T.host, port } };
+}
+
+export async function controlForward(d: ControlDeps): Promise<number> {
+  if (d.forward === undefined) {
+    log(`the stage origin ${T.publicOrigin} is not on loopback: no forward is needed`);
+    return 0;
+  }
+  const f = await openForward(d.forward);
+  log(`the stage origin answers on this machine's 127.0.0.1:${f.port} through a forward to ${f.host} (pid ${f.pid}); it reconnects by itself, and \`down\` closes it`);
+  return 0;
+}
+
+export async function controlUp(args: string[], d: ControlDeps): Promise<number> {
+  // Before the long build, not after it: a held port would leave a stage nothing here can read.
+  if (d.forward !== undefined) await assertForwardable(d.file, d.forward.host, d.forward.port);
+  const code = await d.remote("up", args);
+  return code === 0 ? await controlForward(d) : code;
+}
+
+export async function controlDown(args: string[], d: ControlDeps): Promise<number> {
+  try {
+    return await d.remote("down", args);
+  } finally {
+    log(await stopForward(d.file));
+  }
+}
+
+async function controlStatus(d: ControlDeps): Promise<number> {
+  const code = await d.remote("status", []);
+  const f = readForward(d.file);
+  line("origin", `${T.publicOrigin}${d.forward === undefined ? "" : f !== null && forwardRuns(f) ? `, forwarded here (pid ${f.pid})` : ", no forward on this machine: `stage-target forward` opens it"}`);
+  return code;
+}
+
+const USAGE = `usage: bun scripts/release/stage-target.ts dump | up --dump <dir on ${T.host} | newest> [--replace] [--connection-limits <max>/<su>/<reserved>] | status | down | forward | doadmin`;
 
 async function main(argv: string[]): Promise<number> {
   const [first, ...rest] = argv;
@@ -809,7 +901,11 @@ async function main(argv: string[]): Promise<number> {
       console.error(USAGE);
       return 2;
     }
-    if (first === "dump" || first === "up" || first === "down" || first === "status" || first === "doadmin") return await control(first, rest);
+    if (first === "forward") return await controlForward(controlDeps());
+    if (first === "up") return await controlUp(rest, controlDeps());
+    if (first === "down") return await controlDown(rest, controlDeps());
+    if (first === "status") return await controlStatus(controlDeps());
+    if (first === "dump" || first === "doadmin") return await control(first, rest);
     console.error(USAGE);
     return 2;
   } catch (e) {

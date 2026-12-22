@@ -192,6 +192,7 @@ function baseEnv(): Record<string, string> {
   env.RM_STACK_ENV_HASH = "nodbcred000";
   // Required, with no fallback, by docker-compose.yml.
   env.RM_INSTANCE = "rm_local_nodbcred";
+  env.RM_STATIC_WEB_PORT = "48787"; // the stage overlay requires it
   env.RM_INSTANCE_STATE_DIR = INSTANCE_PATHS.dir;
   env.WEB_PORT = "18788";
   env.POSTGRES_PORT = "15433";
