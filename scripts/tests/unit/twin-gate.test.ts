@@ -2,7 +2,9 @@
 // passed while production could not close a session; each case below is a way
 // that happened or could have.
 import { describe, expect, test } from "bun:test";
-import { classifyLog, normalizeLogLine, parseGateArgs, renderReport, scanLog, sessionsQuery, toSessionRow, type GateReport } from "../../twin-gate.ts";
+import { readFileSync } from "node:fs";
+import type { ConveningSubject } from "../../lib/gate/subjects.ts";
+import { classifyLog, evaluateSessions, normalizeLogLine, parseGateArgs, renderReport, scanLog, sessionsQuery, toSessionRow, type GateReport, type SessionRow } from "../../twin-gate.ts";
 
 describe("classifyLog", () => {
   test("fatal patterns fail, warnings are only counted", () => {
@@ -52,6 +54,37 @@ describe("parseGateArgs", () => {
     expect((parseGateArgs(["--sessions", "2"]) as { totalSessions?: number }).totalSessions).toBe(2);
     expect(parseGateArgs(["--report", "/tmp/r.txt"])).toHaveProperty("error");
     expect(parseGateArgs(["--report", "/tmp/r.md"])).toMatchObject({ report: "/tmp/r.md" });
+  });
+});
+
+describe("coverage by the active subjects (issue 1911)", () => {
+  const active: ConveningSubject[] = [{ id: "robotmoney-allocation", epochSeconds: 900, judgingSeconds: 60, lastPublishedAtMs: null }];
+  const good = (id: string, subject: string): SessionRow => ({ id, subject, state: "published", outcome: "judged", ageMin: 20, publishedAtMs: 1, takes: 8, judged: true, receipt: true });
+  const grade = (rows: SessionRow[], subjects: ConveningSubject[], ...argv: string[]) => {
+    const a = parseGateArgs(argv);
+    if ("error" in a) throw new Error(a.error);
+    return evaluateSessions(rows, subjects, 8, { ...a, nowMs: Date.now() }).failures;
+  };
+
+  test("each active subject needs a good session and an inactive one needs none; there is no liveness limit", () => {
+    expect(grade([good("1", "robotmoney-allocation")], active)).toEqual([]);
+    expect(grade([good("1", "woon")], active)).toEqual(["subject robotmoney-allocation: 0 published, judged, attended session(s) in the window; need 1"]);
+  });
+
+  test("--min-sessions 2 holds for the active subject, not for an inactive one that published once", () => {
+    const rows = [good("1", "robotmoney-allocation"), good("2", "woon")];
+    expect(grade(rows, active, "--min-sessions", "2")).toEqual(["subject robotmoney-allocation: 1 published, judged, attended session(s) in the window; need 2"]);
+    expect(grade([...rows, good("3", "robotmoney-allocation")], active, "--min-sessions", "2")).toEqual([]);
+  });
+
+  test("no active subject fails", () => {
+    expect(grade([good("1", "woon")], [])).toEqual(["no active subject in swarm_subjects: no session can convene"]);
+  });
+
+  test("the gate reads its subjects from the shared query, never a fixed list", () => {
+    const src = readFileSync(new URL("../../twin-gate.ts", import.meta.url), "utf8");
+    expect(src).not.toContain("SMOKE_SUBJECTS");
+    expect(src).toContain("dbQuery<ConveningSubjectRaw>(stack.api, CONVENING_SUBJECTS_SQL).map(toConveningSubject)");
   });
 });
 
