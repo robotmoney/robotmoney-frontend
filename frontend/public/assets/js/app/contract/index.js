@@ -15,4 +15,4 @@ export {
 // not copy that file. A fallback only: the apply page reads rosterCap and
 // seatsFilled from the members API (#236) and uses this when a response lacks
 // them, as the local preview's goldens do.
-export const SWARM_ROSTER_CAP = 20;
+export const SWARM_ROSTER_CAP = 32;

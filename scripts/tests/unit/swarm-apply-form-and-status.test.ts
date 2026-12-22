@@ -134,7 +134,7 @@ describe("seatsFrom: the apply page's seat count follows the members API (RM-126
 
   test("the frontend's mirrored cap equals the contract's", () => {
     expect(MIRRORED_CAP).toBe(SWARM_ROSTER_CAP);
-    expect(SWARM_ROSTER_CAP).toBe(20);
+    expect(SWARM_ROSTER_CAP).toBe(32);
   });
 });
 
