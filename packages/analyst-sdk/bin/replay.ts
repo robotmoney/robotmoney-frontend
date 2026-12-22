@@ -12,6 +12,12 @@
 //   --json             print the result as one JSON object.
 //   --included <list>  the panels the composite averages (default: the version's published panels).
 //   --version <tag>    replay under this version, not the run's label.
+//   --recheck          the regime recheck of issue 1914: print ONE record, `{"result":"agree"}`, a
+//                      `differ` with each field and both values, or a `not_rechecked` with its reason,
+//                      and exit 0 whatever it says (a recheck never stops a take). Needs --regime-day
+//                      (the session's regime day) and names the run by --run (a run key) or --run-id
+//                      (the ledger id `latest.run.runId` of GET /api/dashboards/optimizers serves);
+//                      with neither it is `not_rechecked`.
 //
 // Exit status: 0 when the rows are equal; 1 when they differ, a side is
 // missing, a payload hash does not match, the label is one this SDK does not
@@ -20,10 +26,11 @@
 import { ALL_PANELS, type Panel } from "../src/analyze/indicators.ts";
 import { REGIME_VERSIONS, isRegimeVersion } from "../src/analyze/regime-versions.ts";
 import { replayRun, UnknownRunError, type ReplayOptions, type ReplayResult } from "../src/replay/replay.ts";
+import { recheckRegime } from "../src/replay/recheck.ts";
 import { parseArgs, resolveFromCaller, UsageError } from "./args.ts";
 import { openBackupsDir } from "./backups-dir.ts";
 
-const USAGE = "usage: bun run replay --archive <local copy dir> --run <run_key> [--print-row] [--json] [--included macro,onchain] [--version <tag>]";
+const USAGE = "usage: bun run replay --archive <local copy dir> --run <run_key> [--print-row] [--json] [--included macro,onchain] [--version <tag>]\n       bun run replay --archive <local copy dir> --recheck --regime-day <YYYY-MM-DD> [--run <run_key> | --run-id <ledger id>]";
 
 function fail(e: unknown, code: number): never {
   console.error(`${(e as Error).name}: ${(e as Error).message}`);
@@ -42,9 +49,17 @@ function panelsOf(text: string): Panel[] {
 let args;
 const opts: ReplayOptions = {};
 try {
-  args = parseArgs(process.argv.slice(2), { flags: ["--print-row", "--json"], values: ["--archive", "--run", "--included", "--version"], maxPositionals: 0 });
+  args = parseArgs(process.argv.slice(2), { flags: ["--print-row", "--json", "--recheck"], values: ["--archive", "--run", "--run-id", "--regime-day", "--included", "--version"], maxPositionals: 0 });
   if (!args.values.has("--archive")) throw new UsageError("--archive is required");
-  if (!args.values.has("--run")) throw new UsageError("--run is required");
+  if (args.flags.has("--recheck")) {
+    const day = args.values.get("--regime-day");
+    if (day === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new UsageError("--recheck needs --regime-day YYYY-MM-DD");
+    for (const other of ["--print-row", "--json"]) if (args.flags.has(other)) throw new UsageError(`--recheck prints its own record; it does not take ${other}`);
+    if (args.values.has("--run") && args.values.has("--run-id")) throw new UsageError("give --run or --run-id, not both");
+  } else {
+    if (!args.values.has("--run")) throw new UsageError("--run is required");
+    for (const only of ["--run-id", "--regime-day"]) if (args.values.has(only)) throw new UsageError(`${only} is for --recheck`);
+  }
   const included = args.values.get("--included");
   if (included !== undefined) opts.included = panelsOf(included);
   const version = args.values.get("--version");
@@ -54,6 +69,13 @@ try {
   }
 } catch (e) {
   fail(e, 2);
+}
+
+if (args.flags.has("--recheck")) {
+  const root = resolveFromCaller(args.values.get("--archive")!, "replay");
+  const recheck = recheckRegime(() => openBackupsDir(root), { runKey: args.values.get("--run") ?? null, runId: args.values.get("--run-id") ?? null }, args.values.get("--regime-day")!);
+  console.log(JSON.stringify(recheck));
+  process.exit(0);
 }
 
 const runKey = args.values.get("--run")!;

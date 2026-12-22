@@ -1,4 +1,4 @@
-import type { SwarmBucketWeight, SwarmTakeViewFields } from "./swarm";
+import type { SwarmBucketWeight, SwarmTakeProfile, SwarmTakeViewFields } from "./swarm";
 export * from "./comments";
 export * from "./regime";
 export * from "./dashboards";
@@ -19,7 +19,7 @@ export function canonicalizeSubmission(s: {
   // byte-identical to every submission signed before this field existed.
   reportSnapshotId?: string;
   weights?: SwarmBucketWeight[];
-} & Partial<SwarmTakeViewFields>): string;
+} & Partial<SwarmTakeViewFields> & { profile?: SwarmTakeProfile }): string;
 export function canonicalizeClaimChallenge(challenge: {
   memberId: string;
   challenge: string;

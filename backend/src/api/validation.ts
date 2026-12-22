@@ -2,7 +2,7 @@ import type { ApplyInput, MemberProfilePatch, SubmissionInput } from "../swarm/d
 // Type-only (erased at runtime, no cycle): the admin patch shape is owned by
 // the domain module that writes it, the same way MemberProfilePatch is.
 import type { MemberAdminPatch } from "../swarm/admin.ts";
-import { RECEIPT_CANONICAL_BUCKET_ORDER, RECEIPT_HARD_ASSETS_BUCKET_ORDER, STANCES, TAKE_VIEW_FIELDS, type canonicalizeSubmission, type SwarmTakeViewFields } from "@robotmoney/contract";
+import { RECEIPT_CANONICAL_BUCKET_ORDER, RECEIPT_HARD_ASSETS_BUCKET_ORDER, STANCES, TAKE_VIEW_FIELDS, type canonicalizeSubmission, type SwarmTakeProfile, type SwarmTakeViewFields } from "@robotmoney/contract";
 // Runtime (not type-only) and safe: signing.ts imports nothing from this
 // module — its only import is @robotmoney/contract — so there is no cycle.
 import { isRegistrablePublicKey, PUBLIC_KEY_REFUSAL } from "../lib/signing.ts";
@@ -25,6 +25,8 @@ const SIGNING_KEYS = new Set([
   "reportSnapshotId",
   "weights",
   ...TAKE_VIEW_FIELDS,
+  // Issue 1914 (take schema 2.2): the optional signed profile block.
+  "profile",
   "sessionId",
   // Accepted and dropped (issue 1913): the usage record is never signed.
   "usage",
@@ -42,6 +44,7 @@ const SUBMISSION_KEYS = new Set([
   "reportSnapshotId",
   "weights",
   ...TAKE_VIEW_FIELDS,
+  "profile",
   "sessionId",
   "signature",
   // The unsigned usage record beside the signed take (issue 1913, D55 (3)).
@@ -179,10 +182,12 @@ export function parseOptionalWeights(body: JsonObject): WeightsParse {
 // session (its sleeves, its brief's regime label), so it runs one layer up
 // (swarm/domain.ts viewRefusal) as the dry run's own `view` check, on submit,
 // the dry run and the signing payload alike.
-function viewFieldsAsSent(body: JsonObject): Partial<SwarmTakeViewFields> {
+function viewFieldsAsSent(body: JsonObject): Partial<SwarmTakeViewFields> & { profile?: SwarmTakeProfile } {
   const out: Record<string, unknown> = {};
   for (const f of TAKE_VIEW_FIELDS) if (body[f] !== undefined) out[f] = body[f];
-  return out as Partial<SwarmTakeViewFields>;
+  // Issue 1914: the profile passes through as sent; takeProfileRefusal judges it.
+  if (body.profile !== undefined) out.profile = body.profile;
+  return out as Partial<SwarmTakeViewFields> & { profile?: SwarmTakeProfile };
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

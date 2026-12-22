@@ -47,7 +47,7 @@ import { ROUTES } from "@robotmoney/contract";
 import type { ParticipantKind, ReconciliationPlan, RosterEntry, RunningParticipant } from "./swarm/credential-file.ts";
 import { isDbCredentialKey, looksLikeConnectionString } from "./db-credential-keys.ts";
 import { JUDGE_CLIENT_ENV } from "../agent/participant/judge-client.ts";
-import { INFERENCE_KEY_ENV, INFERENCE_URL_ENV, INFERENCE_WIRE_ID_ENV, SKILLS_PATH_ENV, TAKE_COMMAND_ENV } from "../agent/participant/take-runner.ts";
+import { ARCHIVE_PATH_ENV, INFERENCE_KEY_ENV, INFERENCE_URL_ENV, INFERENCE_WIRE_ID_ENV, SKILLS_PATH_ENV, TAKE_COMMAND_ENV } from "../agent/participant/take-runner.ts";
 import { HARNESS_SKILLS } from "../agent/participant/agent-harness.ts";
 import { loadPersona, runsHarness, type HousePersona } from "../agent/participant/personas.ts";
 import { EGRESS_HEALTH_PATH } from "../agent/participant/egress-proxy.ts";
@@ -114,6 +114,13 @@ export const EGRESS_PROXY_PORT = 3128;
 export const HOUSE_EGRESS_NETWORK = "house-egress";
 /** Where a harness seat's skills are mounted inside its container. */
 export const SKILLS_MOUNT = "/skills";
+/**
+ * Where a house analyst keeps its local copy of the public archive (issue 1914,
+ * spec section 5.1): a named volume of its own, outside every take workspace.
+ * The participant (root) refreshes it before each take; a run starts as the
+ * image's unprivileged user, which can read the copy and not write it.
+ */
+export const ARCHIVE_MOUNT = "/var/lib/rm/archive";
 
 /**
  * A house seat is an entry that names a persona (issue 1913). It sits on the
@@ -154,7 +161,7 @@ export interface ParticipantService {
   /** A house seat: the internal network only. The egress proxy: both. */
   networks?: string[];
   /** A harness seat's skill directories, bind-mounted read-only. */
-  volumes?: Array<{ type: "bind"; source: string; target: string; read_only: true }>;
+  volumes?: Array<{ type: "bind"; source: string; target: string; read_only: true } | { type: "volume"; source: string; target: string }>;
 }
 
 /** An entry the renderer did not render, and why (the family spread of D104 item 8). */
@@ -167,7 +174,7 @@ export interface RefusedParticipant {
 /** The renderer's output: the compose overlay and the env file each service reads. */
 export interface RenderedParticipants {
   /** `{ services: { <name>: … } }`, ready to be written as the participants overlay. */
-  readonly compose: { services: Record<string, ParticipantService>; networks?: Record<string, { internal: true }> };
+  readonly compose: { services: Record<string, ParticipantService>; networks?: Record<string, { internal: true }>; volumes?: Record<string, Record<string, never>> };
   /** Entries that break a roster rule: not rendered, each named with its reason. */
   readonly refused: readonly RefusedParticipant[];
   /** Services that are not participants but must be up for them (the egress proxy). */
@@ -220,6 +227,8 @@ export function participantEnv(entry: RosterEntry, options: ParticipantRenderOpt
     if (entry.kind === "judge") env[JUDGE_CLIENT_ENV.timeoutMs] = String(credential.takeTimeoutMs);
   }
   if (runsHarness(personaOf(entry, options.personaDir))) env[SKILLS_PATH_ENV] = SKILLS_MOUNT;
+  // Issue 1914: a house analyst keeps one local copy of the public archive.
+  if (entry.kind === "agent" && runsHarness(personaOf(entry, options.personaDir))) env[ARCHIVE_PATH_ENV] = ARCHIVE_MOUNT;
   if (isHouseSeat(entry)) {
     // Every call this container makes goes through the egress proxy under its
     // own rule; its one-shots go through it under each run's id.
@@ -303,6 +312,7 @@ export function renderParticipantServices(
   const refused = familySpreadRefusals(entries, options);
   const refusedKeys = new Set(refused.map((r) => `${r.kind}:${r.name}`));
   const houseSeats: RosterEntry[] = [];
+  const archiveVolumes: Record<string, Record<string, never>> = {};
   for (const entry of entries) {
     if (refusedKeys.has(`${entry.kind}:${entry.name}`)) continue;
     const service = participantServiceName(entry.kind, entry.name);
@@ -315,11 +325,16 @@ export function renderParticipantServices(
     const envFile = join(options.envDir, `${options.instance}.${service}.env`);
     envFiles[envFile] = envFileText(env);
     const persona = personaOf(entry, options.personaDir);
-    const volumes = runsHarness(persona) && options.skillsRoot !== undefined
+    const volumes: NonNullable<ParticipantService["volumes"]> = runsHarness(persona) && options.skillsRoot !== undefined
       ? HARNESS_SKILLS[persona!.role]
         .filter((skill) => existsSync(join(options.skillsRoot!, skill)))
         .map((skill) => ({ type: "bind" as const, source: join(options.skillsRoot!, skill), target: `${SKILLS_MOUNT}/${skill}`, read_only: true as const }))
       : [];
+    if (entry.kind === "agent" && runsHarness(persona)) {
+      const archiveVolume = `${options.instance}-archive-${service}`;
+      volumes.push({ type: "volume", source: archiveVolume, target: ARCHIVE_MOUNT });
+      archiveVolumes[archiveVolume] = {};
+    }
     services[service] = {
       image: options.image,
       command: [...PARTICIPANT_COMMAND],
@@ -364,7 +379,7 @@ export function renderParticipantServices(
     supportServices.push(EGRESS_PROXY_SERVICE);
     networks = { [HOUSE_EGRESS_NETWORK]: { internal: true } };
   }
-  return { compose: { services, ...(networks === undefined ? {} : { networks }) }, envFiles, services: index, refused, supportServices };
+  return { compose: { services, ...(networks === undefined ? {} : { networks }), ...(Object.keys(archiveVolumes).length === 0 ? {} : { volumes: archiveVolumes }) }, envFiles, services: index, refused, supportServices };
 }
 
 /** The most house analysts that may run on one model family (D104 item 8). */

@@ -1,0 +1,102 @@
+// Issue 1914: the runner's final gate (house swarm seats spec section 9).
+//
+// The base draft is CONSTRUCTED TEST DATA (scripts/tests/fixtures/house-take/
+// constructed-draft.json), not model output. The recorded /optimizers answer is
+// frontend/public/data/optimizers.json, the real served shape.
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { takeViewOf } from "@robotmoney/contract";
+import { citationFetched, GATE_CHECKS, runFinalGate, signedDraftOf, type GateCheckName, type GateContext } from "../../agent/participant/final-gate.ts";
+
+const ROOT = join(import.meta.dir, "..", "..", "..");
+const FIXTURE = JSON.parse(readFileSync(join(import.meta.dir, "..", "fixtures", "house-take", "constructed-draft.json"), "utf8")) as { draft: Record<string, unknown> };
+const OPTIMIZERS = JSON.parse(readFileSync(join(ROOT, "frontend", "public", "data", "optimizers.json"), "utf8"));
+const SLEEVES = ["conservative_defi_yield", "hard_assets", "protocol_tokens", "real_world_assets"];
+const API = "http://api:8787";
+
+const ctx = (over: Partial<GateContext> = {}): GateContext => ({
+  persona: { handle: "fixture", limitPp: 50, optimizers: ["min_variance", "risk_budget", "markowitz"] as GateContext["persona"]["optimizers"], params: { risk_budget: { cryptoRiskBudget: [0.1, 0.9] }, markowitz: { "expectedReturn.crypto": [0, 0.5] } } },
+  bucketOrder: SLEEVES,
+  regimeLabel: "neutral",
+  optimizers: OPTIMIZERS,
+  fetchLog: [`${API}/api/dashboards/optimizers?include=backtests`],
+  apiOrigin: API,
+  ...over,
+});
+const base = (): Record<string, any> => structuredClone(FIXTURE.draft);
+const failing = (draft: Record<string, unknown>, c = ctx()) => runFinalGate(draft, c).checks.filter((x) => !x.ok).map((x) => x.name);
+
+describe("the final gate", () => {
+  test("the constructed draft passes all eight checks", () => {
+    const r = runFinalGate(base(), ctx());
+    expect(r.checks.length).toBe(8);
+    expect(r.refusal).toBeNull();
+    expect(r.ok).toBe(true);
+  });
+
+  test("the signed draft carries no optimizer parameter", () => {
+    const d = base();
+    d.optimizerParams = { x: 1 };
+    expect(signedDraftOf(d)).not.toHaveProperty("optimizerParams");
+    expect(JSON.stringify(runFinalGate(d, ctx()).signed)).not.toContain("optimizerParams");
+  });
+
+  const cases: Array<[string, (d: Record<string, any>) => void, GateCheckName, Partial<GateContext>?]> = [
+    ["weights_sum", (d) => (d.weights[0].weight += 0.01), "weights_sum"],
+    ["weights_sleeves", (d) => (d.weights[0].bucket = "agent_tokens"), "weights_sleeves"],
+    ["risk_on_share", (d) => (d.optimizer.riskOnShare = 0.95), "risk_on_share"],
+    ["optimizer key outside the persona", (d) => (d.optimizer.key = "naive"), "optimizer"],
+    ["optimizer mix not recomputable", (d) => ((d.optimizer.mix[1].weight += 0.01), (d.optimizer.mix[3].weight -= 0.01)), "optimizer"],
+    ["unknown optimizer parameter", (d) => (d.optimizerParams = { nonsense: 1 }), "optimizer"],
+    ["parameter outside the persona bound", (d) => ((d.optimizer.key = "risk_budget"), (d.optimizerParams = { cryptoRiskBudget: 0.99 })), "optimizer"],
+    ["limit_pp", (d) => (d.limitPp = 40), "limit_pp"],
+    ["gap", (d) => ((d.weights[0].weight = 0.1), (d.weights[3].weight += 0.35)), "gap"],
+    ["view_fields", (d) => (d.reasoningWeights = { data: 1, preferences: 1, context: 1, feelings: 1 }), "view_fields"],
+    ["view_fields: a missing profile", (d) => delete d.profile, "view_fields"],
+    ["citations: not fetched", (d) => (d.findings[0].citations = ["https://robotmoney.network/api/never/read"]), "citations"],
+    ["citations: not https", (d) => (d.findings[0].citations = ["http://robotmoney.network/x"]), "citations"],
+  ];
+  for (const [label, mutate, check, over] of cases) {
+    test(`check ${check} refuses its own failing draft: ${label}`, () => {
+      const d = base();
+      mutate(d);
+      const names = failing(d, ctx(over));
+      expect(names).toContain(check);
+      const r = runFinalGate(d, ctx(over));
+      expect(r.ok).toBe(false);
+      expect(r.refusal).toContain(`(${check})`);
+    });
+  }
+
+  test("every check name is spelled once", () => {
+    expect(new Set(GATE_CHECKS).size).toBe(8);
+  });
+
+  test("the gate's gap is the contract's gapPp, a draft at exactly the limit passes and 0.01 above fails", () => {
+    const d = base();
+    const gap = takeViewOf(d)!.gapPp;
+    expect(runFinalGate(d, ctx()).gapPp).toBe(gap);
+    expect(gap).toBeCloseTo(10, 6);
+    const exact = { ...d, limitPp: gap };
+    // The limit equals the persona's, so give the persona that limit.
+    const c = (limit: number) => ctx({ persona: { ...ctx().persona, limitPp: limit } });
+    expect(runFinalGate(exact, c(gap)).checks.find((x) => x.name === "gap")!.ok).toBe(true);
+    const above = { ...d, limitPp: gap - 0.01 };
+    expect(runFinalGate(above, c(gap - 0.01)).checks.find((x) => x.name === "gap")!.ok).toBe(false);
+  });
+
+  test("a retry's fetch log is the union: a citation fetched on either attempt passes", () => {
+    const d = base();
+    d.findings[0].citations = ["https://robotmoney.network/api/swarm/brief?session=s1"];
+    expect(failing(d)).toContain("citations");
+    expect(failing(d, ctx({ fetchLog: [`${API}/api/dashboards/optimizers?include=backtests`, `${API}/api/swarm/brief?session=s1`] }))).not.toContain("citations");
+  });
+
+  test("citation matching: a tunnel vouches for its host only, an SDK source host by exact URL", () => {
+    const c = ctx({ fetchLog: ["https://alfred.stlouisfed.org/series/DGS10", "https://query1.finance.yahoo.com/"] });
+    expect(citationFetched("https://alfred.stlouisfed.org/series/DGS10", c).ok).toBe(true);
+    expect(citationFetched("https://alfred.stlouisfed.org/series/DGS2", c).ok).toBe(false);
+    expect(citationFetched("https://example.com/", c).ok).toBe(false);
+  });
+});

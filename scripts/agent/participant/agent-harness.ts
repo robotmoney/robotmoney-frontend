@@ -25,7 +25,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { INFERENCE_KEY_ENV, INFERENCE_URL_ENV, INFERENCE_WIRE_ID_ENV, SKILLS_PATH_ENV, TAKE_DRAFT_TAG, TAKE_USAGE_TAG, ARCHIVE_PATH_ENV, parseDraftLine } from "./take-runner.ts";
+import { INFERENCE_KEY_ENV, INFERENCE_URL_ENV, INFERENCE_WIRE_ID_ENV, SKILLS_PATH_ENV, TAKE_DRAFT_TAG, TAKE_USAGE_TAG, ARCHIVE_PATH_ENV, GATE_REFUSAL_ENV, GATE_REFUSAL_MAX_CHARS, parseDraftLine } from "./take-runner.ts";
 import { loadPersona, type HousePersona, type PersonaRole } from "./personas.ts";
 import { handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
 
@@ -34,14 +34,24 @@ export const HARNESS_COMMAND: readonly string[] = Object.freeze(["bun", "run", "
 
 /**
  * The skills each harness role is given, by directory name under the skills
- * mount. The tools feature (issue 1914) adds its analyst-SDK, regime-recheck,
- * house-analyst-session and house-judge-scoring skills here; a missing one stops
- * the seat's container at boot (main.ts).
+ * mount. An analyst's three (issue 1914: analyst-sdk, regime-recheck and
+ * house-analyst-session) join the two that existed; the judge-scoring skill is
+ * the judge feature's. A missing one stops the seat's container at boot
+ * (main.ts).
  */
 export const HARNESS_SKILLS: Readonly<Record<PersonaRole, readonly string[]>> = Object.freeze({
-  analyst: Object.freeze(["swarm-onboarding", "robotmoney-regime-read"]),
+  analyst: Object.freeze(["swarm-onboarding", "robotmoney-regime-read", "analyst-sdk", "regime-recheck", "house-analyst-session"]),
   judge: Object.freeze(["swarm-onboarding"]),
 });
+
+/** The env name that points the harness at the analyst SDK's package directory (default: the image's own). */
+export const SDK_PATH_ENV = "RM_SDK_PATH";
+/** Where the image carries the analyst SDK (backend/Dockerfile). */
+export const IMAGE_SDK_PATH = "/packages/analyst-sdk";
+/** The image's path when it exists, else this checkout's own package (a host run, the tests). */
+export const DEFAULT_SDK_PATH = existsSync(join(IMAGE_SDK_PATH, "package.json")) ? IMAGE_SDK_PATH : join(import.meta.dir, "..", "..", "..", "packages", "analyst-sdk");
+/** The directory, inside the workspace, the SDK is linked at: `cd analyst-sdk && bun run weighting ...`. */
+export const SDK_LINK = "analyst-sdk";
 
 /** The env name a test (or an operator) points the harness at a different OpenCode binary with. */
 export const HARNESS_BIN_ENV = "RM_HARNESS_BIN";
@@ -98,6 +108,18 @@ export function linkSkills(workspace: string, skillsPath: string, skills: readon
     linked.push(name);
   }
   return linked;
+}
+
+/**
+ * Link the analyst SDK into the workspace so `bun run` finds its scripts
+ * (issue 1914). The link is read-only in effect: the SDK's own files belong to
+ * the image. Throws naming the path when the SDK is not there.
+ */
+export function linkSdk(workspace: string, sdkPath: string): string {
+  if (!existsSync(join(sdkPath, "package.json"))) throw new Error(`the analyst SDK is not at ${sdkPath} (no package.json)`);
+  const link = join(workspace, SDK_LINK);
+  symlinkSync(sdkPath, link, "dir");
+  return link;
 }
 
 /** What one harness run reported, read off OpenCode's JSON events. */
@@ -163,6 +185,8 @@ export interface HarnessRunOptions {
   passEnv?: Record<string, string>;
   /** The OpenCode binary. Default `opencode` on PATH. */
   executable?: string;
+  /** The analyst SDK's package directory, linked into the workspace as `./analyst-sdk` (issue 1914). */
+  sdkPath?: string;
   /**
    * The uid and gid OpenCode starts as, when the caller is the root
    * participant (a persona judge). A take's harness is already the run user:
@@ -189,6 +213,7 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
   const configPath = join(options.workspace, ".opencode-seat.json");
   writeFileSync(configPath, `${JSON.stringify(buildHarnessConfig({ model: options.model, baseUrl: options.baseUrl }), null, 2)}\n`, { mode: 0o600 });
   linkSkills(options.workspace, options.skillsPath, options.skills);
+  if (options.sdkPath !== undefined) linkSdk(options.workspace, options.sdkPath);
   const model = options.model.startsWith(ZEN_PREFIX) ? options.model : `${ZEN_PREFIX}${options.model}`;
   const args = ["run", "--model", model, "--format", "json", "--title", "house-seat", "--dir", options.workspace, options.prompt];
   const env: Record<string, string> = {
@@ -275,14 +300,18 @@ export function usageOfRun(model: string, report: HarnessReport): Record<string,
  * The analyst's take prompt. Short on purpose: the session skill (issue 1914)
  * carries the procedure. It names the seat, its persona and where to write.
  */
-export function harnessTakePrompt(persona: HousePersona, env: { memberId: string; sessionId: string; subjectId: string; date: string }): string {
+export function harnessTakePrompt(persona: HousePersona, env: { memberId: string; sessionId: string; subjectId: string; date: string }, gateRefusal?: string): string {
   return [
     `You are ${persona.handle}, a house analyst of the Robot Money investment swarm. Your persona, version ${persona.version}:`,
     JSON.stringify(persona),
     "",
     `Session ${env.sessionId}, subject ${env.subjectId}, dated ${env.date}. Your member id is ${env.memberId}.`,
     "Read the brief and the data through the API at $RM_API_URL with your shell tools, follow your skills, and use only the API, the public archive and the analyst SDK's sources: you have no open web.",
-    `When you are done, write your take as JSON to ./${HARNESS_DRAFT_FILE}: memberId, date, subjectId, stance, confidence, body, weights, and the five view fields (optimizer, limitPp, reasoningWeights, feelings, findings).`,
+    "Follow the skill house-analyst-session step by step: it names every tool, every heading of the body and the shape of the draft. The SDK is linked at ./analyst-sdk; the local copy of the public archive is at $RM_ARCHIVE_PATH.",
+    `When you are done, write your take as JSON to ./${HARNESS_DRAFT_FILE}: memberId, date, subjectId, stance, confidence, body, weights, the five view fields (optimizer, limitPp, reasoningWeights, feelings, findings), profile, and optimizerParams (the optimizer parameters you ran). The runner checks the draft against its final gate before anything is signed.`,
+    ...(gateRefusal === undefined || gateRefusal === ""
+      ? []
+      : ["", "YOUR PREVIOUS DRAFT WAS REFUSED by the runner's final gate. This is your one retry. Fix every failure named below, write ./draft.json again, and do not repeat the refused draft:", gateRefusal]),
   ].join("\n");
 }
 
@@ -326,7 +355,8 @@ export async function runTakeHarness(env: Record<string, string | undefined>, ex
     model,
     apiKey: need(INFERENCE_KEY_ENV),
     ...((env[INFERENCE_URL_ENV] ?? "").trim() === "" ? {} : { baseUrl: (env[INFERENCE_URL_ENV] as string).trim() }),
-    prompt: harnessTakePrompt(persona, { memberId: need("RM_MEMBER_ID"), sessionId: need("RM_SESSION_ID"), subjectId: need("RM_SUBJECT_ID"), date: need("RM_SESSION_DATE") }),
+    prompt: harnessTakePrompt(persona, { memberId: need("RM_MEMBER_ID"), sessionId: need("RM_SESSION_ID"), subjectId: need("RM_SUBJECT_ID"), date: need("RM_SESSION_DATE") }, (env[GATE_REFUSAL_ENV] ?? "").slice(0, GATE_REFUSAL_MAX_CHARS)),
+    sdkPath: (env[SDK_PATH_ENV] ?? "").trim() || DEFAULT_SDK_PATH,
     skillsPath: need(SKILLS_PATH_ENV),
     skills: HARNESS_SKILLS.analyst,
     // The take runner's wall clock is the real ceiling; this one only keeps the

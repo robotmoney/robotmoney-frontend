@@ -16,8 +16,12 @@ import {
   STANCES,
   type SwarmSubmitDryRunResult,
   type SwarmTakeCheck,
+  type SwarmTakeProfile,
   type SwarmTakeViewFields,
+  takeProfileRefusal,
   takeViewRefusal,
+  TAKE_PROFILE_CLASSES,
+  TAKE_PROFILE_MULTIPLIER_BOUND,
   TAKE_VIEW_OPTIMIZER_KEYS,
   TAKE_VIEW_REASONING_KEYS,
   TAKE_VIEW_RISK_ON_SHARE,
@@ -1580,6 +1584,8 @@ export interface SubmissionInput {
   reasoningWeights?: SwarmTakeViewFields["reasoningWeights"];
   feelings?: SwarmTakeViewFields["feelings"];
   findings?: SwarmTakeViewFields["findings"];
+  // Issue 1914: the optional profile block, signed after `findings` as schema 2.2.
+  profile?: SwarmTakeProfile;
   cites?: string[];
   // Issue #1249: the session whose brief this take was authored from. Optional
   // and OUTSIDE the signed bytes (canonicalizeSubmission never reads it). When
@@ -1843,9 +1849,13 @@ export async function weightsRefusal(
  * Returns the refusal, or null when the take passes or names none of them.
  */
 export async function viewRefusal(
-  sub: Pick<SubmissionInput, "subjectId" | "date" | "weights" | "sessionId"> & Partial<SwarmTakeViewFields>,
+  sub: Pick<SubmissionInput, "subjectId" | "date" | "weights" | "sessionId"> & Partial<SwarmTakeViewFields> & { profile?: SwarmTakeProfile },
   today: string = utcToday(),
 ): Promise<{ ok: false; status: 400; error: string; code: string } | null> {
+  // Issue 1914: a profile is judged by the contract's takeProfileRefusal, which
+  // also refuses it on a take that does not name all five view fields.
+  const profileRefused = takeProfileRefusal(sub as Record<string, unknown>);
+  if (profileRefused) return { ok: false, status: 400, error: profileRefused.error, code: profileRefused.code };
   if (sub.optimizer === undefined && sub.limitPp === undefined && sub.reasoningWeights === undefined &&
     sub.feelings === undefined && sub.findings === undefined) {
     // Issue 1898: from the cutoff a model portfolio view must carry the fields.
@@ -4394,6 +4404,29 @@ export async function buildBriefBody(
           claim: { type: "string", minLength: 1, maxLength: 500 },
           citations: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", format: "https", maxLength: 2048 } },
         },
+      },
+      // THE SETTINGS THE VIEW WAS FILED UNDER (issue 1914), signed after
+      // `findings` as schema 2.2. Optional for every member, and only beside
+      // the five view fields. The API's rule is the contract's takeProfileRefusal.
+      profile: {
+        type: "object",
+        optional: true,
+        requires: "optimizer",
+        riskBudget: { type: "number", minimum: 0, maximum: 100 },
+        ruleFollowing: { type: "number", minimum: 0, maximum: 1 },
+        classMultipliers: { type: "object", keys: [...TAKE_PROFILE_CLASSES], items: { type: "number", minimum: 0, maximum: TAKE_PROFILE_MULTIPLIER_BOUND } },
+        settingsChanges: {
+          type: "array",
+          maxItems: 20,
+          items: {
+            setting: { type: "string", minLength: 1, maxLength: 80 },
+            old: { type: "number" },
+            new: { type: "number" },
+            event: { type: "string", minLength: 1, maxLength: 500 },
+            rule: { type: "string", minLength: 1, maxLength: 500 },
+          },
+        },
+        recheck: { type: "object", results: ["agree", "differ", "not_rechecked"] },
       },
       cites: {
         type: "array",

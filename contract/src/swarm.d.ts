@@ -47,6 +47,22 @@ export function takeViewRefusal(
   take: Record<string, unknown>,
   ctx: { weightsAllowed: boolean; bucketOrder: readonly string[]; regimeLabel?: string | null },
 ): { code: string; error: string } | null;
+/** The asset classes a take profile multiplies, in their signed order (issue 1914). */
+export const TAKE_PROFILE_CLASSES: readonly ["crypto", "us_equities", "gold", "cash"];
+/** The largest class multiplier a profile may state. */
+export const TAKE_PROFILE_MULTIPLIER_BOUND: 10;
+/** The three results of a regime recheck. */
+export const TAKE_PROFILE_RECHECK_RESULTS: readonly ["agree", "differ", "not_rechecked"];
+/** The fields of a profile, in their signed order. */
+export const TAKE_PROFILE_FIELDS: readonly ["riskBudget", "ruleFollowing", "classMultipliers", "settingsChanges", "recheck"];
+/** The most settings changes and recheck fields one profile carries. */
+export const TAKE_PROFILE_LIST_MAX: 20;
+/**
+ * The one rule for a take's `profile` (schema 2.2; submit, dry run, signing
+ * payload and the house participant): the refusal, or null when it passes or
+ * the take names none.
+ */
+export function takeProfileRefusal(take: Record<string, unknown>): { code: string; error: string } | null;
 /** True for an https:// address. */
 export function isHttpsUrl(v: unknown): boolean;
 /** The served view of a stored take payload, with gapPp and overLimit; null when it carries none. */
@@ -179,6 +195,8 @@ export interface SwarmTake {
    * take filed without them.
    */
   view?: SwarmTakeView;
+  /** The settings the take was filed under (issue 1914, schema 2.2), as signed. Absent on a take filed without a profile. */
+  profile?: SwarmTakeProfile;
   verified: boolean;
   /**
    * True when this take is v0 pre-launch archive content rather than a member
@@ -233,6 +251,7 @@ export interface SwarmSealedTake {
   weights?: undefined;
   cites?: undefined;
   view?: undefined;
+  profile?: undefined;
   verified?: undefined;
   archival?: undefined;
 }
@@ -464,6 +483,37 @@ export interface SwarmTakeViewFields {
   reasoningWeights: SwarmReasoningWeights;
   feelings: SwarmFeeling[];
   findings: SwarmFinding[];
+}
+
+/** One setting a take changed since its author's last take (issue 1914). */
+export interface SwarmSettingsChange {
+  setting: string;
+  old: number;
+  new: number;
+  event: string;
+  rule: string;
+}
+
+/** The result of the regime recheck (house swarm seats spec section 8). */
+export type SwarmRecheck =
+  | { result: "agree" }
+  | { result: "differ"; fields: { field: string; published: string; replayed: string }[] }
+  | { result: "not_rechecked"; reason: string };
+
+/**
+ * The settings a take was filed under (issue 1914, take schema 2.2): optional
+ * for every member, signed after the view's `findings`, and valid only beside
+ * the five view fields.
+ */
+export interface SwarmTakeProfile {
+  /** 0 to 100; 50 agrees with the regime. */
+  riskBudget: number;
+  /** 0 to 1. */
+  ruleFollowing: number;
+  /** Each asset class's multiplier, 0 (a ban) to 10. */
+  classMultipliers: { crypto: number; us_equities: number; gold: number; cash: number };
+  settingsChanges: SwarmSettingsChange[];
+  recheck: SwarmRecheck;
 }
 
 /** A served view: the signed fields, plus two figures worked out at read time and never signed. */
@@ -967,6 +1017,31 @@ export interface SwarmBriefBody {
         claim: { type: "string"; minLength: 1; maxLength: 500 };
         citations: { type: "array"; minItems: 1; maxItems: 10; items: { type: "string"; format: "https"; maxLength: 2048 } };
       };
+    };
+    /**
+     * The settings the view was filed under (issue 1914, take schema 2.2):
+     * optional for every member, signed after `findings`, and only beside the
+     * five view fields. Absent on a brief published before it existed.
+     */
+    profile?: {
+      type: "object";
+      optional: true;
+      requires: "optimizer";
+      riskBudget: { type: "number"; minimum: 0; maximum: 100 };
+      ruleFollowing: { type: "number"; minimum: 0; maximum: 1 };
+      classMultipliers: { type: "object"; keys: string[]; items: { type: "number"; minimum: 0; maximum: number } };
+      settingsChanges: {
+        type: "array";
+        maxItems: 20;
+        items: {
+          setting: { type: "string"; minLength: 1; maxLength: 80 };
+          old: { type: "number" };
+          new: { type: "number" };
+          event: { type: "string"; minLength: 1; maxLength: 500 };
+          rule: { type: "string"; minLength: 1; maxLength: 500 };
+        };
+      };
+      recheck: { type: "object"; results: string[] };
     };
     cites: {
       type: "array";

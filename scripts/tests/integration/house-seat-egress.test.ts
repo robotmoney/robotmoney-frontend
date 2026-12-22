@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createServer, request, type Server } from "node:http";
 import { connect } from "node:net";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEgressProxy, egressRunToken, readFetchLog, type EgressConfig, type EgressProxy } from "../../agent/participant/egress-proxy.ts";
@@ -334,4 +334,31 @@ describe("a harness run with the egress proxy stopped", () => {
     expect(outcome.oneShot).not.toBe("ok");
     expect(apiCalls).toEqual([]);
   }, 60_000);
+});
+
+// ── THE ARCHIVE COPY IS READ-ONLY TO A RUN (issue 1914, spec section 5.1) ───
+// The participant (root) refreshes the copy; the run, a different uid, reads it.
+// A run that writes into it fails. This host test is not root: a copy with no
+// write bit stands for the volume's ownership, and `assertRunCannotWrite` is the
+// participant's own pre-run proof that the real volume is not writable by uid 10001.
+describe("a house seat's archive copy", () => {
+  test("a write into the copy fails for a process without write permission, and the participant's proof refuses a writable copy", async () => {
+    const { assertRunCannotWrite } = await import("../../agent/participant/archive-refresh.ts");
+    const copy = mkdtempSync(join(tmpdir(), "rm-archive-copy-"));
+    try {
+      writeFileSync(join(copy, "backup.json"), "{}");
+      chmodSync(copy, 0o555);
+      const run = { uid: (process.getuid?.() ?? 0) + 1, gid: 65534 };
+      expect(() => assertRunCannotWrite(copy, run)).not.toThrow();
+      if (process.getuid?.() !== 0) {
+        expect(() => writeFileSync(join(copy, "run-wrote.txt"), "x")).toThrow();
+        expect(existsSync(join(copy, "run-wrote.txt"))).toBe(false);
+      }
+      chmodSync(copy, 0o777);
+      expect(() => assertRunCannotWrite(copy, run)).toThrow("writable by the run user");
+    } finally {
+      chmodSync(copy, 0o755);
+      rmSync(copy, { recursive: true, force: true });
+    }
+  });
 });

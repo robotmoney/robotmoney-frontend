@@ -31,6 +31,7 @@ import { randomBytes } from "node:crypto";
 import { planParticipants, type CredentialEntry, type CredentialFile } from "../../lib/swarm/credential-file.ts";
 import {
   applyParticipantPlan,
+  ARCHIVE_MOUNT,
   listRunningParticipants,
   PARTICIPANT_LABEL,
   refusedParticipantsMessage,
@@ -1724,8 +1725,11 @@ describe("house seats: seat settings, the egress network, skills, family spread 
   });
 
   test("a harness seat's skills are bind-mounted read-only; a one-shot seat mounts nothing", () => {
-    const vols = (mixed.cfg.services["participant-agent-h1"]?.volumes ?? []).map((v) => ({ source: v.source, target: v.target, read_only: v.read_only }));
+    const all = (mixed.cfg.services["participant-agent-h1"]?.volumes ?? []).map((v) => ({ source: v.source, target: v.target, read_only: v.read_only }));
+    // The seat's own archive volume (issue 1914) is writable by the participant and is no skill mount.
+    const vols = all.filter((v) => (v.target ?? "").startsWith("/skills/"));
     expect(vols).toEqual(HARNESS_SKILLS.analyst.map((s) => ({ source: join(skills, s), target: `/skills/${s}`, read_only: true })));
+    expect(all.filter((v) => !(v.target ?? "").startsWith("/skills/")).map((v) => v.target)).toEqual([ARCHIVE_MOUNT]);
     expect(mixed.cfg.services["participant-agent-athena"]?.volumes ?? []).toEqual([]);
   });
 

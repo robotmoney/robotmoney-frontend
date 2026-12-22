@@ -6,6 +6,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONSENSUS_RULE_PLAIN, CONSENSUS_RULE_WEIGHTED } from "../../../contract/src/weighted-consensus.js";
+import { ROUTES } from "../../../contract/src/routes.js";
+import { HARNESS_SKILLS } from "../../agent/participant/agent-harness.ts";
 import { JUDGE_SCORES_REQUIRED_FROM, MECHANICAL_FLAGS, SOUNDNESS_CAP, SOUNDNESS_FIGURE_NAMES } from "../../../backend/src/swarm/judge.ts";
 
 const repoRoot = join(import.meta.dir, "../../..");
@@ -88,5 +90,88 @@ describe("the judge scoring docs agree with the contract (issue 1839)", () => {
     expect(SCORING_SKILL.startsWith("---\nname: house-judge-scoring\n")).toBe(true);
     expect(read("frontend/public/llms.txt")).toContain("https://robotmoney.network/skills/house-judge-scoring/SKILL.md");
     expect(ONBOARDING).toContain("house-judge-scoring");
+  });
+});
+
+// Issue 1914: the three analyst skills. Every command, flag and route they name exists.
+describe("the house analyst skills name only what exists (issue 1914)", () => {
+  const NAMES = ["analyst-sdk", "regime-recheck", "house-analyst-session"] as const;
+  const SKILLS = Object.fromEntries(NAMES.map((n) => [n, read(`frontend/public/skills/${n}/SKILL.md`)])) as Record<(typeof NAMES)[number], string>;
+  const SDK_PKG = JSON.parse(read("packages/analyst-sdk/package.json")) as { scripts: Record<string, string> };
+  const BIN = (name: string) => read(`packages/analyst-sdk/bin/${name}.ts`);
+  const flat = (o: unknown, out: string[] = []): string[] => {
+    if (typeof o === "string") out.push(o);
+    else if (o && typeof o === "object") for (const v of Object.values(o)) flat(v, out);
+    return out;
+  };
+  // A route with `:param` segments matches any one segment there.
+  const ROUTE_PATTERNS = flat(ROUTES).filter((r) => r.startsWith("/")).map((r) => new RegExp(`^${r.split("/").map((seg) => (seg.startsWith(":") ? "[^/]+" : seg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("/")}/?$`));
+
+  for (const name of NAMES) {
+    test(`${name} is a published skill with its front matter, named in llms.txt`, () => {
+      expect(SKILLS[name].startsWith(`---\nname: ${name}\n`)).toBe(true);
+      expect(read("frontend/public/llms.txt")).toContain(`https://robotmoney.network/skills/${name}/SKILL.md`);
+      expect(SKILLS[name]).toContain(`source: https://robotmoney.network/skills/${name}/SKILL.md`);
+    });
+
+    test(`${name}: every \`bun run <command>\` it names is a script of the SDK`, () => {
+      const named = [...SKILLS[name].matchAll(/bun run ([a-z:-]+)/g)].map((m) => m[1]!);
+      for (const cmd of named) expect(SDK_PKG.scripts, `${name} names bun run ${cmd}`).toHaveProperty(cmd);
+    });
+
+    test(`${name}: every route it names is a route of the contract`, () => {
+      const named = [...SKILLS[name].matchAll(/`?(\/api\/[A-Za-z0-9_\-/<>:.*]+)/g)].map((m) => m[1]!.replace(/<[^>]+>/g, "x").replace(/\*$/, "").replace(/\/$/, ""));
+      expect(named.length).toBeGreaterThan(0);
+      for (const route of named) {
+        const ok = ROUTE_PATTERNS.some((re) => re.test(route)) || flat(ROUTES).some((r) => r.startsWith(`${route}/`));
+        expect(ok, `${name} names ${route}`).toBe(true);
+      }
+    });
+  }
+
+  test("every --flag the skills name for weighting and replay is one the command reads", () => {
+    const weighting = BIN("weighting");
+    const replay = BIN("replay");
+    for (const flag of ["--optimizer", "--risk-on-share", "--optimizers", "--param", "--sleeves", "--json"]) {
+      expect(weighting, `weighting reads ${flag}`).toContain(flag);
+      expect(SKILLS["analyst-sdk"]).toContain(flag);
+    }
+    for (const flag of ["--archive", "--recheck", "--regime-day", "--run-id", "--run"]) {
+      expect(replay, `replay reads ${flag}`).toContain(flag);
+      expect(SKILLS["regime-recheck"]).toContain(flag);
+    }
+    // Every option on a `bun run weighting ...` or `bun run replay ...` line is one of its.
+    for (const [cmd, src] of [["weighting", weighting], ["replay", replay]] as const) {
+      for (const text of Object.values(SKILLS)) {
+        for (const line of text.split("\n").filter((l) => l.includes(`bun run ${cmd} `))) {
+          for (const f of line.match(/--[a-z][a-z-]*/g) ?? []) expect(src, `${cmd} reads ${f}`).toContain(f);
+        }
+      }
+    }
+  });
+
+  test("regime-recheck has no web search step and names the three results", () => {
+    const text = SKILLS["regime-recheck"];
+    expect(text).not.toMatch(/web search|search the web|search engine|WebSearch/i);
+    expect(text).not.toMatch(/Research the moves/);
+    for (const r of ["agree", "differ", "not_rechecked"]) expect(text).toContain(r);
+  });
+
+  test("the session skill teaches the eleven steps' headings and the eight gate checks", () => {
+    const text = SKILLS["house-analyst-session"];
+    for (const h of ["## Inputs", "## Research", "## Regime recheck", "## Reasoning", "## Settings update", "## Optimizer choice", "## Reference", "## Veering", "## Limit", "## Challenge"]) expect(text).toContain(h);
+    for (const f of ["riskBudget", "ruleFollowing", "classMultipliers", "settingsChanges", "recheck", "optimizerParams", "limitPp", "reasoningWeights"]) expect(text).toContain(f);
+    expect(text).toContain("ONE retry");
+    expect(text).toMatch(/seat\s+is absent/);
+  });
+
+  test("an analyst seat is given the three skills", () => {
+    for (const n of NAMES) expect(HARNESS_SKILLS.analyst).toContain(n);
+  });
+
+  test("the onboarding skill and the API reference name the profile and its refusals", () => {
+    for (const text of [ONBOARDING, API_REFERENCE]) {
+      for (const t of ["profile", "2.2", "profile_needs_view_fields", "profile_invalid", "classMultipliers", "settingsChanges", "not_rechecked"]) expect(text).toContain(t);
+    }
   });
 });

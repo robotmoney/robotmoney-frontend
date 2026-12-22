@@ -21,6 +21,7 @@
     "replay": "bun bin/replay.ts",
     "fetch": "bun bin/fetch.ts",
     "backtest": "bun bin/backtest.ts",
+    "weighting": "bun bin/weighting.ts",
     "golden:regenerate": "bun run scripts/golden-regenerate.ts",
     "universe:check": "bun run bin/check-universe.ts",
     "rules:check": "bun run bin/check-rule.ts",

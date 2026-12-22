@@ -12,7 +12,7 @@ import { carryForward, evaluateEquityCurve, pricesOf, tradingFor, type CurveGrou
 import { dotDD, ddValue } from "../transform/exact.ts";
 import { shrunkCov } from "./covariance.ts";
 import { canonZero, markowitzSchedule, type MarkowitzRebalance, type MarkowitzScheduleResult } from "./markowitz.ts";
-import { ercCertified, minVarExact, riskContributions, type Mat } from "./optimize.ts";
+import { ercCertified, minVarExact, riskContributions, tangencyExact, type Mat } from "./optimize.ts";
 
 /** Lex's six rules, in his order. */
 export const WEIGHTING_RULE_KEYS = ["naive", "inverse_vol", "equal_risk", "risk_budget", "min_variance", "markowitz"] as const;
@@ -45,6 +45,157 @@ function riskSolver(key: Exclude<WeightingRuleKey, "markowitz">, classes: readon
     case "min_variance":
       return (S) => minVarExact(S).map((x) => canonZero(x));
   }
+}
+
+// ── ONE SOLVE FUNCTION PER OPTIMIZER (issue 1914) ───────────────────────────
+// The six rules run on what GET /api/dashboards/optimizers serves: the 1y
+// covariance for the five risk rules, the full covariance with the expected
+// returns less the cash rate for Markowitz. The CLI (bin/weighting.ts), an
+// analyst's own script and the house runner's recomputation all call these
+// functions, so there is one solver. Each returns the class weights the page
+// shows as `engines[].money`.
+
+/** The numbers an optimizer solves on, as /optimizers serves them. */
+export interface OptimizerSolveInput {
+  /** The class order of the matrices (the served `assets`). */
+  assets: readonly string[];
+  covariance_1y: Mat;
+  covariance_full: Mat;
+  /** Each class's expected total yearly return (Markowitz). */
+  expected_return: Readonly<Record<string, number>>;
+  /** The yearly cash rate Markowitz's excess returns subtract. */
+  cash_rate: number;
+}
+
+/** An optimizer's parameters, by name. */
+export type OptimizerParams = Readonly<Record<string, number>>;
+
+const MARKOWITZ_PARAM_PREFIX = "expectedReturn.";
+
+/** The names each optimizer takes: risk_budget the crypto share of the risk, markowitz each class's expected return; the other four take none. */
+export function optimizerParameterNames(key: WeightingRuleKey, assets: readonly string[] = Object.keys(OPTIMIZERS_PRESET.weightingRules.assetClasses)): string[] {
+  if (key === "risk_budget") return ["cryptoRiskBudget"];
+  if (key === "markowitz") return assets.map((c) => `${MARKOWITZ_PARAM_PREFIX}${c}`);
+  return [];
+}
+
+/** Refuse a parameter the optimizer does not take, naming it; refuse a value that is not a finite number in range. */
+export function checkOptimizerParams(key: WeightingRuleKey, params: OptimizerParams, assets: readonly string[]): void {
+  if (!(WEIGHTING_RULE_KEYS as readonly string[]).includes(key)) throw new RangeError(`unknown optimizer ${JSON.stringify(key)}; expected ${WEIGHTING_RULE_KEYS.join(", ")}`);
+  const allowed = optimizerParameterNames(key, assets);
+  for (const [name, value] of Object.entries(params)) {
+    if (!allowed.includes(name)) {
+      throw new RangeError(`optimizer ${key} takes no parameter ${JSON.stringify(name)}${allowed.length === 0 ? " (it takes none)" : `; it takes ${allowed.join(", ")}`}`);
+    }
+    if (typeof value !== "number" || !Number.isFinite(value)) throw new RangeError(`parameter ${JSON.stringify(name)} of ${key} must be a finite number, got ${JSON.stringify(value)}`);
+    if (name === "cryptoRiskBudget" && !(value > 0 && value < 1)) throw new RangeError(`parameter "cryptoRiskBudget" of risk_budget must be above 0 and below 1, got ${value}`);
+  }
+}
+
+function checkSolveInput(input: OptimizerSolveInput): void {
+  const n = input.assets.length;
+  if (n === 0) throw new RangeError("the optimizer input names no asset class");
+  for (const [name, m] of [["covariance_1y", input.covariance_1y], ["covariance_full", input.covariance_full]] as const) {
+    if (!Array.isArray(m) || m.length !== n || m.some((row) => !Array.isArray(row) || row.length !== n || row.some((v) => typeof v !== "number" || !Number.isFinite(v)))) {
+      throw new RangeError(`${name} must be a ${n} by ${n} matrix of finite numbers, one row per class of ${input.assets.join(", ")}`);
+    }
+  }
+  if (typeof input.cash_rate !== "number" || !Number.isFinite(input.cash_rate)) throw new RangeError("cash_rate must be a finite number");
+}
+
+function riskBudgetOf(input: OptimizerSolveInput, params: OptimizerParams): Record<string, number> {
+  const crypto = params.cryptoRiskBudget ?? OPTIMIZERS_PRESET.weightingRules.riskBudget.crypto!;
+  if (!input.assets.includes("crypto")) throw new RangeError("risk_budget needs a crypto class to hold the crypto risk budget");
+  const rest = input.assets.length - 1;
+  return Object.fromEntries(input.assets.map((c) => [c, c === "crypto" ? crypto : (1 - crypto) / rest])) as Record<string, number>;
+}
+
+function riskRuleWeights(key: Exclude<WeightingRuleKey, "markowitz">, input: OptimizerSolveInput, params: OptimizerParams): Record<string, number> {
+  checkOptimizerParams(key, params, input.assets);
+  checkSolveInput(input);
+  const w = riskSolver(key, input.assets, key === "risk_budget" ? riskBudgetOf(input, params) : {})(input.covariance_1y);
+  return Object.fromEntries(input.assets.map((c, i) => [c, canonZero(w[i]!)]));
+}
+
+/** Equal money in every class. */
+export const solveNaive = (input: OptimizerSolveInput, params: OptimizerParams = {}) => riskRuleWeights("naive", input, params);
+/** Money in inverse proportion to each class's volatility. */
+export const solveInverseVol = (input: OptimizerSolveInput, params: OptimizerParams = {}) => riskRuleWeights("inverse_vol", input, params);
+/** Every class contributes the same risk. */
+export const solveEqualRisk = (input: OptimizerSolveInput, params: OptimizerParams = {}) => riskRuleWeights("equal_risk", input, params);
+/** Risk shared by a budget: parameter `cryptoRiskBudget` (default the preset's), the rest split evenly. */
+export const solveRiskBudget = (input: OptimizerSolveInput, params: OptimizerParams = {}) => riskRuleWeights("risk_budget", input, params);
+/** The long-only minimum variance mix. */
+export const solveMinVariance = (input: OptimizerSolveInput, params: OptimizerParams = {}) => riskRuleWeights("min_variance", input, params);
+/** The long-only maximum Sharpe mix on the full covariance; parameters `expectedReturn.<class>` replace the served expected returns. */
+export function solveMarkowitz(input: OptimizerSolveInput, params: OptimizerParams = {}): Record<string, number> {
+  checkOptimizerParams("markowitz", params, input.assets);
+  checkSolveInput(input);
+  const er: Record<string, number> = { ...input.expected_return };
+  for (const [name, v] of Object.entries(params)) er[name.slice(MARKOWITZ_PARAM_PREFIX.length)] = v;
+  for (const c of input.assets) if (typeof er[c] !== "number" || !Number.isFinite(er[c])) throw new RangeError(`markowitz has no expected return for ${JSON.stringify(c)}`);
+  const w = tangencyExact(input.covariance_full, input.assets.map((c) => er[c]! - input.cash_rate));
+  return Object.fromEntries(input.assets.map((c, i) => [c, canonZero(w[i]!)]));
+}
+
+/** One solve function per optimizer key. */
+export const OPTIMIZER_SOLVERS: Readonly<Record<WeightingRuleKey, (input: OptimizerSolveInput, params?: OptimizerParams) => Record<string, number>>> = Object.freeze({
+  naive: solveNaive,
+  inverse_vol: solveInverseVol,
+  equal_risk: solveEqualRisk,
+  risk_budget: solveRiskBudget,
+  min_variance: solveMinVariance,
+  markowitz: solveMarkowitz,
+});
+
+/** The class weights of one optimizer on `input`, under `params`. A key outside the six or a parameter it does not take is a RangeError naming it. */
+export function solveOptimizer(key: WeightingRuleKey, input: OptimizerSolveInput, params: OptimizerParams = {}): Record<string, number> {
+  if (!(WEIGHTING_RULE_KEYS as readonly string[]).includes(key)) throw new RangeError(`unknown optimizer ${JSON.stringify(key)}; expected ${WEIGHTING_RULE_KEYS.join(", ")}`);
+  return OPTIMIZER_SOLVERS[key](input, params);
+}
+
+/** The solve input of a saved /optimizers answer: the whole body or its `latest`. */
+export function solveInputOf(answer: unknown): OptimizerSolveInput {
+  const body = answer as { latest?: unknown } | null;
+  const latest = (body !== null && typeof body === "object" && body.latest !== undefined ? body.latest : answer) as Record<string, unknown> | null;
+  if (latest === null || typeof latest !== "object") throw new Error("the file holds no optimizers answer (its latest is null)");
+  for (const k of ["assets", "covariance_1y", "covariance_full", "expected_return", "cash_rate"]) {
+    if (latest[k] === undefined) throw new Error(`the optimizers answer has no ${k}`);
+  }
+  return {
+    assets: latest.assets as string[],
+    covariance_1y: latest.covariance_1y as number[][],
+    covariance_full: latest.covariance_full as number[][],
+    expected_return: latest.expected_return as Record<string, number>,
+    cash_rate: latest.cash_rate as number,
+  };
+}
+
+/** The take's sleeve for each asset class (spec §6): crypto → protocol_tokens, us_equities → real_world_assets, gold → hard_assets, cash → conservative_defi_yield. */
+export const CLASS_TO_SLEEVE: Readonly<Record<string, string>> = Object.freeze({
+  crypto: "protocol_tokens",
+  us_equities: "real_world_assets",
+  gold: "hard_assets",
+  cash: "conservative_defi_yield",
+});
+
+/** The session's sleeves in the brief's order for a session on or after the Hard Assets framework date (alphabetical). */
+export const DEFAULT_SLEEVE_ORDER: readonly string[] = Object.freeze(["conservative_defi_yield", "hard_assets", "protocol_tokens", "real_world_assets"]);
+
+/**
+ * An optimizer's mix on the session's sleeves: the risk-on share split by the
+ * class weights, the rest in the cash sleeve, in `sleeves` order. It sums to 1.
+ */
+export function optimizerMix(classWeights: Readonly<Record<string, number>>, riskOnShare: number, sleeves: readonly string[] = DEFAULT_SLEEVE_ORDER): { bucket: string; weight: number }[] {
+  if (!(riskOnShare >= 0 && riskOnShare <= 1)) throw new RangeError(`riskOnShare must be in [0, 1], got ${riskOnShare}`);
+  const bySleeve = new Map<string, number>([[CLASS_TO_SLEEVE.cash!, 1 - riskOnShare]]);
+  for (const [c, w] of Object.entries(classWeights)) {
+    const sleeve = CLASS_TO_SLEEVE[c];
+    if (sleeve === undefined) throw new RangeError(`class ${JSON.stringify(c)} has no sleeve; the map is ${Object.keys(CLASS_TO_SLEEVE).join(", ")}`);
+    bySleeve.set(sleeve, riskOnShare * w);
+  }
+  for (const s of bySleeve.keys()) if (!sleeves.includes(s)) throw new RangeError(`sleeve ${JSON.stringify(s)} is not among the session's sleeves ${sleeves.join(", ")}`);
+  return sleeves.map((bucket) => ({ bucket, weight: bySleeve.get(bucket) ?? 0 }));
 }
 
 /**

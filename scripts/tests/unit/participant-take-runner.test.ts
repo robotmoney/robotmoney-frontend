@@ -35,7 +35,7 @@
 // which is exactly why this runs at the unit tier at all.
 import { egressRunToken } from "../../agent/participant/egress-proxy.ts";
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { generateKeyPairSync, verify } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -53,7 +53,11 @@ import {
   resolveOneShotArgv,
   oneShotEnv,
   parseUsageLine,
+  mergeUsage,
+  GATE_REFUSAL_ENV,
 } from "../../agent/participant/take-runner.ts";
+import { loadPersona } from "../../agent/participant/personas.ts";
+import { assertRunCannotWrite, participantCanWrite, refreshArchive } from "../../agent/participant/archive-refresh.ts";
 import type { ParticipantConfig, PendingWork } from "../../agent/participant/main.ts";
 
 const SESSION_ID = "11111111-2222-3333-4444-555555555555";
@@ -1295,4 +1299,200 @@ describe("issue 1913: the one-shot's env, the harness rule and the usage record"
     expect(parseUsageLine(out)).toEqual({ model: "m", inputTokens: 5, outputTokens: 2, totalTokens: 7, toolCalls: 1 });
     expect(parseUsageLine("nothing")).toBeNull();
   });
+});
+
+// ── THE FINAL GATE IN THE RUNNER (issue 1914) ──────────────────────────────
+// The one-shot below is a test command that prints a draft, not a model. The
+// draft is CONSTRUCTED TEST DATA (scripts/tests/fixtures/house-take/
+// constructed-draft.json, findings emptied: a citation needs the egress proxy's
+// fetch log, which final-gate.test.ts covers). Real inference is proven on the
+// stage rehearsal.
+describe("runTake — the final gate, one retry, no fallback (issue 1914)", () => {
+  const realFetch = globalThis.fetch;
+  const dirs: string[] = [];
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    while (dirs.length) rmSync(dirs.pop() as string, { recursive: true, force: true });
+  });
+  const dir = (): string => {
+    const d = tempDir();
+    dirs.push(d);
+    return d;
+  };
+  const FIXTURE = JSON.parse(readFileSync(join(import.meta.dir, "..", "fixtures", "house-take", "constructed-draft.json"), "utf8")) as { draft: Record<string, any> };
+  const OPTIMIZERS = JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "..", "frontend", "public", "data", "optimizers.json"), "utf8"));
+  const SLEEVES = ["conservative_defi_yield", "hard_assets", "protocol_tokens", "real_world_assets"];
+  const persona = { ...loadPersona("athena"), optimizers: ["min_variance"] as const, limitPp: 50, params: {} } as unknown as ParticipantConfig["persona"];
+
+  const goodDraft = () => ({ ...structuredClone(FIXTURE.draft), memberId: MEMBER_ID, date: work.date, subjectId: work.subjectId, findings: [] });
+  const badDraft = () => {
+    const d: Record<string, unknown> = goodDraft();
+    d.limitPp = 40; // check 5: not the persona's
+    return d;
+  };
+
+  /** The API of the session plus the brief and the served optimizers the gate reads. */
+  function api() {
+    const fake = fakeApi();
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (input: any, init?: any): Promise<Response> => {
+      const url = String(input);
+      if (url.includes(ROUTES.swarm.brief)) return Response.json({ body: { regime: { regime: "neutral" }, takeSchema: { optimizer: { mix: { buckets: SLEEVES } } } } });
+      if (url.includes(ROUTES.dashboards.optimizers)) return Response.json(OPTIMIZERS);
+      return inner(input, init);
+    }) as typeof fetch;
+    return fake;
+  }
+
+  /** A test command: attempt n prints drafts[n-1] after one RM_TAKE_USAGE line, and records the refusal text it was handed. */
+  function command(markers: string, drafts: unknown[]): string[] {
+    const script = join(markers, "author.sh");
+    const lines = [`n=$(cat '${markers}/n' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '${markers}/n'`, `printf '%s' "$${GATE_REFUSAL_ENV}" > '${markers}/refusal-'$n`];
+    drafts.forEach((d, i) => {
+      writeFileSync(join(markers, `draft-${i + 1}.json`), JSON.stringify(d));
+      lines.push(`if [ $n = ${i + 1} ]; then echo 'RM_TAKE_USAGE {"toolCalls":4,"totalTokens":100}'; printf 'RM_TAKE_DRAFT %s\\n' "$(cat '${markers}/draft-${i + 1}.json')"; fi`);
+    });
+    writeFileSync(script, lines.join("\n") + "\n");
+    return ["/bin/sh", script];
+  }
+  const houseConfig = (root: string, cmd: string[]) => config({ workspaceRoot: root, takeCommand: cmd, harness: true, persona });
+
+  test("a draft that passes the gate is signed and submitted once, with usage.optimizer and usage.gate filled", async () => {
+    const root = dir();
+    const markers = dir();
+    const a = api();
+    const out = await runTake(houseConfig(root, command(markers, [goodDraft()])), work);
+    expect(out.submission).toBe("submitted");
+    expect(readFileSync(join(markers, "n"), "utf8").trim()).toBe("1");
+    expect(a.rows).toHaveLength(1);
+    expect(out.usage?.optimizer).toEqual({ key: "min_variance", params: {} });
+    expect(out.usage?.gate).toEqual({ result: "pass", retry: false });
+    expect(out.usage?.recheck).toEqual({ result: "agree" });
+    // The signed bytes carry no optimizer parameter.
+    expect(a.submits[0]).not.toContain("optimizerParams");
+  }, 60_000);
+
+  test("a failing draft is not submitted: the agent gets ONE retry carrying the refusal text, and a passing retry is filed", async () => {
+    const root = dir();
+    const markers = dir();
+    const a = api();
+    const out = await runTake(houseConfig(root, command(markers, [badDraft(), goodDraft()])), work);
+    expect(readFileSync(join(markers, "n"), "utf8").trim()).toBe("2");
+    expect(readFileSync(join(markers, "refusal-1"), "utf8")).toBe("");
+    expect(readFileSync(join(markers, "refusal-2"), "utf8")).toContain("check 5 (limit_pp)");
+    expect(out.submission).toBe("submitted");
+    expect(a.rows).toHaveLength(1);
+    expect(out.usage?.gate).toEqual({ result: "pass", retry: true });
+    expect(out.usage?.refusals?.[0]).toContain("limit_pp");
+    // Both runs' spend counts.
+    expect(out.usage?.toolCalls).toBe(8);
+  }, 60_000);
+
+  test("a second failure submits nothing and the seat is absent: no fallback take", async () => {
+    const root = dir();
+    const markers = dir();
+    const a = api();
+    const out = await runTake(houseConfig(root, command(markers, [badDraft(), badDraft()])), work);
+    expect(readFileSync(join(markers, "n"), "utf8").trim()).toBe("2");
+    expect(out.submission).toBeNull();
+    expect(a.submits).toHaveLength(0);
+    expect(a.rows).toHaveLength(0);
+    expect(a.memos).toHaveLength(0);
+    expect(out.usage?.gate?.retry).toBe(true);
+    expect(out.usage?.gate?.result).toContain("limit_pp");
+    expect(out.reason).toContain("nothing is filed");
+    expect(readdirSync(root)).toEqual([]);
+  }, 60_000);
+
+  test("mergeUsage adds the spend of two runs, joins the fetch logs and keeps the refusals in order", () => {
+    expect(mergeUsage({ toolCalls: 2, totalTokens: 10, fetchLog: ["a"], refusals: ["r1"], costUsd: 0.1 }, { toolCalls: 3, totalTokens: 5, fetchLog: ["a", "b"], refusals: ["r2"], costUsd: 0.2 })).toEqual({
+      toolCalls: 5, totalTokens: 15, fetchLog: ["a", "b"], refusals: ["r1", "r2"], costUsd: 0.3,
+    });
+    expect(mergeUsage(undefined, { toolCalls: 1 })).toEqual({ toolCalls: 1 });
+  });
+});
+
+// ── THE ARCHIVE COPY: REFRESHED BEFORE A TAKE, READ-ONLY TO THE RUN (issue 1914) ──
+describe("the archive copy of a house seat (issue 1914)", () => {
+  const dirs: string[] = [];
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    for (const d of dirs.splice(0)) {
+      try {
+        chmodSync(d, 0o755);
+      } catch {}
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+  const dir = (): string => {
+    const d = tempDir();
+    dirs.push(d);
+    return d;
+  };
+  test("refreshArchive runs `csvb backup --source api` against the copy and the API, and reports ok", async () => {
+    const markers = dir();
+    const copy = join(dir(), "archive");
+    const r = await refreshArchive({ archivePath: copy, apiUrl: "http://api:8787", command: ["/bin/sh", "-c", `echo "$@" > '${markers}/argv'; exit 0`, "csvb"] });
+    expect(r).toEqual({ ok: true, exitCode: 0 });
+    const argv = readFileSync(join(markers, "argv"), "utf8");
+    expect(argv).toContain("backup --source api --repo " + copy + " --api http://api:8787");
+    expect(existsSync(copy)).toBe(true);
+  });
+
+  test("a failed refresh is a record, not a throw: the budget exit says the copy is partial", async () => {
+    const markers = dir();
+    const r = await refreshArchive({ archivePath: join(dir(), "a"), apiUrl: "http://api:8787", command: ["/bin/sh", "-c", "exit 3", "csvb"] });
+    expect(r.ok).toBe(false);
+    expect(r.exitCode).toBe(3);
+    expect(r.reason).toContain("partial");
+    const missing = await refreshArchive({ archivePath: join(dir(), "b"), apiUrl: "http://api:8787", command: [join(markers, "no-such-binary")] });
+    expect(missing.ok).toBe(false);
+    expect(missing.reason).toContain("could not start");
+  });
+
+  test("assertRunCannotWrite refuses a copy the run user owns or can write, and accepts one it can only read", () => {
+    const copy = dir();
+    chmodSync(copy, 0o755);
+    const owner = statSync(copy).uid;
+    // The run user is another uid: a 0755 copy owned by the participant is read-only to it.
+    expect(() => assertRunCannotWrite(copy, { uid: owner + 1, gid: 99999 })).not.toThrow();
+    expect(() => assertRunCannotWrite(copy, { uid: owner, gid: 99999 })).toThrow("owned by the run user");
+    chmodSync(copy, 0o777);
+    expect(() => assertRunCannotWrite(copy, { uid: owner + 1, gid: 99999 })).toThrow("writable by the run user");
+    chmodSync(copy, 0o700);
+    expect(() => assertRunCannotWrite(copy, { uid: owner + 1, gid: 99999 })).toThrow("not readable");
+  });
+
+  test("a write into a read-only copy fails, and the participant's refresh is what fills it", async () => {
+    const copy = dir();
+    await refreshArchive({ archivePath: copy, apiUrl: "http://api:8787", command: ["/bin/sh", "-c", `echo filled > '${copy}/filled.txt'`, "csvb"] });
+    expect(readFileSync(join(copy, "filled.txt"), "utf8").trim()).toBe("filled");
+    chmodSync(copy, 0o555);
+    // As a process that has no write permission (a non-owner is the run user's case; this test is not root).
+    if (process.getuid?.() !== 0) {
+      expect(participantCanWrite(copy)).toBe(false);
+      expect(() => writeFileSync(join(copy, "run-wrote.txt"), "x")).toThrow();
+      expect(existsSync(join(copy, "run-wrote.txt"))).toBe(false);
+    }
+  });
+
+  test("runTake refreshes the copy BEFORE the one-shot runs, and hands the run its path", async () => {
+    const root = dir();
+    const markers = dir();
+    const copy = join(dir(), "archive");
+    mkdirSync(copy);
+    const order: string[] = [];
+    const script = join(markers, "author.sh");
+    writeFileSync(script, `echo "one-shot sees $RM_ARCHIVE_PATH: $(cat "$RM_ARCHIVE_PATH/refreshed" 2>/dev/null || echo none)" > '${markers}/seen'\n`);
+    const fake = fakeApi();
+    void fake;
+    const persona = { ...loadPersona("athena"), optimizers: ["min_variance"], limitPp: 50, params: {} } as unknown as ParticipantConfig["persona"];
+    const csvb = join(markers, "csvb.sh");
+    writeFileSync(csvb, `echo refreshed > '${copy}/refreshed'\n`);
+    // The gate cannot read the brief here (the fake has no such route), so the take fails after the one-shot: this test is about the order only.
+    await runTake(config({ workspaceRoot: root, takeCommand: ["/bin/sh", script], harness: true, persona, archivePath: copy, csvbCommand: ["/bin/sh", csvb] }), work);
+    order.push(readFileSync(join(markers, "seen"), "utf8").trim());
+    expect(order).toEqual([`one-shot sees ${copy}: refreshed`]);
+  }, 60_000);
 });
