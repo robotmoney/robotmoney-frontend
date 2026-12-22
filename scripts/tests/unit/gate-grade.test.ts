@@ -3,31 +3,108 @@
 // or an unjudged publish fails; a no_consensus publish is a warning (owner, 2026-10-06).
 import { describe, expect, test } from "bun:test";
 import { evaluateContainers, evaluateJudgeConfig, evaluateParticipants, evaluateSessions, logWindowStart, stackStartMs, type SessionRow } from "../../lib/gate/grade.ts";
+import type { ConveningSubject } from "../../lib/gate/subjects.ts";
 import { ungradedContainer, type ContainerState } from "../../lib/gate/io.ts";
 
 const H = 3_600_000;
 const NOW = Date.parse("2026-10-03T12:00:00Z");
-const subjects = ["a", "b"];
+const subject = (id: string, over: Partial<ConveningSubject> = {}): ConveningSubject => ({ id, epochSeconds: 86_400, judgingSeconds: 900, lastPublishedAtMs: NOW - H, ...over });
+const subjects = [subject("a"), subject("b")];
 const opts = { minSessions: 1, minAttendance: 0.5, stuckAfterMin: 780, nowMs: NOW };
 const good = (id: string, subject: string, over: Partial<SessionRow> = {}): SessionRow => ({
   id, subject, state: "published", outcome: "judged", ageMin: 60, publishedAtMs: NOW - H, takes: 5, judged: true, receipt: true, ...over,
 });
 
-describe("liveness measured from the stack start (issue 1701)", () => {
-  const rows = [good("1", "a", { publishedAtMs: NOW - 20.7 * H }), good("2", "b", { publishedAtMs: NOW - 20.7 * H })];
-  const live = { ...opts, livenessHours: 12 };
-  test("a 20.7 h old publish with a stack started 1 h ago is not silent", () => {
-    expect(evaluateSessions(rows, subjects, 8, { ...live, livenessSinceMs: NOW - 1 * H }).failures).toEqual([]);
+describe("liveness per active subject (issues 1701, 1911)", () => {
+  const live = { ...opts, minSessions: 0, stuckAfterMin: 120, liveness: {} };
+  const open = (id: string, of: string, over: Partial<SessionRow> = {}) =>
+    good(id, of, { state: "collecting", outcome: null, publishedAtMs: null, judged: false, receipt: false, overdueMin: -60, ...over });
+
+  test("the v0.13.1 grade of 2026-12-17: one active subject, last publish 12.8 h ago, its open session on schedule", () => {
+    const now = Date.parse("2026-12-17T01:52:00Z");
+    const pub = now - 12.8 * H;
+    const allocation = subject("robotmoney-allocation", { lastPublishedAtMs: pub });
+    const rows = [
+      good("p", "robotmoney-allocation", { publishedAtMs: pub }),
+      open("d9ec07da", "robotmoney-allocation", { ageMin: 780, takes: 6, overdueMin: -660 }),
+    ];
+    const v = evaluateSessions(rows, [allocation], 8, { ...live, minSessions: 1, nowMs: now });
+    expect(v.failures).toEqual([]);
+    expect([...v.goodBySubject]).toEqual([["robotmoney-allocation", 1]]);
   });
-  test("the same rows with a stack started 13 h ago still fail the 12 h limit", () => {
-    expect(evaluateSessions(rows, subjects, 8, { ...live, livenessSinceMs: NOW - 13 * H }).failures.join("\n")).toContain("limit 12 h");
+
+  test("a stopped subject fails past its epoch plus judging plus --stuck-after, and only it is named", () => {
+    const at = (h: number) => evaluateSessions([open("1", "b")], [subject("a", { lastPublishedAtMs: NOW - h * H }), subject("b", { lastPublishedAtMs: NOW - 100 * H })], 8, live).failures;
+    expect(at(26.2)).toEqual([]);
+    expect(at(26.3)).toEqual(["subject a: idle for 26.3 h (limit 26.25 h) with no open session on schedule: its sessions have stopped"]);
   });
-  test("with no stack start the wall clock grades, as post-release does", () => {
-    expect(evaluateSessions(rows, subjects, 8, live).failures.join("\n")).toContain("20.7 h");
+
+  test("a subject that never published and has no open session fails; with one on schedule it is live", () => {
+    const fresh = [subject("a", { lastPublishedAtMs: null })];
+    expect(evaluateSessions([], fresh, 8, live).failures).toEqual(["subject a: has never published (limit 26.25 h) with no open session on schedule: its sessions have stopped"]);
+    expect(evaluateSessions([open("1", "a")], fresh, 8, live).failures).toEqual([]);
   });
+
+  test("a stuck session, or one with no stored deadline, does not make its subject live", () => {
+    const idle = [subject("a", { lastPublishedAtMs: NOW - 30 * H })];
+    const grade = (over: Partial<SessionRow>) => evaluateSessions([open("1", "a", over)], idle, 8, live).failures;
+    expect(grade({ overdueMin: 120 })).toEqual([]);
+    expect(grade({ overdueMin: 121 })).toEqual([
+      "session 1 (a) stuck in 'collecting' 121 min past its deadline",
+      "subject a: idle for 30.0 h (limit 26.25 h) with no open session on schedule: its sessions have stopped",
+    ]);
+    expect(grade({ overdueMin: null }).join()).toContain("subject a: idle for 30.0 h");
+  });
+
+  test("a first epoch of one and a half epochs is live until its deadline", () => {
+    const first = [subject("a", { lastPublishedAtMs: NOW - 200 * H })];
+    expect(evaluateSessions([open("1", "a", { ageMin: 35 * 60, overdueMin: -60 })], first, 8, live).failures).toEqual([]);
+  });
+
+  test("a 900 s epoch sets a limit of its own: healthy passes, stopped fails", () => {
+    const fast = (h: number) => [subject("a", { epochSeconds: 900, judgingSeconds: 60, lastPublishedAtMs: NOW - h * H })];
+    expect(evaluateSessions([], fast(0.3), 8, live).failures).toEqual([]);
+    expect(evaluateSessions([open("1", "a", { ageMin: 10, overdueMin: -5 })], fast(0.3), 8, live).failures).toEqual([]);
+    expect(evaluateSessions([], fast(3), 8, live).failures).toEqual(["subject a: idle for 3.0 h (limit 2.27 h) with no open session on schedule: its sessions have stopped"]);
+  });
+
+  test("idle time runs from the later of the last publish and the stack start", () => {
+    const old = [subject("a", { lastPublishedAtMs: NOW - 40 * H })];
+    expect(evaluateSessions([], old, 8, { ...live, liveness: { sinceMs: NOW - H } }).failures).toEqual([]);
+    expect(evaluateSessions([], old, 8, { ...live, liveness: { sinceMs: NOW - 27 * H } }).failures.join()).toContain("idle for 27.0 h");
+  });
+
+  test("without `liveness` nothing is graded for idleness", () => {
+    expect(evaluateSessions([], [subject("a", { lastPublishedAtMs: null })], 8, { ...live, liveness: undefined }).failures).toEqual([]);
+  });
+
   test("stackStartMs is the earliest readable container start", () => {
     expect(stackStartMs([{ startedAt: "2026-10-03T10:00:00Z" }, { startedAt: "2026-10-03T08:00:00Z" }, { startedAt: "" }])).toBe(Date.parse("2026-10-03T08:00:00Z"));
     expect(stackStartMs([{ startedAt: "" }])).toBeUndefined();
+  });
+});
+
+describe("only active subjects are required (issue 1911)", () => {
+  const active = [subject("a")];
+  const retired = (over: Partial<SessionRow>) => good("r", "retired", over);
+
+  test("an inactive subject has no minimum, but its session is still graded", () => {
+    const o = { ...opts, stuckAfterMin: 120 };
+    expect(evaluateSessions([good("1", "a")], active, 8, o).failures).toEqual([]);
+    expect(evaluateSessions([good("1", "a"), retired({ outcome: "not_judged", judged: false, receipt: false })], active, 8, o).failures).toEqual([
+      "session r (retired) published unjudged (judging outcome 'not_judged')",
+      "session r (retired) published without a judged model/enforce answer (applied or drawn)",
+      "session r (retired) published without a consensus receipt",
+    ]);
+    expect(evaluateSessions([good("1", "a"), retired({ receipt: false })], active, 8, o).failures).toEqual(["session r (retired) published without a consensus receipt"]);
+    expect(evaluateSessions([good("1", "a"), retired({ state: "judging", overdueMin: 200 })], active, 8, o).failures).toEqual(["session r (retired) stuck in 'judging' 200 min past its deadline"]);
+  });
+
+  test("no active subject at all fails, whatever published", () => {
+    const line = "no active subject in swarm_subjects: no session can convene";
+    expect(evaluateSessions([good("1", "a")], [], 8, opts).failures).toEqual([line]);
+    expect(evaluateSessions([good("1", "a")], [], 8, { ...opts, totalSessions: 1 }).failures).toEqual([line]);
+    expect(evaluateSessions([], [], 8, { ...opts, minSessions: 0, liveness: {} }).failures).toEqual([line]);
   });
 });
 
@@ -115,12 +192,6 @@ describe("evaluateSessions", () => {
     const o = { ...opts, totalSessions: 2 };
     expect(evaluateSessions([good("1", "a"), good("2", "b")], subjects, 8, o).failures).toEqual([]);
     expect(evaluateSessions([good("1", "a")], subjects, 8, o).failures).toEqual(["1 published, judged, attended session(s) in the window; need 2"]);
-  });
-
-  test("liveness: nothing published for longer than the limit fails", () => {
-    const rows = [good("1", "a", { publishedAtMs: NOW - 17 * H }), good("2", "b", { publishedAtMs: NOW - 20 * H })];
-    expect(evaluateSessions(rows, subjects, 8, { ...opts, livenessHours: 12 }).failures.join("\n")).toContain("no session has published for 17.0 h (limit 12 h)");
-    expect(evaluateSessions(rows, subjects, 8, opts).failures).toEqual([]);
   });
 });
 

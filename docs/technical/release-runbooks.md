@@ -597,6 +597,18 @@ distinct error in every log must match a classification in
 `scripts/lib/gate/log-classifications.json` with a written reason. A session that publishes
 `no_consensus` is a warning, never a good session (owner, 2026-10-06).
 
+**Which subjects are graded, and when sessions have stopped (issue 1911).** Both gates read the
+active subjects from `swarm_subjects`, and no active subject at all fails the sessions check.
+`twin:gate` and `prod:gate --mode post-release` need `--min-sessions` good sessions from each active
+subject. An inactive subject has no minimum, but its session in the window still fails when it
+published unjudged, has no receipt, or is stuck past its deadline. `prod:gate` also grades liveness in
+both modes. An active subject is live while it has an open session at most `--stuck-after` minutes
+past its stored deadline. Without one, it fails once it has been idle for longer than its epoch, plus
+its judging duration, plus `--stuck-after`. That is 26.25 h for a 24 h epoch with 900 s of judging.
+Idle time runs from the last publish, however old. A baseline measures it from the stack's start when
+that is later. `--liveness-hours N` replaces the derived limit, and has no default. `twin:gate` has no
+liveness limit.
+
 **CoinGecko 429s (issue 1664).** Stage and CI hold no CoinGecko key and read the keyless hosts, so a
 `429 Too Many Requests` for `api.geckoterminal.com` or `api.coingecko.com` is `external`
 (`external-gecko-keyless-host-429`). The paid host refusing, such as `[gecko] pro-api.coingecko.com

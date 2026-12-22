@@ -122,6 +122,8 @@ jobs:
               # there alone must run the backend suite.
               - 'scripts/ops/**'
               - 'scripts/release/**'
+              # gate-convening-subjects.test.ts runs the gates' subject query (issue 1911).
+              - 'scripts/lib/gate/subjects.ts'
               # The suite's preload starts the test run scope (issue 1868).
               - 'scripts/tests/support/run-scope.ts'
               - 'scripts/lib/smoke-reap.ts'
