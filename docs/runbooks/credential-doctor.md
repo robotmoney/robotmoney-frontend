@@ -144,6 +144,12 @@ Non-interactive; suitable for CI or local pre-flight. Lists every required
 secret and variable against what is actually stored on GitHub. Exits non-zero
 when anything is missing.
 
+### House seat keys (host only, not in the doctor)
+
+The twelve house seats' Zen keys, models and caps are not deployment secrets and are never pushed to GitHub. They live in
+each seat's `credential.json` entry on the host, written from a 0600 seat file by `credentials-init --seat-file`. The doctor
+neither lists nor checks them. Provisioning, rotation and sizing are in [house-seats.md](house-seats.md).
+
 ## Security model
 
 - **Secrets never printed.** All secret input uses a hidden prompt (no echo).
