@@ -82,7 +82,26 @@ let spy: { mockRestore(): void } | null = null;
 function oldFanOut(): void {
   spy = spyOn(poolGate, "oneAtATime").mockImplementation(((queries: readonly unknown[]) => Promise.all(queries)) as never);
 }
-afterEach(() => { spy?.mockRestore(); spy = null; });
+afterEach(async () => {
+  spy?.mockRestore();
+  spy = null;
+  // A refused old fan-out leaves its admitted statements running; none may count in the next test's peak.
+  while (inUse > 0) await Bun.sleep(5);
+});
+
+/** Run `reads` while the tables they start with are locked, until every permit is held, so a permit cannot come back early. */
+async function whileBlocked(reads: () => Promise<unknown>[]): Promise<PromiseSettledResult<unknown>[]> {
+  let results!: Promise<PromiseSettledResult<unknown>[]>;
+  await fixtureDb.begin(async (tx) => {
+    await tx`LOCK TABLE projects, openclaw_agents, lobster_coins, agent_vaults, tracked_wallets IN ACCESS EXCLUSIVE MODE`;
+    results = Promise.allSettled(reads());
+    const deadline = Date.now() + 10_000;
+    while (inUse < PERMITS && Date.now() < deadline) await Bun.sleep(5);
+    expect(inUse).toBe(PERMITS);
+    await Bun.sleep(50); // past the admission wait of 0: a queued statement has been refused by now
+  });
+  return results;
+}
 
 beforeAll(async () => {
   setSystemTime(NOW);
@@ -121,7 +140,7 @@ beforeAll(async () => {
     INSERT INTO daily_wallet_snapshots (wallet_id, snapshot_date, total_balance_usd)
     SELECT md5('w-1907-' || w)::uuid, '2026-12-15'::date - d, w * 100 + d FROM generate_series(1, 25) w, generate_series(0, 200, 5) d;
     INSERT INTO agent_activity_log (occurred_at, agent_id, agent_name, action_type, status, commit_summary)
-    SELECT '2026-12-15'::timestamptz - make_interval(mins => a * 60 + n), md5('a-1907-' || a)::uuid, 'Agent ' || a, 'commit', 'SUCCESS', 'Change ' || n
+    SELECT '2026-12-15'::timestamptz - make_interval(mins => a * 60 + n), md5('a-1907-' || a)::uuid, 'Agent ' || a, 'commit', 'success', 'Change ' || n
       FROM generate_series(1, 40) a, generate_series(1, 3) n;`);
   const [row] = await fixtureDb<{ agent: string; coin: string; vault: string; wallet: string }[]>`
     SELECT md5('a-1907-1')::uuid AS agent, md5('c-1907-1')::uuid AS coin, md5('v-1907-1')::uuid AS vault, md5('w-1907-1')::uuid AS wallet`;
@@ -160,15 +179,14 @@ describe(`six reads at once on a ${PERMITS}-permit gate`, () => {
 
   test("raise no DbSaturatedError", async () => {
     peak = 0;
-    const results = await Promise.allSettled(six.map((r) => r.run(db)));
+    const results = await whileBlocked(() => six.map((r) => r.run(db)));
     expect(results.filter((r) => r.status === "rejected").map((r) => String((r as PromiseRejectedResult).reason))).toEqual([]);
-    expect(peak).toBeGreaterThan(1);
-    expect(peak).toBeLessThanOrEqual(PERMITS);
+    expect(peak).toBe(PERMITS); // six reads, one permit each
   }, 30_000);
 
   test("RED CONTROL: the old fan-out of entities and overview alone raises it", async () => {
     oldFanOut();
-    const results = await Promise.allSettled([fetchEntities(db), fetchMarketOverview(db)]);
+    const results = await whileBlocked(() => [fetchEntities(db), fetchMarketOverview(db)]);
     expect(results.some((r) => r.status === "rejected" && r.reason instanceof poolGate.DbSaturatedError)).toBe(true);
   }, 30_000);
 });
