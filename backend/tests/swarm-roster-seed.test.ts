@@ -121,6 +121,46 @@ test("LIVE_ROSTER matches the committed manifests field for field", () => {
   }
 });
 
+// Issue 1917: ten house analysts and two persona judges. Each has a manifest that
+// follows _SCHEMA.md, is listed in _index.json, and equals its LIVE_ROSTER row
+// (the first test above) and its migrated row (swarm-house-roster-migration.test.ts)
+// field for field.
+const HOUSE_HANDLES = [
+  "evenfold", "steadyhand", "ballast", "emberline", "stillwater", "curvewright", "hardcap", "ironoak", "dripfeed", "blazewick",
+  "ledgerlaw", "touchstone",
+];
+
+test("the twelve house seats are on the live roster, in the manifest index and follow the manifest schema", () => {
+  const index = JSON.parse(readFileSync(join(MANIFEST_DIR, "_index.json"), "utf8")) as { members: string[] };
+  for (const handle of HOUSE_HANDLES) {
+    const seated = LIVE_ROSTER.find((m) => m.handle === handle);
+    expect(seated, `${handle} is on LIVE_ROSTER`).toBeDefined();
+    expect(seated!.manifest).toBe(handle);
+    expect(index.members, `${handle} is listed in _index.json`).toContain(handle);
+    const m = manifest(handle);
+    for (const field of ["id", "name", "tagline", "lens", "mandate"]) expect(typeof m[field] === "string" && m[field].trim() !== "", `${handle}.${field}`).toBe(true);
+    expect(Array.isArray(m.biases) && m.biases.length > 0 && m.biases.every((b: unknown) => typeof b === "string")).toBe(true);
+    expect(m.voice_samples.length).toBeGreaterThan(0);
+    expect(m.mode).toBe("pull");
+    expect(m.submit).toBeNull();
+    expect(m.operator).toBe("robotmoney");
+    expect(m.avatar).toEqual({ path: `/avatars/swarm/${handle}.svg`, source_url: null, credit: `${m.name} mark` });
+  }
+  expect(HOUSE_HANDLES.filter((h) => LIVE_ROSTER.find((m) => m.handle === h)!.role === "judge").sort()).toEqual(["ledgerlaw", "touchstone"]);
+  expect(LIVE_ROSTER).toHaveLength(15);
+  expect(new Set(LIVE_ROSTER.map((m) => m.name)).size).toBe(LIVE_ROSTER.length);
+});
+
+test("seeding seats the twelve house seats active and in-house, ten members and two judges", async () => {
+  await seedLiveRoster();
+  const rows = await sql<{ handle: string; role: string; status: string; in_house: boolean; operator: string }[]>`
+    SELECT handle, role, status, in_house, operator FROM swarm_members WHERE handle = ANY(${HOUSE_HANDLES}) ORDER BY handle`;
+  expect(rows).toHaveLength(12);
+  expect(rows.filter((r) => r.role === "member")).toHaveLength(10);
+  expect(rows.filter((r) => r.role === "judge")).toHaveLength(2);
+  for (const r of rows) expect({ status: r.status, in_house: r.in_house, operator: r.operator }).toEqual({ status: "active", in_house: true, operator: "robotmoney" });
+});
+
 // Woon is a real member of the historical committee whose operator is
 // onboarding through the real apply flow, so its manifest MUST stay committed
 // (the archive renders its takes) while staying off the seeded roster. This

@@ -194,3 +194,43 @@ describe("every active in-house seat has a persona file", () => {
     expect(() => handles.forEach((h) => loadPersona(h))).toThrow(/no-such-seat/);
   });
 });
+
+// Issue 1917: the sixteen in-house seats. The four of migration 0150 and the
+// twelve migration 0151 inserts each have a persona, and none is prompted with
+// the default bias a seat without a persona falls back to.
+describe("every one of the sixteen in-house seats has a persona and none runs on the default bias", () => {
+  const MIGRATION_0151 = readFileSync(join(repoRoot, "backend", "migrations", "0151_house_analysts_and_persona_judges.sql"), "utf8");
+  const seats16 = (): string[] => [...inHouseSeedHandles(), ...[...MIGRATION_0151.matchAll(/"handle": "([a-z0-9-]+)"/g)].map((m) => m[1]!)];
+  // The ten analysts whose spec bias is not the default 0.
+  const NONZERO: Record<string, number> = { steadyhand: -0.1, emberline: 0.15, stillwater: -0.15, curvewright: 0.1, hardcap: 0.15, blazewick: 0.15 };
+
+  test("the two migrations name sixteen distinct seats", () => {
+    const handles = seats16();
+    expect(handles).toHaveLength(16);
+    expect(new Set(handles).size).toBe(16);
+  });
+
+  test("each loads as a persona and its take prompt carries the persona's own bias", async () => {
+    for (const handle of seats16()) {
+      const persona = loadPersona(handle);
+      const fetchImpl = (async (input: RequestInfo | URL) => {
+        const url = new URL(String(input));
+        if (url.pathname === ROUTES.swarm.brief) return Response.json({ body: { subject: { recommendationType: "stance" }, regime: { composite: 0.4, regime: "neutral" } } });
+        if (url.pathname.startsWith("/api/swarm/members/")) return Response.json({ lens: "macro risk" });
+        return new Response("not found", { status: 404 });
+      }) as typeof fetch;
+      const cfg = readAuthorTakeEnv({
+        RM_API_URL: "http://api.test", RM_MEMBER_ID: `m-${handle}`, RM_MEMBER_NAME: handle, RM_PERSONA: handle,
+        RM_SESSION_ID: "s-1", RM_SUBJECT_ID: "woon", RM_SESSION_DATE: "2026-12-17",
+        RM_INFERENCE_KEY: "k", RM_INFERENCE_URL: "http://model.test/v1", RM_INFERENCE_WIRE_ID: "w",
+      });
+      const context = await readTakeContext(cfg, fetchImpl);
+      expect({ handle, bias: context.persona.bias }).toEqual({ handle, bias: persona.bias });
+      if (handle in NONZERO) expect({ handle, bias: context.persona.bias }).toEqual({ handle, bias: NONZERO[handle] });
+    }
+  });
+
+  test("six of the ten new analysts hold a bias other than the default", () => {
+    for (const [handle, bias] of Object.entries(NONZERO)) expect(loadPersona(handle).bias).toBe(bias);
+  });
+});
