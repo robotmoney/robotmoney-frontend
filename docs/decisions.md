@@ -6801,12 +6801,14 @@ The stage load check (`Q34a-analytics-load`, `scripts/release/analytics-load-che
 
 1. **Forward statistics are display only.** Every forward correlation cell carries `n_eff = floor(n / horizon days)` beside `n`, because the forward windows overlap. No module under `packages/analyst-sdk/src/allocate` or `backend/src/swarm` imports `analyze/correlations.ts` or its backend shim. A unit test enforces it.
 2. **No model acts before its cutoff.** Opening a session or publishing a brief whose date is before the configured judge model's training cutoff fails with `SessionBeforeModelCutoffError`. A model with no declared cutoff is refused for any date before today. A session dated today passes.
-3. **Cutoff values.** Where a provider's cutoff is not recorded, the value is the date the registry first verified the newest member of the model's family (2026-07-28, and 2026-12-22 for the claude family), a safe upper bound.
+3. **Cutoff values.** Where a provider's cutoff is not recorded, the value is the date the registry first verified the model (2026-07-28), a safe upper bound.
 4. **Findings.** The brief and judge input fields are listed in `docs/technical/regime-engine.md` section 12. The fields not cut at the session date are findings, each fixed by its own issue.
 
 **Why.** A model asked to act as of a date before its cutoff already knows what happened next. Overlapping windows overstate the independent sample.
 
 **Rejected.** A historical committee replay. An as-of parameter on the session entry points. Backfilling `n_eff` into stored rows.
+
+**Amendment (one cutoff date per model family, 2026-12-22, issue 1974).** **Status:** proposed. Drafted by the agent, not decided by the owner. It changes item 3, whose accepted text above stays as the record. Where a provider's cutoff is not recorded, the value is the date the registry first verified the newest member of the model's family, a safe upper bound for every member. For the claude family that date is 2026-12-22, when `claude-sonnet-5-6` was verified. So a session dated before 2026-12-22 is refused for every claude model in the table, the older ones included. For every other family the date is 2026-07-28. The dates are `MODEL_CUTOFF_DATES` in `backend/src/swarm/judge-model-policy.ts`, equal to each family's `cutoff` in `scripts/lib/model-registry.ts`.
 
 
 ## D91 — Panel weights follow a fixed refresh calendar, never the run's last day (issue 1739; owner, 2026-11-23)
@@ -7090,7 +7092,7 @@ Trade-offs (drafted by the agent, proposed):
 <a id="d104"></a>
 ## D104 — House seats are tool-calling agents with skills; judges score honesty and the result is reputation-weighted for the whole swarm (issue 1912; amends D42, D71, D101 and D103)
 
-**Status:** proposed. Owner decisions of 2026-12-17, drafted by the agent. Not yet shipped. Supersedes the conflicting items of [D103](#d103) (listed in its status line). The prescriptive design is [`docs/technical/house-swarm-seats-spec.md`](technical/house-swarm-seats-spec.md). It ports the research workbench's swarm coordination design: the work and the rules, not its code or data. `scripts/agent/participant/take-runner.ts`, `scripts/agent/opencode-run.ts`, `scripts/lib/participant-compose.ts`, `scripts/lib/model-registry.ts`, `backend/src/swarm/domain.ts` (`meanTakeWeights`, `getMemberTakes`), `backend/src/swarm/judge.ts`, `backend/src/swarm/judge-model-policy.ts`, `backend/src/swarm/epoch.ts` (`finalizeEpoch`), `backend/src/swarm/model-portfolio-targets.ts`, `contract/src/consensus-receipt.js`, `contract/src/swarm.js`.
+**Status:** proposed. Owner decisions of 2026-12-17, drafted by the agent. Amended on 2026-12-22 (issue 1974), each amendment below: the shared model key (decided by the owner, its rules drafted by the agent, proposed), the stage model spread (two owner statements, the rest drafted by the agent, proposed), and the harness slots and memory limit (drafted by the agent, proposed). Not yet shipped. Supersedes the conflicting items of [D103](#d103) (listed in its status line). The prescriptive design is [`docs/technical/house-swarm-seats-spec.md`](technical/house-swarm-seats-spec.md). It ports the research workbench's swarm coordination design: the work and the rules, not its code or data. `scripts/agent/participant/take-runner.ts`, `scripts/agent/opencode-run.ts`, `scripts/lib/participant-compose.ts`, `scripts/lib/model-registry.ts`, `backend/src/swarm/domain.ts` (`meanTakeWeights`, `getMemberTakes`), `backend/src/swarm/judge.ts`, `backend/src/swarm/judge-model-policy.ts`, `backend/src/swarm/epoch.ts` (`finalizeEpoch`), `backend/src/swarm/model-portfolio-targets.ts`, `contract/src/consensus-receipt.js`, `contract/src/swarm.js`.
 
 **Decision.**
 
@@ -7112,6 +7114,14 @@ Trade-offs (drafted by the agent, proposed):
 **Amendment (one shared model key, owner, 2026-12-22, issue 1974).** The owner decided exactly two things: "You need to refactor the code so that the house roster uses the same key" and "In that case let's use the key that's in the /.env file". So items 8 and 10 no longer give each seat a model key. The rules for the key's source and the trade-offs are in [D103](#d103), drafted by the agent, proposed.
 
 **Amendment (stage model spread, owner, 2026-12-22, issue 1974).** The owner said exactly two things: "the stage rehearsal cannot cost more than $5" and "for stage you can use the cheapest deepseek model for all roster members". The rest is drafted by the agent, proposed. The family limits of item 8 and of the spec's section 13 are waived on an explicit `RM_ENV=stage` and on a twin (`scripts/lib/family-rules.ts`). Production keeps them, and so does an unset or unknown `RM_ENV`. A tool that lets a broken limit through prints and records `familyRules: waived-on-stage`. Caps and timeouts measured on `deepseek/v4-flash` size only seats that run `deepseek/v4-flash`. A seat with no measured run on its own model does not go to production. The owner decides the production models.
+
+**Amendment (harness slots and memory limit, 2026-12-22, issue 1974).** **Status:** proposed. Drafted by the agent, not decided by the owner. One harness run was measured at about 470 MB, and ten analysts start together when a session opens.
+
+- **Four slots.** At most four harness runs are open at once on one stack (`HARNESS_SLOTS`, `scripts/agent/participant/harness-slot.ts`). The stack's egress proxy hands them out. Two are reserved for the two persona judges, one each, so at most two analysts run at once and no judge waits for an analyst's run.
+- **Memory.** Each house seat container is limited to 1.5 GB, with no extra swap (`HOUSE_SEAT_MEM_LIMIT`, `1536m`, `scripts/lib/participant-compose.ts`).
+- **Production's epoch.** Ten analysts on two slots run in five waves. A take may run twice (one gate retry). At a 900 s take timeout that is 5 × 2 × 900 = 9000 s, or 2.5 h of a 24 h epoch. If every seat uses all five of its attempts at that worst case, it is 12.5 h (`TAKE_MAX_ATTEMPTS`, `scripts/agent/participant/main.ts`).
+- **The twin's epoch.** `scripts/twin-accelerate.ts` adds a 120 s margin. The same roster and timeout need an epoch of at least 5 × 2 × 900 + 120 = 9120 s. The two judges run in one wave, so the judging time is at least 900 + 120 = 1020 s.
+- **What this does not guarantee.** Four runaway seats can reach 4 × 1.5 = 6 GB, plus the idle containers. The slot limit is per stack: two stacks on one host have four slots each.
 
 **Judge sandbox (owner, 2026-12-21, issue 1950).** A judge seat has the same sandbox and egress allowlist as an analyst. The proxy holds no judge-only rule. A judge's independence is enforced server-side.
 

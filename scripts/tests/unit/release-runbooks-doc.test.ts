@@ -21,6 +21,13 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { HOUSE_SEATS_MARKER, REHEARSAL_CREDENTIAL_FILE } from "../../release/credentials-init.ts";
 import { loadReleaseRunbook } from "../../release/runbook.ts";
+import { MODEL_CUTOFF_DATES } from "../../../backend/src/swarm/judge-model-policy.ts";
+import { HARNESS_SLOTS, judgeSlotsFor } from "../../agent/participant/harness-slot.ts";
+import { TAKE_MAX_ATTEMPTS } from "../../agent/participant/main.ts";
+import { FAMILY_RULES_WAIVED, familyWaiver } from "../../lib/family-rules.ts";
+import { HOUSE_SEAT_MEM_LIMIT } from "../../lib/participant-compose.ts";
+import { PRODUCTION_INSTANCE } from "../../lib/smoke-state.ts";
+import { MARGIN_SECONDS, minimumFor } from "../../twin-accelerate.ts";
 
 const root = join(import.meta.dir, "..", "..", "..");
 const policy = readFileSync(join(root, "docs", "technical", "release-runbooks.md"), "utf8");
@@ -271,6 +278,67 @@ describe("the house seats run on one shared model key (issue 1974)", () => {
     }
     const d103 = flat(section(decisions, /^## D103 /));
     for (const fact of ["A leaked seat leaks the model key every in-house seat uses", "One provider balance and one rate limit cover all seats", "bill does not split by seat"]) expect(d103).toContain(fact);
+  });
+
+  /** One amendment's paragraph and its list, up to the next bold paragraph or the next heading. */
+  const amendment = (decision: string, title: string): string => {
+    const s = section(decisions, new RegExp(`^## ${decision} `));
+    const at = s.indexOf(`**Amendment (${title}`);
+    expect(at, `${decision}: ${title}`).toBeGreaterThanOrEqual(0);
+    const rest = s.slice(at);
+    const end = rest.slice(2).search(/\n\n(?:\*\*|<a id)/);
+    return flat(end < 0 ? rest : rest.slice(0, end + 2));
+  };
+
+  test("D90 item 3 keeps its accepted text, and the family cutoff rule is a proposed amendment with the policy's own dates", () => {
+    const d90 = section(decisions, /^## D90 /);
+    expect(d90).toContain("3. **Cutoff values.** Where a provider's cutoff is not recorded, the value is the date the registry first verified the model (2026-07-28), a safe upper bound.\n");
+    const a = amendment("D90", "one cutoff date per model family, 2026-12-22, issue 1974");
+    expect(a).toContain("**Status:** proposed. Drafted by the agent, not decided by the owner.");
+    expect(a).toContain("the date the registry first verified the newest member of the model's family");
+    const dates = (claude: boolean) => [...new Set(Object.entries(MODEL_CUTOFF_DATES).filter(([id]) => id.startsWith("claude-") === claude).map(([, d]) => d))];
+    expect(dates(true)).toHaveLength(1);
+    expect(dates(false)).toHaveLength(1);
+    expect(a).toContain(`For the claude family that date is ${dates(true)[0]}`);
+    expect(a).toContain(`For every other family the date is ${dates(false)[0]}`);
+  });
+
+  test("D104's slots and memory amendment is proposed, holds the code's own numbers, and is in the status line and section 14", () => {
+    const status = section(decisions, /^## D104 /).split("\n").find((l) => l.startsWith("**Status:**"))!;
+    for (const named of ["the shared model key (decided by the owner", "the stage model spread (two owner statements", "the harness slots and memory limit (drafted by the agent, proposed)"]) expect(status).toContain(named);
+    const a = amendment("D104", "harness slots and memory limit, 2026-12-22, issue 1974");
+    expect(a).toContain("**Status:** proposed. Drafted by the agent, not decided by the owner.");
+    const analysts = HARNESS_SLOTS - judgeSlotsFor(HARNESS_SLOTS, 2);
+    expect([HARNESS_SLOTS, analysts, HOUSE_SEAT_MEM_LIMIT]).toEqual([4, 2, `${1.5 * 1024}m`]);
+    const waves = Math.ceil(10 / analysts);
+    const runs = waves * 2 * 900;
+    const twin = minimumFor({ analystMs: 900_000, judgeMs: 900_000, analysts: 10, judges: 2 });
+    for (const fact of [
+      "At most four harness runs are open at once on one stack", "Two are reserved for the two persona judges", "at most two analysts run at once",
+      "limited to 1.5 GB, with no extra swap", `\`${HOUSE_SEAT_MEM_LIMIT}\``,
+      `${waves} × 2 × 900 = ${runs} s, or ${runs / 3600} h of a 24 h epoch`, `it is ${(TAKE_MAX_ATTEMPTS * runs) / 3600} h`,
+      `${waves} × 2 × 900 + ${MARGIN_SECONDS} = ${twin.epoch} s`, `900 + ${MARGIN_SECONDS} = ${twin.judging} s`,
+      `${HARNESS_SLOTS} × 1.5 = ${HARNESS_SLOTS * 1.5} GB, plus the idle containers`, "The slot limit is per stack",
+      "scripts/agent/participant/harness-slot.ts", "scripts/lib/participant-compose.ts", "scripts/twin-accelerate.ts",
+    ]) expect(a).toContain(fact);
+    const s14 = flat(section(read("docs/technical/house-swarm-seats-spec.md"), /^## 14\. /));
+    expect(s14).toContain('a proposal, not an owner decision: the amendment "harness slots and memory limit" of [D104](../decisions.md#d104)');
+  });
+
+  test("the smoke spec and the smoke README state the stage exception to the family rules as familyWaiver decides it", () => {
+    for (const [path, start] of [["docs/technical/smoke-production-spec.md", "**Family spread:**"], ["scripts/lib/smoke.README.md", "More than four house analysts on one model family"]] as const) {
+      const text = flat(read(path));
+      const rule = text.slice(text.indexOf(start), text.indexOf(start) + 1_500);
+      for (const fact of [
+        "waived on an explicit `RM_ENV=stage`, or on a twin", "A production signal always wins",
+        `a database enrolled \`production\` (the credential step and the release check read it), the instance \`${PRODUCTION_INSTANCE}\`, or a declared \`RM_ENV\` other than exactly \`stage\` keeps the rules, on a twin too`,
+        "An unset `RM_ENV` with no twin waives nothing", `familyRules: ${FAMILY_RULES_WAIVED}`,
+      ]) expect(rule, path).toContain(fact);
+    }
+    // The same cases, asked of the predicate.
+    expect(familyWaiver({ rmEnv: ["stage"] })).toEqual([]);
+    expect(familyWaiver({ rmEnv: [undefined], twin: true })).toEqual([]);
+    for (const kept of [{ rmEnv: [undefined] }, { rmEnv: ["prod"], twin: true }, { rmEnv: ["stage"], twin: true, identity: "production" }, { rmEnv: ["stage"], twin: true, instance: PRODUCTION_INSTANCE }]) expect(familyWaiver(kept)).toBeUndefined();
   });
 
   /** The phrases that give a seat a model key of its own. */
