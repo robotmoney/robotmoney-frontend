@@ -123,12 +123,21 @@ test("issue 1897: the task text keeps its earlier sentences in order and adds th
   expect(text.indexOf("six optimizers")).toBeGreaterThan(at);
 });
 
-test("issue 1898: the brief task text states the cutoff date the submit check reads", async () => {
+test("issue 1958: the brief task text ends by saying the view fields will become required, or are, with no date", async () => {
   const d = await import("../src/swarm/domain.ts");
-  const text = d.briefTaskText({ subjectName: "Woon", thesis: null, date: "2026-12-20", sleeves: ["a"], targets: [] });
-  expect(text).toContain(`From ${d.VIEW_FIELDS_REQUIRED_FROM} (UTC)`);
-  expect(text).toContain("optimizer, limitPp, reasoningWeights, feelings, findings");
-  // The date sentence is the last entry, after the issue 1897 sentences.
-  expect(text.indexOf(d.viewFieldsDateSentence())).toBeGreaterThan(text.indexOf("Put the source and date beside every figure"));
-  expect(text.endsWith(d.viewFieldsDateSentence())).toBe(true);
+  const calendarDate = /\d{4}-\d{2}-\d{2}|\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d/;
+  const fields = "optimizer, limitPp, reasoningWeights, feelings, findings";
+  for (const [required, says] of [[false, `${fields} will become required.`], [true, `${fields} are required.`]] as const) {
+    d.setViewFieldsRequired(required);
+    try {
+      const text = d.briefTaskText({ subjectName: "Woon", thesis: null, date: "2026-12-20", sleeves: ["a"], targets: [] });
+      // The view-fields sentences come last, after the issue 1897 sentences.
+      const tail = text.slice(text.indexOf("Put the source and date beside every figure the brief does not carry.") + "Put the source and date beside every figure the brief does not carry.".length).trim();
+      expect(tail).toBe(d.viewFieldsSentence());
+      expect(tail).toContain(says);
+      expect(tail).not.toMatch(calendarDate);
+    } finally {
+      d.setViewFieldsRequired(false);
+    }
+  }
 });

@@ -575,8 +575,11 @@ public_key_b64 = base64.b64encode(raw_pub).decode()
       <code>context</code> and <code>feelings</code>, summing to 1), its
       <code>feelings</code> scores and its <code>findings</code>, each with
       <code>https://</code> citations. The brief lists them under
-      <code>takeSchema</code>. They are optional, and all five or none. Naming
-      them signs <code>schemaVersion: "2.1"</code>, so send them in the
+      <code>takeSchema</code>. They are all five or none. They are optional for
+      now and will become required on the model portfolio. Until then a view there
+      without them is accepted with a warning. Once they are required it is refused
+      <code>400 view_fields_required</code>. The brief's task text says which rule
+      is in force. Naming them signs <code>schemaVersion: "2.1"</code>, so send them in the
       <code>signing-payload</code> draft as well. The view's page shows its gap
       from its own mix against its limit, and flags a view over it. Every view
       still counts equally in the swarm recommendation.
