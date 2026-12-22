@@ -25,6 +25,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { instanceStackProject } from "../lib/smoke-state.ts";
 import { sshArgv, sshHost, type WebHost } from "../lib/website-host.ts";
 import { openReadOnly, type ReadOnlySession } from "./db-read.ts";
 
@@ -54,7 +55,7 @@ export interface VersionCheckContext {
   docker(args: readonly string[]): { code: number; stdout: string; stderr: string };
   /** An origin on this machine that reaches the target host's 127.0.0.1:`port` (an ssh forward when `host` is set). */
   hostOrigin(port: number): Promise<string>;
-  /** The instance's compose project, from the running containers' labels. */
+  /** The instance's compose project, proven to run by the containers' labels. */
   project(): string;
 }
 
@@ -109,10 +110,10 @@ export function makeContext(opts: { release: string; instance: string; origin: s
       if (project !== undefined) return project;
       const r = docker(["ps", "--filter", `label=com.docker.compose.project`, "--format", "{{.Label \"com.docker.compose.project\"}}"]);
       const names = [...new Set(r.stdout.split("\n").map((l) => l.trim()).filter(Boolean))];
-      const mine = names.filter((n) => n.startsWith("rm_smoke_stack_"));
-      if (mine.length !== 1) throw new Error(`cannot tell instance ${opts.instance}'s compose project from the running containers (${names.join(", ") || "none"})`);
-      project = mine[0]!;
-      return project;
+      // By name, not "the only one": the stage host also runs the preview stack (issue 1969).
+      const mine = instanceStackProject(opts.instance, {});
+      if (!names.includes(mine)) throw new Error(`instance ${opts.instance}'s compose project ${mine} runs no container (running: ${names.join(", ") || "none"})`);
+      return (project = mine);
     },
     async close() {
       remote?.close();
