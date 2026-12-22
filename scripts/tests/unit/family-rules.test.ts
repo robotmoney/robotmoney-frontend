@@ -54,6 +54,7 @@ describe("the boot", () => {
       expect(rendered.refused).toEqual([]);
       expect(rendered.services).toHaveLength(13);
       expect(waiver).toHaveLength(2);
+      expect(rendered.waived).toBe(familyWaiverLine(waiver));
       expect(familyWaiverLine(waiver)).toMatch(/10 house analysts run on the deepseek family.*3 house judges/);
     }
   });
@@ -68,6 +69,6 @@ describe("the boot", () => {
   test("smoke passes the declared RM_ENV and the twin data path, never the policy an unset RM_ENV resolves to", () => {
     const src = readFileSync(join(import.meta.dir, "../../lib/smoke-main.ts"), "utf8");
     expect(src).toContain('familyWaiver({ rmEnv: [declaredRmEnv], twin: requestedDataPath.kind === "smoke-twin", instance: instance.name })');
-    expect(src).toContain("familyWaiver: waiver");
+    expect(src).toContain("dropRefusedParticipants(planned, running, rendered.refused, log, rendered.waived)");
   });
 });

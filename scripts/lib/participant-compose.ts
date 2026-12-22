@@ -53,6 +53,8 @@ import { loadPersona, runsHarness, type HousePersona } from "../agent/participan
 import { EGRESS_HEALTH_PATH } from "../agent/participant/egress-proxy.ts";
 import { RUN_GID_ENV, RUN_UID_ENV, SEAT_RUN_GID, SEAT_RUN_UID } from "../agent/participant/run-as.ts";
 import { AGENT_MODEL_ENV, familyOf, resolveAgentModel } from "./model-registry.ts";
+import { familyWaiverLine } from "./family-rules.ts";
+export { familyWaiver } from "./family-rules.ts";
 import { PINNED_JUDGE_MODEL } from "../../backend/src/swarm/judge-model-policy.ts";
 
 /** Label every participant container carries, so a boot can find them again. */
@@ -105,7 +107,7 @@ export interface ParticipantRenderOptions {
   /** Where persona files are read from. Default: scripts/agent/personas (personas.ts PERSONA_DIR). */
   readonly personaDir?: string;
   /** A waiver of the family rules (family-rules.ts): given, a broken rule is written here and refuses no entry. */
-  readonly familyWaiver?: string[];
+  readonly familyWaiver?: string[] | undefined;
 }
 
 /** The egress proxy service every house seat reaches the network through (house swarm seats spec §5.3). */
@@ -179,6 +181,8 @@ export interface RenderedParticipants {
   readonly compose: { services: Record<string, ParticipantService>; networks?: Record<string, { internal: true }>; volumes?: Record<string, Record<string, never>> };
   /** Entries that break a roster rule: not rendered, each named with its reason. */
   readonly refused: readonly RefusedParticipant[];
+  /** The one line naming the family rules a stage or twin waived; null when none was. */
+  readonly waived: string | null;
   /** Services that are not participants but must be up for them (the egress proxy). */
   readonly supportServices: readonly string[];
   /** Env-file path → its exact contents. Each holds ONE participant's secrets. */
@@ -383,7 +387,7 @@ export function renderParticipantServices(
     supportServices.push(EGRESS_PROXY_SERVICE);
     networks = { [HOUSE_EGRESS_NETWORK]: { internal: true } };
   }
-  return { compose: { services, ...(networks === undefined ? {} : { networks }), ...(Object.keys(archiveVolumes).length === 0 ? {} : { volumes: archiveVolumes }) }, envFiles, services: index, refused, supportServices };
+  return { compose: { services, ...(networks === undefined ? {} : { networks }), ...(Object.keys(archiveVolumes).length === 0 ? {} : { volumes: archiveVolumes }) }, envFiles, services: index, refused, waived: familyWaiverLine(options.familyWaiver), supportServices };
 }
 
 /** The most house analysts that may run on one model family (D104 item 8). */
@@ -445,14 +449,16 @@ export function refusedParticipantsMessage(refused: readonly RefusedParticipant[
 /**
  * Take the entries the family spread refused out of a reconciliation plan:
  * none is started or kept, and a running container of one is stopped. Logs
- * the one refusal line naming each.
+ * the one refusal line naming each, and the one line naming the rules waived.
  */
 export function dropRefusedParticipants(
   plan: ReconciliationPlan,
   running: readonly RunningParticipant[],
   refused: readonly RefusedParticipant[],
   log: (line: string) => void,
+  waived: string | null = null,
 ): void {
+  if (waived !== null) log(`participants: ${waived}`);
   if (refused.length === 0) return;
   log(`participants: ERROR ${refusedParticipantsMessage(refused)}`);
   const keys = new Set(refused.map((r) => `${r.kind}:${r.name}`));

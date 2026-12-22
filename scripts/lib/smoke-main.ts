@@ -14,7 +14,6 @@ import { requireRehearsalTarget } from "./smoke-identity.ts";
 import { dumpOwnershipSql, hostReadTargetState, instanceRolePasswords, localSuperuserSql, prepareChildEnv, roleUrl, runPrepareStep, superuserSqlSettled, type HostTarget, type PrepareStep } from "./smoke-database.ts";
 import { acquireTargetLock, assertStillHeld, readTargetState, type TargetLock, type TargetState } from "../../backend/src/db/target-lock.ts";
 import type { GeneratedRolePasswords } from "./smoke-state.ts";
-import { familyWaiver, familyWaiverLine } from "./family-rules.ts";
 import { adoptKeptTwin, assertSmokeTwinIsTarget, bringUpTwin, smokeTwinLeftRunningHint, smokeTwinResumeHint, smokeTwinTeardownNarration, smokeTwinUrlFromContainer, smokeTwinVolumeName } from "./smoke-twin.ts";
 import { retimeAdoptedWindows, teardownContainer } from "./restore-container.ts";
 import { listSmokeVolumes, makeDockerRunner, purgeSmokeEvalContainers, removeSmokeVolumes } from "./smoke-volumes.ts";
@@ -109,7 +108,7 @@ import { planConfiguration } from "./smoke-plan-configuration.ts";
 import {
   applyParticipantPlan,
   assertTwinSeatsEveryActiveMember,
-  fetchMemberRoles,
+  familyWaiver, fetchMemberRoles,
   listRunningParticipants,
   participantContainerIds,
   dropRefusedParticipants,
@@ -1194,8 +1193,6 @@ async function reconcileParticipants(apiUrl: string): Promise<ParticipantsReconc
   const model = desired.length > 0 ? resolveAgentModel(process.env) : "";
   const envDir = join(paths.dir, "participants");
   const overlay = join(paths.overlaysDir, "participants.json");
-  // The declared RM_ENV, not `policy`: an unset one resolves to stage and is no stage signal here.
-  const waiver = familyWaiver({ rmEnv: [declaredRmEnv], twin: requestedDataPath.kind === "smoke-twin", instance: instance.name });
   const rendered = renderParticipantServices(desired, {
     instance: instance.name,
     envDir,
@@ -1203,11 +1200,9 @@ async function reconcileParticipants(apiUrl: string): Promise<ParticipantsReconc
     inference: { wireId: model.startsWith(ZEN_PREFIX) ? model.slice(ZEN_PREFIX.length) : model, baseUrl: ZEN_API_BASE_URL },
     image: apiImage,
     skillsRoot: join(repoRoot, "frontend", "public", "skills"),
-    ...(waiver === undefined ? {} : { familyWaiver: waiver }),
+    familyWaiver: familyWaiver({ rmEnv: [declaredRmEnv], twin: requestedDataPath.kind === "smoke-twin", instance: instance.name }), // the declared RM_ENV: `policy` turns an unset one into stage
   });
-  const waived = familyWaiverLine(waiver);
-  if (waived !== null) log(`participants: ${waived}`);
-  dropRefusedParticipants(planned, running, rendered.refused, log);
+  dropRefusedParticipants(planned, running, rendered.refused, log, rendered.waived);
   writeParticipantFiles(rendered, envDir, overlay);
   // `compose up` covers the kept services too, and compose recreates one whose
   // image or env file changed. The container ids before and after tell a kept
