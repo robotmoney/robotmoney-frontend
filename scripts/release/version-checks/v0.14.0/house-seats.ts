@@ -44,7 +44,7 @@ export const SAFETY_FACTOR = 1.5;
 export const MAX_ANALYSTS_PER_FAMILY = 4;
 export const EXPECTED_ANALYSTS = 10;
 export const EXPECTED_NEW_JUDGES = 2;
-export const MODEL_PORTFOLIO_SUBJECT = "robotmoney-allocation";
+export const PORTFOLIO_SUBJECT_ID = "robotmoney-allocation";
 export const WEIGHTED_RULE = "reputation-weighted-v1";
 /** The four seats that predate the house roster (migration 0150's seed). */
 export const PREDATING = ["athena", "noop-analyst", "robot-money", "themis"] as const;
@@ -340,7 +340,7 @@ export default (async (ctx) => {
   )).map((r): SeatRef => ({ handle: r.handle, memberId: r.id, role: r.role === "judge" ? "judge" : "analyst" }));
   const rows = await db.query<{ id: string; date: string; state: string }>(
     `SELECT s.id::text AS id, s.date::text AS date, s.state FROM swarm_sessions s
-      WHERE s.subject_id = ${lit(MODEL_PORTFOLIO_SUBJECT)} AND s.state NOT IN ('scheduled', 'cancelled')
+      WHERE s.subject_id = ${lit(PORTFOLIO_SUBJECT_ID)} AND s.state NOT IN ('scheduled', 'cancelled')
       ORDER BY s.date DESC LIMIT ${asked}`,
   );
   const sessions: SessionObs[] = [];
