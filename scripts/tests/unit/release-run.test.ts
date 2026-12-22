@@ -101,11 +101,11 @@ describe("target schema", () => {
     const raw = stageRaw();
     for (const t of [loadTarget(join(targetsDir, "stage.json")), loadTarget(join(targetsDir, "prod.json"))]) expect(t.capture.host, t.name).toBe("rm-frontend-stage-1");
     expect(loadTarget(join(targetsDir, "stage.json")).host).toBe("rm-frontend-stage-1");
-    // Neither target file repeats it, and no code under scripts/release names a stage host as a value (comments and past releases' records aside).
+    // Neither target file repeats it, and no file under scripts/release names a stage host as a value (comments aside).
     expect(raw.capture).not.toHaveProperty("host");
     expect(prodRaw().capture).not.toHaveProperty("host");
     const releaseDir = join(targetsDir, "..");
-    const naming = [...new Bun.Glob("**/*.{ts,json,yaml}").scanSync(releaseDir)].filter((f) => !f.startsWith("version-checks/") && !f.startsWith("runbooks/releases/"))
+    const naming = [...new Bun.Glob("**/*.{ts,json,yaml}").scanSync(releaseDir)]
       .filter((f) => readFileSync(join(releaseDir, f), "utf8").split("\n").some((l) => !/^\s*(\/\/|\*|\/\*)/.test(l) && /rm-frontend-stage-\d/.test(l)));
     expect(naming).toEqual(["targets/stage.json"]);
     // The swap itself: a copy of the tree's modules with only that one field changed.
