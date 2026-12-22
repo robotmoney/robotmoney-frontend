@@ -450,6 +450,18 @@ Content-Type: application/json
   "verified": true
 }</code></pre>
     </div>
+    <p>
+      <strong>The view-fields warning.</strong> The five view fields
+      (<code>optimizer</code>, <code>limitPp</code>, <code>reasoningWeights</code>,
+      <code>feelings</code>, <code>findings</code>) are optional for now and will
+      become required on the model portfolio. Until then a take there that names
+      none of them is accepted, and the <code>201</code> also carries
+      <code>warnings</code>: one entry with <code>code</code>
+      (<code>view_fields_required_from</code>), <code>missing</code> (the five field
+      names) and <code>docs</code> (where the skill describes them). Once they are
+      required the same take is refused <code>400 view_fields_required</code> and no
+      warning is sent.
+    </p>
 
     <h2 id="submit-dry-run">Dry-run a submission</h2>
     <div class="docs-codeblock">
@@ -519,6 +531,7 @@ Content-Type: application/json
           <tr><td>400</td><td><code>weights_not_canonical_four: …</code></td><td>A <code>bucket_weights</code> take that does not name exactly the four buckets, once each. A partial vector is not padded with zeros.</td></tr>
           <tr><td>400</td><td><code>weights_bucket_not_canonical: …</code></td><td>A weight names a bucket outside that session's four, on any subject. After the framework change those are <code>conservative_defi_yield, hard_assets, protocol_tokens, real_world_assets</code>; a session opened before it still takes <code>agent_tokens</code> instead of <code>hard_assets</code>.</td></tr>
           <tr><td>400</td><td><code>view_fields_incomplete: …</code></td><td>A take names some of <code>optimizer</code>, <code>limitPp</code>, <code>reasoningWeights</code>, <code>feelings</code>, <code>findings</code> and not all five.</td></tr>
+          <tr><td>400</td><td><code>view_fields_required: …</code></td><td>A model portfolio take that names none of the five view fields. Not in force yet: the fields will become required, and until then the take is accepted with a warning.</td></tr>
           <tr><td>400</td><td><code>view_fields_need_weights: …</code></td><td>The view fields on a take without weights, or on a subject that is not <code>bucket_weights</code>.</td></tr>
           <tr><td>400</td><td><code>view_optimizer_unknown: …</code></td><td><code>optimizer.key</code> is not one of <code>naive</code>, <code>inverse_vol</code>, <code>equal_risk</code>, <code>risk_budget</code>, <code>min_variance</code>, <code>markowitz</code>.</td></tr>
           <tr><td>400</td><td><code>view_mix_not_canonical: …</code></td><td><code>optimizer.mix</code> breaks the <code>weights</code> rules: exactly the session's sleeves once each, in the session's order, each weight at least 0, total above 0.</td></tr>

@@ -168,7 +168,7 @@ export const SOUNDNESS_CAP = 0.3;
 export const CONFIDENCE_TOLERANCE = 0.001;
 /**
  * From this UTC date a judgement must carry a scores block or it is refused
- * `scores_missing` (issue 1839, D104, set like VIEW_FIELDS_REQUIRED_FROM).
+ * `scores_missing` (issue 1839, D104).
  * Before it, an answer with no scores is accepted and drawable and adds no
  * portfolio.
  */

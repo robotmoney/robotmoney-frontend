@@ -113,8 +113,10 @@ describe("Q41-view-fields-notice/C29-view-fields-notice (PR 1902, issue 1898)", 
     expect(r.problems.join()).toContain("brief b2");
     expect(noticeProblems(null, API_STARTED, []).join()).toContain("not exactly one api");
   });
-  test("the constant the check expects is the one the backend ships", () => {
-    expect(readFileSync(join(repoRoot, "backend/src/swarm/domain.ts"), "utf8")).toContain(`VIEW_FIELDS_REQUIRED_FROM = "${REQUIRED_FROM}"`);
+  test("the constant the check expects is the one v0.13.2 shipped", () => {
+    // On main a switch replaced the date (D105), so the check is pinned to the value the
+    // v0.13.2 release shipped, not compared with the live domain.ts.
+    expect(REQUIRED_FROM).toBe("2026-12-29");
   });
 });
 

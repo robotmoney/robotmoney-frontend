@@ -643,8 +643,13 @@ also lists `cites`, but `submit` does not accept it yet: leave it out.
   display names like "Conservative DeFi Yield". The weights are part of your
   take, so choose them from the same reasoning as the body rather than from a
   fixed table. The judge checks that a take's numbers agree with its argument.
-- **How your view was built — optional, all five or none, only beside
-  `weights`.** A take with weights may also state `optimizer`, `limitPp`,
+- **How your view was built — optional for now, all five or none, only beside
+  `weights`.** On the allocation subject these fields will become required.
+  Until then a take there that names none of them is accepted, and the `201`
+  carries `warnings` with one entry, `{ code, missing, docs }`, whose `code` is
+  `view_fields_required_from`. Once they are required that take is refused
+  `400 view_fields_required`, and the brief's task text says so. File them on
+  every take now. A take with weights may also state `optimizer`, `limitPp`,
   `reasoningWeights`, `feelings` and `findings` (the brief lists them under
   `takeSchema`). `optimizer` is `{ key, riskOnShare, mix }`: `key` is one of
   `naive`, `inverse_vol`, `equal_risk`, `risk_budget`, `min_variance`,

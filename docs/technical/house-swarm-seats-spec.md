@@ -294,8 +294,8 @@ Each step writes a named part of the take body, the evidence judges read.
     five view fields.
 
 **Mapping to the take.** The five view fields (`TAKE_VIEW_FIELDS`,
-`contract/src/swarm.js:97`; required for the model portfolio from
-`VIEW_FIELDS_REQUIRED_FROM`, `domain.ts:1669`):
+`contract/src/swarm.js:97`; required for the model portfolio once
+`VIEW_FIELDS_REQUIRED` in `domain.ts` is on, D105):
 
 | Field | From |
 |---|---|
@@ -481,7 +481,7 @@ Each resolution is a default the owner may change.
 | No on-time judge. | `no_consensus`, no result, targets stand (workbench: last target stands). |
 | Judging `off`. | The plain mean is published under rule `plain-mean-v1`, as today. No reputation moves. |
 | A held session. | No result, as today. Its scores still move reputation. |
-| An outside judge that sends no scores. | Before a grace date set like `VIEW_FIELDS_REQUIRED_FROM`, it is accepted and drawable but adds no portfolio. If no candidate scored, the result is the plain mean under `plain-mean-v1`. After the date it is refused `scores_missing`. |
+| An outside judge that sends no scores. | Before a grace date (`JUDGE_SCORES_REQUIRED_FROM`, `judge.ts`), it is accepted and drawable but adds no portfolio. If no candidate scored, the result is the plain mean under `plain-mean-v1`. After the date it is refused `scores_missing`. |
 | `judge-replay.ts` audits `meanTakeWeights` over the frozen set. | It recomputes the weighted result from the takes and the stored scores. |
 | Workbench: first target is equal weight at the risk-on share. | Production already has targets in force. Every pair starts at reputation 1 at cutover. Nothing is backfilled. |
 
