@@ -1182,7 +1182,7 @@ async function reconcileParticipants(apiUrl: string): Promise<ParticipantsReconc
   });
   const desired = [...planned.start, ...planned.keep];
   // A twin seats the WHOLE restored roster (smoke-mode.ts resolveSeatAllRestored, issue #1152).
-  if (seatAllRestored && credentialResolution.configured) await assertTwinSeatsEveryActiveMember(apiUrl, desired.filter((d) => d.kind === "agent").map((d) => d.name));
+  if (seatAllRestored && credentialResolution.configured) await assertTwinSeatsEveryActiveMember(apiUrl, desired);
   // Participants run the image `api` runs (backend/Dockerfile carries them).
   const runningApiImage = runningServices().api ?? "";
   if (desired.length > 0 && runningApiImage === "") throw new Error("participants: the api container is not running, so there is no image to start them from");

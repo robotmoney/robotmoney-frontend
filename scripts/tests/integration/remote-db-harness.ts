@@ -15,7 +15,7 @@
 //
 // Each boot gets a `$HOME` of its own whose `.env` holds exactly the §3 keys.
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { POSTGRES_IMAGE, POSTGRES_VOLUME_PATH } from "../../lib/postgres-image.ts";
@@ -176,6 +176,26 @@ export function holdTokenFiles(op: Operator, instance: string): void {
     mkdirSync(dirname(paths.tokenFiles[holder]), { recursive: true, mode: 0o700 });
     writeFileSync(paths.tokenFiles[holder], `rmat_placeholder_${holder}\n`, { mode: 0o600 });
   }
+}
+
+/** The four in-house members and one outside member, then migration 0151's own twelve house seats, in `database`. */
+export function seatHouseMembers(db: RemoteDb, outside: string, database = db.database): void {
+  const row = (handle: string, role: string, inHouse: boolean) => `('m-${handle}', '${handle}', '${handle}', 'active', '${role}', '${inHouse ? "robotmoney" : "someone-else"}', ${inHouse})`;
+  db.superuser(
+    `INSERT INTO swarm_members (id, handle, name, status, role, operator, in_house) VALUES ${[
+      ...["athena", "noop-analyst", "robot-money"].map((h) => row(h, "member", true)), row("themis", "judge", true), row(outside, "member", false),
+    ].join(", ")};`,
+    database,
+  );
+  db.superuser(`BEGIN;\n${readFileSync(join(BACKEND, "migrations", "0151_house_analysts_and_persona_judges.sql"), "utf8")}\nCOMMIT;`, database);
+}
+
+/** Record `instance` as a stack over `database` on this server, the way a boot leaves it: the stack record, its URL redacted, and the generated role passwords. */
+export function recordStack(db: RemoteDb, op: Operator, instance: string, mode: "smoke-twin" | "external", database: string, project = `rm_none_${instance}`): string {
+  const paths = instancePaths(op.root, instance, { create: true });
+  writeFileSync(paths.stackStateFile, JSON.stringify({ project, composeFiles: "docker-compose.yml", db: mode, databaseUrl: `postgres://restore_check:***@${db.host}:${db.port}/${database}` }), { mode: 0o600 });
+  writeFileSync(paths.rolePasswordsFile, JSON.stringify(db.passwords), { mode: 0o600 });
+  return paths.dir;
 }
 
 /** A boot on a pseudo-terminal, driven by what appears on it. */

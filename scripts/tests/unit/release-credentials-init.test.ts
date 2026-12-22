@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  IN_HOUSE_ROSTER, argumentProblems, UNBOUND_BEARER_PREFIX, buildCredentialFile, defaultCredentialPath, parseSeatFile, planInit, resolveRoster, rosterDifferences, type InitPlan, type MemberRow, type SeatFile,
+  IN_HOUSE_ROSTER, argumentProblems, UNBOUND_BEARER_PREFIX, buildCredentialFile, defaultCredentialPath, parseSeatFile, planInit, planTwin, productionRun, resolveRoster, rosterDifferences, type InitPlan, type MemberRow, type SeatFile,
 } from "../../release/credentials-init.ts";
 import { loadCredentialFile, parseCredentialFile, rosterEntries } from "../../lib/swarm/credential-file.ts";
 import { RELEASE_STEPS, stepIds } from "../../release/steps.ts";
@@ -267,8 +267,11 @@ describe("red: the seat file refuses, and nothing is written", () => {
 
 describe("argument refusals (issue 1954)", () => {
   const run = (...a: string[]) => argumentProblems(["bun", "credentials-init.ts", ...a]);
-  test("red: --instance rm_prod refuses with the production instance named", () => {
-    expect(run("--receipt-dir", "d", "--instance", "rm_prod").join(" ")).toContain("rm_prod is the production instance");
+  test("red: --twin needs an instance and a seat file, and takes neither rm_prod nor --confirm-target (issue 1960)", () => {
+    expect(run("--twin").join(" ")).toMatch(/--twin needs --instance.*--twin needs --seat-file/);
+    expect(run("--twin", "--instance", "rm_prod", "--seat-file", "s").join(" ")).toContain("refuses the production instance rm_prod");
+    expect(run("--twin", "--instance", "t", "--seat-file", "s", "--confirm-target", "h:1/d").join(" ")).toContain("takes no --confirm-target");
+    expect(run("--twin", "--instance", "t", "--seat-file", "s")).toEqual([]);
   });
   test("red: a bare --seat-file or one followed by another flag refuses", () => {
     expect(run("--receipt-dir", "d", "--seat-file")[0]).toContain("--seat-file has no value");
@@ -277,5 +280,61 @@ describe("argument refusals (issue 1954)", () => {
   test("green: rm_stage and a real seat file pass, and no flags at all pass as today", () => {
     expect(run("--receipt-dir", "d", "--seat-file", "/h/s.json", "--instance", "rm_stage")).toEqual([]);
     expect(run("--receipt-dir", "d")).toEqual([]);
+  });
+});
+
+describe("a production run (issue 1960)", () => {
+  test("any one signal makes it production, and a rehearsal or unenrolled database with none is not", () => {
+    expect(productionRun({ rmEnv: ["prod", undefined], identity: "production", instance: "rm_prod" })).toEqual({ production: true });
+    expect(productionRun({ rmEnv: [undefined, undefined], identity: "production" })).toEqual({ production: true });
+    expect(productionRun({ rmEnv: ["stage", "stage"], identity: "rehearsal", instance: "stage_target" })).toEqual({ production: false });
+    expect(productionRun({ rmEnv: [undefined], identity: "missing" })).toEqual({ production: false });
+  });
+  test("red: signals that disagree refuse, naming both sides", () => {
+    for (const s of [
+      { rmEnv: ["stage"], identity: "production" },
+      { rmEnv: ["prod"], identity: "rehearsal" },
+      { rmEnv: ["prod"], identity: "missing" },
+      { rmEnv: ["stage", "prod"], identity: "production" },
+      { rmEnv: [undefined], identity: "rehearsal", instance: "rm_prod" },
+      { rmEnv: ["prod"], identity: "production", instance: "stage_target" },
+    ]) {
+      const r = productionRun(s);
+      expect("problems" in r ? r.problems.join() : "accepted", JSON.stringify(s)).toContain("the production signals disagree");
+    }
+  });
+  test("it only extends the file ~/.env names: no file, or no RM_CREDENTIALS line, refuses", () => {
+    expect(problemsOf(planInit(seated({ production: true, homeEnv: { RM_CREDENTIALS: "/nowhere/c.json", OPENCODE_API_KEY: MODEL_KEY } })))).toContain("only adds entries to an existing credential file");
+    expect(problemsOf(planInit(seated({ production: true })))).toContain("names no RM_CREDENTIALS");
+    // Control: the same input on stage writes the file.
+    expect(planInit(seated()).action).toBe("write");
+    const path = join(mkdtempSync(join(tmpdir(), "creds-prod-")), "credential.json");
+    writeFileSync(path, JSON.stringify(fourOnlyFile()), { mode: 0o600 });
+    const plan = planInit(seated({ production: true, homeEnv: { RM_CREDENTIALS: path }, exists: () => true }));
+    expect(plan.action === "extend" && plan.added).toHaveLength(12);
+  });
+});
+
+describe("the rehearsal file of a twin (issue 1960)", () => {
+  const OUTSIDE: MemberRow[] = [
+    { id: "m-zyfai", handle: "zyfai", role: "member", status: "active", inHouse: false },
+    { id: "m-gone", handle: "gone", role: "member", status: "inactive", inHouse: false },
+  ];
+  test("it seats every active member: house seats from the seat file, every other one on the shared key", () => {
+    const plan = planTwin([...SIXTEEN, ...OUTSIDE], SEATS, MODEL_KEY);
+    if ("problems" in plan) throw new Error(plan.problems.join());
+    expect(rosterEntries(plan.file)).toHaveLength(17);
+    expect(plan.file.agents["house-a1"]).toMatchObject(SEATS["house-a1"]!);
+    expect(plan.file.agents.zyfai).toMatchObject({ memberId: "m-zyfai", modelKey: MODEL_KEY });
+    expect(plan.file.agents.zyfai).not.toHaveProperty("persona");
+    expect(plan.file.agents).not.toHaveProperty("gone");
+    expect(plan.file.judges.themis).toMatchObject({ memberId: "m-themis", modelKey: MODEL_KEY });
+  });
+  test("red: no house seat, no shared key, and the seat file's own refusals", () => {
+    const why = (p: ReturnType<typeof planTwin>) => ("problems" in p ? p.problems.join("\n") : "accepted");
+    expect(why(planTwin(FOUR_ROWS, {}, MODEL_KEY))).toContain("holds no house seat; boot it with --migrate");
+    expect(why(planTwin(SIXTEEN, SEATS, ""))).toContain("has no OPENCODE_API_KEY");
+    const shared = { ...SEATS, "house-a2": { ...SEATS["house-a2"]!, modelKey: SEATS["house-a1"]!.modelKey } };
+    expect(why(planTwin(SIXTEEN, shared, MODEL_KEY))).toContain("seat file: house-a2: modelKey is the same as house-a1's");
   });
 });

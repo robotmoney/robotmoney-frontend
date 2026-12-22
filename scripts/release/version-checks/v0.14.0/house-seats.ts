@@ -1,15 +1,19 @@
 // Q-house-seats (issue 1918, D103, D104, docs/technical/house-swarm-seats-spec.md section 14): the stage proof that the
 // twelve house seats work, and the measured run that sizes each seat's spend cap and timeout (a seat with no measured
-// run does not go to production). Stage only: three consecutive daily model portfolio sessions must have published
-// after READY. On production the same check is a report after the cutover, not a gate.
+// run does not go to production). It runs against a twin (`--twin`, issue 1960), whose accelerated sessions publish
+// in hours. On production the same check is a report after the cutover, not a gate.
 //
 // READS ONLY: swarm_* tables as rm_readonly, GET /api/swarm/sessions/<id>/consensus-receipt through the public origin,
-// and the handles, models and caps in the host's credential.json (never a key, a bearer or a token: none is read into
+// and the handles, models and caps in the credential file (`--credentials`, else the host's credential.json; never a key, a bearer or a token: none is read into
 // the check's output).
 //
-// WHAT IT REQUIRES, over the last N consecutive daily sessions (`--sessions N`, default 3):
+// WHAT IT GRADES: the newest published model portfolio session and the sessions right before it, N in all
+// (`--sessions N`, default 3), in the order they convened. Several may share one UTC day. The scheduler always holds a
+// newer session open: a session newer than the newest published one is reported and not graded.
+//
+// WHAT IT REQUIRES of them:
 //   1. each session is `published` with a drawn judgement;
-//   2. the session dates are consecutive UTC days;
+//   2. each session is the `successor_session_id` of the one before it;
 //   3. each of the ten house analysts has an accepted final take in each session;
 //   4. each of those takes carries the five view fields, and its served view has overLimit false;
 //   5. each take's usage record shows at least one tool call, a fetch log with the session's brief and the /optimizers
@@ -34,6 +38,7 @@ import { homeEnvFilePath, loadEnvFile } from "../../../lib/env-role.ts";
 import { familyOf } from "../../../lib/model-registry.ts";
 import { loadCredentialFile } from "../../../lib/swarm/credential-file.ts";
 import { defaultCredentialPath } from "../../credentials-init.ts";
+import type { ReadOnlySession } from "../../db-read.ts";
 import type { VersionCheck } from "../../version-check.ts";
 import { isObject, jsonOf, lit } from "../v0.13.0/_ledger.ts";
 
@@ -66,11 +71,19 @@ export interface JudgementObs {
   /** The handles of the takes it scored (swarm_judgement_scores). */
   readonly scored: readonly string[];
 }
-export interface SessionObs {
+export interface SessionRow {
   readonly id: string;
   /** The session's UTC day, YYYY-MM-DD. */
   readonly date: string;
+  /** When it convened, ISO 8601 in UTC with microseconds: the order of the run. */
+  readonly convenedAt: string;
   readonly state: string;
+  /** The session the scheduler opened when this one closed (swarm_sessions.successor_session_id). */
+  readonly successorId: string | null;
+}
+/** The model portfolio sessions and all sessions that convened on one UTC day. House seats work on every subject. */
+export interface DaySessions { readonly day: string; readonly modelPortfolio: number; readonly allSubjects: number }
+export interface SessionObs extends SessionRow {
   readonly drawnJudgementId: number | null;
   /** The accepted final take of each member that filed one. */
   readonly takes: readonly TakeObs[];
@@ -82,9 +95,13 @@ export interface SessionObs {
 }
 export interface Observation {
   readonly seats: readonly SeatRef[];
-  /** Ascending by date. */
+  /** The graded run. */
   readonly sessions: readonly SessionObs[];
-  /** Tokens each seat's takes and judgements recorded on each UTC day. */
+  /** The sessions newer than the newest published one: reported, not graded. */
+  readonly newer: readonly SessionRow[];
+  /** Sessions per UTC day since the first graded session's day. */
+  readonly sessionsByDay: readonly DaySessions[];
+  /** Tokens each seat's takes and judgements recorded on each UTC day since the first graded session's day. */
   readonly dayTokens: readonly { readonly handle: string; readonly day: string; readonly tokens: number }[];
   readonly credential: Readonly<Record<string, CredentialSeat>>;
   /** allocation_framework's bucket switch date, which selects the receipt's bucket list. */
@@ -100,11 +117,6 @@ export function sessionsAsked(args: readonly string[]): number {
   const n = Number(args[i + 1]);
   if (!Number.isInteger(n) || n < 1 || n > 30) throw new Error(`--sessions is a whole number from 1 to 30, got ${JSON.stringify(args[i + 1])}`);
   return n;
-}
-
-/** PURE. The day after an ISO day. */
-export function nextDay(day: string): string {
-  return new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 }
 
 /** PURE. Why a take's payload does not carry the five view fields with a served view inside its limit; empty when it does. */
@@ -124,12 +136,15 @@ export function recheckOf(usage: Record<string, unknown> | null): string | null 
   return typeof result === "string" && (RECHECK_RESULTS as readonly string[]).includes(result) ? result : null;
 }
 
-/** PURE. Whether a fetch log holds the session's brief read. */
-export function readBrief(log: readonly string[], sessionId: string, date: string): boolean {
+/**
+ * PURE. Whether a fetch log holds the session's brief read. A read by date counts only when `dateAlone`: no other graded
+ * session has that date, so the date names this session.
+ */
+export function readBrief(log: readonly string[], sessionId: string, date: string, dateAlone = true): boolean {
   return log.some((u) => {
     try {
       const url = new URL(u);
-      return url.pathname === ROUTES.swarm.brief && (url.searchParams.get("session") === sessionId || url.searchParams.get("date") === date);
+      return url.pathname === ROUTES.swarm.brief && (url.searchParams.get("session") === sessionId || (dateAlone && url.searchParams.get("date") === date));
     } catch {
       return false;
     }
@@ -148,12 +163,12 @@ export function readOptimizers(log: readonly string[]): boolean {
 }
 
 /** PURE. Why a take's usage record is not that of a real run that passed the final gate; empty when it is. */
-export function usageProblems(usage: Record<string, unknown> | null, sessionId: string, date: string): string[] {
+export function usageProblems(usage: Record<string, unknown> | null, sessionId: string, date: string, dateAlone = true): string[] {
   if (usage === null) return ["the take has no usage record"];
   const out: string[] = [];
   if ((num(usage.toolCalls) ?? 0) < 1) out.push("the run made no tool call");
   const log = Array.isArray(usage.fetchLog) ? usage.fetchLog.filter((u): u is string => typeof u === "string") : [];
-  if (!readBrief(log, sessionId, date)) out.push("the fetch log holds no read of the session's brief");
+  if (!readBrief(log, sessionId, date, dateAlone)) out.push("the fetch log holds no read of the session's brief");
   if (!readOptimizers(log)) out.push("the fetch log holds no read of /optimizers");
   if (recheckOf(usage) === null) out.push("the usage record has no regime recheck result");
   const gate = usage.gate;
@@ -184,7 +199,9 @@ export function receiptProblems(res: { status: number; text: string } | null, fr
 
 export interface SeatRun {
   readonly handle: string;
+  /** The session id. */
   readonly session: string;
+  readonly date: string;
   readonly model: string | null;
   readonly tokens: number | null;
   readonly wallMs: number | null;
@@ -219,7 +236,7 @@ export function sizing(handle: string, runs: readonly SeatRun[]): SeatSizing {
 
 const familyName = (model: string | null): string | null => (model === null ? null : familyOf(model));
 
-/** PURE. The decision over what was observed: every problem naming the seat and the session date, and the measured run. */
+/** PURE. The decision over what was observed: every problem naming the seat and the session id, and the measured run. */
 export function decide(obs: Observation, asked: number): { problems: string[]; found: Record<string, unknown> } {
   const problems: string[] = [];
   const analysts = obs.seats.filter((s) => s.role === "analyst" && !(PREDATING as readonly string[]).includes(s.handle));
@@ -230,37 +247,40 @@ export function decide(obs: Observation, asked: number): { problems: string[]; f
   if (newJudges.length !== EXPECTED_NEW_JUDGES) problems.push(`the database holds ${newJudges.length} new house judges, not ${EXPECTED_NEW_JUDGES}`);
   if (!judges.some((j) => j.handle === "themis")) problems.push("the database holds no judge seat themis");
 
-  const sessions = [...obs.sessions].sort((a, b) => a.date.localeCompare(b.date));
-  if (sessions.length < asked) problems.push(`found ${sessions.length} of the ${asked} daily model portfolio sessions asked for`);
+  const sessions = [...obs.sessions].sort((a, b) => a.convenedAt.localeCompare(b.convenedAt));
+  if (sessions.length < asked) problems.push(`found ${sessions.length} of the ${asked} model portfolio sessions asked for`);
   const runs: SeatRun[] = [];
 
   sessions.forEach((s, i) => {
-    const where = `session ${s.date}`;
+    const at = `${s.id} (${s.date})`;
+    const where = `session ${at}`;
+    const dateAlone = !sessions.some((o) => o.id !== s.id && o.date === s.date);
     if (s.state !== "published") problems.push(`${where}: state is ${s.state}, not published`);
     if (s.drawnJudgementId === null) problems.push(`${where}: no drawn judgement`);
-    if (i > 0 && nextDay(sessions[i - 1]!.date) !== s.date) problems.push(`${where}: not the day after ${sessions[i - 1]!.date}; the sessions are not consecutive UTC days`);
+    const before = sessions[i - 1];
+    if (before !== undefined && before.successorId !== s.id) problems.push(`${where}: not the successor of session ${before.id} (${before.date}), whose successor is ${before.successorId ?? "none"}; the sessions are not consecutive`);
 
     const byHandle = new Map(s.takes.map((t) => [t.handle, t]));
     const rechecks: (string | null)[] = [];
     const families = new Map<string, string[]>();
     for (const a of analysts) {
       const take = byHandle.get(a.handle);
-      if (take === undefined) { problems.push(`${a.handle} ${s.date}: no accepted final take`); continue; }
-      for (const p of viewProblems(take.payload)) problems.push(`${a.handle} ${s.date}: ${p}`);
-      for (const p of usageProblems(take.usage, s.id, s.date)) problems.push(`${a.handle} ${s.date}: ${p}`);
+      if (take === undefined) { problems.push(`${a.handle} ${at}: no accepted final take`); continue; }
+      for (const p of viewProblems(take.payload)) problems.push(`${a.handle} ${at}: ${p}`);
+      for (const p of usageProblems(take.usage, s.id, s.date, dateAlone)) problems.push(`${a.handle} ${at}: ${p}`);
       const u = take.usage;
       const model = typeof u?.model === "string" && u.model !== "" ? u.model : null;
       const tokens = num(u?.totalTokens);
       const wallMs = num(u?.wallMs);
-      if (model === null) problems.push(`${a.handle} ${s.date}: the take records no model`);
-      if (tokens === null) problems.push(`${a.handle} ${s.date}: the take records no tokens`);
-      if (wallMs === null) problems.push(`${a.handle} ${s.date}: the take records no wall time`);
+      if (model === null) problems.push(`${a.handle} ${at}: the take records no model`);
+      if (tokens === null) problems.push(`${a.handle} ${at}: the take records no tokens`);
+      if (wallMs === null) problems.push(`${a.handle} ${at}: the take records no wall time`);
       const recheck = recheckOf(u);
       rechecks.push(recheck);
       const gate = u !== null && isObject(u.gate) ? u.gate : null;
-      runs.push({ handle: a.handle, session: s.date, model, tokens, wallMs, toolCalls: num(u?.toolCalls), retries: gate !== null && typeof gate.retry === "boolean" ? (gate.retry ? 1 : 0) : null, recheck });
+      runs.push({ handle: a.handle, session: s.id, date: s.date, model, tokens, wallMs, toolCalls: num(u?.toolCalls), retries: gate !== null && typeof gate.retry === "boolean" ? (gate.retry ? 1 : 0) : null, recheck });
       const f = familyName(model);
-      if (model !== null && f === null) problems.push(`${a.handle} ${s.date}: model ${model} is not in the registry, so its family is unknown`);
+      if (model !== null && f === null) problems.push(`${a.handle} ${at}: model ${model} is not in the registry, so its family is unknown`);
       if (f !== null) families.set(f, [...(families.get(f) ?? []), a.handle]);
     }
     if (rechecks.length > 0 && !rechecks.some((r) => r === "agree" || r === "differ")) problems.push(`${where}: every analyst's recheck is not_rechecked or missing`);
@@ -272,22 +292,22 @@ export function decide(obs: Observation, asked: number): { problems: string[]; f
     for (const j of judges) {
       const mine = s.judgements.filter((x) => x.handle === j.handle).sort((a, b) => b.id - a.id);
       const onTime = mine.find((x) => x.onTime);
-      if (onTime === undefined) { problems.push(`${j.handle} ${s.date}: ${mine.length === 0 ? "no judgement" : "no on-time judgement"}`); continue; }
+      if (onTime === undefined) { problems.push(`${j.handle} ${at}: ${mine.length === 0 ? "no judgement" : "no on-time judgement"}`); continue; }
       const unscored = finalHandles.filter((h) => !onTime.scored.includes(h));
-      if (unscored.length > 0) problems.push(`${j.handle} ${s.date}: the judgement leaves ${unscored.join(", ")} unscored`);
+      if (unscored.length > 0) problems.push(`${j.handle} ${at}: the judgement leaves ${unscored.join(", ")} unscored`);
       const f = familyName(onTime.model);
-      if (onTime.model !== null && f === null) problems.push(`${j.handle} ${s.date}: model ${onTime.model} is not in the registry, so its family is unknown`);
+      if (onTime.model !== null && f === null) problems.push(`${j.handle} ${at}: model ${onTime.model} is not in the registry, so its family is unknown`);
       if (f !== null) {
         const other = judgeFamily.get(f);
-        if (other !== undefined) problems.push(`${j.handle} ${s.date}: runs on the ${f} family, the same as ${other}; J1, J2 and Themis run on three different families`);
+        if (other !== undefined) problems.push(`${j.handle} ${at}: runs on the ${f} family, the same as ${other}; J1, J2 and Themis run on three different families`);
         else judgeFamily.set(f, j.handle);
       }
       if (newJudges.some((n) => n.handle === j.handle)) {
-        if (onTime.model === null || onTime.model === "") problems.push(`${j.handle} ${s.date}: the judgement records no model`);
-        if (onTime.totalTokens === null) problems.push(`${j.handle} ${s.date}: the judgement records no tokens`);
-        if (onTime.wallMs === null) problems.push(`${j.handle} ${s.date}: the judgement records no wall time`);
+        if (onTime.model === null || onTime.model === "") problems.push(`${j.handle} ${at}: the judgement records no model`);
+        if (onTime.totalTokens === null) problems.push(`${j.handle} ${at}: the judgement records no tokens`);
+        if (onTime.wallMs === null) problems.push(`${j.handle} ${at}: the judgement records no wall time`);
       }
-      runs.push({ handle: j.handle, session: s.date, model: onTime.model, tokens: onTime.totalTokens, wallMs: onTime.wallMs, toolCalls: onTime.toolCalls, retries: null, recheck: null });
+      runs.push({ handle: j.handle, session: s.id, date: s.date, model: onTime.model, tokens: onTime.totalTokens, wallMs: onTime.wallMs, toolCalls: onTime.toolCalls, retries: null, recheck: null });
     }
 
     if (s.rule !== WEIGHTED_RULE) problems.push(`${where}: the result is under ${JSON.stringify(s.rule)}, not ${WEIGHTED_RULE}`);
@@ -298,8 +318,11 @@ export function decide(obs: Observation, asked: number): { problems: string[]; f
   for (const seat of twelve) {
     const cap = obs.credential[seat.handle]?.dailyTokenCap;
     if (cap === undefined) { problems.push(`${seat.handle}: credential.json holds no dailyTokenCap for the seat`); continue; }
-    for (const d of obs.dayTokens.filter((x) => x.handle === seat.handle && sessions.some((s) => s.date === x.day))) {
-      if (d.tokens > cap) problems.push(`${seat.handle} ${d.day}: recorded ${d.tokens} tokens, over its dailyTokenCap ${cap}`);
+    for (const d of obs.dayTokens.filter((x) => x.handle === seat.handle)) {
+      if (d.tokens <= cap) continue;
+      const ran = obs.sessionsByDay.find((x) => x.day === d.day)?.allSubjects ?? 0;
+      const graded = sessions.filter((s) => s.date === d.day).map((s) => s.id);
+      problems.push(`${seat.handle} ${d.day}: recorded ${d.tokens} tokens, over its dailyTokenCap ${cap}; ${ran} session(s) convened that day${graded.length > 0 ? `, graded here: ${graded.join(", ")}` : ""}`);
     }
   }
 
@@ -311,18 +334,25 @@ export function decide(obs: Observation, asked: number): { problems: string[]; f
       sessionsAsked: asked,
       sessionsFound: sessions.length,
       sessionsPerDay: SESSIONS_PER_DAY,
-      sessions: sessions.map((s) => ({ date: s.date, id: s.id, state: s.state })),
+      sessions: sessions.map((s) => ({ id: s.id, date: s.date, convenedAt: s.convenedAt, state: s.state })),
+      newerNotGraded: obs.newer.map((s) => ({ id: s.id, date: s.date, convenedAt: s.convenedAt, state: s.state })),
+      sessionsByDay: obs.sessionsByDay,
       runs: runs.filter((r) => twelve.some((t) => t.handle === r.handle)),
       perSeat,
     },
   };
 }
 
-/** The seats' own settings in credential.json: handle, model, cap and timeout, never a key or a bearer. */
-function readCredentialSeats(): Record<string, CredentialSeat> {
+/** The credential file `~/.env` names on this host, or the default path. */
+function hostCredentialPath(): string {
   const home = process.env.HOME ?? "/root";
   const configured = (loadEnvFile(homeEnvFilePath(home))?.RM_CREDENTIALS ?? "").trim();
-  const file = loadCredentialFile(configured !== "" ? configured : defaultCredentialPath(home));
+  return configured !== "" ? configured : defaultCredentialPath(home);
+}
+
+/** The seats' own settings in a credential file: handle, model, cap and timeout, never a key or a bearer. */
+function readCredentialSeats(path: string): Record<string, CredentialSeat> {
+  const file = loadCredentialFile(path);
   const out: Record<string, CredentialSeat> = {};
   for (const ns of ["agents", "judges"] as const) {
     for (const [handle, e] of Object.entries(file[ns])) {
@@ -332,20 +362,34 @@ function readCredentialSeats(): Record<string, CredentialSeat> {
   return out;
 }
 
+/**
+ * The run to grade: the newest published model portfolio session and the `asked - 1` sessions that convened right before
+ * it, in any state, oldest first, and the sessions newer than it.
+ */
+export async function readRun(db: Pick<ReadOnlySession, "query">, asked: number): Promise<{ graded: SessionRow[]; newer: SessionRow[] }> {
+  const select = `SELECT s.id::text AS id, s.date::text AS date, s.state, s.successor_session_id::text AS successor,
+         to_char(s.convened_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS convened
+    FROM swarm_sessions s WHERE s.subject_id = ${lit(PORTFOLIO_SUBJECT_ID)} AND s.convened_at`;
+  const newest = `(SELECT max(p.convened_at) FROM swarm_sessions p WHERE p.subject_id = ${lit(PORTFOLIO_SUBJECT_ID)} AND p.state = 'published')`;
+  type Row = { id: string; date: string; state: string; successor: string | null; convened: string };
+  const row = (r: Row): SessionRow => {
+    if (!/^[0-9a-f-]{36}$/.test(r.id)) throw new Error(`not a session id: ${r.id}`);
+    return { id: r.id, date: r.date, convenedAt: r.convened, state: r.state, successorId: r.successor };
+  };
+  const graded = await db.query<Row>(`${select} <= ${newest} ORDER BY s.convened_at DESC LIMIT ${asked}`);
+  const newer = await db.query<Row>(`${select} > coalesce(${newest}, '-infinity') ORDER BY s.convened_at DESC LIMIT 20`);
+  return { graded: graded.map(row).reverse(), newer: newer.map(row).reverse() };
+}
+
 export default (async (ctx) => {
   const asked = sessionsAsked(ctx.args ?? []);
   const db = await ctx.db();
   const seats = (await db.query<{ id: string; handle: string; role: string }>(
     "SELECT id::text AS id, handle, role FROM swarm_members WHERE in_house AND status = 'active' ORDER BY handle",
   )).map((r): SeatRef => ({ handle: r.handle, memberId: r.id, role: r.role === "judge" ? "judge" : "analyst" }));
-  const rows = await db.query<{ id: string; date: string; state: string }>(
-    `SELECT s.id::text AS id, s.date::text AS date, s.state FROM swarm_sessions s
-      WHERE s.subject_id = ${lit(PORTFOLIO_SUBJECT_ID)} AND s.state NOT IN ('scheduled', 'cancelled')
-      ORDER BY s.date DESC LIMIT ${asked}`,
-  );
+  const { graded, newer } = await readRun(db, asked);
   const sessions: SessionObs[] = [];
-  for (const r of rows) {
-    if (!/^[0-9a-f-]{36}$/.test(r.id)) throw new Error(`not a session id: ${r.id}`);
+  for (const r of graded) {
     const takes = (await db.query<{ handle: string; payload: unknown; usage: Record<string, unknown> | null }>(
       `SELECT DISTINCT ON (r.member_id) m.handle, r.payload, r.usage
          FROM swarm_recommendations r JOIN swarm_members m ON m.id = r.member_id
@@ -367,28 +411,32 @@ export default (async (ctx) => {
       toolCalls: j.tools === null ? null : Number(j.tools), onTime: onTime.has(j.id), scored: scores.filter((x) => x.judgement_id === j.id).map((x) => x.handle),
     }));
     const receipt = await ctx.http(`/api/swarm/sessions/${r.id}/consensus-receipt?rm-v0140-house-seats=${Date.now()}`);
-    sessions.push({ id: r.id, date: r.date, state: r.state, drawnJudgementId: drawn[0] ? Number(drawn[0].id) : null, takes, judgements, rule: result[0]?.rule ?? null, receipt });
+    sessions.push({ ...r, drawnJudgementId: drawn[0] ? Number(drawn[0].id) : null, takes, judgements, rule: result[0]?.rule ?? null, receipt });
   }
-  const first = sessions.map((s) => s.date).sort()[0];
-  const last = sessions.map((s) => s.date).sort().at(-1);
+  const first = sessions[0]?.date;
   const dayTokens: { handle: string; day: string; tokens: number }[] = [];
-  if (first !== undefined && last !== undefined) {
-    const range = (col: string) => `${col} >= ${lit(first)}::date AND ${col} < ${lit(nextDay(last))}::date`;
+  let sessionsByDay: DaySessions[] = [];
+  if (first !== undefined) {
+    sessionsByDay = (await db.query<{ day: string; portfolio: string; total: string }>(
+      `SELECT s.date::text AS day, count(*) FILTER (WHERE s.subject_id = ${lit(PORTFOLIO_SUBJECT_ID)})::text AS portfolio, count(*)::text AS total
+         FROM swarm_sessions s WHERE s.date >= ${lit(first)}::date GROUP BY 1 ORDER BY 1`,
+    )).map((d) => ({ day: d.day, modelPortfolio: Number(d.portfolio), allSubjects: Number(d.total) }));
+    const since = (col: string) => `${col} >= (${lit(first)}::date::timestamp AT TIME ZONE 'UTC')`;
     const takes = await db.query<{ handle: string; day: string; tokens: string }>(
       `SELECT m.handle, (r.received_at AT TIME ZONE 'UTC')::date::text AS day, coalesce(sum((r.usage->>'totalTokens')::bigint), 0)::text AS tokens
          FROM swarm_recommendations r JOIN swarm_members m ON m.id = r.member_id
-        WHERE ${range("r.received_at")} AND m.in_house GROUP BY 1, 2`,
+        WHERE ${since("r.received_at")} AND m.in_house GROUP BY 1, 2`,
     );
     const judged = await db.query<{ handle: string; day: string; tokens: string }>(
       `SELECT m.handle, (j.created_at AT TIME ZONE 'UTC')::date::text AS day, coalesce(sum(j.usage_total_tokens), 0)::text AS tokens
          FROM swarm_session_judgements j JOIN swarm_members m ON m.id = j.judged_by_member_id
-        WHERE ${range("j.created_at")} AND m.in_house GROUP BY 1, 2`,
+        WHERE ${since("j.created_at")} AND m.in_house GROUP BY 1, 2`,
     );
     const sum = new Map<string, number>();
     for (const x of [...takes, ...judged]) sum.set(`${x.handle}|${x.day}`, (sum.get(`${x.handle}|${x.day}`) ?? 0) + Number(x.tokens));
     for (const [k, tokens] of sum) { const [handle, day] = k.split("|") as [string, string]; dayTokens.push({ handle, day, tokens }); }
   }
   const fw = await db.query<{ asof: string }>("SELECT COALESCE(bucket_switch_date, asof)::text AS asof FROM allocation_framework WHERE id = 1");
-  const obs: Observation = { seats, sessions, dayTokens, credential: readCredentialSeats(), frameworkAsOf: fw[0]?.asof ?? "1970-01-01" };
+  const obs: Observation = { seats, sessions, newer, sessionsByDay, dayTokens, credential: readCredentialSeats(ctx.credentialsPath ?? hostCredentialPath()), frameworkAsOf: fw[0]?.asof ?? "1970-01-01" };
   return decide(obs, asked);
 }) satisfies VersionCheck;
