@@ -156,7 +156,7 @@ roadmaps, task checklists, or phase ordering to `docs/`.
   pending.
 - [House swarm seats specification](../technical/house-swarm-seats-spec.md) —
   ten analyst seats and two persona judges run in house as tool-calling agents
-  with skills, each with its own identity and OpenCode Zen key; regime recheck
+  with skills, each with its own identity, on one shared model key; regime recheck
   with the analyst SDK; no open web; runner final gate; judges score honesty
   and the result becomes reputation-weighted for the whole swarm.
   Prescriptive; planned for v0.14 (issue 1912), recorded as

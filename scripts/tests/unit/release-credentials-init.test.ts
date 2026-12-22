@@ -130,15 +130,24 @@ const HOUSE_ROWS: MemberRow[] = [
 const SIXTEEN: MemberRow[] = [...FOUR_ROWS, ...HOUSE_ROWS];
 // Registry models verified for tool calling: deepseek, kimi and claude. Four, four and two analysts; J1 on claude and J2 on kimi (Themis runs deepseek).
 const MODELS = ["deepseek/v4-flash", "kimi/k2.7-code", "claude/sonnet-5"];
-const seatOf = (handle: string, model: string, i: number) => ({ modelKey: `zen-key-${handle}-${i}`, model, persona: handle, dailyTokenCap: 3_000_000, takeTimeoutMs: 900_000 });
+const seatOf = (handle: string, model: string) => ({ model, persona: handle, dailyTokenCap: 3_000_000, takeTimeoutMs: 900_000 });
 const SEATS: SeatFile = Object.fromEntries([
-  ...ANALYSTS.map((h, i) => [h, seatOf(h, MODELS[i < 4 ? 0 : i < 8 ? 1 : 2]!, i)]),
-  ["house-j1", seatOf("house-j1", MODELS[2]!, 20)],
-  ["house-j2", seatOf("house-j2", MODELS[1]!, 21)],
+  ...ANALYSTS.map((h, i) => [h, seatOf(h, MODELS[i < 4 ? 0 : i < 8 ? 1 : 2]!)]),
+  ["house-j1", seatOf("house-j1", MODELS[2]!)],
+  ["house-j2", seatOf("house-j2", MODELS[1]!)],
 ]);
 const seated = (patch: Partial<Parameters<typeof planInit>[0]> = {}) => input({ rows: SIXTEEN, seats: SEATS, ...patch });
 const problemsOf = (plan: InitPlan) => (plan.action === "refuse" ? plan.problems.join("\n") : "");
 const fourOnlyFile = () => buildCredentialFile(IDS, MODEL_KEY);
+const OTHER_KEY = "sk-other-SECRET-456";
+/** Write a credential file and return its path. */
+function onDisk(file: unknown): string {
+  const path = join(mkdtempSync(join(tmpdir(), "creds-shared-")), "credential.json");
+  writeFileSync(path, JSON.stringify(file), { mode: 0o600 });
+  return path;
+}
+/** Every model key a write or an extension would add. */
+const addedKeys = (plan: InitPlan) => (plan.action === "extend" ? [...Object.values(plan.additions.agents), ...Object.values(plan.additions.judges)] : plan.action === "write" ? rosterEntries(plan.file).map((e) => e.credential) : []).map((c) => c.modelKey);
 
 describe("house seats from a seat file", () => {
   test("a four-entry file and sixteen in-house seats gain twelve entries, each its own; the four stay byte for byte", () => {
@@ -161,7 +170,7 @@ describe("house seats from a seat file", () => {
     for (const h of [...ANALYSTS, "house-j1", "house-j2"]) {
       const e = (h.startsWith("house-j") ? merged.judges : merged.agents)[h]!;
       const s = SEATS[h]!;
-      expect(e).toMatchObject({ memberId: HOUSE_ROWS.find((r) => r.handle === h)!.id, modelKey: s.modelKey, model: s.model, persona: s.persona, dailyTokenCap: s.dailyTokenCap, takeTimeoutMs: s.takeTimeoutMs });
+      expect(e).toMatchObject({ memberId: HOUSE_ROWS.find((r) => r.handle === h)!.id, modelKey: MODEL_KEY, model: s.model, persona: s.persona, dailyTokenCap: s.dailyTokenCap, takeTimeoutMs: s.takeTimeoutMs });
       expect(e.bearer.startsWith(UNBOUND_BEARER_PREFIX)).toBe(true);
     }
   });
@@ -220,14 +229,49 @@ describe("house seats from a seat file", () => {
   });
 });
 
+describe("the shared model key (issue 1974)", () => {
+  test("an existing file is its own source: a different OPENCODE_API_KEY in ~/.env changes nothing", () => {
+    const path = onDisk(fourOnlyFile());
+    for (const extra of [{}, { OPENCODE_API_KEY: OTHER_KEY }] as Record<string, string>[]) {
+      const plan = planInit(seated({ homeEnv: { RM_CREDENTIALS: path, ...extra }, exists: () => true }));
+      expect(plan.action).toBe("extend");
+      expect(addedKeys(plan)).toEqual(Array(12).fill(MODEL_KEY));
+    }
+  });
+  test("no file yet: all sixteen entries carry the ~/.env key; red: with no such line it refuses", () => {
+    expect(addedKeys(planInit(seated()))).toEqual(Array(16).fill(MODEL_KEY));
+    const plan = planInit(seated({ homeEnv: { host: "h", database: "d" } }));
+    expect(problemsOf(plan)).toContain("~/.env has no OPENCODE_API_KEY line");
+  });
+  test("red: a seat to add and entries that disagree refuse, naming the handles of each group and no key", () => {
+    const four = fourOnlyFile();
+    four.judges.themis!.modelKey = OTHER_KEY;
+    const text = problemsOf(planInit(seated({ homeEnv: { RM_CREDENTIALS: onDisk(four) }, exists: () => true })));
+    expect(text).toContain("carry 2 different model keys");
+    expect(text).toContain("[athena, noop-analyst, robot-money] [themis]");
+    expect(text).not.toContain(MODEL_KEY);
+    expect(text).not.toContain(OTHER_KEY);
+  });
+  test("red: a house seat's own entry counts too, and a run that adds nothing keeps entries that disagree", () => {
+    const first = planInit(seated());
+    if (first.action !== "write") throw new Error("expected a write");
+    const file = JSON.parse(JSON.stringify(first.file));
+    file.agents["house-a1"].modelKey = OTHER_KEY;
+    const path = onDisk(file);
+    expect(planInit(seated({ homeEnv: { RM_CREDENTIALS: path }, exists: () => true }))).toEqual({ action: "keep", path, appendEnv: false });
+    delete file.agents["house-a3"];
+    expect(problemsOf(planInit(seated({ homeEnv: { RM_CREDENTIALS: onDisk(file) }, exists: () => true })))).toContain("[house-a1]");
+  });
+});
+
 describe("red: the seat file refuses, and nothing is written", () => {
   const refuse = (seats: SeatFile, rows: MemberRow[] = SIXTEEN) => planInit(seated({ seats, rows }));
   const withSeat = (handle: string, patch: Record<string, unknown>): SeatFile => ({ ...SEATS, [handle]: { ...SEATS[handle]!, ...patch } as never });
 
-  test("two seats with one key", () => {
-    const plan = refuse(withSeat("house-a2", { modelKey: SEATS["house-a1"]!.modelKey }));
-    expect(plan.action).toBe("refuse");
-    expect(problemsOf(plan)).toContain("house-a2: modelKey is the same as house-a1's");
+  test("a seat file that still has modelKey refuses by handle and field, and prints no value", () => {
+    expect(parseSeatFile(JSON.stringify({ a: { ...seatOf("a", MODELS[0]!), modelKey: OTHER_KEY } }))).toEqual({ problems: ["a: modelKey is not a seat field"] });
+    // Control: the same seat without it parses.
+    expect(parseSeatFile(JSON.stringify({ a: seatOf("a", MODELS[0]!) }))).toHaveProperty("seats");
   });
   test("an unknown, a keyless and a not tool-calling-verified model", () => {
     for (const model of ["nosuchfamily", "opencode/big-pickle", "gpt/5.4"]) {
@@ -240,7 +284,7 @@ describe("red: the seat file refuses, and nothing is written", () => {
   test("a seat the database holds that the file omits, and a seat the database does not hold", () => {
     const { "house-a5": _omitted, ...fewer } = SEATS;
     expect(problemsOf(refuse(fewer))).toContain("house-a5: the seat file omits a seat the database holds");
-    expect(problemsOf(refuse({ ...SEATS, stranger: seatOf("stranger", MODELS[0]!, 99) }))).toContain("stranger: the seat file names a seat the database does not hold");
+    expect(problemsOf(refuse({ ...SEATS, stranger: seatOf("stranger", MODELS[0]!) }))).toContain("stranger: the seat file names a seat the database does not hold");
   });
   test("five analysts on one family", () => {
     const plan = refuse(withSeat("house-a5", { model: "deepseek/v4-flash" }));
@@ -253,14 +297,14 @@ describe("red: the seat file refuses, and nothing is written", () => {
     expect(problemsOf(refuse(withSeat("house-j2", { model: "deepseek/v4-flash" })))).toContain("run on one family (deepseek)");
   });
   test("a bad cap, timeout or persona, and a file that is not an object", () => {
-    expect(parseSeatFile(JSON.stringify({ a: { ...seatOf("a", MODELS[0]!, 1), dailyTokenCap: 0 } }))).toEqual({ problems: ["a: dailyTokenCap is not a positive integer"] });
+    expect(parseSeatFile(JSON.stringify({ a: { ...seatOf("a", MODELS[0]!), dailyTokenCap: 0 } }))).toEqual({ problems: ["a: dailyTokenCap is not a positive integer"] });
     expect(parseSeatFile("[]")).toEqual({ problems: ["the seat file is not an object of handle to settings"] });
     expect(parseSeatFile("not json")).toEqual({ problems: ["the seat file is not JSON"] });
   });
   test("a refusal prints handles and field names, never a key or a value", () => {
-    const plan = refuse(withSeat("house-a2", { modelKey: SEATS["house-a1"]!.modelKey, model: "nosuchfamily" }));
-    const text = problemsOf(plan);
-    for (const s of Object.values(SEATS)) expect(text).not.toContain(s.modelKey);
+    const text = problemsOf(refuse(withSeat("house-a2", { model: "nosuchfamily" })));
+    expect(text).toContain("house-a2: model is not eligible");
+    expect(text).not.toContain(MODEL_KEY);
     expect(text).not.toContain("nosuchfamily");
   });
 });
@@ -320,11 +364,12 @@ describe("the rehearsal file of a twin (issue 1960)", () => {
     { id: "m-zyfai", handle: "zyfai", role: "member", status: "active", inHouse: false },
     { id: "m-gone", handle: "gone", role: "member", status: "inactive", inHouse: false },
   ];
-  test("it seats every active member: house seats from the seat file, every other one on the shared key", () => {
+  test("it seats every active member: house seats with the seat file's settings, every one on the shared key", () => {
     const plan = planTwin([...SIXTEEN, ...OUTSIDE], SEATS, MODEL_KEY);
     if ("problems" in plan) throw new Error(plan.problems.join());
     expect(rosterEntries(plan.file)).toHaveLength(17);
     expect(plan.file.agents["house-a1"]).toMatchObject(SEATS["house-a1"]!);
+    expect(rosterEntries(plan.file).map((e) => e.credential.modelKey)).toEqual(Array(17).fill(MODEL_KEY));
     expect(plan.file.agents.zyfai).toMatchObject({ memberId: "m-zyfai", modelKey: MODEL_KEY });
     expect(plan.file.agents.zyfai).not.toHaveProperty("persona");
     expect(plan.file.agents).not.toHaveProperty("gone");
@@ -334,7 +379,8 @@ describe("the rehearsal file of a twin (issue 1960)", () => {
     const why = (p: ReturnType<typeof planTwin>) => ("problems" in p ? p.problems.join("\n") : "accepted");
     expect(why(planTwin(FOUR_ROWS, {}, MODEL_KEY))).toContain("holds no house seat; boot it with --migrate");
     expect(why(planTwin(SIXTEEN, SEATS, ""))).toContain("has no OPENCODE_API_KEY");
-    const shared = { ...SEATS, "house-a2": { ...SEATS["house-a2"]!, modelKey: SEATS["house-a1"]!.modelKey } };
-    expect(why(planTwin(SIXTEEN, shared, MODEL_KEY))).toContain("seat file: house-a2: modelKey is the same as house-a1's");
+    expect(why(planTwin(HOUSE_ROWS, SEATS, ""))).toContain("every member of the twin runs on");
+    const { "house-a5": _omitted, ...fewer } = SEATS;
+    expect(why(planTwin(SIXTEEN, fewer, MODEL_KEY))).toContain("seat file: house-a5: the seat file omits a seat");
   });
 });

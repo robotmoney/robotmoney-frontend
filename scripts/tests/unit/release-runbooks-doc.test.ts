@@ -13,10 +13,11 @@
 //   - §4, §4.2 and §4.9: an agent records a stage acceptance and the baseline triage, each with an issue,
 //     and the production go's operator line is the report's sign-off (issue 1860).
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { REHEARSAL_CREDENTIAL_FILE } from "../../release/credentials-init.ts";
+import { buildCredentialFile, parseSeatFile, REHEARSAL_CREDENTIAL_FILE } from "../../release/credentials-init.ts";
 import { parseStep } from "../../release/runbook.ts";
 
 const root = join(import.meta.dir, "..", "..", "..");
@@ -194,5 +195,72 @@ describe("the house seats runbook (issue 1918)", () => {
     }
     expect(readFileSync(join(root, "scripts", "prod-init.ts"), "utf8")).toContain("rebind-members");
     expect(existsSync(join(root, "scripts", "release", "version-checks", "v0.14.0", "house-seats.ts"))).toBe(true);
+  });
+});
+
+describe("the house seats run on one shared model key (issue 1974)", () => {
+  const read = (path: string) => readFileSync(join(root, path), "utf8");
+  const doc = read("docs/runbooks/house-seats.md");
+
+  test("the seat file example passes parseSeatFile; red: with a modelKey it does not", () => {
+    const example = /```json\n([\s\S]*?)```/.exec(doc)![1]!.replaceAll("<handle>", "evenfold").replace("<family>/<model>", "deepseek/v4-flash");
+    expect(parseSeatFile(example)).toHaveProperty("seats.evenfold");
+    const old = example.replace('"model":', '"modelKey": "fake", "model":');
+    expect(parseSeatFile(old)).toEqual({ problems: ["evenfold: modelKey is not a seat field"] });
+  });
+
+  test("the pre-cutover key count prints only the number of distinct keys", () => {
+    const command = /^bun -e .*credential\.json$/m.exec(section(doc, /^## 4\. Seat production/))![0];
+    const path = join(mkdtempSync(join(tmpdir(), "key-count-")), "credential.json");
+    const file = buildCredentialFile({ athena: "a", "noop-analyst": "n", "robot-money": "r", themis: "t" }, "fake-key-one");
+    const count = () => {
+      const text = JSON.stringify(file);
+      writeFileSync(path, text, { mode: 0o600 });
+      const r = Bun.spawnSync(["bash", "-c", command.replace("~/.config/robotmoney/credential.json", path)], { stdout: "pipe", stderr: "pipe" });
+      expect(readFileSync(path, "utf8")).toBe(text);
+      return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+    };
+    expect(count()).toEqual({ code: 0, out: "1\n", err: "" });
+    file.judges.themis!.modelKey = "fake-key-two";
+    expect(count()).toEqual({ code: 0, out: "2\n", err: "" });
+  });
+
+  test("rotation edits every entry and boots again", () => {
+    const f = flat(section(doc, /^### Rotate the shared model key/));
+    expect(f).toContain("as `modelKey` in every entry of `credential.json`");
+    expect(f).toContain("Boot the instance again");
+    expect(f).toContain("bun run smoke --static-port --instance <name>");
+    expect(f).toContain("A plain container restart does not read the new key");
+  });
+
+  test("D103 and D104 carry the 2026-12-22 owner amendment under their anchors, and D103 states the trade-offs", () => {
+    for (const n of ["103", "104"]) {
+      expect(decisions, n).toContain(`<a id="d${n}"></a>\n## D${n} `);
+      expect(flat(section(decisions, new RegExp(`^## D${n} `))), n).toContain("**Amendment (one shared model key, owner, 2026-12-22, issue 1974).**");
+    }
+    const d103 = flat(section(decisions, /^## D103 /));
+    for (const fact of ["A leaked seat leaks the model key every in-house seat uses", "One provider balance and one rate limit cover all seats", "bill does not split by seat"]) expect(d103).toContain(fact);
+  });
+
+  /** The phrases that give a seat a model key of its own. */
+  const PER_SEAT_KEY = /Zen key per seat|one Zen key and one daily token cap per seat|one key per seat|own (?:OpenCode )?Zen keys?|own `?model ?key`?|seats' Zen keys|twelve Zen keys|identity, bearer(?: token)?,? (?:and|or) (?:OpenCode )?(?:Zen )?key|identity and (?:OpenCode )?Zen key|bearer token, OpenCode Zen key|leaks one (?:model )?key|placeholder bearer, Zen key/i;
+
+  test("no touched doc states one key per seat; red: each old sentence is caught", () => {
+    const docs: [string, string][] = [
+      ["D103", section(decisions, /^## D103 /)],
+      ["D104", section(decisions, /^## D104 /)],
+      ...["docs/technical/house-swarm-seats-spec.md", "docs/technical/smoke-production-spec.md", "docs/architecture/investment-swarm.md", "docs/architecture/README.md", "docs/runbooks/house-seats.md", "docs/runbooks/credential-doctor.md"].map((p): [string, string] => [p, read(p)]),
+    ];
+    for (const [name, text] of docs) expect(PER_SEAT_KEY.exec(flat(text))?.[0], name).toBeUndefined();
+    for (const old of [
+      "its own bearer token and its own OpenCode Zen key (owner, 2026-12-17)",
+      "One Zen key and one daily token cap per seat, sized from a measured stage run.",
+      "One identity, bearer and OpenCode Zen key per seat.",
+      "beside its own `modelKey`, which is that seat's own OpenCode Zen key",
+      "its own identity and its own model key, under the",
+      "Fund twelve Zen keys, one per seat.",
+      "The twelve house seats' Zen keys, models and caps",
+      "A leaked seat leaks one model key.",
+    ]) expect(PER_SEAT_KEY.test(old), old).toBe(true);
   });
 });

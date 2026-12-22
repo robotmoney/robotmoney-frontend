@@ -6,18 +6,18 @@ runs in its own container from its own `credential.json` entry. The design is
 [the house swarm seats spec](../technical/house-swarm-seats-spec.md), D103 and D104. This runbook is how an operator seats
 them on a host, rotates one, proves them on a twin, and sizes the caps from that run.
 
-Keys never go into the repository, an issue or a log. The seat file below is the only place the twelve Zen keys sit
-beside each other, and it is a 0600 file the script reads and never copies.
+Every in-house seat, the four older ones included, runs on one shared model key. It sits in the `modelKey` field of each
+`credential.json` entry. Keys never go into the repository, an issue or a log. The seat file below holds no key. It is a 0600
+file the script reads and never copies.
 
 ## 1. Provision the twelve entries
 
-1. Fund twelve Zen keys, one per seat. Choose each seat's model from the registry (`scripts/lib/model-registry.ts`): a
-   model verified for tool calling (`toolCalling`), not keyless. At most four analysts share a family. J1, J2 and Themis run
-   on three different families.
+1. Choose each seat's model from the registry (`scripts/lib/model-registry.ts`): a model verified for tool calling
+   (`toolCalling`), not keyless. At most four analysts share a family. J1, J2 and Themis run on three different families.
 2. Write the seat file, mode 0600, one object per seat handle that the in-house source holds beyond the four:
 
    ```json
-   { "<handle>": { "modelKey": "...", "model": "<family>/<model>", "persona": "<handle>", "dailyTokenCap": 12000000, "takeTimeoutMs": 900000 } }
+   { "<handle>": { "model": "<family>/<model>", "persona": "<handle>", "dailyTokenCap": 12000000, "takeTimeoutMs": 900000 } }
    ```
 
    The first caps are generous: they cover every session a twin runs in one UTC day (section 3). The receipt of the measured
@@ -29,11 +29,23 @@ beside each other, and it is a 0600 file the script reads and never copies.
    ```
 
    It reads the roster from the database's in-house source, not from a list in the script. For each seat with no entry it
-   writes one: a fresh Ed25519 identity, a placeholder bearer (`unbound-...`), and that seat's own key, model, persona, cap
-   and timeout. Every existing entry stays as it is. It refuses, and writes nothing, when the seat file gives two seats one
-   key, names an unknown, keyless or not tool-calling-verified model, omits a seat the database holds, puts five analysts on
-   one family, or puts two of J1, J2 and Themis on one family. Its output names handles and field names only.
+   writes one: a fresh Ed25519 identity, a placeholder bearer (`unbound-...`), the shared model key, and that seat's own
+   model, persona, cap and timeout. Every existing entry stays as it is. It refuses, and writes nothing, when the seat file
+   still has a `modelKey`, names an unknown, keyless or not tool-calling-verified model, omits a seat the database holds,
+   puts five analysts on one family, or puts two of J1, J2 and Themis on one family. Its output names handles and field
+   names only.
    A second run with the same seat file changes nothing.
+
+   The shared key has one source for each case:
+
+   | Run | Source |
+   |---|---|
+   | `credential.json` exists and lacks house seats | The `modelKey` its existing entries carry. An `OPENCODE_API_KEY` in `~/.env` or the process environment is ignored |
+   | No `credential.json` yet, on a new non-production host | The `OPENCODE_API_KEY` line in `~/.env` |
+   | `--twin` (section 3) | `OPENCODE_API_KEY` in the process environment |
+
+   When a seat must be added and the existing entries carry more than one key, the step refuses, writes nothing and names the
+   handles that share each key. Put one key in every entry first (section 2).
 4. Rebind every entry onto its public key, which writes each real bearer into its entry:
 
    ```bash
@@ -44,11 +56,27 @@ beside each other, and it is a 0600 file the script reads and never copies.
 
 ## 2. Rotate one seat without touching another
 
-- A Zen key: edit that seat's `modelKey` in `credential.json`, then restart that seat's container only.
 - An identity and bearer: delete that seat's entry and the `house-seats.seated` marker beside the file, then run the credential
   step (section 1, step 3) and the rebind (step 4). The step rewrites the one missing entry. Every other entry is
   values unchanged (the file is re-serialised), and its container is not restarted.
 - A model, persona, cap or timeout: edit those fields in that seat's entry. Keep the family spread of section 1.
+
+### Rotate the shared model key
+
+The model key belongs to no single seat. A leaked or revoked key affects every in-house seat, so its rotation covers
+them all.
+
+1. Set the new key as `modelKey` in every entry of `credential.json`, under both `agents` and `judges`. Keep the file at mode
+   0600.
+2. Run the key count of section 4. It must print 1.
+3. Boot the instance again, with the host's `RM_ENV`:
+
+   ```bash
+   bun run smoke --static-port --instance <name>
+   ```
+
+   The boot renders each participant's env file, and compose recreates each container whose env changed. A plain container
+   restart does not read the new key.
 
 ## 3. Prove the seats and size the caps on a twin
 
@@ -68,7 +96,8 @@ this run ([release runbooks section 4.3](../technical/release-runbooks.md#43-bac
    bun smoke --local dump --migrate --instance house_seats_twin --credentials <empty roster file>
    ```
 
-2. Write the twin's credential file. Export `OPENCODE_API_KEY` first: every member that is not a house seat runs on it.
+2. Write the twin's credential file. Export `OPENCODE_API_KEY` first: every member of the twin runs on it, and
+   the step refuses without it.
 
    ```bash
    bun scripts/release/credentials-init.ts --twin --instance house_seats_twin --seat-file ~/.config/robotmoney/house-seats.json
@@ -79,8 +108,8 @@ this run ([release runbooks section 4.3](../technical/release-runbooks.md#43-bac
    included. The house seats take their settings from the seat file, under the refusals of section 1. It never writes `~/.env`,
    the file `RM_CREDENTIALS` names or the `house-seats.seated` marker. It refuses `RM_ENV=prod` and a stack that is not a
    twin. A rerun writes the whole file again, so it also applies a changed seat file. Repeat step 3 after it.
-3. Boot again on the same twin with that file. `--spoof-keys` replaces each signing key and bearer. Each house seat keeps its
-   own model key, model, persona, cap and timeout.
+3. Boot again on the same twin with that file. `--spoof-keys` replaces each signing key and bearer. Every member keeps
+   the shared model key, and each house seat keeps its own model, persona, cap and timeout.
 
    ```bash
    bun smoke --local dump --reuse --spoof-keys --instance house_seats_twin --credentials ~/.local/state/robotmoney-smoke/house_seats_twin/rehearsal-credential.json
@@ -125,8 +154,16 @@ On production the same check, with `--origin <url>` and no `--twin`, is a report
 
 ## 4. Seat production
 
-Production needs its own seat file, with production's own Zen keys and the measured caps and timeouts. Run the step after the
-migration and before the rebind of section 1:
+Production needs its own seat file, with the measured caps and timeouts and no key. The house seats take the key production's
+existing entries carry. Before the cutover, count the distinct model keys in the file `RM_CREDENTIALS` names. This command
+only reads, and it prints only the number:
+
+```bash
+bun -e 'const f = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(new Set([...Object.values(f.agents), ...Object.values(f.judges)].map((e) => e.modelKey)).size)' ~/.config/robotmoney/credential.json
+```
+
+The answer must be 1. With any other answer the step refuses: put one key in every entry first (section 2). Then run the step
+after the migration and before the rebind of section 1:
 
 ```bash
 RM_ENV=prod \
@@ -153,7 +190,7 @@ entries are `onlyFor: stage`. The production steps belong to the release's runbo
   host: "target"
   phase: "qa"
   added: "v0.14.0"
-  description: "Seat the house seats' credential.json entries (issue 1918): one entry per in-house seat with none, each with its own identity, placeholder bearer, Zen key, model, persona, cap and timeout from the 0600 seat file; every existing entry keeps its values unchanged (the file is re-serialised). Skipped once the house-seats marker exists. Handles and field names only"
+  description: "Seat the house seats' credential.json entries (issue 1918): one entry per in-house seat with none, each with its own identity, placeholder bearer, model, persona, cap and timeout from the 0600 seat file, on the model key the existing entries share; every existing entry keeps its values unchanged (the file is re-serialised). Skipped once the house-seats marker exists. Handles and field names only"
   cmds:
     - ["bun", "scripts/release/credentials-init.ts", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}", "--seat-file", "{home}/.config/robotmoney/house-seats.json", "--instance", "{instance}", "--confirm-target", "{confirmTarget}"]
   expectExit: 0

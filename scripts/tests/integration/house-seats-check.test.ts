@@ -47,10 +47,10 @@ function homeWithCredentials(): string {
     { id: memberId("house-j1"), handle: "house-j1", role: "judge", status: "active", inHouse: true },
     { id: memberId("house-j2"), handle: "house-j2", role: "judge", status: "active", inHouse: true },
   ];
-  const seat = (h: string, model: string, i: number) => ({ modelKey: `zen-${i}`, model, persona: h, dailyTokenCap: 3_000_000, takeTimeoutMs: 900_000 });
-  const seats: SeatFile = Object.fromEntries([...ANALYSTS.map((h, i) => [h, seat(h, i < 4 ? M.d : i < 8 ? M.k : M.c, i)]), ["house-j1", seat("house-j1", M.c, 20)], ["house-j2", seat("house-j2", M.k, 21)]]);
+  const seat = (h: string, model: string) => ({ model, persona: h, dailyTokenCap: 3_000_000, takeTimeoutMs: 900_000 });
+  const seats: SeatFile = Object.fromEntries([...ANALYSTS.map((h, i) => [h, seat(h, i < 4 ? M.d : i < 8 ? M.k : M.c)]), ["house-j1", seat("house-j1", M.c)], ["house-j2", seat("house-j2", M.k)]]);
   const four = buildCredentialFile({ athena: "m-athena", "noop-analyst": "m-noop-analyst", "robot-money": "m-robot-money", themis: "m-themis" }, "zen-shared");
-  const add = buildHouseEntries(rows.filter((r) => r.handle.startsWith("house-")), seats, null);
+  const add = buildHouseEntries(rows.filter((r) => r.handle.startsWith("house-")), seats, null, "zen-shared");
   const file = { agents: { ...four.agents, ...add.agents }, judges: { ...four.judges, ...add.judges } };
   const path = defaultCredentialPath(home);
   mkdirSync(join(home, ".config", "robotmoney"), { recursive: true });

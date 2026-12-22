@@ -26,7 +26,8 @@ Goals:
   reputation-weighted result for the whole swarm (§11).
 - **No open web.** A seat reaches only the API, the inference provider and the
   SDK's own source hosts (§5.3).
-- One identity, bearer and OpenCode Zen key per seat. Refuse rather than fake
+- One identity and bearer per seat, and one shared model key for all in-house
+  seats ([D103](../decisions.md#d103)). Refuse rather than fake
   ([D53](../decisions.md#d53)).
 
 Non-goals:
@@ -521,8 +522,8 @@ Each resolution is a default the owner may change.
 ## 13. Models
 
 Each seat's `credential.json` entry (`scripts/lib/swarm/credential-file.ts`)
-adds `model`, `persona` and `dailyTokenCap` beside its own `modelKey`, its own
-Zen key ([smoke-production-spec §6.1](smoke-production-spec.md#61-the-credential-file-is-the-roster)).
+adds `model`, `persona` and `dailyTokenCap` beside its `modelKey`, the one
+OpenCode Zen key every in-house seat shares ([smoke-production-spec §6.1](smoke-production-spec.md#61-the-credential-file-is-the-roster)).
 The model, from `scripts/lib/model-registry.ts`, replaces the shared default
 for that seat, and for a judge `swarm_judge_config.model`. Model and cap
 change without a release.
@@ -548,7 +549,9 @@ families.
 
 ## 14. Spend and run sizing
 
-- One Zen key and one daily token cap per seat, in its entry. Agentic runs cost
+- One daily token cap per seat, in its entry. All in-house seats share one
+  model key, so one provider balance and one rate limit cover them all, and
+  spend per seat is read from the local count (§15). Agentic runs cost
   far more than one completion: the workbench's 2 July 2026 session used 14.6
   million tokens for twelve seats. A cap is sized from a measured run.
 - **Measured run.** On a twin on the stage host, each seat runs three
@@ -585,7 +588,8 @@ families.
 ## 16. Security
 
 - The agent holds no signing key, bearer or database credential. A leaked seat
-  leaks one model key.
+  leaks the model key every in-house seat shares, so its rotation covers them
+  all ([house-seats.md §2](../runbooks/house-seats.md)).
 - No container holds a database credential or a Docker socket
   ([D75](../decisions.md#d75); `forbiddenParticipantKey`,
   `participant-compose.ts:157-164`). Each holds only its own entry.

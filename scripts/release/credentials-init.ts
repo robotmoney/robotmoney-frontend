@@ -34,11 +34,16 @@
 //
 // HOUSE SEATS (issue 1918, D104, docs/runbooks/house-seats.md). With `--seat-file <path>` it also seats the house
 // seats the database's in-house source holds (`swarm_members.in_house`, minus the four above): one entry per seat that
-// has none, each with a fresh identity, a placeholder bearer and that seat's own Zen key, model, persona, daily token
-// cap and take timeout from the 0600 seat file `{ "<handle>": { modelKey, model, persona, dailyTokenCap,
+// has none, each with a fresh identity, a placeholder bearer, the shared model key, and that seat's own model, persona,
+// daily token cap and take timeout from the 0600 seat file `{ "<handle>": { model, persona, dailyTokenCap,
 // takeTimeoutMs } }`. The script never copies the seat file. Existing entries stay as they are. It refuses a seat
-// file that shares a key, names an unknown, keyless or not tool-calling-verified model, omits a seat the database
+// file that holds a key, names an unknown, keyless or not tool-calling-verified model, omits a seat the database
 // holds, puts five analysts on one family, or puts two of J1, J2 and Themis on one family.
+//
+// THE SHARED MODEL KEY (issue 1974, D103). Every in-house seat runs on one key. An existing file is its own source: a
+// new entry takes the key the file's entries carry, and any OPENCODE_API_KEY in ~/.env or the process environment is
+// ignored (the env rewrite moves that line out of ~/.env). When a seat must be added and the entries carry more than
+// one key, it refuses and names the handles in each group. With no file yet, the key is ~/.env's OPENCODE_API_KEY line.
 //
 // PRODUCTION (issue 1960). A run is a production run when RM_ENV is `prod`, the database's deployment_identity is
 // `production`, or the instance is `rm_prod`; signals that disagree refuse. It needs `--confirm-target
@@ -48,8 +53,8 @@
 //
 // A TWIN (issue 1960, spec §6.4). `--twin --instance <name> --seat-file <path>` reads the members from that instance's
 // own smoke twin and writes `rehearsal-credential.json` (0600) in the instance's state directory. The file seats every
-// active member: the house seats from the seat file, every other member on the OPENCODE_API_KEY of the process
-// environment. `bun smoke --local dump --reuse --spoof-keys --credentials <file>` replaces its identities and bearers.
+// active member on the OPENCODE_API_KEY of the process environment, the house seats with their settings from the seat
+// file. `bun smoke --local dump --reuse --spoof-keys --credentials <file>` replaces its identities and bearers.
 // It never writes `~/.env`, the file RM_CREDENTIALS names or the marker. A rerun writes the whole file again.
 //
 // IDEMPOTENT. An existing file (at RM_CREDENTIALS, or at the default path) with
@@ -63,7 +68,7 @@ import { homeEnvFilePath, loadEnvFile } from "../lib/env-role.ts";
 import { DEFAULT_AGENT_MODEL, familyOf, houseSeatModelProblem, resolveAgentModel } from "../lib/model-registry.ts";
 import { confirmTargetFlag, homeEnvTarget, requireConfirmTarget } from "../lib/privileged-env.ts";
 import { PRODUCTION_INSTANCE, type InstancePaths } from "../lib/smoke-state.ts";
-import { loadCredentialFile, parseCredentialFile, type CredentialEntry, type CredentialFile } from "../lib/swarm/credential-file.ts";
+import { loadCredentialFile, parseCredentialFile, rosterEntries, type CredentialEntry, type CredentialFile } from "../lib/swarm/credential-file.ts";
 import { namedTwin, openReadOnly, openReadOnlyAt, type ReadOnlySession } from "./db-read.ts";
 
 /** The in-house roster (runbook C07-env-rewrite, R6.7): who the credential file seats. */
@@ -97,9 +102,8 @@ export interface MemberRow {
   readonly inHouse?: boolean;
 }
 
-/** One house seat's settings in the seat file. */
+/** One house seat's settings in the seat file. It holds no key: every seat runs on the shared one. */
 export interface SeatSettings {
-  readonly modelKey: string;
   readonly model: string;
   readonly persona: string;
   readonly dailyTokenCap: number;
@@ -110,7 +114,7 @@ export type SeatFile = Readonly<Record<string, SeatSettings>>;
 /** The most analysts on one model family, and the number of judges that must differ (spec section 13). */
 export const MAX_ANALYSTS_PER_FAMILY = 4;
 const FOUR = new Set<string>([...IN_HOUSE_ROSTER.agents, ...IN_HOUSE_ROSTER.judges]);
-const SEAT_FIELDS = ["modelKey", "model", "persona", "dailyTokenCap", "takeTimeoutMs"] as const;
+const SEAT_FIELDS = ["model", "persona", "dailyTokenCap", "takeTimeoutMs"] as const;
 
 /** PURE. The in-house seats the database holds beyond the four that predate the house roster, active only. */
 export function houseSeatRows(rows: readonly MemberRow[]): MemberRow[] {
@@ -132,7 +136,7 @@ export function parseSeatFile(text: string): { seats: SeatFile } | { problems: s
     if (v === null || typeof v !== "object" || Array.isArray(v)) { problems.push(`${handle}: the settings are not an object`); continue; }
     const e = v as Record<string, unknown>;
     for (const k of Object.keys(e)) if (!(SEAT_FIELDS as readonly string[]).includes(k)) problems.push(`${handle}: ${k} is not a seat field`);
-    for (const f of ["modelKey", "model", "persona"] as const) if (typeof e[f] !== "string" || (e[f] as string).trim() === "") problems.push(`${handle}: ${f} is missing`);
+    for (const f of ["model", "persona"] as const) if (typeof e[f] !== "string" || (e[f] as string).trim() === "") problems.push(`${handle}: ${f} is missing`);
     for (const f of ["dailyTokenCap", "takeTimeoutMs"] as const) if (typeof e[f] !== "number" || !Number.isSafeInteger(e[f]) || (e[f] as number) <= 0) problems.push(`${handle}: ${f} is not a positive integer`);
     if (typeof e.persona === "string" && !/^[a-z0-9][a-z0-9_-]*$/.test(e.persona.trim())) problems.push(`${handle}: persona is not a persona handle`);
     seats[handle] = e as unknown as SeatSettings;
@@ -151,30 +155,22 @@ function seatFamily(selector: string): string | null {
 
 /**
  * PURE. Every reason the seat file cannot seat the database's house seats, naming handles and fields and never a
- * value. `kept` holds the entries a file already carries for house seats (their keys count for the distinct-key rule
- * and their models for the family spread); `themisModel` is the judge the four predecessors already run.
+ * value. `kept` holds the entries a file already carries for house seats (their models count for the family spread);
+ * `themisModel` is the judge the four predecessors already run.
  */
 export function seatFileProblems(
   houseRows: readonly MemberRow[],
   seats: SeatFile,
-  kept: Readonly<Record<string, Pick<CredentialEntry, "modelKey" | "model">>> = {},
+  kept: Readonly<Record<string, Pick<CredentialEntry, "model">>> = {},
   themisModel: string = DEFAULT_AGENT_MODEL,
 ): string[] {
   const out: string[] = [];
   const held = new Map(houseRows.map((r) => [r.handle, r]));
   for (const handle of Object.keys(seats)) if (!held.has(handle)) out.push(`${handle}: the seat file names a seat the database does not hold as a house seat`);
   for (const handle of held.keys()) if (seats[handle] === undefined) out.push(`${handle}: the seat file omits a seat the database holds`);
-  const keyOwner = new Map<string, string>();
-  const claimKey = (handle: string, key: string) => {
-    const other = keyOwner.get(key);
-    if (other !== undefined && other !== handle) out.push(`${handle}: modelKey is the same as ${other}'s; each seat has its own key`);
-    else keyOwner.set(key, handle);
-  };
-  for (const [handle, e] of Object.entries(kept)) claimKey(handle, e.modelKey);
   const family = new Map<string, string>();
   for (const [handle, s] of Object.entries(seats)) {
     if (!held.has(handle)) continue;
-    claimKey(handle, s.modelKey);
     const problem = houseSeatModelProblem(s.model);
     if (problem !== null) { out.push(`${handle}: model is not eligible (unknown, keyless or not tool-calling-verified)`); continue; }
     const f = seatFamily(s.model);
@@ -329,18 +325,15 @@ export type InitPlan =
   /** An existing file gains the house seats it has no entry for; every other entry stays as it is. */
   | { readonly action: "extend"; readonly path: string; readonly additions: Additions; readonly appendEnv: boolean; readonly added: string[] };
 
-/** PURE apart from key generation. The entries for the house seats that have none, each with its own settings. */
-export function buildHouseEntries(houseRows: readonly MemberRow[], seats: SeatFile, have: CredentialFile | null, identity = freshIdentity): Additions {
+/** PURE apart from key generation. The entries for the house seats that have none, on the shared key, each with its own settings. */
+export function buildHouseEntries(houseRows: readonly MemberRow[], seats: SeatFile, have: CredentialFile | null, modelKey: string, identity = freshIdentity): Additions {
   const out: Additions = { agents: {}, judges: {} };
   for (const r of houseRows) {
     const ns = r.role === "judge" ? "judges" : "agents";
     if (have?.[ns][r.handle] !== undefined) continue;
     const s = seats[r.handle]!;
     out[ns][r.handle] = {
-      memberId: r.id,
-      ...identity(),
-      bearer: `${UNBOUND_BEARER_PREFIX}${randomBytes(16).toString("hex")}`,
-      modelKey: s.modelKey.trim(),
+      ...sharedKeyEntry(r.id, modelKey, identity),
       model: s.model.trim(),
       persona: s.persona.trim(),
       dailyTokenCap: s.dailyTokenCap,
@@ -350,15 +343,21 @@ export function buildHouseEntries(houseRows: readonly MemberRow[], seats: SeatFi
   return out;
 }
 
+/** PURE. The handles of a file's entries grouped by the model key they carry, one group per distinct key. */
+function modelKeyGroups(file: CredentialFile): { modelKey: string; handles: string[] }[] {
+  const groups = new Map<string, string[]>();
+  for (const { name, credential } of rosterEntries(file)) groups.set(credential.modelKey, [...(groups.get(credential.modelKey) ?? []), name]);
+  return [...groups].map(([modelKey, handles]) => ({ modelKey, handles }));
+}
+
 const houseIds = (houseRows: readonly MemberRow[]) => ({
   agents: Object.fromEntries(houseRows.filter((r) => r.role !== "judge").map((r) => [r.handle, r.id])),
   judges: Object.fromEntries(houseRows.filter((r) => r.role === "judge").map((r) => [r.handle, r.id])),
 });
 
 /**
- * PURE apart from key generation. The rehearsal file of a twin: every active member, by role. The house seats take
- * their settings from the seat file under the same refusals as {@link planInit}; every other member, an outside one
- * included, takes `modelKey`.
+ * PURE apart from key generation. The rehearsal file of a twin: every active member, by role, an outside one included,
+ * on `modelKey`. The house seats take their settings from the seat file under the same refusals as {@link planInit}.
  */
 export function planTwin(rows: readonly MemberRow[], seats: SeatFile, modelKey: string, identity = freshIdentity): { file: CredentialFile } | { problems: string[] } {
   const active = rows.filter((r) => r.status === "active");
@@ -367,10 +366,10 @@ export function planTwin(rows: readonly MemberRow[], seats: SeatFile, modelKey: 
   if (house.length === 0) problems.push("the twin holds no house seat; boot it with --migrate, so migration 0151 seats them");
   const seated = new Set(house.map((r) => r.handle));
   const others = active.filter((r) => !seated.has(r.handle));
-  if (modelKey === "" && others.length > 0) problems.push(`the process environment has no ${INFERENCE_KEY_LINE}, the model key of the ${others.length} member(s) that are not house seats`);
+  if (modelKey === "") problems.push(`the process environment has no ${INFERENCE_KEY_LINE}, the model key every member of the twin runs on`);
   problems.push(...seatFileProblems(house, seats).map((p) => `seat file: ${p}`));
   if (problems.length > 0) return { problems };
-  const file = buildHouseEntries(house, seats, null, identity);
+  const file = buildHouseEntries(house, seats, null, modelKey, identity);
   for (const r of others) file[r.role === "judge" ? "judges" : "agents"][r.handle] = sharedKeyEntry(r.id, modelKey, identity);
   return { file: parseCredentialFile(JSON.stringify(file), "(new rehearsal credential file)") };
 }
@@ -401,10 +400,10 @@ export function planInit(input: InitInput, identity = freshIdentity): InitPlan {
     return { action: "refuse", path, problems: [`RM_CREDENTIALS names ${path}, which does not exist; it is never created at a path the operator named`] };
   }
   const seatProblems = (): string[] => {
-    const kept: Record<string, Pick<CredentialEntry, "modelKey" | "model">> = {};
+    const kept: Record<string, Pick<CredentialEntry, "model">> = {};
     if (existing) for (const r of house) {
       const e = existing[r.role === "judge" ? "judges" : "agents"][r.handle];
-      if (e) kept[r.handle] = { modelKey: e.modelKey, ...(e.model === undefined ? {} : { model: e.model }) };
+      if (e) kept[r.handle] = e.model === undefined ? {} : { model: e.model };
     }
     return seatFileProblems(house, input.seats!, kept, existing?.judges.themis?.model ?? DEFAULT_AGENT_MODEL).map((p) => `seat file: ${p}`);
   };
@@ -412,9 +411,13 @@ export function planInit(input: InitInput, identity = freshIdentity): InitPlan {
     if (input.seats === undefined) return { action: "keep", path, appendEnv };
     const problems = seatProblems();
     if (problems.length > 0) return { action: "refuse", path, problems };
-    const additions = buildHouseEntries(house, input.seats, existing, identity);
+    const groups = modelKeyGroups(existing);
+    const additions = buildHouseEntries(house, input.seats, existing, groups[0]!.modelKey, identity);
     const added = [...Object.keys(additions.agents), ...Object.keys(additions.judges)];
-    return added.length === 0 ? { action: "keep", path, appendEnv } : { action: "extend", path, additions, appendEnv, added };
+    if (added.length === 0) return { action: "keep", path, appendEnv };
+    // A new entry takes the one key the file carries, so a file with two has no answer.
+    if (groups.length > 1) return { action: "refuse", path, problems: [`${path}: the entries carry ${groups.length} different model keys, so a new seat has no one key to take; the handles that share each: ${groups.map((g) => `[${g.handles.join(", ")}]`).join(" ")}`] };
+    return { action: "extend", path, additions, appendEnv, added };
   }
   const modelKey = (input.homeEnv[INFERENCE_KEY_LINE] ?? "").trim();
   if (modelKey === "") return { action: "refuse", path, problems: [`~/.env has no ${INFERENCE_KEY_LINE} line, so no entry has a model key (run R6.2a before C07-env-rewrite)`] };
@@ -423,7 +426,7 @@ export function planInit(input: InitInput, identity = freshIdentity): InitPlan {
   if (input.seats !== undefined) {
     const problems = seatProblems();
     if (problems.length > 0) return { action: "refuse", path, problems };
-    const additions = buildHouseEntries(house, input.seats, null, identity);
+    const additions = buildHouseEntries(house, input.seats, null, modelKey, identity);
     added = [...Object.keys(additions.agents), ...Object.keys(additions.judges)];
     file = parseCredentialFile(JSON.stringify({ agents: { ...file.agents, ...additions.agents }, judges: { ...file.judges, ...additions.judges } }), "(new credential file)");
   }
