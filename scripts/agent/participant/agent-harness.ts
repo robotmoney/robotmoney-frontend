@@ -125,7 +125,9 @@ export function linkSdk(workspace: string, sdkPath: string): string {
 /** What one harness run reported, read off OpenCode's JSON events. */
 export interface HarnessReport {
   toolCalls: number;
+  /** Every prompt token, cache reads and writes included. */
   inputTokens: number;
+  /** Reasoning included. */
   outputTokens: number;
   totalTokens: number;
   costUsd: number;
@@ -160,7 +162,9 @@ export function readHarnessEvents(stdout: string): HarnessReport {
     else if (ev?.type === "step_finish") {
       const tokens = part?.tokens ?? {};
       report.steps += 1;
-      report.inputTokens += finite(tokens.input);
+      // OpenCode's five parts do not overlap: it takes the cached tokens out of `input` and the reasoning out of
+      // `output` (v1.18.1, packages/opencode/src/session/session.ts getUsage). Their sum is its own total.
+      report.inputTokens += finite(tokens.input) + finite(tokens.cache?.read) + finite(tokens.cache?.write);
       report.outputTokens += finite(tokens.output) + finite(tokens.reasoning);
       report.costUsd += finite(part?.cost);
     } else if (ev?.type === "text" && typeof part?.text === "string") report.texts.push(part.text);

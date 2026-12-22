@@ -53,7 +53,7 @@ function stubOpenCode(markers: string, opts: { toolCalls: number; draft?: Record
   const events: string[] = [JSON.stringify({ type: "step_start", part: { type: "step-start" } })];
   for (let i = 0; i < opts.toolCalls; i++) events.push(JSON.stringify({ type: "tool_use", part: { type: "tool", tool: "bash", state: { status: "completed" } } }));
   events.push(JSON.stringify({ type: "text", part: { type: "text", text: "done" } }));
-  events.push(JSON.stringify({ type: "step_finish", part: { type: "step_finish", tokens: { input: 900, output: 200, reasoning: 50, cache: { read: 0, write: 0 } }, cost: 0.0012 } }));
+  events.push(JSON.stringify({ type: "step_finish", part: { type: "step_finish", tokens: { input: 900, output: 200, reasoning: 50, cache: { read: 5000, write: 40 } }, cost: 0.0012 } }));
   events.push(JSON.stringify({ type: "step_finish", part: { type: "step_finish", tokens: { input: 300, output: 100, reasoning: 0 }, cost: 0.0003 } }));
   writeFileSync(
     bin,
@@ -190,7 +190,7 @@ describe("runHarness and the take one-shot, on a stub model", () => {
     expect(r.code).toBe(3);
     expect(r.out).not.toContain("RM_TAKE_DRAFT");
     expect(r.err).toContain("no tool call");
-    expect(r.out).toContain('RM_TAKE_USAGE {"model":"kimi-k3","inputTokens":1200,"outputTokens":350,"totalTokens":1550,"costUsd":0.0015,"toolCalls":0}');
+    expect(r.out).toContain('RM_TAKE_USAGE {"model":"kimi-k3","inputTokens":6240,"outputTokens":350,"totalTokens":6590,"costUsd":0.0015,"toolCalls":0}');
   });
 
   test("a run that calls tools and writes a draft hands that draft on, with its tokens and tool calls", async () => {
@@ -270,5 +270,16 @@ describe("readHarnessEvents", () => {
       '{"type":"step_finish","part":{"tokens":{"input":10,"output":5,"reasoning":1},"cost":0.5}}',
     ].join("\n"));
     expect(report).toEqual({ toolCalls: 1, inputTokens: 10, outputTokens: 6, totalTokens: 16, costUsd: 0.5, steps: 1, texts: ["hello"] });
+  });
+
+  test("red: cached tokens count once, so the total is the one OpenCode reports for the run (issue 1974)", () => {
+    // Constructed numbers in the shape OpenCode 1.18.1 emits: its five parts do not overlap, and `total` is their sum.
+    const steps = [
+      { total: 1160, input: 20, output: 30, reasoning: 10, cache: { read: 0, write: 1100 } },
+      { total: 1250, input: 15, output: 25, reasoning: 10, cache: { read: 1100, write: 100 } },
+    ];
+    const report = readHarnessEvents(steps.map((tokens) => JSON.stringify({ type: "step_finish", part: { type: "step-finish", tokens, cost: 0.001 } })).join("\n"));
+    expect(report.totalTokens).toBe(steps[0]!.total + steps[1]!.total);
+    expect(report).toMatchObject({ inputTokens: 2335, outputTokens: 75, steps: 2 });
   });
 });
