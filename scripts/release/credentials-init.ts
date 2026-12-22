@@ -370,6 +370,23 @@ function flag(name: string): string | undefined {
   return at >= 0 ? process.argv[at + 1] : undefined;
 }
 
+/** Refusals that come from the arguments alone, before anything is read or written. */
+export function argumentProblems(argv: readonly string[]): string[] {
+  const out: string[] = [];
+  const value = (name: string): { present: boolean; value?: string } => {
+    const at = argv.indexOf(name);
+    if (at < 0) return { present: false };
+    const v = argv[at + 1];
+    return v === undefined || v === "" || v.startsWith("--") ? { present: true } : { present: true, value: v };
+  };
+  const seat = value("--seat-file");
+  if (seat.present && seat.value === undefined) out.push("--seat-file has no value, so the four-seat path is not run silently; name the 0600 seat file");
+  const instance = value("--instance");
+  if (instance.present && instance.value === undefined) out.push("--instance has no value");
+  if (instance.value === "rm_prod") out.push("--instance rm_prod is the production instance; credentials-init runs on a stage target only and writes nothing");
+  return out;
+}
+
 /** Read the seat file: it must be a 0600 file, and the script never copies it. Names the path and the reason, never a value. */
 function readSeatFile(path: string): { seats: SeatFile } | { problems: string[] } {
   let st;
@@ -385,9 +402,14 @@ function readSeatFile(path: string): { seats: SeatFile } | { problems: string[] 
 }
 
 async function main(): Promise<number> {
+  const argProblems = argumentProblems(process.argv);
+  if (argProblems.length > 0) {
+    for (const p of argProblems) console.error(`[credentials-init] REFUSE: ${p}`);
+    return 1;
+  }
   const receiptDir = flag("--receipt-dir");
   if (!receiptDir) {
-    console.error("usage: bun scripts/release/credentials-init.ts --receipt-dir <dir> [--seat-file <0600 json>]");
+    console.error("usage: bun scripts/release/credentials-init.ts --receipt-dir <dir> [--seat-file <0600 json>] [--instance <name>]");
     return 2;
   }
   const home = process.env.HOME ?? "/root";

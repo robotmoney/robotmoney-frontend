@@ -11,7 +11,8 @@
 // left it (a copy that never finished is incomplete, and the regime recheck then
 // reports `not_rechecked` with that reason). The result is a record, not a throw.
 import { spawn } from "node:child_process";
-import { accessSync, constants, mkdirSync, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
 
 /** The csvb entry the participant image carries (backend/Dockerfile: /packages/csvb). */
 export const DEFAULT_CSVB_COMMAND: readonly string[] = Object.freeze(["bun", "run", "/packages/csvb/src/cli.ts"]);
@@ -86,12 +87,17 @@ export function refreshArchive(options: RefreshOptions): Promise<ArchiveRefresh>
  * owner is the run user's own, and the run user must not own it. Pure over `stat`.
  */
 export function assertRunCannotWrite(archivePath: string, run: { uid: number; gid: number }): void {
-  const st = statSync(archivePath);
-  if (st.uid === run.uid) throw new Error(`${archivePath} is owned by the run user; a run could write the copy`);
-  const writableByGroup = (st.mode & 0o020) !== 0 && st.gid === run.gid;
-  const writableByOther = (st.mode & 0o002) !== 0;
-  if (writableByGroup || writableByOther) throw new Error(`${archivePath} is writable by the run user (mode ${(st.mode & 0o777).toString(8)}); the copy must be read-only to a run`);
-  if ((st.mode & 0o005) === 0) throw new Error(`${archivePath} is not readable by the run user (mode ${(st.mode & 0o777).toString(8)}); a run could not read the copy`);
+  const check = (path: string, top: boolean): void => {
+    const st = top ? statSync(path) : lstatSync(path);
+    if (st.isSymbolicLink()) return;
+    if (st.uid === run.uid) throw new Error(`${path} is owned by the run user; a run could write the copy`);
+    const writableByGroup = (st.mode & 0o020) !== 0 && st.gid === run.gid;
+    const writableByOther = (st.mode & 0o002) !== 0;
+    if (writableByGroup || writableByOther) throw new Error(`${path} is writable by the run user (mode ${(st.mode & 0o777).toString(8)}); the copy must be read-only to a run`);
+    if (top && (st.mode & 0o005) === 0) throw new Error(`${path} is not readable by the run user (mode ${(st.mode & 0o777).toString(8)}); a run could not read the copy`);
+    if (st.isDirectory()) for (const name of readdirSync(path)) check(join(path, name), false);
+  };
+  check(archivePath, true);
 }
 
 /** Whether the calling process can write the copy (the participant must). */

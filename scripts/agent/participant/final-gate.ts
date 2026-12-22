@@ -131,7 +131,7 @@ function withoutFragment(url: string): string {
  * run made to the API (a plain http URL on the compose network) is the public
  * site's URL for the same path; a request to an SDK source host is its own URL;
  * a CONNECT tunnel is logged as `https://<host>/` (the proxy cannot read the
- * path inside it, issue 1913), so it vouches for its host only.
+ * path inside it, issue 1913), so it vouches for its host's root only; a deeper path needs its own logged fetch.
  */
 export function citationFetched(citation: string, ctx: Pick<GateContext, "fetchLog" | "apiOrigin" | "publicOrigins" | "sourceHosts">): { ok: boolean; reason?: string } {
   if (!isHttpsUrl(citation)) return { ok: false, reason: `${JSON.stringify(citation.slice(0, 120))} is not an https:// address` };
@@ -162,7 +162,7 @@ export function citationFetched(citation: string, ctx: Pick<GateContext, "fetchL
     }
   }
   if (fetched.has(cited.href) || fetched.has(cited.href.replace(/\/$/, ""))) return { ok: true };
-  if (!publicSite && tunnelled.has(cited.hostname.toLowerCase())) return { ok: true };
+  if (!publicSite && tunnelled.has(cited.hostname.toLowerCase()) && cited.pathname === "/" && cited.search === "") return { ok: true };
   return { ok: false, reason: `${citation.slice(0, 160)} is not in this run's fetch log` };
 }
 

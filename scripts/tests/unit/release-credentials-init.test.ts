@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  IN_HOUSE_ROSTER, UNBOUND_BEARER_PREFIX, buildCredentialFile, defaultCredentialPath, parseSeatFile, planInit, resolveRoster, rosterDifferences, type InitPlan, type MemberRow, type SeatFile,
+  IN_HOUSE_ROSTER, argumentProblems, UNBOUND_BEARER_PREFIX, buildCredentialFile, defaultCredentialPath, parseSeatFile, planInit, resolveRoster, rosterDifferences, type InitPlan, type MemberRow, type SeatFile,
 } from "../../release/credentials-init.ts";
 import { loadCredentialFile, parseCredentialFile, rosterEntries } from "../../lib/swarm/credential-file.ts";
 import { RELEASE_STEPS, stepIds } from "../../release/steps.ts";
@@ -262,5 +262,20 @@ describe("red: the seat file refuses, and nothing is written", () => {
     const text = problemsOf(plan);
     for (const s of Object.values(SEATS)) expect(text).not.toContain(s.modelKey);
     expect(text).not.toContain("nosuchfamily");
+  });
+});
+
+describe("argument refusals (issue 1954)", () => {
+  const run = (...a: string[]) => argumentProblems(["bun", "credentials-init.ts", ...a]);
+  test("red: --instance rm_prod refuses with the production instance named", () => {
+    expect(run("--receipt-dir", "d", "--instance", "rm_prod").join(" ")).toContain("rm_prod is the production instance");
+  });
+  test("red: a bare --seat-file or one followed by another flag refuses", () => {
+    expect(run("--receipt-dir", "d", "--seat-file")[0]).toContain("--seat-file has no value");
+    expect(run("--seat-file", "--receipt-dir", "d")[0]).toContain("--seat-file has no value");
+  });
+  test("green: rm_stage and a real seat file pass, and no flags at all pass as today", () => {
+    expect(run("--receipt-dir", "d", "--seat-file", "/h/s.json", "--instance", "rm_stage")).toEqual([]);
+    expect(run("--receipt-dir", "d")).toEqual([]);
   });
 });

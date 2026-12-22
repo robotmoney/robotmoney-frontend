@@ -936,6 +936,7 @@ export async function runTake(
     let submitted: Record<string, unknown> = parsed;
     if (house) {
       // THE FINAL GATE (issue 1914, spec section 9): the runner checks the draft before it signs it.
+      // The /optimizers answer is read once per take: both gate passes read that same answer.
       const facts = await loadGateFacts(config, work);
       const gateOf = (draft: Record<string, unknown>, fetchLog: readonly string[]): GateResult => runFinalGate(draft, { ...facts, persona: config.persona!, fetchLog, apiOrigin: new URL(config.apiUrl).origin });
       let result = gateOf(parsed, usage?.fetchLog ?? []);
