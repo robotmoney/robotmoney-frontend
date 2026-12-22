@@ -158,9 +158,8 @@ if (retiredEnv) {
 // container or host port; members reach the swarm REST API on the api port.)
 //
 // THE ONE EXCEPTION: `bun run smoke -- --static-port` appends docker-compose.stage.yml,
-// which pins website-server's host port (only) to the instance's static web port:
-// `webPort` of scripts/release/targets/stage.json for `stage_target`, 48787 for
-// every other instance (scripts/stack/ports.ts staticWebPort). It is a
+// which pins website-server's host port (only) to the instance's static web port
+// (scripts/stack/ports.ts staticWebPort: 48787, or the stage target's own). It is a
 // CLI ARGUMENT, never an env var — the same hard rule every data-path flag follows (no
 // per-property env config) — because pinning the tunnel port is a property of
 // one deliberate invocation, never of a shell that happens to have something
@@ -223,8 +222,7 @@ async function stagePreflight(ownProject: string, port: number): Promise<void> {
       `[smoke] # --static-port: the web/api host port is PINNED to ${port}\n` +
       `[smoke] # (instance ${instance.name}). The public origin forwards to it\n` +
       `[smoke] # and to nothing else, and only one stack can hold it at a time.\n` +
-      `[smoke] # Postgres (and every other published port) is still\n` +
-      `[smoke] # DOCKER-ASSIGNED.\n` +
+      `[smoke] # Every other published port is still DOCKER-ASSIGNED.\n` +
       `[smoke] ############################################################`,
   );
   // A rerun after replace resumes over this instance's own website-server (ports.ts heldOnlyByOwnInstance); any other holder refuses.
