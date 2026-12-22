@@ -5,7 +5,7 @@
 // signing payload refuse a bad set with the same rule, and every read that
 // serves a take serves `view` with its gap from its own mix against its own
 // limit. A take filed without the fields reads exactly as before.
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import { canonicalizeSubmission, TAKE_VIEW_FIELDS, RECEIPT_HARD_ASSETS_BUCKET_ORDER, ROUTES } from "@robotmoney/contract";
 import { handleSwarm } from "../src/api/routes/swarm.ts";
 import * as ic from "../src/swarm/domain.ts";
@@ -235,74 +235,100 @@ test("the session, the take receipt and the member's takes serve view with gapPp
   expect("overLimit" in row.payload).toBe(false);
 });
 
-// ── Issue 1898: required from a grace date ───────────────────────────────────
+// ── D105: required only when the owner's switch is on ────────────────────────
 
-const CUTOFF = ic.VIEW_FIELDS_REQUIRED_FROM;
-const dayBefore = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+/** Any calendar date: ISO, "29 Dec" or "December 29". */
+const CALENDAR_DATE = /\d{4}-\d{2}-\d{2}|\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d/;
+const WARNING = { code: "view_fields_required_from", missing: [...TAKE_VIEW_FIELDS], docs: ic.VIEW_FIELDS_DOCS };
 
-async function atDate<T>(today: string, fn: () => Promise<T>): Promise<T> {
-  ic.setViewFieldsToday(today);
+/** Runs `fn` with the switch set; `null` is the shipped value. */
+async function withRequired<T>(required: boolean | null, fn: () => Promise<T>): Promise<T> {
+  ic.setViewFieldsRequired(required);
   try {
     return await fn();
   } finally {
-    ic.setViewFieldsToday("2000-01-01");
+    ic.setViewFieldsRequired(false);
   }
 }
 
-test("1898: before the cutoff a bare model portfolio view lands with a warning naming the fields and the date", async () => {
-  const s = await session("grace");
-  const m = await member();
-  const r: any = await atDate(dayBefore(CUTOFF), () => submit(m, s, { weights: WEIGHTS }));
-  expect(r.ok).toBe(true);
-  expect(r.warnings).toEqual([{ code: "view_fields_required_from", missing: [...TAKE_VIEW_FIELDS], requiredFrom: CUTOFF, docs: ic.VIEW_FIELDS_DOCS }]);
-  // A view already stored is unchanged after the cutoff passes.
-  const read = async () => JSON.stringify(await sql`SELECT id, payload, body, revision FROM swarm_recommendations WHERE session_id = ${s.sessionId} ORDER BY id`);
-  const first = await read();
-  await atDate("2027-03-01", async () => {});
-  expect(await read()).toBe(first);
+/** The one draft's answer on submit, the dry run's view check and the signing payload. */
+async function threeAnswers(m: Member, s: Session, extra: Record<string, unknown>) {
+  const draft = draftOf(m, s, extra);
+  const signature = await signMessage(canonicalizeSubmission(draft as any), m.privateKey);
+  const signing = await route(ROUTES.swarm.signingPayload, draft);
+  const dry = await route(ROUTES.swarm.submitDryRun, { ...draft, signature }, m.token);
+  const view = dry.body.checks.find((c: { check: string }) => c.check === "view");
+  const submitted: any = await ic.submitRecommendation(m.token, { ...(draft as any), signature });
+  return { submitted, view, signing };
+}
+
+test("1958: the shipped value of the switch is false", () => {
+  expect(ic.VIEW_FIELDS_REQUIRED).toBe(false);
 });
 
-test("1898: on the cutoff day the same view is refused with 400 naming the fields and the skill section", async () => {
-  const s = await session("cutoff");
+test("1958: as shipped, with the clock years ahead, a bare model portfolio view lands with the warning and no date", async () => {
+  const s = await session("shipped");
   const m = await member();
-  const r: any = await atDate(CUTOFF, () => submit(m, s, { weights: WEIGHTS }));
+  setSystemTime(new Date("2040-01-01T00:00:00Z"));
+  try {
+    const r: any = await withRequired(null, () => submit(m, s, { weights: WEIGHTS }));
+    expect(r.ok).toBe(true);
+    expect(r.warnings).toEqual([WARNING]);
+    expect(Object.keys(r.warnings[0]).sort()).toEqual(["code", "docs", "missing"]);
+    expect(JSON.stringify(r.warnings)).not.toMatch(CALENDAR_DATE);
+  } finally {
+    setSystemTime();
+  }
+});
+
+test("1958: with the switch on the same view is refused with 400 naming the fields and the skill section, and no date", async () => {
+  const s = await session("on");
+  const m = await member();
+  const read = async () => JSON.stringify(await sql`SELECT id, payload, body, revision FROM swarm_recommendations WHERE session_id = ${s.sessionId} ORDER BY id`);
+  expect((await withRequired(false, () => submit(m, s, { weights: WEIGHTS }))).ok).toBe(true);
+  const stored = await read();
+  const r: any = await withRequired(true, () => submit(m, s, { weights: WEIGHTS }));
   expect(r.ok).toBe(false);
   expect(r.status).toBe(400);
+  expect(r.error).toStartWith("view_fields_required:");
   for (const f of TAKE_VIEW_FIELDS) expect(r.error).toContain(f);
-  expect(r.error).toContain("SKILL.md");
-  const late: any = await atDate("2027-03-01", () => submit(m, s, { weights: WEIGHTS }));
-  expect(late.status).toBe(400);
+  expect(r.error).toContain(ic.VIEW_FIELDS_DOCS);
+  expect(r.error).not.toMatch(CALENDAR_DATE);
+  expect(r.warnings).toBeUndefined();
+  // The view stored while the switch was off is unchanged.
+  expect(await read()).toBe(stored);
 });
 
-test("1898: a full view lands on both sides of the cutoff with no warning", async () => {
-  const s = await session("full");
+test("1958: submit, the dry run and the signing payload agree on a bare view with the switch off and on", async () => {
+  const s = await session("agree");
   const m = await member();
-  for (const today of [dayBefore(CUTOFF), CUTOFF]) {
-    const r: any = await atDate(today, () => submit(m, s, { weights: WEIGHTS, ...viewFields() }));
+  const off = await withRequired(false, () => threeAnswers(m, s, { weights: WEIGHTS }));
+  expect(off.signing.status).toBe(200);
+  expect(off.view).toEqual({ check: "view", ok: true });
+  expect(off.submitted.status).toBe(201);
+  const on = await withRequired(true, () => threeAnswers(m, s, { weights: WEIGHTS }));
+  expect(on.submitted.error).toStartWith("view_fields_required:");
+  expect(on.view).toMatchObject({ ok: false, status: 400, error: on.submitted.error });
+  expect(on.signing.status).toBe(400);
+  expect(on.signing.body.error).toBe(on.submitted.error);
+});
+
+for (const required of [false, true]) {
+  const state = required ? "on" : "off";
+
+  test(`1958: a full view lands with no warning with the switch ${state}`, async () => {
+    const s = await session("full");
+    const r: any = await withRequired(required, async () => submit(await member(), s, { weights: WEIGHTS, ...viewFields() }));
     expect(r.ok).toBe(true);
     expect(r.warnings).toBeUndefined();
-  }
-});
+  });
 
-test("1898: a partial view is view_fields_incomplete on both sides of the cutoff", async () => {
-  const s = await session("partial");
-  const m = await member();
-  const { findings: _f, ...four } = viewFields();
-  for (const today of [dayBefore(CUTOFF), CUTOFF]) {
-    const r: any = await atDate(today, () => submit(m, s, { weights: WEIGHTS, ...four }));
-    expect(r.ok).toBe(false);
-    expect(r.error).toContain("view_fields_incomplete");
-  }
-});
-
-test("1898: the signing payload route answers as submit does on both sides of the cutoff", async () => {
-  const s = await session("signing");
-  const m = await member();
-  const draft = draftOf(m, s, { weights: WEIGHTS });
-  const before = await atDate(dayBefore(CUTOFF), () => route(ROUTES.swarm.signingPayload, draft));
-  expect(before.status).toBe(200);
-  const onDay = await atDate(CUTOFF, () => route(ROUTES.swarm.signingPayload, draft));
-  const submitted: any = await atDate(CUTOFF, () => submit(m, s, { weights: WEIGHTS }));
-  expect(onDay.status).toBe(400);
-  expect(onDay.body.error).toBe(submitted.error);
-});
+  test(`1958: a partial or malformed set keeps its refusal code with the switch ${state}`, async () => {
+    for (const refusal of REFUSALS) {
+      const s = await session("same-code", refusal.label === undefined ? "neutral" : refusal.label, refusal.type ?? "bucket_weights");
+      const r: any = await withRequired(required, async () => submit(await member(), s, refusal.extra(s)));
+      expect(r.status).toBe(400);
+      expect(r.error).toStartWith(`${refusal.code}:`);
+    }
+  });
+}

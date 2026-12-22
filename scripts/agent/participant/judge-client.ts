@@ -72,7 +72,7 @@ import { assertJudgeModelAllowed } from "../../../backend/src/swarm/judge-model-
 import type { PersonaIdentity } from "../../lib/swarm/credential-file.ts";
 import { runJudge, type JudgeAnswer, type JudgeUsage } from "./judge-runner.ts";
 import { INFERENCE_KEY_ENV } from "./take-runner.ts";
-import { HARNESS_SKILLS, runHarness, type HarnessRunResult } from "./agent-harness.ts";
+import { DEFAULT_SDK_PATH, HARNESS_SKILLS, runHarness, type HarnessRunResult } from "./agent-harness.ts";
 import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
 import type { RunAs } from "./run-as.ts";
 import type { HousePersona } from "./personas.ts";
@@ -344,9 +344,10 @@ export async function judgeOne(
 /**
  * A persona judge judges in the agent harness (issue 1913): OpenCode on the
  * seat's model in a fresh workspace, the prompt in a file it reads, its skills
- * read-only, its egress through the proxy under this run's id. A run that made
- * no tool call, failed or timed out is a refusal and submits nothing (D53).
- * The answer is the run's last assistant text, raw.
+ * read-only, the analyst SDK linked at ./analyst-sdk (issue 1959), its egress
+ * through the proxy under this run's id. A run that made no tool call, failed or
+ * timed out is a refusal and submits nothing (D53). The answer is the run's last
+ * assistant text, raw.
  */
 async function judgeInHarness(
   config: JudgeClientConfig,
@@ -366,9 +367,11 @@ async function judgeInHarness(
       model,
       apiKey: config.apiKey,
       baseUrl: config.endpoint,
-      prompt: "Your judging instructions and the session's frozen inputs are in ./prompt.txt. Read it, use your tools to test what the takes claim, and answer with exactly the JSON the instructions ask for, and nothing else.",
+      // Not part of the hashed instruction (judge-prompt.ts).
+      prompt: "Your judging instructions and the session's frozen inputs are in ./prompt.txt. Read it. Follow the skill house-judge-scoring to score every take. Use your tools to test what the takes claim: the analyst SDK is linked at ./analyst-sdk, and the skill analyst-sdk names its commands. Answer with exactly the JSON the instructions ask for, and nothing else.",
       skillsPath: config.skillsPath,
       skills: HARNESS_SKILLS.judge,
+      sdkPath: DEFAULT_SDK_PATH,
       timeoutMs: config.timeoutMs,
       ...(config.runAs === undefined ? {} : { runAs: config.runAs }),
       passEnv: {
@@ -376,6 +379,7 @@ async function judgeInHarness(
         RM_SESSION_ID: pending.sessionId,
         RM_SUBJECT_ID: pending.subjectId,
         RM_SESSION_DATE: pending.date,
+        RM_WORKSPACE: workspace,
         ...(proxy === undefined ? {} : { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, https_proxy: proxy }),
       },
     });

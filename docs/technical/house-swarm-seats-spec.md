@@ -242,10 +242,20 @@ Each seat's skills teach it the SDK and the API. They are mounted read-only.
 |---|---|---|
 | `swarm-onboarding` | exists (`frontend/public/skills/swarm-onboarding/SKILL.md`) | The take contract and the five view fields. The seat reads it; it does not onboard. |
 | `robotmoney-regime-read` | exists (`frontend/public/skills/robotmoney-regime-read/SKILL.md`) | Reading a snapshot. Its web research step does not apply to a seat. |
-| `analyst-sdk` | to write | The SDK commands of §5.1, the local copy, the class-to-sleeve map, reading `/optimizers`, backtesting a mix. |
-| `regime-recheck` | to write | §8, with regime-read's source rules minus the web. |
-| `house-analyst-session` | to write | §7 step by step, the filing JSON, the final gate. |
-| `house-judge-scoring` | to write | §10: checks, signals, attacks, irresponsible investing, the score JSON, tools to test honesty. |
+| `analyst-sdk` | exists (`frontend/public/skills/analyst-sdk/SKILL.md`) | The SDK commands of §5.1, the local copy, the class-to-sleeve map, reading `/optimizers`, backtesting a mix. |
+| `regime-recheck` | exists (`frontend/public/skills/regime-recheck/SKILL.md`) | §8, with regime-read's source rules minus the web. |
+| `house-analyst-session` | exists (`frontend/public/skills/house-analyst-session/SKILL.md`) | §7 step by step, the filing JSON, the final gate. |
+| `house-judge-scoring` | exists (`frontend/public/skills/house-judge-scoring/SKILL.md`) | §10: checks, signals, attacks, irresponsible investing, the score JSON, tools to test honesty. |
+
+The lists are `HARNESS_SKILLS` (`scripts/agent/participant/agent-harness.ts`):
+
+- an analyst seat gets `swarm-onboarding`, `robotmoney-regime-read`,
+  `analyst-sdk`, `regime-recheck` and `house-analyst-session`;
+- a persona judge gets `swarm-onboarding`, `house-judge-scoring` and
+  `analyst-sdk`.
+
+Both find the SDK at `./analyst-sdk` in their workspace. A missing skill stops
+the container at boot (§12).
 
 Regime-read's source rules stay, minus the web: model numbers stay the
 model's; an outside number needs a citation; "because" only when a source says
@@ -294,8 +304,8 @@ Each step writes a named part of the take body, the evidence judges read.
     five view fields.
 
 **Mapping to the take.** The five view fields (`TAKE_VIEW_FIELDS`,
-`contract/src/swarm.js:97`; required for the model portfolio from
-`VIEW_FIELDS_REQUIRED_FROM`, `domain.ts:1669`):
+`contract/src/swarm.js:97`; required for the model portfolio once
+`VIEW_FIELDS_REQUIRED` in `domain.ts` is on, D105):
 
 | Field | From |
 |---|---|
@@ -350,7 +360,14 @@ absent.
    house take.
 7. All five view fields pass `takeViewRefusal` (`swarm.js:118`).
 8. Every citation was fetched in this run, per the proxy log, from an allowed
-   host. A test fails if a house take cites any other URL.
+   host. A test fails if a house take cites any other URL. The forms that pass:
+   - Yahoo or ALFRED: exactly `https://query2.finance.yahoo.com/` or
+     `https://alfred.stlouisfed.org/`. The proxy sees only the host of a
+     tunnelled fetch, so a deeper URL is refused. The claim names the series and
+     its dates.
+   - API or archive: `https://robotmoney.network` plus the exact path and query
+     the run requested from `$RM_API_URL`. Reading the local archive copy is not
+     a fetch.
 
 Checks 1 to 3 and 7 repeat the API. Checks 4 to 6 and 8 are runner-local. The
 API keeps accepting an over-limit take from any member, flagged, as the
@@ -416,8 +433,14 @@ no key named `weight` or `portfolio` may appear in the answer. Rationale,
 disagreements and release safety stay as D101 and D102 set them.
 
 A judge authors no weight. The platform computes weights from scores (§11).
-A judge may rerun an analyst's SDK numbers and its regime recheck with the
-same tools as §5, to test honesty. It computes no portfolio number of its own.
+A judge may rerun an analyst's SDK numbers, to test honesty. It computes no
+portfolio number of its own. A judge seat has no archive copy: a refresh may run
+20 minutes and the default judging window is 900 seconds. `weighting` (on a
+saved `/optimizers` answer) and `fetch` work without one. `regime` and
+`backtest` work on an input file, but `inputs`, which writes a run's input file,
+needs the copy. `replay` needs it too, so a judge cannot replay a regime recheck
+yet. A host-root citation of a Yahoo or ALFRED source is the required form (§9)
+and is not a fault by itself.
 
 ### 10.3 Persona judges
 
@@ -481,7 +504,7 @@ Each resolution is a default the owner may change.
 | No on-time judge. | `no_consensus`, no result, targets stand (workbench: last target stands). |
 | Judging `off`. | The plain mean is published under rule `plain-mean-v1`, as today. No reputation moves. |
 | A held session. | No result, as today. Its scores still move reputation. |
-| An outside judge that sends no scores. | Before a grace date set like `VIEW_FIELDS_REQUIRED_FROM`, it is accepted and drawable but adds no portfolio. If no candidate scored, the result is the plain mean under `plain-mean-v1`. After the date it is refused `scores_missing`. |
+| An outside judge that sends no scores. | Before a grace date (`JUDGE_SCORES_REQUIRED_FROM`, `judge.ts`), it is accepted and drawable but adds no portfolio. If no candidate scored, the result is the plain mean under `plain-mean-v1`. After the date it is refused `scores_missing`. |
 | `judge-replay.ts` audits `meanTakeWeights` over the frozen set. | It recomputes the weighted result from the takes and the stored scores. |
 | Workbench: first target is equal weight at the risk-on share. | Production already has targets in force. Every pair starts at reputation 1 at cutover. Nothing is backfilled. |
 

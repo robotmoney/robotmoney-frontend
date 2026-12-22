@@ -35,13 +35,13 @@ export const HARNESS_COMMAND: readonly string[] = Object.freeze(["bun", "run", "
 /**
  * The skills each harness role is given, by directory name under the skills
  * mount. An analyst's three (issue 1914: analyst-sdk, regime-recheck and
- * house-analyst-session) join the two that existed; the judge-scoring skill is
- * the judge feature's. A missing one stops the seat's container at boot
- * (main.ts).
+ * house-analyst-session) join the two that existed. A persona judge scores with
+ * house-judge-scoring and tests claims with analyst-sdk (issue 1959). A missing
+ * one stops the seat's container at boot (main.ts).
  */
 export const HARNESS_SKILLS: Readonly<Record<PersonaRole, readonly string[]>> = Object.freeze({
   analyst: Object.freeze(["swarm-onboarding", "robotmoney-regime-read", "analyst-sdk", "regime-recheck", "house-analyst-session"]),
-  judge: Object.freeze(["swarm-onboarding"]),
+  judge: Object.freeze(["swarm-onboarding", "house-judge-scoring", "analyst-sdk"]),
 });
 
 /** The env name that points the harness at the analyst SDK's package directory (default: the image's own). */
