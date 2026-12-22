@@ -292,10 +292,10 @@ DECLARE
 ]$json$::jsonb;
   held text;
 BEGIN
-  SELECT string_agg(s.handle, ', ' ORDER BY s.handle) INTO held
+  SELECT string_agg(DISTINCT s.handle, ', ' ORDER BY s.handle) INTO held
     FROM jsonb_to_recordset(seats) AS s(id text, handle text)
-    JOIN swarm_members m ON m.handle = s.handle
-   WHERE m.id <> s.id;
+    JOIN swarm_members m ON (m.handle = s.handle AND m.id <> s.id)
+                         OR (m.id = s.handle AND m.handle <> s.handle);
   IF held IS NOT NULL THEN
     RAISE EXCEPTION 'house seat handle already held by another member: %', held;
   END IF;

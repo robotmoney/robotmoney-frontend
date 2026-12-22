@@ -156,6 +156,10 @@ describe("the house seats runbook (issue 1918)", () => {
     for (const fact of ["--seat-file", "version-check-house-seats.json", "suggested daily cap", "suggested take timeout", "rebind-members", "house-seats.seated"]) expect(f, fact).toContain(fact);
   });
 
+  test("it states the migration runs before seedLiveRoster", () => {
+    expect(flat(doc)).toContain("Run the database migration (0151) before seedLiveRoster");
+  });
+
   test("every command and flag it names exists in the script it cites", () => {
     const cmds = [...doc.matchAll(/^\s*bun (scripts\/[\w./-]+\.ts)([^\n]*)$/gm)].map((m) => ({ script: m[1]!, args: m[2]! }));
     expect(cmds.length).toBeGreaterThanOrEqual(3);
