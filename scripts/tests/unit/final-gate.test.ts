@@ -99,4 +99,13 @@ describe("the final gate", () => {
     expect(citationFetched("https://alfred.stlouisfed.org/series/DGS2", c).ok).toBe(false);
     expect(citationFetched("https://example.com/", c).ok).toBe(false);
   });
+
+  test("check 8: a CONNECT-only host vouches for its root, not a deeper path; a fetched path passes, a host-only fetch does not", () => {
+    const connect = ctx({ fetchLog: ["https://alfred.stlouisfed.org/"] });
+    expect(citationFetched("https://alfred.stlouisfed.org/", connect).ok).toBe(true);
+    expect(citationFetched("https://alfred.stlouisfed.org/series/DGS10", connect).ok).toBe(false);
+    const path = ctx({ fetchLog: ["https://alfred.stlouisfed.org/series/DGS10"] });
+    expect(citationFetched("https://alfred.stlouisfed.org/series/DGS10", path).ok).toBe(true);
+    expect(citationFetched("https://alfred.stlouisfed.org/series/DGS2", path).ok).toBe(false);
+  });
 });

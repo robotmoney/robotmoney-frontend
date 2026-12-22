@@ -140,6 +140,12 @@ describe("the house seats runbook (issue 1918)", () => {
     expect(String(byId["Q18d-house-seats-credentials"]!.gateAbsent)).toContain("house-seats.seated");
     expect(readFileSync(join(root, "scripts", "release", "credentials-init.ts"), "utf8")).toContain('HOUSE_SEATS_MARKER = "house-seats.seated"');
     for (const raw of entries) expect(raw.added).toBe("v0.14.0");
+    for (const id of ["Q18d-house-seats-credentials", "Q21a-house-seats-rebind"]) {
+      expect(byId[id]!.onlyFor, id).toBe("stage");
+      expect(JSON.stringify(byId[id]!.cmds), id).toContain('"--instance","{instance}"');
+    }
+    expect(doc).not.toContain("byte for byte");
+    expect(flat(doc)).toContain("values unchanged");
   });
 
   test("it documents provisioning twelve entries, single-seat rotation and setting caps from the receipt", () => {

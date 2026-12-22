@@ -176,7 +176,7 @@ export function checkFile(f: FileEntry, gz: Uint8Array): string | null {
 }
 
 /** Every file a record lists, each checked to be a plain file of that backup. */
-function filesOf(id: string, rec: unknown): FileEntry[] {
+export function filesOf(id: string, rec: unknown): FileEntry[] {
   const r = rec as { format?: unknown; backup?: unknown; source?: unknown; consistency?: unknown; append_only?: Record<string, { files?: unknown[] }>; revisions?: Record<string, { file?: unknown }> };
   if (r.format !== 1 || r.backup !== id) throw new Error(`csv/${id}/backup.json: not the format 1 record of backup ${id}`);
   if (r.source !== "api" || r.consistency !== "paged") throw new Error(`csv/${id}/backup.json: not an API record (source "api", consistency "paged")`);
