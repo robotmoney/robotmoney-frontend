@@ -466,8 +466,8 @@ export class SeatConfigError extends Error {
 /**
  * The seat settings an entry may carry (issue 1913; house swarm seats spec
  * §§2, 12, 13): its persona, its own model, its daily token cap, its skills and
- * its egress proxy. A missing, unknown, keyless or not-verified model, a missing
- * persona file, a missing cap on a harness seat or a missing skill directory
+ * its egress proxy. An unknown, keyless or not-verified model, a missing
+ * persona file, a missing model or cap on a harness seat or a missing skill directory
  * stops THIS container at boot, naming the entry and the field. Other seats run.
  */
 export function readSeatSettings(
@@ -503,6 +503,9 @@ export function readSeatSettings(
       throw new SeatConfigError(entry, "model", err instanceof Error ? err.message : String(err));
     }
     out.seatModel = resolved.startsWith(ZEN_PREFIX) ? resolved.slice(ZEN_PREFIX.length) : resolved;
+  } else if (out.harness) {
+    // No fallback to the shared default or to `swarm_judge_config.model` (issue 1959).
+    throw new SeatConfigError(entry, "model", "is missing; a harness seat must name its own model (spec §12)");
   }
   const capRaw = (env.RM_DAILY_TOKEN_CAP ?? "").trim();
   if (capRaw !== "") {

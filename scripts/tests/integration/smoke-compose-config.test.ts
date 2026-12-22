@@ -1790,6 +1790,25 @@ describe("house seats: seat settings, the egress network, skills, family spread 
     expect(renderHouse({ agents, judges: {} }, personas, skills).rendered.refused).toEqual([]);
   });
 
+  test("a harness analyst with no model gets no valid analyst refused, and refuses at its own boot (issue 1959)", () => {
+    const seat = { persona: "h1", dailyTokenCap: 2_000_000 };
+    const agents: Record<string, CredentialEntry> = {};
+    for (let i = 1; i <= 4; i++) agents[`ds${i}`] = houseEntry(`ds${i}`, { ...seat, model: "deepseek" });
+    agents.nomodel = houseEntry("nomodel", seat);
+    const { rendered, cfg } = renderHouse({ agents, judges: {} }, personas, skills);
+    expect(rendered.refused).toEqual([]);
+    const bootSeat = (name: string) => boot({ ...cfg.services[`participant-agent-${name}`]?.environment, RM_SKILLS_PATH: skills }, personas);
+    for (let i = 1; i <= 4; i++) expect(bootSeat(`ds${i}`).harness).toBe(true);
+    let err: unknown;
+    try {
+      bootSeat("nomodel");
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(SeatConfigError);
+    expect([(err as SeatConfigError).entry, (err as SeatConfigError).field]).toEqual(['agent "nomodel"', "model"]);
+  }, HOUSE_TIMEOUT_MS);
+
   test("two of the house judges on one family are not rendered and are named; the judge on another family renders", () => {
     const judges = {
       j1: houseEntry("j1", { persona: "j1", model: "kimi/k2.7-code" }),

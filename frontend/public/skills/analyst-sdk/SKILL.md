@@ -142,6 +142,14 @@ published row. Exit 0 means equal. The regime recheck uses it (skill
 
 - Cite only the API, the archive or an SDK source URL. A URL you did not fetch
   in this run is not a citation (skill `house-analyst-session`).
+- Cite a series `bun run fetch` wrote as exactly
+  `https://query2.finance.yahoo.com/` (Yahoo) or
+  `https://alfred.stlouisfed.org/` (FRED, which the SDK reads from ALFRED), and
+  name the series and its dates in the claim. A longer URL on those hosts is
+  refused.
+- Cite the API or the archive as `https://robotmoney.network` plus the exact
+  path and query you requested from `$RM_API_URL`. Reading `$RM_ARCHIVE_PATH` is
+  not a fetch, so it supports no citation by itself.
 - A number you did not get from a command or a fetched page is not yours to
   state. Say where each one came from.
 - The SDK is read-only to you. Write your own files in your workspace.

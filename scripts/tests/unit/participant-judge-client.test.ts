@@ -30,9 +30,11 @@
 import { egressRunToken } from "../../agent/participant/egress-proxy.ts";
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HarnessRunResult } from "../../agent/participant/agent-harness.ts";
+import { runHarness, type HarnessRunResult } from "../../agent/participant/agent-harness.ts";
+import { loadPersona } from "../../agent/participant/personas.ts";
 import { canonicalizeJudgement, ROUTES } from "@robotmoney/contract";
 import {
   judgeOne,
@@ -774,5 +776,84 @@ describe("issue 1913: a judge seat's own model, its judge block and its usage re
     const outcome = await judgeOne({ ...CONFIG, persona: persona("block"), skillsPath: "/skills" }, PENDING, { fetchImpl: impl, runHarnessImpl: harnessResult(0) });
     expect(outcome.kind).toBe("refused");
     expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+  });
+});
+
+// Issue 1959: the two house judges judge with their scoring skill and the SDK.
+// OpenCode is a stub shell script; everything around it is the shipped code: the
+// personas, the skills, `judgeOne`, `runHarness` and the SDK's own command.
+describe("issue 1959: a persona judge's run has its scoring skill and the analyst SDK", () => {
+  const ROOT = join(import.meta.dir, "..", "..", "..");
+  const SKILLS = join(ROOT, "frontend", "public", "skills");
+  const OPTIMIZERS = join(ROOT, "frontend", "public", "data", "optimizers.json");
+  const DRAFT = JSON.parse(readFileSync(join(import.meta.dir, "..", "fixtures", "house-take", "constructed-draft.json"), "utf8")).draft;
+  // Captured before issue 1959 changed the run message: the submitted hash must not move.
+  const HASHES: Record<string, string> = {
+    ledgerlaw: "88275764f8a797e45886ed78409d596fef45ab1ebf7eeb3a5eb4c04a1eb4918f",
+    touchstone: "48dd20339e2773a58a8f349a1e413ddc61131fd5eb6c107b440a73bf44123860",
+  };
+
+  for (const [handle, hash] of Object.entries(HASHES)) {
+    test(`${handle}: three skills linked, the SDK runs, the message names both, and the prompt hash is unchanged`, async () => {
+      const markers = mkdtempSync(join(tmpdir(), "rm-judge-stub-"));
+      try {
+        const bin = join(markers, "opencode");
+        writeFileSync(bin, [
+          "#!/bin/sh",
+          `for last; do :; done; printf '%s' "$last" > '${markers}/message'`,
+          `env > '${markers}/env'`,
+          `pwd > '${markers}/cwd'`,
+          `for s in .opencode/skill/*; do [ -f "$s/SKILL.md" ] && basename "$s"; done > '${markers}/skills'`,
+          `cp '${OPTIMIZERS}' "$RM_WORKSPACE/optimizers.json"`,
+          `(cd ./analyst-sdk && bun run weighting --optimizer min_variance --risk-on-share 0.5 --optimizers "$RM_WORKSPACE/optimizers.json" --json) > '${markers}/mix' 2> '${markers}/mix.err'`,
+          `echo $? > '${markers}/mix.exit'`,
+          `printf '%s\\n' '${JSON.stringify({ type: "tool_use", part: { type: "tool", tool: "bash" } })}'`,
+          `printf '%s\\n' '${JSON.stringify({ type: "text", part: { type: "text", text: ANSWER } })}'`,
+          `printf '%s\\n' '${JSON.stringify({ type: "step_finish", part: { tokens: { input: 10, output: 5 } } })}'`,
+          "",
+        ].join("\n"));
+        chmodSync(bin, 0o755);
+        const marker = (name: string) => readFileSync(join(markers, name), "utf8").trim();
+
+        const { calls, impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
+        const outcome = await judgeOne(
+          { ...CONFIG, timeoutMs: 60_000, seatModel: "kimi-k2.7-code", persona: loadPersona(handle), skillsPath: SKILLS },
+          PENDING,
+          { fetchImpl: impl, runHarnessImpl: (options) => runHarness({ ...options, executable: bin }) },
+        );
+        expect(outcome).toMatchObject({ kind: "submitted" });
+
+        expect(marker("skills").split("\n").sort()).toEqual(["analyst-sdk", "house-judge-scoring", "swarm-onboarding"]);
+        expect(marker("message")).toContain("house-judge-scoring");
+        expect(marker("message")).toContain("./analyst-sdk");
+        const env = marker("env").split("\n");
+        expect(env).toContain(`RM_WORKSPACE=${marker("cwd")}`);
+        expect(env.some((l) => l.startsWith("RM_ARCHIVE_PATH="))).toBe(false);
+        expect(env.join("\n")).not.toContain(CONFIG.token);
+
+        expect({ exit: marker("mix.exit"), err: marker("mix.exit") === "0" ? "" : marker("mix.err") }).toEqual({ exit: "0", err: "" });
+        const { mix } = JSON.parse(marker("mix")) as { mix: { bucket: string; weight: number }[] };
+        expect(mix.map((m) => m.bucket)).toEqual(DRAFT.optimizer.mix.map((m: { bucket: string }) => m.bucket));
+        mix.forEach((m, i) => expect(m.weight).toBeCloseTo(DRAFT.optimizer.mix[i].weight, 6));
+
+        const sent = calls.find((c) => c.method === "POST")!.body as { promptHash: string };
+        expect(sent.promptHash).toBe(hash);
+      } finally {
+        rmSync(markers, { recursive: true, force: true });
+      }
+    }, 60_000);
+  }
+
+  test("Themis still judges without the harness and submits JUDGE_PROMPT_HASH", async () => {
+    const { calls, impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
+    const outcome = await judgeOne({ ...CONFIG, persona: loadPersona("themis") }, PENDING, {
+      fetchImpl: impl,
+      runJudgeImpl: async () => ({ kind: "ok", body: ANSWER }),
+      runHarnessImpl: async () => {
+        throw new Error("Themis must not run the harness");
+      },
+    });
+    expect(outcome.kind).toBe("submitted");
+    expect((calls.find((c) => c.method === "POST")!.body as { promptHash: string }).promptHash).toBe(JUDGE_PROMPT_HASH);
   });
 });
