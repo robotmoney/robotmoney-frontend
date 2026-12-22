@@ -105,15 +105,45 @@ export function caddyAccessProjection(text: string): { text: string; status: str
   return { text: JSON.stringify({ level: d.level, ts: d.ts, logger: d.logger, msg: d.msg, request: { method: r.method, host: r.host, uri: r.uri }, status: d.status }), status: String(d.status) };
 }
 
+/**
+ * PURE. Caddy's `aborting with incomplete response` line (issue 1890) reduced to level, ts, logger,
+ * msg, the request's method, host and uri, and the error. In the raw line the uri sits past the
+ * 240-character group key and the error past the 400-character sample. `id` joins the group key
+ * raw, so lines with a different uri or error never share a group. Any other line is null.
+ */
+export function caddyAbortProjection(text: string): { text: string; id: string } | null {
+  const t = text.trim();
+  if (!t.startsWith('{"level":') || !t.includes('"msg":"aborting with incomplete response"')) return null;
+  let d: { level?: unknown; ts?: unknown; logger?: unknown; msg?: unknown; error?: unknown; request?: { method?: unknown; host?: unknown; uri?: unknown } };
+  try { d = JSON.parse(t); } catch { return null; }
+  if (d.logger !== "http.handlers.reverse_proxy" || d.msg !== "aborting with incomplete response") return null;
+  const r = d.request ?? {};
+  return {
+    text: JSON.stringify({ level: d.level, ts: d.ts, logger: d.logger, msg: d.msg, request: { method: r.method, host: r.host, uri: r.uri }, error: d.error }),
+    id: JSON.stringify([r.method, r.host, r.uri, d.error]),
+  };
+}
+
+/** A judge refusal's HTTP status, which normalisation turns into <n>: a 503 must not share a 429's group (issue 1890). */
+const JUDGE_REFUSAL_STATUS = /^\[judge:[^\]]+\] \{"kind":"refused",.*?"reason":"model_unavailable:(\d+)"/;
+
+/** PURE. The text a line is graded on, and its group key. */
+function graded(raw: string): { text: string; key: string } {
+  const access = caddyAccessProjection(raw);
+  if (access) return { text: access.text, key: `${normalizeLogLine(access.text)} [status ${access.status}]` };
+  const abort = caddyAbortProjection(raw);
+  if (abort) return { text: abort.text, key: `${normalizeLogLine(abort.text)} ${abort.id}` };
+  const status = JUDGE_REFUSAL_STATUS.exec(raw.trim())?.[1];
+  return { text: raw, key: status ? `${normalizeLogLine(raw)} [status ${status}]` : normalizeLogLine(raw) };
+}
+
 /** PURE. Group one source's error- and warning-like lines. */
 export function inventory(source: string, lines: readonly RawLine[]): InventoryGroup[] {
   const groups = new Map<string, InventoryGroup>();
   for (const { ts, text: raw } of lines) {
     const level = lineLevel(raw);
     if (!level) continue;
-    const caddy = caddyAccessProjection(raw);
-    const text = caddy?.text ?? raw;
-    const key = caddy ? `${normalizeLogLine(text)} [status ${caddy.status}]` : normalizeLogLine(text);
+    const { text, key } = graded(raw);
     const id = `${level}\u0001${key}`;
     const g = groups.get(id);
     if (g) {
