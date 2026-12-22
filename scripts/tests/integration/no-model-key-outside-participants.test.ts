@@ -77,6 +77,7 @@ function baseEnv(extra: Record<string, string> = {}): Record<string, string> {
     RM_STACK_ENV_CLASS: "local",
     RM_STACK_ENV_HASH: "nomodelkey0",
     RM_INSTANCE: "rm_local_nomodelkey",
+    RM_STATIC_WEB_PORT: "48787", // the stage overlay requires it
     RM_INSTANCE_STATE_DIR: "/var/empty/rm_local_nomodelkey",
     WEB_PORT: "18787",
     POSTGRES_PORT: "15432",

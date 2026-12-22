@@ -33,6 +33,8 @@ const COMMON: readonly string[] = [
   "scripts/lib/**",
   "scripts/ops/**",
   "scripts/stack/**",
+  // scripts/stack/ports.ts takes the stage target's static web port from it (issue 1969).
+  "scripts/release/targets/stage.json",
   "scripts/web-client/**",
   "scripts/tests/fixtures/**",
   "scripts/tests/integration/**",

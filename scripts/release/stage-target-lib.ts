@@ -17,13 +17,14 @@
 // names a past upgrade: no previous commit, no fixed ledger, no driver script
 // (issue 1272). Each constant names the production fact it mirrors.
 import PROD_TARGET_FILE from "./targets/prod.json";
-import { STAGE_WEB_PORT } from "../stack/ports.ts";
+import STAGE_TARGET_FILE from "./targets/stage.json";
+import { staticWebPort } from "../stack/ports.ts";
 import { ledgerNotInRepo } from "./ledger.ts";
 
-/** Where the target lives on stage-2. These are the release target file's fields. */
+/** Where the target lives on the stage host. These are the release target file's fields. */
 export const STAGE_TARGET = {
-  /** The ssh alias of the stage host. */
-  host: "rm-frontend-stage-2",
+  /** The ssh alias of the stage host. targets/stage.json `host` is the one place that names it (issue 1969). */
+  host: STAGE_TARGET_FILE.host,
   /** The unprivileged deploying user on the stage host. */
   user: "stage-server",
   /** `$HOME` for every release tool on this target. Production's is `/root`. */
@@ -55,14 +56,16 @@ export const STAGE_TARGET = {
   superuser: "rm_stage_super",
   /** The scratch database the dump's ledger is replayed into, dropped afterwards. */
   referenceDatabase: "rm_stage_acl_ref",
-  /** The fixed web port a `--static-port` boot pins (scripts/stack/ports.ts). */
-  webPort: STAGE_WEB_PORT,
+  /** The web port a `--static-port` boot of this instance pins: `webPort` in targets/stage.json (scripts/stack/ports.ts). */
+  webPort: staticWebPort("stage_target"),
+  /** The origin every release step reads. On loopback, the control machine reaches it through ./stage-forward.ts. */
+  publicOrigin: STAGE_TARGET_FILE.publicOrigin,
   /** The label on everything stage-target.ts creates outside compose. */
   label: "robotmoney.stage-target=1",
   /** Where the control machine copies the bundled tool on the host. */
   toolDir: "/home/stage-server/.cache/stage-target",
-  /** A local checkout on the host to borrow objects from when cloning. */
-  referenceClone: "/home/stage-server/rm-060",
+  /** A local checkout on the host to borrow objects from when cloning: the capture checkout, only ever read here. */
+  referenceClone: STAGE_TARGET_FILE.capture.checkout,
   /** The repository. */
   repoUrl: "git@github.com:robotmoney/robotmoney-frontend.git",
   /** Production's public origin: `up` reads the running tag and commit from its /api/version (the prod target file). */
@@ -210,6 +213,45 @@ export function upPlan(manifest: DumpManifest, repo: readonly string[]): UpPlan 
   if (manifest.ledger.length === 0) errors.push("the dump's ledger is empty");
   if (errors.length > 0) return { errors };
   return { ref: manifest.running.tag ?? manifest.running.commit, commit: manifest.running.commit, replay: [...manifest.ledger] };
+}
+
+/** The two files of a checkout that decide the static web port. */
+export const PORT_FILES = Object.freeze({ ports: "scripts/stack/ports.ts", overlay: "docker-compose.stage.yml" });
+
+/** The two files' text: as read from a checkout, or as the port edit leaves them. */
+export interface PortFiles {
+  readonly ports: string;
+  readonly overlay: string;
+}
+
+/**
+ * PURE. How the running checkout gets the stage target's web port (issue 1969).
+ *
+ * `up` boots the release PRODUCTION runs. v0.13.2 and older pin every
+ * `--static-port` boot to 48787 in two places, and the preview stack holds that
+ * port on the stage host. For such a checkout this returns the two files with
+ * that one number changed. So the running checkout is the previous release with
+ * ONE LOCAL PORT EDIT. The release checkout, the code under test, is never
+ * edited: it reads targets/stage.json itself.
+ *
+ * `own` means the checkout already has the per-instance port and is left alone.
+ * Any other shape refuses: a guess here would boot on a port nobody checked.
+ */
+export function portEdit(files: PortFiles, port: number): { kind: "own" } | { kind: "edit"; files: PortFiles } | { error: string } {
+  const ownPorts = files.ports.includes("export function staticWebPort(");
+  const ownOverlay = /^ {4}ports: !override \["\$\{RM_STATIC_WEB_PORT:[^"]*\}:8080"\]$/m.test(files.overlay);
+  if (ownPorts && ownOverlay) return { kind: "own" };
+  const pins = [
+    { file: PORT_FILES.ports, text: files.ports, line: /^export const STAGE_WEB_PORT = 48787;$/gm, all: /^export const STAGE_WEB_PORT\b/gm },
+    { file: PORT_FILES.overlay, text: files.overlay, line: /^ {4}ports: !override \["48787:8080"\]$/gm, all: /^\s*ports:/gm },
+  ];
+  for (const p of pins) {
+    if (ownPorts || ownOverlay || p.text.match(p.line)?.length !== 1 || p.text.match(p.all)?.length !== 1) {
+      return { error: `${p.file} has neither the per-instance port nor the one 48787 pin v0.13.2 has: the stage target cannot give this checkout port ${port}` };
+    }
+  }
+  const [ports, overlay] = pins.map((p) => p.text.replace(p.line, (l) => l.replace("48787", String(port))));
+  return { kind: "edit", files: { ports: ports!, overlay: overlay! } };
 }
 
 /**
