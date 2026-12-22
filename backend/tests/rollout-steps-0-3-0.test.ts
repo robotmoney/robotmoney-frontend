@@ -105,13 +105,14 @@ describe("v0.3.0 THIS_RELEASE_MIGRATIONS is the single source", () => {
   // named the landed file as undeclared, and the fix was to DECLARE it
   // (never to raise the numeric floor).
   test("the release inventory includes the earliest-valid-block floor migration", () => {
-    // 0061, 0128, 0149 and 0150 are later files declared here because they
+    // 0061, 0128, 0149, 0150 and 0151 are later files declared here because they
     // depend on tables this release creates (see the array's own comments).
-    expect(THIS_RELEASE_MIGRATIONS).toHaveLength(25);
-    expect(THIS_RELEASE_MIGRATIONS.at(-4)).toBe("0061_rm_worker_wallet_backfill_grant.sql");
-    expect(THIS_RELEASE_MIGRATIONS.at(-3)).toBe("0128_asset_prices_overwrite_events.sql");
-    expect(THIS_RELEASE_MIGRATIONS.at(-2)).toBe("0149_swarm_judge_scores_and_weighted_consensus.sql");
-    expect(THIS_RELEASE_MIGRATIONS.at(-1)).toBe("0150_house_seat_in_house_and_take_usage.sql");
+    expect(THIS_RELEASE_MIGRATIONS).toHaveLength(26);
+    expect(THIS_RELEASE_MIGRATIONS.at(-5)).toBe("0061_rm_worker_wallet_backfill_grant.sql");
+    expect(THIS_RELEASE_MIGRATIONS.at(-4)).toBe("0128_asset_prices_overwrite_events.sql");
+    expect(THIS_RELEASE_MIGRATIONS.at(-3)).toBe("0149_swarm_judge_scores_and_weighted_consensus.sql");
+    expect(THIS_RELEASE_MIGRATIONS.at(-2)).toBe("0150_house_seat_in_house_and_take_usage.sql");
+    expect(THIS_RELEASE_MIGRATIONS.at(-1)).toBe("0151_house_analysts_and_persona_judges.sql");
     expect(NEW_TABLES).toContain("wallet_balance_sample_evidence");
     expect(NEW_TABLES).toContain("wallet_sleeve_sample_evidence");
     expect(NEW_TABLES).toContain("wallet_aum_snapshot_runs");

@@ -96,6 +96,10 @@ export const THIS_RELEASE_MIGRATIONS = [
   // Declared here for the same reason as 0061: the v0.2.2 baseline would
   // otherwise replay it before 0039.
   "0150_house_seat_in_house_and_take_usage.sql",
+  // 0151 (issue 1917): inserts swarm_members rows with the `role` column 0043
+  // adds above. Declared here for the same reason as 0061: the v0.2.2
+  // baseline would otherwise replay it before 0043.
+  "0151_house_analysts_and_persona_judges.sql",
 ] as const;
 
 /**

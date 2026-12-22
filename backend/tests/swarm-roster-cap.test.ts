@@ -114,3 +114,18 @@ test("every transition-to-active path hard-blocks admissions past SWARM_ROSTER_C
   expect(react.status).toBe(409);
   expect(await countActiveMembers()).toBe(SWARM_ROSTER_CAP);
 });
+
+// Issue 1917: twelve house seats join the roster by migration 0151 and the cap
+// is 32, so the eight free seats outside members had at 20 stay free: production
+// held 12 active members, the migration makes 24, and 32 - 24 = 8. The house
+// seats are active members, so they count toward the cap like any other; the
+// production-shaped roster itself is exercised in swarm-house-roster-migration.test.ts.
+// This file's roster is full by now, and the capacity read agrees with the cap.
+test("the cap leaves outside members eight free seats once the twelve house seats are seated", async () => {
+  const PRODUCTION_ACTIVE_BEFORE = 12;
+  const HOUSE_SEATS_ADDED = 12;
+  expect(SWARM_ROSTER_CAP).toBe(32);
+  expect(SWARM_ROSTER_CAP - (PRODUCTION_ACTIVE_BEFORE + HOUSE_SEATS_ADDED)).toBe(8);
+  const capacity = await ic.getRosterCapacity();
+  expect(capacity).toEqual({ rosterCap: SWARM_ROSTER_CAP, seatsFilled: SWARM_ROSTER_CAP, seatsAvailable: 0 });
+});

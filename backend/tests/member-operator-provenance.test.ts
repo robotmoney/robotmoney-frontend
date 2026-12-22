@@ -114,12 +114,18 @@ beforeAll(async () => {
   ids.noop = noop.id;
 });
 
-test("0101 is additive, and its exempt list is every in-house seat: LIVE_ROSTER plus noop-analyst", () => {
+test("0101 is additive, and its exempt list is every in-house seat that existed at 0101", () => {
   expect(MIGRATION.split("\n").slice(0, 2)).toEqual(["-- compat: additive", "-- metadata_version: 1"]);
   const handles = /roster_handles text\[\] := ARRAY\[([^\]]*)\]/.exec(MIGRATION)![1]!;
   expect([...handles.matchAll(/'([a-z-]+)'/g)].map((m) => m[1]).sort()).toEqual(
-    [...LIVE_ROSTER.filter((m) => m.operator === "robotmoney").map((m) => m.handle), "noop-analyst"].sort(),
+    // The in-house seats 0101 saw (athena, robot-money, themis from the seed, plus noop-analyst).
+    // Seats a later migration adds (0151's twelve) are not in 0101's list and never were.
+    ["athena", "noop-analyst", "robot-money", "themis"],
   );
+  const seatsAt0101 = new Set(["athena", "robot-money", "themis"]);
+  expect(LIVE_ROSTER.filter((m) => seatsAt0101.has(m.handle)).map((m) => m.handle).sort()).toEqual([
+    ...seatsAt0101,
+  ].sort());
   // noop-analyst is in-house by its manifest, though production seats it without the seed.
   const manifest = JSON.parse(
     readFileSync(

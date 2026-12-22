@@ -1,0 +1,11 @@
+{
+  "_note": "Issue 1917. A TEST FIXTURE ONLY: it must never sit under frontend/public, in a persona, a manifest, a migration or a commit message. Each token is lower case, letters only. It holds the seat labels of the research workbench's optimizer-firms roster and the real firms, funds, index providers and people those labels were bent from. The guard in scripts/tests/unit/house-seat-names.test.ts fails a house seat string that contains a token as a substring, or holds a whole word within the token's edit distance (2 for 7 letters or more, 1 for 6, 0 for 5 or fewer).",
+  "workbenchLabels": [
+    "envesko", "dowjanes", "brydgewafer", "panakura", "greyrock", "markovitz", "satosher", "nakamoter",
+    "buffen", "warret", "wealfrunt", "mosque", "tredd", "joodee"
+  ],
+  "realNames": [
+    "bridgewater", "panagora", "blackrock", "markowitz", "satoshi", "nakamoto", "buffett",
+    "wealthfront", "betterment", "vanguard", "fidelity", "schwab", "dredd", "bogle", "dalio"
+  ]
+}

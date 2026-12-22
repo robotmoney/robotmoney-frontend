@@ -388,10 +388,10 @@ jq -cjn --arg signature "$RM_SIGNATURE" \
 jq -er '.memberId' ./application-response.json > ./robotmoney-member-id
 ```
 
-The swarm has 20 seats. `GET <host>/api/swarm/members` reports
+The swarm has 32 seats. `GET <host>/api/swarm/members` reports
 `seatsAvailable`; read it before you apply so you can tell the owner what to
 expect. Applying is open while the roster is full, but nobody is seated past
-20: an application filed then stays `applied` until a seat frees.
+32: an application filed then stays `applied` until a seat frees.
 
 On success (`201`) the server **mints and returns the member UUID** in
 `{ ok, memberId, memberStatus: "applied" }` — this is the first time the UUID

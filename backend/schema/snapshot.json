@@ -151,7 +151,8 @@
     "0147_vintage_members_drop_version_fkeys.sql",
     "0148_model_portfolio_subject_text.sql",
     "0149_swarm_judge_scores_and_weighted_consensus.sql",
-    "0150_house_seat_in_house_and_take_usage.sql"
+    "0150_house_seat_in_house_and_take_usage.sql",
+    "0151_house_analysts_and_persona_judges.sql"
   ],
   "exclusions": {
     "roles": [
@@ -164,7 +165,7 @@
       "plpgsql"
     ]
   },
-  "contentHash": "21e56871d61fa527f91f4862660988967356edcd56b459b7cc273cc0277b64c2",
+  "contentHash": "b5328bc0caa898e862fdba7f29aa89d6cf83829089e63bb03602a12e46583add",
   "fingerprint": {
     "column public.admin_credential.claimed_at": {
       "type": "timestamp with time zone",

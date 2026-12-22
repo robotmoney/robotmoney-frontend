@@ -15,10 +15,10 @@ export const STANCES = /** @type {const} */ (["bearish", "cautious", "neutral", 
 // alike, and every transition to active is refused past it
 // (backend/src/swarm/domain.ts assertRosterCapacity). The smoke onboarding
 // driver (scripts/lib/smoke-main.ts) also stops admitting newcomers here.
-// Twenty since RM-126; it was ten. Pinned by
+// Thirty-two since issue 1917; twenty before it (RM-126), ten before that. Pinned by
 // backend/tests/swarm-roster-cap.test.ts (always via this constant, never a
 // literal).
-export const SWARM_ROSTER_CAP = 20;
+export const SWARM_ROSTER_CAP = 32;
 
 // Hard ceiling on how many take rows ONE member may file in ONE session —
 // the original plus its amendments (issue #573, ADR D32). It replaces the

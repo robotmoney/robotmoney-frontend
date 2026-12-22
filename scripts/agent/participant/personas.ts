@@ -41,6 +41,14 @@ export interface PersonaBase {
   classMultipliers: Record<(typeof PERSONA_ASSET_CLASSES)[number], number>;
 }
 
+/** The machine form of the hard rules the final gate enforces (issue 1917). */
+export interface PersonaMachineRules {
+  /** Sleeve name to the least final weight the seat may file. */
+  minWeights?: Record<string, number>;
+  /** Optimizer key to the parameter names its draft must state. */
+  requiredParams?: Partial<Record<OptimizerKey, string[]>>;
+}
+
 /** A house seat persona (spec §4). */
 export interface HousePersona {
   handle: string;
@@ -65,6 +73,12 @@ export interface HousePersona {
   optimizers?: OptimizerKey[];
   /** Per allowed optimizer, each parameter fixed or bounded. */
   params?: Partial<Record<OptimizerKey, Record<string, PersonaParam>>>;
+  /**
+   * Analysts only, optional: the hard rules a machine can check (issue 1917). The final gate reads them:
+   * `minWeights` holds a sleeve's final weight at or above a floor, and `requiredParams` names the optimizer
+   * parameters a draft that chooses that optimizer must state in `optimizerParams`.
+   */
+  machineRules?: PersonaMachineRules;
   /** Judges only, optional: the text layered after the judge template. A judge that has one runs the agent harness. */
   judgeBlock?: string;
 }
@@ -79,7 +93,7 @@ export class PersonaError extends Error {
 
 const COMMON_FIELDS = ["handle", "version", "role", "represents", "mandate", "beliefs", "temperament", "voice", "bias", "hardRules", "interests"] as const;
 const ANALYST_REQUIRED = ["challengeJob", "base", "limitPp", "tiltRule", "reactionRules"] as const;
-const ANALYST_OPTIONAL = ["optimizers", "params"] as const;
+const ANALYST_OPTIONAL = ["optimizers", "params", "machineRules"] as const;
 const JUDGE_OPTIONAL = ["judgeBlock"] as const;
 const REPRESENTS_FIELDS = ["kind", "horizon", "policy", "lossCapacity", "heldElsewhere"] as const;
 const TEMPERAMENT_FIELDS = ["crash", "rally", "surprise"] as const;
@@ -179,6 +193,7 @@ export function parsePersona(raw: unknown, fileHandle: string): HousePersona {
     persona.optimizers = raw.optimizers as OptimizerKey[];
   }
   if (raw.params !== undefined) persona.params = parseParams(h, raw.params, persona.optimizers ?? []);
+  if (raw.machineRules !== undefined) persona.machineRules = parseMachineRules(h, raw.machineRules, persona.optimizers ?? []);
   return persona;
 }
 
@@ -199,6 +214,26 @@ function parseBase(h: string, v: unknown): PersonaBase {
     ruleFollowing: numberIn(h, "base.ruleFollowing", v.ruleFollowing, 0, 1),
     classMultipliers: multipliers as PersonaBase["classMultipliers"],
   };
+}
+
+function parseMachineRules(h: string, v: unknown, allowed: readonly OptimizerKey[]): PersonaMachineRules {
+  if (!isObject(v)) throw new PersonaError(h, "machineRules", "is not an object");
+  exactKeys(h, "machineRules", v, [], ["minWeights", "requiredParams"]);
+  const out: PersonaMachineRules = {};
+  if (v.minWeights !== undefined) {
+    if (!isObject(v.minWeights)) throw new PersonaError(h, "machineRules.minWeights", "is not an object");
+    out.minWeights = {};
+    for (const [sleeve, floor] of Object.entries(v.minWeights)) out.minWeights[sleeve] = numberIn(h, `machineRules.minWeights.${sleeve}`, floor, 0, 1);
+  }
+  if (v.requiredParams !== undefined) {
+    if (!isObject(v.requiredParams)) throw new PersonaError(h, "machineRules.requiredParams", "is not an object");
+    out.requiredParams = {};
+    for (const [optimizer, names] of Object.entries(v.requiredParams)) {
+      if (!allowed.includes(optimizer as OptimizerKey)) throw new PersonaError(h, `machineRules.requiredParams.${optimizer}`, "is for an optimizer this persona does not allow");
+      out.requiredParams[optimizer as OptimizerKey] = stringList(h, `machineRules.requiredParams.${optimizer}`, names);
+    }
+  }
+  return out;
 }
 
 function parseParams(h: string, v: unknown, allowed: readonly OptimizerKey[]): NonNullable<HousePersona["params"]> {

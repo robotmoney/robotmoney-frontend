@@ -20,6 +20,9 @@
 //   8. every citation is an https URL the run fetched from an allowed host, per
 //      the egress proxy's fetch log.
 //
+// A persona's machine rules (issue 1917) add to checks 2 and 4: a sleeve held at
+// or above a floor, and the optimizer parameters a draft must state.
+//
 // Pure: it reads nothing and fetches nothing; the runner hands it the brief's
 // facts, the /optimizers answer and the fetch log. It ships in the participant
 // image, so it imports only the contract, the SDK's pure solver module and the
@@ -52,7 +55,7 @@ export const GATE_CHECKS = [
 export type GateCheckName = (typeof GATE_CHECKS)[number];
 
 export interface GateContext {
-  persona: Pick<HousePersona, "handle" | "limitPp" | "optimizers" | "params">;
+  persona: Pick<HousePersona, "handle" | "limitPp" | "optimizers" | "params" | "machineRules">;
   /** The session's sleeves in the brief's order (`takeSchema.optimizer.mix.buckets`). */
   bucketOrder: readonly string[];
   /** The brief's regime label, or null when it carries none (any of the three shares is then accepted). */
@@ -205,6 +208,13 @@ export function runFinalGate(draft: Record<string, unknown>, ctx: GateContext): 
     }
   }
 
+  // A persona's machine-checkable hard rule on the final weights (issue 1917): a sleeve held at or above its floor.
+  for (const [sleeve, floor] of Object.entries(ctx.persona.machineRules?.minWeights ?? {})) {
+    const held = Array.isArray(draft.weights) ? (draft.weights as unknown[]).filter(isObj).find((e) => e.bucket === sleeve) : undefined;
+    const weight = held !== undefined && isNum(held.weight) ? held.weight : 0;
+    if (weight < floor - 1e-12) fail("weights_sleeves", `${ctx.persona.handle}'s hard rule: ${sleeve} must hold at least ${floor}, the draft holds ${weight}`);
+  }
+
   const optimizer = isObj(draft.optimizer) ? draft.optimizer : null;
 
   // 3: the risk-on share matches the regime.
@@ -227,6 +237,9 @@ export function runFinalGate(draft: Record<string, unknown>, ctx: GateContext): 
     fail("optimizer", problem);
   } else {
     const bounds = ctx.persona.params?.[key as WeightingRuleKey] ?? {};
+    // A persona's machine-checkable hard rule on the parameters (issue 1917): the draft states each one it names.
+    const missingParams = (ctx.persona.machineRules?.requiredParams?.[key as WeightingRuleKey] ?? []).filter((name) => !(name in params));
+    if (missingParams.length > 0) fail("optimizer", `${ctx.persona.handle}'s hard rule: a ${key} draft must state ${missingParams.join(", ")} in ${OPTIMIZER_PARAMS_FIELD}`);
     let solveInput: ReturnType<typeof solveInputOf> | null = null;
     try {
       solveInput = solveInputOf(ctx.optimizers);
