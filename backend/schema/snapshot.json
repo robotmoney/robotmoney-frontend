@@ -165,7 +165,7 @@
       "plpgsql"
     ]
   },
-  "contentHash": "46191f346d8aac0c2a5520a34d49c7cb2cebbdf67c4f4a6479270eaa075e6c46",
+  "contentHash": "b5328bc0caa898e862fdba7f29aa89d6cf83829089e63bb03602a12e46583add",
   "fingerprint": {
     "column public.admin_credential.claimed_at": {
       "type": "timestamp with time zone",
