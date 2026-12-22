@@ -47,7 +47,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SMOKE_SUBJECTS } from "./lib/smoke-mode.ts";
-import { classify, inventory, inventoryVerdict, readSourceFetches, renderInventory, validateRules, type ClassifiedGroup, type InventoryMode, type SourceFetchRow } from "./lib/gate/log-inventory.ts";
+import { classify, inventory, inventoryVerdict, renderInventory, validateRules, type ClassifiedGroup, type InventoryMode } from "./lib/gate/log-inventory.ts";
+import { readSourceFetches, type SourceFetchRow } from "./lib/gate/log-inventory.ts";
 import { containerLogs, dbQuery, projectContainers, sh, type ContainerState } from "./lib/gate/io.ts";
 import { DEFAULT_STUCK_AFTER_MIN, evaluateContainers, evaluateJudgeConfig, evaluateParticipants, evaluateSessions, logWindowStart, stackStartMs, type CheckRecord, type SessionRow } from "./lib/gate/grade.ts";
 import { resolveGateStack } from "./lib/gate/stack.ts";

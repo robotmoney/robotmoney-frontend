@@ -128,6 +128,9 @@ jobs:
               # Same-tree reuse (part 8): the proof action and its decision.
               - '.github/actions/tree-proof/**'
               - 'scripts/ci/tree-proof.ts'
+              # gate-source-fetches.test.ts runs the gates' ledger query and reads the rules (issue 1907).
+              - 'scripts/lib/gate/log-inventory.ts'
+              - 'scripts/lib/gate/log-classifications.json'
 
   # ── sharded (docs/plans/ci-reduction-engineering.md, part 7) ──────────────
   # The part 6 pattern: backend-setup runs the one-off steps once,
