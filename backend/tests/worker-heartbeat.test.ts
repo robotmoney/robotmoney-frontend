@@ -331,7 +331,9 @@ test("the scheduler tick keeps its own heartbeat fresh, independent of the drain
     ...fastOpts, schedulerTickMs: 60, idleProgressTimeoutMs: 60_000,
   });
 
-  await waitFor(async () => (await checkHeartbeatFile(schedulerPath)).healthy, 3000, "the first healthy scheduler heartbeat");
+  // The boot record is healthy too, and stays on file until the boot work settles and the first tick returns.
+  await waitFor(async () => (await checkHeartbeatFile(schedulerPath)).healthy
+    && (JSON.parse(await Bun.file(schedulerPath).text()) as { phase: string }).phase === "idle", 3000, "the first healthy scheduler heartbeat of a tick");
   const first = JSON.parse(await Bun.file(schedulerPath).text()) as { ts: number; phase: string };
   expect(first.phase).toBe("idle");
   await sleep(1200); // past the write-coalescing window (MIN_WRITE_INTERVAL_MS = 1000ms)

@@ -13,7 +13,8 @@
 // exposes a directory-wide revenue30d total — no persisted, non-fabricated
 // revenue source covers the whole directory, only a subset of Virtuals-protocol
 // agents (see worker/handlers/projects.ts syncRevenue).
-import { sql } from "../db/client.ts";
+import { sql, type DbHandle } from "../db/client.ts";
+import { oneAtATime } from "../db/pool-gate.ts";
 import { on, registerQuery } from "../db/registry.ts";
 
 // Registered queries (smoke-production-spec.md §7.1): reads, one per
@@ -192,8 +193,8 @@ export function selectPrimaryCoinId(coins: Pick<ProjectCoin, "id" | "marketCap">
 // The aggregated projects directory, sorted the way the source page loads it:
 // first-load sticky pins lead, then by max coin market cap desc, then coverage
 // score desc. Interactive re-sorting is a client concern (the Alpine view).
-export async function fetchProjects(): Promise<ProjectsResponse> {
-  const projects = await on(sql, directoryProjects)`
+export async function fetchProjects(db: DbHandle = sql): Promise<ProjectsResponse> {
+  const projects = await on(db, directoryProjects)`
     SELECT id, slug, display_name, logo_url, description, overview_short, overview_long,
            website_url, twitter_handle, data_coverage_score, is_sticky, has_agent
     FROM projects
@@ -204,35 +205,35 @@ export async function fetchProjects(): Promise<ProjectsResponse> {
 
   const ids = projects.map((p) => p.id as string);
 
-  const [coins, wallets, agents, vaults] = await Promise.all([
-    on(sql, directoryCoins)`SELECT id, project_id, name, ticker, market_cap, fdv, percent_change_24h, price_usd, volume_24h, liquidity_usd, refreshed_at
-        FROM lobster_coins WHERE project_id IN ${sql(ids)} AND is_active = true`,
-    on(sql, directoryWallets)`SELECT id, project_id, label, balance_usd, chain, refreshed_at
-        FROM tracked_wallets WHERE project_id IN ${sql(ids)} AND is_active = true`,
-    on(sql, directoryAgents)`SELECT id, project_id, protocol_standard, x402_score, x402_txn_count, x402_resources_count
-        FROM openclaw_agents WHERE project_id IN ${sql(ids)} AND is_active = true`,
-    on(sql, directoryVaults)`SELECT id, project_id, tvl_usd FROM agent_vaults WHERE project_id IN ${sql(ids)} AND is_active = true`,
+  const [coins, wallets, agents, vaults] = await oneAtATime([
+    on(db, directoryCoins)`SELECT id, project_id, name, ticker, market_cap, fdv, percent_change_24h, price_usd, volume_24h, liquidity_usd, refreshed_at
+        FROM lobster_coins WHERE project_id IN ${db(ids)} AND is_active = true`,
+    on(db, directoryWallets)`SELECT id, project_id, label, balance_usd, chain, refreshed_at
+        FROM tracked_wallets WHERE project_id IN ${db(ids)} AND is_active = true`,
+    on(db, directoryAgents)`SELECT id, project_id, protocol_standard, x402_score, x402_txn_count, x402_resources_count
+        FROM openclaw_agents WHERE project_id IN ${db(ids)} AND is_active = true`,
+    on(db, directoryVaults)`SELECT id, project_id, tvl_usd FROM agent_vaults WHERE project_id IN ${db(ids)} AND is_active = true`,
   ]);
 
   const agentIds = agents.map((a) => a.id as string);
   const coinIds = coins.map((c) => c.id as string);
   const cutoff = since30();
 
-  const [revenue, snaps, agentSnaps] = await Promise.all([
+  const [revenue, snaps, agentSnaps] = await oneAtATime([
     agentIds.length
-      ? on(sql, directoryRevenue)`SELECT agent_id, revenue_usd, revenue_date::text AS revenue_date FROM agent_revenue_daily
-            WHERE agent_id IN ${sql(agentIds)} AND revenue_date >= ${cutoff}
+      ? on(db, directoryRevenue)`SELECT agent_id, revenue_usd, revenue_date::text AS revenue_date FROM agent_revenue_daily
+            WHERE agent_id IN ${db(agentIds)} AND revenue_date >= ${cutoff}
             ORDER BY revenue_date ASC`
       : Promise.resolve([] as Record<string, unknown>[]),
     coinIds.length
-      ? on(sql, directoryCoinSnapshots)`SELECT coin_id, price_usd FROM daily_coin_snapshots
-            WHERE coin_id IN ${sql(coinIds)} AND snapshot_date >= ${cutoff}
+      ? on(db, directoryCoinSnapshots)`SELECT coin_id, price_usd FROM daily_coin_snapshots
+            WHERE coin_id IN ${db(coinIds)} AND snapshot_date >= ${cutoff}
             ORDER BY snapshot_date ASC`
       : Promise.resolve([] as Record<string, unknown>[]),
     agentIds.length
-      ? on(sql, directoryAgentSnapshots)`SELECT agent_id, snapshot_date::text AS snapshot_date, x402_volume_usd, x402_txn_count, productivity_score
+      ? on(db, directoryAgentSnapshots)`SELECT agent_id, snapshot_date::text AS snapshot_date, x402_volume_usd, x402_txn_count, productivity_score
             FROM daily_agent_snapshots
-            WHERE agent_id IN ${sql(agentIds)} AND snapshot_date >= ${cutoff}
+            WHERE agent_id IN ${db(agentIds)} AND snapshot_date >= ${cutoff}
             ORDER BY snapshot_date ASC`
       : Promise.resolve([] as Record<string, unknown>[]),
   ]);

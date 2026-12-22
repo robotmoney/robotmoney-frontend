@@ -262,7 +262,7 @@
   },
   {
     "id": "external-geckoterminal",
-    "match": "geckoterminal.*(throttled|retry budget exhausted|HTTP <n> — retrying|HTTP 429)",
+    "match": "(^\\[geckoterminal\\] |(^|\\s)geckoterminal: ).*(throttled|retry budget exhausted|HTTP <n> — retrying|HTTP 429)",
     "class": "external",
     "reason": "GeckoTerminal rate limiting; the code retries, then degrades to last-persisted data."
   },
@@ -320,6 +320,28 @@
     "match": "\\[extract\\] fetch \\S+ \\((yahoo|blockchain_com|fred|defillama\\w*|geckoterminal\\w*|coinmetrics)\\) FAILED: The operation timed out",
     "class": "external",
     "reason": "A market-data fetch timing out. Either the provider was slow, or the run's shared deadline was used up waiting on the api under analytics-ledger load (issue 1035), which shows as every fetch timing out in the same millisecond. Either way the extractor falls back to the persisted real floor, never synthetic data."
+  },
+  {
+    "id": "external-aapl-fetch-aborted",
+    "match": "^\\[extract\\] AAPL FAILED: The operation was aborted\\.$",
+    "source": "analytics-producer",
+    "class": "external",
+    "sourceFetch": {
+      "provider": "yahoo",
+      "cacheIdentity": "AAPL:2010-01-01"
+    },
+    "reason": "The research run's Yahoo request for AAPL hit the SDK's 15 s fetch abort (packages/analyst-sdk/src/extract/http.ts), which bun words 'The operation was aborted.' The run used the stored rows. Seen once in production, 2026-12-16T00:00:29Z (C20-soak-gate, run 20261215T224500Z; issues 1907 and 1908). It holds only while the source has a successful fetch in the last 24 hours, so a dead source still fails. Any other series stays unclassified."
+  },
+  {
+    "id": "external-btc-active-fetch-aborted",
+    "match": "^\\[extract\\] fetch BTC_ACTIVE \\(blockchain_com\\) FAILED: The operation was aborted\\.$",
+    "source": "analytics-producer",
+    "class": "external",
+    "sourceFetch": {
+      "provider": "blockchain_com",
+      "cacheIdentity": "\"n-unique-addresses\""
+    },
+    "reason": "The blockchain.com request for BTC_ACTIVE hit the SDK's 15 s fetch abort (packages/analyst-sdk/src/extract/http.ts), which bun words 'The operation was aborted.' The run used the stored rows. Seen in production three times from 2026-12-15T12:30Z to 21:30Z (P08-log-baseline) and once at 2026-12-16T00:00:29Z (C20-soak-gate), both in run 20261215T224500Z (issues 1907 and 1908). It holds only while the source has a successful fetch in the last 24 hours, so a dead source still fails. Any other series or provider stays unclassified."
   },
   {
     "id": "external-regime-run-deadline",
@@ -408,7 +430,7 @@
   },
   {
     "id": "known-db-connection-dropped",
-    "match": "CONNECTION_CLOSED|CONNECT_TIMEOUT|terminating connection due to administrator command|database unavailable|connect ECONNREFUSED [0-9.]+:25060",
+    "match": "^(?!api error \\(\\S+ \\S*(CONNECTION_CLOSED|CONNECT_TIMEOUT))[\\s\\S]*(CONNECTION_CLOSED|CONNECT_TIMEOUT)|terminating connection due to administrator command|database unavailable|connect ECONNREFUSED [0-9.]+:25060",
     "class": "known-issue",
     "issue": "1035",
     "fixedIn": "0.5.2",
@@ -511,6 +533,30 @@
     "reason": "The wallet backfill's gaps.reports read ran one detectGaps per series through Promise.all, so one pipeline request drew two batch connections while the batch share counts one per request; with the analytics transactions holding theirs, its own second read was refused (v0.10.0 production soak, run 20261121T220208Z, x1). Fixed by reading the series one at a time (issue 1721). Held to this route and gate: a db_saturated on any other route or gate stays unclassified."
   },
   {
+    "id": "known-request-pool-saturated-brief",
+    "match": "^api error \\(503 /api/swarm/brief\\) db_saturated gate=request:",
+    "class": "known-issue",
+    "issue": "1907",
+    "fixedIn": "0.14.0",
+    "reason": "Production refused three request-pool reads within 350 ms on 2026-12-15 (06:48:42.870Z to 06:48:43.217Z, v0.13.1; P08-log-baseline, run 20261215T224500Z). The likely cause, from the code: the project, list, entities and overview reads started up to seven statements at once, so one page view could take all six request connections. Fixed by running them one at a time (issue 1907), and the refusal now names the paths that held the pool. Held to this route and gate."
+  },
+  {
+    "id": "known-request-pool-saturated-pending",
+    "match": "^api error \\(503 /api/swarm/participants/pending\\) db_saturated gate=request:",
+    "class": "known-issue",
+    "issue": "1907",
+    "fixedIn": "0.14.0",
+    "reason": "Production refused three request-pool reads within 350 ms on 2026-12-15 (06:48:42.870Z to 06:48:43.217Z, v0.13.1; P08-log-baseline, run 20261215T224500Z). The likely cause, from the code: the project, list, entities and overview reads started up to seven statements at once, so one page view could take all six request connections. Fixed by running them one at a time (issue 1907), and the refusal now names the paths that held the pool. Held to this route and gate."
+  },
+  {
+    "id": "known-request-pool-saturated-allocation",
+    "match": "^allocation-framework: target change record read failed, serving none: \\d+ \\|\\s+grant: \\(\\) => resolve\\(permit\\(\\)\\),$",
+    "class": "known-issue",
+    "issue": "1907",
+    "fixedIn": "0.14.0",
+    "reason": "Production refused three request-pool reads within 350 ms on 2026-12-15 (06:48:42.870Z to 06:48:43.217Z, v0.13.1; P08-log-baseline, run 20261215T224500Z). The likely cause, from the code: the project, list, entities and overview reads started up to seven statements at once, so one page view could take all six request connections. Fixed by running them one at a time (issue 1907), and the refusal now names the paths that held the pool. This line names no gate, so it is held to the pool gate's own source excerpt (backend/src/db/pool-gate.ts), which bun prints for that refusal alone: any other read failure stays unclassified."
+  },
+  {
     "id": "known-api-statement-timeout-under-load",
     "match": "PostgresError: canceling statement due to statement timeout",
     "class": "known-issue",
@@ -520,7 +566,7 @@
   },
   {
     "id": "known-ledger-successor-refused-overlapping-runs",
-    "match": "source_value_versions_one_successor_idx|POST /api/analytics/source-acquisitions failed: HTTP 500",
+    "match": "^(?!api error \\(\\S+ \\S*(source_value_versions_one_successor_idx))[\\s\\S]*source_value_versions_one_successor_idx|POST /api/analytics/source-acquisitions failed: HTTP 500",
     "class": "known-issue",
     "issue": "1035",
     "fixedIn": "0.5.2",

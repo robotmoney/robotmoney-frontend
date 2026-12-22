@@ -25,7 +25,8 @@
 // is NOT 'x402' (honestly 0 today, real once a tax writer exists), and
 // `inflow30d` is their sum (the full 30d agent_revenue_daily total for the
 // agent) — every figure is a real aggregate over real rows, never invented.
-import { sql } from "../db/client.ts";
+import { sql, type DbHandle } from "../db/client.ts";
+import { oneAtATime } from "../db/pool-gate.ts";
 import { on, registerQuery } from "../db/registry.ts";
 
 // Registered queries (smoke-production-spec.md §7.1): reads, reached only
@@ -246,15 +247,15 @@ function toWeeklyBuckets(rows: { date: string; value: number }[], weeks: number)
   return out;
 }
 
-export async function fetchList2(): Promise<List2Response> {
-  const [agents, coins, vaults, wallets] = await Promise.all([
-    on(sql, list2Agents)`SELECT id, project_id, name, protocol_standard, wallet_address, enriched_at
+export async function fetchList2(db: DbHandle = sql): Promise<List2Response> {
+  const [agents, coins, vaults, wallets] = await oneAtATime([
+    on(db, list2Agents)`SELECT id, project_id, name, protocol_standard, wallet_address, enriched_at
         FROM openclaw_agents WHERE is_active = true`,
-    on(sql, list2Coins)`SELECT id, project_id, name, ticker, chain, price_usd, percent_change_24h, market_cap, volume_24h, contract_address
+    on(db, list2Coins)`SELECT id, project_id, name, ticker, chain, price_usd, percent_change_24h, market_cap, volume_24h, contract_address
         FROM lobster_coins WHERE is_active = true`,
-    on(sql, list2Vaults)`SELECT id, name, protocol, strategy_type, chain, tvl_usd, yield_apy, data_source, vault_address, last_rebalance_at, refreshed_at
+    on(db, list2Vaults)`SELECT id, name, protocol, strategy_type, chain, tvl_usd, yield_apy, data_source, vault_address, last_rebalance_at, refreshed_at
         FROM agent_vaults WHERE is_active = true`,
-    on(sql, list2Wallets)`SELECT id, label, category, chain, balance_usd, address, last_tx_at, refreshed_at
+    on(db, list2Wallets)`SELECT id, label, category, chain, balance_usd, address, last_tx_at, refreshed_at
         FROM tracked_wallets WHERE is_active = true`,
   ]);
 
@@ -267,39 +268,39 @@ export async function fetchList2(): Promise<List2Response> {
   const walletIds = wallets.map((w) => w.id as string);
   const projectIds = [...new Set(agents.map((a) => a.project_id as string | null).filter((p): p is string => !!p))];
 
-  const [revenue30, revenueAll, agentSnaps182, coinSnaps, vaultSnaps, walletSnaps, projectCoins] = await Promise.all([
+  const [revenue30, revenueAll, agentSnaps182, coinSnaps, vaultSnaps, walletSnaps, projectCoins] = await oneAtATime([
     agentIds.length
-      ? on(sql, list2Revenue30)`SELECT agent_id, source, revenue_usd FROM agent_revenue_daily
-            WHERE agent_id IN ${sql(agentIds)} AND revenue_date >= ${cutoff30}`
+      ? on(db, list2Revenue30)`SELECT agent_id, source, revenue_usd FROM agent_revenue_daily
+            WHERE agent_id IN ${db(agentIds)} AND revenue_date >= ${cutoff30}`
       : Promise.resolve([] as Record<string, unknown>[]),
     // Last-activity fallback: most recent revenue_date per agent (used only
     // when enriched_at/snapshot data is absent).
     agentIds.length
-      ? on(sql, list2LastRevenue)`SELECT agent_id, MAX(revenue_date)::text AS last_date FROM agent_revenue_daily
-            WHERE agent_id IN ${sql(agentIds)} GROUP BY agent_id`
+      ? on(db, list2LastRevenue)`SELECT agent_id, MAX(revenue_date)::text AS last_date FROM agent_revenue_daily
+            WHERE agent_id IN ${db(agentIds)} GROUP BY agent_id`
       : Promise.resolve([] as Record<string, unknown>[]),
     agentIds.length
-      ? on(sql, list2AgentSnapshots)`SELECT agent_id, snapshot_date::text AS snapshot_date, x402_volume_usd, x402_txn_count FROM daily_agent_snapshots
-            WHERE agent_id IN ${sql(agentIds)} AND snapshot_date >= ${cutoff182}`
+      ? on(db, list2AgentSnapshots)`SELECT agent_id, snapshot_date::text AS snapshot_date, x402_volume_usd, x402_txn_count FROM daily_agent_snapshots
+            WHERE agent_id IN ${db(agentIds)} AND snapshot_date >= ${cutoff182}`
       : Promise.resolve([] as Record<string, unknown>[]),
     coinIds.length
-      ? on(sql, list2CoinSnapshots)`SELECT coin_id, snapshot_date::text AS snapshot_date, price_usd FROM daily_coin_snapshots
-            WHERE coin_id IN ${sql(coinIds)} AND snapshot_date >= ${cutoff182}`
+      ? on(db, list2CoinSnapshots)`SELECT coin_id, snapshot_date::text AS snapshot_date, price_usd FROM daily_coin_snapshots
+            WHERE coin_id IN ${db(coinIds)} AND snapshot_date >= ${cutoff182}`
       : Promise.resolve([] as Record<string, unknown>[]),
     vaultIds.length
-      ? on(sql, list2VaultSnapshots)`SELECT vault_id, snapshot_date::text AS snapshot_date, tvl_usd FROM daily_tvl_snapshots
-            WHERE vault_id IN ${sql(vaultIds)} AND snapshot_date >= ${cutoff182}`
+      ? on(db, list2VaultSnapshots)`SELECT vault_id, snapshot_date::text AS snapshot_date, tvl_usd FROM daily_tvl_snapshots
+            WHERE vault_id IN ${db(vaultIds)} AND snapshot_date >= ${cutoff182}`
       : Promise.resolve([] as Record<string, unknown>[]),
     walletIds.length
-      ? on(sql, list2WalletSnapshots)`SELECT wallet_id, snapshot_date::text AS snapshot_date, total_balance_usd FROM daily_wallet_snapshots
-            WHERE wallet_id IN ${sql(walletIds)} AND snapshot_date >= ${cutoff182}`
+      ? on(db, list2WalletSnapshots)`SELECT wallet_id, snapshot_date::text AS snapshot_date, total_balance_usd FROM daily_wallet_snapshots
+            WHERE wallet_id IN ${db(walletIds)} AND snapshot_date >= ${cutoff182}`
       : Promise.resolve([] as Record<string, unknown>[]),
     // Best (max market cap) coin per project — feeds an agent's linked-token
     // ticker/mcap/spark, matching the /projects directory's own "max across
     // a project's coins" rule (projects/projections.ts).
     projectIds.length
-      ? on(sql, list2ProjectCoins)`SELECT id, project_id, ticker, market_cap FROM lobster_coins
-            WHERE project_id IN ${sql(projectIds)} AND is_active = true`
+      ? on(db, list2ProjectCoins)`SELECT id, project_id, ticker, market_cap FROM lobster_coins
+            WHERE project_id IN ${db(projectIds)} AND is_active = true`
       : Promise.resolve([] as Record<string, unknown>[]),
   ]);
 

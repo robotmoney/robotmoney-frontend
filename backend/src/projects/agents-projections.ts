@@ -25,7 +25,8 @@
 // sparkSvg(). Semantics match the plan: 26 Monday-anchored weeks, "last"
 // (forward-filled) aggregation for score/balance series, "sum" for the x402
 // volume series.
-import { sql } from "../db/client.ts";
+import { sql, type DbHandle } from "../db/client.ts";
+import { oneAtATime } from "../db/pool-gate.ts";
 import { on, registerQuery } from "../db/registry.ts";
 import type { AgentDirectoryRow, AgentsDirectoryResponse, AgentsDirectorySummary } from "@robotmoney/contract";
 
@@ -173,8 +174,8 @@ function compositeScore(x402Score: number | null, productivityScore: number | nu
 
 const WEEKS = 26;
 
-export async function fetchAgentsDirectory(): Promise<AgentsDirectoryResponse> {
-  const agents = await on(sql, directoryAgents)`
+export async function fetchAgentsDirectory(db: DbHandle = sql): Promise<AgentsDirectoryResponse> {
+  const agents = await on(db, directoryAgents)`
     SELECT id, name, protocol_standard, x402_score, x402_txn_count, x402_volume_usd,
            productivity_score, is_active, wallet_address
     FROM openclaw_agents
@@ -189,7 +190,7 @@ export async function fetchAgentsDirectory(): Promise<AgentsDirectoryResponse> {
 
   // Wallet balances: match by lowercased address (§5.7 — the two tables are
   // populated by independent discovery passes and never agree on case).
-  const wallets = await on(sql, directoryWallets)`SELECT id, address, balance_usd FROM tracked_wallets WHERE address IS NOT NULL`;
+  const wallets = await on(db, directoryWallets)`SELECT id, address, balance_usd FROM tracked_wallets WHERE address IS NOT NULL`;
   const walletByAddr = new Map<string, { id: string; balanceUsd: number | null }>();
   for (const w of wallets) {
     const addr = (w.address as string | null)?.toLowerCase();
@@ -205,14 +206,14 @@ export async function fetchAgentsDirectory(): Promise<AgentsDirectoryResponse> {
     if (w) matchedWalletIds.add(w.id);
   }
 
-  const [revenue, agentSnaps, walletSnaps] = await Promise.all([
-    on(sql, directoryRevenue)`SELECT agent_id, revenue_date::text AS revenue_date, revenue_usd FROM agent_revenue_daily
-        WHERE agent_id IN ${sql(agentIds)} AND revenue_date >= ${cutoff30}`,
-    on(sql, directoryAgentSnapshots)`SELECT agent_id, snapshot_date::text AS snapshot_date, x402_volume_usd, productivity_score
-        FROM daily_agent_snapshots WHERE agent_id IN ${sql(agentIds)} AND snapshot_date >= ${cutoff182}`,
+  const [revenue, agentSnaps, walletSnaps] = await oneAtATime([
+    on(db, directoryRevenue)`SELECT agent_id, revenue_date::text AS revenue_date, revenue_usd FROM agent_revenue_daily
+        WHERE agent_id IN ${db(agentIds)} AND revenue_date >= ${cutoff30}`,
+    on(db, directoryAgentSnapshots)`SELECT agent_id, snapshot_date::text AS snapshot_date, x402_volume_usd, productivity_score
+        FROM daily_agent_snapshots WHERE agent_id IN ${db(agentIds)} AND snapshot_date >= ${cutoff182}`,
     matchedWalletIds.size
-      ? on(sql, directoryWalletSnapshots)`SELECT wallet_id, snapshot_date::text AS snapshot_date, total_balance_usd FROM daily_wallet_snapshots
-            WHERE wallet_id IN ${sql([...matchedWalletIds])} AND snapshot_date >= ${cutoff182}`
+      ? on(db, directoryWalletSnapshots)`SELECT wallet_id, snapshot_date::text AS snapshot_date, total_balance_usd FROM daily_wallet_snapshots
+            WHERE wallet_id IN ${db([...matchedWalletIds])} AND snapshot_date >= ${cutoff182}`
       : Promise.resolve([] as Record<string, unknown>[]),
   ]);
 
