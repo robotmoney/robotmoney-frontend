@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  IN_HOUSE_ROSTER, UNBOUND_BEARER_PREFIX, buildCredentialFile, defaultCredentialPath, planInit, resolveRoster, rosterDifferences, type MemberRow,
+  IN_HOUSE_ROSTER, UNBOUND_BEARER_PREFIX, buildCredentialFile, defaultCredentialPath, parseSeatFile, planInit, resolveRoster, rosterDifferences, type InitPlan, type MemberRow, type SeatFile,
 } from "../../release/credentials-init.ts";
 import { loadCredentialFile, parseCredentialFile, rosterEntries } from "../../lib/swarm/credential-file.ts";
 import { RELEASE_STEPS, stepIds } from "../../release/steps.ts";
@@ -115,5 +115,152 @@ describe("the step", () => {
     expect(printed).not.toMatch(/plan\.file|modelKey\b|\.bearer|privateJwk|publicKeyB64|OPENCODE_API_KEY\]/);
     const receiptBlock = src.slice(src.indexOf("const receipt = {"), src.indexOf("mkdirSync(receiptDir"));
     expect(receiptBlock).not.toMatch(/plan\.file|homeEnv\[/);
+  });
+});
+
+// ── House seats (issue 1918): `--seat-file` ─────────────────────────────────────────────────────────────────────
+// Constructed test data: handles, keys and models below are labels for the pure plan, not any seat's real settings.
+const FOUR_ROWS: MemberRow[] = ROWS.map((r) => ({ ...r, inHouse: true }));
+const ANALYSTS = Array.from({ length: 10 }, (_, i) => `house-a${i + 1}`);
+const HOUSE_ROWS: MemberRow[] = [
+  ...ANALYSTS.map((h) => ({ id: `m-${h}`, handle: h, role: "member", status: "active", inHouse: true })),
+  { id: "m-j1", handle: "house-j1", role: "judge", status: "active", inHouse: true },
+  { id: "m-j2", handle: "house-j2", role: "judge", status: "active", inHouse: true },
+];
+const SIXTEEN: MemberRow[] = [...FOUR_ROWS, ...HOUSE_ROWS];
+// Registry models verified for tool calling: deepseek, kimi and claude. Four, four and two analysts; J1 on claude and J2 on kimi (Themis runs deepseek).
+const MODELS = ["deepseek/v4-flash", "kimi/k2.7-code", "claude/sonnet-5"];
+const seatOf = (handle: string, model: string, i: number) => ({ modelKey: `zen-key-${handle}-${i}`, model, persona: handle, dailyTokenCap: 3_000_000, takeTimeoutMs: 900_000 });
+const SEATS: SeatFile = Object.fromEntries([
+  ...ANALYSTS.map((h, i) => [h, seatOf(h, MODELS[i < 4 ? 0 : i < 8 ? 1 : 2]!, i)]),
+  ["house-j1", seatOf("house-j1", MODELS[2]!, 20)],
+  ["house-j2", seatOf("house-j2", MODELS[1]!, 21)],
+]);
+const seated = (patch: Partial<Parameters<typeof planInit>[0]> = {}) => input({ rows: SIXTEEN, seats: SEATS, ...patch });
+const problemsOf = (plan: InitPlan) => (plan.action === "refuse" ? plan.problems.join("\n") : "");
+const fourOnlyFile = () => buildCredentialFile(IDS, MODEL_KEY);
+
+describe("house seats from a seat file", () => {
+  test("a four-entry file and sixteen in-house seats gain twelve entries, each its own; the four stay byte for byte", () => {
+    const dir = mkdtempSync(join(tmpdir(), "creds-house-"));
+    const path = join(dir, "credential.json");
+    const before = fourOnlyFile();
+    writeFileSync(path, `${JSON.stringify(before, null, 2)}\n`, { mode: 0o600 });
+    const plan = planInit(seated({ homeEnv: { RM_CREDENTIALS: path }, exists: () => true }));
+    expect(plan.action).toBe("extend");
+    if (plan.action !== "extend") return;
+    expect(plan.added.sort()).toEqual([...ANALYSTS, "house-j1", "house-j2"].sort());
+    const merged = parseCredentialFile(JSON.stringify({ agents: { ...before.agents, ...plan.additions.agents }, judges: { ...before.judges, ...plan.additions.judges } }), "t");
+    const entries = rosterEntries(merged);
+    expect(entries).toHaveLength(16);
+    expect(new Set(entries.map((e) => e.credential.publicKeyB64)).size).toBe(16);
+    expect(new Set(entries.map((e) => e.credential.bearer)).size).toBe(16);
+    for (const [ns, names] of [["agents", IN_HOUSE_ROSTER.agents], ["judges", IN_HOUSE_ROSTER.judges]] as const) {
+      for (const h of names) expect(JSON.stringify(merged[ns][h])).toBe(JSON.stringify(before[ns][h]));
+    }
+    for (const h of [...ANALYSTS, "house-j1", "house-j2"]) {
+      const e = (h.startsWith("house-j") ? merged.judges : merged.agents)[h]!;
+      const s = SEATS[h]!;
+      expect(e).toMatchObject({ memberId: HOUSE_ROWS.find((r) => r.handle === h)!.id, modelKey: s.modelKey, model: s.model, persona: s.persona, dailyTokenCap: s.dailyTokenCap, takeTimeoutMs: s.takeTimeoutMs });
+      expect(e.bearer.startsWith(UNBOUND_BEARER_PREFIX)).toBe(true);
+    }
+  });
+
+  test("no file yet: one write seats the four and the twelve", () => {
+    const plan = planInit(seated());
+    expect(plan.action).toBe("write");
+    if (plan.action !== "write") return;
+    expect(rosterEntries(plan.file)).toHaveLength(16);
+    expect(plan.added).toHaveLength(12);
+  });
+
+  test("a second run with the same seat file changes nothing", () => {
+    const first = planInit(seated());
+    if (first.action !== "write") throw new Error("expected a write");
+    const dir = mkdtempSync(join(tmpdir(), "creds-house-"));
+    const path = join(dir, "credential.json");
+    writeFileSync(path, JSON.stringify(first.file), { mode: 0o600 });
+    expect(planInit(seated({ homeEnv: { RM_CREDENTIALS: path }, exists: () => true }))).toEqual({ action: "keep", path, appendEnv: false });
+  });
+
+  test("a run after one entry is deleted rewrites that one entry only", () => {
+    const first = planInit(seated());
+    if (first.action !== "write") throw new Error("expected a write");
+    const dir = mkdtempSync(join(tmpdir(), "creds-house-"));
+    const path = join(dir, "credential.json");
+    const cut = JSON.parse(JSON.stringify(first.file));
+    delete cut.agents["house-a3"];
+    writeFileSync(path, JSON.stringify(cut), { mode: 0o600 });
+    const plan = planInit(seated({ homeEnv: { RM_CREDENTIALS: path }, exists: () => true }));
+    expect(plan.action).toBe("extend");
+    if (plan.action !== "extend") return;
+    expect(plan.added).toEqual(["house-a3"]);
+    expect(Object.keys(plan.additions.agents)).toEqual(["house-a3"]);
+    expect(plan.additions.agents["house-a3"]!.publicKeyB64).not.toBe(first.file.agents["house-a3"]!.publicKeyB64);
+  });
+
+  test("with no seat file the four-seat step is unchanged, and a file that already holds house seats is kept", () => {
+    expect(planInit(input({ rows: SIXTEEN })).action).toBe("write");
+    const first = planInit(seated());
+    if (first.action !== "write") throw new Error("expected a write");
+    const dir = mkdtempSync(join(tmpdir(), "creds-house-"));
+    const path = join(dir, "credential.json");
+    writeFileSync(path, JSON.stringify(first.file), { mode: 0o600 });
+    expect(planInit(input({ rows: SIXTEEN, homeEnv: { RM_CREDENTIALS: path }, exists: () => true }))).toEqual({ action: "keep", path, appendEnv: false });
+  });
+
+  test("an entry for a seat the database does not hold as in-house refuses", () => {
+    const first = planInit(seated());
+    if (first.action !== "write") throw new Error("expected a write");
+    const dir = mkdtempSync(join(tmpdir(), "creds-house-"));
+    const path = join(dir, "credential.json");
+    writeFileSync(path, JSON.stringify(first.file), { mode: 0o600 });
+    const plan = planInit(input({ rows: FOUR_ROWS, homeEnv: { RM_CREDENTIALS: path }, exists: () => true }));
+    expect(plan.action).toBe("refuse");
+  });
+});
+
+describe("red: the seat file refuses, and nothing is written", () => {
+  const refuse = (seats: SeatFile, rows: MemberRow[] = SIXTEEN) => planInit(seated({ seats, rows }));
+  const withSeat = (handle: string, patch: Record<string, unknown>): SeatFile => ({ ...SEATS, [handle]: { ...SEATS[handle]!, ...patch } as never });
+
+  test("two seats with one key", () => {
+    const plan = refuse(withSeat("house-a2", { modelKey: SEATS["house-a1"]!.modelKey }));
+    expect(plan.action).toBe("refuse");
+    expect(problemsOf(plan)).toContain("house-a2: modelKey is the same as house-a1's");
+  });
+  test("an unknown, a keyless and a not tool-calling-verified model", () => {
+    for (const model of ["nosuchfamily", "opencode/big-pickle", "gpt/5.4"]) {
+      const plan = refuse(withSeat("house-a1", { model }));
+      expect(plan.action).toBe("refuse");
+      expect(problemsOf(plan)).toContain("house-a1: model is not eligible");
+      expect(problemsOf(plan)).not.toContain(model);
+    }
+  });
+  test("a seat the database holds that the file omits, and a seat the database does not hold", () => {
+    const { "house-a5": _omitted, ...fewer } = SEATS;
+    expect(problemsOf(refuse(fewer))).toContain("house-a5: the seat file omits a seat the database holds");
+    expect(problemsOf(refuse({ ...SEATS, stranger: seatOf("stranger", MODELS[0]!, 99) }))).toContain("stranger: the seat file names a seat the database does not hold");
+  });
+  test("five analysts on one family", () => {
+    const plan = refuse(withSeat("house-a5", { model: "deepseek/v4-flash" }));
+    expect(plan.action).toBe("refuse");
+    expect(problemsOf(plan)).toContain("5 analysts run on one family (deepseek)");
+  });
+  test("two of J1, J2 and Themis on one family", () => {
+    expect(problemsOf(refuse(withSeat("house-j1", { model: "kimi/k2.7-code" })))).toContain("run on one family (kimi)");
+    // Themis runs the registry default (deepseek): J2 on deepseek collides with it.
+    expect(problemsOf(refuse(withSeat("house-j2", { model: "deepseek/v4-flash" })))).toContain("run on one family (deepseek)");
+  });
+  test("a bad cap, timeout or persona, and a file that is not an object", () => {
+    expect(parseSeatFile(JSON.stringify({ a: { ...seatOf("a", MODELS[0]!, 1), dailyTokenCap: 0 } }))).toEqual({ problems: ["a: dailyTokenCap is not a positive integer"] });
+    expect(parseSeatFile("[]")).toEqual({ problems: ["the seat file is not an object of handle to settings"] });
+    expect(parseSeatFile("not json")).toEqual({ problems: ["the seat file is not JSON"] });
+  });
+  test("a refusal prints handles and field names, never a key or a value", () => {
+    const plan = refuse(withSeat("house-a2", { modelKey: SEATS["house-a1"]!.modelKey, model: "nosuchfamily" }));
+    const text = problemsOf(plan);
+    for (const s of Object.values(SEATS)) expect(text).not.toContain(s.modelKey);
+    expect(text).not.toContain("nosuchfamily");
   });
 });

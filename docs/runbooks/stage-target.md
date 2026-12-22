@@ -83,7 +83,9 @@ It builds these pieces, in order:
 10. **The stack.** From the running checkout, under `env -i` with the stage `HOME`, the
     production boot sequence: the credential file for the in-house members
     (`scripts/release/credentials-init.ts`, fresh stage keys, `RM_CREDENTIALS` appended
-    to `~/.env`), the env rewrite, the service tokens, `bun smoke --static-port --instance
+    to `~/.env`),
+    which seats only the four seats the dump's database holds (the twelve house seats are seated by the release's own
+    `credentials-init --seat-file` step after its migrate, [house-seats.md](house-seats.md)), the env rewrite, the service tokens, `bun smoke --static-port --instance
     stage_target`, the rebind of the in-house members onto the stage keys (the dump holds
     production's), and a second boot. Docker keeps the stack running, as on production.
     The boot writes the instance's smoke state under `HOME`, which the release's rolling boot

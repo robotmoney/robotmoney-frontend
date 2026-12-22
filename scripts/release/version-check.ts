@@ -44,6 +44,8 @@ export interface VersionCheckContext {
    * without one.
    */
   readonly receiptDir?: string;
+  /** The step's own arguments (process.argv after the script), for a check with a flag of its own (v0.14.0 house-seats --sessions). */
+  readonly args?: readonly string[];
   /** Opens the proven read-only session once, on first use. */
   db(): Promise<ReadOnlySession>;
   /** `GET <origin><path>`: the status and body, never a throw for a non-2xx. */
@@ -75,7 +77,7 @@ export function validCheckName(name: string): boolean {
   return /^[a-z0-9]+(-[a-z0-9]+)*$/.test(name);
 }
 
-export function makeContext(opts: { release: string; instance: string; origin: string; runTs: string; commit?: string; host?: string; receiptDir?: string }): VersionCheckContext & { close(): Promise<void> } {
+export function makeContext(opts: { release: string; instance: string; origin: string; runTs: string; commit?: string; host?: string; receiptDir?: string; args?: readonly string[] }): VersionCheckContext & { close(): Promise<void> } {
   let session: Promise<ReadOnlySession> | undefined;
   let project: string | undefined;
   let remote: WebHost | undefined;
@@ -137,7 +139,7 @@ async function main(): Promise<number> {
   const mod = (await import(`./version-checks/${release}/${name}.ts`)) as { default: VersionCheck };
   const commit = flag("--commit");
   const host = flag("--host");
-  const ctx = makeContext({ release, instance, origin, runTs, receiptDir, ...(commit ? { commit } : {}), ...(host ? { host } : {}) });
+  const ctx = makeContext({ release, instance, origin, runTs, receiptDir, args: process.argv.slice(2), ...(commit ? { commit } : {}), ...(host ? { host } : {}) });
   let result: VersionCheckResult;
   try {
     result = await mod.default(ctx);

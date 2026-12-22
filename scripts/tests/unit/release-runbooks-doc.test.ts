@@ -14,7 +14,9 @@
 //     and the production go's operator line is the report's sign-off (issue 1860).
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { parseStep } from "../../release/runbook.ts";
 
 const root = join(import.meta.dir, "..", "..", "..");
 const policy = readFileSync(join(root, "docs", "technical", "release-runbooks.md"), "utf8");
@@ -118,5 +120,45 @@ describe("the owner's go is the only human step (issue 1860)", () => {
 
   test("§4.9: the production go's operator line is the production report's sign-off", () => {
     expect(flat(section(policy, /^### 4\.9\. Production report/))).toContain("The production go's operator line is the production report's sign-off");
+  });
+});
+
+describe("the house seats runbook (issue 1918)", () => {
+  const doc = readFileSync(join(root, "docs", "runbooks", "house-seats.md"), "utf8");
+  const block = /```yaml house-seats-steps\n([\s\S]*?)```/.exec(doc);
+  const entries = (block ? Bun.YAML.parse(block[1]!) : []) as Record<string, unknown>[];
+
+  test("every step entry parses under parseStep, the check step is onlyFor stage, and the credential step is gated on the entries' absence", () => {
+    expect(entries.length).toBe(3);
+    for (const raw of entries) {
+      const parsed = parseStep(raw, "house-seats.md");
+      expect("errors" in parsed ? parsed.errors : [], String(raw.id)).toEqual([]);
+    }
+    const byId = Object.fromEntries(entries.map((e) => [String(e.id), e]));
+    expect(byId["Q48-house-seats"]!.onlyFor).toBe("stage");
+    expect(byId["Q48-house-seats"]!.notBefore).toEqual({ afterStep: "Q23-ready", hours: 72 });
+    expect(String(byId["Q18d-house-seats-credentials"]!.gateAbsent)).toContain("house-seats.seated");
+    expect(readFileSync(join(root, "scripts", "release", "credentials-init.ts"), "utf8")).toContain('HOUSE_SEATS_MARKER = "house-seats.seated"');
+    for (const raw of entries) expect(raw.added).toBe("v0.14.0");
+  });
+
+  test("it documents provisioning twelve entries, single-seat rotation and setting caps from the receipt", () => {
+    const f = flat(doc);
+    expect(f).toContain("## 1. Provision the twelve entries");
+    expect(f).toContain("## 2. Rotate one seat without touching another");
+    expect(f).toContain("## 3. Set the caps from the measured run");
+    for (const fact of ["--seat-file", "version-check-house-seats.json", "suggested daily cap", "suggested take timeout", "rebind-members", "house-seats.seated"]) expect(f, fact).toContain(fact);
+  });
+
+  test("every command and flag it names exists in the script it cites", () => {
+    const cmds = [...doc.matchAll(/^\s*bun (scripts\/[\w./-]+\.ts)([^\n]*)$/gm)].map((m) => ({ script: m[1]!, args: m[2]! }));
+    expect(cmds.length).toBeGreaterThanOrEqual(3);
+    for (const { script, args } of cmds) {
+      expect(existsSync(join(root, script)), script).toBe(true);
+      const src = readFileSync(join(root, script), "utf8");
+      for (const flagName of args.match(/--[a-z][a-z-]*/g) ?? []) expect(src, `${script} ${flagName}`).toContain(flagName);
+    }
+    expect(readFileSync(join(root, "scripts", "prod-init.ts"), "utf8")).toContain("rebind-members");
+    expect(existsSync(join(root, "scripts", "release", "version-checks", "v0.14.0", "house-seats.ts"))).toBe(true);
   });
 });
