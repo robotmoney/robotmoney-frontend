@@ -67,7 +67,8 @@ describe("frontend/package.json declares an API range that admits this tree's co
     // Issue 1921: a still-collecting session's take and memo read sealed to all but their author; the served site renders the sealed shape, so it accepts 0.5.27 and the API before it.
     // Issue 1913: the take usage record, the judgement usage additions, the seat's usageToday and the admin seat activity are additive within 0.5.x, so the served site accepts 0.5.28 and the API before it.
     // Issue 1914: the take's optional signed `profile` (schema 2.2) and the served take's `profile` are additive within 0.5.x, so the served site accepts 0.5.29 and the API before it.
-    expect(version).toBe("0.5.29");
+    // Issue 1917: SWARM_ROSTER_CAP rises from 20 to 32 (an additive value change; the site reads the cap from the members route), so the served site accepts 0.5.30 and the API before it.
+    expect(version).toBe("0.5.30");
     for (const v of ["0.5.14", "0.5.15"]) expect(apiVersionInRange(v, range), v).toBe(true);
   });
 
