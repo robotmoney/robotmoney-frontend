@@ -288,7 +288,7 @@ describe("a harness run with the egress proxy stopped", () => {
     };
   }
 
-  async function runWithApiRecorded(cfg: ParticipantConfig) {
+  async function runWithApiRecorded(cfg: ParticipantConfig, item = work) {
     const realFetch = globalThis.fetch;
     const apiCalls: string[] = [];
     globalThis.fetch = (async (input: any, init?: any) => {
@@ -298,7 +298,7 @@ describe("a harness run with the egress proxy stopped", () => {
       return new Response(JSON.stringify({ ok: false, error: "stub api" }), { status: 503 });
     }) as typeof fetch;
     try {
-      return { outcome: await runTake(cfg, work), apiCalls };
+      return { outcome: await runTake(cfg, item), apiCalls };
     } finally {
       globalThis.fetch = realFetch;
     }
@@ -330,7 +330,9 @@ describe("a harness run with the egress proxy stopped", () => {
     const deadPort = await listen(dead);
     await new Promise((r) => dead.close(r));
     const { root, skills, bin } = dirs();
-    const { outcome, apiCalls } = await runWithApiRecorded(seatConfig(root, skills, bin, `http://127.0.0.1:${deadPort}`));
+    const { outcome, apiCalls } = await runWithApiRecorded(seatConfig(root, skills, bin, `http://127.0.0.1:${deadPort}`), { ...work, windowClosesAt: new Date(Date.now() + 3_000).toISOString() });
+    // It gets no harness slot (issue 1974), so the run does not even start.
+    expect(outcome.reason).toContain("no harness slot");
     expect(outcome.submission).toBeNull();
     expect(outcome.oneShot).not.toBe("ok");
     expect(apiCalls).toEqual([]);
@@ -378,7 +380,13 @@ describe("the pinned OpenCode with models.dev refused", () => {
     box = mkdtempSync(join(tmpdir(), "rm-real-opencode-"));
     const dockerfile = readFileSync(join(import.meta.dir, "..", "..", "..", "backend", "Dockerfile"), "utf8");
     const arg = (name: string) => new RegExp(`^ARG ${name}=(\\S+)$`, "m").exec(dockerfile)![1]!;
-    const res = await fetch(`https://github.com/anomalyco/opencode/releases/download/v${arg("OPENCODE_VERSION")}/opencode-linux-x64.tar.gz`);
+    const archive = `https://github.com/anomalyco/opencode/releases/download/v${arg("OPENCODE_VERSION")}/opencode-linux-x64.tar.gz`;
+    // GitHub answers a 503 now and then: ask three times.
+    let res = await fetch(archive);
+    for (let i = 0; i < 2 && res.status >= 500; i += 1) {
+      await Bun.sleep(5_000);
+      res = await fetch(archive);
+    }
     if (!res.ok) throw new Error(`the pinned OpenCode release did not download: HTTP ${res.status}`);
     const bytes = new Uint8Array(await res.arrayBuffer());
     expect(new Bun.CryptoHasher("sha256").update(bytes).digest("hex")).toBe(arg("OPENCODE_LINUX_X64_SHA256"));
