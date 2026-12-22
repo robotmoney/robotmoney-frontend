@@ -1,15 +1,26 @@
-// v0.14.0 version check `house-seats` (issue 1918, D103, D104; scripts/release/version-checks/v0.14.0/house-seats.ts).
-// Its logic is a pure function of an Observation, tested here with CONSTRUCTED TEST DATA: the take payload is
+// The v0.14.0 version checks (scripts/release/version-checks/v0.14.0/) and the runbook that runs four of them.
+//
+// `house-seats` (issue 1918, D103, D104) comes first. Its logic is a pure function of an Observation, tested here with CONSTRUCTED TEST DATA: the take payload is
 // scripts/tests/fixtures/house-take/constructed-draft.json (labelled constructed, not model output), the usage records
 // are built by hand from the fields the participant records, and the receipt is the contract's own 1.1 fixture. No model
 // service runs. That a real model fills these records, and that three real daily sessions pass, is the release's stage
 // run (issue 1912), not this file. Each requirement has a passing case and a red control that names the seat and the date.
+// Then the four checks of the runbook (issue 1961), each on fixtures with a passing case and a red control, and the
+// runbook's added steps, their order, rendered commands, scope, notes and recovery.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveAgentModel } from "../../lib/model-registry.ts";
+import { HOUSE_SEATS_MARKER } from "../../release/credentials-init.ts";
+import { loadReleaseRunbook, parseReleaseRunbook, releaseRunbookPath, type RunbookStep } from "../../release/runbook.ts";
+import { renderStep, templateValues } from "../../release/steps.ts";
+import { loadTarget } from "../../release/target.ts";
 import type { VersionCheckContext } from "../../release/version-check.ts";
+import apiContract, { apiContractProblems, expectedContract } from "../../release/version-checks/v0.14.0/api-contract.ts";
+import { pollReceipts, SESSIONS, type ReceiptRow } from "../../release/version-checks/v0.14.0/consensus-receipts.ts";
+import { checkSeries, GAP_AFTER, producerFredSeries } from "../../release/version-checks/v0.14.0/fred-series.ts";
+import houseRoster, { HOUSE_SEATS } from "../../release/version-checks/v0.14.0/house-roster.ts";
 import houseSeats, {
   DEFAULT_SESSIONS, PREDATING, decide, readBrief, receiptProblems, recheckOf, sessionsAsked, sizing, usageProblems, viewProblems,
   type JudgementObs, type Observation, type SessionObs, type TakeObs,
@@ -278,5 +289,224 @@ describe("the check reads only and decides on what it read", () => {
     }
     expect(queries.length).toBeGreaterThan(0);
     for (const q of queries) expect(q.trim()).toMatch(/^SELECT/i);
+  });
+});
+
+// ── the runbook's own checks (issue 1961) ──
+const SHA = "a".repeat(40);
+const dbOf = (rows: (text: string) => unknown[]) => ({ target: "fixture", close: async () => {}, query: async <T>(text: string) => { expect(text.trim()).toMatch(/^SELECT/i); return rows(text) as T[]; } });
+
+describe("api-contract", () => {
+  const ctxOf = (body: unknown, status = 200, commit = SHA) => ({ commit, http: async () => ({ status, text: typeof body === "string" ? body : JSON.stringify(body) }) }) as unknown as VersionCheckContext;
+  test("passes for contract/package.json's version at the release commit", async () => {
+    expect(expectedContract()).toBe(read("contract/package.json").version);
+    expect((await apiContract(ctxOf({ api: expectedContract(), commit: SHA }))).problems).toEqual([]);
+  });
+  test("red: another contract, another commit, a non-200, a body that is not JSON", async () => {
+    expect((await apiContract(ctxOf({ api: "0.5.26", commit: SHA }))).problems).toEqual([`/api/version reports api 0.5.26, this release's contract is ${expectedContract()}`]);
+    expect((await apiContract(ctxOf({ api: expectedContract(), commit: "b".repeat(40) }))).problems.join()).toContain(`not the release commit ${SHA}`);
+    expect(apiContractProblems({ status: 503, text: "" }, "1.0.0", SHA).problems.join()).toContain("503");
+    expect((await apiContract(ctxOf("x"))).problems.join()).toContain("not JSON");
+  });
+});
+
+describe("house-roster", () => {
+  type Row = { id: string; handle: string; role: string; status: string; inHouse: boolean; boundKeys: number };
+  const ROWS: Row[] = HOUSE_SEATS.map((s) => ({ id: s.id, handle: s.handle, role: s.role, status: "active", inHouse: true, boundKeys: 1 }));
+  const PS = HOUSE_SEATS.map((s) => [s.handle, s.role === "judge" ? "judge" : "agent", "running"]);
+  const run = async (rows: Row[] = ROWS, ps: string[][] = PS, code = 0) => houseRoster({
+    db: async () => dbOf(() => rows), project: () => "rm_smoke_stack_fixture",
+    docker: (args: readonly string[]) => { expect(args).toContain("label=com.docker.compose.project=rm_smoke_stack_fixture"); return { code, stdout: ps.map((l) => `${l.join("\t")}\n`).join(""), stderr: "" }; },
+  } as unknown as VersionCheckContext);
+  const row = (handle: string, over: Partial<Row>) => ROWS.map((r) => (r.handle === handle ? { ...r, ...over } : r));
+
+  test("its seats are the twelve migration 0151 inserts", () => {
+    const sql = readFileSync(join(root, "backend", "migrations", "0151_house_analysts_and_persona_judges.sql"), "utf8");
+    const seats = JSON.parse(sql.split("$json$")[1]!) as { handle: string; id: string; role: string }[];
+    expect(HOUSE_SEATS.map((s) => ({ ...s }))).toEqual(seats.map(({ handle, id, role }) => ({ handle, id, role: role as "member" | "judge" })));
+    expect(HOUSE_SEATS).toHaveLength(12);
+  });
+  test("passes with twelve active in-house seats, bound keys and running containers", async () => {
+    expect((await run()).problems).toEqual([]);
+  });
+  test("red: a missing row, an unbound key, a stopped, restarting or absent container each name the seat", async () => {
+    expect((await run(ROWS.filter((r) => r.handle !== "ballast"))).problems).toEqual(["ballast: swarm_members has no row for the seat"]);
+    expect((await run(row("ironoak", { boundKeys: 0 }))).problems).toEqual(["ironoak: no active bound key; run prod-init rebind-members, then boot"]);
+    for (const state of ["exited", "restarting"]) expect((await run(ROWS, PS.map((l) => (l[0] === "touchstone" ? ["touchstone", "judge", state] : l)))).problems).toEqual([`touchstone: its container is ${state}, not running`]);
+    expect((await run(ROWS, PS.filter((l) => l[0] !== "hardcap"))).problems).toEqual(["hardcap: no agent container exists"]);
+  });
+  test("red: an inactive member, one not in-house, and Docker that cannot be asked", async () => {
+    expect((await run(row("evenfold", { status: "inactive" }))).problems).toEqual(["evenfold: the member is inactive, not active"]);
+    expect((await run(row("evenfold", { inHouse: false }))).problems).toEqual(["evenfold: the member is not in-house"]);
+    await expect(run(ROWS, PS, 1)).rejects.toThrow("docker ps failed");
+  });
+});
+
+describe("consensus-receipts", () => {
+  const AT = "2026-12-10T00:20:31Z";
+  const ROWS: ReceiptRow[] = SESSIONS.map((s) => ({ id: `${s}-0000-4000-8000-000000000000`, publishedAt: AT, createdAt: AT }));
+  const edit = (prefix: string, over: Partial<ReceiptRow>) => ROWS.map((r) => (r.id.startsWith(prefix) ? { ...r, ...over } : r));
+  /** Polls over a list of answers, the last one repeating, with no real wait. */
+  const poll = async (answers: ReceiptRow[][]) => {
+    let reads = 0;
+    const slept: number[] = [];
+    const r = await pollReceipts(dbOf(() => answers[Math.min(reads++, answers.length - 1)]!), 30_000, 10_000, async (ms) => { slept.push(ms); });
+    return { ...r, reads, slept };
+  };
+
+  test("names the five sessions of issue 1938, and passes on the first read when each receipt carries published_at", async () => {
+    expect([...SESSIONS]).toEqual(["ef458289", "ab80e498", "c866b2e9", "e3218999", "fff0a2fd"]);
+    const r = await poll([ROWS]);
+    expect([r.problems, r.reads, r.slept]).toEqual([[], 1, []]);
+  });
+  test("a receipt the background sweep writes late passes on a later read", async () => {
+    const r = await poll([edit("fff0a2fd", { createdAt: null }), ROWS]);
+    expect([r.problems, r.reads]).toEqual([[], 2]);
+  });
+  test("red: a missing receipt, another time and a missing session each name the session, once the cap is spent", async () => {
+    const missing = await poll([edit("ab80e498", { createdAt: null })]);
+    expect(missing.problems).toEqual(["session ab80e498: no consensus receipt"]);
+    expect(missing.slept).toEqual([10_000, 10_000, 10_000]);
+    expect((await poll([edit("c866b2e9", { createdAt: "2026-12-10T00:20:32Z" })])).problems).toEqual([`session c866b2e9: the receipt's created_at is 2026-12-10T00:20:32Z, not the session's published_at ${AT}`]);
+    expect((await poll([ROWS.slice(1)])).problems).toEqual(["session ef458289: the database holds no such session"]);
+  });
+});
+
+describe("fred-series", () => {
+  const SERVED = [GAP_AFTER, "2026-12-21", "2026-12-22"];
+  const stored = (skip?: { key: string; date: string }) => dbOf(() => producerFredSeries().flatMap((s) => SERVED.slice(1).map((date) => ({ key: s.storageKey, date }))).filter((r) => r.key !== skip?.key || r.date !== skip.date));
+
+  test("its series are the twelve the producer reads", () => {
+    expect(producerFredSeries().map((s) => s.symbol).sort()).toEqual(["BAA10Y", "BAMLH0A0HYM2", "BOGZ1FL663067003Q", "DFII10", "DTB3", "DTWEXBGS", "GDP", "ICSA", "MTSDS133FMS", "T10Y2Y", "T5YIE", "UMCSENT"]);
+    // The two research series are named inline in the producer's source, with the T-bill beside them.
+    const src = readFileSync(join(root, "backend", "src", "analytics", "access", "data-source.ts"), "utf8");
+    const inline = [...src.matchAll(/acquire\("fred", ([^,]+), ([^,]+),/g)].map((m) => [m[1], m[2]]);
+    expect(inline).toEqual([['"research:MARGIN"', '"BOGZ1FL663067003Q"'], ['"research:CONF"', '"UMCSENT"'], ["W.tbill3m", "X.tbill3m.symbol"]]);
+    for (const [key, symbol] of inline.slice(0, 2)) expect(producerFredSeries()).toContainEqual({ symbol: JSON.parse(symbol!), storageKey: JSON.parse(key!) });
+  });
+  test("passes when every served date after 2026-12-18 is stored; that date itself and a series with no new date need no row", async () => {
+    expect((await checkSeries(stored(), async () => SERVED)).problems).toEqual([]);
+    expect((await checkSeries(dbOf(() => []), async () => [GAP_AFTER])).problems).toEqual([]);
+  });
+  test("red: a gap names the series and the date, and a series ALFRED does not answer fails by name", async () => {
+    expect((await checkSeries(stored({ key: "raw_indicator_history:HY_OAS", date: "2026-12-21" }), async () => SERVED)).problems).toEqual(["BAMLH0A0HYM2 (raw_indicator_history:HY_OAS): no stored row for 2026-12-21, which ALFRED serves"]);
+    const r = await checkSeries(stored(), async (s) => { if (s === "GDP") throw new Error("HTTP 403"); return SERVED; });
+    expect(r.problems).toEqual(["GDP (raw_indicator_history:US_GDP): ALFRED could not be read: HTTP 403"]);
+  });
+});
+
+describe("the v0.14.0 runbook", () => {
+  const rb = loadReleaseRunbook("v0.14.0");
+  const text = readFileSync(releaseRunbookPath("v0.14.0"), "utf8");
+  const targets = { stage: loadTarget(join(root, "scripts/release/targets/stage.json")), prod: loadTarget(join(root, "scripts/release/targets/prod.json")) };
+  const stepOf = (id: string) => rb.steps.find((s) => s.id === id)! as RunbookStep;
+  const remote = (id: string) => {
+    const target = id.startsWith("Q") ? targets.stage : targets.prod;
+    return renderStep(stepOf(id), target, templateValues(target, SHA, "20261223T000000Z")).remote;
+  };
+  const flat = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ");
+
+  test("kitchen-sink with web: release, and exactly these added steps", () => {
+    expect([rb.template, rb.web, rb.breaking]).toEqual(["kitchen-sink", "release", undefined]);
+    expect(rb.steps.filter((s) => s.added !== undefined).map((s) => s.id)).toEqual([
+      "Q08a-house-seat-file-copy", "Q08b-house-seat-file", "Q16a-csvb-install", "Q16b-server-image-build", "Q18d-house-seats-credentials", "Q21a-house-seats-rebind",
+      "Q34b-fred-series", "Q38-api-contract", "Q39-house-roster", "Q40-consensus-receipts",
+      "P03a-house-seat-file", "C03a-csvb-install", "C03b-server-image-build", "C06b-house-seats-credentials", "C09a-house-seats-rebind",
+      "C26-api-contract", "C27-house-roster", "C28-consensus-receipts",
+    ]);
+    expect(rb.steps.every((s) => s.added === undefined || s.added === "v0.14.0")).toBe(true);
+    // Stage only: the copy and the check that waits for a producer run. No house-seats step.
+    expect(rb.steps.filter((s) => s.added !== undefined && (s as RunbookStep & { stageOnly?: boolean }).stageOnly === true).map((s) => s.id)).toEqual(["Q08a-house-seat-file-copy", "Q34b-fred-series"]);
+    expect(rb.steps.some((s) => JSON.stringify(s.cmds).includes('"house-seats"'))).toBe(false);
+  });
+
+  test("the order on each target, with no step between the rebind and the rolling boot", () => {
+    const order = {
+      stage: ["Q03-stage-up", "Q06-checkout", "Q08a-house-seat-file-copy", "Q08b-house-seat-file", "Q16a-csvb-install", "Q16b-server-image-build", "Q18-migrate", "Q18d-house-seats-credentials", "Q21-tokens", "Q21a-house-seats-rebind", "Q22-rolling-boot", "Q23-ready", "Q34a-analytics-load", "Q34b-fred-series", "Q38-api-contract", "Q39-house-roster", "Q40-consensus-receipts"],
+      prod: ["P03a-house-seat-file", "C03a-csvb-install", "C03b-server-image-build", "C05-migrate", "C06b-house-seats-credentials", "C09-tokens", "C09a-house-seats-rebind", "C10-rolling-boot", "C11-ready", "C26-api-contract", "C27-house-roster", "C28-consensus-receipts"],
+    };
+    const ids = rb.steps.map((s) => s.id);
+    for (const list of Object.values(order)) {
+      expect(ids.filter((id) => list.includes(id))).toEqual(list);
+    }
+    expect(ids[ids.indexOf("Q21a-house-seats-rebind") + 1]).toBe("Q22-rolling-boot");
+    expect(ids[ids.indexOf("C09a-house-seats-rebind") + 1]).toBe("C10-rolling-boot");
+    // None of them starts early: up to the rolling boot each added step waits for every earlier one.
+    for (const s of rb.steps) if (s.added !== undefined && ids.indexOf(s.id) < ids.indexOf(s.phase === "qa" ? "Q23-ready" : "C11-ready")) expect(s.after, s.id).toBeUndefined();
+    expect(stepOf("Q34b-fred-series").after).toContain("Q34a-analytics-load");
+  });
+
+  test("the seat file: stage copies it from the login home at mode 600; both targets refuse a missing or empty one, production in the preflight", () => {
+    const { stage, prod } = targets;
+    expect(stage.capture.host).toBe(stage.host);
+    expect(remote("Q08a-house-seat-file-copy")).toContain(`install -D -m 600 ${stage.capture.home}/.config/robotmoney/house-seats.json ${stage.home}/.config/robotmoney/house-seats.json`);
+    expect(stepOf("P03a-house-seat-file").phase).toBe("preflight");
+    for (const [id, t] of [["Q08b-house-seat-file", stage], ["P03a-house-seat-file", prod]] as const) expect(remote(id)).toContain(`test -s ${t.home}/.config/robotmoney/house-seats.json`);
+    // The commands run as the step runs them: present passes, missing and empty fail.
+    const dir = mkdtempSync(join(tmpdir(), "seat-file-"));
+    const run = (name: string, content?: string) => {
+      const file = join(dir, name);
+      if (content !== undefined) writeFileSync(file, content);
+      return stepOf("P03a-house-seat-file").cmds.every((c) => Bun.spawnSync(c.map((a) => a.replace("{home}/.config/robotmoney/house-seats.json", file))).exitCode === 0);
+    };
+    expect([run("ok", "{}"), run("missing"), run("empty", "")]).toEqual([true, false, false]);
+  });
+
+  test("the credential step and the rebind have the same commands on both targets, each with that target's own instance and confirmed target", () => {
+    for (const [q, c] of [["Q18d-house-seats-credentials", "C06b-house-seats-credentials"], ["Q21a-house-seats-rebind", "C09a-house-seats-rebind"]] as const) {
+      expect(stepOf(q).cmds).toEqual(stepOf(c).cmds);
+      for (const [id, t] of [[q, targets.stage], [c, targets.prod]] as const) {
+        expect(remote(id)).toContain(`--instance ${t.instance} --confirm-target ${t.confirmTarget}`);
+        expect(remote(id)).toContain(`RM_ENV=${t.rmEnv}`);
+      }
+    }
+    expect(remote("C09a-house-seats-rebind")).toContain("scripts/prod-init.ts rebind-members");
+    for (const id of ["Q18d-house-seats-credentials", "C06b-house-seats-credentials"]) {
+      expect(stepOf(id).gateAbsent).toBe(`{home}/.config/robotmoney/${HOUSE_SEATS_MARKER}`);
+      // The runner fails a step whose required receipt is missing, and a gated-off step writes none.
+      expect(stepOf(id).receipts.map((r) => r.required)).toEqual([false]);
+    }
+  });
+
+  test("red control: without the production credential step the runbook is refused for a missing twin", () => {
+    const from = text.indexOf('  - id: "C06b-house-seats-credentials"');
+    const to = text.indexOf('  - id: "C07-env-rewrite"');
+    expect(from).toBeGreaterThan(0);
+    expect(() => parseReleaseRunbook(text, "v0.14.0")).not.toThrow();
+    expect(() => parseReleaseRunbook(text.slice(0, from) + text.slice(to), "v0.14.0")).toThrow("Q18d-house-seats-credentials has no production twin named house-seats-credentials");
+  });
+
+  test("every version check a step names is a file, and the scope maps the three migrations and every check", () => {
+    const names = rb.steps.filter((s) => s.added !== undefined && s.cmds[0]!.includes("--check")).map((s) => s.cmds[0]![s.cmds[0]!.indexOf("--check") + 1]!);
+    expect([...new Set(names)].sort()).toEqual(["api-contract", "consensus-receipts", "fred-series", "house-roster"]);
+    for (const n of names) expect(existsSync(join(root, "scripts/release/version-checks/v0.14.0", `${n}.ts`)), n).toBe(true);
+    for (const m of ["0149_swarm_judge_scores_and_weighted_consensus", "0150_house_seat_in_house_and_take_usage", "0151_house_analysts_and_persona_judges"]) {
+      expect(readFileSync(join(root, "backend/migrations", `${m}.sql`), "utf8")).toStartWith("-- compat: additive");
+      expect(rb.scope.filter((e) => e.what.includes(m)).length, m).toBe(1);
+      expect(rb.notes, m).toContain(m);
+    }
+    const ids = rb.steps.map((s) => s.id);
+    for (const e of rb.scope) expect(e.check !== undefined ? ids.includes(e.check) : (e.none ?? "").trim() !== "", String(e.pr)).toBe(true);
+    for (const id of ["Q34b-fred-series", "Q38-api-contract", "Q39-house-roster", "Q40-consensus-receipts"]) expect(rb.scope.some((e) => e.check === id), id).toBe(true);
+  });
+
+  test("notes: the cut list, the twin receipt, the older seats' model, and the two report commands as they run on production", () => {
+    const notes = flat(rb.notes);
+    expect(notes).toStartWith("Fill at the cut.");
+    const list = notes.slice(0, notes.indexOf("Identity."));
+    for (const item of ["tracking issue", "scope commit", "QA branch", "checkout folder", "web version", "twin receipt"]) expect(list, item).toContain(`- ${item}: (`);
+    expect(notes).toMatch(/Precondition of the stage go: the twin receipt\..*version-check-house-seats\.json/);
+    expect(notes).toMatch(/athena, noop-analyst and robot-money need no `model`.*edit `model` in that seat's entry of credential\.json before the rolling boot\. Add no `persona`/);
+    const { instance, publicOrigin } = targets.prod;
+    for (const check of ["house-seats --sessions 1", "fred-series"]) {
+      expect(notes).toContain(`RM_ENV=prod bun scripts/release/version-check.ts --release v0.14.0 --check ${check} --instance ${instance} --origin ${publicOrigin} --run <run-ts> --receipt-dir `);
+    }
+  });
+
+  test("recovery: a failed rebind, a failed seat, and the twelve entries removed before a rollback", () => {
+    const r = flat(rb.recovery);
+    expect(r).toMatch(/A failed rebind \(C09a-house-seats-rebind\): run it again\. It rotates every entry each time/);
+    expect(r).toContain("A failed seat is no reason to roll back.");
+    expect(r).toMatch(/A rollback to the v0\.13\.2 images: first remove the twelve house seat entries from credential\.json.*ignores `model` and `persona`.*open egress/);
   });
 });
