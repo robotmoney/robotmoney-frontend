@@ -683,7 +683,7 @@ describe("planParticipants — a roster role that disagrees with the database re
 });
 
 describe("issue 1913: an entry's optional seat settings — model, persona, dailyTokenCap, takeTimeoutMs", () => {
-  const seat = { model: "kimi/k2.7-code", persona: "athena", dailyTokenCap: 2_000_000, takeTimeoutMs: 900_000 };
+  const seat = { model: "kimi/k3", persona: "athena", dailyTokenCap: 2_000_000, takeTimeoutMs: 900_000 };
 
   test("an entry carrying all four parses, each value intact", () => {
     const text = JSON.stringify({ agents: { athena: { ...identity("athena"), ...seat } }, judges: { themis: { ...identity("themis"), model: "claude" } } });
@@ -701,7 +701,7 @@ describe("issue 1913: an entry's optional seat settings — model, persona, dail
   const malformed: Array<[string, unknown]> = [
     ["model", ""],
     ["model", 7],
-    ["model", "kimi/k2.7-code/extra"],
+    ["model", "kimi/k3/extra"],
     ["persona", ""],
     ["persona", "Athena Prime"],
     ["persona", ["athena"]],

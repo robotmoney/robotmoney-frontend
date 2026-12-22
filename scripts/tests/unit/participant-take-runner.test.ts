@@ -1194,7 +1194,7 @@ describe("issue 1913: the one-shot's env, the harness rule and the usage record"
       script,
       [
         `env > '${markers}/env'`,
-        `printf 'RM_TAKE_USAGE {"model":"kimi-k2.7-code","inputTokens":1200,"outputTokens":300,"totalTokens":1500,"toolCalls":${toolCalls}}\\n'`,
+        `printf 'RM_TAKE_USAGE {"model":"kimi-k3","inputTokens":1200,"outputTokens":300,"totalTokens":1500,"toolCalls":${toolCalls}}\\n'`,
         `printf 'RM_TAKE_DRAFT {"memberId":"%s","date":"%s","subjectId":"%s","stance":"neutral","confidence":0.5,"body":"a take"}\\n' "$RM_MEMBER_ID" "$RM_SESSION_DATE" "$RM_SUBJECT_ID"`,
         "",
       ].join("\n"),
@@ -1268,7 +1268,7 @@ describe("issue 1913: the one-shot's env, the harness rule and the usage record"
     const log = withFetchLog(api, ["http://api:8787/api/swarm/brief?session=s", "https://fred.stlouisfed.org/series/DGS10"]);
     const persona = { handle: "a1", version: 3 } as ParticipantConfig["persona"];
     const outcome = await runTake(
-      config({ workspaceRoot: root, harness: true, persona, inferenceWireId: "kimi-k2.7-code", egress: { url: "http://egress-proxy:3128", token: "seat-token-123456" }, takeCommand: reportingCommand(markers, 4) }),
+      config({ workspaceRoot: root, harness: true, persona, inferenceWireId: "kimi-k3", egress: { url: "http://egress-proxy:3128", token: "seat-token-123456" }, takeCommand: reportingCommand(markers, 4) }),
       work,
     );
     expect(outcome.submission).toBe("submitted");
@@ -1279,7 +1279,7 @@ describe("issue 1913: the one-shot's env, the harness rule and the usage record"
     // version and the run's fetch log.
     const sent = JSON.parse(api.submits[0]!) as { usage?: Record<string, unknown> };
     expect(sent.usage).toMatchObject({
-      model: "kimi-k2.7-code",
+      model: "kimi-k3",
       inputTokens: 1200,
       outputTokens: 300,
       totalTokens: 1500,

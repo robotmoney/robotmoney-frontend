@@ -74,7 +74,7 @@ function stubOpenCode(markers: string, opts: { toolCalls: number; draft?: Record
 }
 
 describe("the seat's OpenCode config", () => {
-  const config = buildHarnessConfig({ model: "kimi-k2.7-code", baseUrl: "https://opencode.ai/zen/v1" });
+  const config = buildHarnessConfig({ model: "kimi-k3", baseUrl: "https://opencode.ai/zen/v1" });
   const permission = config.permission as Record<string, string>;
 
   test("denies every web-fetch and web-search tool", () => {
@@ -93,7 +93,7 @@ describe("the seat's OpenCode config", () => {
   });
 
   test("runs the seat's model, on Zen's namespace", () => {
-    expect(config.model).toBe("opencode/kimi-k2.7-code");
+    expect(config.model).toBe("opencode/kimi-k3");
     expect(config.autoupdate).toBe(false);
   });
 });
@@ -135,7 +135,7 @@ describe("the seat's skills are mounted read-only", () => {
   test("each shipped persona judge gets its three skills read-only and no archive volume (issue 1959)", () => {
     const skills = skillsRoot();
     const seat = (name: string, model: string): RosterEntry => ({ ...entry(name, "judge"), credential: { ...entry(name, "judge").credential, model } });
-    const rendered = renderParticipantServices([seat("ledgerlaw", "kimi/k2.7-code"), seat("touchstone", "claude/sonnet-5")], options(skills));
+    const rendered = renderParticipantServices([seat("ledgerlaw", "kimi/k3"), seat("touchstone", "claude/sonnet-5-6")], options(skills));
     expect(rendered.refused).toEqual([]);
     for (const name of ["ledgerlaw", "touchstone"]) {
       const service = rendered.compose.services[`participant-judge-${name}`]!;
@@ -152,7 +152,7 @@ describe("runHarness and the take one-shot, on a stub model", () => {
   const baseEnv = (workspace: string, skills: string): Record<string, string> => ({
     RM_WORKSPACE: workspace,
     RM_PERSONA: "athena",
-    RM_INFERENCE_WIRE_ID: "kimi-k2.7-code",
+    RM_INFERENCE_WIRE_ID: "kimi-k3",
     RM_INFERENCE_KEY: "seat-key-0123456789",
     RM_INFERENCE_URL: "http://model.test/v1",
     RM_API_URL: "http://api:8787",
@@ -190,7 +190,7 @@ describe("runHarness and the take one-shot, on a stub model", () => {
     expect(r.code).toBe(3);
     expect(r.out).not.toContain("RM_TAKE_DRAFT");
     expect(r.err).toContain("no tool call");
-    expect(r.out).toContain('RM_TAKE_USAGE {"model":"kimi-k2.7-code","inputTokens":1200,"outputTokens":350,"totalTokens":1550,"costUsd":0.0015,"toolCalls":0}');
+    expect(r.out).toContain('RM_TAKE_USAGE {"model":"kimi-k3","inputTokens":1200,"outputTokens":350,"totalTokens":1550,"costUsd":0.0015,"toolCalls":0}');
   });
 
   test("a run that calls tools and writes a draft hands that draft on, with its tokens and tool calls", async () => {
@@ -206,7 +206,7 @@ describe("runHarness and the take one-shot, on a stub model", () => {
     // OpenCode ran in the workspace, on the seat's model, with JSON events.
     expect(readFileSync(join(markers, "cwd"), "utf8").trim()).toBe(workspace);
     const argv = readFileSync(join(markers, "argv"), "utf8").split("\n");
-    expect(argv.slice(0, 5)).toEqual(["run", "--model", "opencode/kimi-k2.7-code", "--format", "json"]);
+    expect(argv.slice(0, 5)).toEqual(["run", "--model", "opencode/kimi-k3", "--format", "json"]);
     expect(argv).not.toContain("--auto");
     // Its config is the seat config: web tools denied, no allow-all.
     const config = JSON.parse(readFileSync(join(markers, "config.json"), "utf8"));

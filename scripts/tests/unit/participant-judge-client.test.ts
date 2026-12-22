@@ -200,7 +200,7 @@ describe("the model is the one swarm_judge_config names, served with the request
   });
 
   test("by default (a participant container states no path) only the pinned model is allowed", async () => {
-    expect((await modelsAsked({ ...PENDING, model: "kimi-k3" }, {})).outcome).toMatchObject({ kind: "refused", reason: "model_disallowed" });
+    expect((await modelsAsked({ ...PENDING, model: "kimi-k2.5" }, {})).outcome).toMatchObject({ kind: "refused", reason: "model_disallowed" });
     expect((await modelsAsked({ ...PENDING, model: "deepseek-v4.1-flash" }, {})).outcome.kind).toBe("submitted");
   });
 });
@@ -687,7 +687,7 @@ describe("issue 1913: a judge seat's own model, its judge block and its usage re
   test("a judge entry with an eligible non-pinned model calls THAT model on the acceptance path and submits it as the model", async () => {
     const asked: string[] = [];
     const { calls, impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
-    const outcome = await judgeOne({ ...CONFIG, seatModel: "kimi-k2.7-code" }, PENDING, {
+    const outcome = await judgeOne({ ...CONFIG, seatModel: "kimi-k3" }, PENDING, {
       fetchImpl: impl,
       runJudgeImpl: async (run) => {
         asked.push(run.model);
@@ -695,21 +695,21 @@ describe("issue 1913: a judge seat's own model, its judge block and its usage re
       },
     });
     expect(outcome.kind).toBe("submitted");
-    expect(asked).toEqual(["kimi-k2.7-code"]);
-    expect((calls.find((c) => c.method === "POST")!.body as { model: string }).model).toBe("kimi-k2.7-code");
+    expect(asked).toEqual(["kimi-k3"]);
+    expect((calls.find((c) => c.method === "POST")!.body as { model: string }).model).toBe("kimi-k3");
   });
 
   test("a seat model not verified for tool calling is refused, even on the development path", async () => {
     const { impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
     for (const modelPath of [{}, { path: "development" as const }]) {
-      const outcome = await judgeOne({ ...CONFIG, seatModel: "kimi-k3" }, PENDING, { fetchImpl: impl, modelPath, runJudgeImpl: async () => ({ kind: "ok", body: ANSWER }) });
+      const outcome = await judgeOne({ ...CONFIG, seatModel: "kimi-k2.5" }, PENDING, { fetchImpl: impl, modelPath, runJudgeImpl: async () => ({ kind: "ok", body: ANSWER }) });
       expect(outcome).toMatchObject({ kind: "refused", reason: "model_disallowed" });
     }
   });
 
   test("a judge with no entry model is still refused anything but the pinned model on the acceptance path", async () => {
     const { impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
-    const outcome = await judgeOne(CONFIG, { ...PENDING, model: "kimi-k2.7-code" }, { fetchImpl: impl, runJudgeImpl: async () => ({ kind: "ok", body: ANSWER }) });
+    const outcome = await judgeOne(CONFIG, { ...PENDING, model: "kimi-k3" }, { fetchImpl: impl, runJudgeImpl: async () => ({ kind: "ok", body: ANSWER }) });
     expect(outcome).toMatchObject({ kind: "refused", reason: "model_disallowed" });
   });
 
@@ -749,7 +749,7 @@ describe("issue 1913: a judge seat's own model, its judge block and its usage re
       const { calls, impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
       const proxies: string[] = [];
       const outcome = await judgeOne(
-        { ...CONFIG, seatModel: "claude-sonnet-5", persona: persona("block"), skillsPath: "/skills", egress: { url: "http://egress-proxy:3128", token: "tok-0123456789" } },
+        { ...CONFIG, seatModel: "claude-sonnet-5-6", persona: persona("block"), skillsPath: "/skills", egress: { url: "http://egress-proxy:3128", token: "tok-0123456789" } },
         PENDING,
         {
           fetchImpl: impl,
@@ -761,7 +761,7 @@ describe("issue 1913: a judge seat's own model, its judge block and its usage re
       );
       expect(outcome.kind).toBe("submitted");
       const body = calls.find((c) => c.method === "POST")!.body as { model: string; usage: Record<string, unknown> };
-      expect(body.model).toBe("claude-sonnet-5");
+      expect(body.model).toBe("claude-sonnet-5-6");
       expect(body.usage).toMatchObject({ inputTokens: 2_000, outputTokens: 500, totalTokens: 2_500, toolCalls: 3, wallMs: 4_321, personaVersion: 2, fetchLog: ["http://api:8787/api/swarm/sessions/s-1/takes"] });
       // The log read was this run's own.
       expect(proxies[0]).toBe(`http://run-${fetchLogRuns[0]}:${egressRunToken("tok-0123456789", fetchLogRuns[0]!)}@egress-proxy:3128`);
@@ -817,7 +817,7 @@ describe("issue 1959: a persona judge's run has its scoring skill and the analys
 
         const { calls, impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
         const outcome = await judgeOne(
-          { ...CONFIG, timeoutMs: 60_000, seatModel: "kimi-k2.7-code", persona: loadPersona(handle), skillsPath: SKILLS },
+          { ...CONFIG, timeoutMs: 60_000, seatModel: "kimi-k3", persona: loadPersona(handle), skillsPath: SKILLS },
           PENDING,
           { fetchImpl: impl, runHarnessImpl: (options) => runHarness({ ...options, executable: bin }) },
         );

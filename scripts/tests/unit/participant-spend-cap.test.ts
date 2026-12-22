@@ -94,7 +94,7 @@ describe("the participant loop at the cap", () => {
     identity: { kty: "OKP", crv: "Ed25519", x: "x", d: "d" } as unknown as ParticipantConfig["identity"],
     modelKey: "key",
     inferenceUrl: "https://models.example/v1",
-    inferenceWireId: "kimi-k2.7-code",
+    inferenceWireId: "kimi-k3",
     takeCommand: ["true"],
     pollIntervalMs: 1_000,
     takeTimeoutMs: 60_000,
@@ -123,7 +123,7 @@ describe("the participant loop at the cap", () => {
       },
       runTake: async (_c, work): Promise<TakeOutcome> => {
         takes.push(`${work.date}:${work.sessionId}`);
-        return { sessionId: work.sessionId, oneShot: "ok", submission: "submitted", usage: { model: "kimi-k2.7-code", inputTokens: tokensPerTake, outputTokens: 0, totalTokens: tokensPerTake, toolCalls: 2, wallMs: 10 } } as TakeOutcome;
+        return { sessionId: work.sessionId, oneShot: "ok", submission: "submitted", usage: { model: "kimi-k3", inputTokens: tokensPerTake, outputTokens: 0, totalTokens: tokensPerTake, toolCalls: 2, wallMs: 10 } } as TakeOutcome;
       },
       sleep: async () => {
         waits += 1;

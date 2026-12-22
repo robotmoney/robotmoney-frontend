@@ -849,10 +849,10 @@ describe("issue 1913: a seat's persona, model, cap and skills decide its one-sho
     readParticipantConfig(env, { dockerSocketProbePaths: [], personaDir });
 
   test("a seat whose persona lists optimizers runs the agent harness, on its own model", () => {
-    const cfg = read({ ...ENV, RM_MEMBER_NAME: "a1", RM_PERSONA: "a1", AGENT_MODEL: "kimi/k2.7-code", RM_DAILY_TOKEN_CAP: "2000000", RM_SKILLS_PATH: skills() }, personas());
+    const cfg = read({ ...ENV, RM_MEMBER_NAME: "a1", RM_PERSONA: "a1", AGENT_MODEL: "kimi/k3", RM_DAILY_TOKEN_CAP: "2000000", RM_SKILLS_PATH: skills() }, personas());
     expect(cfg.harness).toBe(true);
     expect(cfg.takeCommand).toEqual([...HARNESS_COMMAND]);
-    expect(cfg.inferenceWireId).toBe("kimi-k2.7-code");
+    expect(cfg.inferenceWireId).toBe("kimi-k3");
     expect(cfg.dailyTokenCap).toBe(2_000_000);
     expect(cfg.persona?.handle).toBe("a1");
   });
@@ -873,7 +873,7 @@ describe("issue 1913: a seat's persona, model, cap and skills decide its one-sho
     expect(cfg.inferenceWireId).toBe("deepseek-v4.1-flash");
   });
 
-  const houseSeat = (over: Record<string, string>) => ({ ...ENV, RM_MEMBER_NAME: "a1", RM_PERSONA: "a1", RM_DAILY_TOKEN_CAP: "1000", RM_SKILLS_PATH: "", AGENT_MODEL: "kimi/k2.7-code", ...over });
+  const houseSeat = (over: Record<string, string>) => ({ ...ENV, RM_MEMBER_NAME: "a1", RM_PERSONA: "a1", RM_DAILY_TOKEN_CAP: "1000", RM_SKILLS_PATH: "", AGENT_MODEL: "kimi/k3", ...over });
   const badModels: Array<[string, RegExp]> = [
     ["nosuchfamily", /unknown/],
     ["kimi/k9", /unknown/],
@@ -900,11 +900,11 @@ describe("issue 1913: a seat's persona, model, cap and skills decide its one-sho
   test("a second, valid entry on the same host boots: the refusal is per container", () => {
     const dir = personas();
     expect(() => read(houseSeat({ AGENT_MODEL: "gpt/5.4", RM_SKILLS_PATH: skills() }), dir)).toThrow(SeatConfigError);
-    expect(read(houseSeat({ AGENT_MODEL: "claude/sonnet-5", RM_SKILLS_PATH: skills() }), dir).inferenceWireId).toBe("claude-sonnet-5");
+    expect(read(houseSeat({ AGENT_MODEL: "claude/sonnet-5-6", RM_SKILLS_PATH: skills() }), dir).inferenceWireId).toBe("claude-sonnet-5-6");
   });
 
   test("no family is refused by name: every verified model of every family boots", () => {
-    for (const model of ["deepseek", "kimi/k2.7-code", "claude/sonnet-5"]) {
+    for (const model of ["deepseek", "kimi/k3", "claude/sonnet-5-6"]) {
       expect(() => read(houseSeat({ AGENT_MODEL: model, RM_SKILLS_PATH: skills() }), personas())).not.toThrow();
     }
   });
@@ -946,7 +946,7 @@ describe("issue 1913: a seat's persona, model, cap and skills decide its one-sho
   };
   const judgeSeat = (handle: string, over: Record<string, string> = {}) => ({
     ...ENV, RM_PARTICIPANT_KIND: "judge", RM_TAKE_COMMAND: "", RM_JUDGE_BASE_URL: "https://models.example/v1",
-    RM_MEMBER_NAME: handle, RM_PERSONA: handle, RM_DAILY_TOKEN_CAP: "1000", AGENT_MODEL: "kimi/k2.7-code", ...over,
+    RM_MEMBER_NAME: handle, RM_PERSONA: handle, RM_DAILY_TOKEN_CAP: "1000", AGENT_MODEL: "kimi/k3", ...over,
   });
 
   for (const handle of ["ledgerlaw", "touchstone"]) {

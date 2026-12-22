@@ -42,8 +42,8 @@ export interface ModelFamily {
   /**
    * Training cutoff (YYYY-MM-DD) every member of the family is treated as having.
    * A session dated before it is refused (issue 1742). No provider's published
-   * cutoff is recorded here, so it is the date the family was first verified
-   * (2026-07-28), a safe upper bound. Kept in lockstep with MODEL_CUTOFF_DATES in
+   * cutoff is recorded here, so it is the date the registry first verified the
+   * family's newest member, a safe upper bound for all of them. Kept in lockstep with MODEL_CUTOFF_DATES in
    * backend/src/swarm/judge-model-policy.ts by judge-model-policy-matches-registry.test.ts.
    */
   cutoff: string;
@@ -60,9 +60,14 @@ export interface ModelFamily {
 }
 
 const VERIFIED_ON = "2026-07-28";
+/** claude-sonnet-5-6 first answered a request on this date, so the claude family's bound moved to it. */
+const CLAUDE_VERIFIED_ON = "2026-12-22";
 
 // Verified live against Zen on 2026-07-28 with a funded key: every id below
-// returned a real completion through the opencode CLI.
+// returned a real completion through the opencode CLI. The exception is
+// claude-sonnet-5-6, added 2026-12-22 (issue 1974). Removed on that date, because
+// Zen no longer serves them to the house key: kimi-k2.7-code and kimi-k2.6
+// ("Model is unavailable"), and claude-sonnet-5 (disabled in the workspace).
 export const MODEL_FAMILIES: Record<string, ModelFamily> = {
   deepseek: {
     default: "v4-flash",
@@ -73,18 +78,18 @@ export const MODEL_FAMILIES: Record<string, ModelFamily> = {
     note: "Repo default. Fast, cheap ($0.95/$4 per 1M), and — unlike the Claude family on Zen — it does NOT refuse the swarm-take persona.",
   },
   kimi: {
-    default: "k2.7-code",
-    models: { "k2.7-code": "kimi-k2.7-code", "k2.6": "kimi-k2.6", "k2.5": "kimi-k2.5", k3: "kimi-k3" },
+    default: "k3",
+    models: { k3: "kimi-k3", "k2.5": "kimi-k2.5" },
     cutoff: VERIFIED_ON,
-    toolCalling: ["k2.7-code"],
-    note: "Strongest verified agentic tool-use in the member-agent container; recovered unaided from a missing-binary exit 127.",
+    toolCalling: ["k3"],
+    note: "k3 replaced k2.7-code, which Zen stopped serving. The agentic tool-use once recorded here was measured on k2.7-code, not on k3.",
   },
   claude: {
-    default: "sonnet-5",
-    models: { "sonnet-5": "claude-sonnet-5", "haiku-4-5": "claude-haiku-4-5", "opus-5": "claude-opus-5", "fable-5": "claude-fable-5" },
-    cutoff: VERIFIED_ON,
-    toolCalling: ["sonnet-5"],
-    note: "CAUTION: Zen's Claude models carry an OpenCode coding-assistant framing that fights persona prompts — haiku-4-5 refused the swarm take outright, sonnet-5 went off-format. Fine for agentic/coding work, unreliable for persona authoring.",
+    default: "sonnet-5-6",
+    models: { "sonnet-5-6": "claude-sonnet-5-6", "haiku-4-5": "claude-haiku-4-5", "opus-5": "claude-opus-5", "fable-5": "claude-fable-5" },
+    cutoff: CLAUDE_VERIFIED_ON,
+    toolCalling: ["sonnet-5-6"],
+    note: "CAUTION: Zen's Claude models carry an OpenCode coding-assistant framing that fights persona prompts — haiku-4-5 refused the swarm take outright, the retired sonnet-5 went off-format. Fine for agentic/coding work, unreliable for persona authoring.",
   },
   gpt: {
     default: "5.4",

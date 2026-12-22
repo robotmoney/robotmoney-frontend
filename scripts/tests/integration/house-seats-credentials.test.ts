@@ -23,7 +23,7 @@ const HOST_KEY = "fake-host-model-key";
 const OLD_SEAT_KEY = "fake-old-seat-file-key";
 const ANALYSTS = ["evenfold", "steadyhand", "ballast", "emberline", "stillwater", "curvewright", "hardcap", "ironoak", "dripfeed", "blazewick"];
 const HOUSE = [...ANALYSTS, "ledgerlaw", "touchstone"];
-const MODELS = ["deepseek/v4-flash", "kimi/k2.7-code", "claude/sonnet-5"];
+const MODELS = ["deepseek/v4-flash", "kimi/k3", "claude/sonnet-5-6"];
 // Themis runs deepseek, so the persona judges run claude and kimi. Each seat's settings are its own.
 const SEATS: SeatFile = Object.fromEntries(HOUSE.map((h, i) => [h, {
   model: MODELS[h === "ledgerlaw" ? 2 : h === "touchstone" ? 1 : i < 4 ? 0 : i < 8 ? 1 : 2]!, persona: h, dailyTokenCap: 12_000_000 + i, takeTimeoutMs: 900_000 + i,

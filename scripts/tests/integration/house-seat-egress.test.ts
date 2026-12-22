@@ -275,7 +275,7 @@ describe("a harness run with the egress proxy stopped", () => {
       identity: { publicKeyB64: "x", privateJwk: { kty: "OKP", crv: "Ed25519", x: "x", d: "d" } } as unknown as ParticipantConfig["identity"],
       modelKey: "seat-key",
       inferenceUrl: "http://inference.test/v1",
-      inferenceWireId: "kimi-k2.7-code",
+      inferenceWireId: "kimi-k3",
       takeCommand: ["/usr/bin/env", `RM_HARNESS_BIN=${bin}`, "bun", "run", harnessScript],
       pollIntervalMs: 1_000,
       takeTimeoutMs: 60_000,

@@ -203,7 +203,7 @@ pre-seeded state. Which model it runs is resolved from the versioned registry in
 `scripts/lib/model-registry.ts` by the single `AGENT_MODEL` selector, billed to
 the environment's own `OPENCODE_API_KEY`; the repo default is
 `opencode/deepseek-v4.1-flash`. The **ids live in source**, so the environment
-carries a selector (`deepseek`, `kimi/k2.6`) and never a raw model id, and an
+carries a selector (`deepseek`, `kimi/k3`) and never a raw model id, and an
 unknown family or member **throws** rather than falling back — an eval can never
 quietly run a model other than the one it was asked for. The executable suite
 requires the single OpenCode credential and a funded registry selection; a

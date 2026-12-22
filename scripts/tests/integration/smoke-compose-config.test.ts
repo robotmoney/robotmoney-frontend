@@ -1700,7 +1700,7 @@ describe("house seats: seat settings, the egress network, skills, family spread 
     skills = skillsRoot();
     mixedFile = {
       agents: {
-        h1: houseEntry("h1", { persona: "h1", model: "kimi/k2.7-code", dailyTokenCap: 2_000_000, takeTimeoutMs: 900_000 }),
+        h1: houseEntry("h1", { persona: "h1", model: "kimi/k3", dailyTokenCap: 2_000_000, takeTimeoutMs: 900_000 }),
         athena: houseEntry("athena", { persona: "athena" }),
         "bad-model": houseEntry("bad-model", { persona: "athena", model: "gpt/5.4" }),
         "keyless-model": houseEntry("keyless-model", { persona: "athena", model: "opencode/big-pickle" }),
@@ -1708,14 +1708,14 @@ describe("house seats: seat settings, the egress network, skills, family spread 
         "unknown-model": houseEntry("unknown-model", { persona: "athena", model: "nosuchfamily" }),
         plain: credentialEntry("plain"),
       },
-      judges: { themis: houseEntry("themis", { persona: "themis", model: "claude/sonnet-5" }) },
+      judges: { themis: houseEntry("themis", { persona: "themis", model: "claude/sonnet-5-6" }) },
     };
     mixed = renderHouse(mixedFile, personas, skills);
   }, HOUSE_TIMEOUT_MS);
 
   test("each house seat's settings reach its env under the selection signal's own name", () => {
     const env = mixed.cfg.services["participant-agent-h1"]?.environment ?? {};
-    expect(env).toMatchObject({ AGENT_MODEL: "kimi/k2.7-code", RM_PERSONA: "h1", RM_DAILY_TOKEN_CAP: "2000000", RM_TAKE_TIMEOUT_MS: "900000", RM_SKILLS_PATH: "/skills" });
+    expect(env).toMatchObject({ AGENT_MODEL: "kimi/k3", RM_PERSONA: "h1", RM_DAILY_TOKEN_CAP: "2000000", RM_TAKE_TIMEOUT_MS: "900000", RM_SKILLS_PATH: "/skills" });
     expect(env.RM_EGRESS_URL).toBe("http://egress-proxy:3128");
     expect(env.HTTPS_PROXY).toMatch(/^http:\/\/participant:[0-9a-f]{40}@egress-proxy:3128$/);
     // Its runs start as the image's run user, never as the participant (run-as.ts).
@@ -1782,7 +1782,7 @@ describe("house seats: seat settings, the egress network, skills, family spread 
 
   test("no family is refused by name: a house seat on each verified family renders and boots", () => {
     const file: CredentialFile = {
-      agents: Object.fromEntries(["deepseek", "kimi/k2.7-code", "claude/sonnet-5"].map((model, i) => [`fam${i}`, houseEntry(`fam${i}`, { persona: "athena", model })])),
+      agents: Object.fromEntries(["deepseek", "kimi/k3", "claude/sonnet-5-6"].map((model, i) => [`fam${i}`, houseEntry(`fam${i}`, { persona: "athena", model })])),
       judges: {},
     };
     const { rendered, cfg } = renderHouse(file, personas, skills);
@@ -1793,9 +1793,9 @@ describe("house seats: seat settings, the egress network, skills, family spread 
   test("five house analysts on one family are not rendered and are named; the other entries render", () => {
     const agents: Record<string, CredentialEntry> = {};
     for (let i = 1; i <= 5; i++) agents[`ds${i}`] = houseEntry(`ds${i}`, { persona: "athena", model: "deepseek" });
-    agents.k1 = houseEntry("k1", { persona: "athena", model: "kimi/k2.7-code" });
+    agents.k1 = houseEntry("k1", { persona: "athena", model: "kimi/k3" });
     agents.plain = credentialEntry("plain");
-    const { rendered, cfg } = renderHouse({ agents, judges: { themis: houseEntry("themis", { persona: "themis", model: "claude/sonnet-5" }) } }, personas, skills);
+    const { rendered, cfg } = renderHouse({ agents, judges: { themis: houseEntry("themis", { persona: "themis", model: "claude/sonnet-5-6" }) } }, personas, skills);
     expect(rendered.refused.map((r) => r.name).sort()).toEqual(["ds1", "ds2", "ds3", "ds4", "ds5"]);
     for (const r of rendered.refused) expect(r.reason).toMatch(/5 house analysts run on the deepseek family; at most 4/);
     expect(refusedParticipantsMessage(rendered.refused)).toContain('agent "ds1"');
@@ -1830,9 +1830,9 @@ describe("house seats: seat settings, the egress network, skills, family spread 
 
   test("two of the house judges on one family are not rendered and are named; the judge on another family renders", () => {
     const judges = {
-      j1: houseEntry("j1", { persona: "j1", model: "kimi/k2.7-code" }),
-      j2: houseEntry("j2", { persona: "j2", model: "kimi/k2.7-code" }),
-      j3: houseEntry("j3", { persona: "j3", model: "claude/sonnet-5" }),
+      j1: houseEntry("j1", { persona: "j1", model: "kimi/k3" }),
+      j2: houseEntry("j2", { persona: "j2", model: "kimi/k3" }),
+      j3: houseEntry("j3", { persona: "j3", model: "claude/sonnet-5-6" }),
     };
     const { rendered, cfg } = renderHouse({ agents: {}, judges }, personas, skills);
     expect(rendered.refused.map((r) => `${r.kind}:${r.name}`).sort()).toEqual(["judge:j1", "judge:j2"]);

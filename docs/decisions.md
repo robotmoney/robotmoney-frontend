@@ -6801,7 +6801,7 @@ The stage load check (`Q34a-analytics-load`, `scripts/release/analytics-load-che
 
 1. **Forward statistics are display only.** Every forward correlation cell carries `n_eff = floor(n / horizon days)` beside `n`, because the forward windows overlap. No module under `packages/analyst-sdk/src/allocate` or `backend/src/swarm` imports `analyze/correlations.ts` or its backend shim. A unit test enforces it.
 2. **No model acts before its cutoff.** Opening a session or publishing a brief whose date is before the configured judge model's training cutoff fails with `SessionBeforeModelCutoffError`. A model with no declared cutoff is refused for any date before today. A session dated today passes.
-3. **Cutoff values.** Where a provider's cutoff is not recorded, the value is the date the registry first verified the model (2026-07-28), a safe upper bound.
+3. **Cutoff values.** Where a provider's cutoff is not recorded, the value is the date the registry first verified the newest member of the model's family (2026-07-28, and 2026-12-22 for the claude family), a safe upper bound.
 4. **Findings.** The brief and judge input fields are listed in `docs/technical/regime-engine.md` section 12. The fields not cut at the session date are findings, each fixed by its own issue.
 
 **Why.** A model asked to act as of a date before its cutoff already knows what happened next. Overlapping windows overstate the independent sample.

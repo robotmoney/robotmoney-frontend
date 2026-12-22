@@ -31,7 +31,7 @@ const read = (p: string) => JSON.parse(readFileSync(join(root, p), "utf8"));
 const DRAFT = read("scripts/tests/fixtures/house-take/constructed-draft.json").draft as Record<string, unknown>;
 const RECEIPT = read("contract/src/__fixtures__/consensus-receipt.valid-1.1.json");
 const model = (selector: string) => resolveAgentModel({ AGENT_MODEL: selector });
-const M = { deepseek: model("deepseek/v4-flash"), kimi: model("kimi/k2.7-code"), claude: model("claude/sonnet-5") };
+const M = { deepseek: model("deepseek/v4-flash"), kimi: model("kimi/k3"), claude: model("claude/sonnet-5-6") };
 const ANALYSTS = Array.from({ length: 10 }, (_, i) => `house-a${i + 1}`);
 const JUDGES = ["house-j1", "house-j2", "themis"];
 const DATES = ["2026-12-20", "2026-12-21", "2026-12-22"];

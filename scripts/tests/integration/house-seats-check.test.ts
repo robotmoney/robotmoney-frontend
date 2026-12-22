@@ -28,7 +28,7 @@ const root = join(import.meta.dir, "..", "..", "..");
 const read = (p: string) => JSON.parse(readFileSync(join(root, p), "utf8"));
 const DRAFT = read("scripts/tests/fixtures/house-take/constructed-draft.json").draft;
 const RECEIPT = read("contract/src/__fixtures__/consensus-receipt.valid-1.1.json");
-const M = { d: resolveAgentModel({ AGENT_MODEL: "deepseek/v4-flash" }), k: resolveAgentModel({ AGENT_MODEL: "kimi/k2.7-code" }), c: resolveAgentModel({ AGENT_MODEL: "claude/sonnet-5" }) };
+const M = { d: resolveAgentModel({ AGENT_MODEL: "deepseek/v4-flash" }), k: resolveAgentModel({ AGENT_MODEL: "kimi/k3" }), c: resolveAgentModel({ AGENT_MODEL: "claude/sonnet-5-6" }) };
 const ANALYSTS = Array.from({ length: 10 }, (_, i) => `house-a${i + 1}`);
 const DATES = ["2026-12-20", "2026-12-21", "2026-12-22"];
 const sid = (d: string) => `00000000-0000-4000-8000-${d.replaceAll("-", "").padStart(12, "0")}`;

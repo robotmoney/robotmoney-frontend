@@ -163,7 +163,7 @@ const HOUSE_ROWS: MemberRow[] = [
 ];
 const SIXTEEN: MemberRow[] = [...FOUR_ROWS, ...HOUSE_ROWS];
 // Registry models verified for tool calling: deepseek, kimi and claude. Four, four and two analysts; J1 on claude and J2 on kimi (Themis runs deepseek).
-const MODELS = ["deepseek/v4-flash", "kimi/k2.7-code", "claude/sonnet-5"];
+const MODELS = ["deepseek/v4-flash", "kimi/k3", "claude/sonnet-5-6"];
 const seatOf = (handle: string, model: string) => ({ model, persona: handle, dailyTokenCap: 3_000_000, takeTimeoutMs: 900_000 });
 const SEATS: SeatFile = Object.fromEntries([
   ...ANALYSTS.map((h, i) => [h, seatOf(h, MODELS[i < 4 ? 0 : i < 8 ? 1 : 2]!)]),
@@ -349,7 +349,7 @@ describe("red: the seat file refuses, and nothing is written", () => {
     expect(problemsOf(plan)).toContain("5 analysts run on one family (deepseek)");
   });
   test("two of J1, J2 and Themis on one family", () => {
-    expect(problemsOf(refuse(withSeat("house-j1", { model: "kimi/k2.7-code" })))).toContain("run on one family (kimi)");
+    expect(problemsOf(refuse(withSeat("house-j1", { model: "kimi/k3" })))).toContain("run on one family (kimi)");
     // Themis runs the registry default (deepseek): J2 on deepseek collides with it.
     expect(problemsOf(refuse(withSeat("house-j2", { model: "deepseek/v4-flash" })))).toContain("run on one family (deepseek)");
   });
