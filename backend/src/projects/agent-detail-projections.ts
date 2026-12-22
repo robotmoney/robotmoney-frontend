@@ -26,7 +26,8 @@
 // by the frontend view — both are their own separate, already-planned work
 // items (P1.6/P1.7), and per D10's "never render a button that does
 // nothing" precedent this issue does not stub either as a dead control.
-import { sql } from "../db/client.ts";
+import { sql, type DbHandle } from "../db/client.ts";
+import { oneAtATime } from "../db/pool-gate.ts";
 import { on, registerQuery } from "../db/registry.ts";
 import type { AgentDetail, AgentEvidence, AgentVaultSummary, AgentWalletSummary } from "@robotmoney/contract";
 
@@ -191,10 +192,10 @@ const WEEKS = 26;
 const FRESH_DAYS = 14;
 const STALE_DAYS = 60;
 
-export async function fetchAgentDetail(id: string): Promise<AgentDetail | null> {
+export async function fetchAgentDetail(id: string, db: DbHandle = sql): Promise<AgentDetail | null> {
   if (!UUID_RE.test(id)) return null;
 
-  const [agent] = await on(sql, detailAgent, detailProject)`
+  const [agent] = await on(db, detailAgent, detailProject)`
     SELECT a.id, a.name, a.protocol_standard, a.x402_score, a.x402_txn_count, a.x402_resources_count,
            a.x402_volume_usd, a.cumulative_revenue_usd, a.productivity_score, a.is_active,
            a.wallet_address, a.source_confidence, a.enriched_at, a.created_at, a.project_id,
@@ -208,16 +209,16 @@ export async function fetchAgentDetail(id: string): Promise<AgentDetail | null> 
   const cutoff30 = since(30);
   const cutoff182 = since(7 * WEEKS);
 
-  const [revenueRows, snapRows, wallets, vaults] = await Promise.all([
-    on(sql, detailRevenue)`SELECT revenue_date::text AS revenue_date, revenue_usd FROM agent_revenue_daily
+  const [revenueRows, snapRows, wallets, vaults] = await oneAtATime([
+    on(db, detailRevenue)`SELECT revenue_date::text AS revenue_date, revenue_usd FROM agent_revenue_daily
         WHERE agent_id = ${id} AND revenue_date >= ${cutoff30}`,
-    on(sql, detailSnapshots)`SELECT snapshot_date::text AS snapshot_date, x402_volume_usd FROM daily_agent_snapshots
+    on(db, detailSnapshots)`SELECT snapshot_date::text AS snapshot_date, x402_volume_usd FROM daily_agent_snapshots
         WHERE agent_id = ${id} AND snapshot_date >= ${cutoff182}`,
     agent.project_id
-      ? on(sql, detailWallets)`SELECT id, label, address, chain, balance_usd FROM tracked_wallets WHERE project_id = ${agent.project_id as string}`
+      ? on(db, detailWallets)`SELECT id, label, address, chain, balance_usd FROM tracked_wallets WHERE project_id = ${agent.project_id as string}`
       : Promise.resolve([] as Record<string, unknown>[]),
     agent.project_id
-      ? on(sql, detailVaults)`SELECT id, name, strategy_type, tvl_usd, yield_apy FROM agent_vaults WHERE project_id = ${agent.project_id as string}`
+      ? on(db, detailVaults)`SELECT id, name, strategy_type, tvl_usd, yield_apy FROM agent_vaults WHERE project_id = ${agent.project_id as string}`
       : Promise.resolve([] as Record<string, unknown>[]),
   ]);
 

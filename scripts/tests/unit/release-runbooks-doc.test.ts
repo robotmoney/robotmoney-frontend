@@ -16,6 +16,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { REHEARSAL_CREDENTIAL_FILE } from "../../release/credentials-init.ts";
 import { parseStep } from "../../release/runbook.ts";
 
 const root = join(import.meta.dir, "..", "..", "..");
@@ -128,15 +129,25 @@ describe("the house seats runbook (issue 1918)", () => {
   const block = /```yaml house-seats-steps\n([\s\S]*?)```/.exec(doc);
   const entries = (block ? Bun.YAML.parse(block[1]!) : []) as Record<string, unknown>[];
 
-  test("every step entry parses under parseStep, the check step is onlyFor stage, and the credential step is gated on the entries' absence", () => {
+  test("every step entry parses under parseStep, every step is onlyFor stage, the check reads the twin with no wait, and the credential step confirms its target", () => {
     expect(entries.length).toBe(3);
     for (const raw of entries) {
       const parsed = parseStep(raw, "house-seats.md");
       expect("errors" in parsed ? parsed.errors : [], String(raw.id)).toEqual([]);
     }
     const byId = Object.fromEntries(entries.map((e) => [String(e.id), e]));
+    const cmdOf = (id: string) => (byId[id]!.cmds as string[][])[0]!;
+    const check = cmdOf("Q48-house-seats");
     expect(byId["Q48-house-seats"]!.onlyFor).toBe("stage");
-    expect(byId["Q48-house-seats"]!.notBefore).toEqual({ afterStep: "Q23-ready", hours: 72 });
+    expect(byId["Q48-house-seats"]).not.toHaveProperty("notBefore");
+    expect(check).toContain("--twin");
+    expect(check).not.toContain("--origin");
+    // It grades the twin the runbook boots, never the stage target's own instance.
+    const instance = check[check.indexOf("--instance") + 1]!;
+    expect(instance).toBe("house_seats_twin");
+    expect(check[check.indexOf("--credentials") + 1]).toBe(`{home}/.local/state/robotmoney-smoke/${instance}/${REHEARSAL_CREDENTIAL_FILE}`);
+    const credentials = cmdOf("Q18d-house-seats-credentials");
+    expect(credentials.slice(credentials.indexOf("--confirm-target"))).toEqual(["--confirm-target", "{confirmTarget}"]);
     expect(String(byId["Q18d-house-seats-credentials"]!.gateAbsent)).toContain("house-seats.seated");
     expect(readFileSync(join(root, "scripts", "release", "credentials-init.ts"), "utf8")).toContain('HOUSE_SEATS_MARKER = "house-seats.seated"');
     for (const raw of entries) expect(raw.added).toBe("v0.14.0");
@@ -152,8 +163,21 @@ describe("the house seats runbook (issue 1918)", () => {
     const f = flat(doc);
     expect(f).toContain("## 1. Provision the twelve entries");
     expect(f).toContain("## 2. Rotate one seat without touching another");
-    expect(f).toContain("## 3. Set the caps from the measured run");
+    expect(f).toContain("## 3. Prove the seats and size the caps on a twin");
     for (const fact of ["--seat-file", "version-check-house-seats.json", "suggested daily cap", "suggested take timeout", "rebind-members", "house-seats.seated"]) expect(f, fact).toContain(fact);
+  });
+
+  test("it gives the twin order and the production command (issue 1960)", () => {
+    const twin = section(doc, /^## 3\. /);
+    const order = ["bun smoke --local dump --migrate ", "credentials-init.ts --twin ", "bun smoke --local dump --reuse --spoof-keys ", "bun run twin:accelerate ", "--check house-seats --instance house_seats_twin --twin --credentials "];
+    const at = order.map((c) => twin.indexOf(c));
+    for (const [i, c] of order.entries()) expect(at[i], c).toBeGreaterThan(i === 0 ? -1 : at[i - 1]!);
+    expect(twin).toContain('{ "agents": {}, "judges": {} }');
+    expect(section(doc, /^## 4\. Seat production/)).toMatch(/credentials-init\.ts --receipt-dir <dir> --seat-file \S+ --instance rm_prod --confirm-target <host:port\/database>/);
+    // The first caps cover every session of a day: the example allows more than three runs of 3 million tokens.
+    const cap = Number(/"dailyTokenCap": (\d+)/.exec(doc)![1]);
+    expect(cap).toBeGreaterThan(3 * 3_000_000);
+    expect(flat(twin)).toContain("The first caps cover the whole day");
   });
 
   test("it states the migration runs before seedLiveRoster", () => {

@@ -15,7 +15,8 @@
 //
 // `backend/src/api/routes/dashboards.ts` is the thin adapter exposing these
 // as GET /api/dashboards/{coins,vaults,wallets}/:id.
-import { sql } from "../db/client.ts";
+import { sql, type DbHandle } from "../db/client.ts";
+import { oneAtATime } from "../db/pool-gate.ts";
 import { on, registerQuery } from "../db/registry.ts";
 import {
   num,
@@ -220,10 +221,10 @@ const walletAgentByProject = registerQuery({
   },
 });
 
-export async function fetchCoinProfile(id: string): Promise<CoinProfile | null> {
+export async function fetchCoinProfile(id: string, db: DbHandle = sql): Promise<CoinProfile | null> {
   if (!UUID_RE.test(id)) return null;
 
-  const rows = await on(sql, coinRow)`
+  const rows = await on(db, coinRow)`
     SELECT id, project_id, name, ticker, chain, logo_url, contract_address,
            price_usd, percent_change_24h, market_cap, fdv, volume_24h, refreshed_at
     FROM lobster_coins WHERE id = ${id} AND is_active = true`;
@@ -231,12 +232,12 @@ export async function fetchCoinProfile(id: string): Promise<CoinProfile | null> 
   if (!c) return null;
 
   const projectId = c.project_id as string | null;
-  const [snaps, agentRows] = await Promise.all([
-    on(sql, coinHistory)`SELECT snapshot_date::text AS snapshot_date, price_usd, market_cap, volume_24h
+  const [snaps, agentRows] = await oneAtATime([
+    on(db, coinHistory)`SELECT snapshot_date::text AS snapshot_date, price_usd, market_cap, volume_24h
         FROM daily_coin_snapshots WHERE coin_id = ${id} AND snapshot_date >= ${since(365)}
         ORDER BY snapshot_date ASC`,
     projectId
-      ? on(sql, projectAgents)`SELECT id, name FROM openclaw_agents WHERE project_id = ${projectId} AND is_active = true ORDER BY name ASC`
+      ? on(db, projectAgents)`SELECT id, name FROM openclaw_agents WHERE project_id = ${projectId} AND is_active = true ORDER BY name ASC`
       : Promise.resolve([] as Record<string, unknown>[]),
   ]);
 
@@ -273,10 +274,10 @@ export async function fetchCoinProfile(id: string): Promise<CoinProfile | null> 
   };
 }
 
-export async function fetchVaultProfile(id: string): Promise<VaultProfile | null> {
+export async function fetchVaultProfile(id: string, db: DbHandle = sql): Promise<VaultProfile | null> {
   if (!UUID_RE.test(id)) return null;
 
-  const rows = await on(sql, vaultRow)`
+  const rows = await on(db, vaultRow)`
     SELECT id, project_id, name, protocol, strategy_type, chain, tvl_usd, yield_apy,
            data_source, vault_address, last_rebalance_at, refreshed_at, created_at
     FROM agent_vaults WHERE id = ${id} AND is_active = true`;
@@ -284,18 +285,18 @@ export async function fetchVaultProfile(id: string): Promise<VaultProfile | null
   if (!v) return null;
 
   const projectId = v.project_id as string | null;
-  const [snaps, agentRows, walletRows] = await Promise.all([
-    on(sql, vaultHistory)`SELECT snapshot_date::text AS snapshot_date, tvl_usd
+  const [snaps, agentRows, walletRows] = await oneAtATime([
+    on(db, vaultHistory)`SELECT snapshot_date::text AS snapshot_date, tvl_usd
         FROM daily_tvl_snapshots WHERE vault_id = ${id} AND snapshot_date >= ${since(365)}
         ORDER BY snapshot_date ASC`,
     // Best-effort "managing agent" (§5.12): agent_vaults carries no direct
     // agent FK, only project_id — same limitation list2-projections.ts
     // documents for its own best-effort agent<->wallet joins.
     projectId
-      ? on(sql, projectAgents)`SELECT id, name FROM openclaw_agents WHERE project_id = ${projectId} AND is_active = true ORDER BY name ASC`
+      ? on(db, projectAgents)`SELECT id, name FROM openclaw_agents WHERE project_id = ${projectId} AND is_active = true ORDER BY name ASC`
       : Promise.resolve([] as Record<string, unknown>[]),
     projectId
-      ? on(sql, vaultWallets)`SELECT id, label, address, chain, balance_usd FROM tracked_wallets WHERE project_id = ${projectId} AND is_active = true ORDER BY label ASC`
+      ? on(db, vaultWallets)`SELECT id, label, address, chain, balance_usd FROM tracked_wallets WHERE project_id = ${projectId} AND is_active = true ORDER BY label ASC`
       : Promise.resolve([] as Record<string, unknown>[]),
   ]);
 
@@ -343,10 +344,10 @@ export async function fetchVaultProfile(id: string): Promise<VaultProfile | null
   };
 }
 
-export async function fetchWalletProfile(id: string): Promise<WalletProfile | null> {
+export async function fetchWalletProfile(id: string, db: DbHandle = sql): Promise<WalletProfile | null> {
   if (!UUID_RE.test(id)) return null;
 
-  const rows = await on(sql, walletRow)`
+  const rows = await on(db, walletRow)`
     SELECT id, project_id, label, category, chain, balance_usd, address, last_tx_at, refreshed_at
     FROM tracked_wallets WHERE id = ${id} AND is_active = true`;
   const w = rows[0];
@@ -355,22 +356,22 @@ export async function fetchWalletProfile(id: string): Promise<WalletProfile | nu
   const address = (w.address as string | null) ?? null;
   const projectId = w.project_id as string | null;
 
-  const [snaps, snap30, addressAgentRows, projectAgentRows] = await Promise.all([
-    on(sql, walletHistory)`SELECT snapshot_date::text AS snapshot_date, total_balance_usd
+  const [snaps, snap30, addressAgentRows, projectAgentRows] = await oneAtATime([
+    on(db, walletHistory)`SELECT snapshot_date::text AS snapshot_date, total_balance_usd
         FROM daily_wallet_snapshots WHERE wallet_id = ${id} AND snapshot_date >= ${since(365)}
         ORDER BY snapshot_date ASC`,
-    on(sql, walletBalance30dAgo)`SELECT total_balance_usd FROM daily_wallet_snapshots
+    on(db, walletBalance30dAgo)`SELECT total_balance_usd FROM daily_wallet_snapshots
         WHERE wallet_id = ${id} AND snapshot_date <= ${since(30)}
         ORDER BY snapshot_date DESC LIMIT 1`,
     // Linked agent, §5.14: match by wallet_address first (same lowercased-
     // address join list2-projections.ts uses), else fall back to project_id.
     address
-      ? on(sql, walletAgentByAddress)`SELECT id, name FROM openclaw_agents
+      ? on(db, walletAgentByAddress)`SELECT id, name FROM openclaw_agents
             WHERE wallet_address IS NOT NULL AND lower(wallet_address) = lower(${address}) AND is_active = true
             ORDER BY name ASC LIMIT 1`
       : Promise.resolve([] as Record<string, unknown>[]),
     projectId
-      ? on(sql, walletAgentByProject)`SELECT id, name FROM openclaw_agents WHERE project_id = ${projectId} AND is_active = true ORDER BY name ASC LIMIT 1`
+      ? on(db, walletAgentByProject)`SELECT id, name FROM openclaw_agents WHERE project_id = ${projectId} AND is_active = true ORDER BY name ASC LIMIT 1`
       : Promise.resolve([] as Record<string, unknown>[]),
   ]);
 

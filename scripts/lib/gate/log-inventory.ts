@@ -58,7 +58,30 @@ export interface ClassificationRule {
   fixedIn?: string;
   /** known-issue only: still acceptable after the release, and why. */
   tolerateAfterRelease?: string;
+  /**
+   * external only (issue 1907): the rule holds only while this source has a
+   * succeeded acquisition in the last SOURCE_FETCH_MAX_AGE_HOURS. Without the
+   * check a rule on the failure line alone would hide a dead source.
+   */
+  sourceFetch?: SourceFetchId;
 }
+
+/** One source of the acquisition ledger, as `source_acquisitions` names it. */
+export interface SourceFetchId {
+  provider: string;
+  cacheIdentity: string;
+}
+
+/** A source's newest succeeded acquisition, as sourceFetchesSql reads it. */
+export interface SourceFetchRow {
+  provider: string;
+  cache_identity: string;
+  last_success: string;
+  age_hours: number;
+}
+
+/** Eight scheduled analytics runs, one every three hours. */
+export const SOURCE_FETCH_MAX_AGE_HOURS = 24;
 
 export interface ClassifiedGroup extends InventoryGroup {
   rule: ClassificationRule | null;
@@ -127,12 +150,24 @@ export function caddyAbortProjection(text: string): { text: string; id: string }
 /** A judge refusal's HTTP status, which normalisation turns into <n>: a 503 must not share a 429's group (issue 1890). */
 const JUDGE_REFUSAL_STATUS = /^\[judge:[^\]]+\] \{"kind":"refused",.*?"reason":"model_unavailable:(\d+)"/;
 
+/**
+ * A request-pool refusal (issue 1907). The `held by <route> x<n>, …;` after the gate says who held the pool, not what
+ * failed, so it is dropped before a rule reads the line. A route holds no space, so the list ends at its last `x<n>;`.
+ */
+const POOL_REFUSAL = /^(api error \(\d+ \S+\) db_saturated gate=request:)(?: held by \S+ x\d+(?:, \S+ x\d+)*;(?=\s|$))?/;
+
 /** PURE. The text a line is graded on, and its group key. */
 function graded(raw: string): { text: string; key: string } {
   const access = caddyAccessProjection(raw);
   if (access) return { text: access.text, key: `${normalizeLogLine(access.text)} [status ${access.status}]` };
   const abort = caddyAbortProjection(raw);
   if (abort) return { text: abort.text, key: `${normalizeLogLine(abort.text)} ${abort.id}` };
+  const refusal = POOL_REFUSAL.exec(raw.trim());
+  if (refusal) {
+    const rest = raw.trim().slice(refusal[0].length);
+    // The path stays as logged: normalising or cutting it could put two paths in one group.
+    return { text: refusal[1] + rest, key: `${refusal[1]} ${normalizeLogLine(rest)}` };
+  }
   const status = JUDGE_REFUSAL_STATUS.exec(raw.trim())?.[1];
   // The whole refusal: a long judge name would push the end of the provider's message past the cut.
   return { text: raw, key: status ? `${normalizeLogLine(raw, Infinity)} [status ${status}]` : normalizeLogLine(raw) };
@@ -178,6 +213,10 @@ export function validateRules(raw: unknown): ClassificationRule[] {
     if (rule.class === "known-issue" && !rule.issue) throw new Error(`${where}: a known-issue must name its issue`);
     if (rule.fixedIn !== undefined && !SEMVER.test(rule.fixedIn)) throw new Error(`${where}: fixedIn must be a plain semver version like "0.5.2", got "${rule.fixedIn}"`);
     if (rule.issue !== undefined && /^v?\d+\.\d+\.\d+/.test(rule.issue)) throw new Error(`${where}: issue names the issue, not a version; put the version in fixedIn`);
+    if (rule.sourceFetch !== undefined) {
+      if (rule.class !== "external") throw new Error(`${where}: sourceFetch is for an external rule`);
+      if (!rule.sourceFetch?.provider || !rule.sourceFetch.cacheIdentity) throw new Error(`${where}: sourceFetch needs a provider and a cacheIdentity`);
+    }
     return rule;
   });
 }
@@ -189,6 +228,36 @@ export function classify(groups: readonly InventoryGroup[], rules: readonly Clas
     const hit = compiled.find(({ m, s }) => (!s || s.test(g.source)) && (m.test(g.sample) || m.test(g.key)));
     return { ...g, rule: hit ? hit.r : null };
   });
+}
+
+/**
+ * PURE. The newest succeeded acquisition of each source, and its age by the
+ * database's clock. A newer failed acquisition does not count; a source that
+ * never succeeded has no row.
+ */
+export function sourceFetchesSql(sources: readonly SourceFetchId[]): string {
+  const lit = (v: string) => `'${v.replace(/'/g, "''")}'`;
+  return `SELECT a.provider, a.cache_identity, max(e.knowledge_time)::text AS last_success,
+            (extract(epoch FROM now() - max(e.knowledge_time)) / 3600)::float8 AS age_hours
+       FROM source_acquisitions a
+       JOIN source_acquisition_events e ON e.acquisition_id = a.id AND e.event_type = 'succeeded'
+      WHERE (a.provider, a.cache_identity) IN (${sources.map((s) => `(${lit(s.provider)}, ${lit(s.cacheIdentity)})`).join(", ")})
+      GROUP BY a.provider, a.cache_identity`;
+}
+
+/** The acquisitions the groups' rules depend on, read through `query`; no query when no such line was logged. */
+export function readSourceFetches(groups: readonly ClassifiedGroup[], query: (sql: string) => SourceFetchRow[]): SourceFetchRow[] {
+  const sources = groups.flatMap((g) => (g.rule?.sourceFetch ? [g.rule.sourceFetch] : []));
+  return sources.length ? query(sourceFetchesSql(sources)) : [];
+}
+
+/** PURE. Why a rule's source is not proven alive, or null when it fetched recently enough. */
+function sourceFetchProblem(source: SourceFetchId, fetches: readonly SourceFetchRow[]): string | null {
+  const name = `${source.provider} ${source.cacheIdentity}`;
+  const row = fetches.find((f) => f.provider === source.provider && f.cache_identity === source.cacheIdentity);
+  if (!row) return `source ${name} has no successful fetch on record`;
+  if (row.age_hours <= SOURCE_FETCH_MAX_AGE_HOURS) return null;
+  return `source ${name} last fetched successfully at ${row.last_success}, ${row.age_hours.toFixed(1)} h ago (limit ${SOURCE_FETCH_MAX_AGE_HOURS} h)`;
 }
 
 export type InventoryMode = "baseline" | "post-release";
@@ -207,6 +276,8 @@ export interface InventoryVerdict {
  * - A known-issue group is a warning in a baseline (the release is what fixes
  *   it) and a failure after the release, unless its rule tolerates it with a
  *   written reason.
+ * - An external group whose rule names a source (`sourceFetch`) fails, in every
+ *   mode, unless that source fetched successfully in the last 24 hours.
  */
 export function inventoryVerdict(
   groups: readonly ClassifiedGroup[],
@@ -219,6 +290,8 @@ export function inventoryVerdict(
    * the release (the twin gate's behaviour).
    */
   releaseTag?: string,
+  /** The rows readSourceFetches read. A rule that needs a source missing here fails. */
+  sourceFetches: readonly SourceFetchRow[] = [],
 ): InventoryVerdict {
   const failures: string[] = [];
   const warnings: string[] = [];
@@ -231,6 +304,10 @@ export function inventoryVerdict(
         failures.push(`unclassified error — ${where}`);
       } else warnings.push(`unclassified warning — ${where}`);
       continue;
+    }
+    if (g.rule.sourceFetch) {
+      const problem = sourceFetchProblem(g.rule.sourceFetch, sourceFetches);
+      if (problem) failures.push(`${problem} (${g.rule.id}) — ${where}`);
     }
     if (g.rule.class !== "known-issue") continue;
     const label = `known issue ${g.rule.id} (${g.rule.issue}${g.rule.fixedIn ? `, fixed in ${g.rule.fixedIn}` : ""})`;

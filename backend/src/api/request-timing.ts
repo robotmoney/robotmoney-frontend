@@ -14,6 +14,7 @@
 // pool_wait_ms (waiting for a database pool permit) and handler_ms (the rest). The gates add their waits to a
 // per-request accumulator (lib/request-waits.ts). scripts/release/analytics-load-check.ts parses this line.
 import { API_IDLE_TIMEOUT_SECONDS, API_SLOW_REQUEST_MS } from "../config.ts";
+import { routeLabel } from "./route-label.ts";
 import { withRequestWaits, type RequestWaits } from "../lib/request-waits.ts";
 
 export interface RequestTimingOptions {
@@ -34,7 +35,7 @@ export async function withRequestTiming(
   const now = opts.now ?? Date.now;
   const log = opts.log ?? console;
   const started = now();
-  const waits: RequestWaits = { limiterMs: 0, poolMs: 0 };
+  const waits: RequestWaits = { route: routeLabel(pathname), limiterMs: 0, poolMs: 0 };
   let status: number | string = "threw";
   try {
     const res = await withRequestWaits(waits, run);

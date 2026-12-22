@@ -40,7 +40,7 @@
 // spoof generation (§6.4), which is how `listRunningParticipants` finds them
 // again without any file of its own.
 import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { ROUTES } from "@robotmoney/contract";
@@ -488,6 +488,38 @@ export function writeParticipantFiles(rendered: RenderedParticipants, envDir: st
   writeFileSync(overlayPath, `${JSON.stringify(rendered.compose, null, 2)}\n`, { mode: 0o600 });
 }
 
+/** The timeouts a participant runs with when its entry names none (main.ts `takeTimeoutMs`, judge-client.ts `timeoutMs`). */
+const DEFAULT_TAKE_TIMEOUT_MS = 600_000;
+const DEFAULT_JUDGE_TIMEOUT_MS = 300_000;
+
+/** The largest take timeout, in ms, over the house seats of each kind; null when the overlay seats none of that kind. */
+export interface HouseSeatTimeouts {
+  readonly analystMs: number | null;
+  readonly judgeMs: number | null;
+}
+
+/**
+ * The house seats' take timeouts from an instance's rendered participants
+ * overlay (`writeParticipantFiles`), for `twin:accelerate`. A house seat is a
+ * participant on the house egress network. Only the `RM_TAKE_TIMEOUT_MS` line of
+ * its env file is read out: the file also holds the seat's keys. A seat with no
+ * such line runs its participant's default. No overlay means no house seat.
+ */
+export function houseSeatTimeouts(overlayPath: string): HouseSeatTimeouts {
+  if (!existsSync(overlayPath)) return { analystMs: null, judgeMs: null };
+  const { services } = JSON.parse(readFileSync(overlayPath, "utf8")) as RenderedParticipants["compose"];
+  const out: { analystMs: number | null; judgeMs: number | null } = { analystMs: null, judgeMs: null };
+  for (const service of Object.values(services)) {
+    if (service.labels[PARTICIPANT_LABEL] !== "1" || !service.networks?.includes(HOUSE_EGRESS_NETWORK)) continue;
+    const judge = service.labels[PARTICIPANT_KIND_LABEL] === "judge";
+    const line = service.env_file.map((f) => /^RM_TAKE_TIMEOUT_MS='(\d+)'$/m.exec(readFileSync(f, "utf8"))?.[1]).find((v) => v !== undefined);
+    const ms = line !== undefined ? Number(line) : judge ? DEFAULT_JUDGE_TIMEOUT_MS : DEFAULT_TAKE_TIMEOUT_MS;
+    if (judge) out.judgeMs = Math.max(out.judgeMs ?? 0, ms);
+    else out.analystMs = Math.max(out.analystMs ?? 0, ms);
+  }
+  return out;
+}
+
 /** How this module reaches Docker: an argv in, the exit code and output back. */
 export type DockerRun = (args: string[]) => { exitCode: number; stdout: string; stderr: string };
 
@@ -672,16 +704,21 @@ export function unseatedTwinMembers(
  * not name refuses the boot, naming them — the silent 2-of-7 twin of issue
  * #1152 becomes a loud one. Read from the public members list, like the
  * verify leg that caught it.
+ *
+ * An explicit empty roster (no agent and no judge) is an instruction to run no
+ * participant (§6.1), so it is accepted: the first boot of a house seat proof
+ * applies the migrations before a credential file can exist (issue 1960).
  */
 export async function assertTwinSeatsEveryActiveMember(
   apiUrl: string,
-  desiredAgentNames: readonly string[],
+  desired: readonly { kind: ParticipantKind; name: string }[],
   fetchImpl: typeof fetch = fetch,
 ): Promise<void> {
+  if (desired.length === 0) return;
   const res = await fetchImpl(`${apiUrl.replace(/\/+$/, "")}${ROUTES.swarm.members}`, { signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw new Error(`participants: ${ROUTES.swarm.members} answered HTTP ${res.status}; the twin cannot prove it seats every active member`);
   const body = (await res.json()) as { members?: { id: string; handle?: string | null; status: string; role?: string | null }[] };
-  const unseated = unseatedTwinMembers(body.members ?? [], desiredAgentNames);
+  const unseated = unseatedTwinMembers(body.members ?? [], desired.filter((d) => d.kind === "agent").map((d) => d.name));
   if (unseated.length > 0) {
     throw new Error(
       `participants: this twin leaves ${unseated.length} active member(s) unseated: ${unseated.join(", ")}. ` +
