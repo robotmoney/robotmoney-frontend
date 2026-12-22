@@ -112,8 +112,10 @@ judge), each with a persona that keeps today's numbers. They keep today's
 one-shot until their full persona is written.
 
 Every seat is added by a migration ([D66](../decisions.md#d66)): a
-`swarm_members` row and its key in `swarm_member_keys`, a manifest under
-`frontend/public/data/swarm/manifests/members/` and an avatar.
+`swarm_members` row, a manifest under
+`frontend/public/data/swarm/manifests/members/` and an avatar. The migration
+binds no key, because it cannot carry a host's key. Each host binds a seat's
+own key with `prod-init rebind-members`, which D66 names as credential setup.
 
 ## 4. Persona data
 
