@@ -47,7 +47,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SMOKE_SUBJECTS } from "./lib/smoke-mode.ts";
-import { classify, inventory, inventoryVerdict, renderInventory, validateRules, type ClassifiedGroup, type RawLine } from "./lib/gate/log-inventory.ts";
+import { classify, inventory, inventoryVerdict, readSourceFetches, renderInventory, validateRules, type ClassifiedGroup, type RawLine, type SourceFetchRow } from "./lib/gate/log-inventory.ts";
 import { containerLogs, dbQuery, projectContainers, sh, type ContainerState } from "./lib/gate/io.ts";
 import { DEFAULT_STUCK_AFTER_MIN, evaluateContainers, evaluateJudgeConfig, evaluateParticipants, evaluateSessions, type CheckRecord, type SessionRow } from "./lib/gate/grade.ts";
 import { resolveGateStack } from "./lib/gate/stack.ts";
@@ -432,7 +432,8 @@ async function main(): Promise<number> {
   const logScans: LogScan[] = sources.map(({ source, lines }) => scanLog(source, lines.map((l) => l.text), parsed.waive));
   const rules = validateRules(JSON.parse(readFileSync(CLASSIFICATIONS_PATH, "utf8")));
   const classified = classify(sources.flatMap(({ source, lines }) => inventory(source, lines)), rules);
-  const inv = inventoryVerdict(classified, "post-release", parsed.release);
+  const inv = inventoryVerdict(classified, "post-release", parsed.release,
+    readSourceFetches(classified, (q) => dbQuery<SourceFetchRow>(stack.api, q)));
   add("inventory", "Every distinct error in every log is classified (default deny), and no known issue this release fixes is still present",
     inv.failures,
     [`${classified.length} distinct message(s) across ${sources.length} source(s); ${inv.unclassifiedErrors} unclassified error(s)`,

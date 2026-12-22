@@ -47,7 +47,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SMOKE_SUBJECTS } from "./lib/smoke-mode.ts";
-import { classify, inventory, inventoryVerdict, renderInventory, validateRules, type ClassifiedGroup, type InventoryMode } from "./lib/gate/log-inventory.ts";
+import { classify, inventory, inventoryVerdict, readSourceFetches, renderInventory, validateRules, type ClassifiedGroup, type InventoryMode, type SourceFetchRow } from "./lib/gate/log-inventory.ts";
 import { containerLogs, dbQuery, projectContainers, sh, type ContainerState } from "./lib/gate/io.ts";
 import { DEFAULT_STUCK_AFTER_MIN, evaluateContainers, evaluateJudgeConfig, evaluateParticipants, evaluateSessions, logWindowStart, stackStartMs, type CheckRecord, type SessionRow } from "./lib/gate/grade.ts";
 import { resolveGateStack } from "./lib/gate/stack.ts";
@@ -289,7 +289,8 @@ async function main(): Promise<number> {
     : null;
   const sources = containers.map((c) => ({ source: c.name, lines: containerLogs(c.name, logWindowStart(c.name, since, apiListeningAt)) }));
   const classified: ClassifiedGroup[] = classify(sources.flatMap(({ source, lines }) => inventory(source, lines)), rules);
-  const inv = inventoryVerdict(classified, args.mode, args.mode === "post-release" ? args.release : undefined);
+  const inv = inventoryVerdict(classified, args.mode, args.mode === "post-release" ? args.release : undefined,
+    readSourceFetches(classified, (q) => dbQuery<SourceFetchRow>(api, q)));
   add("inventory", "Every distinct error in every log is classified (default deny)" + (args.mode === "post-release" ? ", and no known issue this release fixes is still present" : ""),
     inv.failures.length ? "FAIL" : inv.warnings.length ? "WARN" : "PASS",
     [...inv.failures, `${classified.length} distinct message(s) across ${sources.length} source(s); ${inv.unclassifiedErrors} unclassified error(s)`, ...inv.warnings.map((w) => `warn: ${w}`)]);
