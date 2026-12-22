@@ -7111,6 +7111,8 @@ Trade-offs (drafted by the agent, proposed):
 
 **Amendment (one shared model key, owner, 2026-12-22, issue 1974).** The owner decided exactly two things: "You need to refactor the code so that the house roster uses the same key" and "In that case let's use the key that's in the /.env file". So items 8 and 10 no longer give each seat a model key. The rules for the key's source and the trade-offs are in [D103](#d103), drafted by the agent, proposed.
 
+**Amendment (stage model spread, owner, 2026-12-22, issue 1974).** The owner said exactly two things: "the stage rehearsal cannot cost more than $5" and "for stage you can use the cheapest deepseek model for all roster members". The rest is drafted by the agent, proposed. The family limits of item 8 and of the spec's section 13 are waived on an explicit `RM_ENV=stage` and on a twin (`scripts/lib/family-rules.ts`). Production keeps them, and so does an unset or unknown `RM_ENV`. A tool that lets a broken limit through prints and records `familyRules: waived-on-stage`. Caps and timeouts measured on `deepseek/v4-flash` size only seats that run `deepseek/v4-flash`. A seat with no measured run on its own model does not go to production. The owner decides the production models.
+
 **Judge sandbox (owner, 2026-12-21, issue 1950).** A judge seat has the same sandbox and egress allowlist as an analyst. The proxy holds no judge-only rule. A judge's independence is enforced server-side.
 
 <a id="d105"></a>

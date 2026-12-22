@@ -278,6 +278,28 @@ describe("against a database enrolled production", () => {
     expect(hostFiles()).toEqual({ ...before, credential: null });
   }, 120_000);
 
+  test("a one-family seat file is seated on an explicit stage with the waiver in the receipt, and refused with RM_ENV unset and on production", async () => {
+    const one = join(op.home, "one-family.json");
+    writeFileSync(one, JSON.stringify(Object.fromEntries(Object.entries(SEATS).map(([h, s]) => [h, { ...s, model: "deepseek/v4-flash" }]))), { mode: 0o600 });
+    const seat = (args: readonly string[], env: Record<string, string>) => init(["--seat-file", one, ...args], env);
+    const before = hostFiles();
+    const prod = await seat(["--instance", "rm_prod", "--confirm-target", target()], PROD);
+    expect([prod.code, prod.screen.includes("10 analysts run on one family")]).toEqual([1, true]);
+    db.setIdentity("rehearsal");
+    try {
+      const unset = await seat(["--instance", "stage_target"], {});
+      expect([unset.code, unset.screen.includes("10 analysts run on one family")]).toEqual([1, true]);
+      expect(JSON.parse(unset.receipts).familyRules).toBe("applied");
+      expect(hostFiles()).toEqual(before);
+      const stage = await seat(["--instance", "stage_target"], { RM_ENV: "stage" });
+      expect(stage.code, stage.screen).toBe(0);
+      expect(stage.screen).toContain("familyRules: waived-on-stage");
+      expect(JSON.parse(stage.receipts).familyRules).toBe("waived-on-stage");
+    } finally {
+      db.setIdentity("production");
+    }
+  }, 120_000);
+
   test("a database enrolled rehearsal needs no confirmation, and one that is given must match", async () => {
     db.setIdentity("rehearsal");
     try {

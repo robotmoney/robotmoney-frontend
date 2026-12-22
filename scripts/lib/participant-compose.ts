@@ -104,6 +104,8 @@ export interface ParticipantRenderOptions {
   readonly skillsRoot?: string;
   /** Where persona files are read from. Default: scripts/agent/personas (personas.ts PERSONA_DIR). */
   readonly personaDir?: string;
+  /** A waiver of the family rules (family-rules.ts): given, a broken rule is written here and refuses no entry. */
+  readonly familyWaiver?: string[];
 }
 
 /** The egress proxy service every house seat reaches the network through (house swarm seats spec §5.3). */
@@ -309,7 +311,9 @@ export function renderParticipantServices(
   const services: Record<string, ParticipantService> = {};
   const envFiles: Record<string, string> = {};
   const index: Array<{ service: string; name: string; kind: ParticipantKind; generation?: string }> = [];
-  const refused = familySpreadRefusals(entries, options);
+  const spread = familySpreadRefusals(entries, options);
+  options.familyWaiver?.push(...new Set(spread.map((r) => r.reason)));
+  const refused = options.familyWaiver === undefined ? spread : [];
   const refusedKeys = new Set(refused.map((r) => `${r.kind}:${r.name}`));
   const houseSeats: RosterEntry[] = [];
   const archiveVolumes: Record<string, Record<string, never>> = {};

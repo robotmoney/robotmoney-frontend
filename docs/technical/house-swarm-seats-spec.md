@@ -543,6 +543,12 @@ refusal shows up as an absence on stage, not as a bad take. Spread: no more
 than four analysts on one family; J1, J2 and Themis on three different
 families. No keyless model.
 
+**Stage exception.** The spread is waived on an explicit `RM_ENV=stage` and on
+a twin, so a rehearsal may run every seat on one model. A production signal
+always wins, and an unset or unknown `RM_ENV` is no stage signal
+(`scripts/lib/family-rules.ts`). A tool that lets a broken rule through says
+`familyRules: waived-on-stage`. Every other model rule stays.
+
 **Code that blocks this.** On every deployed stack the judge model must equal
 `PINNED_JUDGE_MODEL`, `deepseek-v4.1-flash`
 (`backend/src/swarm/judge-model-policy.ts:46,124`, AC-MODEL-01). That pin
@@ -573,7 +579,10 @@ families.
   `judging_duration_seconds`, default 900
   (`backend/migrations/0090_subject_grid_columns.sql:82`), changed by
   migration if judges need longer.
-- A seat with no measured run does not go to production.
+- A seat with no measured run does not go to production. A run measures the
+  model it ran: a cap or timeout measured on `deepseek/v4-flash` sizes only a
+  seat that runs `deepseek/v4-flash`. A receipt with
+  `familyRules: waived-on-stage` proves no roster of mixed families.
 
 ## 15. Observability
 

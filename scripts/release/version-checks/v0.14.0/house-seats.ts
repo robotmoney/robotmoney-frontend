@@ -21,6 +21,7 @@
 //   6. in each session at least one analyst's recheck is agree or differ, not all not_rechecked;
 //   7. J1, J2 and Themis each have an on-time judgement in each session that scores every final take;
 //   8. J1, J2 and Themis ran on three different model families in every session, and no family ran more than four analysts;
+//      waived on a twin and on RM_ENV=stage (scripts/lib/family-rules.ts), never on production;
 //   9. each session's result is under reputation-weighted-v1, and its consensus receipt is schema 1.1, verifies, and
 //      recomputes (contract receiptSemanticErrors);
 //  10. every take and judgement of the twelve seats records its model, tokens and wall time;
@@ -28,13 +29,16 @@
 //
 // THE RECEIPT (`version-check-house-seats.json`) is the measured run: per seat and session the model, tokens, wall time,
 // tool calls, retries and recheck result, and per seat the largest run, the suggested daily cap (1.5 x the largest
-// run x sessions per day) and the suggested take timeout (1.5 x the largest wall time, in whole seconds).
+// run x sessions per day) and the suggested take timeout (1.5 x the largest wall time, in whole seconds). A cap and a
+// timeout size only a seat on the model that was measured. `familyRules` is `waived-on-stage` when requirement 8 was
+// broken and waived, with each break in `waivedFamilyRules`: such a receipt is no proof of a mixed production roster.
 //
 // Its logic is a pure function of an Observation, tested against constructed observations and recorded responses with
 // no model service (scripts/tests/unit/version-checks-v0140.test.ts). The real-inference proof is the release stage run.
 import { ROUTES, takeViewOf } from "@robotmoney/contract";
 import { receiptSemanticErrors } from "@robotmoney/contract/consensus-receipt";
 import { homeEnvFilePath, loadEnvFile } from "../../../lib/env-role.ts";
+import { familyRulesOutcome, familyWaiver, familyWaiverLine } from "../../../lib/family-rules.ts";
 import { familyOf } from "../../../lib/model-registry.ts";
 import { loadCredentialFile } from "../../../lib/swarm/credential-file.ts";
 import { defaultCredentialPath } from "../../credentials-init.ts";
@@ -106,6 +110,8 @@ export interface Observation {
   readonly credential: Readonly<Record<string, CredentialSeat>>;
   /** allocation_framework's bucket switch date, which selects the receipt's bucket list. */
   readonly frameworkAsOf: string;
+  /** A waiver of requirement 8 (family-rules.ts): given, a break is written here and is no problem. */
+  readonly familyWaiver?: string[];
 }
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -239,6 +245,7 @@ const familyName = (model: string | null): string | null => (model === null ? nu
 /** PURE. The decision over what was observed: every problem naming the seat and the session id, and the measured run. */
 export function decide(obs: Observation, asked: number): { problems: string[]; found: Record<string, unknown> } {
   const problems: string[] = [];
+  const familyBreaks = obs.familyWaiver ?? problems;
   const analysts = obs.seats.filter((s) => s.role === "analyst" && !(PREDATING as readonly string[]).includes(s.handle));
   const newJudges = obs.seats.filter((s) => s.role === "judge" && !(PREDATING as readonly string[]).includes(s.handle));
   const judges = obs.seats.filter((s) => s.role === "judge");
@@ -284,7 +291,7 @@ export function decide(obs: Observation, asked: number): { problems: string[]; f
       if (f !== null) families.set(f, [...(families.get(f) ?? []), a.handle]);
     }
     if (rechecks.length > 0 && !rechecks.some((r) => r === "agree" || r === "differ")) problems.push(`${where}: every analyst's recheck is not_rechecked or missing`);
-    for (const [f, handles] of families) if (handles.length > MAX_ANALYSTS_PER_FAMILY) problems.push(`${where}: ${handles.length} analysts ran on the ${f} family (${handles.join(", ")}); at most ${MAX_ANALYSTS_PER_FAMILY}`);
+    for (const [f, handles] of families) if (handles.length > MAX_ANALYSTS_PER_FAMILY) familyBreaks.push(`${where}: ${handles.length} analysts ran on the ${f} family (${handles.join(", ")}); at most ${MAX_ANALYSTS_PER_FAMILY}`);
 
     // Judges: an on-time judgement that scores every final take, and three different families.
     const finalHandles = [...byHandle.keys()].sort();
@@ -299,7 +306,7 @@ export function decide(obs: Observation, asked: number): { problems: string[]; f
       if (onTime.model !== null && f === null) problems.push(`${j.handle} ${at}: model ${onTime.model} is not in the registry, so its family is unknown`);
       if (f !== null) {
         const other = judgeFamily.get(f);
-        if (other !== undefined) problems.push(`${j.handle} ${at}: runs on the ${f} family, the same as ${other}; J1, J2 and Themis run on three different families`);
+        if (other !== undefined) familyBreaks.push(`${j.handle} ${at}: runs on the ${f} family, the same as ${other}; J1, J2 and Themis run on three different families`);
         else judgeFamily.set(f, j.handle);
       }
       if (newJudges.some((n) => n.handle === j.handle)) {
@@ -334,6 +341,8 @@ export function decide(obs: Observation, asked: number): { problems: string[]; f
       sessionsAsked: asked,
       sessionsFound: sessions.length,
       sessionsPerDay: SESSIONS_PER_DAY,
+      familyRules: familyRulesOutcome(obs.familyWaiver),
+      ...(obs.familyWaiver !== undefined && obs.familyWaiver.length > 0 ? { waivedFamilyRules: obs.familyWaiver } : {}),
       sessions: sessions.map((s) => ({ id: s.id, date: s.date, convenedAt: s.convenedAt, state: s.state })),
       newerNotGraded: obs.newer.map((s) => ({ id: s.id, date: s.date, convenedAt: s.convenedAt, state: s.state })),
       sessionsByDay: obs.sessionsByDay,
@@ -348,6 +357,12 @@ function hostCredentialPath(): string {
   const home = process.env.HOME ?? "/root";
   const configured = (loadEnvFile(homeEnvFilePath(home))?.RM_CREDENTIALS ?? "").trim();
   return configured !== "" ? configured : defaultCredentialPath(home);
+}
+
+/** The kind the database is enrolled as, `missing` with no table or row. */
+async function readIdentity(db: Pick<ReadOnlySession, "query">): Promise<string> {
+  const present = await db.query<{ present: boolean }>("SELECT to_regclass('public.deployment_identity') IS NOT NULL AS present");
+  return present[0]?.present ? ((await db.query<{ kind: string }>("SELECT kind FROM public.deployment_identity LIMIT 1"))[0]?.kind ?? "missing") : "missing";
 }
 
 /** The seats' own settings in a credential file: handle, model, cap and timeout, never a key or a bearer. */
@@ -437,6 +452,13 @@ export default (async (ctx) => {
     for (const [k, tokens] of sum) { const [handle, day] = k.split("|") as [string, string]; dayTokens.push({ handle, day, tokens }); }
   }
   const fw = await db.query<{ asof: string }>("SELECT COALESCE(bucket_switch_date, asof)::text AS asof FROM allocation_framework WHERE id = 1");
-  const obs: Observation = { seats, sessions, newer, sessionsByDay, dayTokens, credential: readCredentialSeats(ctx.credentialsPath ?? hostCredentialPath()), frameworkAsOf: fw[0]?.asof ?? "1970-01-01" };
-  return decide(obs, asked);
+  const waiver = familyWaiver({
+    rmEnv: [process.env.RM_ENV, loadEnvFile(homeEnvFilePath(process.env.HOME ?? "/root"))?.RM_ENV],
+    twin: (ctx.args ?? []).includes("--twin"), identity: await readIdentity(db), instance: ctx.instance,
+  });
+  const obs: Observation = { seats, sessions, newer, sessionsByDay, dayTokens, credential: readCredentialSeats(ctx.credentialsPath ?? hostCredentialPath()), frameworkAsOf: fw[0]?.asof ?? "1970-01-01", ...(waiver ? { familyWaiver: waiver } : {}) };
+  const result = decide(obs, asked);
+  const waived = familyWaiverLine(waiver);
+  if (waived !== null) console.log(`[house-seats] ${waived}`);
+  return result;
 }) satisfies VersionCheck;

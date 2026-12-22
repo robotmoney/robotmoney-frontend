@@ -59,10 +59,12 @@ function homeWithCredentials(): string {
 }
 
 /** The check's reads, answered from constructed rows. `stopped` seats file no take in the named session. */
-function ctxOf(stopped: { handle: string; date: string } | null): VersionCheckContext {
+function ctxOf(stopped: { handle: string; date: string } | null, over: { oneFamily?: boolean; args?: string[]; identity?: string } = {}): VersionCheckContext {
   const sessions = DATES.map((d) => ({ id: sid(d), date: d, state: "published", convened: `${d}T00:00:00.000000Z`, successor: null as string | null })).reverse();
   sessions.forEach((s, i) => { s.successor = sessions[i - 1]?.id ?? null; });
   const answer = (text: string): unknown[] => {
+    if (text.includes("to_regclass('public.deployment_identity')")) return [{ present: true }];
+    if (text.includes("FROM public.deployment_identity")) return [{ kind: over.identity ?? "rehearsal" }];
     if (text.includes("FROM swarm_members WHERE in_house")) {
       return [
         ...["athena", "noop-analyst", "robot-money"].map((h) => ({ id: memberId(h), handle: h, role: "member" })),
@@ -82,7 +84,7 @@ function ctxOf(stopped: { handle: string; date: string } | null): VersionCheckCo
       return ANALYSTS.filter((h) => !(stopped && stopped.handle === h && stopped.date === session)).map((handle, i) => ({
         handle, payload: DRAFT,
         usage: {
-          model: i < 4 ? M.d : i < 8 ? M.k : M.c, totalTokens: 700_000, wallMs: 240_000, toolCalls: 12, recheck: { result: "agree" }, gate: { result: "pass", retry: false },
+          model: over.oneFamily || i < 4 ? M.d : i < 8 ? M.k : M.c, totalTokens: 700_000, wallMs: 240_000, toolCalls: 12, recheck: { result: "agree" }, gate: { result: "pass", retry: false },
           fetchLog: [`https://stage.example/api/swarm/brief?session=${sid(session!)}`, "https://stage.example/api/dashboards/optimizers"],
         },
       }));
@@ -93,13 +95,13 @@ function ctxOf(stopped: { handle: string; date: string } | null): VersionCheckCo
       return ["10", "11", "12"].flatMap((judgement_id) => ANALYSTS.filter((h) => !(stopped && stopped.handle === h && stopped.date === session)).map((handle) => ({ judgement_id, handle })));
     }
     if (text.includes("judged_by_member_id")) {
-      return ["house-j1", "house-j2", "themis"].map((handle, k) => ({ id: String(10 + k), handle, model: judgeModel[handle], tokens: 400_000, wall: 120_000, tools: 4 }));
+      return ["house-j1", "house-j2", "themis"].map((handle, k) => ({ id: String(10 + k), handle, model: over.oneFamily ? M.d : judgeModel[handle], tokens: 400_000, wall: 120_000, tools: 4 }));
     }
     if (text.includes("FROM allocation_framework")) return [{ asof: "2026-12-01" }];
     throw new Error(`unanswered query: ${text.slice(0, 120)}`);
   };
   return {
-    release: "v0.14.0", instance: "stage_target", origin: "https://stage.example", runTs: "t", args: [],
+    release: "v0.14.0", instance: "stage_target", origin: "https://stage.example", runTs: "t", args: over.args ?? [],
     db: async () => ({ target: "fixture", close: async () => {}, query: async <T>(text: string) => answer(text) as T[] }),
     http: async (path: string) => {
       if (path.startsWith("/api/swarm/sessions/") && path.includes("/consensus-receipt")) return { status: 200, text: JSON.stringify({ receipt: RECEIPT, verified: true, schemaVersion: "1.1" }) };
@@ -108,13 +110,18 @@ function ctxOf(stopped: { handle: string; date: string } | null): VersionCheckCo
   } as unknown as VersionCheckContext;
 }
 
-async function run(ctx: VersionCheckContext) {
+async function run(ctx: VersionCheckContext, rmEnv?: string) {
   const saved = process.env.HOME;
+  const savedEnv = process.env.RM_ENV;
+  if (rmEnv === undefined) delete process.env.RM_ENV;
+  else process.env.RM_ENV = rmEnv;
   process.env.HOME = homeWithCredentials();
   try {
     return await houseSeats(ctx);
   } finally {
     process.env.HOME = saved;
+    if (savedEnv === undefined) delete process.env.RM_ENV;
+    else process.env.RM_ENV = savedEnv;
   }
 }
 
@@ -133,6 +140,23 @@ describe("house-seats against recorded-shape responses, with no model service", 
     const r = await run(ctxOf({ handle: "house-a7", date: "2026-12-21" }));
     expect(r.problems.length).toBeGreaterThan(0);
     expect(r.problems).toContain(`house-a7 ${sid("2026-12-21")} (2026-12-21): no accepted final take`);
+  });
+});
+
+describe("a one-family roster (issue 1974)", () => {
+  test("passes on a twin and on RM_ENV=stage, and the receipt records the waiver", async () => {
+    for (const [args, rmEnv] of [[["--twin"], undefined], [[], "stage"]] as const) {
+      const r = await run(ctxOf(null, { oneFamily: true, args: [...args] }), rmEnv);
+      expect(r.problems).toEqual([]);
+      expect(r.found.familyRules).toBe("waived-on-stage");
+    }
+  });
+  test("red: refused on production, with RM_ENV unset, and on a production database whatever RM_ENV says; no waiver is claimed", async () => {
+    for (const [args, rmEnv, identity] of [[[], "prod", "production"], [["--twin"], "prod", "rehearsal"], [[], undefined, "rehearsal"], [["--twin"], "stage", "production"]] as const) {
+      const r = await run(ctxOf(null, { oneFamily: true, args: [...args], identity }), rmEnv);
+      expect(r.problems.join("\n")).toContain("10 analysts ran on the deepseek family");
+      expect(r.found.familyRules).toBe("applied");
+    }
   });
 });
 

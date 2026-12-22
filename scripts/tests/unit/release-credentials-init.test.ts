@@ -10,6 +10,7 @@ import { join } from "node:path";
 import {
   IN_HOUSE_ROSTER, argumentProblems, UNBOUND_BEARER_PREFIX, buildCredentialFile, defaultCredentialPath, parseSeatFile, planInit, planTwin, productionRun, resolveRoster, rosterDifferences, type InitPlan, type MemberRow, type SeatFile,
 } from "../../release/credentials-init.ts";
+import { familyWaiver } from "../../lib/family-rules.ts";
 import { loadCredentialFile, parseCredentialFile, rosterEntries } from "../../lib/swarm/credential-file.ts";
 import { RELEASE_STEPS, stepIds } from "../../release/steps.ts";
 
@@ -352,6 +353,24 @@ describe("red: the seat file refuses, and nothing is written", () => {
     expect(problemsOf(refuse(withSeat("house-j1", { model: "kimi/k3" })))).toContain("run on one family (kimi)");
     // Themis runs the registry default (deepseek): J2 on deepseek collides with it.
     expect(problemsOf(refuse(withSeat("house-j2", { model: "deepseek/v4-flash" })))).toContain("run on one family (deepseek)");
+  });
+  test("a one-family roster passes on an explicit stage and on a twin, and is refused on production and with RM_ENV unset", () => {
+    const one: SeatFile = Object.fromEntries(Object.entries(SEATS).map(([h, s]) => [h, { ...s, model: "deepseek/v4-flash" }]));
+    const init = (rmEnv: string | undefined) => {
+      const waiver = familyWaiver({ rmEnv: [rmEnv] });
+      return { waiver, plan: planInit(seated({ seats: one, ...(waiver ? { familyWaiver: waiver } : {}) })) };
+    };
+    const stage = init("stage");
+    expect(stage.plan.action).toBe("write");
+    expect(stage.waiver!.join("\n")).toMatch(/10 analysts run on one family \(deepseek\)[\s\S]*J1, J2 and Themis/);
+    for (const env of ["prod", undefined]) expect(problemsOf(init(env).plan), String(env)).toContain("10 analysts run on one family (deepseek)");
+    const waiver = familyWaiver({ rmEnv: [undefined], twin: true });
+    expect(planTwin(SIXTEEN, one, MODEL_KEY, undefined, waiver)).toHaveProperty("file");
+    expect(waiver!.length).toBeGreaterThan(0);
+    expect(planTwin(SIXTEEN, one, MODEL_KEY)).toHaveProperty("problems");
+    // Every other seat rule stays under a waiver.
+    const bad = planInit(seated({ seats: { ...one, "house-a1": { ...one["house-a1"]!, model: "deepseek/v4-pro" } }, familyWaiver: [] }));
+    expect(problemsOf(bad)).toContain("house-a1: model is not eligible");
   });
   test("a bad cap, timeout or persona, and a file that is not an object", () => {
     expect(parseSeatFile(JSON.stringify({ evenfold: { ...seatOf("evenfold", MODELS[0]!), dailyTokenCap: 0 } }))).toEqual({ problems: ["evenfold: dailyTokenCap is not a positive integer"] });

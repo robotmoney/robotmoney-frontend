@@ -14,6 +14,7 @@ file the script reads and never copies.
 
 1. Choose each seat's model from the registry (`scripts/lib/model-registry.ts`): a model verified for tool calling
    (`toolCalling`), not keyless. At most four analysts share a family. J1, J2 and Themis run on three different families.
+   A stage host and a twin may break these two family rules (see below). Production may not.
 2. Write the seat file, mode 0600, one object per seat handle that the in-house source holds beyond the four:
 
    ```json
@@ -34,6 +35,14 @@ file the script reads and never copies.
    still has a `modelKey`, names an unknown, keyless or not tool-calling-verified model, omits a seat the database holds,
    puts five analysts on one family, or puts two of J1, J2 and Themis on one family. Its output names handles and field
    names only.
+
+   **The stage exception.** The two family rules are waived on an explicit `RM_ENV=stage` and on a twin, so a rehearsal can
+   run the whole roster on one cheap model, for example `deepseek/v4-flash`. The credential step, the boot and the
+   house-seats check share the exception. Each prints `familyRules: waived-on-stage` when it lets a broken rule through, and
+   both receipts record it. With `RM_ENV` unset and no twin, all three keep
+   the rules. Any production signal keeps them everywhere. Every other rule stays: tool calling, no keyless model, persona, cap
+   and timeout.
+
    A second run with the same seat file changes nothing.
 
    The shared key has one source for each case:
@@ -85,7 +94,8 @@ them all.
 ## 3. Prove the seats and size the caps on a twin
 
 A seat with no measured run does not go to production (spec section 14). The proof is three consecutive model portfolio
-sessions on the seats' own models (D104 item 8). They need not be three days. They run on a twin: a throwaway copy of
+sessions on the seats' own models (D104 item 8). A cap or a timeout measured on one model sizes only a seat that runs that
+model: a run on `deepseek/v4-flash` sizes no seat on another model. They need not be three days. They run on a twin: a throwaway copy of
 production on the stage host, with accelerated sessions. The stage target keeps production's epochs. Every session spends
 real inference credits.
 
@@ -150,10 +160,12 @@ date beside it.
 Its receipt, `version-check-house-seats.json`, holds per seat and session the model, tokens, wall time, tool calls, retries
 and recheck result, the number of sessions on each UTC day, and per seat the largest run, the suggested daily cap (1.5 times
 the largest run times one session a day, which is production's pace) and the suggested take timeout (1.5 times the largest
-wall time, in whole seconds).
+wall time, in whole seconds). `familyRules` is `waived-on-stage` when the run broke a family rule. Such a receipt is no
+proof of a production roster of mixed families, though it holds no problem.
 
-6. Copy each seat's suggested cap into `dailyTokenCap` and its timeout into `takeTimeoutMs`, in the stage host's seat file
-   and in production's. Do it before the stage run starts: the run copies the file from the login user's home into the
+6. Copy each seat's suggested cap into `dailyTokenCap` and its timeout into `takeTimeoutMs`, in the stage host's seat file.
+   Copy them into production's only for a seat that runs the measured model there. A production seat on another model needs
+   its own measured run first. Do it before the stage run starts: the run copies the file from the login user's home into the
    stage target's home. For a seat that is already seated, edit its entry in `credential.json` and boot the instance again
    (`bun run smoke --static-port --instance <name>`, with the target file's `bootEnv`). A container restart does not load
    the edit, because the boot renders each participant's settings from `credential.json`.
