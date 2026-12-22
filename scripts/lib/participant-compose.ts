@@ -390,10 +390,11 @@ export const MAX_ANALYSTS_PER_FAMILY = 4;
  * at most four analysts on one family, and the house judges (J1, J2 and Themis)
  * on pairwise different families. Every entry in a family that breaks a rule
  * is refused, named with the reason; every other entry renders. An entry whose
- * model does not resolve is left to its container, which refuses at boot.
+ * model does not resolve, or a harness entry with no model, is left to its
+ * container, which refuses at boot.
  * Families are the registry's; no family is refused by name.
  */
-export function familySpreadRefusals(entries: readonly RosterEntry[], options: Pick<ParticipantRenderOptions, "inference">): RefusedParticipant[] {
+export function familySpreadRefusals(entries: readonly RosterEntry[], options: Pick<ParticipantRenderOptions, "inference" | "personaDir">): RefusedParticipant[] {
   const familyOfEntry = (entry: RosterEntry): string | null => {
     if (entry.credential.model !== undefined) {
       try {
@@ -402,7 +403,8 @@ export function familySpreadRefusals(entries: readonly RosterEntry[], options: P
         return null;
       }
     }
-    // No entry model: an analyst runs the shared default, a judge the pinned judge model.
+    if (runsHarness(personaOf(entry, options.personaDir))) return null;
+    // No entry model on a one-shot seat: an analyst runs the shared default, a judge the pinned judge model.
     return familyOf(entry.kind === "agent" ? options.inference.wireId : PINNED_JUDGE_MODEL);
   };
   const byFamily = (kind: ParticipantKind): Map<string, RosterEntry[]> => {

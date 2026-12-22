@@ -839,7 +839,7 @@ describe("issue 1913: a seat's persona, model, cap and skills decide its one-sho
   }
   function skills(): string {
     const dir = tmp();
-    for (const skill of HARNESS_SKILLS.analyst) {
+    for (const skill of new Set([...HARNESS_SKILLS.analyst, ...HARNESS_SKILLS.judge])) {
       mkdirSync(join(dir, skill));
       writeFileSync(join(dir, skill, "SKILL.md"), "# skill\n");
     }
@@ -873,7 +873,7 @@ describe("issue 1913: a seat's persona, model, cap and skills decide its one-sho
     expect(cfg.inferenceWireId).toBe("deepseek-v4.1-flash");
   });
 
-  const houseSeat = (over: Record<string, string>) => ({ ...ENV, RM_MEMBER_NAME: "a1", RM_PERSONA: "a1", RM_DAILY_TOKEN_CAP: "1000", RM_SKILLS_PATH: "", ...over });
+  const houseSeat = (over: Record<string, string>) => ({ ...ENV, RM_MEMBER_NAME: "a1", RM_PERSONA: "a1", RM_DAILY_TOKEN_CAP: "1000", RM_SKILLS_PATH: "", AGENT_MODEL: "kimi/k2.7-code", ...over });
   const badModels: Array<[string, RegExp]> = [
     ["nosuchfamily", /unknown/],
     ["kimi/k9", /unknown/],
@@ -932,6 +932,63 @@ describe("issue 1913: a seat's persona, model, cap and skills decide its one-sho
     const cfg = readParticipantConfig({ ...athena, RM_RUN_UID: "10001", RM_RUN_GID: "10001" }, { dockerSocketProbePaths: [], personaDir: personas(), processUid: 0 });
     expect(cfg.runAs).toEqual({ uid: 10001, gid: 10001 });
     expect(cfg.egress).toEqual({ url: "http://egress-proxy:3128", token: "seat-token" });
+  });
+
+  const refusalOf = async (env: Record<string, string | undefined>, personaDir?: string): Promise<SeatConfigError> => {
+    const loops = { agent: async () => {}, judge: async () => {}, diagnose: async () => { throw new Error("refusal must come before the diagnostic"); } } as ParticipantLoops;
+    try {
+      await runParticipant(env, { loops, read: { dockerSocketProbePaths: [], ...(personaDir === undefined ? {} : { personaDir }) } });
+    } catch (e) {
+      if (e instanceof SeatConfigError) return e;
+      throw e;
+    }
+    throw new Error("the container booted");
+  };
+  const judgeSeat = (handle: string, over: Record<string, string> = {}) => ({
+    ...ENV, RM_PARTICIPANT_KIND: "judge", RM_TAKE_COMMAND: "", RM_JUDGE_BASE_URL: "https://models.example/v1",
+    RM_MEMBER_NAME: handle, RM_PERSONA: handle, RM_DAILY_TOKEN_CAP: "1000", AGENT_MODEL: "kimi/k2.7-code", ...over,
+  });
+
+  for (const handle of ["ledgerlaw", "touchstone"]) {
+    for (const skill of ["swarm-onboarding", "house-judge-scoring", "analyst-sdk"]) {
+      test(`${handle} with no ${skill} skill stops at boot naming the entry, the field and the skill (issue 1959)`, async () => {
+        const dir = skills();
+        expect(readParticipantConfig(judgeSeat(handle, { RM_SKILLS_PATH: dir }), { dockerSocketProbePaths: [] }).harness).toBe(true);
+        rmSync(join(dir, skill), { recursive: true });
+        const err = await refusalOf(judgeSeat(handle, { RM_SKILLS_PATH: dir }));
+        expect([err.entry, err.field]).toEqual([`judge "${handle}"`, "skills"]);
+        expect(err.message).toContain(`judge "${handle}": skills "${skill}" is missing`);
+      });
+    }
+  }
+
+  test("a harness analyst and a persona judge with no model stop at boot naming the entry and `model` (issue 1959)", async () => {
+    const analyst = await refusalOf(houseSeat({ AGENT_MODEL: "", RM_SKILLS_PATH: skills() }), personas());
+    expect([analyst.entry, analyst.field]).toEqual(['agent "a1"', "model"]);
+    expect(analyst.message).toContain('agent "a1": model is missing');
+    for (const handle of ["ledgerlaw", "touchstone"]) {
+      const judge = await refusalOf(judgeSeat(handle, { AGENT_MODEL: "", RM_SKILLS_PATH: skills() }));
+      expect([judge.entry, judge.field]).toEqual([`judge "${handle}"`, "model"]);
+    }
+  });
+
+  test("the four older seats boot with no model, off the harness, on today's take command and model source (issue 1959)", async () => {
+    for (const handle of ["athena", "noop-analyst", "robot-money"]) {
+      const cfg = readParticipantConfig({ ...ENV, RM_MEMBER_NAME: handle, RM_PERSONA: handle }, { dockerSocketProbePaths: [] });
+      expect({ handle, harness: cfg.harness, takeCommand: cfg.takeCommand, model: cfg.inferenceWireId, seatModel: cfg.seatModel })
+        .toEqual({ handle, harness: false, takeCommand: [...TAKE_COMMAND], model: ENV.RM_INFERENCE_WIRE_ID, seatModel: undefined });
+    }
+    const judged: JudgeClientConfig[] = [];
+    const loops: ParticipantLoops = {
+      agent: async () => {},
+      judge: async (c) => void judged.push(c),
+      diagnose: async () => ({ apiReachable: true, tokenValid: true, serverMemberId: ENV.RM_MEMBER_ID, identityMatchesRoster: true }),
+    };
+    await runParticipant({ ...judgeSeat("themis"), AGENT_MODEL: undefined, RM_DAILY_TOKEN_CAP: undefined }, { loops, spendCap: null, read: { dockerSocketProbePaths: [] } });
+    // No seat model: the judge runs the served swarm_judge_config.model.
+    expect(judged.length).toBe(1);
+    expect(judged[0]!.seatModel).toBeUndefined();
+    expect(judged[0]!.persona?.judgeBlock).toBeUndefined();
   });
 
   test("a missing persona file, a missing cap on a harness seat and a missing skill each stop the container by field", () => {

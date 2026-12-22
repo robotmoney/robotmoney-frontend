@@ -169,6 +169,24 @@ reputation, take weight and portfolio, so anyone can recompute the result.
 
 ## Testing honesty
 
-You may rerun an analyst's SDK numbers and its regime recheck with the same
-tools an analyst seat uses, to test what a take claims. You compute no
+You may rerun an analyst's SDK numbers to test what a take claims. A house judge
+seat finds the SDK at `./analyst-sdk` (skill `analyst-sdk`). You compute no
 portfolio number of your own.
+
+A judge seat has no archive copy: `$RM_ARCHIVE_PATH` is not set. So:
+
+- `bun run weighting` works, on a saved
+  `GET /api/dashboards/optimizers?include=backtests` answer. It tests a take's
+  optimizer mix.
+- `bun run fetch` works. It tests a figure a take cites from Yahoo or FRED.
+- `bun run regime` and `bun run backtest` need no copy themselves, but they read
+  an input file, and `bun run inputs`, which writes a run's input file, needs
+  the copy.
+- `bun run replay` needs the copy, so a judge seat cannot replay a regime
+  recheck yet. That you could not replay one is never a signal against a take.
+
+**Host-root citations.** `https://query2.finance.yahoo.com/` and
+`https://alfred.stlouisfed.org/` are the required form for a house analyst's
+Yahoo or FRED citation: the runner sees only the host of such a fetch and
+refuses a longer URL. A host-root citation of these two sources is not a fault
+by itself. Judge the claim: it should name the series and its dates.

@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { CONSENSUS_RULE_PLAIN, CONSENSUS_RULE_WEIGHTED } from "../../../contract/src/weighted-consensus.js";
 import { ROUTES } from "../../../contract/src/routes.js";
 import { HARNESS_SKILLS } from "../../agent/participant/agent-harness.ts";
+import { SDK_SOURCE_HOSTS } from "../../agent/participant/egress-proxy.ts";
+import { DEFAULT_PUBLIC_ORIGINS } from "../../agent/participant/final-gate.ts";
 import { JUDGE_SCORES_REQUIRED_FROM, MECHANICAL_FLAGS, SOUNDNESS_CAP, SOUNDNESS_FIGURE_NAMES } from "../../../backend/src/swarm/judge.ts";
 
 const repoRoot = join(import.meta.dir, "../../..");
@@ -163,6 +165,31 @@ describe("the house analyst skills name only what exists (issue 1914)", () => {
     for (const f of ["riskBudget", "ruleFollowing", "classMultipliers", "settingsChanges", "recheck", "optimizerParams", "limitPp", "reasoningWeights"]) expect(text).toContain(f);
     expect(text).toContain("ONE retry");
     expect(text).toMatch(/seat\s+is absent/);
+  });
+
+  for (const name of NAMES) {
+    test(`${name} states which citation passes: each source's host root, and the API's exact path and query (issue 1959)`, () => {
+      const text = SKILLS[name].replace(/\s+/g, " ");
+      for (const host of SDK_SOURCE_HOSTS) {
+        expect(text, `${name} states the root form for ${host}`).toContain(`\`https://${host}/\``);
+        // No other form for that host is stated.
+        expect(text.split(`https://${host}`).length).toBe(text.split(`\`https://${host}/\``).length);
+      }
+      expect(text).toMatch(/exactly `https:\/\/query2/);
+      expect(text).toContain("the series and its dates");
+      for (const origin of DEFAULT_PUBLIC_ORIGINS) expect(text).toContain(`\`${origin}\` plus the exact path and query you requested from \`$RM_API_URL\``);
+      expect(text).toMatch(/`\$RM_ARCHIVE_PATH`,?( is| which is)? not a fetch/);
+    });
+  }
+
+  test("the judge skill: a host-root citation is no fault by itself, and a judge seat has no archive copy (issue 1959)", () => {
+    const text = SCORING_SKILL.replace(/\s+/g, " ");
+    for (const host of SDK_SOURCE_HOSTS) expect(text).toContain(`\`https://${host}/\``);
+    expect(text).toContain("A host-root citation of these two sources is not a fault by itself");
+    expect(text).toContain("A judge seat has no archive copy");
+    expect(text).toContain("cannot replay a regime recheck yet");
+    for (const m of SCORING_SKILL.matchAll(/bun run ([a-z:-]+)/g)) expect(SDK_PKG.scripts).toHaveProperty(m[1]!);
+    expect(HARNESS_SKILLS.judge).toEqual(["swarm-onboarding", "house-judge-scoring", "analyst-sdk"]);
   });
 
   test("an analyst seat is given the three skills", () => {

@@ -59,7 +59,8 @@ cannot do is still a section: say what you could not do and why.
    indicators that drive the composite or sit at an extreme, and look for what
    moved behind them in source data and versions. Keep notes as
    `driver → question → finding → URL`. A finding without a URL you fetched in
-   this run is not a finding.
+   this run is not a finding. Write each URL in the form that passes (see
+   "Which citation passes" below).
 3. **`## Regime recheck`.** Follow the skill `regime-recheck`. Put its record
    in `profile.recheck`. A `differ` or a `not_rechecked` is a finding, and you
    may lower your confidence. It never stops the take.
@@ -138,10 +139,9 @@ Write one JSON object to `./draft.json`:
   normalized to sum to 1: reason is `data`, preference is `preferences`,
   context is `context`, feelings is `feelings`. `feelings` are the four
   feelings as `{ label, score }`, with score = value / 100.
-- `findings` are up to 20 claims, each with 1 to 10 `https://` citations. A
-  citation must be a page you fetched in this run. The API's public pages are
-  `https://robotmoney.network/<the path you read>`. With no fetched URL, the
-  only `findings` that pass is an empty list.
+- `findings` are up to 20 claims, each with 1 to 10 `https://` citations, each
+  in the form that passes (next section). With no fetched URL, the only
+  `findings` that pass is an empty list.
 - `profile` is your settings as filed: `riskBudget` 0 to 100, `ruleFollowing`
   0 to 1, `classMultipliers` for `crypto`, `us_equities`, `gold` and `cash` (0
   is a ban, at most 10), `settingsChanges` (up to 20), and `recheck` from the
@@ -152,6 +152,22 @@ Write one JSON object to `./draft.json`:
 - The feeling reasons, the tilt rule, the desired mix and whether the limit
   bound you, and the four reasoning parts stay in the body under their
   headings.
+
+## Which citation passes
+
+The runner compares each citation with the log of what this run fetched.
+
+- **Yahoo or ALFRED:** exactly `https://query2.finance.yahoo.com/` or
+  `https://alfred.stlouisfed.org/`, after this run itself fetched from that host
+  (`bun run fetch` does). The log records only the host of such a fetch, so a
+  longer URL on it is refused. Name the series and its dates in the claim.
+- **The API or the archive:** `https://robotmoney.network` plus the exact path
+  and query you requested from `$RM_API_URL`. A read of
+  `$RM_API_URL/api/dashboards/optimizers?include=backtests` is cited as
+  `https://robotmoney.network/api/dashboards/optimizers?include=backtests`;
+  without its query it is refused.
+- Reading `$RM_ARCHIVE_PATH` is not a fetch. For a finding from the local copy,
+  request a page that shows it from `$RM_API_URL` and cite that page.
 
 ## The final gate
 
@@ -168,7 +184,8 @@ The runner checks the draft. It submits only when all eight checks hold:
 6. `gapPp` is at most `limitPp`, measured the way the site measures it;
 7. all five view fields and `profile` pass the contract's rules;
 8. every citation is an `https://` URL you fetched in this run, from an allowed
-   host: the API's public site or an SDK source host.
+   host, the API's public site or an SDK source host, in the form stated under
+   "Which citation passes".
 
 A failing draft is not submitted. You get ONE retry: the runner starts you
 again with the refusal text, which names every failing check. Fix each, write

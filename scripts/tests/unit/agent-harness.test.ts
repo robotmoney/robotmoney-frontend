@@ -131,6 +131,21 @@ describe("the seat's skills are mounted read-only", () => {
     expect(rendered.envFiles[harness.env_file[0]!]).toContain(`RM_SKILLS_PATH='${SKILLS_MOUNT}'`);
     expect(rendered.compose.services["participant-agent-athena"]?.volumes).toBeUndefined();
   });
+
+  test("each shipped persona judge gets its three skills read-only and no archive volume (issue 1959)", () => {
+    const skills = skillsRoot();
+    const seat = (name: string, model: string): RosterEntry => ({ ...entry(name, "judge"), credential: { ...entry(name, "judge").credential, model } });
+    const rendered = renderParticipantServices([seat("ledgerlaw", "kimi/k2.7-code"), seat("touchstone", "claude/sonnet-5")], options(skills));
+    expect(rendered.refused).toEqual([]);
+    for (const name of ["ledgerlaw", "touchstone"]) {
+      const service = rendered.compose.services[`participant-judge-${name}`]!;
+      expect(service.volumes).toEqual(
+        ["swarm-onboarding", "house-judge-scoring", "analyst-sdk"].map((skill) => ({ type: "bind" as const, source: join(skills, skill), target: `${SKILLS_MOUNT}/${skill}`, read_only: true as const })),
+      );
+      expect(rendered.envFiles[service.env_file[0]!]).not.toContain("RM_ARCHIVE_PATH");
+    }
+    expect(rendered.compose.volumes).toBeUndefined();
+  });
 });
 
 describe("runHarness and the take one-shot, on a stub model", () => {

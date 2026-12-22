@@ -71,6 +71,13 @@ every source is the API, the archive or an SDK source.
 - Cite only the API, the archive or an SDK source URL: a page you fetched in
   this run from the API, from `/api/public/analytics/archive/`, or from the SDK's
   source hosts. The runner refuses a citation it did not see you fetch.
+- Cite the API or the archive as `https://robotmoney.network` plus the exact
+  path and query you requested from `$RM_API_URL`. The replay reads
+  `$RM_ARCHIVE_PATH`, which is not a fetch: cite the page step 1 read,
+  `https://robotmoney.network/api/dashboards/optimizers?include=backtests`.
+- Cite Yahoo or ALFRED as exactly `https://query2.finance.yahoo.com/` or
+  `https://alfred.stlouisfed.org/`, after this run fetched from that host, and
+  name the series and its dates in the claim. A longer URL there is refused.
 - Keep notes as `driver → question → finding → URL`. A finding with no URL is
   not a finding.
 - No advice, no predictions, plain words.

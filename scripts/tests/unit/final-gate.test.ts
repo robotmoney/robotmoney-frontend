@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { takeViewOf } from "@robotmoney/contract";
+import { SDK_SOURCE_HOSTS } from "../../agent/participant/egress-proxy.ts";
 import { citationFetched, GATE_CHECKS, runFinalGate, signedDraftOf, type GateCheckName, type GateContext } from "../../agent/participant/final-gate.ts";
 
 const ROOT = join(import.meta.dir, "..", "..", "..");
@@ -107,5 +108,24 @@ describe("the final gate", () => {
     const path = ctx({ fetchLog: ["https://alfred.stlouisfed.org/series/DGS10"] });
     expect(citationFetched("https://alfred.stlouisfed.org/series/DGS10", path).ok).toBe(true);
     expect(citationFetched("https://alfred.stlouisfed.org/series/DGS2", path).ok).toBe(false);
+  });
+
+  test("the citation form the session skill states for a tunnelled source passes; a deep URL on that host fails check 8 alone (issue 1959)", () => {
+    const skill = readFileSync(join(ROOT, "frontend", "public", "skills", "house-analyst-session", "SKILL.md"), "utf8");
+    const stated = [...skill.matchAll(/`(https:\/\/[^`\s]+)`/g)].map((m) => m[1]!);
+    for (const host of SDK_SOURCE_HOSTS) {
+      const forms = [...new Set(stated.filter((u) => new URL(u).hostname === host))];
+      expect(forms.length, `the skill states one form for ${host}`).toBe(1);
+      // What the proxy logs for a CONNECT tunnel: the host, never the path.
+      const c = ctx({ fetchLog: [`${API}/api/dashboards/optimizers?include=backtests`, `https://${host}/`] });
+      const d = base();
+      d.findings[0].citations = [forms[0]!];
+      const r = runFinalGate(d, c);
+      expect(r.checks.filter((x) => !x.ok)).toEqual([]);
+      expect(r.checks.length).toBe(8);
+      expect(r.ok).toBe(true);
+      d.findings[0].citations = [`https://${host}/v8/finance/chart/GC=F`];
+      expect(failing(d, c)).toEqual(["citations"]);
+    }
   });
 });
