@@ -73,10 +73,11 @@ export async function withScratch<T>(deps: Pick<SdkDeps, "scratch">, check: (scr
 /**
  * The repository folders the package's own tests read outside the package (universe.test.ts imports
  * backend/src/analytics/source-tolerance.ts; originals-provenance.test.ts checks that the fixtures'
- * producers, backend/scripts/capture-analytics-originals.ts among them, exist). Only Q37/C25 add them:
+ * producers, backend/scripts/capture-analytics-originals.ts among them, exist; weighting-cli.test.ts reads
+ * frontend/public/data/optimizers.json). Only Q37/C25 add them:
  * the quickstart still runs from the package alone, the way an analyst installs it.
  */
-export const TEST_REPO_DIRS = ["backend/src/analytics", "backend/scripts"] as const;
+export const TEST_REPO_DIRS = ["backend/src/analytics", "backend/scripts", "frontend/public/data"] as const;
 
 /**
  * A sparse clone of `repoUrl` at `commit`, with `packages/analyst-sdk`
