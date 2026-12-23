@@ -476,7 +476,7 @@ export function argumentProblems(argv: readonly string[]): string[] {
 }
 
 /** Read the seat file: it must be a 0600 file, and the script never copies it. Names the path and the reason, never a value. */
-function readSeatFile(path: string): { seats: SeatFile } | { problems: string[] } {
+export function readSeatFile(path: string): { seats: SeatFile } | { problems: string[] } {
   let st;
   try {
     st = statSync(path);

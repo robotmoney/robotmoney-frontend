@@ -43,6 +43,10 @@ notes: |
   production it sits in the target's own home before the preflight, with production's own values.
   P03a-house-seat-file refuses a missing or empty one.
 
+  Before the production go, by hand on the production host (docs/runbooks/house-seats.md section 4): check the seat
+  file, count the model keys, and make one tool call on production's key. Compare the measured judge times with
+  production's judging_duration_seconds (section 3). Stop the twin before the stage run starts.
+
   Web: release. The pages that show judge scores, reputation and the weighted result are not in web 0.7.0, which
   production serves. They ship as a new web line, 0.8.0 by default, set on the QA branch at the cut.
   Q24-site and C12-site are recorded skipped, and the webRelease steps run.

@@ -479,8 +479,8 @@ and is not a fault by itself.
 J1's and J2's prompt is the current template followed by the persona's
 `judgeBlock`. Each submits the hash of the prompt it used
 (`scripts/agent/participant/judge-client.ts:363` submits the shared hash
-today). Themis keeps the template's hash. J1, J2 and Themis run on three
-different families (§13). Every on-time answer enters the D71 draw on equal
+today). Themis keeps the template's hash. Their models follow
+§13. Every on-time answer enters the D71 draw on equal
 terms.
 
 ## 11. Reputation and the weighted result
@@ -620,8 +620,8 @@ families.
   convenes once a day (`backend/migrations/0121_subject_closes_six_hours_apart.sql:45`).
 - **The twin's first caps.** A cap counts one UTC day. A twin runs many sessions
   in one day, so its first caps cover all of them.
-- **Runs at once.** At most four harness runs are open at once on one stack: the egress proxy hands out the slots, one per
-  persona judge is never an analyst's, a dead holder's slot is free again, and each house seat container is limited to 1.5 GB
+- **Runs at once.** At most four harness runs are open at once on one stack: the egress proxy hands out the slots. One slot
+  for each persona judge is reserved, so no analyst takes it. A dead holder's slot is free again. Each house seat container is limited to 1.5 GB
   with no swap (`scripts/agent/participant/harness-slot.ts`). When the host runs out of memory, a house seat is stopped before
   the api or the proxy (`oom_score_adj` 500). These limits are a proposal, not an owner decision: the
   amendment "harness slots and memory limit" of [D104](../decisions.md#d104) holds the reasons, the epoch arithmetic and

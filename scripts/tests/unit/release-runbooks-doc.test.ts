@@ -204,7 +204,7 @@ describe("the house seats run on one shared model key (issue 1974)", () => {
   const doc = read("docs/runbooks/house-seats.md");
 
   test("the seat file example passes parseSeatFile; red: with a modelKey it does not", () => {
-    const example = /```json\n([\s\S]*?)```/.exec(doc)![1]!.replaceAll("<handle>", "evenfold").replace("<family>/<model>", "deepseek/v4-flash");
+    const example = /```json\n([\s\S]*?)```/.exec(doc)![1]!.replaceAll("<handle>", "evenfold");
     expect(parseSeatFile(example)).toHaveProperty("seats.evenfold");
     const old = example.replace('"model":', '"modelKey": "fake", "model":');
     expect(parseSeatFile(old)).toEqual({ problems: ["evenfold: modelKey is not a seat field"] });
@@ -212,7 +212,7 @@ describe("the house seats run on one shared model key (issue 1974)", () => {
 
   /** The key count as the operator pastes it, with a temporary HOME. The shell's own RM_CREDENTIALS names no file. */
   const keyCount = (home: string) => {
-    const command = /^bun -e .*$/m.exec(section(doc, /^## 4\. Seat production/))![0];
+    const command = /^bun -e .*No key was counted.*$/m.exec(section(doc, /^## 4\. Seat production/))![0];
     const r = Bun.spawnSync(["bash", "-c", command], { cwd: root, env: { ...process.env, HOME: home, RM_CREDENTIALS: join(home, "nowhere.json") }, stdout: "pipe", stderr: "pipe" });
     return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
   };
@@ -251,6 +251,42 @@ describe("the house seats run on one shared model key (issue 1974)", () => {
     }
   });
 
+  /** Another command of section 4, by a word in it, with `fetch` answered by a preloaded stub: no call leaves the test. */
+  const pasted = (word: string, home: string, answer = "throw new Error(\"no network in tests\")") => {
+    const command = [...section(doc, /^## 4\. Seat production/).matchAll(/^bun -e .*$/gm)].map((m) => m[0]).find((c) => c.includes(word))!;
+    const stub = join(home, "stub.ts");
+    writeFileSync(stub, `globalThis.fetch = (async (url: string, init: { headers: Record<string, string>; body: string }) => { require("fs").writeFileSync(${JSON.stringify(join(home, "asked.json"))}, JSON.stringify({ url, ...init })); ${answer}; }) as never;\n`);
+    const r = Bun.spawnSync(["bash", "-c", command.replace("bun -e", `bun --preload ${stub} -e`)], { cwd: root, env: { ...process.env, HOME: home }, stdout: "pipe", stderr: "pipe" });
+    return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+  };
+
+  test("the seat file check prints the number of seats, or each problem", () => {
+    const home = mkdtempSync(join(tmpdir(), "seat-file-"));
+    const path = join(home, ".config", "robotmoney", "house-seats.json");
+    mkdirSync(join(home, ".config", "robotmoney"), { recursive: true });
+    const seat = { model: "deepseek/v4-flash", persona: "evenfold", dailyTokenCap: 1, takeTimeoutMs: 1 };
+    writeFileSync(path, JSON.stringify({ evenfold: seat }), { mode: 0o600 });
+    expect(pasted("readSeatFile", home)).toEqual({ code: 0, out: "1 seats\n", err: "" });
+    writeFileSync(path, JSON.stringify({ evenfold: { ...seat, dailyTokenCap: 0 } }), { mode: 0o600 });
+    expect(pasted("readSeatFile", home)).toEqual({ code: 1, out: "seat file: evenfold: dailyTokenCap is not a positive integer\n", err: "" });
+  });
+
+  test("the tool call check asks deepseek/v4-flash once with the file's key and prints only the status and yes or no", () => {
+    const fakeKey = ["fake", "Model", "Key", "1974"].join("-");
+    for (const { home, path } of hosts()) {
+      writeFileSync(path, JSON.stringify(buildCredentialFile({ athena: "a", "noop-analyst": "n", "robot-money": "r", themis: "t" }, fakeKey)), { mode: 0o600 });
+      const call = (message: string, status = 200) => pasted("tool_calls", home, `return new Response(JSON.stringify({ error: ${JSON.stringify(fakeKey)}, choices: [{ message: ${message} }] }), { status: ${status} })`);
+      expect(call('{ tool_calls: [{ id: "1" }] }')).toEqual({ code: 0, out: "HTTP 200, tool call: yes\n", err: "" });
+      const asked = JSON.parse(readFileSync(join(home, "asked.json"), "utf8")) as { url: string; headers: Record<string, string>; body: string };
+      expect(asked.url).toBe("https://opencode.ai/zen/v1/chat/completions");
+      expect(asked.headers.authorization).toBe(`Bearer ${fakeKey}`);
+      expect(JSON.parse(asked.body).model).toBe("deepseek-v4.1-flash");
+      expect(call('{ content: "pong" }')).toEqual({ code: 1, out: "HTTP 200, tool call: no\n", err: "" });
+      expect(call("{}", 401)).toEqual({ code: 1, out: "HTTP 401, tool call: no\n", err: "" });
+      expect(pasted("tool_calls", home)).toEqual({ code: 1, out: "", err: "The call did not complete. No key is shown.\n" });
+    }
+  });
+
   test("rotation edits every entry and boots again", () => {
     const f = flat(section(doc, /^### Rotate the shared model key/));
     expect(f).toContain("as `modelKey` in every entry of `credential.json`");
@@ -275,7 +311,7 @@ describe("the house seats run on one shared model key (issue 1974)", () => {
       expect(amended, n).toContain("**Status:** proposed");
     }
     const d103 = flat(section(decisions, /^## D103 /));
-    for (const fact of ["A leaked seat leaks the model key every in-house seat uses", "One provider balance and one rate limit cover all seats", "bill does not split by seat"]) expect(d103).toContain(fact);
+    for (const fact of ["so no house seat's container holds it", "One provider balance and one rate limit cover all seats", "bill does not split by seat"]) expect(d103).toContain(fact);
   });
 
   /** One amendment's paragraph and its list, up to the next bold paragraph or the next heading. */

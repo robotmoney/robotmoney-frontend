@@ -177,11 +177,32 @@ judgement ran `deepseek/v4-flash`, else `applied`.
    (`bun run smoke --static-port --instance <name>`, with the target file's `bootEnv`). A container restart does not load
    the edit, because the boot renders each participant's settings from `credential.json`.
 7. Name the receipt's path and result in the release runbook's `notes`. It is a precondition of the stage go.
-8. Stop the twin, which spends inference credits while it runs.
+8. Stop the twin before any stage run starts. The slot limit is per stack, so a twin beside the stage stack doubles the runs
+   open on the host, and it spends inference credits while it runs.
 
    ```bash
    bun smoke:down --instance house_seats_twin
    ```
+
+**Judge times against production.** The receipt's rows for J1 and J2 hold each judge run's wall time. Read production's
+judging time as `rm_readonly`:
+
+```sql
+SELECT judging_duration_seconds FROM swarm_subjects WHERE id = 'robotmoney-allocation';
+```
+
+The largest judge timeout plus 120 seconds must fit in it. The default is 900 seconds, so a judge timeout above 780 seconds
+does not fit. The runner then cuts a late judge run to the time left, and a run with too little time files nothing. Lower the
+timeout when 1.5 times the largest measured judge run still fits. Otherwise raise `judging_duration_seconds` by migration
+before the cutover.
+
+**Where waits and memory kills show.** A seat that waits for a slot logs `waiting for a harness slot for <session>` in its own
+container's log. A run that lost its slot logs `the run lost its harness slot and was killed`. A run stopped by the 1.5 GB
+limit shows in the seat's log as a crashed run with no draft. The host's kernel log gives the cause:
+
+```bash
+journalctl -k --since "<start of the run>" | grep -i "out of memory"
+```
 
 On production the same check, with `--origin <url>`, `--sessions 1` and no `--twin`, is a report after the cutover, not a
 gate. The release runbook's `notes` give the exact command.
@@ -189,7 +210,18 @@ gate. The release runbook's `notes` give the exact command.
 ## 4. Seat production
 
 Production needs its own seat file, with the measured caps and timeouts and no key. The house seats take the key production's
-existing entries carry. Before the cutover, count the distinct model keys in the credential file. Run this from the
+existing entries carry. Make the three checks below before the migration (C05-migrate). After it, a wrong file or key stops a
+half-done release.
+
+**The seat file.** It prints the number of seats, or each problem by handle and field:
+
+```bash
+bun -e 'import { readSeatFile } from "./scripts/release/credentials-init.ts"; const r = readSeatFile(`${process.env.HOME}/.config/robotmoney/house-seats.json`); console.log("problems" in r ? r.problems.join("\n") : `${Object.keys(r.seats).length} seats`); process.exit("problems" in r ? 1 : 0)'
+```
+
+The answer must be `12 seats`. The credential step later compares the handles with the database.
+
+**The key count.** Count the distinct model keys in the credential file. Run this from the
 repository root on the host. Like the credential step, it reads the path from the `RM_CREDENTIALS` line of `~/.env`, never
 from the shell, and takes `~/.config/robotmoney/credential.json` when there is no such line. It only reads, and it prints
 only the number:
@@ -200,7 +232,19 @@ bun -e 'import { homeEnvFilePath, loadEnvFile } from "./scripts/lib/env-role.ts"
 
 A file it cannot read or parse prints a fixed message with no value from the file, and the command exits 1.
 
-The answer must be 1. With any other answer the step refuses: put one key in every entry first (section 2). Then run the step
+The answer must be 1. With any other answer the step refuses: put one key in every entry first (section 2).
+
+**One tool call on that key.** It makes one small paid call to `deepseek/v4-flash` with the first entry's key. It prints the
+HTTP status and whether the model called the tool, never the key or the provider's text:
+
+```bash
+bun -e 'import { homeEnvFilePath, loadEnvFile } from "./scripts/lib/env-role.ts"; import { ROSTER_MODEL } from "./scripts/lib/family-rules.ts"; import { resolveAgentModel, ZEN_PREFIX } from "./scripts/lib/model-registry.ts"; import { ZEN_API_BASE_URL } from "./scripts/lib/opencode-key.ts"; import { defaultCredentialPath } from "./scripts/release/credentials-init.ts"; try { const home = process.env.HOME; const path = (loadEnvFile(homeEnvFilePath(home))?.RM_CREDENTIALS ?? "").trim() || defaultCredentialPath(home); const key = Object.values(JSON.parse(require("fs").readFileSync(path, "utf8")).agents)[0].modelKey; const r = await fetch(`${ZEN_API_BASE_URL}/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ model: resolveAgentModel({ AGENT_MODEL: ROSTER_MODEL }).slice(ZEN_PREFIX.length), messages: [{ role: "user", content: "Call the tool ping." }], tools: [{ type: "function", function: { name: "ping", description: "Answers pong.", parameters: { type: "object", properties: {} } } }] }), signal: AbortSignal.timeout(60000) }); const called = r.ok && ((await r.json()).choices?.[0]?.message?.tool_calls?.length ?? 0) > 0; console.log(`HTTP ${r.status}, tool call: ${called ? "yes" : "no"}`); process.exitCode = called ? 0 : 1 } catch { console.error("The call did not complete. No key is shown."); process.exitCode = 1 }'
+```
+
+The answer must be `HTTP 200, tool call: yes`. With any other answer do not cut over: the key, its balance or the model does not
+work.
+
+Then run the step
 after the migration and before the rebind of section 1:
 
 ```bash
