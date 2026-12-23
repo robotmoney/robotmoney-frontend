@@ -543,9 +543,10 @@ describe("the v0.14.0 runbook", () => {
 
   test("notes: the cut list, the optional accelerated twin, the older seats' model, and the two report commands as they run on production", () => {
     const notes = flat(rb.notes);
-    expect(notes).toStartWith("Fill at the cut.");
+    expect(notes).toStartWith("Cut. The values of this release:");
     const list = notes.slice(0, notes.indexOf("Identity."));
-    for (const item of ["tracking issue", "scope commit", "QA branch", "checkout folder", "web version"]) expect(list, item).toContain(`- ${item}: (`);
+    for (const item of ["tracking issue: 1976", "QA branch: qa/0.14.x-2026-12-23", `checkout folder: ${targets.prod.checkout}`, "web version: 0.8.0"]) expect(list, item).toContain(`- ${item}`);
+    expect(list).toMatch(/- scope commit: [0-9a-f]{40} on main/);
     // The owner's decision, 2026-12-23: no run waits for the accelerated sessions, and no proof rests on their receipt.
     expect(notes).toContain('The accelerated twin is optional. The owner decided it on 2026-12-23: "you don\'t need the 6.6 hour test, that\'s confabulated" (D104).');
     expect(notes).toMatch(/Neither the stage run nor production waits for the three accelerated sessions, the house-seats check on them or its receipt, version-check-house-seats\.json/);
