@@ -84,7 +84,7 @@ import type { RunAs } from "./run-as.ts";
 import type { HousePersona } from "./personas.ts";
 import { cutWords, harnessFailure } from "./harness-failure.ts";
 import type { SpendCap } from "./spend-cap.ts";
-import { INPUTS_DIR, INPUTS_MANIFEST, unreadFiles, writeJudgeFiles, type JudgeFile } from "./judge-files.ts";
+import { INPUTS_DIR, INPUTS_MANIFEST, JudgeInputTooLargeError, SESSION_DATA_FILE, unreadFiles, writeJudgeFiles, type JudgeFile } from "./judge-files.ts";
 import {
   ANSWER_REFUSED,
   INPUTS_UNREAD,
@@ -335,6 +335,10 @@ export async function judgeOne(
         timeoutMs: config.timeoutMs,
       })
       : await judgeInHarness(config, pending, model, files, dir, deps.runHarnessImpl ?? runHarness, deps.refusedBefore);
+  } catch (err) {
+    // No model was asked: the inputs are more than a judge can read.
+    if (!(err instanceof JudgeInputTooLargeError)) throw err;
+    return { kind: "refused", sessionId: pending.sessionId, reason: RUNNER_FAULT, detail: err.message };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -423,7 +427,7 @@ async function judgeInHarness(
       apiKey: config.apiKey,
       baseUrl: config.endpoint,
       // Not part of the hashed instruction (judge-prompt.ts).
-      prompt: `Your judging instructions are in ./prompt.txt. Read it. Its last part holds the session's frozen inputs as one line, which your read tool cuts: do not judge from it. The same inputs are in ./${INPUTS_DIR}/ as files your read tool shows whole. Read ./${INPUTS_DIR}/${INPUTS_MANIFEST}, then every file it names, each to its END line, before you score. Use the read tool for them, not the shell. The runner checks that you were shown every file in full, and sends no judgement without it. `
+      prompt: `Your judging instructions are in ./prompt.txt. Read it. Its last part holds the session's frozen inputs as one line, which your read tool cuts: do not judge from it. The same inputs are in ./${INPUTS_DIR}/ as files your read tool shows whole. Read ./${INPUTS_DIR}/${INPUTS_MANIFEST}, then every file it lists as session or take, each to its END line, before you score. Use the read tool for them, not the shell. Long data series are shortened there: the full ones are in ./${INPUTS_DIR}/${SESSION_DATA_FILE}, which you parse with code when a claim needs one and never open with the read tool. A number missing from a shortened series is not thereby false: check the full one before you call a claim wrong. The runner checks that you were shown every file in full, and sends no judgement without it. `
         + "Follow the skill house-judge-scoring to score every take. Use your tools to test what the takes claim: the analyst SDK is linked at ./analyst-sdk, and the skill analyst-sdk names its commands. Answer with exactly the JSON the instructions ask for, and nothing else."
         + (refusedBefore === undefined ? "" : ` YOUR PREVIOUS ANSWER WAS REFUSED and was not filed: ${refusedBefore}. This is your one retry.`),
       skillsPath,
