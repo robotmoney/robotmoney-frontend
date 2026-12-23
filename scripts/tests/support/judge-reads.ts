@@ -5,6 +5,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ToolOutput } from "../../agent/participant/agent-harness.ts";
+import { SESSION_DATA_FILE } from "../../agent/participant/judge-files.ts";
 
 /** One read of `filePath`: lines from `offset`, cut at 2,000 characters each, up to `limit`. */
 export function readTool(filePath: string, offset = 1, limit = 2_000): ToolOutput {
@@ -13,10 +14,10 @@ export function readTool(filePath: string, offset = 1, limit = 2_000): ToolOutpu
   return { tool: "read", input: { filePath }, output: [`<path>${filePath}</path>`, "<type>file</type>", "<content>", ...shown, "</content>"].join("\n") };
 }
 
-/** A run that reads its instructions and every input file. */
+/** A run that reads its instructions and every input file it must be shown: session.json is for code, and the prompt forbids the read tool on it. */
 export function readsEverything(workspace: string): ToolOutput[] {
   const dir = join(workspace, "inputs");
-  return [join(workspace, "prompt.txt"), ...(existsSync(dir) ? readdirSync(dir).map((f) => join(dir, f)) : [])].map((f) => readTool(f));
+  return [join(workspace, "prompt.txt"), ...(existsSync(dir) ? readdirSync(dir).filter((f) => f !== SESSION_DATA_FILE).map((f) => join(dir, f)) : [])].map((f) => readTool(f));
 }
 
 if (import.meta.main) {
