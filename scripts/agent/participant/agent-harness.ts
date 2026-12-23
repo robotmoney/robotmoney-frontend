@@ -21,26 +21,30 @@
 //
 // Swap the harness by swapping this module; the tests pin the behaviour, not
 // the binary. It ships in the participant image, so it imports only node
-// builtins, the contract and its own directory.
+// builtins, the contract, the model registry and its own directory.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { INFERENCE_KEY_ENV, INFERENCE_URL_ENV, INFERENCE_WIRE_ID_ENV, SKILLS_PATH_ENV, TAKE_DRAFT_TAG, TAKE_USAGE_TAG, ARCHIVE_PATH_ENV, GATE_REFUSAL_ENV, GATE_REFUSAL_MAX_CHARS, parseDraftLine } from "./take-runner.ts";
+import { LOST_SLOT } from "./harness-slot.ts";
+import { INFERENCE_KEY_ENV, INFERENCE_URL_ENV, INFERENCE_WIRE_ID_ENV, SKILLS_PATH_ENV, TAKE_DRAFT_TAG, TAKE_USAGE_TAG, ARCHIVE_PATH_ENV, GATE_REFUSAL_ENV, GATE_REFUSAL_MAX_CHARS, HARNESS_TIMEOUT_EXIT, parseDraftLine } from "./take-runner.ts";
+import { harnessModels } from "../../lib/model-registry.ts";
 import { loadPersona, type HousePersona, type PersonaRole } from "./personas.ts";
 import { handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
+import { joinSections, readSection, SECTION_PROBLEMS_FIELD, SECTIONS_DIR, TAKE_SECTIONS, type SectionRead, type TakeSection } from "./take-sections.ts";
 
 /** The one-shot argv a harness analyst runs per take (resolved against /app by the take runner). */
 export const HARNESS_COMMAND: readonly string[] = Object.freeze(["bun", "run", "scripts/agent/participant/agent-harness.ts"]);
 
 /**
  * The skills each harness role is given, by directory name under the skills
- * mount. An analyst's three (issue 1914: analyst-sdk, regime-recheck and
- * house-analyst-session) join the two that existed. A persona judge scores with
+ * mount. An analyst's two (issue 1914: analyst-sdk and house-analyst-session)
+ * join the two that existed; it gets no regime-recheck, because it has no copy
+ * of the served run (issue 1974). A persona judge scores with
  * house-judge-scoring and tests claims with analyst-sdk (issue 1959). A missing
  * one stops the seat's container at boot (main.ts).
  */
 export const HARNESS_SKILLS: Readonly<Record<PersonaRole, readonly string[]>> = Object.freeze({
-  analyst: Object.freeze(["swarm-onboarding", "robotmoney-regime-read", "analyst-sdk", "regime-recheck", "house-analyst-session"]),
+  analyst: Object.freeze(["swarm-onboarding", "robotmoney-regime-read", "analyst-sdk", "house-analyst-session"]),
   judge: Object.freeze(["swarm-onboarding", "house-judge-scoring", "analyst-sdk"]),
 });
 
@@ -71,7 +75,9 @@ export const HARNESS_ALLOWED_TOOLS: readonly string[] = Object.freeze(["read", "
 
 /**
  * The seat's OpenCode config. Pure. `model` is the wire id (no `opencode/`
- * prefix); `baseUrl` is the inference endpoint the seat's key is spent at.
+ * prefix); `baseUrl` is the inference endpoint the seat's key is spent at. The
+ * registry's declaration of the model goes in with it: OpenCode's built-in list
+ * lacks it, and the egress proxy refuses the list OpenCode would fetch.
  */
 export function buildHarnessConfig(options: { model: string; baseUrl?: string }): Record<string, unknown> {
   const model = options.model.trim();
@@ -82,13 +88,16 @@ export function buildHarnessConfig(options: { model: string; baseUrl?: string })
   // Edits and reads stay inside the workspace (OpenCode's cwd). The skills are
   // linked into it, and their mount is read-only underneath.
   permission.external_directory = "deny";
+  const own = model.startsWith(ZEN_PREFIX) ? model : `${ZEN_PREFIX}${model}`;
   return {
     $schema: "https://opencode.ai/config.json",
-    model: model.startsWith(ZEN_PREFIX) ? model : `${ZEN_PREFIX}${model}`,
+    model: own,
+    // Without it OpenCode writes a title on another model of its built-in list, which the egress proxy refuses.
+    small_model: own,
     autoupdate: false,
     share: "disabled",
     permission,
-    ...(options.baseUrl ? { provider: { opencode: { options: { baseURL: options.baseUrl } } } } : {}),
+    provider: { opencode: { models: harnessModels(model), ...(options.baseUrl ? { options: { baseURL: options.baseUrl } } : {}) } },
   };
 }
 
@@ -122,10 +131,28 @@ export function linkSdk(workspace: string, sdkPath: string): string {
   return link;
 }
 
+/**
+ * Stop OpenCode's own npm install (issue 1814 did it in the member-agent image). On each start OpenCode 1.18.1 installs
+ * `@opencode-ai/plugin` into both of a run's config directories, inside its own process: with open internet one take
+ * reached 6.6 GB and the kernel killed it. It skips a directory that has a `node_modules` and a lockfile naming the
+ * package (packages/core/src/npm.ts `install`). A seat loads no plugin, so the package itself is not needed.
+ */
+export function skipPluginInstall(workspace: string): void {
+  for (const dir of [join(workspace, ".opencode"), join(workspace, ".config", "opencode")]) {
+    mkdirSync(join(dir, "node_modules"), { recursive: true });
+    writeFileSync(join(dir, "package-lock.json"), `${JSON.stringify({ lockfileVersion: 3, packages: { "": { dependencies: { "@opencode-ai/plugin": "*" } } } })}\n`);
+  }
+}
+
+/** One finished tool call: what it was asked, and its output exactly as the model was sent it. */
+export interface ToolOutput { tool: string; input: Record<string, unknown>; output: string }
+
 /** What one harness run reported, read off OpenCode's JSON events. */
 export interface HarnessReport {
   toolCalls: number;
+  /** Every prompt token, cache reads and writes included. */
   inputTokens: number;
+  /** Reasoning included. */
   outputTokens: number;
   totalTokens: number;
   costUsd: number;
@@ -133,6 +160,10 @@ export interface HarnessReport {
   steps: number;
   /** Every assistant text part, in order. */
   texts: string[];
+  /** The output of every tool call that completed, in order. */
+  toolOutputs: ToolOutput[];
+  /** OpenCode's id of the session the run was in: what a follow-up run resumes. */
+  sessionId?: string;
 }
 
 function finite(v: unknown): number {
@@ -145,7 +176,7 @@ function finite(v: unknown): number {
  * assistant's words. Schema-light: an unreadable line contributes nothing.
  */
 export function readHarnessEvents(stdout: string): HarnessReport {
-  const report: HarnessReport = { toolCalls: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, costUsd: 0, steps: 0, texts: [] };
+  const report: HarnessReport = { toolCalls: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, costUsd: 0, steps: 0, texts: [], toolOutputs: [] };
   for (const raw of stdout.split("\n")) {
     const line = raw.trim();
     if (!line.startsWith("{")) continue;
@@ -155,12 +186,19 @@ export function readHarnessEvents(stdout: string): HarnessReport {
     } catch {
       continue;
     }
+    if (typeof ev?.sessionID === "string" && ev.sessionID !== "") report.sessionId ??= ev.sessionID;
     const part = ev?.part ?? ev;
-    if (ev?.type === "tool_use" || part?.type === "tool") report.toolCalls += 1;
+    if (ev?.type === "tool_use" || part?.type === "tool") {
+      report.toolCalls += 1;
+      const state = part?.state;
+      if (state?.status === "completed" && typeof state.output === "string") report.toolOutputs.push({ tool: String(part.tool), input: state.input ?? {}, output: state.output });
+    }
     else if (ev?.type === "step_finish") {
       const tokens = part?.tokens ?? {};
       report.steps += 1;
-      report.inputTokens += finite(tokens.input);
+      // OpenCode's five parts do not overlap: it takes the cached tokens out of `input` and the reasoning out of
+      // `output` (v1.18.1, packages/opencode/src/session/session.ts getUsage). Their sum is its own total.
+      report.inputTokens += finite(tokens.input) + finite(tokens.cache?.read) + finite(tokens.cache?.write);
       report.outputTokens += finite(tokens.output) + finite(tokens.reasoning);
       report.costUsd += finite(part?.cost);
     } else if (ev?.type === "text" && typeof part?.text === "string") report.texts.push(part.text);
@@ -193,7 +231,18 @@ export interface HarnessRunOptions {
    * the take runner started it as one.
    */
   runAs?: RunAs;
+  /**
+   * The OpenCode session of an earlier run in this workspace, to go on with. The
+   * workspace is already set up then, and the model is sent the same
+   * conversation with `prompt` added at its end.
+   */
+  resumeSession?: string;
+  /** Aborted when the run loses its harness slot (harness-slot.ts) or its runner stops it: the run is killed at once. */
+  signal?: AbortSignal;
 }
+
+/** The runner stopped this run with a SIGTERM. */
+class HarnessStopped extends Error {}
 
 export interface HarnessRunResult {
   status: "ok" | "timeout" | "crashed";
@@ -212,10 +261,13 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
   const started = Date.now();
   const configPath = join(options.workspace, ".opencode-seat.json");
   writeFileSync(configPath, `${JSON.stringify(buildHarnessConfig({ model: options.model, baseUrl: options.baseUrl }), null, 2)}\n`, { mode: 0o600 });
-  linkSkills(options.workspace, options.skillsPath, options.skills);
-  if (options.sdkPath !== undefined) linkSdk(options.workspace, options.sdkPath);
+  if (options.resumeSession === undefined) {
+    linkSkills(options.workspace, options.skillsPath, options.skills);
+    skipPluginInstall(options.workspace);
+    if (options.sdkPath !== undefined) linkSdk(options.workspace, options.sdkPath);
+  }
   const model = options.model.startsWith(ZEN_PREFIX) ? options.model : `${ZEN_PREFIX}${options.model}`;
-  const args = ["run", "--model", model, "--format", "json", "--title", "house-seat", "--dir", options.workspace, options.prompt];
+  const args = ["run", "--model", model, "--format", "json", ...(options.resumeSession === undefined ? ["--title", "house-seat"] : ["--session", options.resumeSession]), "--dir", options.workspace, options.prompt];
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
     HOME: options.workspace,
@@ -238,11 +290,12 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
       stdio: ["ignore", "pipe", "pipe"],
       ...spawnIdentity(options.runAs),
     });
-    child.stdout?.on("data", (c: Buffer) => {
-      if (stdout.length < 8 * 1024 * 1024) stdout += c.toString();
+    // Decoded across chunks: a character cut in two would make a line the judge was shown look unread (judge-files.ts).
+    child.stdout?.setEncoding("utf8").on("data", (c: string) => {
+      if (stdout.length < 8 * 1024 * 1024) stdout += c;
     });
-    child.stderr?.on("data", (c: Buffer) => {
-      if (stderr.length < 64 * 1024) stderr += c.toString().split(options.apiKey).join("[redacted]");
+    child.stderr?.setEncoding("utf8").on("data", (c: string) => {
+      if (stderr.length < 64 * 1024) stderr += c.split(options.apiKey).join("[redacted]");
     });
     let killTimer: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
@@ -250,9 +303,17 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
       killGroup(child.pid, "SIGTERM");
       killTimer = setTimeout(() => killGroup(child.pid, "SIGKILL"), 2_000);
     }, options.timeoutMs);
+    const lost = (): void => {
+      status = "crashed";
+      stderr += `\n${options.signal?.reason instanceof HarnessStopped ? options.signal.reason.message : LOST_SLOT}`;
+      killGroup(child.pid, "SIGKILL");
+    };
+    if (options.signal?.aborted) lost();
+    else options.signal?.addEventListener("abort", lost, { once: true });
     const finish = (code: number | null): void => {
       if (settled) return;
       settled = true;
+      options.signal?.removeEventListener("abort", lost);
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
       killGroup(child.pid, "SIGKILL");
@@ -284,6 +345,14 @@ function killGroup(pid: number | undefined, signal: NodeJS.Signals): void {
   }
 }
 
+/** PURE. Two runs of one take as one report. Each run's events are its own: a resumed run does not print the history again. */
+export function addReports(a: HarnessReport, b: HarnessReport): HarnessReport {
+  const out: HarnessReport = { ...a, texts: [...a.texts, ...b.texts], toolOutputs: [...a.toolOutputs, ...b.toolOutputs] };
+  for (const k of ["toolCalls", "inputTokens", "outputTokens", "totalTokens", "steps"] as const) out[k] = a[k] + b[k];
+  out.costUsd = Number((a.costUsd + b.costUsd).toFixed(8));
+  return out;
+}
+
 /** The usage line's object for a run (issue 1913): the model, tokens, cost and tool calls. */
 export function usageOfRun(model: string, report: HarnessReport): Record<string, unknown> {
   return {
@@ -306,12 +375,13 @@ export function harnessTakePrompt(persona: HousePersona, env: { memberId: string
     JSON.stringify(persona),
     "",
     `Session ${env.sessionId}, subject ${env.subjectId}, dated ${env.date}. Your member id is ${env.memberId}.`,
-    "Read the brief and the data through the API at $RM_API_URL with your shell tools, follow your skills, and use only the API, the public archive and the analyst SDK's sources: you have no open web.",
-    "Follow the skill house-analyst-session step by step: it names every tool, every heading of the body and the shape of the draft. The SDK is linked at ./analyst-sdk; the local copy of the public archive is at $RM_ARCHIVE_PATH.",
-    `When you are done, write your take as JSON to ./${HARNESS_DRAFT_FILE}: memberId, date, subjectId, stance, confidence, body, weights, the five view fields (optimizer, limitPp, reasoningWeights, feelings, findings), profile, and optimizerParams (the optimizer parameters you ran). The runner checks the draft against its final gate before anything is signed.`,
+    "Read the brief and the data through the API at $RM_API_URL with your shell tools, follow your skills, and use only the API and the analyst SDK's sources: you have no open web.",
+    "Follow the skill house-analyst-session step by step: it names every tool, every section of the text and the shape of the draft. The SDK is linked at ./analyst-sdk. You have no local copy of the archive, so do not try to recheck or replay the regime: the runner records why.",
+    `When your analysis is done, write your take as JSON to ./${HARNESS_DRAFT_FILE}: stance, confidence, weights, the five view fields (optimizer, limitPp, reasoningWeights, feelings, findings), profile, and optimizerParams (the optimizer parameters you ran). It holds no text.`,
+    `Then write the text, one section at a time: one write call for one file in ./${SECTIONS_DIR}, wait for its result, then the next. Never write two sections in one response. The files, each with its most characters: ${TAKE_SECTIONS.map((s) => `${s.file} ${s.max}`).join(", ")}. The runner joins them and checks the take against its final gate before anything is signed.`,
     ...(gateRefusal === undefined || gateRefusal === ""
       ? []
-      : ["", "YOUR PREVIOUS DRAFT WAS REFUSED by the runner's final gate. This is your one retry. Fix every failure named below, write ./draft.json again, and do not repeat the refused draft:", gateRefusal]),
+      : ["", "YOUR PREVIOUS DRAFT WAS REFUSED by the runner's final gate. This is your one retry. Fix every failure named below, write ./draft.json and every section again, and do not repeat the refused draft:", gateRefusal]),
   ].join("\n");
 }
 
@@ -330,13 +400,29 @@ export function readHarnessDraft(workspace: string, report: HarnessReport): Reco
   return parseDraftLine(report.texts.join("\n"));
 }
 
+/** Kept for the one rewrite of sections: with less of the run's time left it does not start. */
+export const MIN_REWRITE_MS = 60_000;
+
+/** The one follow-up of a run whose sections are not all right: it names only those. */
+export function rewritePrompt(bad: readonly { section: TakeSection; problem: string }[]): string {
+  return [
+    `The runner cannot use ${bad.length === 1 ? "one section file" : `${bad.length} section files`} of your take:`,
+    ...bad.map(({ section, problem }) => `- ./${SECTIONS_DIR}/${section.file} (${section.heading}) ${problem}. Aim at ${section.target} characters.`),
+    "Those files were removed. Write each of them again now, one write call per response, inside its limit. Say the same things in fewer words, and keep every number and URL you still use. Do no new research. Change no other file: the runner has already taken your draft and your other sections. This is the only rewrite.",
+  ].join("\n");
+}
+
 /**
  * The take one-shot: read the env the take runner built (no bearer, no signing
- * key), run the harness on the seat's persona, print the usage line, then the
- * draft. Returns the exit code: 0 with a draft, 3 with no tool call, 4 with no
- * draft, 5 for a failed or timed-out run.
+ * key), run the harness on the seat's persona, read the draft and its ten
+ * section files, have the ones that are not right rewritten once in the same
+ * OpenCode session, print the usage line, then the draft with the joined text.
+ * A gate retry gets no rewrite, so a take pays for one of each at most.
+ * Returns the exit code: 0 with a draft, 3 with no tool call, 4 with no
+ * draft, 5 for a failed run, 6 for a timed-out one.
  */
-export async function runTakeHarness(env: Record<string, string | undefined>, executable?: string): Promise<number> {
+export async function runTakeHarness(env: Record<string, string | undefined>, executable?: string, minRewriteMs: number = MIN_REWRITE_MS): Promise<number> {
+  const started = Date.now();
   const need = (key: string): string => {
     const v = (env[key] ?? "").trim();
     if (v === "") throw new Error(`${key} was not handed to the agent harness`);
@@ -350,12 +436,22 @@ export async function runTakeHarness(env: Record<string, string | undefined>, ex
     const v = env[key];
     if (v !== undefined && v !== "") passEnv[key] = v;
   }
-  const result = await runHarness({
+  // A runner that stops this run sends SIGTERM and waits 2 s: OpenCode dies at once, and its spend is still reported.
+  const stop = new AbortController();
+  const onTerm = (): void => stop.abort(new HarnessStopped("the runner stopped the run"));
+  process.on("SIGTERM", onTerm);
+  const exit = (code: number): number => {
+    process.off("SIGTERM", onTerm);
+    return code;
+  };
+  const refusal = (env[GATE_REFUSAL_ENV] ?? "").slice(0, GATE_REFUSAL_MAX_CHARS);
+  const options: HarnessRunOptions = {
+    signal: stop.signal,
     workspace,
     model,
     apiKey: need(INFERENCE_KEY_ENV),
     ...((env[INFERENCE_URL_ENV] ?? "").trim() === "" ? {} : { baseUrl: (env[INFERENCE_URL_ENV] as string).trim() }),
-    prompt: harnessTakePrompt(persona, { memberId: need("RM_MEMBER_ID"), sessionId: need("RM_SESSION_ID"), subjectId: need("RM_SUBJECT_ID"), date: need("RM_SESSION_DATE") }, (env[GATE_REFUSAL_ENV] ?? "").slice(0, GATE_REFUSAL_MAX_CHARS)),
+    prompt: harnessTakePrompt(persona, { memberId: need("RM_MEMBER_ID"), sessionId: need("RM_SESSION_ID"), subjectId: need("RM_SUBJECT_ID"), date: need("RM_SESSION_DATE") }, refusal),
     sdkPath: (env[SDK_PATH_ENV] ?? "").trim() || DEFAULT_SDK_PATH,
     skillsPath: need(SKILLS_PATH_ENV),
     skills: HARNESS_SKILLS.analyst,
@@ -364,24 +460,50 @@ export async function runTakeHarness(env: Record<string, string | undefined>, ex
     timeoutMs: Number.parseInt(env.RM_HARNESS_TIMEOUT_MS ?? "", 10) > 0 ? Number.parseInt(env.RM_HARNESS_TIMEOUT_MS as string, 10) : 3_600_000,
     passEnv,
     executable: executable ?? ((env[HARNESS_BIN_ENV] ?? "").trim() || undefined),
-  });
-  // Spend is reported whatever happened: the cap counts a failed run too.
-  console.log(`${TAKE_USAGE_TAG} ${JSON.stringify(usageOfRun(model, result.report))}`);
+  };
+  // Spend is reported whatever happened: the cap counts a failed run too. The runner reads the last line.
+  const reportSpend = (report: HarnessReport): void => console.log(`${TAKE_USAGE_TAG} ${JSON.stringify(usageOfRun(model, report))}`);
+  const result = await runHarness(options);
+  reportSpend(result.report);
   if (result.status !== "ok") {
     console.error(`the agent harness ${result.status === "timeout" ? "timed out" : `exited ${result.exitCode}`}: ${result.stderr.slice(-400)}`);
-    return 5;
+    return exit(result.status === "timeout" ? HARNESS_TIMEOUT_EXIT : 5);
   }
   if (result.report.toolCalls === 0) {
     console.error("the agent harness made no tool call; a seat that did not read the API, the archive or the SDK files nothing");
-    return 3;
+    return exit(3);
   }
   const draft = readHarnessDraft(workspace, result.report);
   if (!draft) {
     console.error(`the agent harness printed no draft (no ./${HARNESS_DRAFT_FILE} and no ${TAKE_DRAFT_TAG} line)`);
-    return 4;
+    return exit(4);
   }
-  console.log(`${TAKE_DRAFT_TAG} ${JSON.stringify(draft)}`);
-  return 0;
+  // The draft and the good sections are held here from now on: a rewrite changes neither. The draft is the file as the
+  // first run left it; whether it changed while the sections were written is not known.
+  const reads = new Map<TakeSection, SectionRead>(TAKE_SECTIONS.map((s) => [s, readSection(workspace, s)]));
+  const bad = () => [...reads].flatMap(([section, read]) => ("problem" in read ? [{ section, problem: read.problem }] : []));
+  const left = options.timeoutMs - (Date.now() - started);
+  if (bad().length > 0 && refusal === "" && result.report.sessionId !== undefined && left >= minRewriteMs) {
+    const asked = bad();
+    // OpenCode's write tool refuses to replace a file the resumed run has not read.
+    for (const { section } of asked) rmSync(join(workspace, SECTIONS_DIR, section.file), { recursive: true, force: true });
+    const rewrite = await runHarness({ ...options, prompt: rewritePrompt(asked), resumeSession: result.report.sessionId, timeoutMs: left });
+    reportSpend(addReports(result.report, rewrite.report));
+    if (stop.signal.aborted) {
+      console.error(`the agent harness was stopped while it rewrote sections: ${rewrite.stderr.slice(-400)}`);
+      return exit(5);
+    }
+    if (rewrite.status !== "ok") console.error(`the rewrite of ${asked.length} section(s) ${rewrite.status === "timeout" ? "timed out" : `exited ${rewrite.exitCode}`}: ${rewrite.stderr.slice(-400)}`);
+    for (const { section } of asked) reads.set(section, readSection(workspace, section));
+  }
+  // The text is the sections', never one the draft carries. With a section still not right there is no text: the gate refuses the take and the seat is absent.
+  const { body: _body, [SECTION_PROBLEMS_FIELD]: _stated, ...authored } = draft;
+  const problems = bad().map(({ section, problem }) => `${section.heading} (${section.file}) ${problem}`);
+  const take = problems.length > 0
+    ? { ...authored, [SECTION_PROBLEMS_FIELD]: problems }
+    : { ...authored, body: joinSections([...reads.values()].map((r) => ("text" in r ? r.text : ""))) };
+  console.log(`${TAKE_DRAFT_TAG} ${JSON.stringify(take)}`);
+  return exit(0);
 }
 
 if (import.meta.main) {

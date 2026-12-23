@@ -37,6 +37,22 @@ function hasDecision(root: string): boolean {
   return D66_HEADING.test(readFileSync(join(root, DECISIONS), "utf8"));
 }
 
+/** D66 names exactly one exception, `prod-init rebind-members`, limited to a seated member's public key and token hash (issue 1961).
+ *  That item carries its own status: the owner accepted it on 2026-12-22 (issue 1974). */
+function hasOnlyRebindException(root: string): boolean {
+  const text = readFileSync(join(root, DECISIONS), "utf8");
+  const from = text.search(D66_HEADING);
+  if (from < 0) return false;
+  const end = text.indexOf("\n## ", from + 1);
+  const entry = text.slice(from, end < 0 ? undefined : end).replace(/\s+/g, " ");
+  return (entry.match(/exception/gi) ?? []).length === 1 &&
+    /\*\*One exception \(issue 1961\):\*\* `prod-init rebind-members` is credential setup, not a production data change/.test(entry) &&
+    entry.includes("covers only a member's public key and token hash, for a member already seated.") &&
+    entry.includes("Every other admin-route write stays forbidden. **Status:** accepted by the owner on 2026-12-22 for the twelve new house seats: \"login keys: yes\". The mechanism is drafted by the agent, proposed:") &&
+    // The owner's answer on the four older seats, which the same step rebinds.
+    entry.includes("gives each a new token. Accepted by the owner on 2026-12-23: \"older seats keys can be replaced\".");
+}
+
 /** Every current tracked doc whose text (line wraps folded) has the stale phrasing. */
 function staleHits(root: string): string[] {
   const proc = Bun.spawnSync(
@@ -83,6 +99,35 @@ describe("D66 records the 2026-10-09 migration rule and the scheduler docs agree
   test("docs/decisions.md has the dated D66 entry with its anchor", () => {
     expect(hasDecision(REPO)).toBe(true);
     expect(readFileSync(join(REPO, DECISIONS), "utf8")).toContain('<a id="d66"></a>');
+  });
+
+  test("D66 names prod-init rebind-members as its only exception, and the two specs agree", () => {
+    expect(hasOnlyRebindException(REPO)).toBe(true);
+    const flat = (rel: string) => readFileSync(join(REPO, rel), "utf8").replace(/\s+/g, " ");
+    expect(flat("docs/technical/smoke-production-spec.md")).toContain("It is credential setup, the one exception [D66](../decisions.md#d66) names");
+    const seats = flat("docs/technical/house-swarm-seats-spec.md");
+    expect(seats).toContain("The migration binds no key");
+    expect(seats).not.toContain("its key in `swarm_member_keys`");
+  });
+
+  test("red control: a D66 without the exception, with a second one, or without the owner's acceptance and its quote is refused", () => {
+    const edit = (from: RegExp, to: string) => fixtureRepo((r) => {
+      const path = join(r, DECISIONS);
+      const before = readFileSync(path, "utf8");
+      const text = before.replace(from, to);
+      expect(text).not.toBe(before);
+      writeFileSync(path, text);
+    });
+    const without = edit(/^5\. \*\*One exception \(issue 1961\):\*\*[\s\S]*?(?=^\*\*Why\.\*\*)/m, "\n");
+    expect(hasDecision(without)).toBe(true);
+    expect(hasOnlyRebindException(without)).toBe(false);
+    expect(hasOnlyRebindException(edit(/^(5\. \*\*One exception)/m, "6. Another exception: a subject's epoch.\n$1"))).toBe(false);
+    // The item without its own status, back to proposed, or accepted with no quote is refused.
+    expect(hasOnlyRebindException(edit(/^ {3}\*\*Status:\*\* accepted by the owner on 2026-12-22 for[\s\S]*?\n\n/m, ""))).toBe(false);
+    expect(hasOnlyRebindException(edit(/^( {3}\*\*Status:\*\*) accepted by the owner on 2026-12-22/m, "$1 proposed"))).toBe(false);
+    expect(hasOnlyRebindException(edit(/: "login keys: yes"\./, "."))).toBe(false);
+    // So is one that drops the owner's answer on the four older seats.
+    expect(hasOnlyRebindException(edit(/^ {3}\*\*The four older seats\.\*\*[\s\S]*?\n\n/m, ""))).toBe(false);
   });
 
   test("no current doc says the scheduling columns change only through the admin API", () => {

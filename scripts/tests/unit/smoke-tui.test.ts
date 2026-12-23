@@ -409,7 +409,8 @@ function importGraph(entry: string): Map<string, string> {
     for (const target of [...paths.map((p) => resolve(dirname(file), p)), ...computedImports(src)]) {
       if (via.has(target) || !existsSync(target)) continue;
       via.set(target, file);
-      queue.push(target);
+      // A JSON module (the stage target file ports.ts reads) imports nothing, and is not TypeScript.
+      if (!target.endsWith(".json")) queue.push(target);
     }
   }
   return new Map([...via].map(([f, from]) => [relative(repoRoot, f), from === "(entry)" ? from : relative(repoRoot, from)]));

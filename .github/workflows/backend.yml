@@ -133,6 +133,9 @@ jobs:
               # gate-source-fetches.test.ts runs the gates' ledger query and reads the rules (issue 1907).
               - 'scripts/lib/gate/log-inventory.ts'
               - 'scripts/lib/gate/log-classifications.json'
+              # swarm-house-take.test.ts runs the participant's own final gate, and house-seat-end-to-end.test.ts its stub judge's reads (issue 1974).
+              - 'scripts/agent/participant/**'
+              - 'scripts/tests/support/judge-reads.ts'
 
   # ── sharded (docs/plans/ci-reduction-engineering.md, part 7) ──────────────
   # The part 6 pattern: backend-setup runs the one-off steps once,

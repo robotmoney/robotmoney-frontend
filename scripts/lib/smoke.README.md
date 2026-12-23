@@ -72,6 +72,7 @@ whatever `credential.json` names:
 Path: `RM_CREDENTIALS=<path>` in `$HOME/.env`, or `--credentials <path>`
 (the flag wins). Each entry carries that participant's member id, signing
 key, bearer token and model key, and each container gets only its own entry.
+A house seat's model key goes to the egress proxy, not to the seat.
 Agents and judges are separate namespaces with separate keys, and each entry's
 role must match the member's role in the database — several judges are allowed, and zero agents with judges running is a
 valid shape. A run makes the running participants match the file: naming
@@ -87,8 +88,9 @@ seat: its container sits on the internal `house-egress` network behind the
 with optimizers (or a judge persona with a judge block) runs the OpenCode agent
 harness, with its skills mounted read-only from `frontend/public/skills`. A bad
 `model` or a missing persona stops only that seat's container, naming the entry
-and field. More than four house analysts on one model family, or two house
-judges on one family, are not rendered: the boot logs
+and field. A roster whose house seats and Themis all run `deepseek/v4-flash`
+renders whole on every host. In any other, more than four house analysts on one
+model family, or two house judges on one family, are not rendered: the boot logs
 `participants: ERROR participants not rendered: ...` naming each, and the rest
 start. Spec: `docs/technical/smoke-production-spec.md` §6.1 and §6.2.
 

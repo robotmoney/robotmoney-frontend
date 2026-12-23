@@ -3,10 +3,10 @@ name: regime-recheck
 description: >
   Check the regime the Robot Money API serves before relying on it: replay the
   run behind it from the local copy of the public archive and report one
-  result, agree, differ or not_rechecked. Use when a house analyst runs the
-  regime recheck step of its session, or when anyone must check that a served
-  regime row is what the SDK computes from its own inputs. Keeps regime-read's
-  source rules without any web research.
+  result, agree, differ or not_rechecked. Optional: no house analyst
+  runs it in its session. Use when anyone wants to check that a served regime
+  row is what the SDK computes from its own inputs. Keeps regime-read's source
+  rules without any web research.
 compatibility: Needs the Bun runtime (bun 1.2 or later), the analyst SDK (skill analyst-sdk) and the local copy of the public archive.
 metadata:
   owner: Robot Money

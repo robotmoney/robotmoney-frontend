@@ -168,6 +168,41 @@ describe("parseCredentialFile — the spec §6.1 shape, validated in full", () =
     expect(refusal(() => parseCredentialFile("not json at all", "/etc/rm/credential.json")).reason).toBe("malformed");
   });
 
+  test("red: text that is not JSON never puts an unquoted model key in the refusal (issue 1974)", () => {
+    // Assembled at run time, so no secret scanner reads it as a key. JSON.parse quotes such a bare word in its message.
+    const fakeKey = ["fake", "Model", "Key", "1974"].join("");
+    const text = `{"agents":{"athena":{"modelKey":${fakeKey}}},"judges":{}}`;
+    const r = refusal(() => parseCredentialFile(text, "/rm/credential.json"));
+    expect(r.reason).toBe("malformed");
+    // The stack, and everything Bun prints for an uncaught error.
+    expect(`${r.stack}\n${Bun.inspect(r)}`).not.toContain(fakeKey);
+    expect(r.message).toBe("/rm/credential.json is not JSON");
+    expect(r.cause).toBeUndefined();
+  });
+
+  test("red: a key pasted as an entry name never reaches a refusal; the namespace and position do (issue 1974)", () => {
+    const fakeKey = ["sk", "fake", "pasted", "1974"].join("-");
+    const good = identity("x");
+    const at = "/rm/credential.json";
+    const agents = (extra: Record<string, unknown>) => JSON.stringify({ agents: { athena: identity("athena"), ...extra }, judges: {} });
+    const { privateJwk: _jwk, ...noJwk } = good;
+    for (const [text, why] of [
+      [agents({ [fakeKey]: "x" }), "agents entry 2 (name not shown) is not an object"],
+      [agents({ [fakeKey]: { ...good, bearer: "" } }), "agents entry 2 (name not shown) has no usable bearer"],
+      [agents({ [fakeKey]: noJwk }), "agents entry 2 (name not shown) has no privateJwk"],
+      [agents({ [fakeKey]: { ...good, persona: "A B" } }), "agents entry 2 (name not shown) has a malformed persona"],
+      [agents({ [fakeKey]: { ...good, dailyTokenCap: 0 } }), "agents entry 2 (name not shown) has a malformed dailyTokenCap"],
+      [agents({ [fakeKey]: { ...good, bearer: "tok-athena" } }), 'agents entry "athena" and agents entry 2 (name not shown) carry the same bearer'],
+      [agents({ [fakeKey]: good, [fakeKey.toUpperCase()]: identity("y") }), "the name of entry 3 (not shown) appears twice in the agents namespace"],
+    ] as const) {
+      const r = refusal(() => parseCredentialFile(text, at));
+      expect(r.message.toLowerCase()).not.toContain(fakeKey);
+      expect(r.message).toContain(why);
+    }
+    // Control: a handle the database holds is still named.
+    expect(refusal(() => parseCredentialFile(agents({ zyfai: "x" }), at, ["zyfai"])).message).toContain('agents entry "zyfai" is not an object');
+  });
+
   test("a missing `judges` namespace is `malformed` — both keys are required", () => {
     const r = refusal(() => parseCredentialFile('{"agents":{}}', "/etc/rm/credential.json"));
     expect(r.reason).toBe("malformed");
@@ -184,7 +219,9 @@ describe("parseCredentialFile — the spec §6.1 shape, validated in full", () =
     const text = JSON.stringify({ agents: {}, judges: {}, observers: { argus: identity("argus") } });
     const r = refusal(() => parseCredentialFile(text, "/etc/rm/credential.json"));
     expect(r.reason).toBe("malformed");
-    expect(r.message).toContain("observers");
+    // The name can be a key pasted in the wrong place: its position is shown (issue 1974).
+    expect(r.message).toContain("unknown top-level key (key 3, name not shown)");
+    expect(r.message).not.toContain("observers");
   });
 
   test("a namespace that is not an object is `malformed`", () => {
@@ -623,6 +660,17 @@ describe("planParticipants — a roster role that disagrees with the database re
     expect(r.message).toContain("does not hold");
   });
 
+  test("red: a key pasted as a memberId or an entry name is not in the refusal, for an unknown member or a wrong role (issue 1974)", () => {
+    const fakeKey = ["sk", "fake", "pasted", "1974"].join("-");
+    const file = { agents: { athena: identity("athena"), [fakeKey]: { ...identity("x"), memberId: fakeKey } }, judges: {} };
+    for (const roles of [DB_ROLES, { ...DB_ROLES, [fakeKey]: "judge" }]) {
+      const r = refusal(() => planParticipants(configured, [], () => file, { memberRole: lookup(roles) }));
+      expect(r.reason).toBe("role-mismatch");
+      expect(r.message).not.toContain(fakeKey);
+      expect(r.message).toContain("agents entry 2 (name not shown)");
+    }
+  });
+
   test("the refusal comes BEFORE any plan: running participants are named in no stop list", () => {
     const live = [running({ name: "athena" }), running({ name: "boreas" })];
     const r = refusal(() => planParticipants(configured, live, () => PROD_ROSTER, { memberRole: lookup({ ...DB_ROLES, "m-themis": "member" }) }));
@@ -637,7 +685,7 @@ describe("planParticipants — a roster role that disagrees with the database re
 });
 
 describe("issue 1913: an entry's optional seat settings — model, persona, dailyTokenCap, takeTimeoutMs", () => {
-  const seat = { model: "kimi/k2.7-code", persona: "athena", dailyTokenCap: 2_000_000, takeTimeoutMs: 900_000 };
+  const seat = { model: "kimi/k3", persona: "athena", dailyTokenCap: 2_000_000, takeTimeoutMs: 900_000 };
 
   test("an entry carrying all four parses, each value intact", () => {
     const text = JSON.stringify({ agents: { athena: { ...identity("athena"), ...seat } }, judges: { themis: { ...identity("themis"), model: "claude" } } });
@@ -655,7 +703,7 @@ describe("issue 1913: an entry's optional seat settings — model, persona, dail
   const malformed: Array<[string, unknown]> = [
     ["model", ""],
     ["model", 7],
-    ["model", "kimi/k2.7-code/extra"],
+    ["model", "kimi/k3/extra"],
     ["persona", ""],
     ["persona", "Athena Prime"],
     ["persona", ["athena"]],

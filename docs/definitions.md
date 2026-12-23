@@ -103,7 +103,7 @@ These terms name the Investment Swarm's parts. "Planned" marks a term whose beha
 | Veering | Moving a take's weights away from its reference mix, for stated reasons. |
 | Limit | The most a take says it will veer, in points (`limitPp`, in (0, 200]). |
 | Gap | How far a take's weights are from its reference mix: `gapPp` = 100 × Σ\|w − mix\| over the sleeves, each side normalised to sum to 1 (`takeViewOf`). Above the limit the take is `overLimit`. |
-| Regime recheck | Planned. An analyst's replay of the served regime run with the analyst SDK, reported as agree, differ or not rechecked. |
+| Regime recheck | A replay of the served regime run with the analyst SDK, reported as agree, differ or not rechecked. Optional. No house analyst runs one ([D104](decisions.md#d104)). |
 | Finding | One claim in a take with 1 to 10 citations (`findings`). |
 | Citation | An https address that supports a finding. A house seat cites only addresses it fetched from the API, the public archive or an SDK source. |
 | Feelings | Scored emotions in a take, up to eight `{ label, score }` pairs, each score 0 to 1 (`feelings`). House seats score fear, greed, confidence and regret. |

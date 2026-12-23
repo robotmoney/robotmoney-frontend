@@ -342,7 +342,9 @@ too. Accepted risk: the checks that overlap Q34a's window add their own api requ
 grades. They are light reads, and Q34a's report lists every route, so their requests are visible.
 
 Checks that need a seated roster and short epochs run on a twin (`--local dump`, spoofed keys,
-`bun run twin:accelerate`, `bun run twin:gate`). **The runner tears stage down after a pass (issue
+`bun run twin:accelerate`, `bun run twin:gate`). The house seats' optional check over three sessions
+runs there too, and no release waits for it: `version-check.ts --twin --credentials <file>` reads the named instance's twin, never `~/.env`
+([house-seats.md](../runbooks/house-seats.md)). **The runner tears stage down after a pass (issue
 1684).** A stage run that ends passed (every step ok, skipped or accepted, including through
 `--accept`) runs `bun scripts/release/stage-target.ts down` on the control machine once, because a
 stage stack spends inference credits, and records `stageDown: {at, exit}` in `run.json`. A failed
@@ -1076,7 +1078,7 @@ platform release builds. The steps run in order:
   the control machine: the same command W10 runs on production. Nothing is cloned, installed or
   built on the stage host.
 - **W06-stage-check.** W11's live check, all of it, against the stage origin
-  (`https://stage.robotmoney-labs.dev`). It reads, as the kitchen sink's product checks do; it
+  (`publicOrigin` in `targets/stage.json`). It reads, as the kitchen sink's product checks do; it
   writes nothing to stage. On a pass the runner records it for the release commit and the bundle's
   sha256 digest (`<tag>-stage-pass.json` in its work directory) and tears the stage target down
   (`stage-target.ts down`), as the kitchen sink does after a pass. On a failure nothing has reached

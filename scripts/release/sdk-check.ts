@@ -24,8 +24,10 @@
 //
 // The clone comes from this checkout's `origin` (override: --repo-url). Exit 0
 // only when the check found no problem.
+import { join } from "node:path";
 import { realNet } from "./public-analytics-read.ts";
 import { archiveRoutesCheck, packageTestsCheck, postSealCheck, quickstartCheck, realSdkDeps, type CheckResult } from "./sdk-lib.ts";
+import { loadTarget } from "./target.ts";
 
 const flag = (name: string): string | undefined => {
   const i = process.argv.indexOf(name);
@@ -33,12 +35,14 @@ const flag = (name: string): string | undefined => {
 };
 
 export const CHECKS = ["archive-routes", "quickstart", "package-tests", "post-seal"] as const;
-const TARGET_ORIGINS: Record<string, string> = { stage: "https://stage.robotmoney-labs.dev", prod: "https://robotmoney.network" };
+/** `--target`'s origin, from its target file; undefined for a name that is no target. */
+export const targetOrigin = (target: string): string | undefined =>
+  target === "stage" || target === "prod" ? loadTarget(join(import.meta.dir, "targets", `${target}.json`)).publicOrigin : undefined;
 
 async function main(): Promise<number> {
   const check = flag("--check");
   const target = flag("--target");
-  const origin = flag("--origin") ?? (target ? TARGET_ORIGINS[target] : undefined);
+  const origin = flag("--origin") ?? (target ? targetOrigin(target) : undefined);
   const commit = flag("--commit") ?? (check === "post-seal" ? Bun.spawnSync(["git", "rev-parse", "HEAD"]).stdout.toString().trim() : undefined);
   if (!check || !(CHECKS as readonly string[]).includes(check) || !origin || (check !== "archive-routes" && !commit)) {
     console.error("usage: bun scripts/release/sdk-check.ts --check archive-routes|quickstart|package-tests|post-seal (--origin <url> | --target stage|prod) [--commit <40-hex sha>] [--repo-url <git url>]");

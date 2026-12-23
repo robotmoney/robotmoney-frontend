@@ -85,6 +85,7 @@ import { loadPersona, PersonaError, runsHarness, type HousePersona } from "./per
 import { seedSpendCapFromServer, SpendCap } from "./spend-cap.ts";
 import { readRunAs, RUN_UID_ENV, type RunAs } from "./run-as.ts";
 import { AGENT_MODEL_ENV, houseSeatModelProblem, resolveAgentModel, ZEN_PREFIX } from "../../lib/model-registry.ts";
+import { EGRESS_HELD_KEY } from "./model-key.ts";
 import { readJudgeClientConfig, runJudgeClient } from "./judge-client.ts";
 import type { ParticipantKind, PersonaIdentity } from "../../lib/swarm/credential-file.ts";
 import { isDbCredentialKey, looksLikeConnectionString } from "../../lib/db-credential-keys.ts";
@@ -302,7 +303,8 @@ export interface ParticipantConfig {
   identity: PersonaIdentity;
   /**
    * This participant's OWN model key (`RM_INFERENCE_KEY`), from the `modelKey`
-   * field of its D52 credential-file entry. Required for both kinds: the
+   * field of its D52 credential-file entry. A seat behind the egress proxy holds
+   * the placeholder of model-key.ts instead. Required for both kinds: the
    * one-shot that authors an agent's take receives it, and a judge's model
    * call is made on it (judge-client.ts reads the same name).
    */
@@ -338,7 +340,7 @@ export interface ParticipantConfig {
   dailyTokenCap?: number;
   /** Where the seat's read-only skill directories are mounted. */
   skillsPath?: string;
-  /** The archive copy this participant refreshes before each take and a run reads, when it keeps one. */
+  /** The archive copy this participant refreshes before each take and a run reads. No rendered seat keeps one (issue 1974). */
   archivePath?: string;
   /** The csvb argv the refresh runs (`RM_CSVB_COMMAND`, a JSON array); default the image's own. */
   csvbCommand?: string[];
@@ -407,7 +409,11 @@ export function readParticipantConfig(
     throw new Error("RM_MEMBER_IDENTITY carries no privateJwk");
   }
 
-  const modelKey = (env[INFERENCE_KEY_ENV] ?? "").trim();
+  // Behind the egress proxy the proxy holds the key, and a seat that also holds one refuses (issue 1974).
+  const behindProxy = (env.RM_EGRESS_URL ?? "").trim() !== "";
+  const injectedKey = (env[INFERENCE_KEY_ENV] ?? "").trim();
+  if (behindProxy && injectedKey !== "") throw new Error(`${INFERENCE_KEY_ENV} was injected into a ${kindValue} participant container behind the egress proxy, which holds the key`);
+  const modelKey = behindProxy ? EGRESS_HELD_KEY : injectedKey;
   if (modelKey === "") {
     // A participant without its own model key can be offered work and never
     // do it: refusing at boot names the gap, failing every item hides it (D52).
@@ -675,6 +681,8 @@ export interface PendingWork {
   sessionId: string;
   subjectId: string;
   date: string;
+  /** When the session stops taking takes, as the API served it. A seat waits for a harness slot no longer than this. */
+  windowClosesAt?: string;
 }
 
 /**
@@ -754,8 +762,11 @@ export async function pollForWork(config: ParticipantConfig): Promise<PendingWor
       );
     }
   }
-  const item = first as { sessionId: string; subjectId: string; date: string };
-  return { sessionId: item.sessionId, subjectId: item.subjectId, date: item.date };
+  const item = first as { sessionId: string; subjectId: string; date: string; windowClosesAt?: unknown };
+  return {
+    sessionId: item.sessionId, subjectId: item.subjectId, date: item.date,
+    ...(typeof item.windowClosesAt === "string" ? { windowClosesAt: item.windowClosesAt } : {}),
+  };
 }
 
 /**
@@ -806,6 +817,7 @@ export async function runParticipantLoop(
     // the same bytes: a crash-restart resends, it never re-authors.
     for (const outcome of await resend(config)) {
       console.log(`[${config.kind}:${config.name}] ${JSON.stringify(outcome)}`);
+      if (config.harness && reportSnapshotRefused(outcome)) abandoned.add(outcome.sessionId);
     }
     // At the cap no run starts until the next UTC day, and nothing is filed:
     // the session records this seat absent (spec §12).
@@ -827,7 +839,7 @@ export async function runParticipantLoop(
       // the key (stage-2, 2026-10-05, 55967256). The delay grows per failure
       // of this session and is capped; a submission resets it.
       const prior = failures.get(work.sessionId) ?? 0;
-      const next = takeRetryPolicy(outcome, prior, config.pollIntervalMs);
+      const next: TakeRetryDecision = outcome.final === true || (config.harness && reportSnapshotRefused(outcome)) ? { kind: "give-up" } : takeRetryPolicy(outcome, prior, config.pollIntervalMs);
       if (next.kind === "submitted") {
         failures.delete(work.sessionId);
         continue;
@@ -882,6 +894,14 @@ export const TAKE_RETRY_MAX_MS = 5 * 60_000;
 /** Attempts a seat makes on one session before it gives up on it (owner, 2026-10-05: "at some point the agent needs to fail instead of consume inference costs"). */
 export const TAKE_MAX_ATTEMPTS = 5;
 
+/**
+ * PURE. The API refused the take for its report id. The runner copies that id
+ * from the session's brief, so a harness seat does not pay for another run.
+ */
+export function reportSnapshotRefused(outcome: { submission: string | null; reason?: string }): boolean {
+  return outcome.submission === "refused" && (outcome.reason ?? "").includes("reportSnapshotId");
+}
+
 export type TakeRetryDecision = { kind: "submitted" } | { kind: "retry"; delayMs: number } | { kind: "give-up" };
 
 /**
@@ -890,7 +910,8 @@ export type TakeRetryDecision = { kind: "submitted" } | { kind: "retry"; delayMs
  * session — 5 s, 10 s, 20 s, 40 s — capped at TAKE_RETRY_MAX_MS; and once
  * TAKE_MAX_ATTEMPTS have failed, give up on that session for good. Five
  * attempts bound the spend at five model calls per seat per session, and the
- * session then records this member absent. Pure, so the policy is pinned by
+ * session then records this member absent. A refusal of the runner's own final
+ * gate (`outcome.final`) never comes here: it ends the session at once. Pure, so the policy is pinned by
  * test.
  */
 export function takeRetryPolicy(outcome: { submission: string | null }, priorFailures: number, pollIntervalMs: number): TakeRetryDecision {

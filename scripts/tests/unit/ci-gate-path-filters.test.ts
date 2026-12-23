@@ -131,6 +131,8 @@ describe("ci-gate path-filter classification (distributed dorny/paths-filter —
     // The stage overlay is appended only by `bun run smoke -- --static-port`,
     // which no e2e boot passes, so it selects no e2e domain.
     ["docker-compose.stage.yml", ["backend.yml", "integration.yml"]],
+    // Backend tests run the participant's own code (issue 1974), and the boot starts it.
+    ["scripts/agent/participant/take-runner.ts", ["backend.yml", "e2e-swarm.yml", "e2e-web.yml", "e2e-onboarding.yml", "integration.yml"]],
     // Backend internals the boot does not import: the domains that take the
     // whole backend (lifecycle, swarm, web), never onboarding unless it is
     // swarm or api code.

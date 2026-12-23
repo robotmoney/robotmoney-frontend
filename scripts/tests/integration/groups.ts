@@ -33,6 +33,8 @@ const COMMON: readonly string[] = [
   "scripts/lib/**",
   "scripts/ops/**",
   "scripts/stack/**",
+  // scripts/stack/ports.ts takes the stage target's static web port from it (issue 1969).
+  "scripts/release/targets/stage.json",
   "scripts/web-client/**",
   "scripts/tests/fixtures/**",
   "scripts/tests/integration/**",
@@ -85,7 +87,8 @@ const SMOKE = (f: string) =>
 
 export const GROUPS: Readonly<Record<GroupName, Group>> = Object.freeze({
   // test-run-cleanup.test.ts runs the backend preload and the root preload (issue 1868).
-  smoke: { files: SMOKE, shards: 4, paths: [...COMMON, "backend/tests/preload.ts", "bunfig.toml"] },
+  // prod-init-runtime.test.ts runs prod-init.ts, which opens its reads through db-read.ts (issue 1960).
+  smoke: { files: SMOKE, shards: 4, paths: [...COMMON, "backend/tests/preload.ts", "bunfig.toml", "scripts/release/db-read.ts"] },
   // smoke-web-lifecycle.test.ts runs the maintenance switch, the one release script it spawns.
   website: { files: WEBSITE, shards: 1, paths: [...COMMON, "scripts/release/maintenance.ts"] },
   // The SDK suites run csvb (packages/csvb) as well as the release scripts.

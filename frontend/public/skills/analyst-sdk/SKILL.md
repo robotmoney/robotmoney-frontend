@@ -43,9 +43,10 @@ Every command prints its usage on a bad option and exits 2.
 
 ## The local copy
 
-A full download of the public archive is slow, so the participant keeps one
-local copy for you. Its folder is in `$RM_ARCHIVE_PATH`. It is read-only: a
-write to it fails. Pass it as `--archive "$RM_ARCHIVE_PATH"` to `replay` and
+`replay` and `inputs` read a local copy of the public archive. When
+`$RM_ARCHIVE_PATH` is not set you have no copy: do not run them and do not
+build one. A full download is slow. When it is set, it names the copy's folder,
+which is read-only to you. Pass it as `--archive "$RM_ARCHIVE_PATH"` to `replay` and
 `inputs`. The copy is what the API's archive routes serve
 (`/api/public/analytics/archive/`). A copy that is old or incomplete is not an
 error to fix: say what it lacked in your take.
@@ -119,7 +120,7 @@ you. To do it by hand, `mix[sleeve] = riskOnShare × classWeight`.
 `bun run backtest <portfolio.json> <input>` takes a map of holding to weight
 in percent of NAV summing to 100 (for example
 `{ "BTC": 10, "GOLD": 6, "USDC": 84 }`) and an input file, and prints the
-mix's hypothetical record. Build the input with `bun run inputs --archive
+mix's hypothetical record. Only when you have a copy, build the input with `bun run inputs --archive
 "$RM_ARCHIVE_PATH" --run <run_key> --out <folder>`, which writes one run's
 input from the local copy and fetches nothing. A hypothetical record is a
 description of the past under stated rules. It is not a forecast.

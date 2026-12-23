@@ -4,6 +4,12 @@
 //
 //   bun scripts/release/version-check.ts --release vA.B.C --check <name> --instance <name> --origin <url> --run <run-ts> --receipt-dir <dir> [--commit <sha>] [--host <ssh-dest>]
 //
+//   bun scripts/release/version-check.ts --release vA.B.C --check <name> --instance <name> --twin --credentials <path> --run <run-ts> --receipt-dir <dir>
+//
+// `--twin` (issue 1960) reads the named instance's own smoke twin: its database through the instance's generated
+// `rm_readonly`, and its api at the host port it publishes now. It refuses an instance whose stack is not a twin and
+// never falls back to `~/.env`. `--credentials` names the seat settings a check reads, and `--twin` requires it.
+//
 // `--host` makes a control-machine step read the target host: `docker` runs there over ssh, and
 // `hostOrigin(port)` forwards one of its loopback ports (scripts/lib/website-host.ts), so a check
 // reads what the host serves upstream of Cloudflare (owner, 2026-11-15, v0.9.0 Q41-web-bundle).
@@ -25,8 +31,10 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { instanceStackProject } from "../lib/smoke-state.ts";
 import { sshArgv, sshHost, type WebHost } from "../lib/website-host.ts";
-import { openReadOnly, type ReadOnlySession } from "./db-read.ts";
+import { liveApiBase, resolveGateStack } from "../lib/gate/stack.ts";
+import { namedTwin, openReadOnly, openReadOnlyAt, type ReadOnlySession } from "./db-read.ts";
 
 export interface VersionCheckContext {
   readonly release: string;
@@ -46,6 +54,8 @@ export interface VersionCheckContext {
   readonly receiptDir?: string;
   /** The step's own arguments (process.argv after the script), for a check with a flag of its own (v0.14.0 house-seats --sessions). */
   readonly args?: readonly string[];
+  /** `--credentials`: the credential file a check reads seat settings from; absent, the check reads the host's own. */
+  readonly credentialsPath?: string;
   /** Opens the proven read-only session once, on first use. */
   db(): Promise<ReadOnlySession>;
   /** `GET <origin><path>`: the status and body, never a throw for a non-2xx. */
@@ -54,7 +64,7 @@ export interface VersionCheckContext {
   docker(args: readonly string[]): { code: number; stdout: string; stderr: string };
   /** An origin on this machine that reaches the target host's 127.0.0.1:`port` (an ssh forward when `host` is set). */
   hostOrigin(port: number): Promise<string>;
-  /** The instance's compose project, from the running containers' labels. */
+  /** The instance's compose project, proven to run by the containers' labels. */
   project(): string;
 }
 
@@ -77,9 +87,9 @@ export function validCheckName(name: string): boolean {
   return /^[a-z0-9]+(-[a-z0-9]+)*$/.test(name);
 }
 
-export function makeContext(opts: { release: string; instance: string; origin: string; runTs: string; commit?: string; host?: string; receiptDir?: string; args?: readonly string[] }): VersionCheckContext & { close(): Promise<void> } {
+export function makeContext(opts: { release: string; instance: string; origin: string; runTs: string; commit?: string; host?: string; receiptDir?: string; credentialsPath?: string; args?: readonly string[] }, twin?: { readonly readerUrl: string; readonly project: string }): VersionCheckContext & { close(): Promise<void> } {
   let session: Promise<ReadOnlySession> | undefined;
-  let project: string | undefined;
+  let project = twin?.project;
   let remote: WebHost | undefined;
   const sshDir = opts.host ? mkdtempSync(join(tmpdir(), "rm-version-check-ssh-")) : undefined;
   if (opts.host !== undefined && (opts.host === "" || opts.host.startsWith("-"))) throw new Error(`Refusing: ${JSON.stringify(opts.host)} is not an ssh destination.`);
@@ -94,7 +104,7 @@ export function makeContext(opts: { release: string; instance: string; origin: s
   return {
     ...opts,
     origin,
-    db: () => (session ??= openReadOnly()),
+    db: () => (session ??= twin ? openReadOnlyAt(twin.readerUrl) : openReadOnly()),
     async http(path, init) {
       const res = await fetch(`${origin}${path}`, { ...init, signal: AbortSignal.timeout(15_000) });
       return { status: res.status, text: await res.text() };
@@ -109,10 +119,10 @@ export function makeContext(opts: { release: string; instance: string; origin: s
       if (project !== undefined) return project;
       const r = docker(["ps", "--filter", `label=com.docker.compose.project`, "--format", "{{.Label \"com.docker.compose.project\"}}"]);
       const names = [...new Set(r.stdout.split("\n").map((l) => l.trim()).filter(Boolean))];
-      const mine = names.filter((n) => n.startsWith("rm_smoke_stack_"));
-      if (mine.length !== 1) throw new Error(`cannot tell instance ${opts.instance}'s compose project from the running containers (${names.join(", ") || "none"})`);
-      project = mine[0]!;
-      return project;
+      // By name, not "the only one": the stage host also runs the preview stack (issue 1969).
+      const mine = instanceStackProject(opts.instance, {});
+      if (!names.includes(mine)) throw new Error(`instance ${opts.instance}'s compose project ${mine} runs no container (running: ${names.join(", ") || "none"})`);
+      return (project = mine);
     },
     async close() {
       remote?.close();
@@ -129,17 +139,36 @@ async function main(): Promise<number> {
   const release = flag("--release");
   const name = flag("--check");
   const instance = flag("--instance");
-  const origin = flag("--origin");
+  const asTwin = process.argv.includes("--twin");
+  const credentialsPath = flag("--credentials");
+  let origin = flag("--origin");
   const runTs = flag("--run");
   const receiptDir = flag("--receipt-dir");
-  if (!release || !name || !instance || !origin || !runTs || !receiptDir || !validCheckName(name) || !/^v\d+\.\d+\.\d+$/.test(release)) {
-    console.error("usage: bun scripts/release/version-check.ts --release vA.B.C --check <name> --instance <name> --origin <url> --run <run-ts> --receipt-dir <dir>");
+  if (!release || !name || !instance || (!origin && !asTwin) || !runTs || !receiptDir || !validCheckName(name) || !/^v\d+\.\d+\.\d+$/.test(release)) {
+    console.error("usage: bun scripts/release/version-check.ts --release vA.B.C --check <name> --instance <name> --origin <url> --run <run-ts> --receipt-dir <dir> [--twin --credentials <path>]");
     return 2;
+  }
+  const host = flag("--host");
+  if (process.argv.includes("--credentials") ? !credentialsPath || credentialsPath.startsWith("--") : asTwin) {
+    console.error("[version-check] REFUSE: --credentials names the credential file to read, and --twin needs it");
+    return 2;
+  }
+  let twin: { readerUrl: string; project: string } | undefined;
+  if (asTwin) {
+    try {
+      if (host) throw new Error("Refusing: --twin reads a twin on this host, so it takes no --host.");
+      const { readerUrl } = namedTwin(instance);
+      const stack = resolveGateStack(["--instance", instance], process.env, ["smoke-twin"]);
+      origin = liveApiBase(stack);
+      twin = { readerUrl, project: stack.project };
+    } catch (error) {
+      console.error(`[version-check] REFUSE: ${error instanceof Error ? error.message : String(error)}`);
+      return 2;
+    }
   }
   const mod = (await import(`./version-checks/${release}/${name}.ts`)) as { default: VersionCheck };
   const commit = flag("--commit");
-  const host = flag("--host");
-  const ctx = makeContext({ release, instance, origin, runTs, receiptDir, args: process.argv.slice(2), ...(commit ? { commit } : {}), ...(host ? { host } : {}) });
+  const ctx = makeContext({ release, instance, origin: origin!, runTs, receiptDir, args: process.argv.slice(2), ...(commit ? { commit } : {}), ...(host ? { host } : {}), ...(credentialsPath ? { credentialsPath } : {}) }, twin);
   let result: VersionCheckResult;
   try {
     result = await mod.default(ctx);
