@@ -236,8 +236,8 @@ sends its own serialization of it. Another model, or none, is refused 403. A
 body that is not a JSON object is refused 400, and one that takes over 60
 seconds to arrive 408. One body is at most 16 MiB, and so are one seat's open
 bodies together (413). A body with more than 200,000 of `[`, `{` and `,`
-outside its strings is refused 413 before it is parsed, which bounds the
-memory. A top-level field outside `MODEL_BODY_FIELDS` is refused 403, and so is
+outside its strings, or nested deeper than 200 with its outer object counted,
+is refused 413 before it is parsed. That bounds the memory and the time. A top-level field outside `MODEL_BODY_FIELDS` is refused 403, and so is
 a query string. Nothing reaches the provider on a refusal. OpenCode's
 own side calls (title, compaction) run on the seat's model too, by its config.
 
@@ -562,7 +562,7 @@ Each resolution is a default the owner may change.
   does not start (`timeLeftFor`, `harness-slot.ts`).
 - **Final gate fails:** one retry, then absent.
 - **Spend cap reached.** No model call until the next UTC day; absent meanwhile.
-  The cap does not count calls a run makes to its own model outside OpenCode.
+  §16.2 names the calls the cap does not count.
 - **Missing or unknown model, persona or skill.** That container stops at boot
   with an error naming the entry and the field. Other seats run.
 - **Egress proxy down.** The run fails closed; the seat is absent.
@@ -686,6 +686,13 @@ families.
 | Rebalance call (§8.1) | Production moves targets on a drawn `safe` (D101). |
 | "Other" optimizer (§5.5) | The contract accepts six keys. |
 | Profile review before seating (§4.2) | House personas are reviewed as code. |
+
+### 16.2 Known follow-ups
+
+- A caller header allowlist in the egress proxy.
+- Refusing provider-run tools, before any seat runs a Claude model.
+- Counting a run's direct calls to its own model, outside OpenCode, in the daily cap. Today it does not count them.
+- Keeping a finished take when the proxy is down for over 30 seconds.
 
 ## 17. Open owner defaults
 
