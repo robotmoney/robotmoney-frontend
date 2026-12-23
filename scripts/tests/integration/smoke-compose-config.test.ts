@@ -1738,9 +1738,20 @@ describe("house seats: seat settings, the egress network, skills, family spread 
     expect(mixed.cfg.services["egress-proxy"]?.labels?.[PARTICIPANT_LABEL]).toBeUndefined();
     const proxyEnv = mixed.cfg.services["egress-proxy"]?.environment ?? {};
     const seats = JSON.parse(String(proxyEnv.RM_EGRESS_SEATS));
-    expect(Object.values(seats)).toContainEqual({ memberId: mixedFile.judges.themis!.memberId, role: "judge" });
-    // The proxy holds each seat's egress token, never a bearer or a model key.
-    for (const entry of Object.values(mixedFile.agents)) for (const secret of secretsOf(entry)) expect(JSON.stringify(proxyEnv)).not.toContain(secret);
+    expect(Object.values(seats)).toContainEqual({ memberId: mixedFile.judges.themis!.memberId, role: "judge", modelKey: mixedFile.judges.themis!.modelKey });
+    // The proxy holds each house seat's egress token and model key, never a bearer or a signing key.
+    for (const entry of [...Object.values(mixedFile.agents), ...Object.values(mixedFile.judges)]) for (const secret of secretsOf(entry).filter((s) => s !== entry.modelKey)) expect(JSON.stringify(proxyEnv)).not.toContain(secret);
+    expect(JSON.stringify(proxyEnv)).not.toContain(mixedFile.agents.plain!.modelKey);
+    // No house seat's service holds a model key, its own included, and each spells the endpoint for the proxy.
+    for (const [name, svc] of Object.entries(mixed.cfg.services)) {
+      if (name === "egress-proxy" || name === "participant-agent-plain") continue;
+      const text = JSON.stringify(svc);
+      for (const entry of [...Object.values(mixedFile.agents), ...Object.values(mixedFile.judges)]) expect({ name, holds: text.includes(entry.modelKey) }).toEqual({ name, holds: false });
+    }
+    expect(mixed.cfg.services["participant-agent-h1"]?.environment?.RM_INFERENCE_URL).toBe("http://opencode.ai:443/zen/v1");
+    expect(mixed.cfg.services["participant-judge-themis"]?.environment?.RM_JUDGE_BASE_URL).toBe("http://opencode.ai:443/zen/v1");
+    // It boots only without a key of its own.
+    expect(() => boot({ ...mixed.cfg.services["participant-agent-athena"]?.environment, RM_INFERENCE_KEY: "constructed-model-key" }, personas)).toThrow(/behind the egress proxy, which holds the key/);
   });
 
   test("a harness seat's skills are bind-mounted read-only; a one-shot seat mounts nothing", () => {

@@ -87,7 +87,8 @@ import { isAbsolute, join } from "node:path";
 import { ROUTES } from "@robotmoney/contract";
 import type { ParticipantConfig, PendingWork } from "./main.ts";
 import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
-import { withSlot } from "./harness-slot.ts";
+import { LOST_SLOT, withSlot } from "./harness-slot.ts";
+import { assertPublishable, loggable, publishedText } from "./model-key.ts";
 import { DEFAULT_PUBLIC_ORIGINS, runFinalGate, type GateContext, type GateResult } from "./final-gate.ts";
 import { assertRunCannotWrite, refreshArchive } from "./archive-refresh.ts";
 import { handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
@@ -306,7 +307,7 @@ export async function runOneShot(
 
     const lost = (): void => {
       status = "crashed";
-      stderr += "\nthe run lost its harness slot and was killed";
+      stderr += `\n${LOST_SLOT}`;
       killGroup(child.pid, "SIGKILL");
     };
     if (signal?.aborted) lost();
@@ -869,6 +870,26 @@ export async function runTake(
   config: ParticipantConfig,
   work: PendingWork,
 ): Promise<TakeOutcome> {
+  const outcome = await attemptTake(config, work);
+  // The loop logs the outcome, and an unfiled one quotes what the run printed or drafted: it is checked for the model key too.
+  if (config.egress === undefined || outcome.submission !== null || outcome.oneShot === null) return outcome;
+  const quoted = { reason: outcome.reason, gate: outcome.usage?.gate, refusals: outcome.usage?.refusals };
+  if ((outcome.reason ?? "") === "" || outcome.reason!.startsWith("key_check_unavailable") || outcome.reason!.startsWith("model_key_in_text") || outcome.reason!.startsWith("no harness slot")) return withoutQuotes(outcome, outcome.reason);
+  const said = publishedText(quoted);
+  const kept = await loggable(config.egress, said);
+  return kept === said ? outcome : withoutQuotes(outcome, kept);
+}
+
+/** The outcome with a given reason and none of the run's own words. */
+function withoutQuotes(outcome: TakeOutcome, reason: string | undefined): TakeOutcome {
+  const { gate: _gate, refusals: _refusals, fetchLog: _fetchLog, ...usage } = outcome.usage ?? {};
+  return { ...outcome, ...(reason === undefined ? {} : { reason }), ...(outcome.usage === undefined ? {} : { usage }) };
+}
+
+async function attemptTake(
+  config: ParticipantConfig,
+  work: PendingWork,
+): Promise<TakeOutcome> {
   const persisted = findPersistedSubmissions(config.workspaceRoot, config.memberId, work.sessionId);
   if (persisted[0]) return resendPersisted(config, persisted[0]);
 
@@ -993,6 +1014,9 @@ export async function runTake(
       };
       submitted = result.signed;
     }
+
+    // Nothing that holds the model key is published, and an unanswered check publishes nothing (issue 1974).
+    await assertPublishable(config.egress, "take", { draft: submitted, usage });
 
     // The memo is the participant's to post (issue 1913): the one-shot holds no bearer.
     const memoUrl = typeof submitted.body === "string" && submitted.body !== "" ? await postTakeMemo(config, work, submitted.body) : undefined;

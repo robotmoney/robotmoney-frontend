@@ -25,6 +25,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { LOST_SLOT } from "./harness-slot.ts";
 import { INFERENCE_KEY_ENV, INFERENCE_URL_ENV, INFERENCE_WIRE_ID_ENV, SKILLS_PATH_ENV, TAKE_DRAFT_TAG, TAKE_USAGE_TAG, ARCHIVE_PATH_ENV, GATE_REFUSAL_ENV, GATE_REFUSAL_MAX_CHARS, parseDraftLine } from "./take-runner.ts";
 import { harnessModels } from "../../lib/model-registry.ts";
 import { loadPersona, type HousePersona, type PersonaRole } from "./personas.ts";
@@ -275,7 +276,7 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
     }, options.timeoutMs);
     const lost = (): void => {
       status = "crashed";
-      stderr += "\nthe run lost its harness slot and was killed";
+      stderr += `\n${LOST_SLOT}`;
       killGroup(child.pid, "SIGKILL");
     };
     if (options.signal?.aborted) lost();

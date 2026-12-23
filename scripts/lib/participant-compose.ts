@@ -21,7 +21,8 @@
 // instance and per holder, never in `~/.env` and never in an image"). The
 // compose model names that file under `env_file` and carries no secret of its
 // own, so no service's definition, label or command line holds another
-// participant's bearer, signing key or model key. Nothing a participant is
+// participant's bearer, signing key or model key. A house seat's model key goes
+// to the egress proxy's env file, not to the seat's (issue 1974). Nothing a participant is
 // given names a database, a service token or a Docker socket: the renderer
 // refuses an env key that looks like one, and the no-docker-socket,
 // no-db-credential and no-model-key compose tests read the rendered services.
@@ -209,6 +210,16 @@ export function participantServiceName(kind: ParticipantKind, name: string): str
 }
 
 /**
+ * The provider's endpoint as a house seat spells it: plain http on the TLS port, so the request reaches the egress proxy
+ * whole. The proxy adds the key and originates TLS (egress-proxy.ts).
+ */
+export function viaProxyUrl(baseUrl: string): string {
+  const u = new URL(baseUrl);
+  if (u.protocol !== "https:" || (u.port !== "" && u.port !== "443")) throw new Error("the inference endpoint is not https on port 443");
+  return `http://${u.hostname}:443${u.pathname.replace(/\/+$/, "")}`;
+}
+
+/**
  * The non-secret and secret settings ONE participant container receives, by
  * env name. Every name here is one scripts/agent/participant/main.ts (or the
  * judge client it dispatches to) reads; nothing else reaches the container.
@@ -222,12 +233,13 @@ export function participantEnv(entry: RosterEntry, options: ParticipantRenderOpt
     RM_MEMBER_ID: entry.credential.memberId,
     RM_MEMBER_TOKEN: entry.credential.bearer,
     RM_MEMBER_IDENTITY: identity,
-    // D52: this participant's OWN model key, from its own entry.
-    [INFERENCE_KEY_ENV]: entry.credential.modelKey,
+    // D52: this participant's OWN model key, from its own entry. A house seat gets none: the egress proxy holds it (issue 1974).
+    ...(isHouseSeat(entry) ? {} : { [INFERENCE_KEY_ENV]: entry.credential.modelKey }),
   };
+  const inferenceUrl = isHouseSeat(entry) ? viaProxyUrl(options.inference.baseUrl) : options.inference.baseUrl;
   if (entry.kind === "agent") {
     env[TAKE_COMMAND_ENV] = JSON.stringify(PARTICIPANT_TAKE_COMMAND);
-    env[INFERENCE_URL_ENV] = options.inference.baseUrl;
+    env[INFERENCE_URL_ENV] = inferenceUrl;
     env[INFERENCE_WIRE_ID_ENV] = options.inference.wireId;
   }
   // The seat settings of issue 1913. The entry's model is delivered under the
@@ -266,7 +278,7 @@ export function participantEnv(entry: RosterEntry, options: ParticipantRenderOpt
     // MODEL is not delivered here: the judge runs `swarm_judge_config.model`,
     // served with each judging request (issue 1118), unless its entry names
     // its own (`AGENT_MODEL` above, issue 1913).
-    env[JUDGE_CLIENT_ENV.endpoint] = options.inference.baseUrl;
+    env[JUDGE_CLIENT_ENV.endpoint] = inferenceUrl;
   }
   if (entry.generation !== undefined) env.RM_SPOOF_GENERATION_ID = entry.generation;
   return env;
@@ -376,13 +388,15 @@ export function renderParticipantServices(
   let networks: Record<string, { internal: true }> | undefined;
   if (houseSeats.length > 0) {
     // The one way out for house seats (spec §5.3): a proxy on both networks.
-    const seats: Record<string, { memberId: string; role: "analyst" | "judge" }> = {};
-    for (const e of houseSeats) seats[egressTokenFor(e)] = { memberId: e.credential.memberId, role: e.kind === "agent" ? "analyst" : "judge" };
+    const seats: Record<string, { memberId: string; role: "analyst" | "judge"; modelKey: string }> = {};
+    for (const e of houseSeats) seats[egressTokenFor(e)] = { memberId: e.credential.memberId, role: e.kind === "agent" ? "analyst" : "judge", modelKey: e.credential.modelKey };
     const envFile = join(options.envDir, `${options.instance}.${EGRESS_PROXY_SERVICE}.env`);
     envFiles[envFile] = envFileText({
       RM_EGRESS_PORT: String(EGRESS_PROXY_PORT),
       RM_EGRESS_API_ORIGIN: new URL(options.apiUrl).origin,
       RM_EGRESS_INFERENCE_HOSTS: new URL(options.inference.baseUrl).hostname,
+      RM_EGRESS_INFERENCE_BASE_PATH: new URL(options.inference.baseUrl).pathname.replace(/\/+$/, "") || "/",
+      // Each house seat's own model key is here and in no seat's container.
       RM_EGRESS_SEATS: JSON.stringify(seats),
       RM_EGRESS_HARNESS_SLOTS: String(HARNESS_SLOTS),
       RM_EGRESS_HARNESS_JUDGE_SLOTS: String(judgeSlotsFor(HARNESS_SLOTS, houseSeats.filter((e) => e.kind === "judge" && runsHarness(personaOf(e, options.personaDir))).length)),

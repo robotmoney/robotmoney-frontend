@@ -37,6 +37,7 @@
 // directory and a unix socket bound inside it — no Docker, no database, no
 // network.
 import { afterEach, describe, expect, test } from "bun:test";
+import { EGRESS_HELD_KEY } from "../../agent/participant/model-key.ts";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { HARNESS_COMMAND, HARNESS_SKILLS } from "../../agent/participant/agent-harness.ts";
 import { createServer, type Server } from "node:net";
@@ -923,7 +924,9 @@ describe("issue 1913: a seat's persona, model, cap and skills decide its one-sho
       }
       return "none";
     };
-    const athena = { ...ENV, RM_PERSONA: "athena", ...egress };
+    // The proxy holds the model key: a seat behind it that also holds one refuses (issue 1974).
+    expect(() => readParticipantConfig({ ...ENV, RM_PERSONA: "athena", ...egress, RM_INFERENCE_KEY: "constructed-key" }, { dockerSocketProbePaths: [], personaDir: personas(), processUid: 0 })).toThrow(/RM_INFERENCE_KEY was injected .* behind the egress proxy/);
+    const athena = { ...ENV, RM_INFERENCE_KEY: undefined, RM_PERSONA: "athena", ...egress };
     // No run user: refused, naming the field.
     expect(fieldOf(athena, 0)).toMatch(/^runUser: .*RM_RUN_UID/);
     // A run user, but a participant that is not root and so cannot drop to it.
@@ -935,6 +938,7 @@ describe("issue 1913: a seat's persona, model, cap and skills decide its one-sho
     const cfg = readParticipantConfig({ ...athena, RM_RUN_UID: "10001", RM_RUN_GID: "10001" }, { dockerSocketProbePaths: [], personaDir: personas(), processUid: 0 });
     expect(cfg.runAs).toEqual({ uid: 10001, gid: 10001 });
     expect(cfg.egress).toEqual({ url: "http://egress-proxy:3128", token: "seat-token" });
+    expect(cfg.modelKey).toBe(EGRESS_HELD_KEY);
   });
 
   const refusalOf = async (env: Record<string, string | undefined>, personaDir?: string): Promise<SeatConfigError> => {

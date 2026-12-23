@@ -85,6 +85,7 @@ import { loadPersona, PersonaError, runsHarness, type HousePersona } from "./per
 import { seedSpendCapFromServer, SpendCap } from "./spend-cap.ts";
 import { readRunAs, RUN_UID_ENV, type RunAs } from "./run-as.ts";
 import { AGENT_MODEL_ENV, houseSeatModelProblem, resolveAgentModel, ZEN_PREFIX } from "../../lib/model-registry.ts";
+import { EGRESS_HELD_KEY } from "./model-key.ts";
 import { readJudgeClientConfig, runJudgeClient } from "./judge-client.ts";
 import type { ParticipantKind, PersonaIdentity } from "../../lib/swarm/credential-file.ts";
 import { isDbCredentialKey, looksLikeConnectionString } from "../../lib/db-credential-keys.ts";
@@ -302,7 +303,8 @@ export interface ParticipantConfig {
   identity: PersonaIdentity;
   /**
    * This participant's OWN model key (`RM_INFERENCE_KEY`), from the `modelKey`
-   * field of its D52 credential-file entry. Required for both kinds: the
+   * field of its D52 credential-file entry. A seat behind the egress proxy holds
+   * the placeholder of model-key.ts instead. Required for both kinds: the
    * one-shot that authors an agent's take receives it, and a judge's model
    * call is made on it (judge-client.ts reads the same name).
    */
@@ -407,7 +409,11 @@ export function readParticipantConfig(
     throw new Error("RM_MEMBER_IDENTITY carries no privateJwk");
   }
 
-  const modelKey = (env[INFERENCE_KEY_ENV] ?? "").trim();
+  // Behind the egress proxy the proxy holds the key, and a seat that also holds one refuses (issue 1974).
+  const behindProxy = (env.RM_EGRESS_URL ?? "").trim() !== "";
+  const injectedKey = (env[INFERENCE_KEY_ENV] ?? "").trim();
+  if (behindProxy && injectedKey !== "") throw new Error(`${INFERENCE_KEY_ENV} was injected into a ${kindValue} participant container behind the egress proxy, which holds the key`);
+  const modelKey = behindProxy ? EGRESS_HELD_KEY : injectedKey;
   if (modelKey === "") {
     // A participant without its own model key can be offered work and never
     // do it: refusing at boot names the gap, failing every item hides it (D52).

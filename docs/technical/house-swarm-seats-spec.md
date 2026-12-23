@@ -206,7 +206,7 @@ house seat's container is placed on a network whose only way out is an egress
 proxy that allows:
 
 - the API host, GET only, on the routes of §5.1 and the rules of §5.2;
-- the inference provider's host;
+- the inference provider's two model paths, POST only;
 - the SDK's source hosts: `query2.finance.yahoo.com`
   (`packages/analyst-sdk/src/extract/yahoo.ts:76`) and `alfred.stlouisfed.org`
   (`extract/fred.ts:29`), which serves every FRED series since
@@ -221,11 +221,31 @@ its own run token, HMAC-SHA256(seat token, run id), valid only for that run id.
 A run token sent as `participant` is refused 407. The proxy logs one line for
 every request, the participant's included (`scripts/agent/participant/egress-proxy.ts`).
 
+**The model key.** The proxy holds each house seat's model key. No house seat
+holds one: not its env file, its process, its OpenCode config or its
+workspace. A seat sends its model call to the proxy as plain http on the
+internal network. The proxy drops the caller's key headers, adds the seat's
+own key and forwards over TLS. Only the inference host gets the key. A tunnel
+to that host is refused. The proxy streams both ways, never repeats a call,
+ends the upstream call when the caller goes, and removes the key from every
+answer, log line and error.
+
+**The publish check.** Before a take, its memo or a judgement leaves the seat,
+the participant asks the proxy whether the text holds a model key, plain, split
+or base64 (`scripts/agent/participant/model-key.ts`). A yes publishes nothing.
+No answer in 30 seconds also publishes nothing, under its own reason,
+`key_check_unavailable`. The check misses other encodings and a key whose
+parts have other text between them. A failed run's own words are checked
+before they are logged.
+
+The seats that predate the roster and Themis have no agent shell and no proxy.
+Each holds the key in its own container.
+
 ### 5.4 Env
 
 The one-shot gets `PATH`, `HOME` (the workspace), `RM_API_URL`, the session
-coordinates, the seat's inference key, endpoint and model, and the skills
-path. No bearer: every route it reads is public. No signing key: today it gets
+coordinates, the inference endpoint and model, a fixed placeholder where
+OpenCode wants a key (§5.3), and the skills path. No bearer: every route it reads is public. No signing key: today it gets
 `RM_MEMBER_IDENTITY` (`take-runner.ts:846`). The runner posts the memo and
 signs after the final gate.
 
@@ -612,9 +632,10 @@ families.
 
 ## 16. Security
 
-- The agent holds no signing key, bearer or database credential. A leaked seat
-  leaks the model key every in-house seat shares, so its rotation covers them
-  all ([house-seats.md §2](../runbooks/house-seats.md)).
+- The agent holds no signing key, bearer, database credential or model key
+  (§5.3). A run can still spend on the seat's key while the proxy accepts its run
+  credential, which works on the internal network only. Every in-house seat
+  shares one model key, so its rotation covers them all ([house-seats.md §2](../runbooks/house-seats.md)).
 - No container holds a database credential or a Docker socket
   ([D75](../decisions.md#d75); `forbiddenParticipantKey`,
   `participant-compose.ts:157-164`). Each holds only its own entry.

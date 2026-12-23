@@ -65,6 +65,7 @@ function parseEnvFile(text: string): Record<string, string> {
 }
 const envFlags = (env: Record<string, string>): string[] => Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
 
+const MODEL_KEY = "seat-model-key-0123456789";
 const BEARER = "seat-bearer-secret-0123456789abcdef";
 let PRIVATE_D = "";
 const containers: string[] = [];
@@ -81,7 +82,7 @@ beforeAll(async () => {
   const entry: RosterEntry = {
     name: "athena",
     kind: "agent",
-    credential: { memberId: "m-athena", publicKeyB64: Buffer.from(raw).toString("base64"), privateJwk: jwk, bearer: BEARER, modelKey: "seat-model-key-0123456789", persona: "athena" },
+    credential: { memberId: "m-athena", publicKeyB64: Buffer.from(raw).toString("base64"), privateJwk: jwk, bearer: BEARER, modelKey: MODEL_KEY, persona: "athena" },
   };
   const options = {
     instance: project,
@@ -172,7 +173,12 @@ describe("a house seat inside its container", () => {
     expect(seatToken).toBe(egressTokenFor({ name: "athena", kind: "agent", credential: { bearer: BEARER } } as RosterEntry));
     // It did read environs (its own processes'), so the probe ran.
     expect(result.run.env).toContain("RM_SESSION_ID=s-container");
-    for (const secret of [BEARER, PRIVATE_D, seatToken]) expect(result.run.env).not.toContain(secret);
+    for (const secret of [BEARER, PRIVATE_D, seatToken, MODEL_KEY]) expect(result.run.env).not.toContain(secret);
+  });
+
+  test("no process in the seat's container holds the model key, the participant included", () => {
+    expect(result.control.env).toContain(BEARER);
+    expect(result.control.env).not.toContain(MODEL_KEY);
   });
 
   test("control: the same probe as the participant's uid reads them, so the probe sees a leak", () => {

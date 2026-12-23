@@ -72,6 +72,7 @@ whatever `credential.json` names:
 Path: `RM_CREDENTIALS=<path>` in `$HOME/.env`, or `--credentials <path>`
 (the flag wins). Each entry carries that participant's member id, signing
 key, bearer token and model key, and each container gets only its own entry.
+A house seat's model key goes to the egress proxy, not to the seat.
 Agents and judges are separate namespaces with separate keys, and each entry's
 role must match the member's role in the database — several judges are allowed, and zero agents with judges running is a
 valid shape. A run makes the running participants match the file: naming

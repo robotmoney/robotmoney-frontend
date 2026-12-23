@@ -7,7 +7,7 @@ runs in its own container from its own `credential.json` entry. The design is
 them on a host, rotates one, proves them on a twin, and sizes the caps from that run.
 
 Every in-house seat, the four older ones included, runs on one shared model key. It sits in the `modelKey` field of each
-`credential.json` entry. Keys never go into the repository, an issue or a log. The seat file below holds no key. It is a 0600
+`credential.json` entry. The boot gives a house seat's key to the egress proxy, never to the seat's container. Keys never go into the repository, an issue or a log. The seat file below holds no key. It is a 0600
 file the script reads and never copies.
 
 ## 1. Provision the twelve entries
@@ -88,8 +88,10 @@ them all.
    bun run smoke --static-port --instance <name>
    ```
 
-   The boot renders each participant's env file, and compose recreates each container whose env changed. A plain container
-   restart does not read the new key.
+   The boot renders each env file, and compose recreates each container whose env changed. For a new key those are the egress
+   proxy, which holds the house seats' key, and the four seats that predate the roster. A house seat holds no key and is not
+   recreated. A house run that is open when the proxy restarts is lost and tried again. A plain container restart does not
+   read the new key.
 
 ## 3. Prove the seats and size the caps on a twin
 

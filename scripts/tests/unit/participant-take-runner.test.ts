@@ -1203,7 +1203,7 @@ describe("issue 1913: the one-shot's env, the harness rule and the usage record"
   }
 
   /** fakeApi, plus the egress proxy's fetch log for any run. */
-  function withFetchLog(api: ReturnType<typeof fakeApi>, urls: string[]): { runs: string[] } {
+  function withFetchLog(api: ReturnType<typeof fakeApi>, urls: string[], keyCheck: () => Response = () => Response.json({ holds: false })): { runs: string[] } {
     const inner = globalThis.fetch;
     const runs: string[] = [];
     globalThis.fetch = (async (input: any, init?: any) => {
@@ -1212,6 +1212,7 @@ describe("issue 1913: the one-shot's env, the harness rule and the usage record"
         runs.push(url.searchParams.get("run") ?? "");
         return Response.json({ urls, refused: [] });
       }
+      if (url.pathname === "/__egress/key-check") return keyCheck();
       return inner(input, init);
     }) as typeof fetch;
     void api;
@@ -1295,6 +1296,25 @@ describe("issue 1913: the one-shot's env, the harness rule and the usage record"
     expect(env).toContain(`HTTPS_PROXY=http://run-${log.runs[0]}:${egressRunToken("seat-token-123456", log.runs[0]!)}@127.0.0.1:${proxy.port}`);
     expect(env).not.toContain("seat-token-123456");
     expect(api.rows).toHaveLength(1);
+  }, 30_000);
+
+  test("a draft that the proxy says holds the model key is not posted, signed or submitted, and its words are not in the outcome (issue 1974)", async () => {
+    const root = dir();
+    const api = fakeApi();
+    withFetchLog(api, [], () => Response.json({ holds: true }));
+    const persona = { handle: "a1", version: 3 } as ParticipantConfig["persona"];
+    const proxy = await createEgressProxy({ apiOrigin: "http://api:8787", inferenceHosts: [], seats: { "seat-token-123456": { memberId: MEMBER_ID, role: "analyst" } }, onLog: () => {} }, 0, "127.0.0.1");
+    const seat = config({ workspaceRoot: root, harness: true, persona, egress: { url: `http://127.0.0.1:${proxy.port}`, token: "seat-token-123456" }, takeCommand: reportingCommand(dir(), 4) });
+    try {
+      const outcome = await runTake(seat, work);
+      expect(outcome).toMatchObject({ submission: null, reason: "model_key_in_text: the take holds the model key; nothing is published" });
+      expect(outcome.usage).toMatchObject({ totalTokens: 1500 });
+      const failed = await runTake({ ...seat, takeCommand: ["sh", "-c", "echo constructed-output >&2; exit 5"] }, work);
+      expect(failed.reason).toBe("[withheld: the text holds the model key]");
+    } finally {
+      await proxy.close();
+    }
+    expect([api.memos, api.signingDrafts, api.submits]).toEqual([[], [], []]);
   }, 30_000);
 
   test("parseUsageLine reads the last whole usage line and ignores a torn one", () => {

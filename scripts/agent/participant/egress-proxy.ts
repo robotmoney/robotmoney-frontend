@@ -27,7 +27,7 @@
 // it. Each credential is bound to exactly one principal:
 //
 //   - `participant:<seat token>` is the long-running participant (its own
-//     submit, memo, judgement and health calls, and a judge's model call). The
+//     submit, memo, judgement, key check and health calls). The
 //     seat token is a per-seat secret the proxy's config maps to the seat's
 //     member id and role, so a seat can only ever speak as itself. It is never
 //     handed to a child process.
@@ -41,6 +41,15 @@
 // credential holds no seat token, and a run token sent as `participant`
 // answers 407. No credential, or an unknown one, answers 407.
 //
+// ── THE MODEL KEY IS HERE AND NOWHERE ELSE IN A SEAT'S REACH ────────────────
+// A seat's model call is an absolute-form http request for the inference host
+// on port 443 (`POST http://opencode.ai:443/zen/v1/...`). The proxy drops the
+// caller's key headers, adds the seat's own key and originates TLS. It takes
+// only the two model paths, by POST. A CONNECT to the inference host is
+// refused, because the proxy could not add the key inside it. Both bodies are
+// streamed, a call is never retried, and it is cancelled when the caller goes.
+// The key is taken out of every answer, and no log line or error holds it.
+//
 // ── EVERY REQUEST IS LOGGED ─────────────────────────────────────────────────
 // Each request, allowed or refused, writes one JSON line to the proxy's
 // stdout naming the member, the principal, the method and the URL. A run's
@@ -51,12 +60,13 @@
 // be reached answers 502. Nothing is ever sent around the proxy: with the
 // proxy down, a seat on the internal network reaches nothing, and the run
 // files nothing.
-import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { request as httpsRequest } from "node:https";
+import { Agent as HttpAgent, createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { connect as netConnect, type Socket } from "node:net";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { ROUTES } from "@robotmoney/contract";
 import { EGRESS_SLOT_PATH, HARNESS_SLOTS, HarnessSlots, SLOT_BEAT_MS } from "./harness-slot.ts";
+import { EGRESS_KEY_CHECK_PATH, holdsKey, KEY_CHECK_MAX_BYTES, MIN_KEY_CHARS, redactKeyStream } from "./model-key.ts";
 
 /** The seat roles the rules know. */
 export type EgressRole = "analyst" | "judge";
@@ -65,6 +75,8 @@ export type EgressRole = "analyst" | "judge";
 export interface EgressSeat {
   memberId: string;
   role: EgressRole;
+  /** The seat's own model key (D52). Without one its model calls are refused. */
+  modelKey?: string;
 }
 
 /** Who made a request: the seat (from its token) and which user of it. */
@@ -80,6 +92,8 @@ export interface EgressConfig {
   apiOrigin: string;
   /** The inference provider's hostnames. */
   inferenceHosts: readonly string[];
+  /** The provider's base path, e.g. `/zen/v1`. Default `/v1`. */
+  inferenceBasePath?: string;
   /** Seat token → seat. */
   seats: Readonly<Record<string, EgressSeat>>;
   /** The SDK source hosts. Default: `SDK_SOURCE_HOSTS`. */
@@ -96,6 +110,8 @@ export interface EgressConfig {
   /** The most harness runs at once (harness-slot.ts), and how many of them only a judge may take. */
   harnessSlots?: number;
   harnessJudgeSlots?: number;
+  /** How often an open slot connection is written to. Default SLOT_BEAT_MS. */
+  slotBeatMs?: number;
   maxEntriesPerRun?: number;
 }
 
@@ -144,6 +160,20 @@ function exact(route: string): (pathname: string) => {} | null {
   return (p: string) => (p === route || p === `${route}/` ? {} : null);
 }
 
+/** The model paths under the provider's base path, and the header each reads the key from (measured on Zen). */
+const MODEL_PATHS: Readonly<Record<string, (key: string) => Record<string, string>>> = Object.freeze({
+  "/chat/completions": (key: string) => ({ authorization: `Bearer ${key}` }),
+  "/messages": (key: string) => ({ "x-api-key": key }),
+});
+/** Every header a client may name a key in: dropped from a model call. */
+const KEY_HEADERS = new Set(["authorization", "x-api-key", "api-key"]);
+
+function modelPathOf(config: EgressConfig, pathname: string): string | null {
+  const base = (config.inferenceBasePath ?? "/v1").replace(/\/+$/, "");
+  const rest = pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : "";
+  return Object.hasOwn(MODEL_PATHS, rest) ? rest : null;
+}
+
 /** One request as the rules see it. */
 export interface EgressRequest {
   method: string;
@@ -173,12 +203,18 @@ export function egressDecision(config: EgressConfig, identity: EgressIdentity, r
   const isInference = config.inferenceHosts.some((h) => h.toLowerCase() === host) && req.port === 443;
   const isSource = (config.sourceHosts ?? SDK_SOURCE_HOSTS).some((h) => h.toLowerCase() === host) && req.port === 443;
 
+  if (isInference) {
+    if (req.pathname === null) return { allow: false, reason: "a tunnel to the inference provider carries no key; use a plain http request" };
+    if (req.method.toUpperCase() !== "POST" || modelPathOf(config, req.pathname) === null) return { allow: false, reason: `${req.method.toUpperCase()} ${req.pathname} is not a model call` };
+    return { allow: true };
+  }
+
   if (identity.user.kind === "participant") {
-    if (isApi || isInference) return { allow: true };
+    if (isApi) return { allow: true };
     return { allow: false, reason: `the participant reaches only the API and the inference provider, not ${host}:${req.port}` };
   }
 
-  if (isInference || isSource) return { allow: true };
+  if (isSource) return { allow: true };
   if (!isApi) return { allow: false, reason: `${host}:${req.port} is not on the house seat allowlist` };
   if (req.pathname === null) return { allow: false, reason: "a tunnel to the API hides the route; use a plain http request" };
   if (req.method.toUpperCase() !== "GET") return { allow: false, reason: `a one-shot may only GET the API, not ${req.method.toUpperCase()}` };
@@ -334,7 +370,7 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
       res.write("wait\n");
       note("waiting");
     }
-    const beat = setInterval(() => res.write(granted ? "held\n" : "wait\n"), SLOT_BEAT_MS);
+    const beat = setInterval(() => res.write(granted ? "held\n" : "wait\n"), config.slotBeatMs ?? SLOT_BEAT_MS);
     const free = (): void => {
       clearInterval(beat);
       leave();
@@ -346,7 +382,36 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
     });
   };
 
+  const seatKeys = new Set(Object.values(config.seats).map((s) => s.modelKey).filter((k): k is string => k !== undefined));
+
+  /** Answer whether the posted text holds a model key (model-key.ts). The answer is only yes or no. */
+  const answerKeyCheck = (req: IncomingMessage, res: ServerResponse): void => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size <= KEY_CHECK_MAX_BYTES) chunks.push(c);
+    });
+    req.on("end", () => {
+      if (size > KEY_CHECK_MAX_BYTES) return deny(res, 413, "the text is too long to check");
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ holds: holdsKey(Buffer.concat(chunks).toString("utf8"), seatKeys) }));
+    });
+  };
+
+  // No request may end this process: the slots and every seat depend on it.
   const onRequest = (req: IncomingMessage, res: ServerResponse): void => {
+    req.on("error", () => res.destroy());
+    res.on("error", () => res.destroy());
+    try {
+      serve(req, res);
+    } catch {
+      if (res.headersSent) res.destroy();
+      else deny(res, 400, "the request is malformed");
+    }
+  };
+
+  const serve = (req: IncomingMessage, res: ServerResponse): void => {
     const target = req.url ?? "/";
     // Origin-form: the proxy's own control paths.
     if (target.startsWith("/")) {
@@ -372,6 +437,11 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
         if (!auth || auth.identity.user.kind !== "participant") return deny(res, 407, "a harness slot is taken by the seat's participant");
         return holdSlot(auth.identity.seat, auth.seatToken, res);
       }
+      if (u.pathname === EGRESS_KEY_CHECK_PATH && req.method === "POST") {
+        const auth = authenticate(config, req.headers["proxy-authorization"] ?? req.headers.authorization);
+        if (!auth || auth.identity.user.kind !== "participant") return deny(res, 407, "the key check is asked by the seat's participant");
+        return answerKeyCheck(req, res);
+      }
       return deny(res, 404, "not a proxy control path");
     }
     let url: URL;
@@ -396,13 +466,22 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
       return deny(res, 403, decision.reason);
     }
     record(identity, token, req.method ?? "GET", logged);
+    const modelPath = config.inferenceHosts.some((h) => h.toLowerCase() === url.hostname.toLowerCase()) && portNum === 443 ? modelPathOf(config, url.pathname) : null;
+    const key = modelPath === null ? undefined : identity.seat.modelKey;
+    if (modelPath !== null && key === undefined) return deny(res, 503, "the egress proxy holds no model key for this seat");
     const upstream = resolve(url.hostname, portNum);
     const headers: Record<string, string | string[]> = {};
     for (const [k, v] of Object.entries(req.headers)) {
       if (v === undefined || HOP_HEADERS.has(k.toLowerCase())) continue;
+      if (modelPath !== null && (KEY_HEADERS.has(k.toLowerCase()) || k.toLowerCase() === "accept-encoding")) continue;
       headers[k] = v;
     }
     headers.host = url.host;
+    if (modelPath !== null) {
+      Object.assign(headers, MODEL_PATHS[modelPath]!(key!));
+      // The answer is read for the key, so it must come uncompressed.
+      headers["accept-encoding"] = "identity";
+    }
     const send = upstream.tls ? httpsRequest : httpRequest;
     const out = send(
       {
@@ -412,25 +491,57 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
         path: `${url.pathname}${url.search}`,
         headers,
         ...(upstream.tls ? { servername: url.hostname } : {}),
+        // A model call gets its own connection: a client that finds a kept one closed may send the call again.
+        ...(modelPath === null ? {} : { agent: upstream.tls ? new HttpsAgent({ keepAlive: false }) : new HttpAgent({ keepAlive: false }) }),
       },
       (up) => {
+        up.on("error", () => res.destroy());
+        up.on("aborted", () => res.destroy());
         const back: Record<string, string | string[]> = {};
         for (const [k, v] of Object.entries(up.headers)) {
           if (v === undefined || HOP_HEADERS.has(k.toLowerCase())) continue;
           back[k] = v;
         }
+        if (key === undefined) {
+          res.writeHead(up.statusCode ?? 502, back);
+          up.pipe(res);
+          return;
+        }
+        if (!["", "identity"].includes(String(back["content-encoding"] ?? "").toLowerCase())) {
+          out.destroy();
+          return deny(res, 502, "the inference provider answered in an encoding the proxy cannot read");
+        }
+        delete back["content-length"];
+        for (const [k, v] of Object.entries(back)) back[k] = Array.isArray(v) ? v.map((x) => x.split(key).join("[redacted]")) : v.split(key).join("[redacted]");
         res.writeHead(up.statusCode ?? 502, back);
-        up.pipe(res);
+        const clean = redactKeyStream(key);
+        clean.on("error", () => res.destroy());
+        up.pipe(clean).pipe(res);
       },
     );
-    out.on("error", (err) => {
-      if (!res.headersSent) deny(res, 502, `upstream ${url.host} unreachable: ${err.message}`);
+    out.on("error", (err: NodeJS.ErrnoException) => {
+      if (res.destroyed) return;
+      // The error's code, not its text: a client library may quote the request.
+      if (!res.headersSent) deny(res, 502, `upstream ${url.host} unreachable: ${err.code ?? err.name}`);
       else res.destroy();
+    });
+    // A caller that goes away ends its upstream call: a killed run stops spending.
+    res.on("close", () => {
+      if (!res.writableFinished) out.destroy();
     });
     req.pipe(out);
   };
 
   const onConnect = (req: IncomingMessage, client: Socket, head: Buffer): void => {
+    client.on("error", () => client.destroy());
+    try {
+      tunnel(req, client, head);
+    } catch {
+      client.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+    }
+  };
+
+  const tunnel = (req: IncomingMessage, client: Socket, head: Buffer): void => {
     const refuse = (status: number, reason: string): void => {
       const extra = status === 407 ? 'Proxy-Authenticate: Basic realm="house-seat-egress"\r\n' : "";
       client.end(`HTTP/1.1 ${status} ${status === 407 ? "Proxy Authentication Required" : "Forbidden"}\r\n${extra}Content-Type: text/plain\r\nConnection: close\r\n\r\n${reason}`);
@@ -466,6 +577,10 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
 
   const server: Server = createServer(onRequest);
   server.on("connect", onConnect);
+  server.on("clientError", (_err: Error, socket: Socket) => {
+    socket.on("error", () => socket.destroy());
+    if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+  });
   await new Promise<void>((done, fail) => {
     server.once("error", fail);
     server.listen(port, hostname, () => done());
@@ -526,8 +641,9 @@ export function readEgressConfig(env: Record<string, string | undefined>): { con
   let seatsRaw: unknown;
   try {
     seatsRaw = JSON.parse(env.RM_EGRESS_SEATS ?? "{}");
-  } catch (err) {
-    throw new Error(`RM_EGRESS_SEATS is not JSON: ${err instanceof Error ? err.message : String(err)}`);
+  } catch {
+    // The parser's own message can quote the value, which holds keys.
+    throw new Error("RM_EGRESS_SEATS is not JSON");
   }
   if (!seatsRaw || typeof seatsRaw !== "object" || Array.isArray(seatsRaw)) throw new Error("RM_EGRESS_SEATS must be a JSON object");
   const seats: Record<string, EgressSeat> = {};
@@ -536,20 +652,29 @@ export function readEgressConfig(env: Record<string, string | undefined>): { con
     if (!s || typeof s.memberId !== "string" || s.memberId === "" || (s.role !== "analyst" && s.role !== "judge")) {
       throw new Error("RM_EGRESS_SEATS holds a seat without a memberId and an analyst or judge role");
     }
-    seats[token] = { memberId: s.memberId, role: s.role };
+    // One seat with no usable key loses its model calls (503), not the whole proxy.
+    const usable = typeof s.modelKey === "string" && s.modelKey.length >= MIN_KEY_CHARS;
+    seats[token] = { memberId: s.memberId, role: s.role, ...(usable ? { modelKey: s.modelKey } : {}) };
   }
   const port = Number.parseInt((env.RM_EGRESS_PORT ?? "").trim(), 10);
   const harnessSlots = Number((env.RM_EGRESS_HARNESS_SLOTS ?? "").trim() || HARNESS_SLOTS);
   const harnessJudgeSlots = Number((env.RM_EGRESS_HARNESS_JUDGE_SLOTS ?? "").trim() || 0);
   if (!Number.isSafeInteger(harnessSlots) || harnessSlots < 1) throw new Error("RM_EGRESS_HARNESS_SLOTS is not a positive integer");
   if (!Number.isSafeInteger(harnessJudgeSlots) || harnessJudgeSlots < 0 || harnessJudgeSlots >= harnessSlots) throw new Error("RM_EGRESS_HARNESS_JUDGE_SLOTS must leave the analysts a slot");
-  return { config: { apiOrigin, inferenceHosts, seats, harnessSlots, harnessJudgeSlots }, port: Number.isFinite(port) && port > 0 ? port : 3128 };
+  const inferenceBasePath = (env.RM_EGRESS_INFERENCE_BASE_PATH ?? "").trim();
+  if (inferenceHosts.length > 0 && !inferenceBasePath.startsWith("/")) throw new Error("RM_EGRESS_INFERENCE_BASE_PATH was not injected into the egress proxy");
+  return { config: { apiOrigin, inferenceHosts, inferenceBasePath, seats, harnessSlots, harnessJudgeSlots }, port: Number.isFinite(port) && port > 0 ? port : 3128 };
 }
 
 if (import.meta.main) {
   try {
+    // The last guard behind the request handlers. Only the error's code is printed.
+    const survive = (err: unknown): void => console.error(`[egress-proxy] an unhandled error was dropped: ${(err as NodeJS.ErrnoException)?.code ?? (err as Error)?.name ?? "unknown"}`);
     const { config, port } = readEgressConfig(process.env);
     const proxy = await createEgressProxy(config, port);
+    process.on("uncaughtException", survive);
+    process.on("unhandledRejection", survive);
+    for (const seat of Object.values(config.seats)) if (seat.modelKey === undefined) console.error(`[egress-proxy] no usable model key for member ${seat.memberId}; its model calls answer 503`);
     console.log(`[egress-proxy] listening on ${proxy.port} for ${Object.keys(config.seats).length} seat(s)`);
     for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => void proxy.close().then(() => process.exit(0)));
   } catch (err) {

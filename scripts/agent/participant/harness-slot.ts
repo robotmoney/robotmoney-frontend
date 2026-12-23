@@ -93,6 +93,9 @@ export interface SlotOptions {
 /** A held slot. `signal` aborts when the slot is lost, and the run it covers must die then. */
 export interface Slot { signal: AbortSignal; waitedMs: number; release: () => void }
 
+/** What a run killed for a lost slot reports. */
+export const LOST_SLOT = "the run lost its harness slot and was killed";
+
 /** No slot was given; the run did not start. */
 export class NoSlotError extends Error {}
 

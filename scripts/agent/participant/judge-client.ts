@@ -72,6 +72,7 @@ import { assertJudgeModelAllowed } from "../../../backend/src/swarm/judge-model-
 import type { PersonaIdentity } from "../../lib/swarm/credential-file.ts";
 import { runJudge, type JudgeAnswer, type JudgeUsage } from "./judge-runner.ts";
 import { INFERENCE_KEY_ENV } from "./take-runner.ts";
+import { assertPublishable, EGRESS_HELD_KEY, loggable } from "./model-key.ts";
 import { DEFAULT_SDK_PATH, HARNESS_SKILLS, runHarness, type HarnessRunResult } from "./agent-harness.ts";
 import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
 import { withSlot } from "./harness-slot.ts";
@@ -186,7 +187,8 @@ export function readJudgeClientConfig(env: Record<string, string | undefined> = 
   //
   // THE MODEL IS NOT READ HERE (issue 1118). It is `swarm_judge_config.model`,
   // served with each judging request and checked per request in `judgeOne`.
-  const apiKey = need(JUDGE_CLIENT_ENV.apiKey, "credential_unconfigured");
+  // Behind the egress proxy the proxy holds the key (model-key.ts).
+  const apiKey = (env.RM_EGRESS_URL ?? "").trim() === "" ? need(JUDGE_CLIENT_ENV.apiKey, "credential_unconfigured") : EGRESS_HELD_KEY;
   const timeout = Number.parseInt(env[JUDGE_CLIENT_ENV.timeoutMs] ?? "", 10);
   return {
     apiUrl: need(JUDGE_CLIENT_ENV.apiUrl).replace(/\/$/, ""),
@@ -334,7 +336,14 @@ export async function judgeOne(
     // an operator topping up an account, fixing a key, fixing a model id and
     // debugging this container are looking for different things — but none of
     // them produces a judgement.
-    return { kind: "refused", sessionId: pending.sessionId, reason: failure ?? RUNNER_FAULT, detail: detailOf(answer) };
+    return { kind: "refused", sessionId: pending.sessionId, reason: failure ?? RUNNER_FAULT, detail: await loggable(config.egress, detailOf(answer)) };
+  }
+
+  // Nothing that holds the model key is published, and an unanswered check publishes nothing (issue 1974).
+  try {
+    await assertPublishable(config.egress, "judgement", { opinion: answer.body, usage: answer.usage });
+  } catch (err) {
+    return { kind: "refused", sessionId: pending.sessionId, reason: RUNNER_FAULT, detail: err instanceof Error ? err.message : String(err) };
   }
 
   // The call's spend goes with the judgement it paid for (D55 (3)); a vendor

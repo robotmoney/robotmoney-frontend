@@ -7085,7 +7085,7 @@ Rules (drafted by the agent, proposed):
 
 Trade-offs (drafted by the agent, proposed):
 
-- **Leak.** A leaked seat leaks the model key every in-house seat uses, so the rotation covers all of them.
+- **Leak.** A leaked key affects every in-house seat, so the rotation covers all of them. The egress proxy holds the key for the house seats and adds it to their model calls, so no house seat's container holds it. The four older seats hold it in their own containers.
 - **Balance and rate limit.** One provider balance and one rate limit cover all seats. An exhausted balance or a revoked key silences the whole in-house roster.
 - **Bill.** The provider's bill does not split by seat. Spend per seat stays visible: the cap counts tokens locally per member (`scripts/agent/participant/spend-cap.ts`), and each take and persona judgement carries a usage record.
 

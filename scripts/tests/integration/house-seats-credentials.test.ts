@@ -128,7 +128,10 @@ describe("--twin", () => {
     for (const h of HOUSE) {
       const env = envOf(h);
       const s = SEATS[h]!;
-      expect(env, h).toMatchObject({ [INFERENCE_KEY_ENV]: SHARED_KEY, AGENT_MODEL: s.model, RM_PERSONA: s.persona, RM_DAILY_TOKEN_CAP: String(s.dailyTokenCap), RM_TAKE_TIMEOUT_MS: String(s.takeTimeoutMs) });
+      expect(env, h).toMatchObject({ AGENT_MODEL: s.model, RM_PERSONA: s.persona, RM_DAILY_TOKEN_CAP: String(s.dailyTokenCap), RM_TAKE_TIMEOUT_MS: String(s.takeTimeoutMs) });
+      // The egress proxy holds a house seat's key; its own container holds none (issue 1974).
+      expect(INFERENCE_KEY_ENV in env, h).toBe(false);
+      expect(JSON.stringify(env), h).not.toContain(SHARED_KEY);
       const spoofed = Object.values(generation.members).find((m) => m.name === h)!;
       expect(env.RM_MEMBER_TOKEN, h).toBe(spoofed.bearer);
       expect(JSON.parse(env.RM_MEMBER_IDENTITY!), h).toEqual(JSON.parse(JSON.stringify(spoofed.identity)));

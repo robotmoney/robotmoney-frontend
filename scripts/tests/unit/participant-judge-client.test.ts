@@ -744,6 +744,7 @@ describe("issue 1913: a judge seat's own model, its judge block and its usage re
     const proxy = await createEgressProxy({ apiOrigin: "http://api:8787", inferenceHosts: [], seats: { "tok-0123456789": { memberId: "j", role: "judge" } }, onLog: () => {} }, 0, "127.0.0.1");
     globalThis.fetch = (async (input: any) => {
       const url = new URL(String(input));
+      if (url.pathname === "/__egress/key-check") return Response.json({ holds: false });
       fetchLogRuns.push(url.searchParams.get("run") ?? "");
       return Response.json({ urls: ["http://api:8787/api/swarm/sessions/s-1/takes"], refused: [] });
     }) as typeof fetch;
@@ -771,6 +772,23 @@ describe("issue 1913: a judge seat's own model, its judge block and its usage re
     } finally {
       await proxy.close();
       globalThis.fetch = realFetch;
+    }
+  });
+
+  test("a judgement that holds the model key is not submitted (issue 1974)", async () => {
+    const key = ["constructed", "Ab3dEf6hIj9kLmNoP"].join("-");
+    const proxy = await createEgressProxy({ apiOrigin: "http://api:8787", inferenceHosts: [], seats: { "tok-0123456789": { memberId: "j", role: "judge", modelKey: key } }, onLog: () => {} }, 0, "127.0.0.1");
+    try {
+      const { calls, impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
+      const outcome = await judgeOne(
+        { ...CONFIG, seatModel: "claude-sonnet-5-6", persona: persona("block"), skillsPath: "/skills", egress: { url: `http://127.0.0.1:${proxy.port}`, token: "tok-0123456789" } },
+        { ...PENDING, judgingDeadlineAt: new Date(Date.now() + 60_000).toISOString() },
+        { fetchImpl: impl, runHarnessImpl: async () => { const r = await harnessResult(3)(); return { ...r, report: { ...r.report, texts: [`answer ${key}`] } }; } },
+      );
+      expect(outcome).toMatchObject({ kind: "refused", detail: "model_key_in_text: the judgement holds the model key; nothing is published" });
+      expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+    } finally {
+      await proxy.close();
     }
   });
 
