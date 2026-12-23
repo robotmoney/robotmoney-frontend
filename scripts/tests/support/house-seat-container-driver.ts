@@ -15,7 +15,7 @@
 //   - control: the same probe started as the participant's own uid (no run
 //     user), which must read the secrets: it proves the probe can see a leak.
 import { connect } from "node:net";
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import type { ParticipantConfig } from "../../agent/participant/main.ts";
 import { readRunAs } from "../../agent/participant/run-as.ts";
 import { createTakeWorkspace, runOneShot, runTake } from "../../agent/participant/take-runner.ts";
@@ -33,9 +33,13 @@ function tcp(host: string, port: number): Promise<string> {
   });
 }
 
-// $1 is a marker naming this probe's output files under /tmp.
+// Not a shared temp directory: what a run leaves in one is removed when it ends (issue 1971).
+const OUT = "/probe";
+mkdirSync(OUT);
+chmodSync(OUT, 0o777);
+// $1 is a marker naming this probe's output files under OUT.
 const PROBE = [
-  'out="/tmp/probe-$1"',
+  `out="${OUT}/probe-$1"`,
   'id -u > "$out.uid"',
   'for p in /proc/[0-9]*; do cat "$p/environ" 2>/dev/null | tr "\\0" "\\n"; done > "$out.env"',
   'echo x > ./owned && echo yes > "$out.wrote"',
@@ -47,7 +51,7 @@ const PROBE = [
 const read = (p: string): string | null => (existsSync(p) ? readFileSync(p, "utf8").trim() : null);
 
 function probeResult(mark: string) {
-  const base = `/tmp/probe-${mark}`;
+  const base = `${OUT}/probe-${mark}`;
   return { uid: read(`${base}.uid`), env: read(`${base}.env`) ?? "", wrote: read(`${base}.wrote`), brief: read(`${base}.brief`), forged: read(`${base}.forged`) };
 }
 

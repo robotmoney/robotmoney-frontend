@@ -1,4 +1,5 @@
 import sodium from "libsodium-wrappers";
+import { parseNamedJson } from "../../backend/src/lib/named-json.ts";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 
@@ -29,7 +30,7 @@ export async function loadVault(
 ): Promise<CredentialVault> {
   await sodium.ready;
   const raw = await readFile(path, { encoding: "utf8" });
-  const parsed = JSON.parse(raw) as {
+  const parsed = parseNamedJson(raw, path) as {
     salt: string;
     nonce: string;
     ciphertext: string;
@@ -42,7 +43,7 @@ export async function loadVault(
   if (decrypted === undefined) {
     throw new Error("incorrect vault passphrase or corrupted data");
   }
-  return JSON.parse(new TextDecoder().decode(decrypted)) as CredentialVault;
+  return parseNamedJson(new TextDecoder().decode(decrypted), `${path} (decrypted)`) as CredentialVault;
 }
 
 export async function saveVault(

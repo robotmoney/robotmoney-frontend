@@ -29,10 +29,12 @@
 // reported a refusal would pass a weaker assertion.
 import type { ToolOutput } from "../../agent/participant/agent-harness.ts";
 import { readsEverything } from "../support/judge-reads.ts";
+import { cleanupRoots, configSearch, privateRoot, sharedTempWithConfig } from "../support/private-root.ts";
+import { assertPrivateWorkspace, directoriesAbove } from "../../agent/participant/run-as.ts";
 import { createEgressProxy, egressRunToken } from "../../agent/participant/egress-proxy.ts";
-import { describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runHarness, type HarnessRunResult } from "../../agent/participant/agent-harness.ts";
@@ -76,7 +78,11 @@ const IDENTITY = {
 // model is allowed, so the shared fixture names it. The tests that need a stub
 // id state the development path through `modelPath`.
 
+const JUDGE_ROOT = mkdtempSync(join(tmpdir(), "rm-judge-root-"));
+afterAll(() => rmSync(JUDGE_ROOT, { recursive: true, force: true }));
+
 const CONFIG: JudgeClientConfig = {
+  workspaceRoot: JUDGE_ROOT,
   apiUrl: "http://api:3000",
   token: "judge-bearer",
   memberId: "m-judge",
@@ -1007,5 +1013,73 @@ describe("issue 1974: a persona judge's answer is read by the server's own parse
 
   test("no second run starts at the daily cap", async () => {
     expect((await drive(8, ["no"], { config: { spendCap: new SpendCap({ cap: 10, log: () => {} }) } })).runs).toBe(1);
+  });
+});
+
+// Issue 1971: the agent reads a config file from every directory above its workspace.
+describe("issue 1971: a judge run's workspace is under the judge's own private root", () => {
+  afterEach(cleanupRoots);
+  const SKILLS = join(import.meta.dir, "..", "..", "..", "frontend", "public", "skills");
+  const SEATRUN = { uid: 10001, gid: 10001 };
+
+  test("the agent starts under the private root, finds no config of the shared temp directory, and leaves no workspace", async () => {
+    const { dir: temp, planted } = sharedTempWithConfig();
+    const workspaceRoot = privateRoot();
+    const markers = privateRoot();
+    const bin = join(markers, "opencode");
+    writeFileSync(bin, [
+      "#!/bin/sh",
+      `pwd -P > '${markers}/cwd'`,
+      configSearch(join(markers, "search")),
+      `'${process.execPath}' '${join(import.meta.dir, "..", "support", "judge-reads.ts")}' "$RM_WORKSPACE"`,
+      `printf '%s\\n' '${JSON.stringify({ type: "text", part: { type: "text", text: SCORED_ANSWER } })}'`,
+      "",
+    ].join("\n"), { mode: 0o755 });
+    const { impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
+    let modes: number[] = [];
+    const outcome = await judgeOne(
+      { ...CONFIG, workspaceRoot, timeoutMs: 60_000, seatModel: "kimi-k3", persona: loadPersona("touchstone"), skillsPath: SKILLS },
+      PENDING,
+      {
+        fetchImpl: impl,
+        runHarnessImpl: (o) => {
+          modes = directoriesAbove(o.workspace).map((d) => statSync(d).mode);
+          assertPrivateWorkspace(o.workspace, SEATRUN);
+          return runHarness({ ...o, executable: bin });
+        },
+      },
+    );
+    expect(outcome).toMatchObject({ kind: "submitted" });
+    const cwd = readFileSync(join(markers, "cwd"), "utf8").trim();
+    expect(cwd.startsWith(`${workspaceRoot}/judge-`)).toBe(true);
+    expect(modes.length).toBeGreaterThan(2);
+    expect(modes.filter((m) => (m & 0o002) !== 0)).toEqual([]);
+    const lines = (f: string) => readFileSync(join(markers, f), "utf8").split("\n").filter((l) => l !== "");
+    expect(lines("search.dirs")).toContain(workspaceRoot);
+    expect(lines("search.dirs")).not.toContain(temp);
+    expect(lines("search.found").filter((f) => planted.includes(f))).toEqual([]);
+    expect(readdirSync(workspaceRoot)).toEqual([]);
+  }, 60_000);
+
+  test("a root the run user can write refuses the run before the agent starts, and nothing is sent", async () => {
+    const { dir: temp } = sharedTempWithConfig();
+    const { calls, impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
+    let started = 0;
+    const before = readdirSync(temp);
+    const outcome = await judgeOne(
+      { ...CONFIG, workspaceRoot: temp, runAs: SEATRUN, seatModel: "kimi-k3", persona: loadPersona("touchstone"), skillsPath: SKILLS },
+      PENDING,
+      { fetchImpl: impl, runHarnessImpl: async () => { started += 1; throw new Error("started"); } },
+    );
+    expect(outcome).toEqual({ kind: "refused", sessionId: "s-1", reason: "runner", detail: `workspace unusable: ${temp} is writable by the run user (mode 1777); a run's workspace must be under a private root` });
+    expect(started).toBe(0);
+    expect(calls).toEqual([]);
+    expect(readdirSync(temp)).toEqual(before);
+  });
+
+  test("the judge's root is RM_WORKSPACE_ROOT, or the image's private one", () => {
+    const base = { RM_API_URL: "http://api", RM_MEMBER_TOKEN: "t", RM_MEMBER_ID: "m", RM_MEMBER_NAME: "n", RM_MEMBER_IDENTITY: JSON.stringify(IDENTITY), RM_JUDGE_BASE_URL: "https://x", RM_INFERENCE_KEY: "k" };
+    expect(readJudgeClientConfig(base).workspaceRoot).toBe("/var/lib/rm/takes");
+    expect(readJudgeClientConfig({ ...base, RM_WORKSPACE_ROOT: "/srv/judge" }).workspaceRoot).toBe("/srv/judge");
   });
 });

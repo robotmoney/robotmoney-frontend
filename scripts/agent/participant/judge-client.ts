@@ -55,8 +55,8 @@
 // request was created gets it by coming back. A dropped connection is answered
 // by reconnecting, and there is nothing to replay.
 import { canonicalizeJudgement, ROUTES } from "@robotmoney/contract";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { notJsonMessage } from "../../../backend/src/lib/named-json.ts";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 // THE JUDGE'S PROMPT AND DIGEST ARE THE SERVER'S, imported rather than copied.
 // `judge.ts` is the pure half of the judge — no database, no environment —
@@ -80,7 +80,7 @@ import { assertPublishable, EGRESS_HELD_KEY, loggable } from "./model-key.ts";
 import { DEFAULT_SDK_PATH, HARNESS_SKILLS, runHarness, type HarnessRunResult } from "./agent-harness.ts";
 import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
 import { timeLeftFor, withSlot } from "./harness-slot.ts";
-import type { RunAs } from "./run-as.ts";
+import { assertPrivateWorkspace, workspaceRootOf, type RunAs } from "./run-as.ts";
 import type { HousePersona } from "./personas.ts";
 import type { SpendCap } from "./spend-cap.ts";
 import { INPUTS_DIR, INPUTS_MANIFEST, unreadFiles, writeJudgeFiles, type JudgeFile } from "./judge-files.ts";
@@ -122,6 +122,8 @@ export interface JudgeClientConfig {
   endpoint: string;
   apiKey: string;
   timeoutMs: number;
+  /** The private root under which each judge run gets a fresh workspace (run-as.ts). Never the shared temp directory. */
+  workspaceRoot: string;
   /** Backoff after a dropped subscription, in milliseconds. */
   reconnectMs: number;
   /** First retry delay for a refused item; doubles per attempt up to `RETRY_MAX_MS`. */
@@ -206,6 +208,7 @@ export function readJudgeClientConfig(env: Record<string, string | undefined> = 
     endpoint: need(JUDGE_CLIENT_ENV.endpoint),
     apiKey,
     timeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 300_000,
+    workspaceRoot: workspaceRootOf(env),
     reconnectMs: 5_000,
   };
 }
@@ -215,8 +218,8 @@ function readIdentity(raw: string): PersonaIdentity {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
-  } catch (err) {
-    throw new JudgeClientConfigError(`${JUDGE_CLIENT_ENV.identity} is not JSON: ${err instanceof Error ? err.message : String(err)}`);
+  } catch {
+    throw new JudgeClientConfigError(notJsonMessage(JUDGE_CLIENT_ENV.identity));
   }
   const identity = parsed as Partial<PersonaIdentity> | null;
   if (!identity || typeof identity.publicKeyB64 !== "string" || identity.publicKeyB64 === "") {
@@ -318,7 +321,12 @@ export async function judgeOne(
   }
 
   const judgeBlock = config.persona?.judgeBlock;
-  const dir = await mkdtemp(join(tmpdir(), "rm-judge-"));
+  let dir: string;
+  try {
+    dir = await createJudgeWorkspace(config);
+  } catch (err) {
+    return { kind: "refused", sessionId: pending.sessionId, reason: RUNNER_FAULT, detail: `workspace unusable: ${err instanceof Error ? err.message : String(err)}`.slice(0, DETAIL_MAX) };
+  }
   const promptFile = join(dir, "prompt.txt");
   let answer: JudgeAnswer & { unread?: string[] };
   try {
@@ -371,6 +379,23 @@ export async function judgeOne(
   // The call's spend goes with the judgement it paid for (D55 (3)); a vendor
   // that reported none sends none, and the API stores NULL rather than 0.
   return submitJudgement(config, pending, answer.body, doFetch, answer.usage, model, judgePromptHash(judgeBlock));
+}
+
+/**
+ * A judge run's fresh workspace under the judge's private root (issue 1971).
+ * Throws, with the directory gone, when the run user could write above it: the
+ * run is refused before it waits for a slot or asks a model.
+ */
+async function createJudgeWorkspace(config: JudgeClientConfig): Promise<string> {
+  await mkdir(config.workspaceRoot, { recursive: true });
+  const dir = await mkdtemp(join(config.workspaceRoot, "judge-"));
+  try {
+    if (config.runAs !== undefined) assertPrivateWorkspace(dir, config.runAs);
+  } catch (err) {
+    await rm(dir, { recursive: true, force: true });
+    throw err;
+  }
+  return dir;
 }
 
 /** PURE. Why the server's own parser refuses `text`, or null. A house judge scores every final take. */

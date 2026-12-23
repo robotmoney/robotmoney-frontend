@@ -54,6 +54,7 @@
 // writeCredentialBearer, is called only by the operator's production
 // initialization step 6 (`bun scripts/prod-init.ts rebind-members`, §9.1).
 import { randomBytes } from "node:crypto";
+import { notJsonMessage, parseNamedJson } from "../../../backend/src/lib/named-json.ts";
 import { closeSync, existsSync, fsyncSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { effectiveRoster, readSpoofGeneration, type SpoofGeneration } from "./spoof-keys.ts";
@@ -368,7 +369,7 @@ export function parseCredentialFile(text: string, path: string, known: readonly 
     parsed = JSON.parse(text);
   } catch {
     // The parser's own message quotes the text it stopped at, which can be a key.
-    throw new CredentialFileRefusal("malformed", `${path} is not JSON`, { path });
+    throw new CredentialFileRefusal("malformed", notJsonMessage(path), { path });
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new CredentialFileRefusal("malformed", `${path} must be a JSON object`, { path });
@@ -959,7 +960,7 @@ export function writeCredentialBearer(path: string, kind: ParticipantKind, name:
   if (!(name in (kind === "agent" ? before.agents : before.judges))) {
     throw new Error(`${path} has no ${namespace} entry "${name}"; rebind writes only an entry the file already holds`);
   }
-  const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, Record<string, Record<string, unknown>>>;
+  const raw = parseNamedJson(readFileSync(path, "utf8"), path) as Record<string, Record<string, Record<string, unknown>>>;
   raw[namespace]![name]!.bearer = bearer;
   const text = `${JSON.stringify(raw, null, 2)}\n`;
   parseCredentialFile(text, path);

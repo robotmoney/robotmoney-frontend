@@ -41,6 +41,7 @@
 // has no generated owner password, so a boot against one refuses
 // `no_owner_credential` (§6.4: a typed owner is the remote form).
 import { writeFileSync } from "node:fs";
+import { parseNamedJson } from "../src/lib/named-json.ts";
 import { on, registerQuery, type RegistryDb } from "../src/db/registry.ts";
 import { hashKey } from "../src/lib/keys.ts";
 import { urlForRole } from "../../scripts/lib/env-role.ts";
@@ -306,7 +307,7 @@ if (import.meta.main) {
   let request: SpoofRebindRequest | null = null;
   let result: SpoofRebindResult;
   try {
-    request = JSON.parse(process.env.RM_SPOOF_REQUEST ?? "null") as SpoofRebindRequest | null;
+    request = parseNamedJson(process.env.RM_SPOOF_REQUEST ?? "null", "RM_SPOOF_REQUEST") as SpoofRebindRequest | null;
     if (request === null) throw new Error("no request: RM_SPOOF_REQUEST is unset (this process is started by `bun smoke --spoof-keys`)");
     result = { ok: true, ...(await main(request)) };
   } catch (error) {
