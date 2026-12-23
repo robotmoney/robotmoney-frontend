@@ -5,9 +5,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ROUTES } from "@robotmoney/contract";
 import { egressRunToken, readEgressConfig } from "../../agent/participant/egress-proxy.ts";
 import { EGRESS_SLOT_PATH, HARNESS_SLOTS, HarnessSlots, judgeSlotsFor, takeSlot, withSlot } from "../../agent/participant/harness-slot.ts";
-import { judgeOne, type JudgeClientConfig, type PendingJudging } from "../../agent/participant/judge-client.ts";
+import { judgeOne, runJudgeClient, type JudgeClientConfig, type PendingJudging } from "../../agent/participant/judge-client.ts";
 import { runHarness, type HarnessRunOptions } from "../../agent/participant/agent-harness.ts";
 import { loadPersona } from "../../agent/participant/personas.ts";
 import { HOUSE_SEAT_MEM_LIMIT, renderParticipantServices } from "../../lib/participant-compose.ts";
@@ -162,13 +163,48 @@ describe("judges", () => {
     held.release();
     const given: number[] = [];
     const timed = (async (o: HarnessRunOptions) => { given.push(o.timeoutMs); return harness(o); }) as unknown as typeof runHarness;
-    await judgeOne({ ...cfg, timeoutMs: 900_000 }, pending(100_000), { runHarnessImpl: timed });
-    expect(given[0]!).toBeLessThanOrEqual(85_000);
-    expect(given[0]!).toBeGreaterThan(60_000);
+    await judgeOne({ ...cfg, timeoutMs: 900_000 }, pending(300_000), { runHarnessImpl: timed });
+    expect(given[0]!).toBeLessThanOrEqual(285_000);
+    expect(given[0]!).toBeGreaterThan(260_000);
     expect(JSON.stringify(await judgeOne({ ...cfg, timeoutMs: 900_000 }, pending(20_000), { runHarnessImpl: timed }))).toContain("too_late:");
     expect(given).toHaveLength(1);
     expect(JSON.stringify(late)).toContain("no harness slot");
     held.release();
+  }, 30_000);
+
+  test("a house judge with under 180 s for its run asks for no slot, runs nothing, says why once and is not tried again; a shorter configured timeout keeps the general minimum", async () => {
+    // The only slot is held: a judge that asked for one would wait here for minutes.
+    const { url } = await proxy({ harnessSlots: 1, harnessJudgeSlots: 0 });
+    const held = await takeSlot({ url, token: analysts[0]! });
+    try {
+      const cfg = (timeoutMs: number) => ({
+        apiUrl: "http://api.test", token: "b", memberId: "j", name: "ledgerlaw", endpoint: "https://models.example/v1", apiKey: "k", timeoutMs, reconnectMs: 1, retryBaseMs: 1,
+        seatModel: "claude-sonnet-5-6", persona: loadPersona("ledgerlaw"), skillsPath: "/skills", egress: { url, token: judges[0]! },
+      }) as unknown as JudgeClientConfig;
+      const pending = { sessionId: "s", subjectId: "robotmoney-allocation", date: "2026-12-22", judgingDeadlineAt: new Date(Date.now() + 194_000).toISOString(), judgingRequestedAt: null, input: { takes: [] } } as unknown as PendingJudging;
+      const given: number[] = [];
+      const harness = (async (o: HarnessRunOptions) => { given.push(o.timeoutMs); throw new Error("ran"); }) as unknown as typeof runHarness;
+      const lines: string[] = [];
+      const ctl = new AbortController();
+      let subscriptions = 0;
+      await runJudgeClient(cfg(300_000), ctl.signal, {
+        fetchImpl: (async (u: string | URL | Request) => {
+          if (new URL(String(u)).pathname !== ROUTES.swarm.participants.judgeSubscribe) return Response.json({ ok: true });
+          if (++subscriptions === 3) ctl.abort();
+          return new Response(`event: pending\ndata: ${JSON.stringify({ pending: [pending] })}\n\n`);
+        }) as unknown as typeof fetch,
+        log: (l) => lines.push(l), runHarnessImpl: harness,
+      });
+      const refused = lines.filter((l) => l.includes('"kind":"refused"'));
+      expect(refused).toHaveLength(1);
+      expect(refused[0]).toMatch(/too_late: 19[34] s are left before the deadline, too few for a useful run \(195 s\); the run did not start/);
+      expect(given).toEqual([]);
+      held.release();
+      await judgeOne(cfg(179_000), { ...pending, judgingDeadlineAt: new Date(Date.now() + 100_000).toISOString() }, { runHarnessImpl: harness });
+      expect(given).toHaveLength(1);
+    } finally {
+      held.release();
+    }
   }, 30_000);
 });
 

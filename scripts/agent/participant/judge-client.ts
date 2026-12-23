@@ -79,7 +79,7 @@ import { INFERENCE_KEY_ENV } from "./take-runner.ts";
 import { assertPublishable, EGRESS_HELD_KEY, loggable } from "./model-key.ts";
 import { DEFAULT_SDK_PATH, HARNESS_SKILLS, runHarness, type HarnessRunResult } from "./agent-harness.ts";
 import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
-import { timeLeftFor, withSlot } from "./harness-slot.ts";
+import { MIN_JUDGE_RUN_MS, MIN_RUN_MS, timeLeftFor, withSlot } from "./harness-slot.ts";
 import type { RunAs } from "./run-as.ts";
 import type { HousePersona } from "./personas.ts";
 import { cutWords, harnessFailure } from "./harness-failure.ts";
@@ -399,6 +399,9 @@ function answerProblem(text: string, input: JudgeInput): string | null {
  * timed out is a refusal and submits nothing (D53). The answer is the run's last
  * assistant text, raw.
  */
+/** How the detail of a run that never started begins. */
+const NOT_STARTED = "the agent harness did not start: ";
+
 async function judgeInHarness(
   config: JudgeClientConfig,
   pending: PendingJudging,
@@ -418,9 +421,14 @@ async function judgeInHarness(
     // A judge waits for its harness slot no longer than the judging deadline;
     // the wait is outside the run's own timeout (harness-slot.ts).
     const deadline = Date.parse(pending.judgingDeadlineAt);
+    // A timeout configured shorter than a judge's minimum is a short epoch or a test: the general minimum holds there.
+    const minRunMs = config.timeoutMs < MIN_JUDGE_RUN_MS ? MIN_RUN_MS : MIN_JUDGE_RUN_MS;
+    const timeLeft = (): number => timeLeftFor(config.timeoutMs, config.egress === undefined ? Number.NaN : deadline, Date.now(), minRunMs);
+    // Before a slot is asked for, and again once it is held: the wait may have used the time up.
+    if (minRunMs === MIN_JUDGE_RUN_MS) timeLeft();
     result = await withSlot(config.egress, Number.isFinite(deadline) ? { maxWaitMs: deadline - Date.now() } : {}, (signal) => harness({
       // Cut to what is left once the slot is held.
-      timeoutMs: (timeoutMs = timeLeftFor(config.timeoutMs, config.egress === undefined ? Number.NaN : deadline)),
+      timeoutMs: (timeoutMs = timeLeft()),
       ...(signal === undefined ? {} : { signal }),
       workspace,
       model,
@@ -445,7 +453,7 @@ async function judgeInHarness(
       },
     }));
   } catch (err) {
-    return { kind: "runner", message: `the agent harness did not start: ${err instanceof Error ? err.message : String(err)}` };
+    return { kind: "runner", message: `${NOT_STARTED}${err instanceof Error ? err.message : String(err)}` };
   }
   const report = result.report;
   const usage: JudgeUsage = {
@@ -727,6 +735,11 @@ export async function runJudgeClient(
             : (config.persona?.judgeBlock !== undefined && outcome.status === 422 ? refusalCode(outcome.error) : null);
           if (why !== null) refusedAnswers.set(item.sessionId, { count: (refusedAnswers.get(item.sessionId)?.count ?? 0) + 1, reason: why });
           const refused = refusedAnswers.get(item.sessionId)?.count ?? 0;
+          // Later there is only less time.
+          if (outcome.kind === "refused" && outcome.detail.startsWith(`${NOT_STARTED}too_late:`)) {
+            done.add(item.sessionId);
+            continue;
+          }
           if (refused >= MAX_REFUSED_ANSWERS || attempts >= MAX_JUDGE_ATTEMPTS) {
             done.add(item.sessionId);
             log(`gave up on ${item.sessionId} after ${attempts} attempts (${refused} refused answers): no further inference spend for this session`);
