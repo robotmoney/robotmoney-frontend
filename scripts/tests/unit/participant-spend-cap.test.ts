@@ -126,7 +126,8 @@ describe("the participant loop at the cap", () => {
         },
         runTake: async () => { takes += 1; return refused; },
         sleep: async () => {},
-        spendCap: null,
+        // A cap of its own: a null one is seeded over the network.
+        spendCap: new SpendCap({ cap: 1_000_000, now: () => DAY1, log: quiet }),
       });
       expect(takes).toBe(runs);
     });
