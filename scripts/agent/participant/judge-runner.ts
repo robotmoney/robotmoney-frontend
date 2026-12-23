@@ -94,7 +94,7 @@ export const JUDGE_ANSWER_TAG = "RM_JUDGE_ANSWER";
 export type JudgeAnswer =
   | { kind: "ok"; body: string; usage?: JudgeUsage }
   | { kind: "model_status"; status: number; body: string }
-  | { kind: "timeout"; timeoutMs: number }
+  | { kind: "timeout"; timeoutMs: number; /** What a harness run was doing (harness-failure.ts). */ why?: string }
   | { kind: "runner"; message: string };
 
 /**
