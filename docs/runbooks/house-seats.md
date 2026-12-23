@@ -166,7 +166,7 @@ this run ([release runbooks section 4.3](../technical/release-runbooks.md#43-bac
 
 **The first caps cover the whole day.** A cap counts one UTC day. On a twin a seat runs many sessions in one day, on every
 active subject, not only the model portfolio. A seat at its cap files nothing until the next day, and the check fails. So the
-first cap must cover every session the twin runs that day. The example in section 1 allows more than three large runs. Raise
+first cap must cover every session the twin runs that day. Raise
 it when the twin runs longer.
 
 `--twin` reads the named instance's own twin as `rm_readonly`, and its api on its live local port. It never falls back to

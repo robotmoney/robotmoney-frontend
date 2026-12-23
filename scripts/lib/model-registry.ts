@@ -71,9 +71,9 @@ export interface ModelFamily {
   /**
    * Member keys verified for tool calling in the agent harness (D104 item 8;
    * house swarm seats spec §13). Only these may run a house seat. A model is
-   * added here once it has run OpenCode tools unaided; the stage acceptance
-   * (three consecutive stage sessions whose takes pass the final gate) is the
-   * release's check, not this file's. Absent means none.
+   * added here once it has run OpenCode tools unaided. A run of three
+   * consecutive sessions whose takes pass the final gate is optional (D104), and
+   * this file does not record it. Absent means none.
    */
   toolCalling?: readonly string[];
   /** Each `toolCalling` member's declaration, by member key. Copied from https://models.dev/api.json (`opencode.models`). */
