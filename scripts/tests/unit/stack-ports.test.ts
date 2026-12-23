@@ -166,24 +166,24 @@ describe("--static-port — the ONE pinned port, and its pre-flight", () => {
   });
 
   test("the port follows from the instance: stage_target pins its target file's webPort, every other instance 48787 (issue 1969)", () => {
-    expect(STAGE_TARGET_FILE.webPort).toBe(28787);
-    expect(staticWebPort("stage_target")).toBe(28787);
+    expect(STAGE_TARGET_FILE.webPort).toBe(48787);
+    expect(staticWebPort("stage_target")).toBe(STAGE_TARGET_FILE.webPort);
     for (const other of ["rm_prod", "rm_local_abc", "stage_target_2", ""]) expect(staticWebPort(other), other).toBe(48787);
   });
 
-  test("the pre-flight for stage_target passes while the preview holds 48787, and refuses while another project holds 28787", async () => {
+  test("the pre-flight for stage_target passes while another project holds another port, and refuses while one holds its own", async () => {
     const held = (ports: Record<number, string>) => ({
       probe: (port: number) => Promise.resolve(!(port in ports)),
       own: { project: "rm_smoke_stack_stage", run: (cmd: string[]) => ({ exitCode: 0, stdout: `${ports[Number(cmd[3]!.replace("publish=", ""))] ?? ""}\tweb\n`, stderr: "" }) },
     });
     const stage = staticWebPort("stage_target");
-    const preview = held({ 48787: "rm_smoke_stack_preview" });
+    const preview = held({ 28787: "rm_smoke_stack_preview" });
     await expect(assertStageWebPortFree(stage, "test", preview.own, preview.probe)).resolves.toBeUndefined();
-    // red control: the same host refuses an instance that pins 48787.
-    await expect(assertStageWebPortFree(staticWebPort("rm_prod"), "test", preview.own, preview.probe)).rejects.toThrow("host port 48787 is already in use");
-    const other = held({ 28787: "rm_smoke_stack_other" });
-    await expect(assertStageWebPortFree(stage, "test", other.own, other.probe)).rejects.toThrow("host port 28787 is already in use");
-    const resumed = held({ 28787: "rm_smoke_stack_stage" });
+    // red control: the same host refuses the port the other project holds.
+    await expect(assertStageWebPortFree(28787, "test", preview.own, preview.probe)).rejects.toThrow("host port 28787 is already in use");
+    const other = held({ 48787: "rm_smoke_stack_other" });
+    await expect(assertStageWebPortFree(stage, "test", other.own, other.probe)).rejects.toThrow("host port 48787 is already in use");
+    const resumed = held({ 48787: "rm_smoke_stack_stage" });
     await expect(assertStageWebPortFree(stage, "test", resumed.own, resumed.probe)).resolves.toBeUndefined();
   });
 
@@ -192,10 +192,10 @@ describe("--static-port — the ONE pinned port, and its pre-flight", () => {
       { repoRoot, project: "p", profile: "core", composeFiles: ["docker-compose.yml", STAGE_COMPOSE_FILE], database: DEFAULT_STACK_DATABASE, environment: { class: "local", hash: "0123456789" }, instance: { name, stateDir: "/s" } },
       { PATH: "/bin", RM_STATIC_WEB_PORT: "9999" },
     ).RM_STATIC_WEB_PORT;
-    expect(portOf("stage_target")).toBe("28787");
+    expect(portOf("stage_target")).toBe("48787");
     expect(portOf("rm_prod")).toBe("48787");
     // smoke:down and smoke:status rebuild the same value.
-    expect(instanceComposeEnv({ name: "stage_target", stateDir: "/s" }).RM_STATIC_WEB_PORT).toBe("28787");
+    expect(instanceComposeEnv({ name: "stage_target", stateDir: "/s" }).RM_STATIC_WEB_PORT).toBe("48787");
     expect(() => buildSpawnEnv(
       { repoRoot, project: "p", profile: "core", composeFiles: [], database: DEFAULT_STACK_DATABASE, environment: { class: "local", hash: "0123456789" }, extraComposeEnv: { RM_STATIC_WEB_PORT: "9999" } }, {},
     )).toThrow("RM_STATIC_WEB_PORT must not be passed");

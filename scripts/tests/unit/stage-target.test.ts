@@ -542,7 +542,7 @@ describe("the running checkout's web port", () => {
     const src = readFileSync(join(REPO, "scripts/release/stage-target.ts"), "utf8");
     expect(src.match(/pinRunningCheckoutPort\((?!dir)[^)]*\)/g)).toEqual(["pinRunningCheckoutPort(T.runningCheckout, T.webPort)"]);
     expect(src).toContain("runningCheckoutPortEdit: portEdited,");
-    expect(STAGE_TARGET.webPort).toBe(28787);
+    expect(STAGE_TARGET.webPort).toBe(48787);
   });
 });
 

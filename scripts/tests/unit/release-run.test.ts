@@ -134,7 +134,7 @@ describe("target schema", () => {
     expect(errorsOf("prod", { ...prodRaw(), capture: { ...(p.capture as object), host: "" } })).toEqual(["prod.capture.host must be a non-empty string"]);
     expect(errorsOf("prod", { ...prodRaw(), webPort: 28787 })).toEqual(["prod.webPort is a stage key: every other target serves on 48787"]);
     for (const bad of [80, 65536, 28787.5, "28787"]) expect(errorsOf("stage", { ...stageRaw(), webPort: bad })).toEqual(["stage.webPort must be an integer from 1024 to 65535"]);
-    expect(errorsOf("stage", { ...stageRaw(), webPort: 28788 })).toEqual(["stage.publicOrigin http://127.0.0.1:28787 is on loopback and must be http://127.0.0.1:28788, the target's webPort"]);
+    expect(errorsOf("stage", { ...stageRaw(), webPort: 28788 })).toEqual(["stage.publicOrigin http://127.0.0.1:48787 is on loopback and must be http://127.0.0.1:28788, the target's webPort"]);
     // A later named tunnel changes publicOrigin alone.
     expect(errorsOf("stage", { ...stageRaw(), publicOrigin: "https://stage.example.test" })).toEqual([]);
   });

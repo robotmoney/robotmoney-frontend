@@ -393,7 +393,7 @@ const HTTP_CACHE_CONSUMERS = [...RPC_CONSUMERS, "analytics-producer"] as const;
 const BACKEND_IMAGE_BUILDS = [...RPC_CONSUMERS, "system-scheduler", "analytics-producer"] as const;
 
 describe("--static-port publishes website-server on the instance's port only (issue 1969)", () => {
-  for (const [instance, port] of [["stage_target", "28787"], ["rm_prod", "48787"]] as const) {
+  for (const [instance, port] of [["stage_target", "48787"], ["rm_prod", "48787"]] as const) {
     test(`--instance ${instance}: one website-server mapping, on ${port}, and no other fixed port in the stack`, () => {
       const services = composeConfig(staticPortKnobs(instance), STAGE_COMPOSE_FILES).services ?? {};
       expect((services["website-server"]!.ports ?? []).map((p) => [p.target, p.published])).toEqual([[8080, port]]);

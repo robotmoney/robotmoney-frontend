@@ -32,8 +32,8 @@ The target file names these fields:
 | running checkout (built by `up`, not a target field) | `/root/rm-stage-running` at the tag production reports | the previous release's checkout, whatever `/api/version` reports |
 | capture checkout | `/root/rm-capture`, owned by the release runner, not by the stage target | the same folder on `rm-frontend-stage-1`: production's backup is taken there |
 | instance | `stage_target` | `rm_prod` |
-| web port (`webPort`) | 28787 | 48787, the default |
-| origin (`publicOrigin`) | `http://127.0.0.1:28787` | `https://robotmoney.network` |
+| web port (`webPort`) | 48787 | 48787, the default |
+| origin (`publicOrigin`) | `http://127.0.0.1:48787` | `https://robotmoney.network` |
 | `RM_ENV` | `stage` | `prod` |
 
 ## The host, and how to swap it
@@ -58,11 +58,11 @@ home folder tells them apart. These checks do:
 - Host identity (Q07 and P02) compares `~/.env` with `confirmTarget`. Never put an `rm_owner` or an `RM_CREDENTIALS`
   line in the stage host's `/root/.env`: P02 refuses that host because they are absent.
 
-**What shares the host.** `rm-frontend-stage-1` also runs the preview site. That is another compose
-project, and it holds port 48787. The stage target has its own project, its own web port (28787),
-its own database port (25060) and its own folders. `up` and `down` find containers, networks,
-volumes and images by the stage target's own project, labels and names. They touch nothing of the
-preview. A step that looks for a container on this host must name the instance or the project. It
+**What shares the host.** The stage target is the only stack on `rm-frontend-stage-1` (owner, 2026-12-23), so it
+serves the default port 48787. The host's `cloudflared` service serves that port at `preview.robotmoney-labs.dev`.
+Outside visitors can reach a running stage target there. It has its own project, its own database port (25060) and its
+own folders. `up` and `down` find containers, networks, volumes and images by its own project, labels and names.
+A step that looks for a container on this host must name the instance or the project. It
 must never take the first match.
 
 **The port.** `bun smoke --static-port --instance stage_target` pins `webPort` from `stage.json`.
@@ -71,7 +71,7 @@ changes it.
 
 ## The origin and the forward
 
-The stage origin is `http://127.0.0.1:28787`. On the stage host that is the site itself. On the
+The stage origin is `http://127.0.0.1:48787`. On the stage host that is the site itself. On the
 control machine it is an ssh forward to the same port:
 
 - `up` opens the forward after the site is up. It waits until the site answers through it. If it
@@ -102,9 +102,8 @@ It builds these pieces, in order:
 2. **The running checkout.** `rm-stage-running`, detached at that tag (else that commit),
    with `bun install` in root and backend. It never creates the release checkout:
    P01-checkout clones that one.
-   **The port edit.** v0.13.2 and older know only port 48787, which the preview holds. For such a
-   release `up` changes 48787 to 28787 in two files of this checkout: `scripts/stack/ports.ts` and
-   `docker-compose.stage.yml`. So the running checkout is the previous release with one local port
+   **The port edit.** v0.13.2 and older know only port 48787. When `webPort` is another port, `up` writes that
+   port into two files of this checkout: `scripts/stack/ports.ts` and `docker-compose.stage.yml`. So the running checkout is the previous release with one local port
    edit. The release checkout, the code under test, is never edited. The edit is hidden from
    `git status` (`git update-index --skip-worktree`), so `/api/version` still reports production's
    commit and tag, which Q05-scope needs. `up` logs the edit and records it in
@@ -155,7 +154,7 @@ It builds these pieces, in order:
     production's), and a second boot. Docker keeps the stack running, as on production.
     The boot writes the instance's smoke state under `HOME`, which the release's rolling boot
     (C10-rolling-boot) replaces one service at a time.
-    The site answers on `:28787`, and `/api/version` reports the tag and commit.
+    The site answers on `:48787`, and `/api/version` reports the tag and commit.
 
 `bun scripts/release/stage-target.ts status` reports each piece.
 `bun scripts/release/stage-target.ts down` removes each piece.
