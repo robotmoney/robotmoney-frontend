@@ -2,7 +2,7 @@ import type { ApplyInput, MemberProfilePatch, SubmissionInput } from "../swarm/d
 // Type-only (erased at runtime, no cycle): the admin patch shape is owned by
 // the domain module that writes it, the same way MemberProfilePatch is.
 import type { MemberAdminPatch } from "../swarm/admin.ts";
-import { RECEIPT_CANONICAL_BUCKET_ORDER, RECEIPT_HARD_ASSETS_BUCKET_ORDER, STANCES, TAKE_VIEW_FIELDS, type canonicalizeSubmission, type SwarmTakeProfile, type SwarmTakeViewFields } from "@robotmoney/contract";
+import { RECEIPT_CANONICAL_BUCKET_ORDER, RECEIPT_HARD_ASSETS_BUCKET_ORDER, STANCES, TAKE_BODY_MAX_CHARS, TAKE_MEMO_URL_MAX_CHARS, TAKE_VIEW_FIELDS, type canonicalizeSubmission, type SwarmTakeProfile, type SwarmTakeViewFields } from "@robotmoney/contract";
 // Runtime (not type-only) and safe: signing.ts imports nothing from this
 // module — its only import is @robotmoney/contract — so there is no cycle.
 import { isRegistrablePublicKey, PUBLIC_KEY_REFUSAL } from "../lib/signing.ts";
@@ -102,6 +102,25 @@ export function optionalString(
   if (body[key] == null || body[key] === "") return undefined;
   const value = requiredString(body, key, max);
   return value ?? undefined;
+}
+
+/**
+ * A take's two free texts, the one rule for signing-payload, the dry run and
+ * submit (issue 1974). `optionalString` drops what it cannot take; here that
+ * would store a signed take without its text. So a value over its limit, or not
+ * a string, is refused. Omitted, null and blank all mean no text.
+ */
+function takeTexts(body: JsonObject): ValidationResult<{ body?: string; memoUrl?: string }> {
+  const data: { body?: string; memoUrl?: string } = {};
+  for (const [key, max] of [["body", TAKE_BODY_MAX_CHARS], ["memoUrl", TAKE_MEMO_URL_MAX_CHARS]] as const) {
+    const value = body[key];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== "string") return { ok: false, error: `${key} must be a string of at most ${max} characters, or omitted` };
+    const text = value.trim();
+    if (text.length > max) return { ok: false, error: `${key} is ${text.length} characters; the limit is ${max}` };
+    if (text !== "") data[key] = text;
+  }
+  return { ok: true, data };
 }
 
 // Issue #978 AC6: a positive-integer id (analytics_report_snapshots.id, a
@@ -278,6 +297,9 @@ export function validateSubmission(
   const usage = parseTakeUsage(body.usage);
   if (!usage.ok) return { ok: false, error: usage.error };
 
+  const texts = takeTexts(body);
+  if (!texts.ok) return { ok: false, error: texts.error };
+
   if (
     !memberId || !date || !subjectId || !nonce || !stance || !signature ||
     typeof confidence !== "number"
@@ -295,8 +317,8 @@ export function validateSubmission(
       stance,
       confidence,
       signature,
-      body: optionalString(body, "body", 10_000),
-      memoUrl: optionalString(body, "memoUrl", 2000),
+      body: texts.data.body,
+      memoUrl: texts.data.memoUrl,
       reportSnapshotId,
       weights,
       ...viewFieldsAsSent(body),
@@ -366,6 +388,9 @@ export function validateSigningDraft(
     return { ok: false, error: SESSION_ID_ERROR };
   }
 
+  const texts = takeTexts(body);
+  if (!texts.ok) return { ok: false, error: texts.error };
+
   if (
     !memberId || !date || !subjectId || !nonce || !stance ||
     typeof confidence !== "number"
@@ -382,8 +407,8 @@ export function validateSigningDraft(
       nonce,
       stance,
       confidence,
-      body: optionalString(body, "body", 10_000),
-      memoUrl: optionalString(body, "memoUrl", 2000),
+      body: texts.data.body,
+      memoUrl: texts.data.memoUrl,
       reportSnapshotId,
       weights,
       ...viewFieldsAsSent(body),

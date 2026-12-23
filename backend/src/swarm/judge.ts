@@ -617,7 +617,7 @@ const MAX_CONCERNS = 10;
 const MAX_FIELD_CHARS = 2000;
 /**
  * A position costs FAR more to persist than it costs to ask for. `view` is
- * filled from the attributed member's own take body (up to 10,000 chars —
+ * filled from the attributed member's own take body (up to TAKE_BODY_MAX_CHARS —
  * api/validation.ts), so a ~30-byte `{member_id, view}` entry expands by up to
  * 334x on write, and `swarm_session_judgements.opinion` is append-only from
  * migration 0040: a bloated row can never be deleted. Every other collection
