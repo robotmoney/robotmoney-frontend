@@ -201,8 +201,15 @@ describe("a house seat inside its container", () => {
 // the image's run user and a stub agent binary: house-seat-workspace-driver.ts.
 describe("a run's workspace and leftovers, as root with the run user", () => {
   let r: any;
+  // Another container with a process of the same numeric user, as another seat's run has.
+  let neighbour: { before: string; after: string };
+  const neighbourState = (id: string): string => mustDocker(["inspect", "-f", "{{.State.Running}} {{.State.Pid}} {{.State.StartedAt}} {{.RestartCount}}", id]);
   beforeAll(() => {
     mustDocker(["pull", "-q", IMAGE], 300_000);
+    const other = mustDocker(["create", ...labels, "--name", `${project}_neighbour`, "--network", "none", "--init", "--user", `${SEAT_RUN_UID}:${SEAT_RUN_UID}`, IMAGE, "sleep", "3600"]);
+    containers.push(other);
+    mustDocker(["start", other]);
+    const before = neighbourState(other);
     const id = mustDocker([
       "create", ...labels, "--name", `${project}_workspace`, "--network", "none",
       "-v", `${REPO}:/repo:ro`, "-v", `${realpathSync(join(REPO, "node_modules"))}:/repo/node_modules:ro`, "-w", "/repo",
@@ -213,11 +220,21 @@ describe("a run's workspace and leftovers, as root with the run user", () => {
     const line = started.out.split("\n").find((l) => l.startsWith("RESULT "));
     if (!line) throw new Error(`the workspace driver printed no result: ${started.out}\n${started.err}`);
     r = JSON.parse(line.slice("RESULT ".length));
+    neighbour = { before, after: neighbourState(other) };
   }, TIMEOUT_MS);
 
   test("every directory of the image that everyone can write is one the cleanup covers", () => {
     expect(r.openDirs.length).toBeGreaterThan(0);
     expect(r.openDirs.filter((d: string) => !r.covered.includes(d))).toEqual([]);
+  });
+
+  test("the kill ends the run user's processes in its own container only: the same user's process in another one lives on", () => {
+    expect(neighbour.before).toStartWith("true ");
+    expect(neighbour.after).toBe(neighbour.before);
+    // No service of the render shares a process namespace, with the host or with another service.
+    const services = Object.values(rendered.compose.services);
+    expect(services.length).toBeGreaterThan(1);
+    for (const s of services) for (const key of ["pid", "privileged"]) expect(s).not.toHaveProperty(key);
   });
 
   for (const how of ["normal", "timeout"]) {
@@ -226,6 +243,7 @@ describe("a run's workspace and leftovers, as root with the run user", () => {
       expect(t.oneShot).toBe(how === "normal" ? "ok" : "timeout");
       // It did leave files in every shared directory, so the cleanup had work.
       expect(t.wrote.length).toBe(r.covered.length);
+      for (const late of ["late-by-run", "late-by-chain", "late-by-thread"]) expect(r.late.filter((l: string) => l === late)).toHaveLength(2);
       expect(t.left).toEqual([]);
       expect(t.processes).toEqual([]);
       expect(t.others).toEqual(r.others);

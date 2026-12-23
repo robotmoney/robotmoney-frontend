@@ -278,7 +278,7 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
   // The run owns the workspace while it runs (its config, its skill links, the
   // prompt), and the participant takes it back when it ends (run-as.ts).
   if (options.runAs !== undefined) handOverWorkspace(options.workspace, options.runAs);
-  return new Promise<HarnessRunResult>((resolve) => {
+  return new Promise<HarnessRunResult>((resolve, reject) => {
     let stdout = "";
     let stderr = "";
     let status: HarnessRunResult["status"] = "ok";
@@ -317,7 +317,12 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
       killGroup(child.pid, "SIGKILL");
-      if (options.runAs !== undefined) reclaimWorkspace(options.workspace, options.runAs);
+      try {
+        if (options.runAs !== undefined) reclaimWorkspace(options.workspace, options.runAs);
+      } catch (err) {
+        reject(err);
+        return;
+      }
       resolve({ status, exitCode: code, report: readHarnessEvents(stdout), stderr, durationMs: Date.now() - started });
     };
     child.on("error", (err: Error) => {

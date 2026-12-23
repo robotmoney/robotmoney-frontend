@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, s
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleanupRoots, privateRoot } from "../support/private-root.ts";
-import { assertPrivateWorkspace, handOverWorkspace, processesOf, readRunAs, removeRunLeftovers, spawnIdentity } from "../../agent/participant/run-as.ts";
+import { assertPrivateWorkspace, handOverWorkspace, killRunUser, processesOf, readRunAs, removeRunLeftovers, spawnIdentity } from "../../agent/participant/run-as.ts";
 
 describe("readRunAs", () => {
   test("no ids is no run user; both ids are one", () => {
@@ -30,17 +30,19 @@ describe("readRunAs", () => {
 describe("processesOf", () => {
   test("lists exactly the pids whose status names the uid, or only the living ones", () => {
     const proc = mkdtempSync(join(tmpdir(), "rm-proc-"));
-    const add = (pid: string, uid: number, state = "S (sleeping)") => {
+    const add = (pid: string, uid: number, state = "S (sleeping)", threads = 1) => {
       mkdirSync(join(proc, pid));
-      writeFileSync(join(proc, pid, "status"), `Name:\tsh\nState:\t${state}\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`);
+      writeFileSync(join(proc, pid, "status"), `Name:\tsh\nState:\t${state}\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\nThreads:\t${threads}\n`);
     };
     add("10", 10001);
     add("11", 0);
     add("12", 10001);
     add("13", 10001, "Z (zombie)");
+    // Its first thread ended, and another one still runs.
+    add("14", 10001, "Z (zombie)", 2);
     mkdirSync(join(proc, "self"));
-    expect(processesOf(10001, proc).sort((a, b) => a - b)).toEqual([10, 12, 13]);
-    expect(processesOf(10001, proc, true).sort((a, b) => a - b)).toEqual([10, 12]);
+    expect(processesOf(10001, proc).sort((a, b) => a - b)).toEqual([10, 12, 13, 14]);
+    expect(processesOf(10001, proc, true).sort((a, b) => a - b)).toEqual([10, 12, 14]);
     expect(processesOf(10001, join(proc, "missing"))).toEqual([]);
   });
   test("finds this process under its own uid on a Linux /proc", () => {
@@ -104,6 +106,13 @@ describe("assertPrivateWorkspace", () => {
   });
 });
 
+describe("killRunUser", () => {
+  test("a participant that is not root signals nothing and says so", () => {
+    if (process.getuid!() === 0) return;
+    expect(() => killRunUser({ uid: 2_000_000, gid: 2_000_000 })).toThrow("only root can end the run user's processes");
+  });
+});
+
 describe("removeRunLeftovers", () => {
   afterEach(cleanupRoots);
   const RUN = 10001;
@@ -130,6 +139,16 @@ describe("removeRunLeftovers", () => {
     removeRunLeftovers(RUN, [temp, join(temp, "missing")], byName);
     expect(readdirSync(temp, { recursive: true }).map(String).sort()).toEqual(["root-dir", "root-dir/root-file", "root-file", "run-shared", "run-shared/root-file"]);
     expect(existsSync(join(outside, "keep"))).toBe(true);
+  });
+
+  test("a tree nested past the longest path, and a name that is not text, go too", () => {
+    const temp = privateRoot();
+    const name = "n".repeat(200);
+    const made = Bun.spawnSync(["bash", "-c", `cd "$1" && touch $'\\xff-file' && for i in $(seq 60); do mkdir ${name} && cd -P ./${name} || exit 1; done; touch deepest`, "make", temp]);
+    expect(made.exitCode).toBe(0);
+    expect(readdirSync(temp)).toHaveLength(2);
+    removeRunLeftovers(process.getuid!(), [temp]);
+    expect(readdirSync(temp)).toEqual([]);
   });
 
   test("by real ownership: another uid's cleanup removes nothing of mine, and my own removes it", () => {

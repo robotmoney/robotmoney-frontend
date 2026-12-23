@@ -56,7 +56,12 @@ const LEAVE = [
   `mkdir -p ${temp}/run-dir/.opencode/plugin && echo '{}' > ${temp}/run-dir/opencode.json`,
   `echo x > ${temp}/of-root/left-by-run; ln -s ${planted} ${temp}/run-link`,
   `(setsid sh -c 'while :; do echo x > ${temp}/late-by-run; sleep 0.05; done' > /dev/null 2>&1 &)`,
-  "sleep 0.3",
+  // A chain of processes that each fork the next and exit: no list of processes holds the live one.
+  `(setsid perl -e 'for (1..200000) { exit if fork; open(F, ">", "${temp}/late-by-chain"); close F }' > /dev/null 2>&1 &)`,
+  // A process whose first thread ended while another one writes.
+  `(setsid bun ${join(ROOT, "scripts/tests/support/leaderless-writer.ts")} ${temp}/late-by-thread > /dev/null 2>&1 &)`,
+  `for i in $(seq 100); do [ -e ${temp}/late-by-chain ] && [ -e ${temp}/late-by-thread ] && break; sleep 0.05; done`,
+  `ls ${temp} | grep '^late-by' >> ${OUT}/late`,
 ].join("\n");
 // A participant died during an earlier run: its workspace and a file of it are still there, and so is a take that waits to be resent.
 const dead = [join(DEFAULT_WORKSPACE_ROOT, "judge-dead01"), join(DEFAULT_WORKSPACE_ROOT, "judge-dead01", "notes"), join(temp, "dead-run")];
@@ -71,7 +76,7 @@ const takes: Record<string, unknown> = {};
 for (const how of ["normal", "timeout"]) {
   const wrote = join(OUT, `wrote-${how}`);
   const script = `for f in ${dead.join(" ")}; do [ -e "$f" ] && echo "$f"; done >> ${deadRun}\n${LEAVE}\n${how === "timeout" ? "sleep 60" : "echo done"}`;
-  const cfg = houseConfig("/bin/false", { harness: false, persona: undefined, skillsPath: undefined, runAs, workspaceRoot: DEFAULT_WORKSPACE_ROOT, takeTimeoutMs: how === "timeout" ? 1_500 : 30_000, takeCommand: ["sh", "-c", script, "run", wrote] });
+  const cfg = houseConfig("/bin/false", { harness: false, persona: undefined, skillsPath: undefined, runAs, workspaceRoot: DEFAULT_WORKSPACE_ROOT, takeTimeoutMs: how === "timeout" ? 6_000 : 30_000, takeCommand: ["sh", "-c", script, "run", wrote] });
   const outcome = await runTake(cfg, work);
   const now = left();
   await Bun.sleep(200);
@@ -128,5 +133,5 @@ const refusedTake = await runTake(houseConfig("/bin/false", { runAs, workspaceRo
 const refusedJudge = await judgeOne({ ...judgeConfig, workspaceRoot: badRoot }, pending, { fetchImpl, runHarnessImpl: async () => { started = true; throw new Error("started"); } });
 const refused = { take: refusedTake, judge: refusedJudge, started: started || existsSync(join(OUT, "started")) };
 
-console.log(`RESULT ${JSON.stringify({ openDirs, covered: shared, others: OTHERS, planted, takes, deadSeen: readFileSync(deadRun, "utf8"), waiting: existsSync(join(waiting, "signed-submission.json")), harness, judge, control: seen("control"), refused })}`);
+console.log(`RESULT ${JSON.stringify({ openDirs, covered: shared, others: OTHERS, planted, late: readFileSync(join(OUT, "late"), "utf8").trim().split("\n"), takes, deadSeen: readFileSync(deadRun, "utf8"), waiting: existsSync(join(waiting, "signed-submission.json")), harness, judge, control: seen("control"), refused })}`);
 process.exit(0);

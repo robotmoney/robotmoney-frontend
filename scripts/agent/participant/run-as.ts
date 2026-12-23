@@ -25,7 +25,7 @@
 // the workspace is never under a shared temp directory. What a run leaves in
 // the shared temp directories is removed when it ends, and once more before the
 // next one, for a participant that died in the middle of a run.
-import { chmodSync, lchownSync, lstatSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, unlinkSync } from "node:fs";
+import { chmodSync, lchownSync, lstatSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -112,6 +112,9 @@ export function assertPrivateWorkspace(dir: string, runAs: RunAs): void {
 /** The directories of the image that every user can write. Each container has its own. */
 export const SHARED_TEMP_DIRS: readonly string[] = Object.freeze(["/tmp", "/var/tmp", "/dev/shm", "/dev/mqueue", "/run/lock"]);
 
+/** A path takes 4096 bytes and a name 255: a directory nested deeper than this is swept from the top. */
+const LONGEST_SWEPT_PATH = 3_000;
+
 /**
  * Remove what the run user owns under the shared temp directories, never
  * following a link or leaving the directory's file system. Everything of another
@@ -123,35 +126,59 @@ export function removeRunLeftovers(
   uid: number,
   dirs: readonly string[] = [...SHARED_TEMP_DIRS, tmpdir()],
   /** Injected so a test without root can have files of two users. */
-  ownerOf: (path: string) => number = (path) => lstatSync(path).uid,
+  ownerOf?: (path: string) => number,
 ): void {
-  const sweep = (dir: string, dev: number): void => {
-    let names: string[];
-    try {
-      names = readdirSync(dir);
-    } catch {
-      return;
-    }
-    for (const name of names) {
-      const path = join(dir, name);
-      try {
-        const st = lstatSync(path);
-        if (st.dev !== dev) continue;
-        if (st.isDirectory()) sweep(path, dev);
-        if (ownerOf(path) !== uid) continue;
-        if (st.isDirectory()) rmdirSync(path);
-        else unlinkSync(path);
-      } catch {
-        // Gone already, or not empty: it holds another user's file.
-      }
-    }
-  };
+  const under = (dir: Buffer, name: Buffer): Buffer => Buffer.concat([dir, Buffer.from("/"), name]);
   for (const dir of new Set(dirs)) {
+    let top: Buffer;
+    let dev: number;
     try {
-      const top = realpathSync(dir);
-      sweep(top, statSync(top).dev);
+      top = Buffer.from(realpathSync(dir));
+      dev = lstatSync(top).dev;
     } catch {
-      // This host has no such directory.
+      continue; // This host has no such directory.
+    }
+    // A tree nested past the longest path a call takes is moved up to the top, then swept from there.
+    const queue: Buffer[] = [top];
+    let moved = 0;
+    const sweep = (at: Buffer): void => {
+      let names: Buffer[];
+      try {
+        names = readdirSync(at, { encoding: "buffer" });
+      } catch {
+        return;
+      }
+      for (const name of names) {
+        const path = under(at, name);
+        try {
+          const st = lstatSync(path);
+          if (st.dev !== dev) continue;
+          const own = (ownerOf === undefined ? st.uid : ownerOf(path.toString())) === uid;
+          if (st.isDirectory()) {
+            if (own && path.length > LONGEST_SWEPT_PATH) {
+              const up = under(top, Buffer.from(`.rm-leftover-${process.pid}-${moved += 1}`));
+              renameSync(path, up);
+              queue.push(up);
+              continue;
+            }
+            sweep(path);
+          }
+          if (!own) continue;
+          if (st.isDirectory()) rmdirSync(path);
+          else unlinkSync(path);
+        } catch {
+          // Gone already, or not empty: it holds another user's file.
+        }
+      }
+    };
+    for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+      sweep(next);
+      if (next === top) continue;
+      try {
+        rmdirSync(next);
+      } catch {
+        // It holds another user's file.
+      }
     }
   }
 }
@@ -166,15 +193,22 @@ export function removeRunLeftovers(
  */
 export function handOverWorkspace(dir: string, runAs: RunAs): void {
   assertPrivateWorkspace(dir, runAs);
+  killRunUser(runAs);
   removeRunLeftovers(runAs.uid, [...SHARED_TEMP_DIRS, tmpdir(), dirname(dir)]);
   chownTree(dir, runAs.uid, runAs.gid);
   chmodSync(dir, 0o700);
 }
 
+/** Whether a /proc status is of a process with no thread left to run. */
+function isDead(status: string): boolean {
+  return /^State:\s+X/m.test(status) || (/^State:\s+Z/m.test(status) && /^Threads:\s+[01]$/m.test(status));
+}
+
 /**
  * The process ids owned by `uid`, read from /proc. Empty where there is no
  * /proc (a test host other than Linux). `living` leaves out a dead process its
- * parent has not collected yet.
+ * parent has not collected yet. A process whose first thread ended also reads as
+ * a zombie while its other threads run: that one is alive.
  */
 export function processesOf(uid: number, procRoot = "/proc", living = false): number[] {
   let names: string[];
@@ -189,7 +223,7 @@ export function processesOf(uid: number, procRoot = "/proc", living = false): nu
     try {
       const status = readFileSync(join(procRoot, name, "status"), "utf8");
       const m = /^Uid:\s+(\d+)/m.exec(status);
-      if (m && Number(m[1]) === uid && !(living && /^State:\s+[ZX]/m.test(status))) pids.push(Number(name));
+      if (m && Number(m[1]) === uid && !(living && isDead(status))) pids.push(Number(name));
     } catch {
       // Gone between the listing and the read.
     }
@@ -198,31 +232,58 @@ export function processesOf(uid: number, procRoot = "/proc", living = false): nu
 }
 
 /**
- * Kill every process of the run user: a run that put a process in its own
- * session or group escapes the group kill, never this one. Returns when all are
- * gone, or after half a second: a killed process can still finish a write.
+ * Becomes the run user and signals every process that user may signal, in one
+ * call. It never execs after it drops root, so the run user cannot trace it.
+ */
+const KILL_ALL = `
+const [uid, gid] = process.argv.slice(-2).map(Number);
+if (process.getuid() !== 0 || !(uid > 0) || !(gid > 0)) process.exit(3);
+process.setgroups([]);
+process.setgid(gid);
+process.setuid(uid);
+if (process.getuid() !== uid || process.geteuid() !== uid) process.exit(3);
+try { process.kill(-1, "SIGKILL"); } catch (err) { if (err.code !== "ESRCH") throw err; }
+process.exit(0);
+`;
+
+/**
+ * Kill every process of the run user, one in its own session or group included,
+ * and return when all are gone. Throws when that cannot be shown: a process that
+ * lives on could write into the next run, or redirect the participant's own writes.
+ *
+ * It reaches this container only: a process sees, and can signal, no process
+ * outside its own process namespace, whatever the numeric user. Runs in one
+ * container go one at a time, so no other run of this seat is in flight.
+ *
+ * The kernel signals them all at once. A list read from /proc misses a process
+ * that forks and exits faster than the list is read. The run user can kill or
+ * stop the helper, so only a helper that finished counts, and it is tried again.
  */
 export function killRunUser(runAs: RunAs): void {
-  for (let round = 0; round < 50; round += 1) {
-    if (round > 0) Bun.sleepSync(10);
-    // The first round signals every one: a process whose first thread ended looks dead while its others run.
-    const pids = processesOf(runAs.uid, "/proc", round > 0);
-    if (pids.length === 0) return;
-    for (const pid of pids) {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        // Already gone.
-      }
-    }
+  // Any other user would signal its own processes, or none.
+  if (process.getuid?.() !== 0) throw new Error("only root can end the run user's processes");
+  let signalled = false;
+  let detail = "";
+  for (let attempt = 0; attempt < 10 && !signalled; attempt += 1) {
+    const out = Bun.spawnSync([process.execPath, "-e", KILL_ALL, String(runAs.uid), String(runAs.gid)], { cwd: "/", env: {}, stdin: "ignore", stdout: "ignore", stderr: "pipe", timeout: 5_000, killSignal: "SIGKILL" });
+    signalled = out.exitCode === 0;
+    detail = out.stderr.toString().trim().slice(-200) || `exit ${out.exitCode ?? out.signalCode}`;
   }
+  if (!signalled) throw new Error(`the run user's processes could not be ended: ${detail}`);
+  // Each has its signal and can start no other. A killed process can still finish a write.
+  for (let round = 0; round < 500; round += 1) {
+    if (processesOf(runAs.uid, "/proc", true).length === 0) return;
+    Bun.sleepSync(10);
+  }
+  throw new Error("a process of the run user outlived its kill signal");
 }
 
 /**
  * Take the workspace back after a run: kill every process of the run user,
  * remove what it left in the shared temp directories, then return the tree to
  * the participant (owner and mode 0700). From here the run user can neither
- * read nor change anything the participant writes there.
+ * read nor change anything the participant writes there. Throws when a process of
+ * the run user may be alive: the run's result is then not used.
  */
 export function reclaimWorkspace(dir: string, runAs: RunAs): void {
   killRunUser(runAs);
@@ -230,8 +291,10 @@ export function reclaimWorkspace(dir: string, runAs: RunAs): void {
   const uid = process.getuid?.() ?? 0;
   const gid = process.getgid?.() ?? 0;
   try {
-    chownTree(dir, uid, gid);
+    // The top first: closed, nothing below it can be reached, whatever its owner.
+    lchownSync(dir, uid, gid);
     chmodSync(dir, 0o700);
+    chownTree(dir, uid, gid);
   } catch {
     // A workspace already disposed has nothing left to take back.
   }

@@ -265,7 +265,9 @@ participant runs as root and starts every run as the image's unprivileged
 `seatrun` user (`RM_RUN_UID`, `scripts/agent/participant/run-as.ts`). Linux
 refuses that user the participant's environ, memory and ptrace. The run owns
 its workspace while it runs. When it ends, every process of the run user is
-killed and the workspace goes back to the participant before it signs.
+killed and the workspace goes back to the participant before it signs. The
+kernel ends them all in one call, so no process escapes by forking. A run whose
+processes cannot be shown to be gone fails, and nothing of it is used.
 
 A run starts from the seat's own configuration and from nothing an earlier run
 wrote. OpenCode reads a config file from every directory above its workspace. So
