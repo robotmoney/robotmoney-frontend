@@ -25,6 +25,8 @@ import {
   pgHbaConf,
   replayMigrationScript,
   restoredProblems,
+  productionHostRefusal,
+  PRODUCTION_HOST_MARKER,
   removalRefusal,
   stageTargetDirs,
   PROD_HOME_ENV_KEYS,
@@ -36,7 +38,7 @@ import {
   upPlan,
   type StageHomeEnv,
 } from "../../release/stage-target-lib.ts";
-import { CAPTURE_CHECKOUT } from "../../release/target.ts";
+import { CAPTURE_CHECKOUT, loadTarget } from "../../release/target.ts";
 import { RELEASE_REPO_URL } from "../../release/steps.ts";
 import { forwardPort, forwardRuns, forwardSshArgv, openForward, processStart, readForward, stopForward, type OpenForwardOptions } from "../../release/stage-forward.ts";
 import { controlDown, controlForward, controlUp, pinRunningCheckoutPort, type ControlDeps } from "../../release/stage-target.ts";
@@ -303,10 +305,38 @@ describe("the capture checkout is the release runner's, never the stage target's
   test("down removes its own folders and refuses the capture checkout", () => {
     expect(stageTargetDirs()).toEqual([STAGE_TARGET.home, STAGE_TARGET.checkout, STAGE_TARGET.runningCheckout]);
     for (const dir of stageTargetDirs()) expect(removalRefusal(dir, keep)).toBeUndefined();
-    expect(removalRefusal(CAPTURE_CHECKOUT.checkout, keep)).toBe("refusing to remove /home/stage-server/rm-capture: not a stage-target path");
-    expect(removalRefusal("/home/stage-server", keep)).toBe("refusing to remove /home/stage-server: not a stage-target path");
+    expect(removalRefusal(CAPTURE_CHECKOUT.checkout, keep)).toBe("refusing to remove /root/rm-capture: not a stage-target path");
+    // Everything else under root's home: the home itself, its .env, the dumps, a twin, production's checkouts and state.
+    for (const dir of ["/", "/root", "/root/", "/root/.env", "/root/.config", "/root/.local", "/root/.cache", "/root/.bun", "/root/tmp", "/root/rm-backup-prod-20261222T220300Z", "/root/rm-twin-v0140", "/root/rm-0132", PRODUCTION_HOST_MARKER]) {
+      expect(removalRefusal(dir, keep), dir).toBe(`refusing to remove ${dir}: not a stage-target path`);
+    }
+    // No stage-target folder is root's home or holds it.
+    for (const dir of stageTargetDirs()) expect(dir, dir).toMatch(/^\/root\/[a-z-]+$/);
     // The keep rule itself: a stage-target folder that held the capture checkout would refuse.
     expect(removalRefusal(STAGE_TARGET.home, [`${STAGE_TARGET.home}/rm-capture`])).toContain("it holds");
+  });
+});
+
+// ── stage and production both run as root under /root (owner, 2026-12-22) ─────
+describe("the stage tool never acts on production's host", () => {
+  test("production's smoke state on this machine refuses; the stage host and its twin pass", () => {
+    expect(PRODUCTION_HOST_MARKER).toBe("/root/.local/state/robotmoney-smoke/rm_prod");
+    expect(productionHostRefusal((p) => p === PRODUCTION_HOST_MARKER)).toContain("it is production's host");
+    expect(productionHostRefusal(() => false)).toBeUndefined();
+    expect(productionHostRefusal((p) => p === "/root/.local/state/robotmoney-smoke/house_seats_twin" || p === "/root/.env")).toBeUndefined();
+  });
+
+  test("the host half checks it before any command", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "..", "release", "stage-target.ts"), "utf8");
+    const remote = src.slice(src.indexOf('if (first === "remote")'));
+    expect(remote.indexOf("productionHostRefusal(existsSync)")).toBeGreaterThan(0);
+    expect(remote.indexOf("productionHostRefusal(existsSync)")).toBeLessThan(remote.indexOf('command === "dump"'));
+  });
+
+  test("the stage target's paths and database are its own", () => {
+    const [stage, prod] = ["stage", "prod"].map((n) => loadTarget(join(import.meta.dir, "..", "..", "release", "targets", `${n}.json`)));
+    expect([stage!.home, stage!.checkout]).toEqual([STAGE_TARGET.home, STAGE_TARGET.checkout]);
+    for (const k of ["host", "home", "checkout", "instance", "confirmTarget"] as const) expect(stage![k], k).not.toBe(prod![k]);
   });
 });
 
@@ -396,7 +426,7 @@ describe("writeEnvFiles", () => {
     const { writeEnvFiles } = await import("../../release/stage-target.ts");
     const dir = mkdtempSync(join(tmpdir(), "rm-stage-target-env-"));
     try {
-      const stageDefault = join(dir, "stage-server.env");
+      const stageDefault = join(dir, "login.env");
       writeFileSync(stageDefault, "OPENCODE_API_KEY=zen-key\n");
       const values = writeEnvFiles(
         { doadmin: "da-pw", rm_owner: "owner-pw", rm_app: "app-pw", rm_worker: "worker-pw", rm_readonly: "ro-pw" },
@@ -416,7 +446,7 @@ describe("writeEnvFiles", () => {
     const { writeEnvFiles } = await import("../../release/stage-target.ts");
     const dir = mkdtempSync(join(tmpdir(), "rm-stage-target-env-"));
     try {
-      const stageDefault = join(dir, "stage-server.env");
+      const stageDefault = join(dir, "login.env");
       writeFileSync(stageDefault, "COINGECKO_API_KEY=cg-key\n");
       expect(() =>
         writeEnvFiles({ doadmin: "a", rm_owner: "b", rm_app: "c", rm_worker: "d", rm_readonly: "e" }, stageDefault, dir),

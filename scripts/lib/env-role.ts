@@ -5,8 +5,8 @@
 // THE CONVENTION THIS MODULE IS THE SINGLE RESOLVER FOR (issue #699).
 //
 //   * ONE FILE. `.env` — the SAME `.env` a `.env.example` describes — lives at
-//     the ROOT OF `$HOME` (`/root/.env` on a production deployment,
-//     `/home/stage-server/.env` on the staging host). It is THE credential
+//     the ROOT OF `$HOME` (`/root/.env` on a production deployment
+//     and on the staging host, where the stage target has its own `$HOME`). It is THE credential
 //     file for the whole family. There is no `.env.readonly` any more, no
 //     second discrete-keys file alongside it, and no repo-root `.env` either:
 //     the ONLY thing the checkout carries is `.env.example`. The reason the

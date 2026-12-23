@@ -139,7 +139,7 @@ describe("release:precheck selection", () => {
     expect(await runPrecheck(ARGV, f.deps)).toBe(0);
     expect(f.events.filter((e) => e.startsWith("step "))).toEqual(["step Q02-check-a on target", "step Q04-check-b on control", "step Q05-check-c on target"]);
     // A target step runs from the host's worktree of the commit, a control step from the local one; {runTs} is precheck-<ts>.
-    expect(f.remotes[0]).toContain("cd /home/stage-server/stage-target/.local/state/robotmoney-release/stage/precheck-20261104T120000Z/checkout &&");
+    expect(f.remotes[0]).toContain("cd /root/stage-target/.local/state/robotmoney-release/stage/precheck-20261104T120000Z/checkout &&");
     expect(f.remotes[1]).toStartWith(`cd ${join(journal(f.home), "stage", "precheck-20261104T120000Z", "checkout")} &&`);
     for (const r of f.remotes) expect(r).toContain("--release v0.0.1 --check");
     for (const r of f.remotes) expect(r).toContain("--run precheck-20261104T120000Z");

@@ -26,11 +26,11 @@ The target file names these fields:
 
 | Field | Stage target | Production |
 |---|---|---|
-| host | `rm-frontend-stage-1` (user `stage-server`) | `rm-frontend-prod-1` (user `root`) |
-| `HOME` | `/home/stage-server/stage-target` | `/root` |
-| checkout | `/home/stage-server/rm-stage-target` | the release checkout |
-| running checkout (built by `up`, not a target field) | `/home/stage-server/rm-stage-running` at the tag production reports | the previous release's checkout, whatever `/api/version` reports |
-| capture checkout | `/home/stage-server/rm-capture`, owned by the release runner, not by the stage target | the same folder on `rm-frontend-stage-1`: production's backup is taken there |
+| host | `rm-frontend-stage-1` (user `root`) | `rm-frontend-prod-1` (user `root`) |
+| `HOME` | `/root/stage-target` | `/root` |
+| checkout | `/root/rm-stage-target` | the release checkout |
+| running checkout (built by `up`, not a target field) | `/root/rm-stage-running` at the tag production reports | the previous release's checkout, whatever `/api/version` reports |
+| capture checkout | `/root/rm-capture`, owned by the release runner, not by the stage target | the same folder on `rm-frontend-stage-1`: production's backup is taken there |
 | instance | `stage_target` | `rm_prod` |
 | web port (`webPort`) | 28787 | 48787, the default |
 | origin (`publicOrigin`) | `http://127.0.0.1:28787` | `https://robotmoney.network` |
@@ -40,11 +40,23 @@ The target file names these fields:
 
 **To swap the host, change `host` in `scripts/release/targets/stage.json`.** That is the only place
 that names it. The stage tool and the capture host of both targets read it from there. A `capture`
-block may still name its own `host`. The new host needs the `stage-server` user, Docker, Bun, a
-`~/.env` and the capture checkout. The control machine needs an ssh alias for it.
+block may still name its own `host`. The new host needs a root login, Docker,
+the repository's Bun at `/root/.bun/bin/bun`, a `/root/.env` and the capture checkout. `up` refuses without that Bun: an
+older one in `/usr/local/bin` cannot read `bun.lock`. The control machine needs an ssh alias for it.
 
 Production's backup moves with it. The capture steps of a production release (C01-backup to
 C03-restore-proof) run on this same host.
+
+**Stage and production both run as root (owner, 2026-12-22).** Both hosts have `/root`, so no user name and no
+home folder tells them apart. These checks do:
+
+- A target file refuses when stage names production's host, or production names the stage host.
+- Every stage command refuses on a machine that holds `/root/.local/state/robotmoney-smoke/rm_prod`, the state of
+  production's stack.
+- A stage target refuses a `home` that is the capture home. `/root/.env` on the stage host names production's read
+  replica; the stage target's own `.env` names the stage database.
+- Host identity (Q07 and P02) compares `~/.env` with `confirmTarget`. Never put an `rm_owner` or an `RM_CREDENTIALS`
+  line in the stage host's `/root/.env`: P02 refuses that host because they are absent.
 
 **What shares the host.** `rm-frontend-stage-1` also runs the preview site. That is another compose
 project, and it holds port 48787. The stage target has its own project, its own web port (28787),
@@ -128,7 +140,7 @@ It builds these pieces, in order:
    table exists. `doadmin` is not a superuser and holds `CREATEROLE`. Each login role
    connects over TLS from the host. A login without TLS fails. The tool writes no env
    file until every check passes.
-9. **`~/.env`.** The file `/home/stage-server/stage-target/.env` has mode 0600. It
+9. **`~/.env`.** The file `/root/stage-target/.env` has mode 0600. It
    holds production's key names in production's order: `rm_app`, `rm_worker`,
    `rm_readonly`, `SWARM_SCHEDULES_ENABLED`, `host`, `port`, `database`, `sslmode`,
    `OPENCODE_API_KEY`, `COINGECKO_API_KEY`, plus the `rm_owner` line production's
@@ -190,8 +202,8 @@ Stage has no preflight and no cutover: the QA run is every Q step. Read
 unless `--replace` is given. `--replace` runs `down` first. `down` stops the instance's
 stack with `bun smoke:down`, then removes its containers, networks, volumes and images, the
 Postgres container, the volume, the running checkout `rm-stage-running`, the release checkout
-`rm-stage-target` and the target `HOME`. It never touches the stage host's own `~/.env`,
-the capture checkout `/home/stage-server/rm-capture`, other checkouts or the dump directories.
+`rm-stage-target` and the target `HOME`. It never touches `/root` itself, the stage host's own `/root/.env`,
+the capture checkout `/root/rm-capture`, other checkouts, a twin or the dump directories.
 
 The capture checkout belongs to the release runner, for both targets. Its P04-capture-checkout
 clones it when it is missing. `up` never creates it. `down` refuses to remove it, or
@@ -206,13 +218,13 @@ two boots take most of the rest.
 | Difference | Why |
 |---|---|
 | The certificate is self-signed. | No CA signs a stage container. Production's `~/.env` says `sslmode = require`, which does not verify the certificate either. |
-| `host` is `172.17.0.1`, an address, not a hostname. | The containers and the host both reach the bridge address. A user without root cannot add a DNS name. |
+| `host` is `172.17.0.1`, an address, not a hostname. | The containers and the host both reach the bridge address. No tool adds a DNS name to a host. |
 | No DigitalOcean pooler, no replica, no `_dodb` or `postgres` superuser. | The release path uses the direct port only. The capture keeps reading production's own replica. The platform superusers belong to DigitalOcean. |
 | Per-role settings and extension parameter grants (`pgaudit.*`, `anon.*`) are left out. | Those extensions do not exist in the stock image. |
 | Owners and grants come from a replay of the dump's ledger, then the grants reconcile. | The capture is taken with `--no-owner --no-privileges`. The tool never reads production's catalog. The migrate reconciles `grants.sql` at the end of every run, so the replay ends the same way. Any grant made on production by hand is not reproduced. |
 | Extensions are owned by the container superuser. | `pg_restore` creates them. DigitalOcean's are owned by the role that created them. |
 | `defaultdb` is owned by `doadmin`. | This is DigitalOcean's default. It was not read from production. |
-| `/etc/environment` cannot be written without root. | Production's exports a `doadmin` `DATABASE_URL`; stage's exports nothing. Every release step runs under `env -i`, so neither host's login environment reaches a command. |
+| The stage host's `/etc/environment` is left alone. | Production's exports a `doadmin` `DATABASE_URL`; stage's exports nothing. Every release step runs under `env -i`, so neither host's login environment reaches a command. |
 | The in-house members run on stage keys. | The dump holds production's member keys; `up` writes a fresh credential file and rebinds the in-house members onto it, so the stage agents can file. |
 | `stage-target doadmin` prints a doadmin password. | The stage database is disposable. Production has no such command; its admin types the password at `role-passwords`' hidden prompt. |
 | The model key is the stage host's own key. | No production secret leaves production. |

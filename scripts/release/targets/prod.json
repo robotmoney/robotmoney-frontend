@@ -8,8 +8,8 @@
   "instance": "rm_prod",
   "publicOrigin": "https://robotmoney.network",
   "capture": {
-    "home": "/home/stage-server",
-    "checkout": "/home/stage-server/rm-capture"
+    "home": "/root",
+    "checkout": "/root/rm-capture"
   },
   "confirmTarget": "private-dbaas-db-8115298-do-user-39489996-0.g.db.ondigitalocean.com:25060/defaultdb",
   "bootEnv": {}

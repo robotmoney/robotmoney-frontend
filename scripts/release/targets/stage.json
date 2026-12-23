@@ -3,15 +3,15 @@
   "release": "v0.13.2",
   "rmEnv": "stage",
   "host": "rm-frontend-stage-1",
-  "checkout": "/home/stage-server/rm-stage-target",
-  "home": "/home/stage-server/stage-target",
+  "checkout": "/root/rm-stage-target",
+  "home": "/root/stage-target",
   "instance": "stage_target",
   "webPort": 28787,
   "publicOrigin": "http://127.0.0.1:28787",
   "watchMinAttendance": 0.4,
   "capture": {
-    "home": "/home/stage-server",
-    "checkout": "/home/stage-server/rm-capture"
+    "home": "/root",
+    "checkout": "/root/rm-capture"
   },
   "confirmTarget": "172.17.0.1:25060/defaultdb",
   "bootEnv": {}
