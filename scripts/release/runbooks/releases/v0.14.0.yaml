@@ -5,8 +5,8 @@
 # Added (added: v0.14.0): the house seat file (Q08a-house-seat-file-copy, stage only, then Q08b/P03a-house-seat-file),
 # the csvb install on the control machine (Q16a/C03a-csvb-install), the server image build on the target
 # (Q16b/C03b-server-image-build), the house seats' credential entries (Q18d/C06b-house-seats-credentials), the rebind
-# (Q21a/C09a-house-seats-rebind, right before the rolling boot), the stage-only Q34b-fred-series and the version checks
-# Q38 to Q40 with their production twins C26 to C28 (scripts/release/version-checks/v0.14.0/). Every added step after
+# (Q21a/C09a-house-seats-rebind, right before the rolling boot), the stage-only Q34b-fred-series and
+# Q41-judge-stopped-submits, and the version checks Q38 to Q40 with their production twins C26 to C28 (scripts/release/version-checks/v0.14.0/). Every added step after
 # READY declares `after` (issue 1684). `web: release`: the release ships its own signed site bundle through the
 # template's webRelease steps. The house-seats check is no step here: it is an optional run on a twin
 # (docs/runbooks/house-seats.md section 3). The policy is docs/technical/release-runbooks.md.
@@ -15,8 +15,8 @@ web: release
 notes: |
   Cut. The values of this release:
     - tracking issue: 1976 (label release:v0.14.0)
-    - scope commit: f2a993788c94ca3781d8d1a3e5c53d9f7c4d824b on main; releases-0.14.x holds it. Its scope is complete
-    - QA branch: qa/0.14.x-2026-12-23
+    - scope commit: d0c80aac2d77bc8860f4663ccd1a94db9e4b1706 on main; releases-0.14.x holds it
+    - QA branch: qa/0.14.x-2026-12-23-2 (rc.1). qa/0.14.x-2026-12-23 carried rc.0
     - checkout folder: /root/rm-0140 on production
     - web version: 0.8.0
 
@@ -84,6 +84,13 @@ notes: |
 
   Version checks. Q38 to Q40 (C26 to C28) run after READY: api-contract, house-roster and consensus-receipts.
   Q34b-fred-series is stage only: it waits for the producer run that Q34a-analytics-load follows.
+  Q41-judge-stopped-submits is stage only and runs last, because it writes: it stops the stage analysts, ends the open
+  session's window and pays for one real judging. Its two house judges run with a judge time of 240 s in containers of
+  its own. The seat file, credential.json and production's 780 s do not change.
+
+  A fix with no pull request, so with no scope row. A house judge that is still checking at half its time is stopped at
+  the end of a step and answers from what it read (issue 1976, on the QA branch). Q41-judge-stopped-submits proves
+  that the API stores such an answer.
 
   Reports after the cutover. Neither blocks it. Run each on the production host, in the release checkout. After the
   first production model portfolio session:
@@ -153,6 +160,8 @@ scope:
   - {pr: 1970, what: "The stage and capture host is one field and moves to the preview's host, on its own port", none: "release tooling the run itself exercises: Q02-dump, Q03-stage-up and the capture steps run on that host"}
   - {pr: 1973, what: "The v0.14.0 runbook seats and proves the twelve house seats, and D66 names key binding as credential setup", none: "the release runbook the run itself executes, its checks and docs"}
   - {pr: 1975, what: "Every in-house seat runs on the host's one shared model key, held by the egress proxy", check: "Q18d-house-seats-credentials"}
+  - {pr: 1903, what: "The docs, answers, metadata, contact points and links on the site describe the current product (RM-239)", check: "Q24c-site-check"}
+  - {pr: 1978, what: "The site's swarm recommendation counts each view by the judges' scores, and a sealed view is not called missing", check: "Q24c-site-check"}
 template: kitchen-sink
 steps:
   # ── QA: stage only, as often as needed. Every step here runs on the stage target and
@@ -1015,6 +1024,22 @@ steps:
     onlyFor: "stage"
     after: ["Q23-ready"]
     maxMinutes: 5
+  - id: "Q41-judge-stopped-submits"
+    standing: ["SV.7"]
+    host: "target"
+    phase: "qa"
+    added: "v0.14.0"
+    stageOnly: true
+    description: "A house judge that is still checking at half its time is stopped, answers from what it read, and the api stores that judgement (issue 1976). With the real model, on the stage target's open session: it stops the analysts, runs the two house judges with a 240 s judge time in containers of its own, and ends the session's window. It passes when at least one judge was stopped and then submitted, on time, with a score for every final take. It waits at most 40 minutes for three final takes. It writes, so it is stage only and runs after every other check. The seat file, credential.json and production's settings do not change. It costs about $0.15"
+    cmds:
+      - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "judge-stopped-submits", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
+    expectExit: 0
+    receipts:
+      - {"dir": "{home}/.local/state/robotmoney-release/{target}/{runTs}", "pattern": "version-check-judge-stopped-submits.json", "required": true}
+    irreversible: false
+    onlyFor: "stage"
+    after: ["Q23-ready", "Q24-site", "Q24b-site-bundle-deploy", "Q24c-site-check", "Q24a-maintenance-off", "Q25-probe-grade", "Q26-verify-version", "Q27-verify-product", "Q28-log-verdict", "Q29-soak-record", "Q30-compare-baseline", "Q31-host-guards", "Q32-soak-gate", "Q33-soak-checks", "Q34-collect-logs", "Q34a-analytics-load", "Q34b-fred-series", "Q35-archive-routes", "Q36-sdk-quickstart", "Q37-sdk-tests", "Q37a-db-stats", "Q37b-jobs-plans", "Q38-api-contract", "Q39-house-roster", "Q40-consensus-receipts"]
+    maxMinutes: 70
   # ── Preflight: production only, once per rc, at most 60 minutes before the cutover. It
   # assumes every QA step above passed on stage. Read-only: nothing a running service uses changes.
   - id: "P01-checkout"

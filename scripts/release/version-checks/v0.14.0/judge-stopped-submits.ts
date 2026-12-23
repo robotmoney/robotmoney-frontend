@@ -1,0 +1,188 @@
+// Q41-judge-stopped-submits (issue 1976), stage only, the last QA step: a house judge that is still checking at half its
+// time is stopped, answers from what it read, and the API stores that answer. A real model runs. A replay of a judge's
+// input proved the stop and the answer; only a real session proves the submission.
+//
+// HOW. It writes, so it runs on the stage target and nowhere else (`refusal`, and the UPDATE itself asks for a rehearsal
+// database). It stops the analysts, so the session that opens next costs nothing, and replaces the two house judges with
+// containers of the same image, settings and keys and a judge time of JUDGE_MS. The stop then comes at JUDGE_MS / 2, which
+// both judges pass. It ends the open session's window; the scheduler and the API do every transition. The seat file, the
+// credential file and production's settings are not touched. The judges' own containers start again at the end. The
+// analysts stay stopped.
+//
+// PASS: at least one of the two judges was stopped and then, in the same attempt, submitted a judgement the API stored on
+// time, from the model, with a score for every final take. One is enough: a judge that finishes early is not a fault.
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { PARTICIPANT_KIND_LABEL, PARTICIPANT_LABEL, PARTICIPANT_NAME_LABEL } from "../../../lib/participant-compose.ts";
+import { productionHostRefusal, STAGE_TARGET } from "../../stage-target-lib.ts";
+import type { VersionCheck, VersionCheckContext } from "../../version-check.ts";
+import { lit } from "../v0.13.0/_ledger.ts";
+import { HOUSE_SEATS } from "./house-roster.ts";
+import { PORTFOLIO_SUBJECT_ID } from "./house-seats.ts";
+
+/** The judge time here. In ten replays with DeepSeek the stop came by 160 s and the answer took at most 78 s more (2026-12-23). */
+export const JUDGE_MS = 240_000;
+/** The final takes the session must hold before it is closed. */
+export const MIN_TAKES = 3;
+const TAKES_WAIT_MS = 40 * 60_000;
+const STEP_WAIT_MS = 5 * 60_000;
+const POLL_MS = 5_000;
+
+/** PURE. Why this may not run here, or null. */
+export function refusal(p: { rmEnv: string | undefined; productionHost: string | undefined; instance: string; host: string | undefined }): string | null {
+  if (p.rmEnv !== "stage") return `RM_ENV is ${JSON.stringify(p.rmEnv ?? null)}, not "stage"`;
+  if (p.productionHost !== undefined) return p.productionHost;
+  if (p.host !== undefined) return "it runs on the stage host itself and takes no --host";
+  if (p.instance !== STAGE_TARGET.instance) return `--instance is ${p.instance}, not the stage target's ${STAGE_TARGET.instance}`;
+  return null;
+}
+
+/** PURE. End one collecting window now, in a rehearsal database only. */
+export function closeSql(id: string): string {
+  if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error("not a session id");
+  return `UPDATE swarm_sessions SET window_closes_at = clock_timestamp() WHERE id = '${id}' AND state = 'collecting' AND window_closes_at > clock_timestamp() AND (SELECT array_agg(kind) FROM deployment_identity) = ARRAY['rehearsal'] RETURNING id`;
+}
+
+export interface JudgeLog { readonly settled: boolean; readonly stops: number; readonly stoppedThenSubmitted: number | null; readonly outcomes: readonly string[] }
+
+/** PURE. What one judge's log says of one session. A stop counts only for the attempt it belongs to. */
+export function readJudgeLog(log: string, sessionId: string): JudgeLog {
+  let stopped = false;
+  let stops = 0;
+  let id: number | null = null;
+  let settled = false;
+  const outcomes: string[] = [];
+  for (const line of log.split("\n")) {
+    if (line.includes("[judge] checking stopped after ")) { stopped = true; stops += 1; }
+    if (line.includes(`gave up on ${sessionId}`)) settled = true;
+    const at = line.indexOf("] {");
+    if (at < 0) continue;
+    let o: { kind?: string; sessionId?: string; judgementId?: number; duplicate?: boolean; lateEvidence?: boolean; reason?: string; error?: string };
+    try { o = JSON.parse(line.slice(at + 2)); } catch { continue; }
+    if (o.sessionId !== sessionId) { stopped = false; continue; }
+    outcomes.push(`${stopped ? "stopped, then " : ""}${o.kind}${o.reason ?? o.error ? `: ${o.reason ?? o.error}` : ""}`);
+    if (o.kind === "submitted") {
+      settled = true;
+      if (stopped && (o.judgementId ?? 0) > 0 && o.duplicate !== true && o.lateEvidence !== true) id = o.judgementId!;
+    }
+    stopped = false;
+  }
+  return { settled, stops, stoppedThenSubmitted: id, outcomes };
+}
+
+export interface JudgementRow { readonly id: number; readonly memberId: string; readonly source: string; readonly onTime: boolean; readonly scored: number }
+
+/** PURE. Empty when at least one judge was stopped and its stored judgement is whole. */
+export function stoppedProblems(logs: Readonly<Record<string, JudgeLog>>, rows: readonly JudgementRow[], takes: number): string[] {
+  const why: string[] = [];
+  for (const [handle, l] of Object.entries(logs)) {
+    if (l.stoppedThenSubmitted === null) { why.push(`${handle}: ${l.outcomes.join("; ") || "no outcome"} (${l.stops} stops)`); continue; }
+    const row = rows.find((r) => r.id === l.stoppedThenSubmitted && r.memberId === HOUSE_SEATS.find((s) => s.handle === handle)?.id);
+    if (row === undefined) why.push(`${handle}: judgement ${l.stoppedThenSubmitted} is not stored for this session`);
+    else if (row.source !== "model") why.push(`${handle}: judgement ${row.id} has source ${row.source}, not model`);
+    else if (!row.onTime) why.push(`${handle}: judgement ${row.id} came after the judging deadline`);
+    else if (row.scored !== takes) why.push(`${handle}: judgement ${row.id} scores ${row.scored} of ${takes} takes`);
+    else return [];
+  }
+  return ["no judge was stopped at half its time and then submitted a whole judgement", ...why];
+}
+
+interface Inspected { Config: { Image: string; Env: string[]; Cmd: string[] | null }; HostConfig: { Binds: string[] | null; Memory: number; MemorySwap: number; OomScoreAdj: number }; NetworkSettings: { Networks: Record<string, unknown> }; Image: string }
+
+/** PURE. The stand-in's `docker run` argv and environment. Values go through the environment, so no key is on a command line. */
+export function standIn(name: string, c: Inspected): { argv: string[]; env: Record<string, string> } {
+  const env = Object.fromEntries(c.Config.Env.map((e) => [e.slice(0, e.indexOf("=")), e.slice(e.indexOf("=") + 1)]));
+  env.RM_JUDGE_TIMEOUT_MS = String(JUDGE_MS);
+  const networks = Object.keys(c.NetworkSettings.Networks);
+  if (networks.length !== 1) throw new Error(`${name}: the judge is on ${networks.length} networks, not one`);
+  // PATH would also change which docker runs; the image brings its own.
+  delete env.PATH;
+  const argv = ["run", "-d", "--name", name, "--network", networks[0]!, "--memory", String(c.HostConfig.Memory), "--memory-swap", String(c.HostConfig.MemorySwap), "--oom-score-adj", String(c.HostConfig.OomScoreAdj),
+    ...(c.HostConfig.Binds ?? []).flatMap((b) => ["-v", b]), ...Object.keys(env).flatMap((k) => ["-e", k]), c.Image, ...(c.Config.Cmd ?? [])];
+  return { argv, env };
+}
+
+const JUDGES = HOUSE_SEATS.filter((s) => s.role === "judge").map((s) => s.handle);
+
+export default (async (ctx) => {
+  const no = refusal({ rmEnv: process.env.RM_ENV, productionHost: productionHostRefusal(existsSync), instance: ctx.instance, host: ctx.host });
+  if (no !== null) throw new Error(`REFUSE: ${no}`);
+  const docker = (args: readonly string[]): string => {
+    const r = ctx.docker(args);
+    if (r.code !== 0) throw new Error(`docker ${args.slice(0, 2).join(" ")} failed: ${r.stderr.trim().slice(0, 300)}`);
+    return r.stdout.trim();
+  };
+  const [key, value] = STAGE_TARGET.label.split("=") as [string, string];
+  if (docker(["inspect", "-f", `{{index .Config.Labels "${key}"}}`, STAGE_TARGET.pgContainer]) !== value) throw new Error(`REFUSE: ${STAGE_TARGET.pgContainer} is not the stage target's database`);
+
+  const project = ctx.project();
+  const seats = docker(["ps", "-a", "--filter", `label=com.docker.compose.project=${project}`, "--filter", `label=${PARTICIPANT_LABEL}=1`,
+    "--format", `{{.Names}}\t{{.State}}\t{{.Label "${PARTICIPANT_KIND_LABEL}"}}\t{{.Label "${PARTICIPANT_NAME_LABEL}"}}`]).split("\n").filter(Boolean).map((l) => {
+    const [name, state, kind, handle] = l.split("\t") as [string, string, string, string];
+    return { name, state, kind, handle };
+  });
+  const judges = JUDGES.map((handle) => {
+    const c = seats.find((s) => s.kind === "judge" && s.handle === handle);
+    if (c === undefined) throw new Error(`${handle} has no judge container`);
+    return { handle, own: c.name, name: `rm-stage-stopped-judge-${handle}` };
+  });
+  const scheduler = docker(["ps", "--filter", `label=com.docker.compose.project=${project}`, "--filter", "label=com.docker.compose.service=system-scheduler", "--format", "{{.Names}}"]);
+
+  const session = await until("the open session to hold enough final takes", TAKES_WAIT_MS, async () => {
+    const s = (await read<{ id: string; takes: number }>(ctx, `SELECT s.id::text AS id, (SELECT count(DISTINCT r.member_id) FROM swarm_recommendations r WHERE r.session_id = s.id AND r.final)::int AS takes
+      FROM swarm_sessions s WHERE s.subject_id = ${lit(PORTFOLIO_SUBJECT_ID)} AND s.state = 'collecting' AND s.window_closes_at > clock_timestamp()`))[0];
+    return s !== undefined && Number(s.takes) >= MIN_TAKES ? s : null;
+  });
+
+  const logs: Record<string, JudgeLog> = {};
+  try {
+    const analysts = seats.filter((s) => s.kind === "agent" && s.state === "running").map((s) => s.name);
+    if (analysts.length > 0) docker(["stop", "-t", "5", ...analysts]);
+    for (const j of judges) {
+      const { argv, env } = standIn(j.name, (JSON.parse(docker(["inspect", j.own])) as Inspected[])[0]!);
+      docker(["stop", "-t", "5", j.own]);
+      const r = spawnSync("docker", argv, { encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ...env } });
+      if (r.status !== 0) throw new Error(`${j.handle}: its stand-in did not start: ${(r.stderr ?? "").trim().slice(0, 300)}`);
+    }
+    if (docker(["exec", STAGE_TARGET.pgContainer, "psql", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-U", STAGE_TARGET.superuser, "-d", STAGE_TARGET.database, "-c", closeSql(session.id)]) !== session.id) {
+      throw new Error(`session ${session.id} was not closed: it is no longer collecting, or the database is no rehearsal`);
+    }
+    // Its rebuild acts at once on an instant that has passed (clock.ts).
+    docker(["restart", "-t", "5", scheduler]);
+    const deadlineMs = await until("the session to be judged", STEP_WAIT_MS, async () => {
+      const s = (await read<{ ms: number | null }>(ctx, `SELECT (extract(epoch FROM judging_deadline_at) * 1000)::float8 AS ms FROM swarm_sessions WHERE id = ${lit(session.id)} AND state = 'judging'`))[0];
+      return s?.ms == null ? null : Number(s.ms);
+    });
+    for (;;) {
+      for (const j of judges) {
+        const r = ctx.docker(["logs", j.name]);
+        logs[j.handle] = readJudgeLog(`${r.stdout}\n${r.stderr}`, session.id);
+      }
+      if (Object.values(logs).every((l) => l.settled) || Date.now() > deadlineMs) break;
+      await Bun.sleep(POLL_MS);
+    }
+  } finally {
+    for (const j of judges) ctx.docker(["rm", "-f", j.name]);
+    ctx.docker(["start", ...judges.map((j) => j.own)]);
+  }
+  const takes = Number((await read<{ n: number }>(ctx, `SELECT count(DISTINCT member_id)::int AS n FROM swarm_recommendations WHERE session_id = ${lit(session.id)} AND final`))[0]?.n ?? 0);
+  const rows = (await read<JudgementRow>(ctx, `SELECT j.id::int AS id, j.judged_by_member_id::text AS "memberId", j.source, j.created_at <= s.judging_deadline_at AS "onTime",
+      (SELECT count(*) FROM swarm_judgement_scores c WHERE c.judgement_id = j.id)::int AS scored
+    FROM swarm_session_judgements j JOIN swarm_sessions s ON s.id = j.session_id WHERE j.session_id = ${lit(session.id)}`)).map((r) => ({ ...r, id: Number(r.id), scored: Number(r.scored) }));
+  return { found: { session: session.id, takes, judgeMs: JUDGE_MS, judges: logs, judgements: rows, analystsLeftStopped: true }, problems: stoppedProblems(logs, rows, takes) };
+}) satisfies VersionCheck;
+
+async function read<T>(ctx: VersionCheckContext, sql: string): Promise<T[]> {
+  return (await (await ctx.db()).query<T & Record<string, unknown>>(sql)) as T[];
+}
+
+/** Poll until `ready` answers something other than null. */
+async function until<T>(what: string, waitMs: number, ready: () => Promise<T | null>): Promise<T> {
+  const end = Date.now() + waitMs;
+  for (;;) {
+    const got = await ready();
+    if (got !== null) return got;
+    if (Date.now() > end) throw new Error(`waited ${Math.round(waitMs / 1000)} s for ${what}`);
+    await Bun.sleep(POLL_MS);
+  }
+}

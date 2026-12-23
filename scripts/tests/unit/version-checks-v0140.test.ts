@@ -1,11 +1,11 @@
-// The v0.14.0 version checks (scripts/release/version-checks/v0.14.0/) and the runbook that runs four of them.
+// The v0.14.0 version checks (scripts/release/version-checks/v0.14.0/) and the runbook that runs five of them.
 //
 // `house-seats` (issue 1918, D103, D104) comes first. Its logic is a pure function of an Observation, tested here with CONSTRUCTED TEST DATA: the take payload is
 // scripts/tests/fixtures/house-take/constructed-draft.json (labelled constructed, not model output), the usage records
 // are built by hand from the fields the participant records, and the receipt is the contract's own 1.1 fixture. No model
 // service runs. That a real model fills these records, and that three real daily sessions pass, is the release's stage
 // run (issue 1912), not this file. Each requirement has a passing case and a red control that names the seat and the date.
-// Then the four checks of the runbook (issue 1961), each on fixtures with a passing case and a red control, and the
+// Then the checks of the runbook (issue 1961), each on fixtures with a passing case and a red control, and the
 // runbook's added steps, their order, rendered commands, scope, notes and recovery.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -21,6 +21,7 @@ import apiContract, { apiContractProblems, expectedContract } from "../../releas
 import { pollReceipts, SESSIONS, type ReceiptRow } from "../../release/version-checks/v0.14.0/consensus-receipts.ts";
 import { checkSeries, COMPARE_AFTER, producerFredSeries } from "../../release/version-checks/v0.14.0/fred-series.ts";
 import houseRoster, { HOUSE_SEATS } from "../../release/version-checks/v0.14.0/house-roster.ts";
+import { closeSql, JUDGE_MS, readJudgeLog, refusal as stopRefusal, standIn, stoppedProblems } from "../../release/version-checks/v0.14.0/judge-stopped-submits.ts";
 import houseSeats, {
   DEFAULT_SESSIONS, PREDATING, decide, readBrief, receiptProblems, recheckOf, sessionsAsked, sizing, usageProblems, viewProblems,
   type JudgementObs, type Observation, type SessionObs, type TakeObs,
@@ -461,13 +462,17 @@ describe("the v0.14.0 runbook", () => {
     expect([rb.template, rb.web, rb.breaking]).toEqual(["kitchen-sink", "release", undefined]);
     expect(rb.steps.filter((s) => s.added !== undefined).map((s) => s.id)).toEqual([
       "Q08a-house-seat-file-copy", "Q08b-house-seat-file", "Q16a-csvb-install", "Q16b-server-image-build", "Q18d-house-seats-credentials", "Q21a-house-seats-rebind",
-      "Q34b-fred-series", "Q38-api-contract", "Q39-house-roster", "Q40-consensus-receipts",
+      "Q34b-fred-series", "Q38-api-contract", "Q39-house-roster", "Q40-consensus-receipts", "Q41-judge-stopped-submits",
       "P03a-house-seat-file", "C03a-csvb-install", "C03b-server-image-build", "C06b-house-seats-credentials", "C09a-house-seats-rebind",
       "C26-api-contract", "C27-house-roster", "C28-consensus-receipts",
     ]);
     expect(rb.steps.every((s) => s.added === undefined || s.added === "v0.14.0")).toBe(true);
-    // Stage only: the copy and the check that waits for a producer run. No house-seats step.
-    expect(rb.steps.filter((s) => s.added !== undefined && (s as RunbookStep & { stageOnly?: boolean }).stageOnly === true).map((s) => s.id)).toEqual(["Q08a-house-seat-file-copy", "Q34b-fred-series"]);
+    // Stage only: the copy, the check that waits for a producer run, and the check that writes. No house-seats step.
+    expect(rb.steps.filter((s) => s.added !== undefined && (s as RunbookStep & { stageOnly?: boolean }).stageOnly === true).map((s) => s.id)).toEqual(["Q08a-house-seat-file-copy", "Q34b-fred-series", "Q41-judge-stopped-submits"]);
+    // The one that writes is the last QA step and waits for every step after READY.
+    const qa = rb.steps.filter((s) => s.phase === "qa").map((s) => s.id);
+    expect(qa.at(-1)).toBe("Q41-judge-stopped-submits");
+    expect(rb.steps.find((s) => s.id === "Q41-judge-stopped-submits")!.after).toEqual(qa.slice(qa.indexOf("Q23-ready"), -1));
     expect(rb.steps.some((s) => JSON.stringify(s.cmds).includes('"house-seats"'))).toBe(false);
   });
 
@@ -529,7 +534,7 @@ describe("the v0.14.0 runbook", () => {
 
   test("every version check a step names is a file, and the scope maps the three migrations and every check", () => {
     const names = rb.steps.filter((s) => s.added !== undefined && s.cmds[0]!.includes("--check")).map((s) => s.cmds[0]![s.cmds[0]!.indexOf("--check") + 1]!);
-    expect([...new Set(names)].sort()).toEqual(["api-contract", "consensus-receipts", "fred-series", "house-roster"]);
+    expect([...new Set(names)].sort()).toEqual(["api-contract", "consensus-receipts", "fred-series", "house-roster", "judge-stopped-submits"]);
     for (const n of names) expect(existsSync(join(root, "scripts/release/version-checks/v0.14.0", `${n}.ts`)), n).toBe(true);
     for (const m of ["0149_swarm_judge_scores_and_weighted_consensus", "0150_house_seat_in_house_and_take_usage", "0151_house_analysts_and_persona_judges"]) {
       expect(readFileSync(join(root, "backend/migrations", `${m}.sql`), "utf8")).toStartWith("-- compat: additive");
@@ -572,5 +577,50 @@ describe("the v0.14.0 runbook", () => {
     expect(r).toContain(`RM_ENV=prod ${boot} `);
     expect(r).not.toContain("restarting its container");
     expect(r).toMatch(/A rollback to the v0\.13\.2 images: first remove the twelve house seat entries from credential\.json.*ignores `model` and `persona`.*open egress/);
+  });
+});
+
+// Q41 (issue 1976). CONSTRUCTED log lines in the judge's own format; that a real judge is stopped and files is the stage run's proof.
+describe("judge-stopped-submits", () => {
+  const S = "60d47b05-95fc-424e-91cf-74156880a4ae";
+  const STOP = "[judge] checking stopped after 125 s and 17 tool calls; asked to answer now";
+  const out = (o: Record<string, unknown>) => `[judge:touchstone] ${JSON.stringify({ sessionId: S, ...o })}`;
+  const filed = out({ kind: "submitted", judgementId: 7, duplicate: false, lateEvidence: false });
+  const TOUCHSTONE = HOUSE_SEATS.find((s) => s.handle === "touchstone")!.id;
+  const row = { id: 7, memberId: TOUCHSTONE, source: "model", onTime: true, scored: 6 };
+
+  test("a stop counts only for the attempt that submitted", () => {
+    expect(readJudgeLog([STOP, filed].join("\n"), S)).toMatchObject({ settled: true, stops: 1, stoppedThenSubmitted: 7 });
+    expect(readJudgeLog(filed, S)).toMatchObject({ settled: true, stops: 0, stoppedThenSubmitted: null });
+    expect(readJudgeLog([STOP, out({ kind: "refused", reason: "model_timeout" }), filed].join("\n"), S)).toMatchObject({ stops: 1, stoppedThenSubmitted: null });
+    expect(readJudgeLog([STOP, out({ kind: "submitted", judgementId: 7, lateEvidence: true })].join("\n"), S).stoppedThenSubmitted).toBeNull();
+    expect(readJudgeLog(STOP, S)).toMatchObject({ settled: false, stoppedThenSubmitted: null });
+  });
+
+  test("one judge is enough, and its stored judgement must be whole", () => {
+    const logs = { touchstone: readJudgeLog([STOP, filed].join("\n"), S), ledgerlaw: readJudgeLog("", S) };
+    expect(stoppedProblems(logs, [row], 6)).toEqual([]);
+    for (const [bad, why] of [[{ ...row, scored: 5 }, "scores 5 of 6"], [{ ...row, onTime: false }, "after the judging deadline"], [{ ...row, source: "fallback" }, "not model"], [{ ...row, memberId: "x" }, "is not stored"]] as const) {
+      expect(stoppedProblems(logs, [bad], 6).join("\n")).toContain(why);
+    }
+    expect(stoppedProblems({ touchstone: readJudgeLog(filed, S) }, [row], 6)[0]).toContain("no judge was stopped");
+  });
+
+  test("it refuses every place but the stage target, and its one write asks for a rehearsal database", () => {
+    const here = { rmEnv: "stage", productionHost: undefined, instance: "stage_target", host: undefined };
+    expect(stopRefusal(here)).toBeNull();
+    for (const wrong of [{ rmEnv: "prod" }, { productionHost: "this is production" }, { instance: "rm_prod" }, { host: "rm-frontend-prod-1" }]) expect(stopRefusal({ ...here, ...wrong })).not.toBeNull();
+    expect(closeSql(S)).toContain("ARRAY['rehearsal']");
+    expect(() => closeSql("x' OR true")).toThrow("not a session id");
+  });
+
+  test("the stand-in changes the judge time only, and no value is on its command line", () => {
+    const { argv, env } = standIn("n", {
+      Config: { Image: "i", Env: ["PATH=/bin", "RM_MEMBER_TOKEN=constructed-value", "RM_JUDGE_TIMEOUT_MS=780000"], Cmd: ["bun", "run", "main.ts"] },
+      HostConfig: { Binds: ["/a:/skills/a:ro"], Memory: 1, MemorySwap: 1, OomScoreAdj: 500 }, NetworkSettings: { Networks: { "p_house-egress": {} } }, Image: "sha256:abc",
+    });
+    expect(env).toEqual({ RM_MEMBER_TOKEN: "constructed-value", RM_JUDGE_TIMEOUT_MS: String(JUDGE_MS) });
+    expect(argv.join(" ")).not.toContain("constructed-value");
+    expect(argv.slice(-4)).toEqual(["sha256:abc", "bun", "run", "main.ts"]);
   });
 });
