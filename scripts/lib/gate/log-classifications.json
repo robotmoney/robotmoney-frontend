@@ -670,5 +670,12 @@
     "source": "participant-judge-",
     "class": "external",
     "reason": "The line after a house judge's second refused answer (MAX_REFUSED_ANSWERS in scripts/agent/participant/judge-client.ts): it starts no other run for that session. A judgement the API refuses with a 422 also counts, and logs its own line, which stays unclassified and fails. Fewer than two refused answers is a judge that kept failing for another reason: it stays unclassified."
+  },
+  {
+    "id": "expected-receipt-sweep-complete",
+    "match": "^receipt sweep: \\d+ receipt\\(s\\) written, 0 still refused, 0 session\\(s\\) left for the next boot$",
+    "source": "-api-\\d+$",
+    "class": "expected",
+    "reason": "The api's boot sweep (backend/src/swarm/receipt-backfill.ts) wrote every missing consensus receipt: none was refused and none is left. The line is an error only by its word 'refused'. Seen on the v0.14.0 stage run 20261223T122425Z (Q28-log-verdict): 6 written. A sweep that refuses a session or leaves one stays unclassified and fails, and each refusal also logs its own line, which no rule matches."
   }
 ]
