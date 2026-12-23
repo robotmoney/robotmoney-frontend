@@ -93,7 +93,7 @@ import { DEFAULT_PUBLIC_ORIGINS, runFinalGate, type GateContext, type GateResult
 import { ownTake } from "./take-fields.ts";
 import { SECTION_PROBLEMS_FIELD } from "./take-sections.ts";
 import { assertRunCannotWrite, refreshArchive } from "./archive-refresh.ts";
-import { assertPrivateWorkspace, handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
+import { assertPrivateWorkspace, endRunUser, handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
 
 /**
  * The environment name the one-shot's argv is injected under (spec §6.2: a
@@ -304,7 +304,10 @@ export async function runOneShot(
       status = "timeout";
       killGroup(child.pid, "SIGTERM");
       // A grace period, then the group dies for certain.
-      killTimer = setTimeout(() => killGroup(child.pid, "SIGKILL"), 2_000);
+      killTimer = setTimeout(() => {
+        killGroup(child.pid, "SIGKILL");
+        endRunUser(runAs);
+      }, 2_000);
     }, timeoutMs);
 
     const lost = (): void => {
@@ -312,7 +315,10 @@ export async function runOneShot(
       stderr += `\n${LOST_SLOT}`;
       // The harness stops its agent at once on SIGTERM and prints what the run spent; the daily cap counts it.
       killGroup(child.pid, "SIGTERM");
-      killTimer = setTimeout(() => killGroup(child.pid, "SIGKILL"), 2_000);
+      killTimer = setTimeout(() => {
+        killGroup(child.pid, "SIGKILL");
+        endRunUser(runAs);
+      }, 2_000);
     };
     if (signal?.aborted) lost();
     else signal?.addEventListener("abort", lost, { once: true });

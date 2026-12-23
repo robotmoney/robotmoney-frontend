@@ -237,6 +237,12 @@ describe("a run's workspace and leftovers, as root with the run user", () => {
     for (const s of services) for (const key of ["pid", "privileged"]) expect(s).not.toHaveProperty(key);
   });
 
+  test("a run that keeps killing and stopping every process it can reach does not stop its own end", () => {
+    expect(r.fight.reason).not.toContain("could not be ended");
+    expect(r.fight.reason).not.toContain("outlived");
+    expect(r.fight.processes).toEqual([]);
+  });
+
   for (const how of ["normal", "timeout"]) {
     test(`after a take that ends by ${how}, no file or process of the run user is left, and other users' files stay`, () => {
       const t = r.takes[how];

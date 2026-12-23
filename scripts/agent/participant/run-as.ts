@@ -25,6 +25,7 @@
 // the workspace is never under a shared temp directory. What a run leaves in
 // the shared temp directories is removed when it ends, and once more before the
 // next one, for a participant that died in the middle of a run.
+import { randomUUID } from "node:crypto";
 import { chmodSync, lchownSync, lstatSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -140,7 +141,6 @@ export function removeRunLeftovers(
     }
     // A tree nested past the longest path a call takes is moved up to the top, then swept from there.
     const queue: Buffer[] = [top];
-    let moved = 0;
     const sweep = (at: Buffer): void => {
       let names: Buffer[];
       try {
@@ -156,7 +156,7 @@ export function removeRunLeftovers(
           const own = (ownerOf === undefined ? st.uid : ownerOf(path.toString())) === uid;
           if (st.isDirectory()) {
             if (own && path.length > LONGEST_SWEPT_PATH) {
-              const up = under(top, Buffer.from(`.rm-leftover-${process.pid}-${moved += 1}`));
+              const up = under(top, Buffer.from(`.rm-leftover-${randomUUID()}`));
               renameSync(path, up);
               queue.push(up);
               continue;
@@ -231,17 +231,23 @@ export function processesOf(uid: number, procRoot = "/proc", living = false): nu
   return pids;
 }
 
+/** The helper's real and saved uid: no user of the image. */
+const KILLER_UID = 65_533;
+
 /**
- * Becomes the run user and signals every process that user may signal, in one
- * call. It never execs after it drops root, so the run user cannot trace it.
+ * Drops root and signals every process of the run user in one call. Only its
+ * effective uid is the run user's: that is enough to signal that user's
+ * processes, and they cannot signal it, because its real and saved uid are
+ * another. It never execs after it drops root, so they cannot trace it either.
  */
 const KILL_ALL = `
 const [uid, gid] = process.argv.slice(-2).map(Number);
 if (process.getuid() !== 0 || !(uid > 0) || !(gid > 0)) process.exit(3);
 process.setgroups([]);
 process.setgid(gid);
-process.setuid(uid);
-if (process.getuid() !== uid || process.geteuid() !== uid) process.exit(3);
+const { symbols } = require("bun:ffi").dlopen("libc.so.6", { setresuid: { args: ["u32", "u32", "u32"], returns: "i32" } });
+if (symbols.setresuid(${KILLER_UID}, uid, ${KILLER_UID}) !== 0) process.exit(4);
+if (process.getuid() !== ${KILLER_UID} || process.geteuid() !== uid) process.exit(3);
 try { process.kill(-1, "SIGKILL"); } catch (err) { if (err.code !== "ESRCH") throw err; }
 process.exit(0);
 `;
@@ -256,8 +262,8 @@ process.exit(0);
  * container go one at a time, so no other run of this seat is in flight.
  *
  * The kernel signals them all at once. A list read from /proc misses a process
- * that forks and exits faster than the list is read. The run user can kill or
- * stop the helper, so only a helper that finished counts, and it is tried again.
+ * that forks and exits faster than the list is read. Only a helper that
+ * finished counts; one that could not start or finish is tried again.
  */
 export function killRunUser(runAs: RunAs): void {
   // Any other user would signal its own processes, or none.
@@ -265,9 +271,14 @@ export function killRunUser(runAs: RunAs): void {
   let signalled = false;
   let detail = "";
   for (let attempt = 0; attempt < 10 && !signalled; attempt += 1) {
-    const out = Bun.spawnSync([process.execPath, "-e", KILL_ALL, String(runAs.uid), String(runAs.gid)], { cwd: "/", env: {}, stdin: "ignore", stdout: "ignore", stderr: "pipe", timeout: 5_000, killSignal: "SIGKILL" });
-    signalled = out.exitCode === 0;
-    detail = out.stderr.toString().trim().slice(-200) || `exit ${out.exitCode ?? out.signalCode}`;
+    try {
+      const out = Bun.spawnSync([process.execPath, "-e", KILL_ALL, String(runAs.uid), String(runAs.gid)], { cwd: "/", env: {}, stdin: "ignore", stdout: "ignore", stderr: "pipe", timeout: 5_000, killSignal: "SIGKILL" });
+      signalled = out.exitCode === 0;
+      detail = out.stderr.toString().trim().slice(-200) || `exit ${out.exitCode ?? out.signalCode}`;
+    } catch (err) {
+      detail = String(err).slice(0, 200);
+      Bun.sleepSync(100);
+    }
   }
   if (!signalled) throw new Error(`the run user's processes could not be ended: ${detail}`);
   // Each has its signal and can start no other. A killed process can still finish a write.
@@ -276,6 +287,20 @@ export function killRunUser(runAs: RunAs): void {
     Bun.sleepSync(10);
   }
   throw new Error("a process of the run user outlived its kill signal");
+}
+
+/**
+ * End a run that is out of time. A process in its own session outlives the kill
+ * of the run's group, and while it holds the run's output open the run never
+ * ends. No failure here is lost: `reclaimWorkspace` kills again and throws.
+ */
+export function endRunUser(runAs: RunAs | undefined): void {
+  if (runAs === undefined) return;
+  try {
+    killRunUser(runAs);
+  } catch (err) {
+    console.warn(`[participant] a run out of time: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 /**
