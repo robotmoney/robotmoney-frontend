@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createServer, request, type Server } from "node:http";
 import { connect, createServer as createTcpServer } from "node:net";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEgressProxy, egressRunToken, readFetchLog, type EgressConfig, type EgressProxy } from "../../agent/participant/egress-proxy.ts";
@@ -15,6 +15,9 @@ import { HARNESS_SKILLS, runHarness } from "../../agent/participant/agent-harnes
 import { harnessModels, MODEL_FAMILIES } from "../../lib/model-registry.ts";
 import { EGRESS_HELD_KEY } from "../../agent/participant/model-key.ts";
 import type { ParticipantConfig, PendingWork } from "../../agent/participant/main.ts";
+import type { JudgeInput } from "../../../backend/src/swarm/judge.ts";
+import { judgeOne } from "../../agent/participant/judge-client.ts";
+import { loadPersona } from "../../agent/participant/personas.ts";
 import { runTake } from "../../agent/participant/take-runner.ts";
 import { TAKE_SECTIONS } from "../../agent/participant/take-sections.ts";
 
@@ -593,6 +596,89 @@ describe("the pinned OpenCode with models.dev refused", () => {
     expect(asked[0]!.body.length).toBeGreaterThan(1_000);
     expect(Buffer.concat(wrote).includes(Buffer.from(asked[0]!.body))).toBe(true);
   }, 200_000);
+
+  // ISSUE 1974: a judge was shown the end of none of ten full takes, because its inputs were one line and the read tool
+  // cuts a line at 2,000 characters. The shipped judge client and the real OpenCode, with a provider that plays the model.
+  describe("a judge is shown every take whole", () => {
+    // Real line breaks in most, one paragraph with none in the fourth. Each ends with words that stand nowhere else.
+    const takes = Array.from({ length: 10 }, (_, i) => {
+      const end = `constructed-end-of-take-${i}.`;
+      return { member_id: `house-${i}`, member_name: `House ${i}`, revision: 1, stance: "neutral", confidence: 0.6, body: (i === 3 ? "One long paragraph. " : "A constructed line.\n").repeat(500).slice(0, 10_000 - end.length) + end, weights: null };
+    });
+    const input = { sessionId: "s-1", date: "2026-12-23", subjectId: "robotmoney-allocation", subjectLabel: "x", minTakes: 1, byStance: { neutral: 10 }, meanConfidence: 0.6, regimeSummary: null, brief: { regime: { regime: "neutral" }, note: "constructed ".repeat(500) }, takes, judgingInputs: { hypothetical: true, takes: [] } } as unknown as JudgeInput;
+    const scored = JSON.stringify({ rationale: "constructed", disagreements: [], release_safety: { release: "safe", concerns: [] }, scores: takes.map((t) => ({ member_id: t.member_id, confidence: 1, deductions: { honesty: 0, soundness: 0 }, signals: [], evidence: "", figure: null })) });
+
+    type Call = { name: string; input: Record<string, unknown> };
+    /** One judge run whose model makes the tool calls `plan` names, one per turn, and then answers. */
+    async function judge(plan: (workspace: string) => Call[]) {
+      let calls: Call[] = [];
+      let last = "";
+      const model = createServer((req, out) => {
+        let body = "";
+        req.on("data", (c) => (body += c));
+        req.on("end", () => {
+          last = body;
+          const next = calls[(JSON.parse(body) as { messages: { role: string }[] }).messages.filter((m) => m.role === "tool").length];
+          const chunk = (delta: unknown, finish: string | null) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: "kimi-k3", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+          out.writeHead(200, { "content-type": "text/event-stream" });
+          out.end((next === undefined
+            ? chunk({ role: "assistant", content: scored }, null) + chunk({}, "stop")
+            : chunk({ role: "assistant", tool_calls: [{ index: 0, id: `call_${crypto.randomUUID().slice(0, 8)}`, type: "function", function: { name: next.name, arguments: JSON.stringify(next.input) } }] }, null) + chunk({}, "tool_calls")) + "data: [DONE]\n\n");
+        });
+      });
+      const port = await listen(model);
+      const posts: string[] = [];
+      const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+      const identity = {
+        publicKeyB64: Buffer.from(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))).toString("base64"),
+        privateJwk: (await crypto.subtle.exportKey("jwk", pair.privateKey)) as Record<string, unknown>,
+      };
+      try {
+        const outcome = await judgeOne(
+          { apiUrl: "http://api.test", token: "t", memberId: "m-judge", name: "j", identity, endpoint: `http://127.0.0.1:${port}/v1`, apiKey: "k", timeoutMs: 150_000, reconnectMs: 1, seatModel: "kimi-k3", persona: loadPersona("touchstone"), skillsPath: join(import.meta.dir, "..", "..", "..", "frontend", "public", "skills") },
+          { sessionId: "s-1", subjectId: input.subjectId, date: input.date, judgingDeadlineAt: new Date(Date.now() + 600_000).toISOString(), judgingRequestedAt: new Date().toISOString(), model: "kimi-k3", input },
+          {
+            fetchImpl: (async (url: string | URL | Request) => { posts.push(String(url)); return Response.json({ ok: true }); }) as unknown as typeof fetch,
+            runHarnessImpl: (o) => { calls = plan(o.workspace); return runHarness({ ...o, executable: bin }); },
+          },
+        );
+        return { outcome, posts, ends: takes.filter((_, i) => last.includes(`constructed-end-of-take-${i}.`)).length };
+      } finally {
+        model.close();
+      }
+    }
+    const read = (filePath: string, more: Record<string, unknown> = {}): Call => ({ name: "read", input: { filePath, ...more } });
+    const all = (ws: string): Call[] => [read(join(ws, "prompt.txt")), ...(existsSync(join(ws, "inputs")) ? readdirSync(join(ws, "inputs")).map((f) => read(join(ws, "inputs", f))) : [])];
+    const fourth = (c: Call) => String(c.input.filePath).includes("take-04-");
+
+    test("one read of each file shows the model the end of all ten takes, and the judgement is sent", async () => {
+      const r = await judge(all);
+      expect(r.ends).toBe(10);
+      expect(r.outcome).toMatchObject({ kind: "submitted" });
+      expect(r.posts).toHaveLength(1);
+    }, 200_000);
+
+    test("a take read in pages counts once every page was shown", async () => {
+      const r = await judge((ws) => all(ws).flatMap((c) => (fourth(c) ? [read(String(c.input.filePath), { limit: 15 }), read(String(c.input.filePath), { offset: 16 })] : [c])));
+      expect(r.outcome).toMatchObject({ kind: "submitted" });
+    }, 200_000);
+
+    test("red control: the one line of prompt.txt, read and printed, shows the end of no take, and nothing is sent", async () => {
+      const r = await judge((ws) => [read(join(ws, "prompt.txt")), { name: "bash", input: { command: "cat prompt.txt", description: "constructed" } }]);
+      expect(r.ends).toBe(0);
+      expect(r.outcome).toMatchObject({ kind: "refused", reason: "inputs_unread" });
+      expect(r.posts).toEqual([]);
+    }, 200_000);
+
+    test("a take skipped, and a take read in part, each stop the judgement and are named", async () => {
+      for (const [plan, line] of [[(ws: string) => all(ws).filter((c) => !fourth(c)), 1], [(ws: string) => all(ws).map((c) => (fourth(c) ? read(String(c.input.filePath), { limit: 15 }) : c)), 16]] as const) {
+        const r = await judge(plan);
+        expect(r.outcome).toMatchObject({ kind: "refused", reason: "inputs_unread" });
+        expect((r.outcome as { detail: string }).detail).toContain(`./inputs/take-04-house-3.txt (line ${line} of `);
+        expect(r.posts).toEqual([]);
+      }
+    }, 400_000);
+  });
 
   test("red control: a model neither declared nor built in sends no request and fails the run", async () => {
     const r = await runModel(UNDECLARED);

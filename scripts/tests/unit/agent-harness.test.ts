@@ -299,12 +299,13 @@ describe("runHarness and the take one-shot, on a stub model", () => {
 describe("readHarnessEvents", () => {
   test("counts tool calls, sums tokens over steps, and keeps the assistant's words", () => {
     const report = readHarnessEvents([
-      '{"type":"tool_use","part":{"type":"tool"}}',
+      '{"type":"tool_use","part":{"type":"tool","tool":"read","state":{"status":"completed","input":{"filePath":"a"},"output":"1: x"}}}',
+      '{"type":"tool_use","part":{"type":"tool","tool":"read","state":{"status":"error","input":{"filePath":"b"},"error":"File not found"}}}',
       "not json",
       '{"type":"text","part":{"type":"text","text":"hello"}}',
       '{"type":"step_finish","part":{"tokens":{"input":10,"output":5,"reasoning":1},"cost":0.5}}',
     ].join("\n"));
-    expect(report).toEqual({ toolCalls: 1, inputTokens: 10, outputTokens: 6, totalTokens: 16, costUsd: 0.5, steps: 1, texts: ["hello"] });
+    expect(report).toEqual({ toolCalls: 2, inputTokens: 10, outputTokens: 6, totalTokens: 16, costUsd: 0.5, steps: 1, texts: ["hello"], toolOutputs: [{ tool: "read", input: { filePath: "a" }, output: "1: x" }] });
   });
 
   test("red: cached tokens count once, so the total is the one OpenCode reports for the run (issue 1974)", () => {

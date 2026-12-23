@@ -487,6 +487,20 @@ the body does not defend. Never a ground: a philosophy, a belief, a favored or
 refused asset, distance from the room, veering inside the limit, a disclosed
 interest.
 
+**How a persona judge reads them.** prompt.txt holds the inputs as one line of
+JSON, which OpenCode's read tool cuts at 2,000 characters. So the client also
+writes the same inputs to `./inputs/`: a manifest, the session with its brief, and
+one file per take, in lines and sizes the tool shows whole (`judge-files.ts`). The
+hashed instruction and the input digest do not change. Every data line starts
+with a mark of the runner's, so a take can forge no line of its own.
+
+The client then checks the run's tool events, which carry each output as the
+model was sent it. Every line of every file must be in them. If one is not, the
+judgement is not sent, and the seat reports `inputs_unread`. That uses the
+judge's one repeat run (§12), which is told the files. The check does not prove
+that the judge used what it was shown, or that a later compaction of the
+conversation kept it.
+
 ### 10.2 Judge output
 
 The judge prompt gains a scores block, so `JUDGE_PROMPT_HASH` moves
@@ -602,6 +616,9 @@ Each resolution is a default the owner may change.
   server's own `parseJudgeResponse` before it signs, and requires the scores. A
   refused answer is not sent and is reported as `answer_refused`. The judge runs
   once more and is told why, then stops for that session and is not a candidate.
+- **A judge that was not shown every input file in full** (§10.1). Its judgement
+  is not sent and is reported as `inputs_unread`, with the file named. It shares
+  the one repeat run of a refused answer.
 - **A judge that keeps failing.** Five attempts per session, whatever the causes.
 
 ## 13. Models

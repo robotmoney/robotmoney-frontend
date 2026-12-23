@@ -36,6 +36,9 @@
 // parser (parseJudgeResponse) refuses the answer. It is not signed or sent
 // (issue 1974). Not a vendor fault and not the container's: read its detail.
 //
+// AND `inputs_unread`: a persona judge answered without having been shown every
+// take and the rest of its inputs in full (judge-files.ts). It is not sent either.
+//
 // EVERY ONE OF THESE SUBMITS NOTHING. A judge refuses rather than fakes: the
 // session reaches its deadline with no eligible consensus and publishes
 // `no_consensus` (system-scheduler-spec.md §4.4). The code is what the operator
@@ -59,7 +62,10 @@ export const RUNNER_FAULT = "runner" as const;
 /** The model's answer does not pass the server's parser. */
 export const ANSWER_REFUSED = "answer_refused" as const;
 
-export type JudgeFailureCode = JudgeRefusalReason | typeof RUNNER_FAULT | typeof ANSWER_REFUSED;
+/** The judge was not shown all of its inputs. */
+export const INPUTS_UNREAD = "inputs_unread" as const;
+
+export type JudgeFailureCode = JudgeRefusalReason | typeof RUNNER_FAULT | typeof ANSWER_REFUSED | typeof INPUTS_UNREAD;
 
 /** Credit/quota wording, from any status. An exhausted workspace, not an outage. */
 const CREDIT_BODY = /insufficient|credit|balance|quota|billing|payment_required|payment required/i;

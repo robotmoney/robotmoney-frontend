@@ -27,6 +27,8 @@
 // arm asserts its D-A7 NAME — the thing an operator acts on — and that NO POST
 // was made, because an implementation that submitted a placeholder AND
 // reported a refusal would pass a weaker assertion.
+import type { ToolOutput } from "../../agent/participant/agent-harness.ts";
+import { readsEverything } from "../support/judge-reads.ts";
 import { createEgressProxy, egressRunToken } from "../../agent/participant/egress-proxy.ts";
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -681,12 +683,12 @@ describe("a refused judgement is retried until the deadline (#1117)", () => {
 // ── ISSUE 1913: A JUDGE SEAT'S OWN MODEL, ITS JUDGE BLOCK AND ITS USAGE ────
 describe("issue 1913: a judge seat's own model, its judge block and its usage record", () => {
   const persona = (judgeBlock?: string) => ({ handle: "j1", version: 2, role: "judge", ...(judgeBlock === undefined ? {} : { judgeBlock }) }) as unknown as JudgeClientConfig["persona"];
-  const harnessResult = (toolCalls: number) => async (): Promise<HarnessRunResult> => ({
+  const harnessResult = (toolCalls: number) => async (opts: { workspace: string }): Promise<HarnessRunResult> => ({
     status: "ok",
     exitCode: 0,
     stderr: "",
     durationMs: 4_321,
-    report: { toolCalls, inputTokens: 2_000, outputTokens: 500, totalTokens: 2_500, costUsd: 0.004, steps: 3, texts: [SCORED_ANSWER] },
+    report: { toolCalls, inputTokens: 2_000, outputTokens: 500, totalTokens: 2_500, costUsd: 0.004, steps: 3, texts: [SCORED_ANSWER], toolOutputs: readsEverything(opts.workspace) },
   });
 
   test("a judge entry with an eligible non-pinned model calls THAT model on the acceptance path and submits it as the model", async () => {
@@ -730,7 +732,7 @@ describe("issue 1913: a judge seat's own model, its judge block and its usage re
       fetchImpl: withBlock.impl,
       runHarnessImpl: async (opts) => {
         prompts.push(readFileSync(join(opts.workspace, "prompt.txt"), "utf8"));
-        return harnessResult(2)();
+        return harnessResult(2)(opts);
       },
     });
     const sent = withBlock.calls.find((c) => c.method === "POST")!.body as { promptHash: string };
@@ -763,7 +765,7 @@ describe("issue 1913: a judge seat's own model, its judge block and its usage re
           fetchImpl: impl,
           runHarnessImpl: async (opts) => {
             proxies.push(String(opts.passEnv?.HTTPS_PROXY));
-            return harnessResult(3)();
+            return harnessResult(3)(opts);
           },
         },
       );
@@ -788,7 +790,7 @@ describe("issue 1913: a judge seat's own model, its judge block and its usage re
       const outcome = await judgeOne(
         { ...CONFIG, seatModel: "claude-sonnet-5-6", persona: persona("block"), skillsPath: "/skills", egress: { url: `http://127.0.0.1:${proxy.port}`, token: "tok-0123456789" } },
         { ...PENDING, judgingDeadlineAt: new Date(Date.now() + 60_000).toISOString() },
-        { fetchImpl: impl, runHarnessImpl: async () => { const r = await harnessResult(3)(); return { ...r, report: { ...r.report, texts: [`answer ${key}`] } }; } },
+        { fetchImpl: impl, runHarnessImpl: async (opts) => { const r = await harnessResult(3)(opts); return { ...r, report: { ...r.report, texts: [`answer ${key}`] } }; } },
       );
       expect(outcome).toMatchObject({ kind: "refused", detail: "model_key_in_text: the judgement holds the model key; nothing is published" });
       expect(calls.filter((c) => c.method === "POST")).toEqual([]);
@@ -833,7 +835,7 @@ describe("issue 1959: a persona judge's run has its scoring skill and the analys
           `cp '${OPTIMIZERS}' "$RM_WORKSPACE/optimizers.json"`,
           `(cd ./analyst-sdk && bun run weighting --optimizer min_variance --risk-on-share 0.5 --optimizers "$RM_WORKSPACE/optimizers.json" --json) > '${markers}/mix' 2> '${markers}/mix.err'`,
           `echo $? > '${markers}/mix.exit'`,
-          `printf '%s\\n' '${JSON.stringify({ type: "tool_use", part: { type: "tool", tool: "bash" } })}'`,
+          `'${process.execPath}' '${join(ROOT, "scripts", "tests", "support", "judge-reads.ts")}' "$RM_WORKSPACE"`,
           `printf '%s\\n' '${JSON.stringify({ type: "text", part: { type: "text", text: SCORED_ANSWER } })}'`,
           `printf '%s\\n' '${JSON.stringify({ type: "step_finish", part: { tokens: { input: 10, output: 5 } } })}'`,
           "",
@@ -888,9 +890,9 @@ describe("issue 1959: a persona judge's run has its scoring skill and the analys
 describe("issue 1974: a persona judge's answer is read by the server's own parser before it is signed", () => {
   const persona = { handle: "j1", version: 2, role: "judge", judgeBlock: "block" } as unknown as JudgeClientConfig["persona"];
   const HOUSE: JudgeClientConfig = { ...CONFIG, seatModel: "kimi-k3", persona, skillsPath: "/skills" };
-  const answered = (text: string): HarnessRunResult => ({
+  const answered = (text: string, workspace: string, reads = readsEverything): HarnessRunResult => ({
     status: "ok", exitCode: 0, stderr: "", durationMs: 1,
-    report: { toolCalls: 2, inputTokens: 10, outputTokens: 5, totalTokens: 15, costUsd: 0, steps: 1, texts: [text] },
+    report: { toolCalls: 2, inputTokens: 10, outputTokens: 5, totalTokens: 15, costUsd: 0, steps: 1, texts: [text], toolOutputs: reads(workspace) },
   });
 
   for (const [label, text, detail] of [
@@ -902,7 +904,7 @@ describe("issue 1974: a persona judge's answer is read by the server's own parse
   ] as const) {
     test(`${label}: refused as answer_refused with the parser's reason, and nothing is sent`, async () => {
       const { calls, impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
-      const outcome = await judgeOne(HOUSE, PENDING, { fetchImpl: impl, runHarnessImpl: async () => answered(text) });
+      const outcome = await judgeOne(HOUSE, PENDING, { fetchImpl: impl, runHarnessImpl: async (o) => answered(text, o.workspace) });
       expect(outcome).toMatchObject({ kind: "refused", reason: "answer_refused" });
       expect((outcome as { detail: string }).detail).toContain(detail);
       expect(calls).toEqual([]);
@@ -912,7 +914,7 @@ describe("issue 1974: a persona judge's answer is read by the server's own parse
   test("an answer that passes is sent exactly as the model wrote it", async () => {
     const { calls, impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
     const text = `Here it is:\n\`\`\`json\n${SCORED_ANSWER}\n\`\`\``;
-    expect((await judgeOne(HOUSE, PENDING, { fetchImpl: impl, runHarnessImpl: async () => answered(text) })).kind).toBe("submitted");
+    expect((await judgeOne(HOUSE, PENDING, { fetchImpl: impl, runHarnessImpl: async (o) => answered(text, o.workspace) })).kind).toBe("submitted");
     expect((calls[0]!.body as { opinion: string }).opinion).toBe(text);
   });
 
@@ -925,7 +927,7 @@ describe("issue 1974: a persona judge's answer is read by the server's own parse
       const outcome = await judgeOne(
         { ...HOUSE, egress: { url: `http://127.0.0.1:${proxy.port}`, token: "tok-0123456789" } },
         { ...PENDING, judgingDeadlineAt: new Date(Date.now() + 60_000).toISOString() },
-        { fetchImpl: impl, runHarnessImpl: async () => answered(text) },
+        { fetchImpl: impl, runHarnessImpl: async (o) => answered(text, o.workspace) },
       );
       expect(outcome.kind).toBe("refused");
       expect(JSON.stringify(outcome)).not.toContain(key);
@@ -936,7 +938,7 @@ describe("issue 1974: a persona judge's answer is read by the server's own parse
   });
 
   /** The client over `frames` frames of the same pending session, each past the backoff. */
-  async function drive(frames: number, answers: string[], over: { config?: Partial<JudgeClientConfig>; judgement?: () => Response } = {}) {
+  async function drive(frames: number, answers: string[], over: { config?: Partial<JudgeClientConfig>; judgement?: () => Response; reads?: (run: number, workspace: string) => ToolOutput[] } = {}) {
     const calls: Recorded[] = [];
     const impl = (async (input: string | URL | Request, init?: RequestInit) => {
       const path = new URL(String(input)).pathname;
@@ -954,7 +956,8 @@ describe("issue 1974: a persona judge's answer is read by the server's own parse
       log: (m) => { if (m === "subscription closed") ctl.abort(); },
       runHarnessImpl: async (o) => {
         prompts.push(o.prompt);
-        return answered(answers[Math.min(runs++, answers.length - 1)]!);
+        const run = runs++;
+        return answered(answers[Math.min(run, answers.length - 1)]!, o.workspace, (w) => (over.reads ?? ((_, x) => readsEverything(x)))(run, w));
       },
     });
     return { runs, prompts, refusals: calls.filter((c) => c.path === ROUTES.swarm.participants.judgeRefusal).map((c) => c.body), sent: calls.filter((c) => c.path === ROUTES.swarm.participants.judgement).length };
@@ -978,6 +981,17 @@ describe("issue 1974: a persona judge's answer is read by the server's own parse
     // A submit the API fails with a 503 is no refused answer: each attempt is a paid run.
     const r = await drive(12, [SCORED_ANSWER], { judgement: () => Response.json({ error: "busy" }, { status: 503 }) });
     expect(r).toMatchObject({ runs: 5, sent: 5 });
+  });
+
+  test("a take the judge was not shown in full: nothing is sent, and the one retry is told the file", async () => {
+    const skips = (w: string) => readsEverything(w).filter((o) => !String(o.input.filePath).endsWith("take-01-m-a.txt"));
+    const fixed = await drive(8, [SCORED_ANSWER], { reads: (run, w) => (run === 0 ? skips(w) : readsEverything(w)) });
+    expect(fixed).toMatchObject({ runs: 2, sent: 1, refusals: [{ sessionId: "s-1", reason: "inputs_unread", attempt: 1 }] });
+    expect(fixed.prompts[1]).toContain("YOUR PREVIOUS ANSWER WAS REFUSED and was not filed: you were not shown 1 of your input files in full. Read each to its END line: ./inputs/take-01-m-a.txt (line 1 of ");
+    const again = await drive(8, [SCORED_ANSWER], { reads: (_, w) => skips(w) });
+    expect(again).toMatchObject({ runs: 2, sent: 0, refusals: [{ reason: "inputs_unread", attempt: 1 }, { reason: "inputs_unread", attempt: 2 }] });
+    // It shares the retry with a refused answer: one of each is two.
+    expect(await drive(8, ["no", SCORED_ANSWER], { reads: (run, w) => (run === 0 ? readsEverything(w) : skips(w)) })).toMatchObject({ runs: 2, sent: 0 });
   });
 
   test("the API's own 422 of an answer counts the same", async () => {

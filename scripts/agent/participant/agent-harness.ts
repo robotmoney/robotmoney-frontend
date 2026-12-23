@@ -144,6 +144,9 @@ export function skipPluginInstall(workspace: string): void {
   }
 }
 
+/** One finished tool call: what it was asked, and its output exactly as the model was sent it. */
+export interface ToolOutput { tool: string; input: Record<string, unknown>; output: string }
+
 /** What one harness run reported, read off OpenCode's JSON events. */
 export interface HarnessReport {
   toolCalls: number;
@@ -157,6 +160,8 @@ export interface HarnessReport {
   steps: number;
   /** Every assistant text part, in order. */
   texts: string[];
+  /** The output of every tool call that completed, in order. */
+  toolOutputs: ToolOutput[];
   /** OpenCode's id of the session the run was in: what a follow-up run resumes. */
   sessionId?: string;
 }
@@ -171,7 +176,7 @@ function finite(v: unknown): number {
  * assistant's words. Schema-light: an unreadable line contributes nothing.
  */
 export function readHarnessEvents(stdout: string): HarnessReport {
-  const report: HarnessReport = { toolCalls: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, costUsd: 0, steps: 0, texts: [] };
+  const report: HarnessReport = { toolCalls: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, costUsd: 0, steps: 0, texts: [], toolOutputs: [] };
   for (const raw of stdout.split("\n")) {
     const line = raw.trim();
     if (!line.startsWith("{")) continue;
@@ -183,7 +188,11 @@ export function readHarnessEvents(stdout: string): HarnessReport {
     }
     if (typeof ev?.sessionID === "string" && ev.sessionID !== "") report.sessionId ??= ev.sessionID;
     const part = ev?.part ?? ev;
-    if (ev?.type === "tool_use" || part?.type === "tool") report.toolCalls += 1;
+    if (ev?.type === "tool_use" || part?.type === "tool") {
+      report.toolCalls += 1;
+      const state = part?.state;
+      if (state?.status === "completed" && typeof state.output === "string") report.toolOutputs.push({ tool: String(part.tool), input: state.input ?? {}, output: state.output });
+    }
     else if (ev?.type === "step_finish") {
       const tokens = part?.tokens ?? {};
       report.steps += 1;
@@ -337,7 +346,7 @@ function killGroup(pid: number | undefined, signal: NodeJS.Signals): void {
 
 /** PURE. Two runs of one take as one report. Each run's events are its own: a resumed run does not print the history again. */
 export function addReports(a: HarnessReport, b: HarnessReport): HarnessReport {
-  const out: HarnessReport = { ...a, texts: [...a.texts, ...b.texts] };
+  const out: HarnessReport = { ...a, texts: [...a.texts, ...b.texts], toolOutputs: [...a.toolOutputs, ...b.toolOutputs] };
   for (const k of ["toolCalls", "inputTokens", "outputTokens", "totalTokens", "steps"] as const) out[k] = a[k] + b[k];
   out.costUsd = Number((a.costUsd + b.costUsd).toFixed(8));
   return out;

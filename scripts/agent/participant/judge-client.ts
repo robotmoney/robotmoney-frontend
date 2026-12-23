@@ -83,8 +83,10 @@ import { timeLeftFor, withSlot } from "./harness-slot.ts";
 import type { RunAs } from "./run-as.ts";
 import type { HousePersona } from "./personas.ts";
 import type { SpendCap } from "./spend-cap.ts";
+import { INPUTS_DIR, INPUTS_MANIFEST, unreadFiles, writeJudgeFiles, type JudgeFile } from "./judge-files.ts";
 import {
   ANSWER_REFUSED,
+  INPUTS_UNREAD,
   failureCodeForAnswer,
   RUNNER_FAULT,
   type JudgeFailureCode,
@@ -318,10 +320,11 @@ export async function judgeOne(
   const judgeBlock = config.persona?.judgeBlock;
   const dir = await mkdtemp(join(tmpdir(), "rm-judge-"));
   const promptFile = join(dir, "prompt.txt");
-  let answer: JudgeAnswer;
+  let answer: JudgeAnswer & { unread?: string[] };
   try {
     const prompt = judgePromptFor(pending.input, judgeBlock);
     await writeFile(promptFile, prompt, "utf8");
+    const files = judgeBlock === undefined ? [] : writeJudgeFiles(dir, pending.input, prompt);
     answer = judgeBlock === undefined
       ? await run({
         promptFile,
@@ -330,7 +333,7 @@ export async function judgeOne(
         apiKey: config.apiKey,
         timeoutMs: config.timeoutMs,
       })
-      : await judgeInHarness(config, pending, model, prompt, dir, deps.runHarnessImpl ?? runHarness, deps.refusedBefore);
+      : await judgeInHarness(config, pending, model, files, dir, deps.runHarnessImpl ?? runHarness, deps.refusedBefore);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -351,6 +354,12 @@ export async function judgeOne(
     await assertPublishable(config.egress, "judgement", { opinion: answer.body, usage: answer.usage });
   } catch (err) {
     return { kind: "refused", sessionId: pending.sessionId, reason: RUNNER_FAULT, detail: err instanceof Error ? err.message : String(err) };
+  }
+
+  // A judge that was not shown every take has not judged the session. Paths and line numbers only, never a take's words.
+  if (answer.unread !== undefined && answer.unread.length > 0) {
+    const detail = `you were not shown ${answer.unread.length} of your input files in full. Read each to its END line: ${answer.unread.join(", ")}`;
+    return { kind: "refused", sessionId: pending.sessionId, reason: INPUTS_UNREAD, detail: await loggable(config.egress, detail.slice(0, DETAIL_MAX)) };
   }
 
   // A persona judge's answer the API would refuse is not signed or sent (issue 1974). It is never repaired.
@@ -389,11 +398,11 @@ async function judgeInHarness(
   config: JudgeClientConfig,
   pending: PendingJudging,
   model: string,
-  prompt: string,
+  files: readonly JudgeFile[],
   workspace: string,
   harness: typeof runHarness,
   refusedBefore?: string,
-): Promise<JudgeAnswer> {
+): Promise<JudgeAnswer & { unread?: string[] }> {
   const skillsPath = config.skillsPath;
   if (skillsPath === undefined) return { kind: "runner", message: "a harness judge has no skills mounted" };
   const runId = crypto.randomUUID().replace(/-/g, "").slice(0, 24);
@@ -413,7 +422,8 @@ async function judgeInHarness(
       apiKey: config.apiKey,
       baseUrl: config.endpoint,
       // Not part of the hashed instruction (judge-prompt.ts).
-      prompt: "Your judging instructions and the session's frozen inputs are in ./prompt.txt. Read it. Follow the skill house-judge-scoring to score every take. Use your tools to test what the takes claim: the analyst SDK is linked at ./analyst-sdk, and the skill analyst-sdk names its commands. Answer with exactly the JSON the instructions ask for, and nothing else."
+      prompt: `Your judging instructions are in ./prompt.txt. Read it. Its last part holds the session's frozen inputs as one line, which your read tool cuts: do not judge from it. The same inputs are in ./${INPUTS_DIR}/ as files your read tool shows whole. Read ./${INPUTS_DIR}/${INPUTS_MANIFEST}, then every file it names, each to its END line, before you score. The runner checks that you were shown every file in full, and sends no judgement without it. `
+        + "Follow the skill house-judge-scoring to score every take. Use your tools to test what the takes claim: the analyst SDK is linked at ./analyst-sdk, and the skill analyst-sdk names its commands. Answer with exactly the JSON the instructions ask for, and nothing else."
         + (refusedBefore === undefined ? "" : ` YOUR PREVIOUS ANSWER WAS REFUSED and was not filed: ${refusedBefore}. This is your one retry.`),
       skillsPath,
       skills: HARNESS_SKILLS.judge,
@@ -454,7 +464,7 @@ async function judgeInHarness(
   if (report.toolCalls === 0) return { kind: "runner", message: "the agent harness made no tool call; nothing is submitted" };
   const body = report.texts.at(-1)?.trim() ?? "";
   if (body === "") return { kind: "runner", message: "the agent harness answered no text" };
-  return { kind: "ok", body, usage };
+  return { kind: "ok", body, usage, unread: unreadFiles(files, report.toolOutputs, workspace) };
 }
 
 /**
@@ -700,9 +710,9 @@ export async function runJudgeClient(
           if (outcome.kind === "refused") {
             await reportRefusal(config, outcome, attempts, doFetch).catch(() => undefined);
           }
-          // An answer the parser refuses, here or at the API, was paid for: one more run, which is told why, and then never again for this session.
+          // An answer the parser refuses, here or at the API, or one given without reading every take, was paid for: one more run, which is told why, and then never again for this session.
           const why = outcome.kind === "refused"
-            ? (outcome.reason === ANSWER_REFUSED ? outcome.detail : null)
+            ? (outcome.reason === ANSWER_REFUSED || outcome.reason === INPUTS_UNREAD ? outcome.detail : null)
             : (config.persona?.judgeBlock !== undefined && outcome.status === 422 ? outcome.error.slice(0, DETAIL_MAX) : null);
           if (why !== null) refusedAnswers.set(item.sessionId, { count: (refusedAnswers.get(item.sessionId)?.count ?? 0) + 1, reason: why });
           const refused = refusedAnswers.get(item.sessionId)?.count ?? 0;

@@ -252,12 +252,11 @@ test("a persona judge's judgement of that take is accepted, and the stored rows 
   };
   const dir = mkdtempSync(join(scratch, "judge-"));
   writeFileSync(join(dir, "events"), [
-    { type: "tool_use", part: { type: "tool" } },
     { type: "text", part: { text: JSON.stringify(answer) } },
     { type: "step_finish", part: { tokens: { input: 900, output: 100 } } },
   ].map((e) => JSON.stringify(e)).join("\n") + "\n");
-  // It answers only when the harness gave it the frozen take in ./prompt.txt.
-  writeFileSync(join(dir, "opencode"), `#!/bin/sh\ngrep -q 'Constructed test data' ./prompt.txt || exit 3\ncat '${dir}/events'\n`);
+  // It answers only when the harness gave it the frozen take in ./prompt.txt, and it reads every input file.
+  writeFileSync(join(dir, "opencode"), `#!/bin/sh\ngrep -q 'Constructed test data' ./prompt.txt || exit 3\n'${process.execPath}' '${join(ROOT, "scripts/tests/support/judge-reads.ts")}' "$PWD" || exit 4\ncat '${dir}/events'\n`);
   chmodSync(join(dir, "opencode"), 0o755);
 
   const persona = loadPersona("touchstone");
@@ -284,7 +283,7 @@ test("a persona judge's judgement of that take is accepted, and the stored rows 
   const { scores: _scores, ...opinion } = answer;
   expect(rows[0]).toMatchObject({
     judged_by_member_id: j.id, model: "kimi-k3", prompt_hash: judgePromptHash(persona.judgeBlock), take_count: 1,
-    usage_input_tokens: 900, usage_output_tokens: 100, usage_tool_calls: 1, usage_persona_version: persona.version,
+    usage_input_tokens: 900, usage_output_tokens: 100, usage_tool_calls: 4, usage_persona_version: persona.version,
     dropped_positions: 0, dropped_disagreements: 0, applied: false, applied_skipped_reason: "awaiting_draw",
   });
   expect(rows[0]!.opinion).toEqual({ ...opinion, release_safety: { ...opinion.release_safety, min_takes: 1, take_count: 1, thinly_supported: false } });
