@@ -49,22 +49,21 @@ export const PINNED_JUDGE_MODEL = "deepseek-v4.1-flash";
 // training cutoff already knows what happened next, so a session dated before the
 // configured judge model's cutoff is refused (model-cutoff.ts). No provider's
 // published cutoff is recorded here: each value is the date the registry first
-// verified the model (2026-07-28), a safe upper bound. A model absent from this
+// verified the newest member of the model's family, a safe upper bound. A model absent from this
 // table has no declared cutoff and is refused for any date before today. Kept in
 // lockstep with `cutoff` in scripts/lib/model-registry.ts by
 // scripts/tests/unit/judge-model-policy-matches-registry.test.ts.
 const VERIFIED_ON = "2026-07-28";
+const CLAUDE_VERIFIED_ON = "2026-12-22";
 export const MODEL_CUTOFF_DATES: Readonly<Record<string, string>> = Object.freeze({
   "deepseek-v4.1-flash": VERIFIED_ON,
   "deepseek-v4-pro": VERIFIED_ON,
-  "kimi-k2.7-code": VERIFIED_ON,
-  "kimi-k2.6": VERIFIED_ON,
-  "kimi-k2.5": VERIFIED_ON,
   "kimi-k3": VERIFIED_ON,
-  "claude-sonnet-5": VERIFIED_ON,
-  "claude-haiku-4-5": VERIFIED_ON,
-  "claude-opus-5": VERIFIED_ON,
-  "claude-fable-5": VERIFIED_ON,
+  "kimi-k2.5": VERIFIED_ON,
+  "claude-sonnet-5-6": CLAUDE_VERIFIED_ON,
+  "claude-haiku-4-5": CLAUDE_VERIFIED_ON,
+  "claude-opus-5": CLAUDE_VERIFIED_ON,
+  "claude-fable-5": CLAUDE_VERIFIED_ON,
   "gpt-5.4": VERIFIED_ON,
   "gpt-5.4-mini": VERIFIED_ON,
   "gpt-5.4-nano": VERIFIED_ON,
@@ -93,8 +92,8 @@ export const MODEL_CUTOFF_DATES: Readonly<Record<string, string>> = Object.freez
 // scripts/lib/model-registry.ts by judge-model-policy-matches-registry.test.ts.
 export const TOOL_CALLING_MODELS: readonly string[] = Object.freeze([
   "deepseek-v4.1-flash",
-  "kimi-k2.7-code",
-  "claude-sonnet-5",
+  "kimi-k3",
+  "claude-sonnet-5-6",
 ]);
 
 /** Options for `assertJudgeModelAllowed`: the path, and whether the id is the judge seat's own entry model. */

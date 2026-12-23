@@ -28,7 +28,7 @@ const root = join(import.meta.dir, "..", "..", "..");
 const read = (p: string) => JSON.parse(readFileSync(join(root, p), "utf8"));
 const DRAFT = read("scripts/tests/fixtures/house-take/constructed-draft.json").draft;
 const RECEIPT = read("contract/src/__fixtures__/consensus-receipt.valid-1.1.json");
-const M = { d: resolveAgentModel({ AGENT_MODEL: "deepseek/v4-flash" }), k: resolveAgentModel({ AGENT_MODEL: "kimi/k2.7-code" }), c: resolveAgentModel({ AGENT_MODEL: "claude/sonnet-5" }) };
+const M = { d: resolveAgentModel({ AGENT_MODEL: "deepseek/v4-flash" }), k: resolveAgentModel({ AGENT_MODEL: "kimi/k3" }), c: resolveAgentModel({ AGENT_MODEL: "claude/sonnet-5-6" }) };
 const ANALYSTS = Array.from({ length: 10 }, (_, i) => `house-a${i + 1}`);
 const DATES = ["2026-12-20", "2026-12-21", "2026-12-22"];
 const sid = (d: string) => `00000000-0000-4000-8000-${d.replaceAll("-", "").padStart(12, "0")}`;
@@ -47,10 +47,10 @@ function homeWithCredentials(): string {
     { id: memberId("house-j1"), handle: "house-j1", role: "judge", status: "active", inHouse: true },
     { id: memberId("house-j2"), handle: "house-j2", role: "judge", status: "active", inHouse: true },
   ];
-  const seat = (h: string, model: string, i: number) => ({ modelKey: `zen-${i}`, model, persona: h, dailyTokenCap: 3_000_000, takeTimeoutMs: 900_000 });
-  const seats: SeatFile = Object.fromEntries([...ANALYSTS.map((h, i) => [h, seat(h, i < 4 ? M.d : i < 8 ? M.k : M.c, i)]), ["house-j1", seat("house-j1", M.c, 20)], ["house-j2", seat("house-j2", M.k, 21)]]);
+  const seat = (h: string, model: string) => ({ model, persona: h, dailyTokenCap: 3_000_000, takeTimeoutMs: 900_000 });
+  const seats: SeatFile = Object.fromEntries([...ANALYSTS.map((h, i) => [h, seat(h, i < 4 ? M.d : i < 8 ? M.k : M.c)]), ["house-j1", seat("house-j1", M.c)], ["house-j2", seat("house-j2", M.k)]]);
   const four = buildCredentialFile({ athena: "m-athena", "noop-analyst": "m-noop-analyst", "robot-money": "m-robot-money", themis: "m-themis" }, "zen-shared");
-  const add = buildHouseEntries(rows.filter((r) => r.handle.startsWith("house-")), seats, null);
+  const add = buildHouseEntries(rows.filter((r) => r.handle.startsWith("house-")), seats, null, "zen-shared");
   const file = { agents: { ...four.agents, ...add.agents }, judges: { ...four.judges, ...add.judges } };
   const path = defaultCredentialPath(home);
   mkdirSync(join(home, ".config", "robotmoney"), { recursive: true });
@@ -59,7 +59,7 @@ function homeWithCredentials(): string {
 }
 
 /** The check's reads, answered from constructed rows. `stopped` seats file no take in the named session. */
-function ctxOf(stopped: { handle: string; date: string } | null): VersionCheckContext {
+function ctxOf(stopped: { handle: string; date: string } | null, over: { oneFamily?: boolean; args?: string[] } = {}): VersionCheckContext {
   const sessions = DATES.map((d) => ({ id: sid(d), date: d, state: "published", convened: `${d}T00:00:00.000000Z`, successor: null as string | null })).reverse();
   sessions.forEach((s, i) => { s.successor = sessions[i - 1]?.id ?? null; });
   const answer = (text: string): unknown[] => {
@@ -82,7 +82,7 @@ function ctxOf(stopped: { handle: string; date: string } | null): VersionCheckCo
       return ANALYSTS.filter((h) => !(stopped && stopped.handle === h && stopped.date === session)).map((handle, i) => ({
         handle, payload: DRAFT,
         usage: {
-          model: i < 4 ? M.d : i < 8 ? M.k : M.c, totalTokens: 700_000, wallMs: 240_000, toolCalls: 12, recheck: { result: "agree" }, gate: { result: "pass", retry: false },
+          model: over.oneFamily || i < 4 ? M.d : i < 8 ? M.k : M.c, totalTokens: 700_000, wallMs: 240_000, toolCalls: 12, recheck: { result: "agree" }, gate: { result: "pass", retry: false },
           fetchLog: [`https://stage.example/api/swarm/brief?session=${sid(session!)}`, "https://stage.example/api/dashboards/optimizers"],
         },
       }));
@@ -93,13 +93,13 @@ function ctxOf(stopped: { handle: string; date: string } | null): VersionCheckCo
       return ["10", "11", "12"].flatMap((judgement_id) => ANALYSTS.filter((h) => !(stopped && stopped.handle === h && stopped.date === session)).map((handle) => ({ judgement_id, handle })));
     }
     if (text.includes("judged_by_member_id")) {
-      return ["house-j1", "house-j2", "themis"].map((handle, k) => ({ id: String(10 + k), handle, model: judgeModel[handle], tokens: 400_000, wall: 120_000, tools: 4 }));
+      return ["house-j1", "house-j2", "themis"].map((handle, k) => ({ id: String(10 + k), handle, model: over.oneFamily ? M.d : judgeModel[handle], tokens: 400_000, wall: 120_000, tools: 4 }));
     }
     if (text.includes("FROM allocation_framework")) return [{ asof: "2026-12-01" }];
     throw new Error(`unanswered query: ${text.slice(0, 120)}`);
   };
   return {
-    release: "v0.14.0", instance: "stage_target", origin: "https://stage.example", runTs: "t", args: [],
+    release: "v0.14.0", instance: "stage_target", origin: "https://stage.example", runTs: "t", args: over.args ?? [],
     db: async () => ({ target: "fixture", close: async () => {}, query: async <T>(text: string) => answer(text) as T[] }),
     http: async (path: string) => {
       if (path.startsWith("/api/swarm/sessions/") && path.includes("/consensus-receipt")) return { status: 200, text: JSON.stringify({ receipt: RECEIPT, verified: true, schemaVersion: "1.1" }) };
@@ -108,13 +108,18 @@ function ctxOf(stopped: { handle: string; date: string } | null): VersionCheckCo
   } as unknown as VersionCheckContext;
 }
 
-async function run(ctx: VersionCheckContext) {
+async function run(ctx: VersionCheckContext, rmEnv?: string) {
   const saved = process.env.HOME;
+  const savedEnv = process.env.RM_ENV;
+  if (rmEnv === undefined) delete process.env.RM_ENV;
+  else process.env.RM_ENV = rmEnv;
   process.env.HOME = homeWithCredentials();
   try {
     return await houseSeats(ctx);
   } finally {
     process.env.HOME = saved;
+    if (savedEnv === undefined) delete process.env.RM_ENV;
+    else process.env.RM_ENV = savedEnv;
   }
 }
 
@@ -133,6 +138,16 @@ describe("house-seats against recorded-shape responses, with no model service", 
     const r = await run(ctxOf({ handle: "house-a7", date: "2026-12-21" }));
     expect(r.problems.length).toBeGreaterThan(0);
     expect(r.problems).toContain(`house-a7 ${sid("2026-12-21")} (2026-12-21): no accepted final take`);
+  });
+});
+
+describe("a single-model roster (issue 1974)", () => {
+  test("passes on a twin, on stage, on production and with RM_ENV unset, and the receipt records the rule", async () => {
+    for (const [args, rmEnv] of [[["--twin"], undefined], [[], "stage"], [[], "prod"], [[], undefined]] as const) {
+      const r = await run(ctxOf(null, { oneFamily: true, args: [...args] }), rmEnv);
+      expect(r.problems).toEqual([]);
+      expect(r.found.familyRules).toBe("single-model-roster");
+    }
   });
 });
 

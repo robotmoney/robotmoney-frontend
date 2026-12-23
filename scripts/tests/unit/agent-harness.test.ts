@@ -18,8 +18,11 @@ import {
   readHarnessEvents,
   runHarness,
   runTakeHarness,
+  skipPluginInstall,
 } from "../../agent/participant/agent-harness.ts";
-import { renderParticipantServices, ARCHIVE_MOUNT, SKILLS_MOUNT } from "../../lib/participant-compose.ts";
+import { TAKE_SECTIONS } from "../../agent/participant/take-sections.ts";
+import { renderParticipantServices, SKILLS_MOUNT } from "../../lib/participant-compose.ts";
+import { MODEL_FAMILIES, resolveAgentModel } from "../../lib/model-registry.ts";
 import { PERSONA_DIR } from "../../agent/participant/personas.ts";
 import type { RosterEntry } from "../../lib/swarm/credential-file.ts";
 
@@ -53,7 +56,7 @@ function stubOpenCode(markers: string, opts: { toolCalls: number; draft?: Record
   const events: string[] = [JSON.stringify({ type: "step_start", part: { type: "step-start" } })];
   for (let i = 0; i < opts.toolCalls; i++) events.push(JSON.stringify({ type: "tool_use", part: { type: "tool", tool: "bash", state: { status: "completed" } } }));
   events.push(JSON.stringify({ type: "text", part: { type: "text", text: "done" } }));
-  events.push(JSON.stringify({ type: "step_finish", part: { type: "step_finish", tokens: { input: 900, output: 200, reasoning: 50, cache: { read: 0, write: 0 } }, cost: 0.0012 } }));
+  events.push(JSON.stringify({ type: "step_finish", part: { type: "step_finish", tokens: { input: 900, output: 200, reasoning: 50, cache: { read: 5000, write: 40 } }, cost: 0.0012 } }));
   events.push(JSON.stringify({ type: "step_finish", part: { type: "step_finish", tokens: { input: 300, output: 100, reasoning: 0 }, cost: 0.0003 } }));
   writeFileSync(
     bin,
@@ -63,7 +66,7 @@ function stubOpenCode(markers: string, opts: { toolCalls: number; draft?: Record
       `env > '${markers}/env'`,
       `cp "$OPENCODE_CONFIG" '${markers}/config.json'`,
       `pwd > '${markers}/cwd'`,
-      ...(opts.draft ? [`printf '%s' '${JSON.stringify(opts.draft)}' > draft.json`] : []),
+      ...(opts.draft ? [`printf '%s' '${JSON.stringify(opts.draft)}' > draft.json`, "mkdir -p sections", ...TAKE_SECTIONS.map((s) => `echo 'A line.' > sections/${s.file}`)] : []),
       ...events.map((e) => `printf '%s\\n' '${e}'`),
       `exit ${opts.exit ?? 0}`,
       "",
@@ -74,7 +77,7 @@ function stubOpenCode(markers: string, opts: { toolCalls: number; draft?: Record
 }
 
 describe("the seat's OpenCode config", () => {
-  const config = buildHarnessConfig({ model: "kimi-k2.7-code", baseUrl: "https://opencode.ai/zen/v1" });
+  const config = buildHarnessConfig({ model: "kimi-k3", baseUrl: "https://opencode.ai/zen/v1" });
   const permission = config.permission as Record<string, string>;
 
   test("denies every web-fetch and web-search tool", () => {
@@ -93,8 +96,41 @@ describe("the seat's OpenCode config", () => {
   });
 
   test("runs the seat's model, on Zen's namespace", () => {
-    expect(config.model).toBe("opencode/kimi-k2.7-code");
+    expect(config.model).toBe("opencode/kimi-k3");
     expect(config.autoupdate).toBe(false);
+  });
+
+  test("declares every tool-calling member, with tool calling, limits and prices (issue 1974)", () => {
+    for (const [family, f] of Object.entries(MODEL_FAMILIES)) {
+      expect(Object.keys(f.harness ?? {}).sort(), family).toEqual([...(f.toolCalling ?? [])].sort());
+      for (const member of f.toolCalling ?? []) {
+        const id = f.models[member]!;
+        // An analyst's wire id and a judge's model reach the harness as the bare id; the prefixed form declares the same.
+        for (const model of [id, resolveAgentModel({ AGENT_MODEL: `${family}/${member}` })]) {
+          const { provider } = buildHarnessConfig({ model, baseUrl: "https://opencode.ai/zen/v1" }) as { provider: { opencode: { models: Record<string, any>; options: unknown } } };
+          expect(Object.keys(provider.opencode.models), model).toEqual([id]);
+          const declared = provider.opencode.models[id];
+          expect(declared, model).toMatchObject({ tool_call: true });
+          for (const n of [declared.limit.context, declared.limit.output, declared.cost.input, declared.cost.output, declared.cost.cache_read]) expect(n, model).toBeGreaterThan(0);
+          expect(provider.opencode.options).toEqual({ baseURL: "https://opencode.ai/zen/v1" });
+        }
+      }
+    }
+    expect(resolveAgentModel({ AGENT_MODEL: "deepseek/v4-flash" })).toBe("opencode/deepseek-v4.1-flash");
+  });
+});
+
+describe("OpenCode's own npm install (issue 1974)", () => {
+  test("both of a run's config directories hold what makes OpenCode skip it, and the skills stay", async () => {
+    const workspace = dir();
+    const r = await runHarness({ workspace, model: "kimi-k3", apiKey: "k", prompt: "p", skillsPath: skillsRoot(), skills: ["analyst-sdk"], timeoutMs: 20_000, executable: stubOpenCode(dir(), { toolCalls: 1 }) });
+    expect(r.status).toBe("ok");
+    for (const d of [join(workspace, ".opencode"), join(workspace, ".config", "opencode")]) {
+      expect(existsSync(join(d, "node_modules")), d).toBe(true);
+      expect(JSON.parse(readFileSync(join(d, "package-lock.json"), "utf8")).packages[""].dependencies, d).toHaveProperty("@opencode-ai/plugin");
+    }
+    expect(existsSync(join(workspace, ".opencode", "skill", "analyst-sdk", "SKILL.md"))).toBe(true);
+    expect(() => skipPluginInstall(workspace)).not.toThrow();
   });
 });
 
@@ -121,13 +157,12 @@ describe("the seat's skills are mounted read-only", () => {
     writeFileSync(join(personaDir, "athena.json"), JSON.stringify(athena));
     const rendered = renderParticipantServices([entry("a1"), entry("athena")], { ...options(skills), personaDir });
     const harness = rendered.compose.services["participant-agent-a1"]!;
-    // The skills read-only, then the seat's own archive volume (issue 1914), which the participant refreshes.
+    // The skills read-only, and nothing else: no archive copy, volume or refresh (issue 1974).
     expect(harness.volumes).toEqual([
       ...HARNESS_SKILLS.analyst.map((skill) => ({ type: "bind" as const, source: join(skills, skill), target: `${SKILLS_MOUNT}/${skill}`, read_only: true as const })),
-      { type: "volume" as const, source: "rm_t-archive-participant-agent-a1", target: ARCHIVE_MOUNT },
     ]);
-    expect(rendered.compose.volumes).toEqual({ "rm_t-archive-participant-agent-a1": {} });
-    expect(rendered.envFiles[harness.env_file[0]!]).toContain(`RM_ARCHIVE_PATH='${ARCHIVE_MOUNT}'`);
+    expect(rendered.compose.volumes).toBeUndefined();
+    expect(rendered.envFiles[harness.env_file[0]!]).not.toContain("RM_ARCHIVE_PATH");
     expect(rendered.envFiles[harness.env_file[0]!]).toContain(`RM_SKILLS_PATH='${SKILLS_MOUNT}'`);
     expect(rendered.compose.services["participant-agent-athena"]?.volumes).toBeUndefined();
   });
@@ -135,7 +170,7 @@ describe("the seat's skills are mounted read-only", () => {
   test("each shipped persona judge gets its three skills read-only and no archive volume (issue 1959)", () => {
     const skills = skillsRoot();
     const seat = (name: string, model: string): RosterEntry => ({ ...entry(name, "judge"), credential: { ...entry(name, "judge").credential, model } });
-    const rendered = renderParticipantServices([seat("ledgerlaw", "kimi/k2.7-code"), seat("touchstone", "claude/sonnet-5")], options(skills));
+    const rendered = renderParticipantServices([seat("ledgerlaw", "kimi/k3"), seat("touchstone", "claude/sonnet-5-6")], options(skills));
     expect(rendered.refused).toEqual([]);
     for (const name of ["ledgerlaw", "touchstone"]) {
       const service = rendered.compose.services[`participant-judge-${name}`]!;
@@ -149,10 +184,22 @@ describe("the seat's skills are mounted read-only", () => {
 });
 
 describe("runHarness and the take one-shot, on a stub model", () => {
+  test("a character cut in two between two writes of the harness is read whole", async () => {
+    const ws = mkdtempSync(join(tmpdir(), "split-"));
+    try {
+      const bin = join(ws, "opencode");
+      writeFileSync(bin, `#!/bin/bash\nprintf '{"type":"text","part":{"type":"text","text":"caf\\xc3'; sleep 0.3; printf '\\xa9"}}\\n'\n`, { mode: 0o755 });
+      const r = await runHarness({ workspace: ws, model: "kimi-k3", apiKey: "k", baseUrl: "http://127.0.0.1:1", prompt: "p", skillsPath: ws, skills: [], timeoutMs: 10_000, executable: bin });
+      expect(r.report.texts).toEqual(["caf\u00e9"]);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
   const baseEnv = (workspace: string, skills: string): Record<string, string> => ({
     RM_WORKSPACE: workspace,
     RM_PERSONA: "athena",
-    RM_INFERENCE_WIRE_ID: "kimi-k2.7-code",
+    RM_INFERENCE_WIRE_ID: "kimi-k3",
     RM_INFERENCE_KEY: "seat-key-0123456789",
     RM_INFERENCE_URL: "http://model.test/v1",
     RM_API_URL: "http://api:8787",
@@ -190,23 +237,23 @@ describe("runHarness and the take one-shot, on a stub model", () => {
     expect(r.code).toBe(3);
     expect(r.out).not.toContain("RM_TAKE_DRAFT");
     expect(r.err).toContain("no tool call");
-    expect(r.out).toContain('RM_TAKE_USAGE {"model":"kimi-k2.7-code","inputTokens":1200,"outputTokens":350,"totalTokens":1550,"costUsd":0.0015,"toolCalls":0}');
+    expect(r.out).toContain('RM_TAKE_USAGE {"model":"kimi-k3","inputTokens":6240,"outputTokens":350,"totalTokens":6590,"costUsd":0.0015,"toolCalls":0}');
   });
 
   test("a run that calls tools and writes a draft hands that draft on, with its tokens and tool calls", async () => {
     const workspace = dir();
     const markers = dir();
     const skills = skillsRoot();
-    const draft = { memberId: "m-a1", date: "2026-12-17", subjectId: "robotmoney-allocation", stance: "neutral", confidence: 0.6, body: "the take" };
+    const draft = { memberId: "m-a1", date: "2026-12-17", subjectId: "robotmoney-allocation", stance: "neutral", confidence: 0.6, body: "a text in the draft is not used" };
     const bin = stubOpenCode(markers, { toolCalls: 3, draft });
     const r = await captured(() => runTakeHarness(baseEnv(workspace, skills), bin));
     expect(r.code).toBe(0);
-    expect(r.out).toContain(`RM_TAKE_DRAFT ${JSON.stringify(draft)}`);
+    expect(r.out).toContain(`RM_TAKE_DRAFT ${JSON.stringify({ ...draft, body: TAKE_SECTIONS.map((s) => `${s.heading}\nA line.`).join("\n\n") })}`);
     expect(r.out).toContain('"toolCalls":3');
     // OpenCode ran in the workspace, on the seat's model, with JSON events.
     expect(readFileSync(join(markers, "cwd"), "utf8").trim()).toBe(workspace);
     const argv = readFileSync(join(markers, "argv"), "utf8").split("\n");
-    expect(argv.slice(0, 5)).toEqual(["run", "--model", "opencode/kimi-k2.7-code", "--format", "json"]);
+    expect(argv.slice(0, 5)).toEqual(["run", "--model", "opencode/kimi-k3", "--format", "json"]);
     expect(argv).not.toContain("--auto");
     // Its config is the seat config: web tools denied, no allow-all.
     const config = JSON.parse(readFileSync(join(markers, "config.json"), "utf8"));
@@ -264,11 +311,23 @@ describe("runHarness and the take one-shot, on a stub model", () => {
 describe("readHarnessEvents", () => {
   test("counts tool calls, sums tokens over steps, and keeps the assistant's words", () => {
     const report = readHarnessEvents([
-      '{"type":"tool_use","part":{"type":"tool"}}',
+      '{"type":"tool_use","part":{"type":"tool","tool":"read","state":{"status":"completed","input":{"filePath":"a"},"output":"1: x"}}}',
+      '{"type":"tool_use","part":{"type":"tool","tool":"read","state":{"status":"error","input":{"filePath":"b"},"error":"File not found"}}}',
       "not json",
       '{"type":"text","part":{"type":"text","text":"hello"}}',
       '{"type":"step_finish","part":{"tokens":{"input":10,"output":5,"reasoning":1},"cost":0.5}}',
     ].join("\n"));
-    expect(report).toEqual({ toolCalls: 1, inputTokens: 10, outputTokens: 6, totalTokens: 16, costUsd: 0.5, steps: 1, texts: ["hello"] });
+    expect(report).toEqual({ toolCalls: 2, inputTokens: 10, outputTokens: 6, totalTokens: 16, costUsd: 0.5, steps: 1, texts: ["hello"], toolOutputs: [{ tool: "read", input: { filePath: "a" }, output: "1: x" }] });
+  });
+
+  test("red: cached tokens count once, so the total is the one OpenCode reports for the run (issue 1974)", () => {
+    // Constructed numbers in the shape OpenCode 1.18.1 emits: its five parts do not overlap, and `total` is their sum.
+    const steps = [
+      { total: 1160, input: 20, output: 30, reasoning: 10, cache: { read: 0, write: 1100 } },
+      { total: 1250, input: 15, output: 25, reasoning: 10, cache: { read: 1100, write: 100 } },
+    ];
+    const report = readHarnessEvents(steps.map((tokens) => JSON.stringify({ type: "step_finish", part: { type: "step-finish", tokens, cost: 0.001 } })).join("\n"));
+    expect(report.totalTokens).toBe(steps[0]!.total + steps[1]!.total);
+    expect(report).toMatchObject({ inputTokens: 2335, outputTokens: 75, steps: 2 });
   });
 });

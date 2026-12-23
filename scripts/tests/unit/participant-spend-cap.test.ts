@@ -94,7 +94,7 @@ describe("the participant loop at the cap", () => {
     identity: { kty: "OKP", crv: "Ed25519", x: "x", d: "d" } as unknown as ParticipantConfig["identity"],
     modelKey: "key",
     inferenceUrl: "https://models.example/v1",
-    inferenceWireId: "kimi-k2.7-code",
+    inferenceWireId: "kimi-k3",
     takeCommand: ["true"],
     pollIntervalMs: 1_000,
     takeTimeoutMs: 60_000,
@@ -102,6 +102,36 @@ describe("the participant loop at the cap", () => {
     dailyTokenCap: 1000,
     ...over,
   });
+
+  // Issue 1974: the id is the brief's, so authoring again cannot repair the refusal, only spend.
+  for (const [name, harness, reason, at, runs] of [
+    ["a harness seat refused for its report id runs once: that refusal is final", true, "reportSnapshotId does not match this session's brief (expected 1787)", "take", 1],
+    ["so is an unbound brief's refusal", true, "this session's brief is bound to no analytics report snapshot; submit no reportSnapshotId", "take", 1],
+    ["and the same refusal of a resent take starts no run", true, "reportSnapshotId does not match this session's brief (expected 1787)", "resend", 0],
+    ["another refusal keeps its five attempts", true, "some other refusal", "take", 5],
+    ["a one-shot seat keeps its five attempts", false, "reportSnapshotId does not match this session's brief (expected 1787)", "take", 5],
+  ] as const) {
+    test(name, async () => {
+      const ctl = new AbortController();
+      const refused = { sessionId: "s-1", memberId: "m-a1", oneShot: "ok", submission: "refused", durationMs: 1, reason } as TakeOutcome;
+      let takes = 0;
+      let polls = 0;
+      let resends = 0;
+      await runParticipantLoop(config({ harness }), ctl.signal, {
+        diagnose: async () => ({ apiReachable: true, tokenValid: true, serverMemberId: "m-a1", identityMatchesRoster: true }),
+        resend: async () => (at === "resend" && resends++ === 0 ? [refused] : []),
+        poll: async (): Promise<PendingWork> => {
+          if (++polls >= 10) ctl.abort();
+          return { sessionId: "s-1", subjectId: "robotmoney-allocation", date: "2026-12-17" };
+        },
+        runTake: async () => { takes += 1; return refused; },
+        sleep: async () => {},
+        // A cap of its own: a null one is seeded over the network.
+        spendCap: new SpendCap({ cap: 1_000_000, now: () => DAY1, log: quiet }),
+      });
+      expect(takes).toBe(runs);
+    });
+  }
 
   /**
    * Drive the loop for `ticks` waits on an injected clock that each wait moves
@@ -123,7 +153,7 @@ describe("the participant loop at the cap", () => {
       },
       runTake: async (_c, work): Promise<TakeOutcome> => {
         takes.push(`${work.date}:${work.sessionId}`);
-        return { sessionId: work.sessionId, oneShot: "ok", submission: "submitted", usage: { model: "kimi-k2.7-code", inputTokens: tokensPerTake, outputTokens: 0, totalTokens: tokensPerTake, toolCalls: 2, wallMs: 10 } } as TakeOutcome;
+        return { sessionId: work.sessionId, oneShot: "ok", submission: "submitted", usage: { model: "kimi-k3", inputTokens: tokensPerTake, outputTokens: 0, totalTokens: tokensPerTake, toolCalls: 2, wallMs: 10 } } as TakeOutcome;
       },
       sleep: async () => {
         waits += 1;

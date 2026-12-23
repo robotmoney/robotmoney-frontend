@@ -1,7 +1,7 @@
 // Issue 1914: a constructed house take (CONSTRUCTED TEST DATA, not model output).
 //
 // scripts/tests/fixtures/house-take/constructed-draft.json is a hand-built draft
-// that satisfies the runner's eight final-gate checks. Here the gate accepts it,
+// that satisfies the runner's thirteen final-gate checks. Here the gate accepts it,
 // and the API accepts its signed form with no `view_fields_required_from` warning
 // while the view-fields switch is off and no `view_fields_required` refusal once
 // it is on, with `overLimit` false. Real inference is proven on the stage rehearsal.
@@ -67,7 +67,7 @@ test("the fixture is labelled constructed test data", () => {
   expect(FIXTURE._constructed_test_data).toStartWith("CONSTRUCTED TEST DATA");
 });
 
-test("the constructed draft passes all eight checks and carries no optimizer parameter once signed", () => {
+test("the constructed draft passes all thirteen checks and carries no optimizer parameter once signed", () => {
   const gate = runFinalGate({ ...structuredClone(FIXTURE.draft), memberId: "m", date: "2026-12-28", subjectId: "s" }, gateCtx);
   expect(gate.refusal).toBeNull();
   expect(gate.checks.every((c) => c.ok)).toBe(true);

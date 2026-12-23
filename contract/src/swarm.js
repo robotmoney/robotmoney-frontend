@@ -11,6 +11,12 @@
 // this tuple, never re-declare the values.
 export const STANCES = /** @type {const} */ (["bearish", "cautious", "neutral", "constructive", "bullish"]);
 
+// The longest text and memo link a take may carry, in characters (JavaScript's
+// string length) after the trim. The API refuses a longer one with a 400
+// (backend/src/api/validation.ts); before issue 1974 it dropped it.
+export const TAKE_BODY_MAX_CHARS = 10_000;
+export const TAKE_MEMO_URL_MAX_CHARS = 2_000;
+
 // The swarm's seats. Every active member holds one, analysts and the judge
 // alike, and every transition to active is refused past it
 // (backend/src/swarm/domain.ts assertRosterCapacity). The smoke onboarding

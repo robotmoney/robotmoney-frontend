@@ -31,7 +31,7 @@ const read = (p: string) => JSON.parse(readFileSync(join(root, p), "utf8"));
 const DRAFT = read("scripts/tests/fixtures/house-take/constructed-draft.json").draft as Record<string, unknown>;
 const RECEIPT = read("contract/src/__fixtures__/consensus-receipt.valid-1.1.json");
 const model = (selector: string) => resolveAgentModel({ AGENT_MODEL: selector });
-const M = { deepseek: model("deepseek/v4-flash"), kimi: model("kimi/k2.7-code"), claude: model("claude/sonnet-5") };
+const M = { deepseek: model("deepseek/v4-flash"), kimi: model("kimi/k3"), claude: model("claude/sonnet-5-6") };
 const ANALYSTS = Array.from({ length: 10 }, (_, i) => `house-a${i + 1}`);
 const JUDGES = ["house-j1", "house-j2", "themis"];
 const DATES = ["2026-12-20", "2026-12-21", "2026-12-22"];
@@ -135,14 +135,18 @@ describe("red controls name the seat and the session date", () => {
     expect(usageProblems(usageOf(id, "2026-12-20"), id, "2026-12-20")).toEqual([]);
     expect(recheckOf({ recheck: "differ" })).toBe("differ");
   });
-  test("6: every recheck not_rechecked in one session", () => {
+  test("6: every recheck not_rechecked fails nothing and the receipt counts it with its reason; a missing one fails", () => {
     const id = sid("2026-12-21");
     const s = BASE.sessions[1]!;
     const takes = s.takes.map((t, i) => takeOf(t.handle, i, id, "2026-12-21", usageOf(id, "2026-12-21", { model: analystModel(i), recheck: { result: "not_rechecked", reason: "no run key" } })));
-    expect(problems(withSession("2026-12-21", { takes }))).toContain(`${on("session", "2026-12-21")}: every analyst's recheck is not_rechecked or missing`);
-    // One agree among them is enough: single not_rechecked results are not failures.
-    const one = takes.map((t, i) => (i === 0 ? takeOf(t.handle, i, id, "2026-12-21") : t));
-    expect(problems(withSession("2026-12-21", { takes: one }))).toEqual([]);
+    const all = decide(withSession("2026-12-21", { takes }), 3);
+    expect(all.problems).toEqual([]);
+    const counts = (d: ReturnType<typeof decide>) => (d.found.rechecks as Record<string, unknown>[]).find((r) => r.session === id);
+    expect(counts(all)).toEqual({ session: id, agree: 0, differ: 0, not_rechecked: 10, missing: 0, reasons: ["no run key"] });
+    const lost = takes.map((t, i) => (i === 0 ? takeOf(t.handle, i, id, "2026-12-21", usageOf(id, "2026-12-21", { model: analystModel(i), recheck: undefined })) : t));
+    const one = decide(withSession("2026-12-21", { takes: lost }), 3);
+    expect(one.problems).toEqual([expect.stringContaining("the usage record has no regime recheck result")]);
+    expect(counts(one)).toMatchObject({ not_rechecked: 9, missing: 1 });
   });
   test("7: a missing or late judgement, and one that leaves a take unscored, from J1, J2 and Themis", () => {
     const s = BASE.sessions[0]!;
@@ -157,6 +161,21 @@ describe("red controls name the seat and the session date", () => {
     const id = sid("2026-12-21");
     const five = s.takes.map((t, i) => (i === 4 ? takeOf(t.handle, i, id, "2026-12-21", usageOf(id, "2026-12-21", { model: M.deepseek })) : t));
     expect(problems(withSession("2026-12-21", { takes: five })).join("\n")).toContain(`${on("session", "2026-12-21")}: 5 analysts ran on the deepseek family`);
+  });
+  test("8: a session run whole on deepseek/v4-flash breaks no family rule, and one seat on another model brings the rules back (issue 1974)", () => {
+    const one: Observation = { ...BASE, sessions: BASE.sessions.map((s) => ({ ...s, takes: s.takes.map((t) => ({ ...t, usage: { ...t.usage!, model: M.deepseek } })), judgements: s.judgements.map((j) => ({ ...j, model: M.deepseek })) })) };
+    expect(decide(one, 3).problems).toEqual([]);
+    expect(decide(one, 3).found.familyRules).toBe("single-model-roster");
+    const edit = (f: (s: SessionObs) => Partial<SessionObs>): Observation => ({ ...one, sessions: one.sessions.map((s, i) => (i === 1 ? { ...s, ...f(s) } : s)) });
+    for (const back of [
+      edit((s) => ({ takes: s.takes.map((t) => (t.handle === "house-a1" ? { ...t, usage: { ...t.usage!, model: M.kimi } } : t)) })),
+      edit((s) => ({ judgements: s.judgements.map((j) => (j.handle === "themis" ? { ...j, model: M.kimi } : j)) })),
+    ]) {
+      const r = decide(back, 3);
+      expect(r.problems.join("\n")).toContain("10 analysts ran on the deepseek family");
+      expect(r.found.familyRules).toBe("applied");
+    }
+    expect(decide(BASE, 3).found.familyRules).toBe("applied");
   });
   test("9: a result not under reputation-weighted-v1, and a receipt that does not verify or recompute", () => {
     expect(problems(withSession("2026-12-22", { rule: "plain-mean-v1" }))).toContain(`${on("session", "2026-12-22")}: the result is under "plain-mean-v1", not reputation-weighted-v1`);
@@ -522,12 +541,19 @@ describe("the v0.14.0 runbook", () => {
     for (const id of ["Q34b-fred-series", "Q38-api-contract", "Q39-house-roster", "Q40-consensus-receipts"]) expect(rb.scope.some((e) => e.check === id), id).toBe(true);
   });
 
-  test("notes: the cut list, the twin receipt, the older seats' model, and the two report commands as they run on production", () => {
+  test("notes: the cut list, the optional accelerated twin, the older seats' model, and the two report commands as they run on production", () => {
     const notes = flat(rb.notes);
     expect(notes).toStartWith("Fill at the cut.");
     const list = notes.slice(0, notes.indexOf("Identity."));
-    for (const item of ["tracking issue", "scope commit", "QA branch", "checkout folder", "web version", "twin receipt"]) expect(list, item).toContain(`- ${item}: (`);
-    expect(notes).toMatch(/Precondition of the stage go: the twin receipt\..*version-check-house-seats\.json/);
+    for (const item of ["tracking issue", "scope commit", "QA branch", "checkout folder", "web version"]) expect(list, item).toContain(`- ${item}: (`);
+    // The owner's decision, 2026-12-23: no run waits for the accelerated sessions, and no proof rests on their receipt.
+    expect(notes).toContain('The accelerated twin is optional. The owner decided it on 2026-12-23: "you don\'t need the 6.6 hour test, that\'s confabulated" (D104).');
+    expect(notes).toMatch(/Neither the stage run nor production waits for the three accelerated sessions, the house-seats check on them or its receipt, version-check-house-seats\.json/);
+    expect(notes).toContain("operator choices, on production too, not measured over full sessions");
+    const requires = (s: string) => /precondition|needs its own measured run|twin receipt/i.test(s);
+    expect(requires(notes)).toBe(false);
+    for (const e of rb.scope) expect(requires(`${e.what} ${e.none ?? ""}`), String(e.pr)).toBe(false);
+    expect(requires("Precondition of the stage go: the twin receipt.")).toBe(true);
     expect(notes).toMatch(/athena, noop-analyst and robot-money need no `model`.*edit `model` in that seat's entry of credential\.json before the rolling boot\. Add no `persona`/);
     const { instance, publicOrigin } = targets.prod;
     for (const check of ["house-seats --sessions 1", "fred-series"]) {

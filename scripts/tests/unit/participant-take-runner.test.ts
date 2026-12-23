@@ -33,7 +33,7 @@
 // stubbed `fetch` — no Docker, no daemon, no network. A take is a PROCESS, not
 // a container (#1014's `agent-launcher` + `/var/run/docker.sock` is reverted),
 // which is exactly why this runs at the unit tier at all.
-import { egressRunToken } from "../../agent/participant/egress-proxy.ts";
+import { createEgressProxy, egressRunToken } from "../../agent/participant/egress-proxy.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { generateKeyPairSync, verify } from "node:crypto";
@@ -42,6 +42,7 @@ import { basename, join } from "node:path";
 import { ROUTES } from "@robotmoney/contract";
 import {
   createTakeWorkspace,
+  findPersistedSubmissions,
   INFERENCE_KEY_ENV,
   REFUSAL_VERDICT_STATUSES,
   resendPendingSubmissions,
@@ -55,6 +56,7 @@ import {
   parseUsageLine,
   mergeUsage,
   GATE_REFUSAL_ENV,
+  RECHECK_UNAVAILABLE,
 } from "../../agent/participant/take-runner.ts";
 import { loadPersona } from "../../agent/participant/personas.ts";
 import { filesOf } from "../../../packages/csvb/src/api-fill.ts";
@@ -1194,7 +1196,7 @@ describe("issue 1913: the one-shot's env, the harness rule and the usage record"
       script,
       [
         `env > '${markers}/env'`,
-        `printf 'RM_TAKE_USAGE {"model":"kimi-k2.7-code","inputTokens":1200,"outputTokens":300,"totalTokens":1500,"toolCalls":${toolCalls}}\\n'`,
+        `printf 'RM_TAKE_USAGE {"model":"kimi-k3","inputTokens":1200,"outputTokens":300,"totalTokens":1500,"toolCalls":${toolCalls}}\\n'`,
         `printf 'RM_TAKE_DRAFT {"memberId":"%s","date":"%s","subjectId":"%s","stance":"neutral","confidence":0.5,"body":"a take"}\\n' "$RM_MEMBER_ID" "$RM_SESSION_DATE" "$RM_SUBJECT_ID"`,
         "",
       ].join("\n"),
@@ -1203,7 +1205,7 @@ describe("issue 1913: the one-shot's env, the harness rule and the usage record"
   }
 
   /** fakeApi, plus the egress proxy's fetch log for any run. */
-  function withFetchLog(api: ReturnType<typeof fakeApi>, urls: string[]): { runs: string[] } {
+  function withFetchLog(api: ReturnType<typeof fakeApi>, urls: string[], keyCheck: () => Response = () => Response.json({ holds: false })): { runs: string[] } {
     const inner = globalThis.fetch;
     const runs: string[] = [];
     globalThis.fetch = (async (input: any, init?: any) => {
@@ -1212,6 +1214,7 @@ describe("issue 1913: the one-shot's env, the harness rule and the usage record"
         runs.push(url.searchParams.get("run") ?? "");
         return Response.json({ urls, refused: [] });
       }
+      if (url.pathname === "/__egress/key-check") return keyCheck();
       return inner(input, init);
     }) as typeof fetch;
     void api;
@@ -1267,10 +1270,12 @@ describe("issue 1913: the one-shot's env, the harness rule and the usage record"
     const api = fakeApi();
     const log = withFetchLog(api, ["http://api:8787/api/swarm/brief?session=s", "https://fred.stlouisfed.org/series/DGS10"]);
     const persona = { handle: "a1", version: 3 } as ParticipantConfig["persona"];
+    // The real proxy: the run takes its harness slot there (issue 1974).
+    const proxy = await createEgressProxy({ apiOrigin: "http://api:8787", inferenceHosts: [], seats: { "seat-token-123456": { memberId: MEMBER_ID, role: "analyst" } }, onLog: () => {} }, 0, "127.0.0.1");
     const outcome = await runTake(
-      config({ workspaceRoot: root, harness: true, persona, inferenceWireId: "kimi-k2.7-code", egress: { url: "http://egress-proxy:3128", token: "seat-token-123456" }, takeCommand: reportingCommand(markers, 4) }),
+      config({ workspaceRoot: root, harness: true, persona, inferenceWireId: "kimi-k3", egress: { url: `http://127.0.0.1:${proxy.port}`, token: "seat-token-123456" }, takeCommand: reportingCommand(markers, 4) }),
       work,
-    );
+    ).finally(() => proxy.close());
     expect(outcome.submission).toBe("submitted");
     expect(api.memos).toHaveLength(1);
     expect(api.signingDrafts[0]).not.toHaveProperty("usage");
@@ -1279,7 +1284,7 @@ describe("issue 1913: the one-shot's env, the harness rule and the usage record"
     // version and the run's fetch log.
     const sent = JSON.parse(api.submits[0]!) as { usage?: Record<string, unknown> };
     expect(sent.usage).toMatchObject({
-      model: "kimi-k2.7-code",
+      model: "kimi-k3",
       inputTokens: 1200,
       outputTokens: 300,
       totalTokens: 1500,
@@ -1290,9 +1295,28 @@ describe("issue 1913: the one-shot's env, the harness rule and the usage record"
     expect(typeof sent.usage?.wallMs).toBe("number");
     // The fetch log read was this run's: the one-shot's proxy user names the same id.
     const env = readFileSync(join(markers, "env"), "utf8");
-    expect(env).toContain(`HTTPS_PROXY=http://run-${log.runs[0]}:${egressRunToken("seat-token-123456", log.runs[0]!)}@egress-proxy:3128`);
+    expect(env).toContain(`HTTPS_PROXY=http://run-${log.runs[0]}:${egressRunToken("seat-token-123456", log.runs[0]!)}@127.0.0.1:${proxy.port}`);
     expect(env).not.toContain("seat-token-123456");
     expect(api.rows).toHaveLength(1);
+  }, 30_000);
+
+  test("a draft that the proxy says holds the model key is not posted, signed or submitted, and its words are not in the outcome (issue 1974)", async () => {
+    const root = dir();
+    const api = fakeApi();
+    withFetchLog(api, [], () => Response.json({ holds: true }));
+    const persona = { handle: "a1", version: 3 } as ParticipantConfig["persona"];
+    const proxy = await createEgressProxy({ apiOrigin: "http://api:8787", inferenceHosts: [], seats: { "seat-token-123456": { memberId: MEMBER_ID, role: "analyst" } }, onLog: () => {} }, 0, "127.0.0.1");
+    const seat = config({ workspaceRoot: root, harness: true, persona, egress: { url: `http://127.0.0.1:${proxy.port}`, token: "seat-token-123456" }, takeCommand: reportingCommand(dir(), 4) });
+    try {
+      const outcome = await runTake(seat, work);
+      expect(outcome).toMatchObject({ submission: null, reason: "model_key_in_text: the take holds the model key; nothing is published" });
+      expect(outcome.usage).toMatchObject({ totalTokens: 1500 });
+      const failed = await runTake({ ...seat, takeCommand: ["sh", "-c", "echo constructed-output >&2; exit 5"] }, work);
+      expect(failed.reason).toBe("[withheld: the text holds the model key]");
+    } finally {
+      await proxy.close();
+    }
+    expect([api.memos, api.signingDrafts, api.submits]).toEqual([[], [], []]);
   }, 30_000);
 
   test("parseUsageLine reads the last whole usage line and ignores a torn one", () => {
@@ -1333,14 +1357,16 @@ describe("runTake — the final gate, one retry, no fallback (issue 1914)", () =
   };
 
   let optimizerReads = 0;
-  beforeEach(() => { optimizerReads = 0; });
+  let briefReads = 0;
+  let boundReport: string | null = null;
+  beforeEach(() => { optimizerReads = 0; briefReads = 0; boundReport = null; });
   /** The API of the session plus the brief and the served optimizers the gate reads. */
   function api() {
     const fake = fakeApi();
     const inner = globalThis.fetch;
     globalThis.fetch = (async (input: any, init?: any): Promise<Response> => {
       const url = String(input);
-      if (url.includes(ROUTES.swarm.brief)) return Response.json({ body: { regime: { regime: "neutral" }, takeSchema: { optimizer: { mix: { buckets: SLEEVES } } } } });
+      if (url.includes(ROUTES.swarm.brief)) { briefReads++; return Response.json({ reportSnapshotId: boundReport, body: { regime: { regime: "neutral" }, takeSchema: { optimizer: { mix: { buckets: SLEEVES } } } } }); }
       if (url.includes(ROUTES.dashboards.optimizers)) { optimizerReads++; return Response.json(OPTIMIZERS); }
       return inner(input, init);
     }) as typeof fetch;
@@ -1370,7 +1396,11 @@ describe("runTake — the final gate, one retry, no fallback (issue 1914)", () =
     expect(a.rows).toHaveLength(1);
     expect(out.usage?.optimizer).toEqual({ key: "min_variance", params: {} });
     expect(out.usage?.gate).toEqual({ result: "pass", retry: false });
-    expect(out.usage?.recheck).toEqual({ result: "agree" });
+    // The draft claims an agreement and the seat has no archive copy: the runner states the result, signed and recorded (issue 1974).
+    expect((goodDraft() as unknown as { profile: { recheck: unknown } }).profile.recheck).toEqual({ result: "agree" });
+    const stated = { result: "not_rechecked", reason: RECHECK_UNAVAILABLE };
+    expect(out.usage?.recheck).toEqual(stated);
+    expect(JSON.parse(a.submits[0]!).profile.recheck).toEqual(stated);
     // The signed bytes carry no optimizer parameter.
     expect(a.submits[0]).not.toContain("optimizerParams");
   }, 60_000);
@@ -1393,6 +1423,44 @@ describe("runTake — the final gate, one retry, no fallback (issue 1914)", () =
     expect(optimizerReads).toBe(1);
   }, 60_000);
 
+  for (const [label, over, told] of [
+    ["a text over the limit", { body: "x".repeat(10_001) }, "the text is 10001 characters; the limit is 10000"],
+    ["no text", { body: undefined }, "the draft carries no text"],
+    ["a stance outside the list", { stance: "positive" }, 'stance is "positive"; it must be one of bearish, cautious, neutral, constructive, bullish'],
+    ["a confidence out of range", { confidence: 60 }, "confidence is 60; it must be a number from 0 to 1"],
+    ["a field no take has", { cites: ["https://x.example"] }, "the draft carries fields no take has: cites"],
+  ] as const) {
+    test(`${label} is not submitted: the one retry is told why, and the corrected draft is filed`, async () => {
+      const markers = dir();
+      const a = api();
+      const out = await runTake(houseConfig(dir(), command(markers, [{ ...goodDraft(), ...over }, goodDraft()])), work);
+      expect(readFileSync(join(markers, "refusal-2"), "utf8")).toContain(told);
+      expect(out.submission).toBe("submitted");
+      expect(a.submits).toHaveLength(1);
+      expect(JSON.parse(a.submits[0]!).body).toBe(FIXTURE.draft.body);
+    }, 60_000);
+  }
+
+  test("the member, the date, the subject, the session, the nonce, the link, the usage and the signature are the runner's, whatever the draft claims", async () => {
+    const a = api();
+    const claimed = {
+      ...goodDraft(), memberId: "m-other", date: "2020-01-01", subjectId: "other", sessionId: "00000000-0000-4000-8000-000000000000", nonce: "mine",
+      memoUrl: "https://evil.example/memo", usage: { totalTokens: 1 }, signature: "forged", reportSnapshotId: "999999",
+    };
+    const out = await runTake(houseConfig(dir(), command(dir(), [claimed])), work);
+    expect(out.submission).toBe("submitted");
+    const signed = a.signingDrafts[0] as Record<string, any>;
+    const { signature, usage, ...sent } = JSON.parse(a.submits[0]!) as Record<string, any>;
+    expect(sent).toEqual(signed);
+    expect(signed).toMatchObject({ memberId: MEMBER_ID, date: work.date, subjectId: work.subjectId, sessionId: work.sessionId, memoUrl: "https://example.test/memo/1" });
+    expect(signed.nonce).toMatch(/^[0-9a-f-]{36}$/);
+    expect(signed.reportSnapshotId).not.toBe("999999");
+    expect(signature).not.toBe("forged");
+    expect(usage.totalTokens).toBe(100);
+    const { memberId: _m, date: _d, subjectId: _s, profile: _p, optimizerParams: _o, ...authored } = goodDraft() as Record<string, unknown>;
+    expect(signed).toMatchObject(authored);
+  }, 60_000);
+
   test("a second failure submits nothing and the seat is absent: no fallback take", async () => {
     const root = dir();
     const markers = dir();
@@ -1407,6 +1475,45 @@ describe("runTake — the final gate, one retry, no fallback (issue 1914)", () =
     expect(out.usage?.gate?.result).toContain("limit_pp");
     expect(out.reason).toContain("nothing is filed");
     expect(readdirSync(root)).toEqual([]);
+  }, 60_000);
+
+  // ── THE REPORT ID IS THE BRIEF'S (issue 1974): the API refuses a take that names no report, or another one.
+  for (const [name, bound, drafts] of [
+    ["a bound brief's report id is copied into the signed take", "1787", () => [goodDraft()]],
+    ["a report id the draft claims is overridden by the brief's", "1787", () => [{ ...goodDraft(), reportSnapshotId: "9" }]],
+    ["the gate's retry carries the report id too", "1787", () => [badDraft(), goodDraft()]],
+    ["an unbound brief sends none, and drops one the draft claims", null, () => [{ ...goodDraft(), reportSnapshotId: "9" }]],
+  ] as const) {
+    test(name, async () => {
+      const root = dir();
+      const a = api();
+      boundReport = bound;
+      const out = await runTake(houseConfig(root, command(dir(), drafts())), work);
+      expect(out.submission).toBe("submitted");
+      const signed = a.signingDrafts[0] as Record<string, unknown>;
+      const sent = JSON.parse(a.submits[0]!) as Record<string, unknown>;
+      if (bound === null) {
+        expect(signed).not.toHaveProperty("reportSnapshotId");
+        expect(sent).not.toHaveProperty("reportSnapshotId");
+      } else {
+        expect(signed.reportSnapshotId).toBe(bound);
+        expect(sent.reportSnapshotId).toBe(bound);
+      }
+      // The id comes from the one brief read the gate checked against.
+      expect(briefReads).toBe(1);
+    }, 60_000);
+  }
+
+  test("an unanswered send keeps the persisted bytes, and they hold the report id", async () => {
+    const root = dir();
+    api();
+    boundReport = "1787";
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (input: any, init?: any) => String(input).endsWith(ROUTES.swarm.submit) ? new Response("down", { status: 503 }) : inner(input, init)) as typeof fetch;
+    const out = await runTake(houseConfig(root, command(dir(), [goodDraft()])), work);
+    expect(out.submission).toBe("unconfirmed");
+    const [kept] = findPersistedSubmissions(root, MEMBER_ID, work.sessionId);
+    expect(JSON.parse(kept!.record.bytes).reportSnapshotId).toBe("1787");
   }, 60_000);
 
   test("mergeUsage adds the spend of two runs, joins the fetch logs and keeps the refusals in order", () => {

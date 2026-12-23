@@ -21,7 +21,8 @@
 // instance and per holder, never in `~/.env` and never in an image"). The
 // compose model names that file under `env_file` and carries no secret of its
 // own, so no service's definition, label or command line holds another
-// participant's bearer, signing key or model key. Nothing a participant is
+// participant's bearer, signing key or model key. A house seat's model key goes
+// to the egress proxy's env file, not to the seat's (issue 1974). Nothing a participant is
 // given names a database, a service token or a Docker socket: the renderer
 // refuses an env key that looks like one, and the no-docker-socket,
 // no-db-credential and no-model-key compose tests read the rendered services.
@@ -47,12 +48,14 @@ import { ROUTES } from "@robotmoney/contract";
 import type { ParticipantKind, ReconciliationPlan, RosterEntry, RunningParticipant } from "./swarm/credential-file.ts";
 import { isDbCredentialKey, looksLikeConnectionString } from "./db-credential-keys.ts";
 import { JUDGE_CLIENT_ENV } from "../agent/participant/judge-client.ts";
-import { ARCHIVE_PATH_ENV, INFERENCE_KEY_ENV, INFERENCE_URL_ENV, INFERENCE_WIRE_ID_ENV, SKILLS_PATH_ENV, TAKE_COMMAND_ENV } from "../agent/participant/take-runner.ts";
+import { INFERENCE_KEY_ENV, INFERENCE_URL_ENV, INFERENCE_WIRE_ID_ENV, SKILLS_PATH_ENV, TAKE_COMMAND_ENV } from "../agent/participant/take-runner.ts";
 import { HARNESS_SKILLS } from "../agent/participant/agent-harness.ts";
 import { loadPersona, runsHarness, type HousePersona } from "../agent/participant/personas.ts";
 import { EGRESS_HEALTH_PATH } from "../agent/participant/egress-proxy.ts";
+import { HARNESS_SLOTS, judgeSlotsFor } from "../agent/participant/harness-slot.ts";
 import { RUN_GID_ENV, RUN_UID_ENV, SEAT_RUN_GID, SEAT_RUN_UID } from "../agent/participant/run-as.ts";
-import { AGENT_MODEL_ENV, familyOf, resolveAgentModel } from "./model-registry.ts";
+import { AGENT_MODEL_ENV, familyOf, resolveAgentModel, ZEN_PREFIX } from "./model-registry.ts";
+import { familyRules, SINGLE_ROSTER_RULE } from "./family-rules.ts";
 import { PINNED_JUDGE_MODEL } from "../../backend/src/swarm/judge-model-policy.ts";
 
 /** Label every participant container carries, so a boot can find them again. */
@@ -114,13 +117,6 @@ export const EGRESS_PROXY_PORT = 3128;
 export const HOUSE_EGRESS_NETWORK = "house-egress";
 /** Where a harness seat's skills are mounted inside its container. */
 export const SKILLS_MOUNT = "/skills";
-/**
- * Where a house analyst keeps its local copy of the public archive (issue 1914,
- * spec section 5.1): a named volume of its own, outside every take workspace.
- * The participant (root) refreshes it before each take; a run starts as the
- * image's unprivileged user, which can read the copy and not write it.
- */
-export const ARCHIVE_MOUNT = "/var/lib/rm/archive";
 
 /**
  * A house seat is an entry that names a persona (issue 1913). It sits on the
@@ -150,6 +146,14 @@ function personaOf(entry: RosterEntry, personaDir?: string): HousePersona | null
   }
 }
 
+/**
+ * A house seat container's memory limit (issue 1974): one harness run measured about 470 MB, and a runaway seat must die
+ * alone. `memswap_limit` is the same value: without it Docker lets a container use as much again in swap.
+ */
+export const HOUSE_SEAT_MEM_LIMIT = "1536m";
+/** When the host itself runs out of memory, a house seat goes before the api, the database or the egress proxy (issue 1974). */
+export const HOUSE_SEAT_OOM_SCORE_ADJ = 500;
+
 /** One rendered compose service (the fields the overlay carries). */
 export interface ParticipantService {
   image: string;
@@ -160,6 +164,10 @@ export interface ParticipantService {
   logging: { driver: "json-file"; options: { "max-size": string; "max-file": string } };
   /** A house seat: the internal network only. The egress proxy: both. */
   networks?: string[];
+  /** A house seat: HOUSE_SEAT_MEM_LIMIT, for memory and for memory plus swap. */
+  mem_limit?: string;
+  oom_score_adj?: number;
+  memswap_limit?: string;
   /** A harness seat's skill directories, bind-mounted read-only. */
   volumes?: Array<{ type: "bind"; source: string; target: string; read_only: true } | { type: "volume"; source: string; target: string }>;
 }
@@ -193,6 +201,16 @@ export function participantServiceName(kind: ParticipantKind, name: string): str
 }
 
 /**
+ * The provider's endpoint as a house seat spells it: plain http on the TLS port, so the request reaches the egress proxy
+ * whole. The proxy adds the key and originates TLS (egress-proxy.ts).
+ */
+export function viaProxyUrl(baseUrl: string): string {
+  const u = new URL(baseUrl);
+  if (u.protocol !== "https:" || (u.port !== "" && u.port !== "443")) throw new Error("the inference endpoint is not https on port 443");
+  return `http://${u.hostname}:443${u.pathname.replace(/\/+$/, "")}`;
+}
+
+/**
  * The non-secret and secret settings ONE participant container receives, by
  * env name. Every name here is one scripts/agent/participant/main.ts (or the
  * judge client it dispatches to) reads; nothing else reaches the container.
@@ -206,12 +224,13 @@ export function participantEnv(entry: RosterEntry, options: ParticipantRenderOpt
     RM_MEMBER_ID: entry.credential.memberId,
     RM_MEMBER_TOKEN: entry.credential.bearer,
     RM_MEMBER_IDENTITY: identity,
-    // D52: this participant's OWN model key, from its own entry.
-    [INFERENCE_KEY_ENV]: entry.credential.modelKey,
+    // D52: this participant's OWN model key, from its own entry. A house seat gets none: the egress proxy holds it (issue 1974).
+    ...(isHouseSeat(entry) ? {} : { [INFERENCE_KEY_ENV]: entry.credential.modelKey }),
   };
+  const inferenceUrl = isHouseSeat(entry) ? viaProxyUrl(options.inference.baseUrl) : options.inference.baseUrl;
   if (entry.kind === "agent") {
     env[TAKE_COMMAND_ENV] = JSON.stringify(PARTICIPANT_TAKE_COMMAND);
-    env[INFERENCE_URL_ENV] = options.inference.baseUrl;
+    env[INFERENCE_URL_ENV] = inferenceUrl;
     env[INFERENCE_WIRE_ID_ENV] = options.inference.wireId;
   }
   // The seat settings of issue 1913. The entry's model is delivered under the
@@ -227,8 +246,6 @@ export function participantEnv(entry: RosterEntry, options: ParticipantRenderOpt
     if (entry.kind === "judge") env[JUDGE_CLIENT_ENV.timeoutMs] = String(credential.takeTimeoutMs);
   }
   if (runsHarness(personaOf(entry, options.personaDir))) env[SKILLS_PATH_ENV] = SKILLS_MOUNT;
-  // Issue 1914: a house analyst keeps one local copy of the public archive.
-  if (entry.kind === "agent" && runsHarness(personaOf(entry, options.personaDir))) env[ARCHIVE_PATH_ENV] = ARCHIVE_MOUNT;
   if (isHouseSeat(entry)) {
     // Every call this container makes goes through the egress proxy under its
     // own rule; its one-shots go through it under each run's id.
@@ -250,7 +267,7 @@ export function participantEnv(entry: RosterEntry, options: ParticipantRenderOpt
     // MODEL is not delivered here: the judge runs `swarm_judge_config.model`,
     // served with each judging request (issue 1118), unless its entry names
     // its own (`AGENT_MODEL` above, issue 1913).
-    env[JUDGE_CLIENT_ENV.endpoint] = options.inference.baseUrl;
+    env[JUDGE_CLIENT_ENV.endpoint] = inferenceUrl;
   }
   if (entry.generation !== undefined) env.RM_SPOOF_GENERATION_ID = entry.generation;
   return env;
@@ -312,7 +329,6 @@ export function renderParticipantServices(
   const refused = familySpreadRefusals(entries, options);
   const refusedKeys = new Set(refused.map((r) => `${r.kind}:${r.name}`));
   const houseSeats: RosterEntry[] = [];
-  const archiveVolumes: Record<string, Record<string, never>> = {};
   for (const entry of entries) {
     if (refusedKeys.has(`${entry.kind}:${entry.name}`)) continue;
     const service = participantServiceName(entry.kind, entry.name);
@@ -330,11 +346,6 @@ export function renderParticipantServices(
         .filter((skill) => existsSync(join(options.skillsRoot!, skill)))
         .map((skill) => ({ type: "bind" as const, source: join(options.skillsRoot!, skill), target: `${SKILLS_MOUNT}/${skill}`, read_only: true as const }))
       : [];
-    if (entry.kind === "agent" && runsHarness(persona)) {
-      const archiveVolume = `${options.instance}-archive-${service}`;
-      volumes.push({ type: "volume", source: archiveVolume, target: ARCHIVE_MOUNT });
-      archiveVolumes[archiveVolume] = {};
-    }
     services[service] = {
       image: options.image,
       command: [...PARTICIPANT_COMMAND],
@@ -348,7 +359,7 @@ export function renderParticipantServices(
       },
       restart: "unless-stopped",
       logging: { driver: "json-file", options: { "max-size": "10m", "max-file": "3" } },
-      ...(isHouseSeat(entry) ? { networks: [HOUSE_EGRESS_NETWORK] } : {}),
+      ...(isHouseSeat(entry) ? { networks: [HOUSE_EGRESS_NETWORK], mem_limit: HOUSE_SEAT_MEM_LIMIT, memswap_limit: HOUSE_SEAT_MEM_LIMIT, oom_score_adj: HOUSE_SEAT_OOM_SCORE_ADJ } : {}),
       ...(volumes.length > 0 ? { volumes } : {}),
     };
     if (isHouseSeat(entry)) houseSeats.push(entry);
@@ -358,14 +369,22 @@ export function renderParticipantServices(
   let networks: Record<string, { internal: true }> | undefined;
   if (houseSeats.length > 0) {
     // The one way out for house seats (spec §5.3): a proxy on both networks.
-    const seats: Record<string, { memberId: string; role: "analyst" | "judge" }> = {};
-    for (const e of houseSeats) seats[egressTokenFor(e)] = { memberId: e.credential.memberId, role: e.kind === "agent" ? "analyst" : "judge" };
+    const seats: Record<string, { memberId: string; role: "analyst" | "judge"; modelKey: string; model?: string }> = {};
+    for (const e of houseSeats) {
+      // The one model the proxy lets this seat call, as its harness and one-shots spell it on the wire.
+      const model = modelOfEntry(e, options);
+      seats[egressTokenFor(e)] = { memberId: e.credential.memberId, role: e.kind === "agent" ? "analyst" : "judge", modelKey: e.credential.modelKey, ...(model === null ? {} : { model: model.startsWith(ZEN_PREFIX) ? model.slice(ZEN_PREFIX.length) : model }) };
+    }
     const envFile = join(options.envDir, `${options.instance}.${EGRESS_PROXY_SERVICE}.env`);
     envFiles[envFile] = envFileText({
       RM_EGRESS_PORT: String(EGRESS_PROXY_PORT),
       RM_EGRESS_API_ORIGIN: new URL(options.apiUrl).origin,
       RM_EGRESS_INFERENCE_HOSTS: new URL(options.inference.baseUrl).hostname,
+      RM_EGRESS_INFERENCE_BASE_PATH: new URL(options.inference.baseUrl).pathname.replace(/\/+$/, "") || "/",
+      // Each house seat's own model key is here and in no seat's container.
       RM_EGRESS_SEATS: JSON.stringify(seats),
+      RM_EGRESS_HARNESS_SLOTS: String(HARNESS_SLOTS),
+      RM_EGRESS_HARNESS_JUDGE_SLOTS: String(judgeSlotsFor(HARNESS_SLOTS, houseSeats.filter((e) => e.kind === "judge" && runsHarness(personaOf(e, options.personaDir))).length)),
     });
     services[EGRESS_PROXY_SERVICE] = {
       image: options.image,
@@ -379,39 +398,45 @@ export function renderParticipantServices(
     supportServices.push(EGRESS_PROXY_SERVICE);
     networks = { [HOUSE_EGRESS_NETWORK]: { internal: true } };
   }
-  return { compose: { services, ...(networks === undefined ? {} : { networks }), ...(Object.keys(archiveVolumes).length === 0 ? {} : { volumes: archiveVolumes }) }, envFiles, services: index, refused, supportServices };
+  return { compose: { services, ...(networks === undefined ? {} : { networks }), }, envFiles, services: index, refused, supportServices };
+}
+
+/** The model a seat's calls name, or null when its entry names none it may run on (its container then refuses at boot). */
+function modelOfEntry(entry: RosterEntry, options: Pick<ParticipantRenderOptions, "inference" | "personaDir">): string | null {
+  if (entry.credential.model !== undefined) {
+    try {
+      return resolveAgentModel({ [AGENT_MODEL_ENV]: entry.credential.model });
+    } catch {
+      return null;
+    }
+  }
+  if (runsHarness(personaOf(entry, options.personaDir))) return null;
+  // No entry model on a one-shot seat: an analyst runs the shared default, a judge the pinned judge model.
+  return entry.kind === "agent" ? options.inference.wireId : PINNED_JUDGE_MODEL;
 }
 
 /** The most house analysts that may run on one model family (D104 item 8). */
 export const MAX_ANALYSTS_PER_FAMILY = 4;
 
 /**
- * The family spread of D104 item 8, over house seats (entries with a persona):
+ * The family spread of D104 item 8, over house seats (entries with a persona) and Themis, who has no persona:
  * at most four analysts on one family, and the house judges (J1, J2 and Themis)
  * on pairwise different families. Every entry in a family that breaks a rule
  * is refused, named with the reason; every other entry renders. An entry whose
  * model does not resolve, or a harness entry with no model, is left to its
  * container, which refuses at boot.
- * Families are the registry's; no family is refused by name.
+ * Families are the registry's; no family is refused by name. The spread does
+ * not apply to a single-model roster (family-rules.ts).
  */
 export function familySpreadRefusals(entries: readonly RosterEntry[], options: Pick<ParticipantRenderOptions, "inference" | "personaDir">): RefusedParticipant[] {
-  const familyOfEntry = (entry: RosterEntry): string | null => {
-    if (entry.credential.model !== undefined) {
-      try {
-        return familyOf(resolveAgentModel({ [AGENT_MODEL_ENV]: entry.credential.model }));
-      } catch {
-        return null;
-      }
-    }
-    if (runsHarness(personaOf(entry, options.personaDir))) return null;
-    // No entry model on a one-shot seat: an analyst runs the shared default, a judge the pinned judge model.
-    return familyOf(entry.kind === "agent" ? options.inference.wireId : PINNED_JUDGE_MODEL);
-  };
+  const spreadOver = entries.filter((e) => isHouseSeat(e) || (e.kind === "judge" && e.name === "themis"));
+  if (familyRules(spreadOver.map((e) => modelOfEntry(e, options))) === SINGLE_ROSTER_RULE) return [];
   const byFamily = (kind: ParticipantKind): Map<string, RosterEntry[]> => {
     const groups = new Map<string, RosterEntry[]>();
-    for (const e of entries) {
-      if (e.kind !== kind || !isHouseSeat(e)) continue;
-      const family = familyOfEntry(e);
+    for (const e of spreadOver) {
+      if (e.kind !== kind) continue;
+      const model = modelOfEntry(e, options);
+      const family = model === null ? null : familyOf(model);
       if (family === null) continue;
       groups.set(family, [...(groups.get(family) ?? []), e]);
     }
@@ -496,6 +521,9 @@ const DEFAULT_JUDGE_TIMEOUT_MS = 300_000;
 export interface HouseSeatTimeouts {
   readonly analystMs: number | null;
   readonly judgeMs: number | null;
+  /** How many seats of each kind there are: they share the harness slots. */
+  readonly analysts: number;
+  readonly judges: number;
 }
 
 /**
@@ -506,14 +534,15 @@ export interface HouseSeatTimeouts {
  * such line runs its participant's default. No overlay means no house seat.
  */
 export function houseSeatTimeouts(overlayPath: string): HouseSeatTimeouts {
-  if (!existsSync(overlayPath)) return { analystMs: null, judgeMs: null };
+  if (!existsSync(overlayPath)) return { analystMs: null, judgeMs: null, analysts: 0, judges: 0 };
   const { services } = JSON.parse(readFileSync(overlayPath, "utf8")) as RenderedParticipants["compose"];
-  const out: { analystMs: number | null; judgeMs: number | null } = { analystMs: null, judgeMs: null };
+  const out: { -readonly [K in keyof HouseSeatTimeouts]: HouseSeatTimeouts[K] } = { analystMs: null, judgeMs: null, analysts: 0, judges: 0 };
   for (const service of Object.values(services)) {
     if (service.labels[PARTICIPANT_LABEL] !== "1" || !service.networks?.includes(HOUSE_EGRESS_NETWORK)) continue;
     const judge = service.labels[PARTICIPANT_KIND_LABEL] === "judge";
     const line = service.env_file.map((f) => /^RM_TAKE_TIMEOUT_MS='(\d+)'$/m.exec(readFileSync(f, "utf8"))?.[1]).find((v) => v !== undefined);
     const ms = line !== undefined ? Number(line) : judge ? DEFAULT_JUDGE_TIMEOUT_MS : DEFAULT_TAKE_TIMEOUT_MS;
+    out[judge ? "judges" : "analysts"] += 1;
     if (judge) out.judgeMs = Math.max(out.judgeMs ?? 0, ms);
     else out.analystMs = Math.max(out.analystMs ?? 0, ms);
   }

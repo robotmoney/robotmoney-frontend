@@ -13,6 +13,11 @@ export const STANCES: readonly ["bearish", "cautious", "neutral", "constructive"
 /** Fixed target size for the standing smoke swarm roster. */
 export const SWARM_ROSTER_CAP: number;
 
+/** The longest take text the API stores, in characters after the trim. */
+export const TAKE_BODY_MAX_CHARS: number;
+/** The longest memo link a take may carry, in characters after the trim. */
+export const TAKE_MEMO_URL_MAX_CHARS: number;
+
 /**
  * Hard ceiling on take rows (original + amendments) per member per session.
  * See swarm.js for why it is a count rather than a rate.

@@ -256,7 +256,7 @@ export function buildAgentPrompt(identity: OnboardingIdentity, apiBaseUrl: strin
 
 // ── Model configuration ─────────────────────────────────────────────────────
 // The model is selected by ONE signal, AGENT_MODEL, resolved against the
-// versioned registry in ./model-registry.ts (`deepseek`, `kimi/k2.6`, …). The
+// versioned registry in ./model-registry.ts (`deepseek`, `kimi/k3`, …). The
 // credential is the single OpenCode Zen key, OPENCODE_API_KEY, whose value
 // differs per environment (CI secret vs Stage .env) — see ./opencode-key.ts.
 //
