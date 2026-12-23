@@ -607,7 +607,8 @@ families.
   in one day, so its first caps cover all of them.
 - **Runs at once.** At most four harness runs are open at once on one stack: the egress proxy hands out the slots, one per
   persona judge is never an analyst's, a dead holder's slot is free again, and each house seat container is limited to 1.5 GB
-  with no swap (`scripts/agent/participant/harness-slot.ts`). These limits are a proposal, not an owner decision: the
+  with no swap (`scripts/agent/participant/harness-slot.ts`). When the host runs out of memory, a house seat is stopped before
+  the api or the proxy (`oom_score_adj` 500). These limits are a proposal, not an owner decision: the
   amendment "harness slots and memory limit" of [D104](../decisions.md#d104) holds the reasons, the epoch arithmetic and
   what the limits do not guarantee.
 - **The twin's epochs.** `twin:accelerate` gives an epoch of at least twice the

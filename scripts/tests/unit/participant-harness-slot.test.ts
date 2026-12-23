@@ -299,9 +299,9 @@ describe("the rendering", () => {
     instance: "t", envDir: "/env", apiUrl: "http://api:8787", inference: { wireId: "deepseek-v4.1-flash", baseUrl: "https://zen.example/v1" }, image: "img",
   });
   test("each house seat container has the memory limit with no swap beside it, and the other seats have none", () => {
-    const limits = Object.fromEntries(Object.entries(rendered.compose.services).map(([k, s]) => [k, [s.mem_limit, s.memswap_limit]]));
-    const capped = [HOUSE_SEAT_MEM_LIMIT, HOUSE_SEAT_MEM_LIMIT];
-    const none = [undefined, undefined];
+    const limits = Object.fromEntries(Object.entries(rendered.compose.services).map(([k, s]) => [k, [s.mem_limit, s.memswap_limit, s.oom_score_adj]]));
+    const capped = [HOUSE_SEAT_MEM_LIMIT, HOUSE_SEAT_MEM_LIMIT, 500];
+    const none = [undefined, undefined, undefined];
     expect(HOUSE_SEAT_MEM_LIMIT).toBe("1536m");
     expect(limits).toEqual({ "participant-agent-athena": none, "participant-agent-evenfold": capped, "participant-judge-ledgerlaw": capped, "participant-judge-touchstone": capped, "participant-judge-themis": none, "egress-proxy": none });
     expect(rendered.compose.services["participant-agent-evenfold"]!.restart).toBe("unless-stopped");

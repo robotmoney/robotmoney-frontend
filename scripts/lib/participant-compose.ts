@@ -161,6 +161,8 @@ function personaOf(entry: RosterEntry, personaDir?: string): HousePersona | null
  * alone. `memswap_limit` is the same value: without it Docker lets a container use as much again in swap.
  */
 export const HOUSE_SEAT_MEM_LIMIT = "1536m";
+/** When the host itself runs out of memory, a house seat goes before the api, the database or the egress proxy (issue 1974). */
+export const HOUSE_SEAT_OOM_SCORE_ADJ = 500;
 
 /** One rendered compose service (the fields the overlay carries). */
 export interface ParticipantService {
@@ -174,6 +176,7 @@ export interface ParticipantService {
   networks?: string[];
   /** A house seat: HOUSE_SEAT_MEM_LIMIT, for memory and for memory plus swap. */
   mem_limit?: string;
+  oom_score_adj?: number;
   memswap_limit?: string;
   /** A harness seat's skill directories, bind-mounted read-only. */
   volumes?: Array<{ type: "bind"; source: string; target: string; read_only: true } | { type: "volume"; source: string; target: string }>;
@@ -378,7 +381,7 @@ export function renderParticipantServices(
       },
       restart: "unless-stopped",
       logging: { driver: "json-file", options: { "max-size": "10m", "max-file": "3" } },
-      ...(isHouseSeat(entry) ? { networks: [HOUSE_EGRESS_NETWORK], mem_limit: HOUSE_SEAT_MEM_LIMIT, memswap_limit: HOUSE_SEAT_MEM_LIMIT } : {}),
+      ...(isHouseSeat(entry) ? { networks: [HOUSE_EGRESS_NETWORK], mem_limit: HOUSE_SEAT_MEM_LIMIT, memswap_limit: HOUSE_SEAT_MEM_LIMIT, oom_score_adj: HOUSE_SEAT_OOM_SCORE_ADJ } : {}),
       ...(volumes.length > 0 ? { volumes } : {}),
     };
     if (isHouseSeat(entry)) houseSeats.push(entry);
