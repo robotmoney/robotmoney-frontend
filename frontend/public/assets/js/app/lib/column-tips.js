@@ -8,6 +8,7 @@
 // session page always spelled them.
 import { fmtDay, REGIME_RISK_ON } from "./model-portfolio.js";
 import { weightMap } from "./swarm-average.js";
+export { isWeighted } from "./swarm-average.js";
 
 const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
 /** "six". @param {number} n */
@@ -44,14 +45,16 @@ export const DIFFERENCE_TIP = differenceTip();
 export const SO_FAR_DIFFERENCE_TIP = differenceTip("The mean so far");
 
 /**
- * Swarm recommendation (and "So far" while a session collects): the mean of
- * the signed views' weights, counting only the views that carry weights. With
+ * Swarm recommendation (and "So far" while a session collects): made from the
+ * signed views' weights, counting only the views that carry weights. The judges'
+ * scores weight the views when the session's `consensus_rule` says so (D104);
+ * else, and so far, it is their plain mean. With
  * one, that view's own weights, by name when the page has it. With none
  * counted (a v0 session's archived record, or views not read yet), the
  * record's own figures: never the mean without its count.
  * @param {unknown} [date] the session's day
  * @param {number | null} [count] the views with weights
- * @param {{ soFar?: boolean, only?: string | null, archived?: boolean }} [opts]
+ * @param {{ soFar?: boolean, only?: string | null, archived?: boolean, weighted?: boolean }} [opts]
  */
 export function recommendationTip(date, count, opts = {}) {
   const on = date ? ` from the session of ${fmtDay(date)}` : "";
@@ -66,11 +69,22 @@ export function recommendationTip(date, count, opts = {}) {
     if (opts.archived) return "The swarm recommendation as the session's archived record states it.";
     return `The swarm recommendation as the session${date ? ` of ${fmtDay(date)}` : ""} published it.`;
   }
+  if (opts.weighted && !opts.soFar) return `The ${numberWord(Number(count))} signed views' weights${on}, combined sleeve by sleeve. The judges' honesty scores set how much each view counts.`;
   return `${opts.soFar ? "So far, the" : "The"} mean of the ${numberWord(Number(count))} signed views' weights${on}, sleeve by sleeve. Each view counts the same.`;
 }
 
 /**
- * The views a recommendation averages: those that carry weights, and the
+ * Why a collecting session draws no mix: nothing filed, or views filed and
+ * sealed until the window closes (issue 1921), which carry no weights yet.
+ * @param {number} filed the views filed so far
+ */
+export function noMixYet(filed) {
+  if (!(filed > 0)) return "No signed view filed yet in this session.";
+  return filed === 1 ? "One signed view filed. Its weights show when the window closes." : `${filed} signed views filed. Their weights show when the window closes.`;
+}
+
+/**
+ * The views a recommendation is made from: those that carry weights, and the
  * analyst's name when there is one.
  * @param {any[]} takes @param {(t: any) => unknown} [weightsOf]
  * @returns {{ count: number, only: string | null }}
