@@ -251,6 +251,12 @@ describe("an api error line is grouped by its whole path and its error code", ()
     const lines = ["CONNECT_TIMEOUT:", "57P01:", "57P02:", "db_saturated gate=batch:", "db_saturated gate=request:"].map((code) => `api error (503 ${LONG}) ${code} 92 |           grant`);
     expect(group([...lines, lines[0]!], [rule("timeout", "CONNECT_TIMEOUT:"), rule("batch", "db_saturated gate=batch:")]))
       .toEqual([[2, "timeout"], [1, null], [1, null], [1, "batch"], [1, null]]);
+    // The report of an unclassified group names its code, however long the path is.
+    const groups = classify(inventory("api", lines.map((text) => ({ ts: null, text }))), []);
+    for (const code of ["57P01:", "57P02:"]) {
+      expect(inventoryVerdict(groups, "baseline").failures.filter((f) => f.includes(code))).toHaveLength(1);
+      expect(renderInventory(groups).filter((l) => l.includes(code))).toHaveLength(1);
+    }
   });
 
   test("two paths that differ only after character 240 are two groups, and repeats of one line are one", () => {

@@ -277,7 +277,7 @@ A root that fails the check refuses the run before it starts. A second attempt
 of a take starts in an empty workspace. When a run ends, normally or by timeout,
 what the run user left in the image's shared temp directories is removed, and
 files of other users stay. The same cleanup runs before each run, for a
-participant that died during one.
+participant that died during one, and then removes that run's workspace too.
 
 ## 6. Skills
 

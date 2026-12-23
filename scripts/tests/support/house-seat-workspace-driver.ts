@@ -58,10 +58,19 @@ const LEAVE = [
   `(setsid sh -c 'while :; do echo x > ${temp}/late-by-run; sleep 0.05; done' > /dev/null 2>&1 &)`,
   "sleep 0.3",
 ].join("\n");
+// A participant died during an earlier run: its workspace and a file of it are still there, and so is a take that waits to be resent.
+const dead = [join(DEFAULT_WORKSPACE_ROOT, "judge-dead01"), join(DEFAULT_WORKSPACE_ROOT, "judge-dead01", "notes"), join(temp, "dead-run")];
+const waiting = join(DEFAULT_WORKSPACE_ROOT, "take-waiting");
+mkdirSync(dead[0]!, { recursive: true });
+for (const f of dead.slice(1)) writeFileSync(f, "x");
+for (const f of dead) chownSync(f, runAs.uid, runAs.gid);
+mkdirSync(waiting);
+writeFileSync(join(waiting, "signed-submission.json"), "{}");
+const deadRun = join(OUT, "dead-seen");
 const takes: Record<string, unknown> = {};
 for (const how of ["normal", "timeout"]) {
   const wrote = join(OUT, `wrote-${how}`);
-  const script = `${LEAVE}\n${how === "timeout" ? "sleep 60" : "echo done"}`;
+  const script = `for f in ${dead.join(" ")}; do [ -e "$f" ] && echo "$f"; done >> ${deadRun}\n${LEAVE}\n${how === "timeout" ? "sleep 60" : "echo done"}`;
   const cfg = houseConfig("/bin/false", { harness: false, persona: undefined, skillsPath: undefined, runAs, workspaceRoot: DEFAULT_WORKSPACE_ROOT, takeTimeoutMs: how === "timeout" ? 1_500 : 30_000, takeCommand: ["sh", "-c", script, "run", wrote] });
   const outcome = await runTake(cfg, work);
   const now = left();
@@ -119,5 +128,5 @@ const refusedTake = await runTake(houseConfig("/bin/false", { runAs, workspaceRo
 const refusedJudge = await judgeOne({ ...judgeConfig, workspaceRoot: badRoot }, pending, { fetchImpl, runHarnessImpl: async () => { started = true; throw new Error("started"); } });
 const refused = { take: refusedTake, judge: refusedJudge, started: started || existsSync(join(OUT, "started")) };
 
-console.log(`RESULT ${JSON.stringify({ openDirs, covered: shared, others: OTHERS, planted, takes, harness, judge, control: seen("control"), refused })}`);
+console.log(`RESULT ${JSON.stringify({ openDirs, covered: shared, others: OTHERS, planted, takes, deadSeen: readFileSync(deadRun, "utf8"), waiting: existsSync(join(waiting, "signed-submission.json")), harness, judge, control: seen("control"), refused })}`);
 process.exit(0);

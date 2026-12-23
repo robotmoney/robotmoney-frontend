@@ -229,9 +229,14 @@ describe("a run's workspace and leftovers, as root with the run user", () => {
       expect(t.left).toEqual([]);
       expect(t.processes).toEqual([]);
       expect(t.others).toEqual(r.others);
-      expect(t.workspaces).toEqual([]);
+      expect(t.workspaces).toEqual(["take-waiting"]);
     });
   }
+
+  test("what a dead participant's run left is gone before the next run starts, and a take that waits to be resent stays", () => {
+    expect(r.deadSeen).toBe("");
+    expect(r.waiting).toBe(true);
+  });
 
   test("a take through the real harness: a refused first draft, then a second attempt in an empty workspace that files", () => {
     expect(r.harness.outcome).toMatchObject({ oneShot: "ok", submission: "submitted", usage: { gate: { result: "pass", retry: true } } });
@@ -251,7 +256,7 @@ describe("a run's workspace and leftovers, as root with the run user", () => {
     expect(r.judge.run).toMatchObject({ uid: String(SEAT_RUN_UID), found: [] });
     expect(r.judge.run.cwd).toStartWith("/var/lib/rm/takes/judge-");
     expect(r.judge.left).toEqual([]);
-    expect(r.judge.workspaces).toEqual([]);
+    expect(r.judge.workspaces).toEqual(["take-waiting"]);
   });
 
   test("control: the same search from the shared temp directory does find the planted config", () => {

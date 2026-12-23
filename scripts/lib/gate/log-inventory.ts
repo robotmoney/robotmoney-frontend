@@ -182,6 +182,12 @@ function graded(raw: string): { text: string; key: string } {
   return { text: raw, key: status ? `${normalizeLogLine(raw, Infinity)} [status ${status}]` : normalizeLogLine(raw) };
 }
 
+/** PURE. A key cut for a report. A long api error keeps its code: the path loses its middle, not the line its end. */
+function shownKey(key: string, max: number): string {
+  if (key.length <= max) return key;
+  return key.replace(/^(api error \(\d+ )(\S{60})\S+(\S{20}\)(?=\s|:|$))/, "$1$2…$3").slice(0, max);
+}
+
 /** PURE. Group one source's error- and warning-like lines. */
 export function inventory(source: string, lines: readonly RawLine[]): InventoryGroup[] {
   const groups = new Map<string, InventoryGroup>();
@@ -306,7 +312,7 @@ export function inventoryVerdict(
   const warnings: string[] = [];
   let unclassifiedErrors = 0;
   for (const g of groups) {
-    const where = `${g.source}: ×${g.count} "${g.key.slice(0, 160)}"`;
+    const where = `${g.source}: ×${g.count} "${shownKey(g.key, 160)}"`;
     if (!g.rule) {
       if (g.level === "ERROR") {
         unclassifiedErrors++;
@@ -354,7 +360,7 @@ export function renderInventory(groups: readonly ClassifiedGroup[]): string[] {
   for (const [source, gs] of bySource) {
     for (const g of gs) {
       const cls = g.rule ? `${g.rule.class}: \`${g.rule.id}\`${g.rule.issue ? ` (${g.rule.issue})` : ""}` : "**UNCLASSIFIED**";
-      out.push(`| \`${esc(source)}\` | ${g.level} | ${g.count} | ${g.first ?? "—"} | ${g.last ?? "—"} | ${cls} | \`${esc(g.key.slice(0, 180))}\` |`);
+      out.push(`| \`${esc(source)}\` | ${g.level} | ${g.count} | ${g.first ?? "—"} | ${g.last ?? "—"} | ${cls} | \`${esc(shownKey(g.key, 180))}\` |`);
     }
   }
   return out;

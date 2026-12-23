@@ -159,10 +159,14 @@ export function removeRunLeftovers(
 /**
  * Give the run user its workspace: owner of the tree, mode 0700 at the top.
  * Refuses, before anything runs, a workspace the run user could write above.
+ *
+ * No run is in flight here, so whatever the run user still owns beside the
+ * workspace is the workspace of a run its participant died in, and goes too. A
+ * workspace that holds a signed submission is the participant's own, and stays.
  */
 export function handOverWorkspace(dir: string, runAs: RunAs): void {
   assertPrivateWorkspace(dir, runAs);
-  removeRunLeftovers(runAs.uid);
+  removeRunLeftovers(runAs.uid, [...SHARED_TEMP_DIRS, tmpdir(), dirname(dir)]);
   chownTree(dir, runAs.uid, runAs.gid);
   chmodSync(dir, 0o700);
 }
