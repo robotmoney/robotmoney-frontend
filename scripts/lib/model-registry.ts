@@ -169,7 +169,7 @@ function fullId(family: ModelFamily, member: string): string {
   return `${ZEN_PREFIX}${family.models[member]}`;
 }
 
-/** The one model a whole house roster may share (owner, 2026-12-22; family-rules.ts). */
+/** The one model a whole house roster may share (proposed, D104; family-rules.ts). */
 export const HOUSE_ROSTER_MODEL = "deepseek/v4-flash";
 
 /** The model every path uses with no AGENT_MODEL configured. */

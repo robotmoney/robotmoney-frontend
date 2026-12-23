@@ -3,13 +3,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { connect } from "node:net";
-import { createEgressProxy, egressRunToken, type EgressConfig, type EgressProxy } from "../../agent/participant/egress-proxy.ts";
+import { checkedModelBody, createEgressProxy, egressRunToken, MODEL_BODY_MAX_BYTES, readEgressConfig, type EgressConfig, type EgressProxy } from "../../agent/participant/egress-proxy.ts";
 import { takeSlot } from "../../agent/participant/harness-slot.ts";
 import { askKeyCheck, assertPublishable, EGRESS_HELD_KEY, EGRESS_KEY_CHECK_PATH, holdsKey, KeyCheckUnavailableError, KeyHeldError, loggable, publishedText, redactKeyStream } from "../../agent/participant/model-key.ts";
 import type { RosterEntry } from "../../lib/swarm/credential-file.ts";
 import { renderParticipantServices, viaProxyUrl } from "../../lib/participant-compose.ts";
 
 const KEY = ["sk", "constructed", "Ab3dEf6hIj9kLmNoP"].join("-");
+const MODEL = "deepseek-v4.1-flash";
+const BODY = JSON.stringify({ model: MODEL });
 const OTHER = ["sk", "constructed", "Zz8yXw5vUt2sRqPoN"].join("-");
 
 describe("the text match", () => {
@@ -69,7 +71,7 @@ const start = async (port: number, over: Partial<EgressConfig> = {}) => {
   log.length = 0;
   const p = await createEgressProxy({
     apiOrigin: `http://127.0.0.1:${port}`, inferenceHosts: ["inference.test"], inferenceBasePath: "/zen/v1",
-    seats: { "tok-a": { memberId: "m-a", role: "analyst", modelKey: KEY }, "tok-j": { memberId: "m-j", role: "judge", modelKey: OTHER }, "tok-n": { memberId: "m-n", role: "analyst" } },
+    seats: { "tok-a": { memberId: "m-a", role: "analyst", modelKey: KEY, model: MODEL }, "tok-j": { memberId: "m-j", role: "judge", modelKey: OTHER, model: MODEL }, "tok-n": { memberId: "m-n", role: "analyst", model: MODEL }, "tok-m": { memberId: "m-m", role: "analyst", modelKey: KEY } },
     onLog: (l) => log.push(l), resolveUpstream: (host, pt) => (host === "127.0.0.1" ? { host, port: pt, tls: false } : { host: "127.0.0.1", port, tls: false }), ...over,
   }, 0, "127.0.0.1");
   proxies.push(p);
@@ -78,7 +80,7 @@ const start = async (port: number, over: Partial<EgressConfig> = {}) => {
 const basic = (user: string, secret: string) => `Basic ${Buffer.from(`${user}:${secret}`).toString("base64")}`;
 const asRun = (token = "tok-a", id = "r1") => ({ "proxy-authorization": basic(`run-${id}`, egressRunToken(token, id)) });
 interface Got { status: number; headers: Record<string, unknown>; body: string }
-const call = (p: EgressProxy, path: string, headers: Record<string, string>, o: { method?: string; body?: string } = {}): Promise<Got> => new Promise((resolve, reject) => {
+const call = (p: EgressProxy, path: string, headers: Record<string, string>, o: { method?: string; body?: string | Buffer } = {}): Promise<Got> => new Promise((resolve, reject) => {
   const r = request({ host: "127.0.0.1", port: p.port, method: o.method ?? "POST", path, headers }, (res) => {
     let body = "";
     res.on("data", (c) => (body += c));
@@ -86,7 +88,7 @@ const call = (p: EgressProxy, path: string, headers: Record<string, string>, o: 
     res.on("error", reject);
   });
   r.on("error", reject);
-  r.end(o.body ?? (o.method === "GET" ? undefined : "{}"));
+  r.end(o.body ?? (o.method === "GET" ? undefined : BODY));
 });
 const CHAT = "http://inference.test:443/zen/v1/chat/completions";
 const MESSAGES = "http://inference.test:443/zen/v1/messages";
@@ -115,7 +117,9 @@ describe("the proxy adds the key to a model call", () => {
     expect(got).toHaveLength(2);
     expect(got.join()).not.toContain(KEY);
     for (const [path, method] of [["http://inference.test:443/zen/v1/models", "GET"], [CHAT, "GET"], ["http://inference.test:443/other", "POST"], ["http://inference.test/zen/v1/messages", "POST"]] as const) expect((await call(p, path, asRun(), { method })).status, path).toBe(403);
-    expect((await call(p, CHAT, asRun("tok-n"))).status).toBe(503);
+    expect(await call(p, CHAT, asRun("tok-n"))).toMatchObject({ status: 503, body: '{"error":"the egress proxy holds no model key for this seat"}' });
+    expect(await call(p, CHAT, asRun("tok-m"))).toMatchObject({ status: 503, body: '{"error":"the egress proxy holds no model for this seat"}' });
+    expect(log.slice(-2).map((l) => JSON.parse(l).reason)).toEqual(["the egress proxy holds no model key for this seat", "the egress proxy holds no model for this seat"]);
     expect(got).toHaveLength(2);
   });
 
@@ -148,10 +152,11 @@ describe("the proxy adds the key to a model call", () => {
     expect(urls).toEqual(["/zen/v1/chat/completions"]);
   });
 
-  test("both bodies stream: the upstream sees the first part before the last is sent, and the caller the first answer before the end", async () => {
+  test("the answer streams, and the call is sent only after its body has ended", async () => {
     const steps: string[] = [];
     const p = await start(await upstream((req, res) => {
-      req.on("data", (c: Buffer) => { steps.push(`up ${c}`); });
+      steps.push("asked");
+      req.resume();
       req.on("end", () => { res.write("one\n\n"); setTimeout(() => res.end("two"), 300); });
     }));
     await new Promise<void>((resolve, reject) => {
@@ -160,10 +165,10 @@ describe("the proxy adds the key to a model call", () => {
         res.on("end", () => resolve());
       });
       r.on("error", reject);
-      r.write("first");
-      setTimeout(() => { steps.push("sending last"); r.end("last"); }, 300);
+      r.write(BODY.slice(0, 9));
+      setTimeout(() => { steps.push("sending last"); r.end(BODY.slice(9)); }, 300);
     });
-    expect(steps).toEqual(["up first", "sending last", "up last", "down one", "down two"]);
+    expect(steps).toEqual(["sending last", "asked", "down one", "down two"]);
   });
 
   test("a caller that goes away ends the upstream call, before and after the answer starts", async () => {
@@ -173,7 +178,7 @@ describe("the proxy adds the key to a model call", () => {
       const p = await start(await upstream((_req, res) => { reached += 1; res.on("close", () => (closed += 1)); if (answer) res.write("one\n\n"); }));
       const r = request({ host: "127.0.0.1", port: p.port, method: "POST", path: CHAT, headers: asRun() }, (res) => res.on("error", () => {}));
       r.on("error", () => {});
-      r.end("{}");
+      r.end(BODY);
       while (reached === 0) await Bun.sleep(5);
       await Bun.sleep(50);
       expect(closed).toBe(0);
@@ -192,7 +197,7 @@ describe("the proxy adds the key to a model call", () => {
     const done = new Promise<void>((resolve, reject) => {
       const r = request({ host: "127.0.0.1", port: p.port, method: "POST", path: CHAT, headers: asRun() }, (res) => { res.on("data", (c: Buffer) => (bytes += c.length)); res.on("end", () => resolve()); });
       r.on("error", reject);
-      r.end("{}");
+      r.end(BODY);
     });
     while (bytes === 0) await Bun.sleep(5);
     // A holder that hears nothing for 1 s loses its slot.
@@ -206,6 +211,202 @@ describe("the proxy adds the key to a model call", () => {
     stop = true;
     await done;
   }, 20_000);
+});
+
+describe("a model call names only its seat's own model", () => {
+  /** An upstream that keeps what it was sent. */
+  const recorder = async (on: (req: IncomingMessage, res: ServerResponse) => void = (_q, r) => { r.end("ok"); }) => {
+    const got: { headers: IncomingMessage["headers"]; body: Buffer }[] = [];
+    const port = await upstream((req, res) => {
+      const parts: Buffer[] = [];
+      req.on("data", (c: Buffer) => parts.push(c));
+      req.on("end", () => { got.push({ headers: req.headers, body: Buffer.concat(parts) }); on(req, res); });
+    });
+    return { got, port };
+  };
+  /** A body of exactly `bytes` bytes that names the seat's model and carries text of more than one byte a letter. */
+  const bodyOf = (bytes: number): Buffer => {
+    const head = `{"model":"${MODEL}","note":"d\u00e9j\u00e0 \u6f22\u5b57 \u{1f600}`;
+    return Buffer.from(`${head}${"x".repeat(bytes - Buffer.byteLength(head) - 2)}"}`);
+  };
+  /** Open a call and send `parts` without ending it. */
+  const open = (p: EgressProxy, headers: Record<string, string>, ...parts: (string | Buffer)[]) => {
+    const state: { status: number; body: string } = { status: 0, body: "" };
+    const r = request({ host: "127.0.0.1", port: p.port, method: "POST", path: CHAT, headers }, (res) => { state.status = res.statusCode ?? 0; res.on("data", (c) => (state.body += c)); res.on("error", () => {}); });
+    r.on("error", () => {});
+    for (const part of parts) r.write(part);
+    return { r, state };
+  };
+  const until = async (ok: () => boolean) => { for (let i = 0; i < 400 && !ok(); i += 1) await Bun.sleep(10); expect(ok()).toBe(true); };
+  const FULL = MODEL_BODY_MAX_BYTES;
+  /** Whether the seat has all its bytes free: a body at the limit passes. */
+  const allFree = async (p: EgressProxy, token = "tok-a") => (await call(p, CHAT, asRun(token), { body: bodyOf(FULL) })).status === 200;
+
+  test("another model, none, or one that is no string is refused 403, and a body that is no JSON object 400; nothing is sent, on both paths", async () => {
+    const { got, port } = await recorder();
+    const p = await start(port);
+    const wrong = "constructed-other-model";
+    for (const path of [CHAT, MESSAGES]) {
+      for (const body of [{ model: wrong }, {}, { model: [MODEL] }, { model: null }, { model: 4 }, { model: `${MODEL} ` }, { model: MODEL.toUpperCase() }, { model: `opencode/${MODEL}` }, { nested: { model: MODEL } }]) {
+        expect(await call(p, path, asRun(), { body: JSON.stringify(body) }), JSON.stringify(body)).toMatchObject({ status: 403, body: '{"error":"the model call does not name this seat\'s own model"}' });
+      }
+      for (const body of ["", "constructed-not-json", `${BODY}${BODY}`, `[${BODY}]`, `"${MODEL}"`, "null", "7", Buffer.concat([Buffer.from(`{"model":"${MODEL}","a":"`), Buffer.from([0xff, 0x22, 0x7d])])]) {
+        expect((await call(p, path, asRun(), { body })).status, String(body)).toBe(400);
+      }
+    }
+    // The participant's own calls are under the same rule.
+    expect((await call(p, CHAT, { "proxy-authorization": basic("participant", "tok-a") }, { body: JSON.stringify({ model: wrong }) })).status).toBe(403);
+    expect(got).toHaveLength(0);
+    expect(log.join()).not.toContain(wrong);
+    expect(log.join()).not.toContain("constructed-not-json");
+    expect(log.every((l) => JSON.parse(l).egress === "refuse")).toBe(true);
+    // Control: the seat's own model passes on both paths.
+    for (const path of [CHAT, MESSAGES]) expect((await call(p, path, asRun())).status).toBe(200);
+    expect(got).toHaveLength(2);
+  });
+
+  test("a model named twice never carries another one through, in either order", async () => {
+    const { got, port } = await recorder();
+    const p = await start(port);
+    expect((await call(p, CHAT, asRun(), { body: `{"model":"${MODEL}","model":"other"}` })).status).toBe(403);
+    expect(got).toHaveLength(0);
+    expect((await call(p, CHAT, asRun(), { body: `{"model":"other","m\\u006fdel":"${MODEL}"}` })).status).toBe(200);
+    expect(got.map((g) => String(g.body))).toEqual([BODY]);
+  });
+
+  test("the provider gets one plain JSON body with its own length, whatever the caller said about it", async () => {
+    const { got, port } = await recorder();
+    const p = await start(port);
+    expect((await call(p, CHAT, { ...asRun(), "transfer-encoding": "chunked", "content-type": "application/json; charset=utf-16", "content-encoding": "gzip" }, { body: `{ "model": "${MODEL}", "note": "\u00e9" }` })).status).toBe(200);
+    expect(got).toHaveLength(1);
+    const { headers, body } = got[0]!;
+    expect(String(body)).toBe(`{"model":"${MODEL}","note":"\u00e9"}`);
+    expect([headers["content-length"], headers["transfer-encoding"], headers["content-type"], headers["content-encoding"]]).toEqual([String(body.length), undefined, "application/json", undefined]);
+  });
+
+  test("a body at the limit passes unchanged; one byte more is refused 413, with a length and chunked", async () => {
+    const { got, port } = await recorder();
+    const p = await start(port);
+    const most = bodyOf(FULL);
+    expect(most.length).toBe(FULL);
+    for (const extra of [{ "content-length": String(FULL) }, { "transfer-encoding": "chunked" }] as Record<string, string>[]) expect((await call(p, CHAT, { ...asRun(), ...extra }, { body: most })).status).toBe(200);
+    expect(got.map((g) => g.body.equals(most))).toEqual([true, true]);
+    for (const extra of [{ "content-length": String(FULL + 1) }, { "transfer-encoding": "chunked" }] as Record<string, string>[]) expect((await call(p, CHAT, { ...asRun(), ...extra }, { body: bodyOf(FULL + 1) })).status, JSON.stringify(extra)).toBe(413);
+    // A length over the limit is refused before the body is sent, and a chunked body by its own limit, not the seat's total.
+    const early = open(p, { ...asRun(), "content-length": String(FULL + 1) }, "{");
+    await until(() => early.state.status === 413);
+    early.r.destroy();
+    const chunked = await call(p, CHAT, { ...asRun(), "transfer-encoding": "chunked" }, { body: bodyOf(FULL + 1) });
+    expect(chunked.body).toBe('{"error":"the model call\'s body is too large"}');
+    expect(got).toHaveLength(2);
+    expect(await allFree(p)).toBe(true);
+  }, 30_000);
+
+  test("one seat's open bodies share one limit, its participant's included, and another seat still calls", async () => {
+    const { got, port } = await recorder();
+    const p = await start(port);
+    const half = Buffer.alloc(FULL / 2, " ");
+    const a = open(p, asRun("tok-a", "r1"), half);
+    const b = open(p, { "proxy-authorization": basic("participant", "tok-a") }, half.subarray(1));
+    await Bun.sleep(500);
+    const c = await call(p, CHAT, asRun("tok-a", "r2"), { body: BODY });
+    expect(c).toMatchObject({ status: 413, body: '{"error":"this seat\'s open model calls are too large together"}' });
+    expect(got).toHaveLength(0);
+    expect((await call(p, CHAT, asRun("tok-j"))).status).toBe(200);
+    expect(got).toHaveLength(1);
+    for (const x of [a, b]) x.r.destroy();
+    await Bun.sleep(300);
+    expect(await allFree(p)).toBe(true);
+    expect(got).toHaveLength(2);
+  }, 30_000);
+
+  test("a seat has all its bytes back after a success, a refusal, an upstream error and a caller that leaves", async () => {
+    let drop = false;
+    const { got, port } = await recorder((req, res) => { if (drop) req.socket.destroy(); else res.end("ok"); });
+    const p = await start(port);
+    const large = bodyOf(FULL - 1000);
+    for (let i = 0; i < 2; i += 1) {
+      expect((await call(p, CHAT, asRun(), { body: large })).status).toBe(200);
+      expect((await call(p, CHAT, asRun(), { body: Buffer.from(String(large).replace(MODEL, "other")) })).status).toBe(403);
+      expect((await call(p, CHAT, asRun(), { body: large.subarray(1) })).status).toBe(400);
+      drop = true;
+      expect((await call(p, CHAT, asRun(), { body: large })).status).toBe(502);
+      drop = false;
+      const gone = open(p, asRun(), large);
+      await Bun.sleep(300);
+      gone.r.destroy();
+      await until(() => log.filter((l) => l.includes("the caller left")).length === i + 1);
+    }
+    expect(got).toHaveLength(4);
+    expect(await allFree(p)).toBe(true);
+    // Nor after an upstream that cannot be reached.
+    const dead = await start(1);
+    for (let i = 0; i < 2; i += 1) expect((await call(dead, CHAT, asRun(), { body: large })).status).toBe(502);
+    // And no byte is given back twice: a full seat still takes no more.
+    const held = open(p, asRun(), Buffer.alloc(FULL, " "));
+    await Bun.sleep(400);
+    expect((await call(p, CHAT, asRun("tok-a", "r2"))).status).toBe(413);
+    held.r.destroy();
+    await until(() => log.filter((l) => l.includes("the caller left")).length === 1);
+    // Nor by a call that ends while another is open: 10 MiB stay held, so 10 MiB more do not fit.
+    const part = Buffer.alloc(10 * 1024 * 1024, " ");
+    const other = open(p, asRun(), part);
+    await Bun.sleep(300);
+    expect((await call(p, CHAT, asRun("tok-a", "r2"), { body: bodyOf(5 * 1024 * 1024) })).status).toBe(200);
+    expect((await call(p, CHAT, asRun("tok-a", "r2"), { body: part })).status).toBe(413);
+    other.r.destroy();
+  }, 60_000);
+
+  test("a caller that leaves before its body ends sends nothing, even when what it sent is a whole JSON body", async () => {
+    const { got, port } = await recorder();
+    const p = await start(port);
+    for (const headers of [{ ...asRun(), "transfer-encoding": "chunked" }, { ...asRun(), "content-length": String(BODY.length + 10) }]) {
+      const { r } = open(p, headers as Record<string, string>, BODY);
+      await Bun.sleep(200);
+      r.destroy();
+    }
+    await until(() => log.filter((l) => l.includes("the caller left before its body ended")).length === 2);
+    await Bun.sleep(200);
+    expect(got).toHaveLength(0);
+    expect(log).toHaveLength(2);
+  });
+
+  test("a stalled body is refused 408, and a slow answer is not", async () => {
+    const { got, port } = await recorder((_req, res) => { setTimeout(() => res.end("late"), 1_200); });
+    const p = await start(port, { modelBodyWaitMs: 400 });
+    const { state } = open(p, { ...asRun(), "transfer-encoding": "chunked" }, BODY);
+    await until(() => state.status !== 0);
+    expect(state.status).toBe(408);
+    expect(got).toHaveLength(0);
+    expect(await call(p, CHAT, asRun())).toMatchObject({ status: 200, body: "late" });
+    expect(got).toHaveLength(1);
+  });
+
+  test("slot beats go on while four seats' bodies at the limit are read, and a held slot stays", async () => {
+    const { got, port } = await recorder();
+    const four = Object.fromEntries(["w", "x", "y", "z"].map((n) => [`tok-${n}`, { memberId: `m-${n}`, role: "analyst" as const, modelKey: KEY, model: MODEL }]));
+    const p = await start(port, { slotBeatMs: 50, seats: { ...four, "tok-j": { memberId: "m-j", role: "judge", modelKey: OTHER, model: MODEL } } });
+    const slot = await takeSlot({ url: `http://127.0.0.1:${p.port}`, token: "tok-j", silenceMs: 2_000, maxWaitMs: 5_000 });
+    const answers = await Promise.all(Object.keys(four).map((t) => call(p, CHAT, asRun(t), { body: bodyOf(FULL) })));
+    expect(answers.map((a) => a.status)).toEqual([200, 200, 200, 200]);
+    expect(got).toHaveLength(4);
+    await Bun.sleep(300);
+    expect(slot.signal.aborted).toBe(false);
+    slot.release();
+  }, 30_000);
+
+  test("the proxy's serialization keeps what a client's own JSON.stringify wrote, byte for byte", () => {
+    const value = { model: MODEL, temperature: 0.1, max_tokens: 32000, big: Number.MAX_SAFE_INTEGER, tiny: 1e-7, none: null, "2": "b", "10": "a", text: "\ud83d\ude00 \ud800 \u2028 \u0000 \"", tools: [{ function: { parameters: { properties: { z: {}, a: {} } } } }] };
+    const sent = JSON.stringify(value);
+    const r = checkedModelBody(Buffer.from(sent), MODEL);
+    expect("payload" in r && String(r.payload)).toBe(sent);
+  });
+
+  test("the proxy's env gives each seat its model, and one without a model keeps its other calls", () => {
+    const env = (seat: Record<string, unknown>) => readEgressConfig({ RM_EGRESS_API_ORIGIN: "http://api:8787", RM_EGRESS_SEATS: JSON.stringify({ t: { memberId: "m", role: "analyst", modelKey: KEY, ...seat } }) }).config.seats.t;
+    expect(env({ model: MODEL })).toEqual({ memberId: "m", role: "analyst", modelKey: KEY, model: MODEL });
+    for (const seat of [{}, { model: "" }, { model: " " }, { model: 3 }, { model: null }]) expect(env(seat)).toEqual({ memberId: "m", role: "analyst", modelKey: KEY });
+  });
 });
 
 describe("the publish check", () => {
@@ -288,4 +489,11 @@ test("a rendered house seat holds no model key, and a rotated key changes the pr
   expect(names((_p, t) => t.includes(KEY))).toEqual(holders);
   expect(names((p, t) => b.envFiles[p] !== t)).toEqual(holders);
   expect(JSON.stringify(a.compose)).not.toContain(KEY);
+});
+
+test("the boot gives the proxy each seat's resolved model id, and none for a harness seat with no usable model", () => {
+  const entry = (kind: "agent" | "judge", name: string, model?: string): RosterEntry => ({ kind, name, credential: { memberId: `m-${name}`, publicKeyB64: "p", privateJwk: { kty: "OKP" }, bearer: `bearer-${name}`, modelKey: KEY, persona: name, ...(model === undefined ? {} : { model }) } });
+  const r = renderParticipantServices([entry("agent", "evenfold", "deepseek/v4-flash"), entry("agent", "ballast", "kimi/k3"), entry("judge", "ledgerlaw", "deepseek"), entry("agent", "ironoak"), entry("agent", "hardcap", "nosuch/model")], { instance: "t", envDir: "/env", apiUrl: "http://api:8787", inference: { wireId: "deepseek-v4.1-flash", baseUrl: "https://opencode.ai/zen/v1" }, image: "img" });
+  const seats = JSON.parse(/^RM_EGRESS_SEATS='(.*)'$/m.exec(r.envFiles["/env/t.egress-proxy.env"]!)![1]!) as Record<string, { memberId: string; model?: string }>;
+  expect(Object.fromEntries(Object.values(seats).map((x) => [x.memberId, x.model]))).toEqual({ "m-evenfold": "deepseek-v4.1-flash", "m-ballast": "kimi-k3", "m-ledgerlaw": "deepseek-v4.1-flash", "m-ironoak": undefined, "m-hardcap": undefined });
 });

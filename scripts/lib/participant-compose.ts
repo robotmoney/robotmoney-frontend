@@ -54,7 +54,7 @@ import { loadPersona, runsHarness, type HousePersona } from "../agent/participan
 import { EGRESS_HEALTH_PATH } from "../agent/participant/egress-proxy.ts";
 import { HARNESS_SLOTS, judgeSlotsFor } from "../agent/participant/harness-slot.ts";
 import { RUN_GID_ENV, RUN_UID_ENV, SEAT_RUN_GID, SEAT_RUN_UID } from "../agent/participant/run-as.ts";
-import { AGENT_MODEL_ENV, familyOf, resolveAgentModel } from "./model-registry.ts";
+import { AGENT_MODEL_ENV, familyOf, resolveAgentModel, ZEN_PREFIX } from "./model-registry.ts";
 import { familyRules, SINGLE_ROSTER_RULE } from "./family-rules.ts";
 import { PINNED_JUDGE_MODEL } from "../../backend/src/swarm/judge-model-policy.ts";
 
@@ -369,8 +369,12 @@ export function renderParticipantServices(
   let networks: Record<string, { internal: true }> | undefined;
   if (houseSeats.length > 0) {
     // The one way out for house seats (spec §5.3): a proxy on both networks.
-    const seats: Record<string, { memberId: string; role: "analyst" | "judge"; modelKey: string }> = {};
-    for (const e of houseSeats) seats[egressTokenFor(e)] = { memberId: e.credential.memberId, role: e.kind === "agent" ? "analyst" : "judge", modelKey: e.credential.modelKey };
+    const seats: Record<string, { memberId: string; role: "analyst" | "judge"; modelKey: string; model?: string }> = {};
+    for (const e of houseSeats) {
+      // The one model the proxy lets this seat call, as its harness and one-shots spell it on the wire.
+      const model = modelOfEntry(e, options);
+      seats[egressTokenFor(e)] = { memberId: e.credential.memberId, role: e.kind === "agent" ? "analyst" : "judge", modelKey: e.credential.modelKey, ...(model === null ? {} : { model: model.startsWith(ZEN_PREFIX) ? model.slice(ZEN_PREFIX.length) : model }) };
+    }
     const envFile = join(options.envDir, `${options.instance}.${EGRESS_PROXY_SERVICE}.env`);
     envFiles[envFile] = envFileText({
       RM_EGRESS_PORT: String(EGRESS_PROXY_PORT),
@@ -397,6 +401,20 @@ export function renderParticipantServices(
   return { compose: { services, ...(networks === undefined ? {} : { networks }), }, envFiles, services: index, refused, supportServices };
 }
 
+/** The model a seat's calls name, or null when its entry names none it may run on (its container then refuses at boot). */
+function modelOfEntry(entry: RosterEntry, options: Pick<ParticipantRenderOptions, "inference" | "personaDir">): string | null {
+  if (entry.credential.model !== undefined) {
+    try {
+      return resolveAgentModel({ [AGENT_MODEL_ENV]: entry.credential.model });
+    } catch {
+      return null;
+    }
+  }
+  if (runsHarness(personaOf(entry, options.personaDir))) return null;
+  // No entry model on a one-shot seat: an analyst runs the shared default, a judge the pinned judge model.
+  return entry.kind === "agent" ? options.inference.wireId : PINNED_JUDGE_MODEL;
+}
+
 /** The most house analysts that may run on one model family (D104 item 8). */
 export const MAX_ANALYSTS_PER_FAMILY = 4;
 
@@ -412,24 +430,12 @@ export const MAX_ANALYSTS_PER_FAMILY = 4;
  */
 export function familySpreadRefusals(entries: readonly RosterEntry[], options: Pick<ParticipantRenderOptions, "inference" | "personaDir">): RefusedParticipant[] {
   const spreadOver = entries.filter((e) => isHouseSeat(e) || (e.kind === "judge" && e.name === "themis"));
-  const modelOfEntry = (entry: RosterEntry): string | null => {
-    if (entry.credential.model !== undefined) {
-      try {
-        return resolveAgentModel({ [AGENT_MODEL_ENV]: entry.credential.model });
-      } catch {
-        return null;
-      }
-    }
-    if (runsHarness(personaOf(entry, options.personaDir))) return null;
-    // No entry model on a one-shot seat: an analyst runs the shared default, a judge the pinned judge model.
-    return entry.kind === "agent" ? options.inference.wireId : PINNED_JUDGE_MODEL;
-  };
-  if (familyRules(spreadOver.map(modelOfEntry)) === SINGLE_ROSTER_RULE) return [];
+  if (familyRules(spreadOver.map((e) => modelOfEntry(e, options))) === SINGLE_ROSTER_RULE) return [];
   const byFamily = (kind: ParticipantKind): Map<string, RosterEntry[]> => {
     const groups = new Map<string, RosterEntry[]>();
     for (const e of spreadOver) {
       if (e.kind !== kind) continue;
-      const model = modelOfEntry(e);
+      const model = modelOfEntry(e, options);
       const family = model === null ? null : familyOf(model);
       if (family === null) continue;
       groups.set(family, [...(groups.get(family) ?? []), e]);

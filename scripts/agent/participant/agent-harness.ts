@@ -87,9 +87,12 @@ export function buildHarnessConfig(options: { model: string; baseUrl?: string })
   // Edits and reads stay inside the workspace (OpenCode's cwd). The skills are
   // linked into it, and their mount is read-only underneath.
   permission.external_directory = "deny";
+  const own = model.startsWith(ZEN_PREFIX) ? model : `${ZEN_PREFIX}${model}`;
   return {
     $schema: "https://opencode.ai/config.json",
-    model: model.startsWith(ZEN_PREFIX) ? model : `${ZEN_PREFIX}${model}`,
+    model: own,
+    // Without it OpenCode writes a title on another model of its built-in list, which the egress proxy refuses.
+    small_model: own,
     autoupdate: false,
     share: "disabled",
     permission,

@@ -6,7 +6,7 @@
 // test cannot reach the real hosts).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createServer, request, type Server } from "node:http";
-import { connect } from "node:net";
+import { connect, createServer as createTcpServer } from "node:net";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,7 +48,7 @@ beforeAll(async () => {
   const config: EgressConfig = {
     apiOrigin: `http://127.0.0.1:${apiPort}`,
     inferenceHosts: ["inference.test"],
-    seats: { "tok-a": { memberId: "m-a", role: "analyst", modelKey: MODEL_KEY }, "tok-j": { memberId: "m-j", role: "judge", modelKey: MODEL_KEY } },
+    seats: { "tok-a": { memberId: "m-a", role: "analyst", modelKey: MODEL_KEY, model: "constructed-model" }, "tok-j": { memberId: "m-j", role: "judge", modelKey: MODEL_KEY, model: "constructed-model" } },
     onLog: (line) => proxyLog.push(JSON.parse(line) as Record<string, unknown>),
     resolveUpstream: (host, port) =>
       host === "alfred.stlouisfed.org" || host === "fred.stlouisfed.org" || host === "inference.test" ? { host: "127.0.0.1", port: sourcePort, tls: false } : { host, port, tls: port === 443 },
@@ -260,7 +260,7 @@ describe("a harness run with the egress proxy stopped", () => {
         "#!/bin/sh",
         // The model call, through the proxy the harness handed on: a plain
         // http request to the provider's :443, which the proxy adds the key to.
-        'curl -sf --max-time 5 -d "{}" -x "$HTTP_PROXY" http://inference.test:443/v1/chat/completions >/dev/null || { echo "model unreachable" >&2; exit 1; }',
+        'curl -sf --max-time 5 -d "{\\"model\\":\\"constructed-model\\"}" -x "$HTTP_PROXY" http://inference.test:443/v1/chat/completions >/dev/null || { echo "model unreachable" >&2; exit 1; }',
         `printf '%s\\n' '{"type":"tool_use","part":{"type":"tool","tool":"bash"}}'`,
         `printf '%s' '{"memberId":"m-a","date":"2026-12-17","subjectId":"robotmoney-allocation","stance":"neutral","confidence":0.5,"body":"a take"}' > draft.json`,
         `printf '%s\\n' '{"type":"step_finish","part":{"tokens":{"input":10,"output":5}}}'`,
@@ -356,9 +356,12 @@ describe("the pinned OpenCode with models.dev refused", () => {
   let bin = "";
   let provider: Server;
   let gate: EgressProxy;
+  /** The proxy's one seat of each role, whose model each run sets. */
+  const seat = (role: "analyst" | "judge") => ({ memberId: `m-${role}`, role, modelKey: MODEL_KEY, model: "" });
+  const seats = { "tok-a": seat("analyst"), "tok-j": seat("judge") };
   const asked: { path: string; model: string; tools: number; keys: (string | undefined)[]; body: string }[] = [];
-  /** When set, the first answer is a call of the agent's shell tool with this command. */
-  let command: string | null = null;
+  /** When set, the first answer is this tool call, billed at `promptTokens`. */
+  let firstCall: { name: string; input: Record<string, unknown>; promptTokens?: number } | null = null;
   const log: { egress: string; url: string }[] = [];
 
   /** One streamed answer, in the shape of the endpoint asked: 100 fresh and 900 cached prompt tokens, 50 answered. */
@@ -408,10 +411,12 @@ describe("the pinned OpenCode with models.dev refused", () => {
         const sent = JSON.parse(body) as { model: string; tools?: unknown[] };
         asked.push({ path: req.url ?? "", model: sent.model, tools: sent.tools?.length ?? 0, keys: [req.headers.authorization, req.headers["x-api-key"] as string | undefined], body });
         res2.writeHead(200, { "content-type": "text/event-stream" });
-        if (command !== null && asked.length === 1) {
-          const call = { index: 0, id: "call_1", type: "function", function: { name: "bash", arguments: JSON.stringify({ command, description: "constructed" }) } };
+        // The first request with tools is the agent's own; a title request may come before it.
+        if (firstCall !== null && (sent.tools?.length ?? 0) > 0 && asked.filter((a) => a.tools > 0).length === 1) {
+          const call = { index: 0, id: "call_1", type: "function", function: { name: firstCall.name, arguments: JSON.stringify(firstCall.input) } };
+          const usage = firstCall.promptTokens === undefined ? "" : `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: sent.model, choices: [], usage: { prompt_tokens: firstCall.promptTokens, completion_tokens: 1, total_tokens: firstCall.promptTokens + 1 } })}\n\n`;
           const part = (delta: unknown, finish: string | null) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: sent.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
-          res2.end(`${part({ role: "assistant", tool_calls: [call] }, null)}${part({}, "tool_calls")}data: [DONE]\n\n`);
+          res2.end(`${part({ role: "assistant", tool_calls: [call] }, null)}${part({}, "tool_calls")}${usage}data: [DONE]\n\n`);
           return;
         }
         res2.end(answer(req.url ?? "", sent.model));
@@ -419,7 +424,7 @@ describe("the pinned OpenCode with models.dev refused", () => {
     });
     const port = await listen(provider);
     gate = await createEgressProxy(
-      { apiOrigin: "http://127.0.0.1:1", inferenceHosts: ["inference.test"], seats: { "tok-a": { memberId: "m-a", role: "analyst", modelKey: MODEL_KEY } }, onLog: (line) => log.push(JSON.parse(line)), resolveUpstream: () => ({ host: "127.0.0.1", port, tls: false }) },
+      { apiOrigin: "http://127.0.0.1:1", inferenceHosts: ["inference.test"], seats, onLog: (line) => log.push(JSON.parse(line)), resolveUpstream: () => ({ host: "127.0.0.1", port, tls: false }) },
       0,
       "127.0.0.1",
     );
@@ -430,12 +435,14 @@ describe("the pinned OpenCode with models.dev refused", () => {
     if (box !== "") rmSync(box, { recursive: true, force: true });
   });
 
-  const runModel = async (model: string) => {
+  const runModel = async (model: string, o: { token?: keyof typeof seats; executable?: string } = {}) => {
     asked.length = 0;
     log.length = 0;
+    const token = o.token ?? "tok-a";
+    seats[token].model = model;
     const workspace = mkdtempSync(join(box, "work-"));
-    const via = `http://run-r1:${egressRunToken("tok-a", "r1")}@127.0.0.1:${gate.port}`;
-    return runHarness({ workspace, model, apiKey: EGRESS_HELD_KEY, baseUrl: "http://inference.test:443/v1", prompt: "Say stub.", skillsPath: workspace, skills: [], timeoutMs: 150_000, executable: bin, passEnv: { HTTP_PROXY: via, HTTPS_PROXY: via, http_proxy: via, https_proxy: via } });
+    const via = `http://run-r1:${egressRunToken(token, "r1")}@127.0.0.1:${gate.port}`;
+    return runHarness({ workspace, model, apiKey: EGRESS_HELD_KEY, baseUrl: "http://inference.test:443/v1", prompt: "Say stub.", skillsPath: workspace, skills: [], timeoutMs: 150_000, executable: o.executable ?? bin, passEnv: { HTTP_PROXY: via, HTTPS_PROXY: via, http_proxy: via, https_proxy: via } });
   };
 
   test("every tool-calling member sends its model request, is billed at its declared price with cached tokens once, and installs nothing", async () => {
@@ -455,13 +462,13 @@ describe("the pinned OpenCode with models.dev refused", () => {
   }, 600_000);
 
   test("the agent's shell and workspace hold no model key, while its model call carries it", async () => {
-    command = "env; cat /proc/$PPID/environ | tr '\\0' '\\n'; grep -r '' . 2>/dev/null | head -c 20000; echo shell-ran";
+    firstCall = { name: "bash", input: { command: "env; cat /proc/$PPID/environ | tr '\\0' '\\n'; grep -r '' . 2>/dev/null | head -c 20000; echo shell-ran", description: "constructed" } };
     try {
       const r = await runModel("deepseek-v4.1-flash");
       expect(r.status, r.stderr).toBe("ok");
       expect(r.report.toolCalls).toBe(1);
     } finally {
-      command = null;
+      firstCall = null;
     }
     expect(asked.map((a) => a.keys[0])).toEqual([`Bearer ${MODEL_KEY}`, `Bearer ${MODEL_KEY}`]);
     // The second request carries the shell's output back to the provider.
@@ -469,6 +476,76 @@ describe("the pinned OpenCode with models.dev refused", () => {
     expect(asked[1]!.body).toContain(`OPENCODE_API_KEY=${EGRESS_HELD_KEY}`);
     for (const a of asked) expect(a.body).not.toContain(MODEL_KEY);
     expect(JSON.stringify(log)).not.toContain(MODEL_KEY);
+  }, 200_000);
+
+  // OpenCode makes model calls beside the agent's own turns. The proxy refuses one that names another model, so each must
+  // name the seat's. The wrapper scripts take away one setting of the harness each, so the call it prevents happens.
+  const wrapper = (name: string, lines: string): string => {
+    const path = join(box, name);
+    writeFileSync(path, `#!/bin/bash\n${lines}\nexec '${bin}' "\${args[@]}"\n`, { mode: 0o755 });
+    return path;
+  };
+  const untitled = () => wrapper("untitled", `args=(); skip=0; for a in "$@"; do if [ $skip = 1 ]; then skip=0; elif [ "$a" = --title ]; then skip=1; else args+=("$a"); fi; done`);
+  const withTask = () => wrapper("with-task", `args=("$@"); sed -i 's/"task": "deny"/"task": "allow"/' "$OPENCODE_CONFIG"`);
+  const refusedModelCalls = () => log.filter((l) => l.egress === "refuse" && l.url.includes("inference.test"));
+
+  for (const [role, token] of [["analyst", "tok-a"], ["judge", "tok-j"]] as const) {
+    test(`every call of a run names the seat's model: title, compaction and subagent calls too (${role})`, async () => {
+      const model = "deepseek-v4.1-flash";
+      try {
+        const plain = await runModel(model, { token });
+        expect(plain.status, plain.stderr).toBe("ok");
+        // As the harness starts it, a run asks for no title and has no subagent tool.
+        expect(asked).toHaveLength(1);
+        expect((JSON.parse(asked[0]!.body) as { tools: { function: { name: string } }[] }).tools.map((t) => t.function.name)).not.toContain("task");
+
+        const titled = await runModel(model, { token, executable: untitled() });
+        expect(titled.status, titled.stderr).toBe("ok");
+        expect(asked.map((a) => a.model)).toEqual([model, model]);
+        expect(asked.filter((a) => a.body.includes("Generate a title for this conversation"))).toHaveLength(1);
+        expect(refusedModelCalls()).toEqual([]);
+
+        firstCall = { name: "bash", input: { command: "echo shell-ran", description: "constructed" }, promptTokens: 50_000_000 };
+        const compacted = await runModel(model, { token });
+        expect(compacted.status, compacted.stderr).toBe("ok");
+        const compaction = asked.filter((a) => a.tools === 0);
+        expect(compaction).toHaveLength(1);
+        expect(compaction[0]!.body).toMatch(/summar/i);
+        expect(new Set(asked.map((a) => a.model))).toEqual(new Set([model]));
+        expect(refusedModelCalls()).toEqual([]);
+
+        firstCall = { name: "task", input: { description: "constructed", prompt: "constructed-subagent-prompt", subagent_type: "general" } };
+        const delegated = await runModel(model, { token, executable: withTask() });
+        expect(delegated.status, delegated.stderr).toBe("ok");
+        const child = asked.filter((a) => (JSON.parse(a.body) as { messages: { role: string; content: unknown }[] }).messages.some((m) => m.role === "user" && JSON.stringify(m.content).includes("constructed-subagent-prompt")));
+        expect(child).toHaveLength(1);
+        expect(new Set(asked.map((a) => a.model))).toEqual(new Set([model]));
+        expect(refusedModelCalls()).toEqual([]);
+      } finally {
+        firstCall = null;
+      }
+    }, 600_000);
+  }
+
+  test("the proxy sends the body OpenCode wrote, byte for byte", async () => {
+    const wrote: Buffer[] = [];
+    const tap = createTcpServer((client) => {
+      const up = connect(gate.port, "127.0.0.1");
+      client.on("data", (c: Buffer) => { wrote.push(c); up.write(c); });
+      client.on("end", () => up.end());
+      up.pipe(client);
+      for (const s of [client, up]) s.on("error", () => { client.destroy(); up.destroy(); });
+    });
+    const port = await new Promise<number>((r) => tap.listen(0, "127.0.0.1", () => r((tap.address() as { port: number }).port)));
+    try {
+      const r = await runModel("deepseek-v4.1-flash", { executable: wrapper("tapped", `args=("$@"); for v in HTTP_PROXY HTTPS_PROXY http_proxy https_proxy; do export $v="\${!v/:${gate.port}/:${port}}"; done`) });
+      expect(r.status, r.stderr).toBe("ok");
+    } finally {
+      tap.close();
+    }
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.body.length).toBeGreaterThan(1_000);
+    expect(Buffer.concat(wrote).includes(Buffer.from(asked[0]!.body))).toBe(true);
   }, 200_000);
 
   test("red control: a model neither declared nor built in sends no request and fails the run", async () => {
