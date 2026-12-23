@@ -87,10 +87,11 @@ import { isAbsolute, join } from "node:path";
 import { ROUTES } from "@robotmoney/contract";
 import type { ParticipantConfig, PendingWork } from "./main.ts";
 import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
-import { LOST_SLOT, timeLeftFor, withSlot } from "./harness-slot.ts";
+import { LOST_SLOT, timeLeftFor, MIN_RUN_MS, takeSlot, type Slot } from "./harness-slot.ts";
 import { assertPublishable, loggable, publishedText } from "./model-key.ts";
 import { DEFAULT_PUBLIC_ORIGINS, runFinalGate, type GateContext, type GateResult } from "./final-gate.ts";
 import { ownTake } from "./take-fields.ts";
+import { SECTION_PROBLEMS_FIELD } from "./take-sections.ts";
 import { assertRunCannotWrite, refreshArchive } from "./archive-refresh.ts";
 import { handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
 
@@ -923,6 +924,8 @@ async function attemptTake(
     return report("crashed", null, { reason: `workspace unusable: ${errorText(err)}` });
   }
   let oneShotStatus: OneShotStatus = "crashed";
+  // The seat's harness slot, held from before the first run until the take is done.
+  let slot: Slot | undefined;
   // Set only when signed bytes are on disk and the server has not settled them.
   let keepForResend = false;
   let usage: TakeUsageRecord | undefined;
@@ -944,14 +947,21 @@ async function attemptTake(
     // own run id: the egress proxy keys a run's fetch log by it.
     // A house seat's run holds a harness slot (harness-slot.ts) from before its
     // timer starts until its processes are gone, so waiting costs no take time.
+    // It keeps that slot until the take is done: the gate and its retry need no second wait.
     const closesMs = Date.parse(work.windowClosesAt ?? "");
-    const attempt = (refusal?: string) => withSlot(config.harness ? config.egress : undefined, {
-      ...(Number.isFinite(closesMs) ? { maxWaitMs: closesMs - Date.now() } : {}),
-      onWait: () => console.log(`[participant] ${config.name}: waiting for a harness slot for ${work.sessionId}`),
-    }, (signal) => runOnce(signal, refusal));
-    const runOnce = async (signal: AbortSignal | undefined, refusal?: string): Promise<{ oneShot: OneShotResult; usage: TakeUsageRecord | undefined }> => {
+    if (config.harness && config.egress !== undefined) {
+      slot = await takeSlot({
+        ...config.egress,
+        ...(Number.isFinite(closesMs) ? { maxWaitMs: closesMs - Date.now() } : {}),
+        onWait: () => console.log(`[participant] ${config.name}: waiting for a harness slot for ${work.sessionId}`),
+      });
+    }
+    const signal = slot?.signal;
+    // One deadline for the whole take, set when its first run starts: the epoch pays for two runs (twin-accelerate.ts).
+    const takeEndsMs = Date.now() + 2 * config.takeTimeoutMs;
+    const attempt = async (refusal?: string): Promise<{ oneShot: OneShotResult; usage: TakeUsageRecord | undefined }> => {
       const runId = randomUUID().replace(/-/g, "").slice(0, 24);
-      const timeoutMs = config.harness ? timeLeftFor(config.takeTimeoutMs, closesMs) : config.takeTimeoutMs;
+      const timeoutMs = config.harness ? timeLeftFor(runTimeLeft(config.takeTimeoutMs, takeEndsMs), closesMs) : config.takeTimeoutMs;
       if (config.runAs !== undefined) handOverWorkspace(workspace.path, config.runAs);
       let oneShot: OneShotResult;
       try {
@@ -995,7 +1005,8 @@ async function attemptTake(
       let result = gateOf(parsed, usage?.fetchLog ?? []);
       let retried = false;
       let firstRefusal: string | undefined;
-      if (!result.ok) {
+      // Sections that are not right had their one rewrite inside the run (agent-harness.ts): such a take gets no second run.
+      if (!result.ok && parsed[SECTION_PROBLEMS_FIELD] === undefined) {
         // ONE retry carrying the refusal text, in an EMPTY workspace. A draft left there would be read as
         // the agent's answer, and the first run's links stopped the second before its first model call (issue 1974).
         retried = true;
@@ -1011,9 +1022,9 @@ async function attemptTake(
         result = gateOf(parsed2, usage?.fetchLog ?? []);
       }
       if (!result.ok) {
-        // A second failure files nothing and the seat is absent: no templated or fallback take (D53).
-        usage = { ...(usage ?? {}), gate: { result: result.refusal!.slice(0, 3_900), retry: true } };
-        return report("ok", null, withUsage({ reason: `${result.refusal} (the second refusal: nothing is filed)` }));
+        // A last failure files nothing and the seat is absent: no templated or fallback take (D53).
+        usage = { ...(usage ?? {}), gate: { result: result.refusal!.slice(0, 3_900), retry: retried } };
+        return report("ok", null, withUsage({ reason: `${result.refusal} (${retried ? "the second refusal" : "sections get no second run"}: nothing is filed)` }));
       }
       // What the gate learned rides the unsigned usage record; the signed draft carries no optimizer parameter.
       const key = (result.signed.optimizer as { key: string }).key;
@@ -1054,6 +1065,7 @@ async function attemptTake(
     }
     return report(oneShotStatus, null, { reason: errorText(err), ...spent });
   } finally {
+    slot?.release();
     // Settled takes leave nothing behind. An unconfirmed signed submission
     // stays, because it is resent as it is.
     if (!keepForResend) disposeQuietly(workspace);
@@ -1192,6 +1204,13 @@ export function oneShotEnv(
     RM_SESSION_DATE: work.date,
     RM_WORKSPACE: workspace.path,
   };
+}
+
+/** PURE. A run's timeout inside the take's own deadline. Throws when too little of it is left for a useful run. */
+export function runTimeLeft(timeoutMs: number, takeEndsMs: number, now: number = Date.now()): number {
+  const left = takeEndsMs - now;
+  if (left < Math.min(MIN_RUN_MS, timeoutMs / 2)) throw new Error(`too_late: ${Math.max(0, Math.round(left / 1000))} s are left of this take's time, too few for a useful run; the run did not start`);
+  return Math.min(timeoutMs, left);
 }
 
 /** The env name the final gate's refusal text reaches the retry run under (issue 1914). */

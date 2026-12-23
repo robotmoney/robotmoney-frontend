@@ -3,7 +3,7 @@
 // died on the first one's links before it called a model.
 import { afterEach, expect, test } from "bun:test";
 import { runTake } from "../../agent/participant/take-runner.ts";
-import { api, cleanup, events, goodDraft, houseConfig, stubOpenCode, work, writes } from "../support/house-harness.ts";
+import { api, authors, cleanup, events, goodDraft, houseConfig, stubOpenCode, work } from "../support/house-harness.ts";
 
 afterEach(cleanup);
 
@@ -11,8 +11,8 @@ test("a refused first draft: the retry starts in an empty workspace, is told why
   const a = api();
   const { bin, calls } = stubOpenCode([
     // The first run leaves what a run can leave: its own config, a plugin, a locked file and notes.
-    `${writes("draft.json", { ...goodDraft(), limitPp: 40 })}\nmkdir -p .opencode/plugin notes; echo x > .opencode/plugin/p.ts; echo '{}' > opencode.json; echo n > notes/n; chmod 400 notes/n\n${events()}`,
-    `ls -A | sort | tr '\\n' ' ' >&2; [ -e opencode.json ] || [ -e notes ] || [ -e draft.json ] || [ -e .opencode/plugin ] && exit 9\n${writes("draft.json", goodDraft())}\n${events()}`,
+    `${authors({ ...goodDraft(), limitPp: 40 })}\nmkdir -p .opencode/plugin notes; echo x > .opencode/plugin/p.ts; echo '{}' > opencode.json; echo n > notes/n; chmod 400 notes/n`,
+    `ls -A | sort | tr '\\n' ' ' >&2; [ -e opencode.json ] || [ -e notes ] || [ -e draft.json ] || [ -e sections ] || [ -e .opencode/plugin ] && exit 9\n${authors(goodDraft())}`,
   ]);
   const out = await runTake(houseConfig(bin), work);
   expect(out.reason).toBeUndefined();
@@ -25,7 +25,7 @@ test("a refused first draft: the retry starts in an empty workspace, is told why
 
 test("the retry cannot pass on the refused draft: a second run that writes none files nothing", async () => {
   const a = api();
-  const { bin, calls } = stubOpenCode([`${writes("draft.json", { ...goodDraft(), limitPp: 40 })}\n${events()}`, events()]);
+  const { bin, calls } = stubOpenCode([authors({ ...goodDraft(), limitPp: 40 }), events()]);
   const out = await runTake(houseConfig(bin), work);
   expect(out.submission).toBeNull();
   expect(out.reason).toContain("printed no draft");

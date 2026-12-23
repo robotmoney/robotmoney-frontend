@@ -1,7 +1,7 @@
 // THE FINAL GATE (house swarm seats spec §9; D104 items 3 and 9; issue 1914).
 //
 // The runner, not the agent, checks the agent's draft before the participant
-// signs it. A draft that fails any of the twelve checks is not submitted: the
+// signs it. A draft that fails any of the thirteen checks is not submitted: the
 // agent gets ONE retry carrying the refusal text, and a second failure files
 // nothing and leaves the seat absent. No templated or fallback take is ever
 // submitted in its place (D53).
@@ -23,7 +23,8 @@
 //      the trim as the API measures it), and there is one;
 //   10. the stance is one of the contract's;
 //   11. the confidence is a number from 0 to 1;
-//   12. the draft carries no field the API would refuse.
+//   12. the draft carries no field the API would refuse;
+//   13. the text is the ten sections in order, each within its budget (take-sections.ts).
 //
 // A persona's machine rules (issue 1917) add to checks 2 and 4: a sleeve held at
 // or above a floor, and the optimizer parameters a draft must state.
@@ -36,6 +37,7 @@ import { STANCES, TAKE_BODY_MAX_CHARS,
   isHttpsUrl, takeProfileRefusal, takeViewOf, takeViewRefusal, TAKE_VIEW_RISK_ON_SHARE,
 } from "@robotmoney/contract";
 import { MODEL_FIELDS, RUNNER_FIELDS } from "./take-fields.ts";
+import { bodyProblems, SECTION_PROBLEMS_FIELD } from "./take-sections.ts";
 import {
   checkOptimizerParams, optimizerMix, solveInputOf, solveOptimizer, WEIGHTING_RULE_KEYS, type OptimizerParams, type WeightingRuleKey,
 } from "../../../packages/analyst-sdk/src/allocate/weighting-rules.ts";
@@ -56,7 +58,7 @@ export const OPTIMIZER_PARAMS_FIELD = "optimizerParams";
 
 /** Each check's number and name, as the refusal text and the usage record spell them. */
 export const GATE_CHECKS = [
-  "weights_sum", "weights_sleeves", "risk_on_share", "optimizer", "limit_pp", "gap", "view_fields", "citations", "body", "stance", "confidence", "fields",
+  "weights_sum", "weights_sleeves", "risk_on_share", "optimizer", "limit_pp", "gap", "view_fields", "citations", "body", "stance", "confidence", "fields", "sections",
 ] as const;
 export type GateCheckName = (typeof GATE_CHECKS)[number];
 
@@ -79,7 +81,7 @@ export interface GateContext {
 }
 
 export interface GateCheck {
-  /** 1 to 12. */
+  /** 1 to 13. */
   n: number;
   name: GateCheckName;
   ok: boolean;
@@ -179,7 +181,7 @@ export function signedDraftOf(draft: Record<string, unknown>): Record<string, un
 }
 
 /**
- * Run the twelve checks. Never throws on a bad draft: every problem is a failing
+ * Run the thirteen checks. Never throws on a bad draft: every problem is a failing
  * check with its reason, so the refusal text names all of them at once.
  */
 export function runFinalGate(draft: Record<string, unknown>, ctx: GateContext): GateResult {
@@ -311,10 +313,16 @@ export function runFinalGate(draft: Record<string, unknown>, ctx: GateContext): 
     }
   }
 
+  // 13: the sections. The harness joins no text when one of them is not right, so it states why instead.
+  const stated = draft[SECTION_PROBLEMS_FIELD];
+  if (stated !== undefined) fail("sections", Array.isArray(stated) ? stated.map(String).join("; ") : `${SECTION_PROBLEMS_FIELD} is the runner's own field`);
+
   // 9 to 12: what the API would refuse or could not store.
   const text = typeof draft.body === "string" ? draft.body.trim() : "";
-  if (text === "") fail("body", "the draft carries no text");
+  if (text === "" && stated === undefined) fail("body", "the draft carries no text");
   else if (text.length > TAKE_BODY_MAX_CHARS) fail("body", `the text is ${text.length} characters; the limit is ${TAKE_BODY_MAX_CHARS}`);
+  const misshapen = text === "" ? [] : bodyProblems(text);
+  if (misshapen.length > 0) fail("sections", misshapen.join("; "));
   const said = (v: unknown): string => (JSON.stringify(v) ?? "missing").slice(0, 60);
   if (typeof draft.stance !== "string" || !(STANCES as readonly string[]).includes(draft.stance.trim())) {
     fail("stance", `stance is ${said(draft.stance)}; it must be one of ${STANCES.join(", ")}`);
@@ -322,7 +330,7 @@ export function runFinalGate(draft: Record<string, unknown>, ctx: GateContext): 
   if (!isNum(draft.confidence) || draft.confidence < 0 || draft.confidence > 1) {
     fail("confidence", `confidence is ${said(draft.confidence)}; it must be a number from 0 to 1`);
   }
-  const unknown = Object.keys(draft).filter((k) => k !== OPTIMIZER_PARAMS_FIELD && !MODEL_FIELDS.includes(k) && !RUNNER_FIELDS.includes(k));
+  const unknown = Object.keys(draft).filter((k) => k !== OPTIMIZER_PARAMS_FIELD && k !== SECTION_PROBLEMS_FIELD && !MODEL_FIELDS.includes(k) && !RUNNER_FIELDS.includes(k));
   if (unknown.length > 0) fail("fields", `the draft carries fields no take has: ${unknown.slice(0, 10).map((k) => k.slice(0, 40)).join(", ")}`);
 
   const failing = checks.filter((c) => !c.ok);

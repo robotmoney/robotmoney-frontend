@@ -27,6 +27,7 @@ import { pollForWork, type ParticipantConfig, type PendingWork } from "../../scr
 import { RECHECK_UNAVAILABLE, runTake } from "../../scripts/agent/participant/take-runner.ts";
 import { runHarness } from "../../scripts/agent/participant/agent-harness.ts";
 import { judgeOne, judgePromptHash, readPendingFrames, type JudgeClientConfig, type PendingJudging } from "../../scripts/agent/participant/judge-client.ts";
+import { joinSections, TAKE_SECTIONS } from "../../scripts/agent/participant/take-sections.ts";
 import { loadPersona } from "../../scripts/agent/participant/personas.ts";
 import { useCleanDatabasePerTest } from "./support/clean-db.ts";
 import { requestJudgingFor, STUB_JUDGE_MODEL } from "./support/stub-judge.ts";
@@ -203,8 +204,10 @@ test("a house take on a session bound to no report is accepted and names none", 
 test("a house take just under the text limit is stored in full", async () => {
   const s = await openedForHouseSeat(true);
   const draft = meant(s.config, s.work) as Record<string, any>;
-  const text = `${draft.body}\n\n`.padEnd(TAKE_BODY_MAX_CHARS - 2, "More of the same view. ") + ".";
-  expect(text.length).toBe(TAKE_BODY_MAX_CHARS - 1);
+  // Ten full sections: the longest text a house seat can file.
+  const text = joinSections(TAKE_SECTIONS.map((x) => `${x.heading}\n`.padEnd(x.max - 1, "The same view. ") + "."));
+  expect(text.length).toBe(9_668);
+  expect(text.length).toBeLessThan(TAKE_BODY_MAX_CHARS);
   const out = await take(s.config, s.work, { ...draft, body: text });
   expect(out.reason).toBeUndefined();
   expect(out.submission).toBe("submitted");

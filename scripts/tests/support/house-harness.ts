@@ -9,6 +9,7 @@ import { ROUTES } from "@robotmoney/contract";
 import { HARNESS_SKILLS } from "../../agent/participant/agent-harness.ts";
 import type { ParticipantConfig, PendingWork } from "../../agent/participant/main.ts";
 import { loadPersona } from "../../agent/participant/personas.ts";
+import { TAKE_SECTIONS } from "../../agent/participant/take-sections.ts";
 
 const ROOT = join(import.meta.dir, "..", "..", "..");
 const realFetch = globalThis.fetch;
@@ -25,8 +26,8 @@ export const dir = (): string => {
 
 export const work: PendingWork = { sessionId: "11111111-1111-4111-8111-111111111111", subjectId: "robotmoney-allocation", date: "2026-12-22" };
 const FIXTURE = JSON.parse(readFileSync(join(ROOT, "scripts/tests/fixtures/house-take/constructed-draft.json"), "utf8")) as { draft: Record<string, any> };
-/** A draft that passes the gate, as the constructed fixture states it. */
-export const goodDraft = (): Record<string, any> => ({ ...structuredClone(FIXTURE.draft), findings: [] });
+/** A draft that passes the gate once its sections are joined to it: draft.json carries no text. */
+export const goodDraft = (): Record<string, any> => ({ ...structuredClone(FIXTURE.draft), body: undefined, findings: [] });
 
 /** The API a take needs. What it was sent is recorded; every other fetch (the proxy's control paths) is real. */
 export function api() {
@@ -91,5 +92,16 @@ export function houseConfig(bin: string, over: Partial<ParticipantConfig> = {}):
     ...over,
   };
 }
+/** The ten section files as a run writes them, from the constructed draft's own text; `over` replaces some, null leaves one out. */
+export function sectionFiles(over: Record<string, string | null> = {}): Record<string, string> {
+  const parts = (FIXTURE.draft.body as string).split(/^(?=## )/m);
+  return Object.fromEntries(TAKE_SECTIONS.map((s, i) => [s.file, over[s.file] === undefined ? parts[i]! : over[s.file]]).filter(([, t]) => t !== null)) as Record<string, string>;
+}
+/** The text the constructed sections join to. */
+export const joined = (files = sectionFiles()): string => TAKE_SECTIONS.map((s) => files[s.file]!.trim()).join("\n\n");
+/** Shell of a run that writes its draft, then its sections, and prints its events. */
+export const authors = (draft: unknown, files = sectionFiles(), tokens = 1_000): string => [
+  writes("draft.json", draft), "mkdir -p sections", ...Object.entries(files).map(([f, t]) => writes(`sections/${f}`, t)), events(tokens),
+].join("\n");
 /** Shell that writes `value` as JSON to `./<file>`. */
 export const writes = (file: string, value: unknown): string => `cat > '${file}' <<'STUB_EOF'\n${typeof value === "string" ? value : JSON.stringify(value)}\nSTUB_EOF`;

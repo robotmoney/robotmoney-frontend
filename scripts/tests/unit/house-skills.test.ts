@@ -12,6 +12,7 @@ import { loadPersona } from "../../agent/participant/personas.ts";
 import { RECHECK_UNAVAILABLE } from "../../agent/participant/take-runner.ts";
 import { SDK_SOURCE_HOSTS } from "../../agent/participant/egress-proxy.ts";
 import { DEFAULT_PUBLIC_ORIGINS } from "../../agent/participant/final-gate.ts";
+import { TAKE_SECTIONS } from "../../agent/participant/take-sections.ts";
 import { JUDGE_SCORES_REQUIRED_FROM, MECHANICAL_FLAGS, SOUNDNESS_CAP, SOUNDNESS_FIGURE_NAMES } from "../../../backend/src/swarm/judge.ts";
 
 const repoRoot = join(import.meta.dir, "../../..");
@@ -161,7 +162,17 @@ describe("the house analyst skills name only what exists (issue 1914)", () => {
     for (const r of ["agree", "differ", "not_rechecked"]) expect(text).toContain(r);
   });
 
-  test("the session skill teaches the eleven steps' headings and the twelve gate checks", () => {
+  test("the session skill's table is the sections' own: file, heading, target and limit, in order (issue 1974)", () => {
+    const n = (v: number) => v.toLocaleString("en-US");
+    const rows = SKILLS["house-analyst-session"].split("\n").filter((l) => l.startsWith("| `") && l.includes(".txt"));
+    expect(rows).toEqual(TAKE_SECTIONS.map((s) => `| \`${s.file}\` | \`${s.heading}\` | ${n(s.target)} | ${n(s.max)} |`));
+    // The harness's own prompt names the same files and limits, and no other form of them.
+    const prompt = harnessTakePrompt(loadPersona("athena"), { memberId: "m", sessionId: "s", subjectId: "x", date: "2026-12-23" });
+    for (const s of TAKE_SECTIONS) expect(prompt).toContain(`${s.file} ${s.max}`);
+    for (const text of [prompt, SKILLS["house-analyst-session"]]) expect(text.replace(/\s+/g, " ")).toMatch(/two sections in one response/);
+  });
+
+  test("the session skill teaches the eleven steps' headings and the thirteen gate checks", () => {
     const text = SKILLS["house-analyst-session"];
     for (const h of ["## Inputs", "## Research", "## Regime recheck", "## Reasoning", "## Settings update", "## Optimizer choice", "## Reference", "## Veering", "## Limit", "## Challenge"]) expect(text).toContain(h);
     for (const f of ["riskBudget", "ruleFollowing", "classMultipliers", "settingsChanges", "recheck", "optimizerParams", "limitPp", "reasoningWeights"]) expect(text).toContain(f);

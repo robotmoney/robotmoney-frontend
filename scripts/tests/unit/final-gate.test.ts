@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { takeViewOf } from "@robotmoney/contract";
 import { SDK_SOURCE_HOSTS } from "../../agent/participant/egress-proxy.ts";
 import { STANCES, TAKE_BODY_MAX_CHARS } from "@robotmoney/contract";
+import { TAKE_SECTIONS } from "../../agent/participant/take-sections.ts";
 import { validateSigningDraft, validateSubmission } from "../../../backend/src/api/validation.ts";
 import { citationFetched, GATE_CHECKS, runFinalGate, signedDraftOf, type GateCheckName, type GateContext } from "../../agent/participant/final-gate.ts";
 
@@ -31,9 +32,9 @@ const base = (): Record<string, any> => structuredClone(FIXTURE.draft);
 const failing = (draft: Record<string, unknown>, c = ctx()) => runFinalGate(draft, c).checks.filter((x) => !x.ok).map((x) => x.name);
 
 describe("the final gate", () => {
-  test("the constructed draft passes all twelve checks", () => {
+  test("the constructed draft passes all thirteen checks", () => {
     const r = runFinalGate(base(), ctx());
-    expect(r.checks.length).toBe(12);
+    expect(r.checks.length).toBe(13);
     expect(r.refusal).toBeNull();
     expect(r.ok).toBe(true);
   });
@@ -73,7 +74,7 @@ describe("the final gate", () => {
   }
 
   test("every check name is spelled once", () => {
-    expect(new Set(GATE_CHECKS).size).toBe(12);
+    expect(new Set(GATE_CHECKS).size).toBe(13);
   });
 
   // The gate refuses what the API would refuse, or would store as no text at all (issue 1974).
@@ -96,7 +97,8 @@ describe("the final gate", () => {
   ] as const) {
     test(`check body: ${label}: ${kept === longest ? "passes" : "refused"}`, () => {
       expect(keptByApi(body)).toEqual([kept, kept]);
-      expect(failing({ ...base(), body })).toEqual(kept === longest ? [] : ["body"]);
+      // A text with no sections fails check 13 too, whatever its length.
+      expect(failing({ ...base(), body }).filter((n) => n !== "sections")).toEqual(kept === longest ? [] : ["body"]);
     });
   }
 
@@ -104,6 +106,20 @@ describe("the final gate", () => {
     const r = runFinalGate({ ...base(), body: `  ${longest}abc`, limitPp: 40 }, ctx());
     expect(r.refusal).toContain(`check 9 (body): the text is ${TAKE_BODY_MAX_CHARS + 3} characters; the limit is ${TAKE_BODY_MAX_CHARS}`);
     expect(r.refusal).toContain("check 5 (limit_pp)");
+  });
+
+  test("check sections: a text that is not the ten sections in order and in budget is refused, and so is a stated problem", () => {
+    const of = (body: string) => { const r = runFinalGate({ ...base(), body }, ctx()); return [r.checks.filter((c) => !c.ok).map((c) => c.name), r.refusal ?? ""] as const; };
+    const body = base().body as string;
+    const limit = TAKE_SECTIONS.find((s) => s.heading === "## Limit")!;
+    expect(of(body)).toEqual([[], ""]);
+    const long = of(body.replace("10 pp, inside 50 pp.", "x".repeat(300)));
+    expect(long[0]).toEqual(["sections"]);
+    expect(long[1]).toContain(`check 13 (sections): ## Limit is 309 characters; its limit is ${limit.max}, heading included`);
+    for (const bad of [body.replace("## Limit\n", ""), `Preface.\n${body}`, `${body}\n## Limit\nagain`, body.replace("## Inputs", "## Challenge")]) expect(of(bad)[0]).toEqual(["sections"]);
+    const stated = runFinalGate({ ...base(), body: undefined, sectionProblems: ["## Limit (09-limit.txt) is missing"] }, ctx());
+    expect(stated.checks.filter((c) => !c.ok).map((c) => c.name)).toEqual(["sections"]);
+    expect(stated.refusal).toContain("## Limit (09-limit.txt) is missing");
   });
 
   test("checks stance and confidence: refused exactly when the API refuses them", () => {
@@ -171,7 +187,7 @@ describe("the final gate", () => {
       d.findings[0].citations = [forms[0]!];
       const r = runFinalGate(d, c);
       expect(r.checks.filter((x) => !x.ok)).toEqual([]);
-      expect(r.checks.length).toBe(12);
+      expect(r.checks.length).toBe(13);
       expect(r.ok).toBe(true);
       d.findings[0].citations = [`https://${host}/v8/finance/chart/GC=F`];
       expect(failing(d, c)).toEqual(["citations"]);

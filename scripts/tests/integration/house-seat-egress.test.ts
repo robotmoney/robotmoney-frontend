@@ -16,6 +16,7 @@ import { harnessModels, MODEL_FAMILIES } from "../../lib/model-registry.ts";
 import { EGRESS_HELD_KEY } from "../../agent/participant/model-key.ts";
 import type { ParticipantConfig, PendingWork } from "../../agent/participant/main.ts";
 import { runTake } from "../../agent/participant/take-runner.ts";
+import { TAKE_SECTIONS } from "../../agent/participant/take-sections.ts";
 
 /** Constructed here: no real key is in this file. */
 const MODEL_KEY = ["sk", "constructed", "Qw7eRt2yUi9oPa4sD"].join("-");
@@ -262,7 +263,9 @@ describe("a harness run with the egress proxy stopped", () => {
         // http request to the provider's :443, which the proxy adds the key to.
         'curl -sf --max-time 5 -d "{\\"model\\":\\"constructed-model\\"}" -x "$HTTP_PROXY" http://inference.test:443/v1/chat/completions >/dev/null || { echo "model unreachable" >&2; exit 1; }',
         `printf '%s\\n' '{"type":"tool_use","part":{"type":"tool","tool":"bash"}}'`,
-        `printf '%s' '{"memberId":"m-a","date":"2026-12-17","subjectId":"robotmoney-allocation","stance":"neutral","confidence":0.5,"body":"a take"}' > draft.json`,
+        `printf '%s' '{"memberId":"m-a","date":"2026-12-17","subjectId":"robotmoney-allocation","stance":"neutral","confidence":0.5}' > draft.json`,
+        "mkdir -p sections",
+        ...TAKE_SECTIONS.map((s) => `echo 'A constructed line.' > sections/${s.file}`),
         `printf '%s\\n' '{"type":"step_finish","part":{"tokens":{"input":10,"output":5}}}'`,
         "",
       ].join("\n"),
@@ -447,14 +450,14 @@ describe("the pinned OpenCode with models.dev refused", () => {
     if (box !== "") rmSync(box, { recursive: true, force: true });
   });
 
-  const runModel = async (model: string, o: { token?: keyof typeof seats; executable?: string } = {}) => {
+  const runModel = async (model: string, o: { token?: keyof typeof seats; executable?: string; workspace?: string; resumeSession?: string; prompt?: string } = {}) => {
     asked.length = 0;
     log.length = 0;
     const token = o.token ?? "tok-a";
     seats[token].model = model;
-    const workspace = mkdtempSync(join(box, "work-"));
+    const workspace = o.workspace ?? mkdtempSync(join(box, "work-"));
     const via = `http://run-r1:${egressRunToken(token, "r1")}@127.0.0.1:${gate.port}`;
-    return runHarness({ workspace, model, apiKey: EGRESS_HELD_KEY, baseUrl: "http://inference.test:443/v1", prompt: "Say stub.", skillsPath: workspace, skills: [], timeoutMs: 150_000, executable: o.executable ?? bin, passEnv: { HTTP_PROXY: via, HTTPS_PROXY: via, http_proxy: via, https_proxy: via } });
+    return runHarness({ workspace, model, apiKey: EGRESS_HELD_KEY, baseUrl: "http://inference.test:443/v1", prompt: o.prompt ?? "Say stub.", ...(o.resumeSession === undefined ? {} : { resumeSession: o.resumeSession }), skillsPath: workspace, skills: [], timeoutMs: 150_000, executable: o.executable ?? bin, passEnv: { HTTP_PROXY: via, HTTPS_PROXY: via, http_proxy: via, https_proxy: via } });
   };
 
   test("every tool-calling member sends its model request, is billed at its declared price with cached tokens once, and installs nothing", async () => {
@@ -537,6 +540,37 @@ describe("the pinned OpenCode with models.dev refused", () => {
         firstCall = null;
       }
     }, 600_000);
+  }
+
+  for (const model of MODELS) {
+    test(`a resumed session sends the same conversation with the new prompt at its end, on the seat's model, and bills only its own steps (${model})`, async () => {
+      const workspace = mkdtempSync(join(box, "resumed-"));
+      type Sent = { messages: { role: string; content: unknown }[]; [k: string]: unknown };
+      firstCall = { name: "bash", input: { command: "echo shell-ran", description: "constructed" } };
+      let before: Sent;
+      let first: Awaited<ReturnType<typeof runModel>>;
+      try {
+        first = await runModel(model, { workspace });
+        before = JSON.parse(asked.at(-1)!.body) as Sent;
+      } finally {
+        firstCall = null;
+      }
+      expect(first.status, first.stderr).toBe("ok");
+      const second = await runModel(model, { workspace, resumeSession: first.report.sessionId!, prompt: "constructed-rewrite-prompt" });
+      expect(second.status, second.stderr).toBe("ok");
+      expect(asked).toHaveLength(1);
+      expect(asked[0]!.model).toBe(model);
+      expect(refusedModelCalls()).toEqual([]);
+      expect(second.report).toMatchObject({ steps: 1, toolCalls: 0, totalTokens: 1050, sessionId: first.report.sessionId });
+      // The prefix a provider can serve from its cache. The Anthropic wire moves its cache marks, which are no content.
+      const plain = (v: unknown): unknown => JSON.parse(JSON.stringify(v, (k, x) => (k === "cache_control" ? undefined : x)));
+      const after = JSON.parse(asked[0]!.body) as Sent;
+      const { messages: a, ...restBefore } = before;
+      const { messages: b, ...restAfter } = after;
+      expect(plain(restAfter)).toEqual(plain(restBefore));
+      expect(plain(b.slice(0, a.length))).toEqual(plain(a));
+      expect(JSON.stringify(b.at(-1))).toContain("constructed-rewrite-prompt");
+    }, 200_000);
   }
 
   test("the proxy sends the body OpenCode wrote, byte for byte", async () => {

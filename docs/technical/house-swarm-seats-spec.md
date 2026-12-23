@@ -297,7 +297,7 @@ source URL.
 
 ## 7. The analyst session
 
-Each step writes a named part of the take body, the evidence judges read.
+Each step has a named section of the take's text, the evidence judges read.
 
 1. **Inputs.** The brief; the full regime snapshot with every indicator; the
    `/optimizers` table of each optimizer's mix by state and its figures; the last
@@ -334,8 +334,8 @@ Each step writes a named part of the take body, the evidence judges read.
    here. The pull-back is linear, so it is the same either way.
 10. **Challenge.** Its challenge job (§3), applied to the last published
     session's takes, as a finding or a sentence.
-11. **File.** It prints one draft: weights, stance, confidence, body and the
-    five view fields.
+11. **File.** It writes one draft (weights, stance, confidence, the five view
+    fields, the profile), then the text, one section file at a time (§9).
 
 **Mapping to the take.** The five view fields (`TAKE_VIEW_FIELDS`,
 `contract/src/swarm.js:97`; required for the model portfolio once
@@ -390,8 +390,8 @@ served run can check the regime (skill `regime-recheck`):
 ## 9. The final gate
 
 The runner, not the agent, checks the draft. A failing draft is not
-submitted. The seat retries once with the refusal text. Otherwise it is
-absent.
+submitted. The seat retries once with the refusal text, in an empty workspace.
+Otherwise it is absent.
 
 1. The weights sum to 1.
 2. The weights name the four canonical sleeves.
@@ -418,13 +418,32 @@ absent.
 10. The stance is one of `STANCES`.
 11. The confidence is a number from 0 to 1.
 12. No top-level field is one the API refuses.
+13. The text is the ten sections in order, each within its budget
+    (`TAKE_SECTIONS`, `take-sections.ts`).
+
+**The text is written in sections.** The agent writes `draft.json` without a
+text, then one file per section in `./sections/`. It is asked for one write call
+per response, so that each section is its own inference request. Nothing
+enforces that: a model may write several in one response, and the budgets hold
+either way. After the run the harness reads the ten files, checks each budget and
+joins them. It never cuts a text. Sections that are missing, empty, unreadable
+or over budget are rewritten once, together, by one more OpenCode run in the same
+session. That run names only those sections, and changes neither the draft nor
+the other sections. A section still wrong then ends the take, with no gate retry.
+The gate retry gets no rewrite. So a take pays for two full runs and one
+rewrite at most.
+
+**Time and slot.** One deadline covers the whole take: twice the take timeout
+from the start of its first run, and never past the window's close. No run gets
+more than the take timeout, and the rewrite uses what its run has left. The seat
+keeps one harness slot from before the first run until the take is done.
 
 The runner sets a take's member, date, subject, session, nonce, report, memo
 link, usage and signature itself. A draft's own value for one of these is dropped
 without a refusal (`RUNNER_FIELDS`, `take-fields.ts`).
 
 Checks 1 to 3, 7 and 9 to 12 repeat the API, which accepts a take with no text.
-Checks 4 to 6 and 8 are runner-local. The
+Checks 4 to 6, 8 and 13 are runner-local. The
 API keeps accepting an over-limit take from any member, flagged, as the
 workbench decided ("flagged, not pulled back"). Judges weigh it.
 
@@ -573,6 +592,7 @@ Each resolution is a default the owner may change.
   window or the judging deadline, less 15 seconds. With under 30 seconds left it
   does not start (`timeLeftFor`, `harness-slot.ts`).
 - **Final gate fails:** one retry, then absent.
+- **A section still wrong after its one rewrite:** absent, with no gate retry.
 - **Spend cap reached.** No model call until the next UTC day; absent meanwhile.
   §16.2 names the calls the cap does not count.
 - **Missing or unknown model, persona or skill.** That container stops at boot
@@ -657,8 +677,8 @@ families.
   amendment "harness slots and memory limit" of [D104](../decisions.md#d104) holds the reasons, the epoch arithmetic and
   what the limits do not guarantee.
 - **The twin's epochs.** `twin:accelerate` gives an epoch of at least twice the
-  largest analyst timeout for each wave of analysts, + 120 s (a take may run
-  twice, one gate retry). The judging time is at least the largest judge timeout
+  largest analyst timeout for each wave of analysts, + 120 s (a take's one
+  deadline is twice its timeout, §9). The judging time is at least the largest judge timeout
   for each wave of judges, + 120 s.
 - The same run sizes `RM_TAKE_TIMEOUT_MS` per seat, and the subject's
   `judging_duration_seconds`, default 900

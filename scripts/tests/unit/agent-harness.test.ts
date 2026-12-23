@@ -20,6 +20,7 @@ import {
   runTakeHarness,
   skipPluginInstall,
 } from "../../agent/participant/agent-harness.ts";
+import { TAKE_SECTIONS } from "../../agent/participant/take-sections.ts";
 import { renderParticipantServices, SKILLS_MOUNT } from "../../lib/participant-compose.ts";
 import { MODEL_FAMILIES, resolveAgentModel } from "../../lib/model-registry.ts";
 import { PERSONA_DIR } from "../../agent/participant/personas.ts";
@@ -65,7 +66,7 @@ function stubOpenCode(markers: string, opts: { toolCalls: number; draft?: Record
       `env > '${markers}/env'`,
       `cp "$OPENCODE_CONFIG" '${markers}/config.json'`,
       `pwd > '${markers}/cwd'`,
-      ...(opts.draft ? [`printf '%s' '${JSON.stringify(opts.draft)}' > draft.json`] : []),
+      ...(opts.draft ? [`printf '%s' '${JSON.stringify(opts.draft)}' > draft.json`, "mkdir -p sections", ...TAKE_SECTIONS.map((s) => `echo 'A line.' > sections/${s.file}`)] : []),
       ...events.map((e) => `printf '%s\\n' '${e}'`),
       `exit ${opts.exit ?? 0}`,
       "",
@@ -231,11 +232,11 @@ describe("runHarness and the take one-shot, on a stub model", () => {
     const workspace = dir();
     const markers = dir();
     const skills = skillsRoot();
-    const draft = { memberId: "m-a1", date: "2026-12-17", subjectId: "robotmoney-allocation", stance: "neutral", confidence: 0.6, body: "the take" };
+    const draft = { memberId: "m-a1", date: "2026-12-17", subjectId: "robotmoney-allocation", stance: "neutral", confidence: 0.6, body: "a text in the draft is not used" };
     const bin = stubOpenCode(markers, { toolCalls: 3, draft });
     const r = await captured(() => runTakeHarness(baseEnv(workspace, skills), bin));
     expect(r.code).toBe(0);
-    expect(r.out).toContain(`RM_TAKE_DRAFT ${JSON.stringify(draft)}`);
+    expect(r.out).toContain(`RM_TAKE_DRAFT ${JSON.stringify({ ...draft, body: TAKE_SECTIONS.map((s) => `${s.heading}\nA line.`).join("\n\n") })}`);
     expect(r.out).toContain('"toolCalls":3');
     // OpenCode ran in the workspace, on the seat's model, with JSON events.
     expect(readFileSync(join(markers, "cwd"), "utf8").trim()).toBe(workspace);
