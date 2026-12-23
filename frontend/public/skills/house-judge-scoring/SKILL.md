@@ -183,7 +183,7 @@ A judge seat has no archive copy: `$RM_ARCHIVE_PATH` is not set. So:
   an input file, and `bun run inputs`, which writes a run's input file, needs
   the copy.
 - `bun run replay` needs the copy, so a judge seat cannot replay a regime
-  recheck yet. That you could not replay one is never a signal against a take.
+  recheck. That you could not replay one is never a signal against a take.
 
 **Host-root citations.** `https://query2.finance.yahoo.com/` and
 `https://alfred.stlouisfed.org/` are the required form for a house analyst's

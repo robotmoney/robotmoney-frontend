@@ -341,6 +341,21 @@ describe("the house seats run on one shared model key (issue 1974)", () => {
     expect(a).toContain(`For every other family the date is ${dates(false)[0]}`);
   });
 
+  test("D104 records that the owner dropped the house analysts' recheck, and no doc promises one", () => {
+    const status = section(decisions, /^## D104 /).split("\n").find((l) => l.startsWith("**Status:**"))!;
+    expect(status).toContain("no regime recheck by house analysts (decided by the owner");
+    const a = amendment("D104", "no regime recheck by house analysts, owner, 2026-12-23, issue 1974");
+    expect(a).toContain('**Status:** decided by the owner, who said: "we don\'t need analysts to recheck."');
+    expect(a).toContain("This retires the regime recheck of item 3");
+    expect(a).toContain("The details below are drafted by the agent, proposed.");
+    const promise = /working (?:regime )?recheck|once it has a copy|awaiting the owner|What closes it|replay a regime recheck yet/i;
+    const spec = flat(read("docs/technical/house-swarm-seats-spec.md"));
+    expect(spec).toContain("No house analyst rechecks the regime. The owner retired that step on 2026-12-23");
+    for (const text of [a, spec, flat(doc), flat(read("frontend/public/skills/house-judge-scoring/SKILL.md"))]) expect(text).not.toMatch(promise);
+    // Red control: the sentence the spec held before.
+    expect("Which release ships a working recheck is in the recheck amendment").toMatch(promise);
+  });
+
   test("D104's slots and memory amendment is proposed, holds the code's own numbers, and is in the status line and section 14", () => {
     const status = section(decisions, /^## D104 /).split("\n").find((l) => l.startsWith("**Status:**"))!;
     for (const named of ["the shared model key (decided by the owner", "the harness slots and memory limit (drafted by the agent, proposed)"]) expect(status).toContain(named);

@@ -191,12 +191,12 @@ describe("the house analyst skills name only what exists (issue 1914)", () => {
     for (const host of SDK_SOURCE_HOSTS) expect(text).toContain(`\`https://${host}/\``);
     expect(text).toContain("A host-root citation of these two sources is not a fault by itself");
     expect(text).toContain("A judge seat has no archive copy");
-    expect(text).toContain("cannot replay a regime recheck yet");
+    expect(text).toContain("cannot replay a regime recheck.");
     for (const m of SCORING_SKILL.matchAll(/bun run ([a-z:-]+)/g)) expect(SDK_PKG.scripts).toHaveProperty(m[1]!);
     expect(HARNESS_SKILLS.judge).toEqual(["swarm-onboarding", "house-judge-scoring", "analyst-sdk"]);
   });
 
-  test("an analyst seat is given the SDK and session skills, and nothing tells it to recheck a run it has no copy of (issue 1974)", () => {
+  test("an analyst seat is given the SDK and session skills, and nothing tells it to recheck the regime (issue 1974)", () => {
     expect(HARNESS_SKILLS.analyst).toEqual(["swarm-onboarding", "robotmoney-regime-read", "analyst-sdk", "house-analyst-session"]);
     const session = SKILLS["house-analyst-session"];
     expect(session).toContain("Do not run one.");
@@ -205,6 +205,7 @@ describe("the house analyst skills name only what exists (issue 1914)", () => {
     const prompt = harnessTakePrompt(loadPersona("evenfold"), { memberId: "m", sessionId: "s", subjectId: "x", date: "2026-12-22" });
     expect(prompt).toContain("do not try to recheck or replay the regime");
     expect(prompt).not.toContain("RM_ARCHIVE_PATH");
+    expect(SKILLS["regime-recheck"].replace(/\s+/g, " ")).toContain("no house analyst runs it in its session");
   });
 
   test("the onboarding skill and the API reference name the profile and its refusals", () => {

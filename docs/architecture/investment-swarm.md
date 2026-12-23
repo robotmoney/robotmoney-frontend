@@ -99,8 +99,8 @@ with no architectural change. Credential kinds and holders are in
 ten analysts (A1 to A10) and two persona judges (J1, J2) beside the four
 existing seats, all added by migration ([D66](../decisions.md#d66)). Each seat
 is a tool-calling agent with skills, run in the per-take one-shot seam: it
-reads the API and the public archive, rechecks the served regime with the
-analyst SDK when it has a copy of the served run ([D104](../decisions.md#d104)), runs and backtests the optimizers, and files its own take.
+reads the API and the public archive, runs and backtests the optimizers with the
+analyst SDK ([D104](../decisions.md#d104)), and files its own take.
 Each seat has its own Ed25519 identity, bearer token and model. All in-house
 seats run on one shared OpenCode Zen key. A seat's egress is limited to the API, the inference provider and the SDK's
 source hosts; the agent holds no signing key and no bearer, and the runner
@@ -433,8 +433,8 @@ is the current judge template with that judge's persona block after it, and
 it submits the hash of the prompt it used. Under
 [D104](../decisions.md#d104) every judge's answer gains a scores block (one
 honesty score per final take, with signals, evidence and a deduction split),
-so the template's hash moves. A judge may rerun an analyst's SDK numbers and
-regime recheck to test honesty. The drawn answer still supplies the
+so the template's hash moves. A judge may rerun an analyst's SDK numbers to
+test honesty. The drawn answer still supplies the
 rationale, disagreements and release advice (D101). The AC-MODEL-01 judge pin
 becomes a per-seat allowlist. Details are in
 [house swarm seats spec §10](../technical/house-swarm-seats-spec.md#10-judging).
