@@ -81,7 +81,7 @@ describe("a house analyst's take refused by the runner", () => {
 
   test("a take filed after its one gate retry is classified: its line repeats the first refusal", () => {
     expect(FILED_AFTER_RETRY).toContain('"gate":{"result":"pass","retry":true}');
-    expect(idsOf([FILED_AFTER_RETRY], BLAZEWICK)).toEqual(["external-house-take-filed-after-retry"]);
+    expect(idsOf([FILED_AFTER_RETRY], BLAZEWICK)).toEqual(["external-house-take-filed"]);
     expect(failuresOf([FILED_AFTER_RETRY], BLAZEWICK)).toBe(0);
   });
 
