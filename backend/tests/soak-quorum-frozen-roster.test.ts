@@ -24,7 +24,7 @@ const badQuorum = async (): Promise<{ published: number; bad: number }> => {
   return { published: r!.published, bad: r!.bad_quorum };
 };
 const publish = (id: string, active: number | null) =>
-  sql`UPDATE swarm_sessions SET state = 'published', published_at = now(), swarm_recommendation = ${active === null ? {} : { quorum: { active } }} WHERE id = ${id}`;
+  sql`UPDATE swarm_sessions SET state = 'published', published_at = now(), swarm_recommendation = ${JSON.stringify(active === null ? {} : { quorum: { active } })}::text::jsonb WHERE id = ${id}`;
 
 test("a seat added while a session is open is not on it, and a quorum that really differs still fails", async () => {
   const before = await activeNow();
