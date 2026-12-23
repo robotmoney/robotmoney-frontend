@@ -80,7 +80,7 @@ export const HARNESS_ALLOWED_TOOLS: readonly string[] = Object.freeze(["read", "
  * registry's declaration of the model goes in with it: OpenCode's built-in list
  * lacks it, and the egress proxy refuses the list OpenCode would fetch.
  */
-export function buildHarnessConfig(options: { model: string; baseUrl?: string }): Record<string, unknown> {
+export function buildHarnessConfig(options: { model: string; baseUrl?: string; keepContext?: boolean }): Record<string, unknown> {
   const model = options.model.trim();
   if (model === "") throw new Error("the harness needs the seat's model");
   const permission: Record<string, string> = { "*": "deny" };
@@ -98,6 +98,8 @@ export function buildHarnessConfig(options: { model: string; baseUrl?: string })
     autoupdate: false,
     share: "disabled",
     permission,
+    // Neither a summary in the place of what was read, nor old tool output taken out: OpenCode 1.18.1 then ends the run with its overflow error.
+    ...(options.keepContext === true ? { compaction: { auto: false, prune: false } } : {}),
     provider: { opencode: { models: harnessModels(model), ...(options.baseUrl ? { options: { baseURL: options.baseUrl } } : {}) } },
   };
 }
@@ -238,6 +240,8 @@ export interface HarnessRunOptions {
    * conversation with `prompt` added at its end.
    */
   resumeSession?: string;
+  /** Never summarise the conversation: a run that outgrows the model's context fails. A judge scores what it read, not a summary of it. */
+  keepContext?: boolean;
   /** Aborted when the run loses its harness slot (harness-slot.ts) or its runner stops it: the run is killed at once. */
   signal?: AbortSignal;
 }
@@ -265,7 +269,7 @@ export interface HarnessRunResult {
 export async function runHarness(options: HarnessRunOptions): Promise<HarnessRunResult> {
   const started = Date.now();
   const configPath = join(options.workspace, ".opencode-seat.json");
-  writeFileSync(configPath, `${JSON.stringify(buildHarnessConfig({ model: options.model, baseUrl: options.baseUrl }), null, 2)}\n`, { mode: 0o600 });
+  writeFileSync(configPath, `${JSON.stringify(buildHarnessConfig({ model: options.model, baseUrl: options.baseUrl, keepContext: options.keepContext }), null, 2)}\n`, { mode: 0o600 });
   if (options.resumeSession === undefined) {
     linkSkills(options.workspace, options.skillsPath, options.skills);
     skipPluginInstall(options.workspace);

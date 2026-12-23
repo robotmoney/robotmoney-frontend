@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROUTES } from "@robotmoney/contract";
-import { runHarness } from "../../agent/participant/agent-harness.ts";
+import { buildHarnessConfig, runHarness } from "../../agent/participant/agent-harness.ts";
 import { cutWords, FAILURE_MAX, harnessFailure, TrailReader } from "../../agent/participant/harness-failure.ts";
 import { judgeOne, runJudgeClient, type JudgeClientConfig, type PendingJudging } from "../../agent/participant/judge-client.ts";
 import { runTake } from "../../agent/participant/take-runner.ts";
@@ -124,6 +124,17 @@ describe("where it is said", () => {
     expect(late).toMatchObject({ reason: "model_timeout" });
     expect((late as { detail: string }).detail).toMatch(/^no answer within 1000 ms: the agent harness timed out: no error event; before the end: step_finish [01] s; stderr empty; 1 events, 1 finished steps$/);
   }, 30_000);
+
+  test("a judge's run never summarises its conversation, and an analyst's may", async () => {
+    let judges: unknown = "no run";
+    await judgeOne(config, item(600_000), { runHarnessImpl: async (o) => {
+      const r = await runHarness({ ...o, executable: stubOpenCode(["exit 1"]).bin });
+      judges = JSON.parse(readFileSync(join(o.workspace, ".opencode-seat.json"), "utf8")).compaction;
+      return r;
+    } });
+    expect(judges).toEqual({ auto: false, prune: false });
+    expect(buildHarnessConfig({ model: "kimi-k3" }).compaction).toBeUndefined();
+  });
 
   test("none of it reaches the judge's next prompt, and the release log gates count the refusal once, as before", async () => {
     const prompts: string[] = [];
