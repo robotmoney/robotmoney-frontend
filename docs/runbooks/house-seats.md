@@ -13,14 +13,20 @@ file the script reads and never copies.
 ## 1. Provision the twelve entries
 
 1. Choose each seat's model from the registry (`scripts/lib/model-registry.ts`): a model verified for tool calling
-   (`toolCalling`), not keyless. The roster runs whole on `deepseek/v4-flash`, Themis included, on every host (owner,
-   2026-12-22). Any other roster keeps two family rules: at most four analysts share a family, and J1, J2 and Themis run on
+   (`toolCalling`), not keyless. The roster runs whole on `deepseek/v4-flash`, Themis included, on every host. The owner
+   chose DeepSeek for production (2026-12-22). The exact model there and Themis's inclusion are proposed
+   ([D104](../decisions.md#d104)). Any other roster keeps two family rules: at most four analysts share a family, and J1, J2 and Themis run on
    three different families.
 2. Write the seat file, mode 0600, one object per seat handle that the in-house source holds beyond the four:
 
    ```json
-   { "<handle>": { "model": "deepseek/v4-flash", "persona": "<handle>", "dailyTokenCap": 12000000, "takeTimeoutMs": 900000 } }
+   {
+     "<analyst handle>": { "model": "deepseek/v4-flash", "persona": "<analyst handle>", "dailyTokenCap": 12000000, "takeTimeoutMs": 900000 },
+     "<judge handle>": { "model": "deepseek/v4-flash", "persona": "<judge handle>", "dailyTokenCap": 12000000, "takeTimeoutMs": 780000 }
+   }
    ```
+
+   A judge's timeout is 780000 or less: with 120 seconds more it must fit the 900 seconds of judging time (section 3).
 
    The first caps are generous: they cover every session a twin runs in one UTC day (section 3). The receipt of the measured
    run replaces them before production.
@@ -61,6 +67,10 @@ file the script reads and never copies.
    ```bash
    bun scripts/prod-init.ts rebind-members --instance <name> --confirm-target <host:port/database>
    ```
+
+   The rebind also sets the login keys of the four older seats again and gives each a new token. The owner approved the login
+   keys of the twelve new seats. Whether that covers the older four is an open question for the owner
+   ([D66](../decisions.md#d66) item 5).
 
 5. Boot. Each seat's container gets its own entry and no database credential or Docker socket.
 
@@ -142,7 +152,7 @@ this run ([release runbooks section 4.3](../technical/release-runbooks.md#43-bac
    At most four seats run at once, two of the four places are the judges', and a seat that waits logs `waiting for a harness slot`.
    So ten analysts run in five waves. The epoch is at least twice the largest analyst timeout per wave plus 120 seconds,
    because the runner may run a take twice. The judging time is at least the largest judge timeout plus 120 seconds. With
-   900000 ms timeouts that is 9120 and 1020 seconds, so three sessions take about eight hours. A shorter `--epoch` or
+   900000 ms for analysts and 780000 ms for judges that is 9120 and 900 seconds, so three sessions take about eight hours. A shorter `--epoch` or
    `--judging` refuses and names the minimum.
 5. Wait until three model portfolio sessions have published. A window that was already about to close at step 4 stays short.
    If the seats missed that session, wait for one more. Then run the check:

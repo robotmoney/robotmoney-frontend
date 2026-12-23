@@ -33,7 +33,8 @@ notes: |
   seat file (docs/runbooks/house-seats.md section 3). The receipt is version-check-house-seats.json, with no problem
   in it. The check is no step of this file: policy section 4.4 puts short-epoch checks on a twin, release:precheck
   would rerun hours of paid inference, and the caps it measures must be in the seat file before the stage run starts.
-  Every house seat and Themis run deepseek/v4-flash on stage and on production (owner, 2026-12-22), so the receipt
+  Every house seat and Themis run deepseek/v4-flash on stage and on production. The owner chose DeepSeek for
+  production (2026-12-22). The exact model there and Themis's inclusion are proposed (D104). So the receipt
   records `familyRules: single-model-roster` and its caps and timeouts size production too. A seat on another model
   needs its own measured run before the production go.
 
@@ -61,6 +62,9 @@ notes: |
   D66 names it as credential setup, its only exception. The rebind runs against the previous release's api, which is
   still up. It rotates every entry of credential.json, the four older seats included, so their running containers get
   401 until the rolling boot recreates them. Nothing runs between the two steps.
+  The owner approved the login keys of the twelve new seats ("login keys: yes", 2026-12-22). Open question for the
+  owner, to settle before the production go: the step also rebinds the four older seats, which that approval does
+  not cover. The mechanism is proposed (D66 item 5).
 
   Older seats. athena, noop-analyst and robot-money need no `model` to boot: without one they run the shared default
   model. To set one, edit `model` in that seat's entry of credential.json before the rolling boot. Add no `persona`:

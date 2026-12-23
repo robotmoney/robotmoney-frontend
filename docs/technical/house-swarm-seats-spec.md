@@ -226,9 +226,17 @@ holds one: not its env file, its process, its OpenCode config or its
 workspace. A seat sends its model call to the proxy as plain http on the
 internal network. The proxy drops the caller's key headers, adds the seat's
 own key and forwards over TLS. Only the inference host gets the key. A tunnel
-to that host is refused. The proxy streams both ways, never repeats a call,
+to that host is refused. The proxy streams the answer, never repeats a call,
 ends the upstream call when the caller goes, and removes the key from every
 answer, log line and error.
+
+**The seat's model.** A model call may name only its seat's own model, which the
+boot gives the proxy with the key. The proxy reads the whole request body, then
+sends its own serialization of it. Another model, or none, is refused 403. A
+body that is not a JSON object is refused 400, and one that takes over 60
+seconds to arrive 408. One body is at most 16 MiB, and so are one seat's open
+bodies together (413). Nothing reaches the provider on a refusal. OpenCode's
+own side calls (title, compaction) run on the seat's model too, by its config.
 
 **The publish check.** Before a take, its memo or a judgement leaves the seat,
 the participant asks the proxy whether the text holds a model key, plain, split
@@ -544,12 +552,14 @@ Each resolution is a default the owner may change.
 
 - **Model or harness fails or times out.** Nothing is submitted; the seat is
   absent. No templated take (D53). The daily cap still counts every finished
-  model step of a run that timed out or lost its slot.
+  model step of a run that timed out or lost its slot. It does not count the step
+  that was in flight when the run was killed.
 - **Too late to be useful.** A run's timeout is cut to the time left before the
   window or the judging deadline, less 15 seconds. With under 30 seconds left it
   does not start (`timeLeftFor`, `harness-slot.ts`).
 - **Final gate fails:** one retry, then absent.
 - **Spend cap reached.** No model call until the next UTC day; absent meanwhile.
+  The cap does not count calls a run makes to its own model outside OpenCode.
 - **Missing or unknown model, persona or skill.** That container stops at boot
   with an error naming the entry and the field. Other seats run.
 - **Egress proxy down.** The run fails closed; the seat is absent.
@@ -576,8 +586,9 @@ its persona through a skill, and its output faces a mechanical gate, so a
 refusal shows up as an absence on stage, not as a bad take. No keyless model.
 
 **One model for the roster.** Every house seat and Themis run
-`deepseek/v4-flash`, on every host (owner, 2026-12-22,
-[D104](../decisions.md#d104)). Any other roster keeps the spread: no more than
+`deepseek/v4-flash`, on every host. The owner chose DeepSeek for production.
+The exact model there and Themis's inclusion are agent-drafted, proposed
+([D104](../decisions.md#d104)). Any other roster keeps the spread: no more than
 four analysts on one family; J1, J2 and Themis on three different families.
 
 **Declared to the harness.** A seat's OpenCode config declares its model, with

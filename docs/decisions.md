@@ -5860,9 +5860,15 @@ Carried into the release standing runbook as rule 7 by the v0.6.1 runbook pr
    receipt is the record. Every other admin-route write stays
    forbidden.
 
-   **Status:** accepted by the owner on 2026-12-22: "login keys: yes". The
-   release sets the twelve house seats' login keys through the admin API
-   (`C09a-house-seats-rebind` on production).
+   **Status:** accepted by the owner on 2026-12-22 for the twelve new house
+   seats: "login keys: yes". The mechanism is drafted by the agent, proposed:
+   the release sets those keys through the admin API, in the step
+   `C09a-house-seats-rebind` on production.
+
+   **Open question for the owner.** The step rebinds every entry of
+   `credential.json`. So it also sets the login keys of the four older seats
+   (athena, noop-analyst, robot-money and Themis) again and gives each a new
+   token. The approval above does not cover those four.
 
 **Why.** On 2026-10-09 an operator set the 24 h epoch duration on production by
 hand through the admin route at 16:55 UTC. The change was correct and still left
@@ -7051,7 +7057,7 @@ This amendment replaces items 2, 3, 9 and 10, and the first rejection, for the p
 <a id="d103"></a>
 ## D103 — In-house swarm seats: one identity per seat, one shared model key, constructors run by the participant (issue 1912; item 2 amended by the owner, 2026-12-22)
 
-**Status:** proposed. Drafted by the agent from the v0.14 release spec, issue 1912, whose open questions the owner settled on 2026-12-17. The owner decided on 2026-12-22 that the house roster uses one key, the one in the `.env` file. The rules and trade-offs of that amendment are drafted by the agent, proposed. Not yet shipped. **Superseded in part by [D104](#d104)** (owner, 2026-12-17): items 3 (non-Claude only), 7 (the participant runs the constructor in process), 8 ("the API contract is unchanged in this release"), 12 (honesty scores and reputation not ported) and the rejected item "porting the workbench's honesty scores and reputation weighting". Item 5's cap is sized from a measured run (D104 item 8). The mix of families in items 3 and 4 gives way to one model for the house roster (owner, 2026-12-22; [D104](#d104) amendment). The rest stands. The prescriptive design is [`docs/technical/house-swarm-seats-spec.md`](technical/house-swarm-seats-spec.md). `scripts/lib/swarm/credential-file.ts`, `scripts/lib/participant-compose.ts`, `scripts/lib/model-registry.ts`, `scripts/agent/participant/take-runner.ts`, `scripts/agent/participant/take-prompt.ts`, `scripts/agent/participant/judge-client.ts`, `backend/src/swarm/domain.ts` (`IN_HOUSE_SEAT_HANDLES`, `VIEW_FIELDS_REQUIRED`), `backend/src/swarm/judge.ts` (`JUDGE_PROMPT_TEMPLATE`), `contract/src/swarm.js` (`takeViewRefusal`, `takeViewOf`), `packages/analyst-sdk/src/allocate/weighting-rules.ts`.
+**Status:** proposed. Drafted by the agent from the v0.14 release spec, issue 1912, whose open questions the owner settled on 2026-12-17. The owner decided on 2026-12-22 that the house roster uses one key, the one in the `.env` file. The rules and trade-offs of that amendment are drafted by the agent, proposed. Not yet shipped. **Superseded in part by [D104](#d104)** (owner, 2026-12-17): items 3 (non-Claude only), 7 (the participant runs the constructor in process), 8 ("the API contract is unchanged in this release"), 12 (honesty scores and reputation not ported) and the rejected item "porting the workbench's honesty scores and reputation weighting". Item 5's cap is sized from a measured run (D104 item 8). The mix of families in items 3 and 4 gives way to one model for the house roster ([D104](#d104), amendment of 2026-12-22, which says what the owner decided and what is proposed). The rest stands. The prescriptive design is [`docs/technical/house-swarm-seats-spec.md`](technical/house-swarm-seats-spec.md). `scripts/lib/swarm/credential-file.ts`, `scripts/lib/participant-compose.ts`, `scripts/lib/model-registry.ts`, `scripts/agent/participant/take-runner.ts`, `scripts/agent/participant/take-prompt.ts`, `scripts/agent/participant/judge-client.ts`, `backend/src/swarm/domain.ts` (`IN_HOUSE_SEAT_HANDLES`, `VIEW_FIELDS_REQUIRED`), `backend/src/swarm/judge.ts` (`JUDGE_PROMPT_TEMPLATE`), `contract/src/swarm.js` (`takeViewRefusal`, `takeViewOf`), `packages/analyst-sdk/src/allocate/weighting-rules.ts`.
 
 **Decision.**
 
@@ -7092,7 +7098,7 @@ Trade-offs (drafted by the agent, proposed):
 <a id="d104"></a>
 ## D104 — House seats are tool-calling agents with skills; judges score honesty and the result is reputation-weighted for the whole swarm (issue 1912; amends D42, D71, D101 and D103)
 
-**Status:** proposed. Owner decisions of 2026-12-17, drafted by the agent. Amended on 2026-12-22 (issue 1974), each amendment below: the shared model key (decided by the owner, its rules drafted by the agent, proposed), one model for the house roster (accepted by the owner, its mechanism drafted by the agent, proposed), the harness slots and memory limit (drafted by the agent, proposed), and no working recheck in v0.14.0 (drafted by the agent, proposed). Not yet shipped. Supersedes the conflicting items of [D103](#d103) (listed in its status line). The prescriptive design is [`docs/technical/house-swarm-seats-spec.md`](technical/house-swarm-seats-spec.md). It ports the research workbench's swarm coordination design: the work and the rules, not its code or data. `scripts/agent/participant/take-runner.ts`, `scripts/agent/opencode-run.ts`, `scripts/lib/participant-compose.ts`, `scripts/lib/model-registry.ts`, `backend/src/swarm/domain.ts` (`meanTakeWeights`, `getMemberTakes`), `backend/src/swarm/judge.ts`, `backend/src/swarm/judge-model-policy.ts`, `backend/src/swarm/epoch.ts` (`finalizeEpoch`), `backend/src/swarm/model-portfolio-targets.ts`, `contract/src/consensus-receipt.js`, `contract/src/swarm.js`.
+**Status:** proposed. Owner decisions of 2026-12-17, drafted by the agent. Amended on 2026-12-22 (issue 1974), each amendment below: the shared model key (decided by the owner, its rules drafted by the agent, proposed), one model for the house roster (DeepSeek decided by the owner; the exact production model, Themis's inclusion and the mechanism drafted by the agent, proposed), the harness slots and memory limit (drafted by the agent, proposed), and no working recheck in v0.14.0 (drafted by the agent, proposed). Not yet shipped. Supersedes the conflicting items of [D103](#d103) (listed in its status line). The prescriptive design is [`docs/technical/house-swarm-seats-spec.md`](technical/house-swarm-seats-spec.md). It ports the research workbench's swarm coordination design: the work and the rules, not its code or data. `scripts/agent/participant/take-runner.ts`, `scripts/agent/opencode-run.ts`, `scripts/lib/participant-compose.ts`, `scripts/lib/model-registry.ts`, `backend/src/swarm/domain.ts` (`meanTakeWeights`, `getMemberTakes`), `backend/src/swarm/judge.ts`, `backend/src/swarm/judge-model-policy.ts`, `backend/src/swarm/epoch.ts` (`finalizeEpoch`), `backend/src/swarm/model-portfolio-targets.ts`, `contract/src/consensus-receipt.js`, `contract/src/swarm.js`.
 
 **Decision.**
 
@@ -7113,7 +7119,7 @@ Trade-offs (drafted by the agent, proposed):
 
 **Amendment (one shared model key, owner, 2026-12-22, issue 1974).** The owner decided exactly two things: "You need to refactor the code so that the house roster uses the same key" and "In that case let's use the key that's in the /.env file". So items 8 and 10 no longer give each seat a model key. The rules for the key's source and the trade-offs are in [D103](#d103), drafted by the agent, proposed.
 
-**Amendment (one model for the house roster, owner, 2026-12-22, issue 1974).** The choice of model is accepted by the owner, who said exactly three things: "the stage rehearsal cannot cost more than $5", "for stage you can use the cheapest deepseek model for all roster members" and "production models: deepseek". So every house seat and Themis run `deepseek/v4-flash`, on stage and on production. The mechanism below is drafted by the agent, proposed.
+**Amendment (one model for the house roster, owner, 2026-12-22, issue 1974).** The owner said exactly three things: "the stage rehearsal cannot cost more than $5", "for stage you can use the cheapest deepseek model for all roster members" and "production models: deepseek". So the owner chose DeepSeek for production. The rest of this amendment is drafted by the agent, proposed: the exact production model `deepseek/v4-flash`, Themis's inclusion, and the mechanism below.
 
 - **The rule.** A roster whose every house seat, Themis included, runs exactly `deepseek/v4-flash` is allowed on every host. Any other roster keeps the family limits of item 8. One seat on any other model, another deepseek member included, brings them back (`scripts/lib/family-rules.ts`).
 - **Who counts.** The ten analysts, J1, J2 and Themis. athena, noop-analyst and robot-money are not house seats.

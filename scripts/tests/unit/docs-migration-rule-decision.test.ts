@@ -48,7 +48,10 @@ function hasOnlyRebindException(root: string): boolean {
   return (entry.match(/exception/gi) ?? []).length === 1 &&
     /\*\*One exception \(issue 1961\):\*\* `prod-init rebind-members` is credential setup, not a production data change/.test(entry) &&
     entry.includes("covers only a member's public key and token hash, for a member already seated.") &&
-    entry.includes("Every other admin-route write stays forbidden. **Status:** accepted by the owner on 2026-12-22: \"login keys: yes\". The release sets the twelve house seats' login keys through the admin API (`C09a-house-seats-rebind` on production).");
+    entry.includes("Every other admin-route write stays forbidden. **Status:** accepted by the owner on 2026-12-22 for the twelve new house seats: \"login keys: yes\". The mechanism is drafted by the agent, proposed:") &&
+    // The approval does not reach the four older seats, which the same step rebinds.
+    entry.includes("**Open question for the owner.** The step rebinds every entry of `credential.json`.") &&
+    entry.includes("The approval above does not cover those four.");
 }
 
 /** Every current tracked doc whose text (line wraps folded) has the stale phrasing. */
@@ -121,9 +124,11 @@ describe("D66 records the 2026-10-09 migration rule and the scheduler docs agree
     expect(hasOnlyRebindException(without)).toBe(false);
     expect(hasOnlyRebindException(edit(/^(5\. \*\*One exception)/m, "6. Another exception: a subject's epoch.\n$1"))).toBe(false);
     // The item without its own status, back to proposed, or accepted with no quote is refused.
-    expect(hasOnlyRebindException(edit(/^ {3}\*\*Status:\*\* accepted by the owner on 2026-12-22:[\s\S]*?\n\n/m, ""))).toBe(false);
+    expect(hasOnlyRebindException(edit(/^ {3}\*\*Status:\*\* accepted by the owner on 2026-12-22 for[\s\S]*?\n\n/m, ""))).toBe(false);
     expect(hasOnlyRebindException(edit(/^( {3}\*\*Status:\*\*) accepted by the owner on 2026-12-22/m, "$1 proposed"))).toBe(false);
     expect(hasOnlyRebindException(edit(/: "login keys: yes"\./, "."))).toBe(false);
+    // So is one that drops the open question about the four older seats.
+    expect(hasOnlyRebindException(edit(/^ {3}\*\*Open question for the owner\.\*\*[\s\S]*?\n\n/m, ""))).toBe(false);
   });
 
   test("no current doc says the scheduling columns change only through the admin API", () => {

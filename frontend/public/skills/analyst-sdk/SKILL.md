@@ -120,7 +120,7 @@ you. To do it by hand, `mix[sleeve] = riskOnShare × classWeight`.
 `bun run backtest <portfolio.json> <input>` takes a map of holding to weight
 in percent of NAV summing to 100 (for example
 `{ "BTC": 10, "GOLD": 6, "USDC": 84 }`) and an input file, and prints the
-mix's hypothetical record. Build the input with `bun run inputs --archive
+mix's hypothetical record. Only when you have a copy, build the input with `bun run inputs --archive
 "$RM_ARCHIVE_PATH" --run <run_key> --out <folder>`, which writes one run's
 input from the local copy and fetches nothing. A hypothetical record is a
 description of the past under stated rules. It is not a forecast.

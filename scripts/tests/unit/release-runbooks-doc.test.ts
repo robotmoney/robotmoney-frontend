@@ -204,8 +204,12 @@ describe("the house seats run on one shared model key (issue 1974)", () => {
   const doc = read("docs/runbooks/house-seats.md");
 
   test("the seat file example passes parseSeatFile; red: with a modelKey it does not", () => {
-    const example = /```json\n([\s\S]*?)```/.exec(doc)![1]!.replaceAll("<handle>", "evenfold");
-    expect(parseSeatFile(example)).toHaveProperty("seats.evenfold");
+    const example = /```json\n([\s\S]*?)```/.exec(doc)![1]!.replaceAll("<analyst handle>", "evenfold").replaceAll("<judge handle>", "ledgerlaw");
+    const parsed = parseSeatFile(example);
+    if (!("seats" in parsed)) throw new Error(parsed.problems.join("; "));
+    expect(Object.keys(parsed.seats)).toEqual(["evenfold", "ledgerlaw"]);
+    // A judge must fit the default judging time of 900 s with the 120 s margin (section 3).
+    expect(parsed.seats.ledgerlaw!.takeTimeoutMs).toBeLessThanOrEqual(780_000);
     const old = example.replace('"model":', '"modelKey": "fake", "model":');
     expect(parseSeatFile(old)).toEqual({ problems: ["evenfold: modelKey is not a seat field"] });
   });
