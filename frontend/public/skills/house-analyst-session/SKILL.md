@@ -8,7 +8,7 @@ description: >
   your persona, update your settings, choose an optimizer, build the reference
   mix, veer from it inside your limit, answer your challenge job, and write the
   draft with its profile. Teaches the body headings, the draft's shape and the
-  runner's eight final-gate checks.
+  runner's twelve final-gate checks.
 compatibility: Needs the Bun runtime (bun 1.2 or later), the analyst SDK (skill analyst-sdk) and the Robot Money API.
 metadata:
   owner: Robot Money
@@ -168,7 +168,7 @@ The runner compares each citation with the log of what this run fetched.
 
 ## The final gate
 
-The runner checks the draft. It submits only when all eight checks hold:
+The runner checks the draft. It submits only when all twelve checks hold:
 
 1. the weights sum to 1;
 2. the weights name the four canonical sleeves, once each;
@@ -182,7 +182,11 @@ The runner checks the draft. It submits only when all eight checks hold:
 7. all five view fields and `profile` pass the contract's rules;
 8. every citation is an `https://` URL you fetched in this run, from an allowed
    host, the API's public site or an SDK source host, in the form stated under
-   "Which citation passes".
+   "Which citation passes";
+9. the take has a text, and it is at most 10,000 characters;
+10. `stance` is one of the brief's stances;
+11. `confidence` is a number from 0 to 1;
+12. the draft has no field beyond the ones shown under "The draft".
 
 A failing draft is not submitted. You get ONE retry: the runner starts you
 again with the refusal text, which names every failing check. Fix each, write

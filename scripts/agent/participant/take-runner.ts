@@ -90,6 +90,7 @@ import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
 import { LOST_SLOT, timeLeftFor, withSlot } from "./harness-slot.ts";
 import { assertPublishable, loggable, publishedText } from "./model-key.ts";
 import { DEFAULT_PUBLIC_ORIGINS, runFinalGate, type GateContext, type GateResult } from "./final-gate.ts";
+import { ownTake } from "./take-fields.ts";
 import { assertRunCannotWrite, refreshArchive } from "./archive-refresh.ts";
 import { handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
 
@@ -963,7 +964,13 @@ async function attemptTake(
       return { oneShot, usage: await runUsage(config, oneShot, runId) };
     };
     // With no archive copy the runner states the recheck result, whatever the draft claims.
-    const readDraft = (stdout: string) => (house && config.archivePath === undefined ? withoutRecheck(parseDraftLine(stdout)) : parseDraftLine(stdout));
+    // A house take's identity, session and nonce are the runner's, never the model's (take-fields.ts).
+    const readDraft = (stdout: string): Record<string, unknown> | null => {
+      const printed = parseDraftLine(stdout);
+      if (!house || printed === null) return printed;
+      const own = ownTake(printed, config.memberId, work);
+      return config.archivePath === undefined ? withoutRecheck(own) : own;
+    };
     const first = await attempt();
     const oneShot = first.oneShot;
     usage = first.usage;
@@ -1019,8 +1026,7 @@ async function attemptTake(
         ...(firstRefusal === undefined ? {} : { refusals: [...(usage?.refusals ?? []), firstRefusal.slice(0, 500)].slice(0, 50) }),
       };
       // The report id is the brief's, never the model's: the same brief read the gate checked against.
-      const { reportSnapshotId: _drafted, ...gated } = result.signed;
-      submitted = facts.reportSnapshotId === undefined ? gated : { ...gated, reportSnapshotId: facts.reportSnapshotId };
+      submitted = facts.reportSnapshotId === undefined ? result.signed : { ...result.signed, reportSnapshotId: facts.reportSnapshotId };
     }
 
     // Nothing that holds the model key is published, and an unanswered check publishes nothing (issue 1974).

@@ -1423,6 +1423,44 @@ describe("runTake — the final gate, one retry, no fallback (issue 1914)", () =
     expect(optimizerReads).toBe(1);
   }, 60_000);
 
+  for (const [label, over, told] of [
+    ["a text over the limit", { body: "x".repeat(10_001) }, "the text is 10001 characters; the limit is 10000"],
+    ["no text", { body: undefined }, "the draft carries no text"],
+    ["a stance outside the list", { stance: "positive" }, 'stance is "positive"; it must be one of bearish, cautious, neutral, constructive, bullish'],
+    ["a confidence out of range", { confidence: 60 }, "confidence is 60; it must be a number from 0 to 1"],
+    ["a field no take has", { cites: ["https://x.example"] }, "the draft carries fields no take has: cites"],
+  ] as const) {
+    test(`${label} is not submitted: the one retry is told why, and the corrected draft is filed`, async () => {
+      const markers = dir();
+      const a = api();
+      const out = await runTake(houseConfig(dir(), command(markers, [{ ...goodDraft(), ...over }, goodDraft()])), work);
+      expect(readFileSync(join(markers, "refusal-2"), "utf8")).toContain(told);
+      expect(out.submission).toBe("submitted");
+      expect(a.submits).toHaveLength(1);
+      expect(JSON.parse(a.submits[0]!).body).toBe(FIXTURE.draft.body);
+    }, 60_000);
+  }
+
+  test("the member, the date, the subject, the session, the nonce, the link, the usage and the signature are the runner's, whatever the draft claims", async () => {
+    const a = api();
+    const claimed = {
+      ...goodDraft(), memberId: "m-other", date: "2020-01-01", subjectId: "other", sessionId: "00000000-0000-4000-8000-000000000000", nonce: "mine",
+      memoUrl: "https://evil.example/memo", usage: { totalTokens: 1 }, signature: "forged", reportSnapshotId: "999999",
+    };
+    const out = await runTake(houseConfig(dir(), command(dir(), [claimed])), work);
+    expect(out.submission).toBe("submitted");
+    const signed = a.signingDrafts[0] as Record<string, any>;
+    const { signature, usage, ...sent } = JSON.parse(a.submits[0]!) as Record<string, any>;
+    expect(sent).toEqual(signed);
+    expect(signed).toMatchObject({ memberId: MEMBER_ID, date: work.date, subjectId: work.subjectId, sessionId: work.sessionId, memoUrl: "https://example.test/memo/1" });
+    expect(signed.nonce).toMatch(/^[0-9a-f-]{36}$/);
+    expect(signed.reportSnapshotId).not.toBe("999999");
+    expect(signature).not.toBe("forged");
+    expect(usage.totalTokens).toBe(100);
+    const { memberId: _m, date: _d, subjectId: _s, profile: _p, optimizerParams: _o, ...authored } = goodDraft() as Record<string, unknown>;
+    expect(signed).toMatchObject(authored);
+  }, 60_000);
+
   test("a second failure submits nothing and the seat is absent: no fallback take", async () => {
     const root = dir();
     const markers = dir();

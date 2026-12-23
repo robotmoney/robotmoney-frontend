@@ -413,8 +413,18 @@ absent.
    - API or archive: `https://robotmoney.network` plus the exact path and query
      the run requested from `$RM_API_URL`. Reading the local archive copy is not
      a fetch.
+9. The draft has a text, and it is at most `TAKE_BODY_MAX_CHARS` (10,000)
+   characters after the trim.
+10. The stance is one of `STANCES`.
+11. The confidence is a number from 0 to 1.
+12. No top-level field is one the API refuses.
 
-Checks 1 to 3 and 7 repeat the API. Checks 4 to 6 and 8 are runner-local. The
+The runner sets a take's member, date, subject, session, nonce, report, memo
+link, usage and signature itself. A draft's own value for one of these is dropped
+without a refusal (`RUNNER_FIELDS`, `take-fields.ts`).
+
+Checks 1 to 3, 7 and 9 to 12 repeat the API, which accepts a take with no text.
+Checks 4 to 6 and 8 are runner-local. The
 API keeps accepting an over-limit take from any member, flagged, as the
 workbench decided ("flagged, not pulled back"). Judges weigh it.
 
@@ -700,6 +710,8 @@ families.
 - Correcting the deepseek family's cutoff date in the registry and in the judge policy (D90).
 - Comparing the signed recheck record with the usage record in the house-seats check.
 - An error of its own for a text too long for the key check.
+- Reading the brief once more after the API refuses a take's report id, before the seat gives up on the session.
+- A test of a consensus receipt built from a house take that names a report.
 
 ## 17. Open owner defaults
 

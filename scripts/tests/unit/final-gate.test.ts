@@ -8,6 +8,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { takeViewOf } from "@robotmoney/contract";
 import { SDK_SOURCE_HOSTS } from "../../agent/participant/egress-proxy.ts";
+import { STANCES, TAKE_BODY_MAX_CHARS } from "@robotmoney/contract";
+import { validateSigningDraft, validateSubmission } from "../../../backend/src/api/validation.ts";
 import { citationFetched, GATE_CHECKS, runFinalGate, signedDraftOf, type GateCheckName, type GateContext } from "../../agent/participant/final-gate.ts";
 
 const ROOT = join(import.meta.dir, "..", "..", "..");
@@ -29,9 +31,9 @@ const base = (): Record<string, any> => structuredClone(FIXTURE.draft);
 const failing = (draft: Record<string, unknown>, c = ctx()) => runFinalGate(draft, c).checks.filter((x) => !x.ok).map((x) => x.name);
 
 describe("the final gate", () => {
-  test("the constructed draft passes all eight checks", () => {
+  test("the constructed draft passes all twelve checks", () => {
     const r = runFinalGate(base(), ctx());
-    expect(r.checks.length).toBe(8);
+    expect(r.checks.length).toBe(12);
     expect(r.refusal).toBeNull();
     expect(r.ok).toBe(true);
   });
@@ -71,7 +73,54 @@ describe("the final gate", () => {
   }
 
   test("every check name is spelled once", () => {
-    expect(new Set(GATE_CHECKS).size).toBe(8);
+    expect(new Set(GATE_CHECKS).size).toBe(12);
+  });
+
+  // The gate refuses what the API would refuse, or would store as no text at all (issue 1974).
+  /** The text the API's two validators keep, or their refusal: what is signed, and what is stored. */
+  const keptByApi = (body: unknown): unknown[] => {
+    const sent = { memberId: "m", date: "2026-12-23", subjectId: "s", nonce: "n", stance: "neutral", confidence: 0.5, body };
+    return [validateSigningDraft(sent), validateSubmission({ ...sent, signature: "sig" })].map((r) => (r.ok ? r.data.body : "refused"));
+  };
+  const longest = "x".repeat(TAKE_BODY_MAX_CHARS);
+  for (const [label, body, kept] of [
+    ["at the limit", longest, longest],
+    ["at the limit after the trim", `\n ${longest} \n`, longest],
+    ["one character over the limit", `${longest}x`, "refused"],
+    ["over the limit in UTF-16 units, as the API counts them", "\u{1F600}".repeat(TAKE_BODY_MAX_CHARS / 2) + "x", "refused"],
+    ["not a string", 7, "refused"],
+    ["missing", undefined, undefined],
+    ["null", null, undefined],
+    ["empty", "", undefined],
+    ["blank", " \n\t ", undefined],
+  ] as const) {
+    test(`check body: ${label}: ${kept === longest ? "passes" : "refused"}`, () => {
+      expect(keptByApi(body)).toEqual([kept, kept]);
+      expect(failing({ ...base(), body })).toEqual(kept === longest ? [] : ["body"]);
+    });
+  }
+
+  test("check body: the refusal states the limit and the actual length, beside every other failing check", () => {
+    const r = runFinalGate({ ...base(), body: `  ${longest}abc`, limitPp: 40 }, ctx());
+    expect(r.refusal).toContain(`check 9 (body): the text is ${TAKE_BODY_MAX_CHARS + 3} characters; the limit is ${TAKE_BODY_MAX_CHARS}`);
+    expect(r.refusal).toContain("check 5 (limit_pp)");
+  });
+
+  test("checks stance and confidence: refused exactly when the API refuses them", () => {
+    const apiTakes = (stance: unknown, confidence: unknown) => validateSubmission({ stance, confidence, memberId: "m", date: "2026-12-23", subjectId: "s", nonce: "n", signature: "x" }).ok;
+    for (const stance of [...STANCES, " neutral ", "Neutral", "positive", "", undefined, null, 3]) {
+      expect({ stance, failing: failing({ ...base(), stance }) }).toEqual({ stance, failing: apiTakes(stance, 0.5) ? [] : ["stance"] });
+    }
+    for (const confidence of [0, 1, 0.6, -0.1, 1.1, 60, "0.6", NaN, Infinity, undefined, null]) {
+      expect({ confidence, failing: failing({ ...base(), confidence }) }).toEqual({ confidence, failing: apiTakes("neutral", confidence) ? [] : ["confidence"] });
+    }
+  });
+
+  test("check fields: a field no take carries is refused by name, and one the runner owns is not", () => {
+    const r = runFinalGate({ ...base(), cites: ["https://x.example"], gapPp: 3, ["n".repeat(90)]: 1, nonce: "mine", usage: {}, signature: "s", memoUrl: "https://x.example", reportSnapshotId: "9" }, ctx());
+    expect(r.checks.filter((c) => !c.ok).map((c) => c.name)).toEqual(["fields"]);
+    expect(r.refusal).toContain(`check 12 (fields): the draft carries fields no take has: cites, gapPp, ${"n".repeat(40)}`);
+    expect(r.refusal).not.toContain("n".repeat(41));
   });
 
   test("the gate's gap is the contract's gapPp, a draft at exactly the limit passes and 0.01 above fails", () => {
@@ -122,7 +171,7 @@ describe("the final gate", () => {
       d.findings[0].citations = [forms[0]!];
       const r = runFinalGate(d, c);
       expect(r.checks.filter((x) => !x.ok)).toEqual([]);
-      expect(r.checks.length).toBe(8);
+      expect(r.checks.length).toBe(12);
       expect(r.ok).toBe(true);
       d.findings[0].citations = [`https://${host}/v8/finance/chart/GC=F`];
       expect(failing(d, c)).toEqual(["citations"]);

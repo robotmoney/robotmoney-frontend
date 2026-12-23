@@ -161,7 +161,7 @@ describe("the house analyst skills name only what exists (issue 1914)", () => {
     for (const r of ["agree", "differ", "not_rechecked"]) expect(text).toContain(r);
   });
 
-  test("the session skill teaches the eleven steps' headings and the eight gate checks", () => {
+  test("the session skill teaches the eleven steps' headings and the twelve gate checks", () => {
     const text = SKILLS["house-analyst-session"];
     for (const h of ["## Inputs", "## Research", "## Regime recheck", "## Reasoning", "## Settings update", "## Optimizer choice", "## Reference", "## Veering", "## Limit", "## Challenge"]) expect(text).toContain(h);
     for (const f of ["riskBudget", "ruleFollowing", "classMultipliers", "settingsChanges", "recheck", "optimizerParams", "limitPp", "reasoningWeights"]) expect(text).toContain(f);
