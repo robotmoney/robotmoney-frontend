@@ -425,7 +425,7 @@ export const PUBLIC_ENDPOINTS: AgentEndpoint[] = [
     path: ROUTES.swarm.sessionById,
     summary: "One swarm session by id",
     description:
-      "The full session: brief, the roster it froze, every member take with its signature, the quorum, the disagreement map, and the recommendation vector. The recommendation is the arithmetic mean over the takes; execution is gated by the admin multisig, and there is no tokenholder vote today.",
+      "The full session: brief, the roster it froze, every member take with its signature, the quorum, the disagreement map, and the recommendation vector. The recommendation is the takes' weights combined, each take counted by the judges' honesty scores (`scoring` shows how), or their plain mean when no judge scored them; execution is gated by the admin multisig, and there is no tokenholder vote today.",
     backs: ["/swarm"],
     params: [{ name: "id", in: "path", required: true, description: "Session id (UUID)." }],
     contractType: "SwarmSession",

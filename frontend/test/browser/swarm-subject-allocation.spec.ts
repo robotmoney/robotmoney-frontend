@@ -309,6 +309,16 @@ test("a session still collecting leads with the live strip and the mean so far a
   expect(errors).toEqual([]);
 });
 
+// Views filed while the window is open are sealed, without weights: the note
+// counts them, and never says none was filed.
+test("a session whose views are all sealed says how many were filed", async ({ page }) => {
+  const sealed = ["a", "b"].map((id) => ({ id: `t-${id}`, member_id: id, member_name: id, revision: 1, received_at: "2026-11-30T09:00:00Z", sealed: true }));
+  await stub(page, { liveTakes: sealed });
+  await page.goto("/index.html");
+  await navigate(page, PATH);
+  await expect(page.locator("#latest .sma__mix .rr-note")).toHaveText("2 signed views filed. Their weights show when the window closes.");
+});
+
 // Open with no view with weights filed: nothing to average, so the targets
 // keep the frame and one fact line stands for the recommendation's column (8 Dec).
 test("a session just opened keeps the targets and says no view with weights is filed yet", async ({ page }) => {
@@ -319,7 +329,7 @@ test("a session just opened keeps the targets and says no view with weights is f
   const mix = page.locator("#latest .sma__mix");
   await expect(mix.locator(".mpf__targets thead th")).toHaveText(["Sleeve", /^Current/]);
   await expect(mix.locator(".mpf__targets tbody tr").first().locator("th, td")).toHaveText(["Risk-off assets", "50.0%"]);
-  await expect(mix.locator(".rr-note")).toHaveText("No view with weights is filed yet.");
+  await expect(mix.locator(".rr-note")).toHaveText("No signed view filed yet in this session.");
   await expect(mix).not.toContainText("the mean of the");
   await expect(page.locator("#latest .sma__views tfoot tr")).toBeHidden();
   expect(errors).toEqual([]);

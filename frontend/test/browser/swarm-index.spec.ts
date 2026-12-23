@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { expectNoHiddenTabStops } from "./navigation.ts";
 
 // /swarm, as a research record (RM-121, rebuilt for RM-225): a row of facts,
@@ -743,6 +743,48 @@ test("the model portfolio's session in progress holds the live strip; a retired 
   // model portfolio, its history, and how a session runs.
   const order = await page.locator("section.sw section.rr-sec").evaluateAll((els) => els.map((e) => e.id));
   expect(order).toEqual(["members", "join", "model", "history", "how"]);
+});
+
+async function mockAllocation(page: Page) {
+  await page.route("**/api/dashboards/allocation", (route) => route.fulfill(json(TARGETS_DTO)));
+  await page.route("**/api/swarm/members*", (route) => route.fulfill(json({ members: [{ id: "a0", status: "active", name: "Analyst 0", role: "member" }] })));
+  await page.route("**/api/swarm/subjects/robotmoney-allocation", (route) =>
+    route.fulfill(json({ id: "robotmoney-allocation", name: "Robot Money Model Portfolio", operator: "Robot Money", source: { type: "framework" } })));
+}
+
+// Views filed while the window is open are sealed: they carry no weights, so
+// there is no mix to draw, and the section must not say none was filed.
+for (const c of [
+  { name: "sealed views", n: 6, text: "6 signed views filed. Their weights show when the window closes." },
+  { name: "no view", n: 0, text: "No signed view filed yet in this session." },
+]) {
+  test(`a model portfolio session collecting with ${c.name} says what was filed`, async ({ page }) => {
+    await mockAllocation(page);
+    const closes = new Date(Date.now() + 6 * 3600_000).toISOString();
+    const live = { ...allocSession("sess-live", "2026-11-30", null), state: "collecting", publishedAt: null, windowClosesAt: closes, takeCount: c.n };
+    await page.route("**/api/swarm/sessions?*", (route) => route.fulfill(json({ sessions: [
+      live,
+      allocSession("sess-29", "2026-11-29", avgRec("hold", { conservative_defi_yield: 0.5, protocol_tokens: 0.07, real_world_assets: 0.29, hard_assets: 0.14 })),
+    ], nextCursor: null })));
+    await page.route("**/api/swarm/sessions/sess-live", (route) => route.fulfill(json({ session: live,
+      takes: Array.from({ length: c.n }, (_, i) => ({ id: `t${i}`, member_id: `a${i}`, member_name: `Analyst ${i}`, revision: 1, received_at: "2026-11-30T09:00:00Z", sealed: true })) })));
+    await page.goto("/swarm");
+    await expect(page.locator("#model .rm-nodata .rr-empty__t")).toHaveText(c.text);
+  });
+}
+
+// A session whose consensus rule weighted the views never says each counts
+// the same; the plain mean above keeps its sentence.
+test("a recommendation weighted by the judges' scores says so in its column", async ({ page }) => {
+  await mockAllocation(page);
+  const rec = { ...avgRec("hold", { conservative_defi_yield: 0.5, protocol_tokens: 0.07, real_world_assets: 0.29, hard_assets: 0.14 }), consensus_rule: "reputation-weighted-v1" };
+  const s = allocSession("sess-29", "2026-11-29", rec);
+  await page.route("**/api/swarm/sessions?*", (route) => route.fulfill(json({ sessions: [s], nextCursor: null })));
+  await page.route("**/api/swarm/sessions/sess-29", (route) => route.fulfill(json({ session: s,
+    takes: ["a", "b"].map((id) => ({ id, memberId: id, memberName: id, stance: "cautious", weights: [{ bucket: "conservative_defi_yield", weight: 1 }] })) })));
+  await page.goto("/swarm");
+  await expect(page.locator("#model .mpf__targets thead .rm-tip__bub").last()).toHaveText(
+    "The two signed views' weights from the session of Nov 29, 2026, combined sleeve by sleeve. The judges' honesty scores set how much each view counts.");
 });
 
 test("with no model portfolio session collecting, the facts row shows no next session", async ({ page }) => {

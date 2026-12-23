@@ -60,6 +60,9 @@ export function recommendationTenths(map) {
   return map && Object.keys(map).length ? tenthsKeepingTotal(map) : null;
 }
 
+/** Whether the judges' scores weighted a published recommendation. @param {any} rec */
+export const isWeighted = (rec) => rec?.consensus_rule === "reputation-weighted-v1";
+
 // The mean of the views filed so far, as the swarm recommendation is printed:
 // each view counts the same, a sleeve a view leaves out counts 0 there, and
 // the result is in tenths keeping its total. The session page's "So far" and

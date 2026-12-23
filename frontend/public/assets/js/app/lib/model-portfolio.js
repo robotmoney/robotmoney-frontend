@@ -34,7 +34,7 @@ import { REGIME } from "./chart-theme.js";
 import { SLEEVE_HOLDS_PREFIX } from "./sleeve-notes.js";
 import { RANGES, rangeAdds, rangeStart } from "./timeframe.js";
 import { weightDelta } from "./weight-change.js";
-import { weightMap, recommendationTenths, tenthsKeepingTotal } from "./swarm-average.js";
+import { isWeighted, weightMap, recommendationTenths, tenthsKeepingTotal } from "./swarm-average.js";
 
 const DAY = 86_400_000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -208,7 +208,7 @@ export const regimeHue = (key) => (key && REGIME[/** @type {keyof typeof REGIME}
 /**
  * @typedef {{ id: string | null, date: string, publishedAt: string | null, href: string | null,
  *   regime: string | null, call: "update" | "hold" | null, analysts: number | null,
- *   avg: Record<string, number> | null, ref: { asOf: string | null, weights: Record<string, number> } | null }} ModelSession
+ *   avg: Record<string, number> | null, weighted?: boolean, ref: { asOf: string | null, weights: Record<string, number> } | null }} ModelSession
  */
 
 // A published allocation session, reduced to what this page reads, so the
@@ -240,6 +240,7 @@ export function modelSession(s) {
     call: adviceCall(rs)?.key ?? null,
     analysts: Number.isFinite(submitted) && submitted > 0 ? submitted : null,
     avg,
+    weighted: isWeighted(rec),
     ref: ra ? { asOf: ra.asof ?? ra.asOf ?? null, weights: refWeights } : null,
   };
 }

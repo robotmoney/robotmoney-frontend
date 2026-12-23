@@ -7,8 +7,8 @@
 // session's page shows the drawn judge's opinion.
 //
 // What a judgement is NOT, and what every surface below must not imply: it
-// never edits or scores a take, and it never sets a weight (the weights are
-// the members' average, computed before any judge runs). Its release call is
+// never edits a take, and it never sets a weight (its honesty scores decide
+// how much each view counts; the platform computes the weights). Its release call is
 // ADVICE, a Hold or Update badge (ADVICE_CALLS): nothing in the lifecycle
 // refuses to publish on a hold, and publishing is not applying. The data's
 // "safe" never prints: on a page about money the word reads as a safety claim.
