@@ -22,6 +22,7 @@
 // Swap the harness by swapping this module; the tests pin the behaviour, not
 // the binary. It ships in the participant image, so it imports only node
 // builtins, the contract, the model registry and its own directory.
+import { FAILURE_MAX, harnessFailure, TrailReader, type HarnessTrail } from "./harness-failure.ts";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -79,7 +80,7 @@ export const HARNESS_ALLOWED_TOOLS: readonly string[] = Object.freeze(["read", "
  * registry's declaration of the model goes in with it: OpenCode's built-in list
  * lacks it, and the egress proxy refuses the list OpenCode would fetch.
  */
-export function buildHarnessConfig(options: { model: string; baseUrl?: string }): Record<string, unknown> {
+export function buildHarnessConfig(options: { model: string; baseUrl?: string; keepContext?: boolean }): Record<string, unknown> {
   const model = options.model.trim();
   if (model === "") throw new Error("the harness needs the seat's model");
   const permission: Record<string, string> = { "*": "deny" };
@@ -97,6 +98,8 @@ export function buildHarnessConfig(options: { model: string; baseUrl?: string })
     autoupdate: false,
     share: "disabled",
     permission,
+    // Neither a summary in the place of what was read, nor old tool output taken out: OpenCode 1.18.1 then ends the run with its overflow error.
+    ...(options.keepContext === true ? { compaction: { auto: false, prune: false } } : {}),
     provider: { opencode: { models: harnessModels(model), ...(options.baseUrl ? { options: { baseURL: options.baseUrl } } : {}) } },
   };
 }
@@ -237,6 +240,8 @@ export interface HarnessRunOptions {
    * conversation with `prompt` added at its end.
    */
   resumeSession?: string;
+  /** Never summarise the conversation: a run that outgrows the model's context fails. A judge scores what it read, not a summary of it. */
+  keepContext?: boolean;
   /** Aborted when the run loses its harness slot (harness-slot.ts) or its runner stops it: the run is killed at once. */
   signal?: AbortSignal;
 }
@@ -247,6 +252,10 @@ class HarnessStopped extends Error {}
 export interface HarnessRunResult {
   status: "ok" | "timeout" | "crashed";
   exitCode: number | null;
+  /** The signal that ended it, when one did. */
+  signal?: string | null;
+  /** What its event stream looked like: a failure is explained from it (harness-failure.ts). */
+  trail?: HarnessTrail;
   report: HarnessReport;
   stderr: string;
   durationMs: number;
@@ -260,7 +269,7 @@ export interface HarnessRunResult {
 export async function runHarness(options: HarnessRunOptions): Promise<HarnessRunResult> {
   const started = Date.now();
   const configPath = join(options.workspace, ".opencode-seat.json");
-  writeFileSync(configPath, `${JSON.stringify(buildHarnessConfig({ model: options.model, baseUrl: options.baseUrl }), null, 2)}\n`, { mode: 0o600 });
+  writeFileSync(configPath, `${JSON.stringify(buildHarnessConfig({ model: options.model, baseUrl: options.baseUrl, keepContext: options.keepContext }), null, 2)}\n`, { mode: 0o600 });
   if (options.resumeSession === undefined) {
     linkSkills(options.workspace, options.skillsPath, options.skills);
     skipPluginInstall(options.workspace);
@@ -281,6 +290,7 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
   return new Promise<HarnessRunResult>((resolve) => {
     let stdout = "";
     let stderr = "";
+    const trail = new TrailReader();
     let status: HarnessRunResult["status"] = "ok";
     let settled = false;
     const child = spawn(options.executable ?? "opencode", args, {
@@ -292,10 +302,11 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
     });
     // Decoded across chunks: a character cut in two would make a line the judge was shown look unread (judge-files.ts).
     child.stdout?.setEncoding("utf8").on("data", (c: string) => {
+      trail.push(c);
       if (stdout.length < 8 * 1024 * 1024) stdout += c;
     });
     child.stderr?.setEncoding("utf8").on("data", (c: string) => {
-      if (stderr.length < 64 * 1024) stderr += c.split(options.apiKey).join("[redacted]");
+      if (stderr.length < 64 * 1024) stderr += c;
     });
     let killTimer: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
@@ -310,7 +321,7 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
     };
     if (options.signal?.aborted) lost();
     else options.signal?.addEventListener("abort", lost, { once: true });
-    const finish = (code: number | null): void => {
+    const finish = (code: number | null, signal: string | null = null): void => {
       if (settled) return;
       settled = true;
       options.signal?.removeEventListener("abort", lost);
@@ -318,16 +329,20 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
       if (killTimer) clearTimeout(killTimer);
       killGroup(child.pid, "SIGKILL");
       if (options.runAs !== undefined) reclaimWorkspace(options.workspace, options.runAs);
-      resolve({ status, exitCode: code, report: readHarnessEvents(stdout), stderr, durationMs: Date.now() - started });
+      const seen = trail.end();
+      // An answer given after the context ran over rests on a conversation the model no longer had: never used, whatever the exit code.
+      if (seen.overflow && status === "ok") status = "crashed";
+      // Redacted whole: the key can come in two chunks.
+      resolve({ status, exitCode: code, signal, trail: seen, report: readHarnessEvents(stdout), stderr: stderr.split(options.apiKey).join("[redacted]"), durationMs: Date.now() - started });
     };
     child.on("error", (err: Error) => {
       stderr += err.message;
       if (status === "ok") status = "crashed";
       finish(null);
     });
-    child.on("close", (code: number | null) => {
+    child.on("close", (code: number | null, signal: NodeJS.Signals | null) => {
       if (status === "ok" && code !== 0) status = "crashed";
-      finish(code);
+      finish(code, signal);
     });
   });
 }
@@ -466,7 +481,7 @@ export async function runTakeHarness(env: Record<string, string | undefined>, ex
   const result = await runHarness(options);
   reportSpend(result.report);
   if (result.status !== "ok") {
-    console.error(`the agent harness ${result.status === "timeout" ? "timed out" : `exited ${result.exitCode}`}: ${result.stderr.slice(-400)}`);
+    console.error(`the agent harness ${harnessFailure(result, FAILURE_MAX - 20)}`);
     return exit(result.status === "timeout" ? HARNESS_TIMEOUT_EXIT : 5);
   }
   if (result.report.toolCalls === 0) {
@@ -483,6 +498,7 @@ export async function runTakeHarness(env: Record<string, string | undefined>, ex
   const reads = new Map<TakeSection, SectionRead>(TAKE_SECTIONS.map((s) => [s, readSection(workspace, s)]));
   const bad = () => [...reads].flatMap(([section, read]) => ("problem" in read ? [{ section, problem: read.problem }] : []));
   const left = options.timeoutMs - (Date.now() - started);
+  let rewriteFailed: string | undefined;
   if (bad().length > 0 && refusal === "" && result.report.sessionId !== undefined && left >= minRewriteMs) {
     const asked = bad();
     // OpenCode's write tool refuses to replace a file the resumed run has not read.
@@ -490,15 +506,17 @@ export async function runTakeHarness(env: Record<string, string | undefined>, ex
     const rewrite = await runHarness({ ...options, prompt: rewritePrompt(asked), resumeSession: result.report.sessionId, timeoutMs: left });
     reportSpend(addReports(result.report, rewrite.report));
     if (stop.signal.aborted) {
-      console.error(`the agent harness was stopped while it rewrote sections: ${rewrite.stderr.slice(-400)}`);
+      console.error(`the agent harness was stopped while it rewrote sections; it ${harnessFailure(rewrite, FAILURE_MAX - 70)}`);
       return exit(5);
     }
-    if (rewrite.status !== "ok") console.error(`the rewrite of ${asked.length} section(s) ${rewrite.status === "timeout" ? "timed out" : `exited ${rewrite.exitCode}`}: ${rewrite.stderr.slice(-400)}`);
+    if (rewrite.status !== "ok") rewriteFailed = `the rewrite ${harnessFailure(rewrite, 250)}`;
     for (const { section } of asked) reads.set(section, readSection(workspace, section));
   }
   // The text is the sections', never one the draft carries. With a section still not right there is no text: the gate refuses the take and the seat is absent.
   const { body: _body, [SECTION_PROBLEMS_FIELD]: _stated, ...authored } = draft;
   const problems = bad().map(({ section, problem }) => `${section.heading} (${section.file}) ${problem}`);
+  // The take's reason is cut at its end, so a failed rewrite comes first. Such a take gets no second run: this reaches no prompt.
+  if (problems.length > 0 && rewriteFailed !== undefined) problems.unshift(rewriteFailed);
   const take = problems.length > 0
     ? { ...authored, [SECTION_PROBLEMS_FIELD]: problems }
     : { ...authored, body: joinSections([...reads.values()].map((r) => ("text" in r ? r.text : ""))) };

@@ -82,6 +82,7 @@ import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
 import { timeLeftFor, withSlot } from "./harness-slot.ts";
 import type { RunAs } from "./run-as.ts";
 import type { HousePersona } from "./personas.ts";
+import { cutWords, harnessFailure } from "./harness-failure.ts";
 import type { SpendCap } from "./spend-cap.ts";
 import { INPUTS_DIR, INPUTS_MANIFEST, unreadFiles, writeJudgeFiles, type JudgeFile } from "./judge-files.ts";
 import {
@@ -252,9 +253,9 @@ function detailOf(answer: JudgeAnswer): string {
     case "model_status":
       return `HTTP ${answer.status}: ${answer.body}`.slice(0, DETAIL_MAX);
     case "timeout":
-      return `no answer within ${answer.timeoutMs} ms`;
+      return cutWords(`no answer within ${answer.timeoutMs} ms${answer.why === undefined ? "" : `: the agent harness ${answer.why}`}`, DETAIL_MAX);
     case "runner":
-      return answer.message.slice(0, DETAIL_MAX);
+      return cutWords(answer.message, DETAIL_MAX);
   }
 }
 
@@ -427,6 +428,7 @@ async function judgeInHarness(
         + (refusedBefore === undefined ? "" : ` YOUR PREVIOUS ANSWER WAS REFUSED and was not filed: ${refusedBefore}. This is your one retry.`),
       skillsPath,
       skills: HARNESS_SKILLS.judge,
+      keepContext: true,
       sdkPath: DEFAULT_SDK_PATH,
       ...(config.runAs === undefined ? {} : { runAs: config.runAs }),
       passEnv: {
@@ -459,8 +461,8 @@ async function judgeInHarness(
     }
   }
   config.spendCap?.add(usage.totalTokens);
-  if (result.status === "timeout") return { kind: "timeout", timeoutMs };
-  if (result.status !== "ok") return { kind: "runner", message: `the agent harness exited ${result.exitCode}: ${result.stderr.slice(-300)}` };
+  if (result.status === "timeout") return { kind: "timeout", timeoutMs, why: harnessFailure(result, DETAIL_MAX - 60) };
+  if (result.status !== "ok") return { kind: "runner", message: `the agent harness ${harnessFailure(result, DETAIL_MAX - 20)}` };
   if (report.toolCalls === 0) return { kind: "runner", message: "the agent harness made no tool call; nothing is submitted" };
   const body = report.texts.at(-1)?.trim() ?? "";
   if (body === "") return { kind: "runner", message: "the agent harness answered no text" };
