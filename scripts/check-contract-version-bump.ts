@@ -44,7 +44,7 @@ export interface BumpCheck {
 
 function git(cwd: string, args: string[]): { code: number; out: string; err: string } {
   const r = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
-  return { code: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString().trim() };
+  return { code: r.exitCode ?? 2, out: r.stdout.toString().trim(), err: r.stderr.toString().trim() };
 }
 
 function mergeBase(cwd: string, ref: string): string {

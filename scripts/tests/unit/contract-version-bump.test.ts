@@ -60,7 +60,7 @@ function run(dir: string, args: string[] = [], env: Record<string, string> = {})
   const base: Record<string, string | undefined> = { ...process.env };
   for (const k of ["GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH", "GITHUB_BASE_REF"]) delete base[k];
   const r = Bun.spawnSync(["bun", SCRIPT, ...args], { cwd: dir, env: { ...base, ...env }, stdout: "pipe", stderr: "pipe" });
-  return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
+  return { code: r.exitCode ?? 1, out: r.stdout.toString() + r.stderr.toString() };
 }
 
 describe("routes.js against the merge base", () => {

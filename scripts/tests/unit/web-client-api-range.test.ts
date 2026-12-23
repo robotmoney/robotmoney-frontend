@@ -45,7 +45,7 @@ function tree(contractVersion: string, frontend: Record<string, unknown>): strin
 
 function runCli(root: string): { code: number; out: string } {
   const r = Bun.spawnSync(["bun", CLI, "--root", root], { stdout: "pipe", stderr: "pipe" });
-  return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
+  return { code: r.exitCode ?? 1, out: r.stdout.toString() + r.stderr.toString() };
 }
 
 // ── The declaration and the CI check (criterion 160) ────────────────────────
