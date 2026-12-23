@@ -59,6 +59,10 @@ import {
   RECHECK_UNAVAILABLE,
 } from "../../agent/participant/take-runner.ts";
 import { loadPersona } from "../../agent/participant/personas.ts";
+import { HARNESS_SKILLS } from "../../agent/participant/agent-harness.ts";
+import { assertPrivateWorkspace } from "../../agent/participant/run-as.ts";
+import { api as houseApi, authors, cleanup as cleanupHouse, goodDraft as houseDraft, houseConfig as houseSeat, stubOpenCode, work as houseWork } from "../support/house-harness.ts";
+import { cleanupRoots, configSearch, privateRoot, sharedTempWithConfig } from "../support/private-root.ts";
 import { filesOf } from "../../../packages/csvb/src/api-fill.ts";
 import { assertRunCannotWrite, participantCanWrite, refreshArchive } from "../../agent/participant/archive-refresh.ts";
 import type { ParticipantConfig, PendingWork } from "../../agent/participant/main.ts";
@@ -1633,4 +1637,62 @@ describe("the archive copy of a house seat (issue 1914)", () => {
     order.push(readFileSync(join(markers, "seen"), "utf8").trim());
     expect(order).toEqual([`one-shot sees ${copy}: refreshed`]);
   }, 60_000);
+});
+
+// Issue 1971: the shipped harness entrypoint with a stub agent binary.
+describe("issue 1971: a take's workspace is under the seat's own private root", () => {
+  afterEach(() => { cleanupHouse(); cleanupRoots(); });
+  const SEATRUN = { uid: 10001, gid: 10001 };
+
+  test("both attempts run under the private root and find no config of the shared temp directory; the second starts empty, links its skills and the SDK, and files its draft", async () => {
+    const markers = privateRoot();
+    const workspaceRoot = privateRoot();
+    const seen = (n: number): string => [
+      `pwd -P > '${markers}/cwd-${n}'`,
+      configSearch(join(markers, `search-${n}`)),
+      `ls -A | sort > '${markers}/files-${n}'`,
+      `for s in .opencode/skill/*; do [ -f "$s/SKILL.md" ] && basename "$s"; done > '${markers}/skills-${n}'`,
+      `[ -f analyst-sdk/package.json ] && echo yes > '${markers}/sdk-${n}'`,
+    ].join("\n");
+    const a = houseApi();
+    const { bin, calls } = stubOpenCode([
+      `${seen(1)}\n${authors({ ...houseDraft(), limitPp: 40 })}\necho '{}' > opencode.json; mkdir -p notes .local/share/opencode; echo n > notes/n`,
+      `${seen(2)}\n${authors(houseDraft())}`,
+    ]);
+    const cfg = houseSeat(bin, { workspaceRoot });
+    const { dir: temp, planted } = sharedTempWithConfig();
+    const out = await runTake(cfg, houseWork);
+    expect(out.reason).toBeUndefined();
+    expect(out).toMatchObject({ oneShot: "ok", submission: "submitted", usage: { gate: { result: "pass", retry: true } } });
+    expect(a.submits).toHaveLength(1);
+    expect(calls()).toHaveLength(2);
+    const lines = (f: string) => readFileSync(join(markers, f), "utf8").split("\n").filter((l) => l !== "");
+    for (const n of [1, 2]) {
+      expect(lines(`cwd-${n}`)[0]!.startsWith(`${workspaceRoot}/take-`)).toBe(true);
+      expect(lines(`search-${n}.dirs`)).toContain(workspaceRoot);
+      expect(lines(`search-${n}.dirs`)).not.toContain(temp);
+      expect(lines(`search-${n}.found`).filter((f) => planted.includes(f))).toEqual([]);
+      expect(lines(`skills-${n}`)).toEqual([...HARNESS_SKILLS.analyst].sort());
+      expect(lines(`sdk-${n}`)).toEqual(["yes"]);
+    }
+    // What the second run found is exactly what the first found: the harness's own files.
+    expect(lines("files-2")).toEqual(lines("files-1"));
+    expect(lines("files-2")).not.toContain("draft.json");
+    expect(readdirSync(workspaceRoot)).toEqual([]);
+  }, 60_000);
+
+  test("a root the run user can write refuses the take before the one-shot starts, and leaves nothing", async () => {
+    const markers = privateRoot();
+    const { dir: temp } = sharedTempWithConfig();
+    const before = readdirSync(temp);
+    const out = await runTake(config({ workspaceRoot: temp, runAs: SEATRUN, takeCommand: ["/bin/sh", "-c", `touch '${markers}/started'`] }), work);
+    expect(out).toMatchObject({ oneShot: "crashed", submission: null, reason: `workspace unusable: ${temp} is writable by the run user (mode 1777); a run's workspace must be under a private root` });
+    expect(existsSync(join(markers, "started"))).toBe(false);
+    expect(readdirSync(temp)).toEqual(before);
+  });
+
+  test("a workspace under a private root is accepted for the run user", () => {
+    const ws = createTakeWorkspace(privateRoot(), SESSION_ID, MEMBER_ID);
+    expect(() => assertPrivateWorkspace(ws.path, SEATRUN)).not.toThrow();
+  });
 });

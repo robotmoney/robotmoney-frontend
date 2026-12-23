@@ -61,6 +61,7 @@
 // stderr; the harness renders that member ABSENT (#122 semantics) and the
 // session proceeds without it. There is no fallback of any kind in here.
 import { classifyRegime, path as routePath, ROUTES } from "@robotmoney/contract";
+import { parseNamedJson } from "../../backend/src/lib/named-json.ts";
 import { mkdirSync, existsSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -246,14 +247,14 @@ async function ensureClientKeyPair(): Promise<{ publicKeyB64: string; privateKey
   // run in this container reads it from the normal place.
   const supplied = process.env.RM_MEMBER_IDENTITY?.trim();
   if (supplied) {
-    const { privateJwk, publicKeyB64 } = JSON.parse(supplied) as { privateJwk: JsonWebKey; publicKeyB64: string };
+    const { privateJwk, publicKeyB64 } = parseNamedJson(supplied, "RM_MEMBER_IDENTITY") as { privateJwk: JsonWebKey; publicKeyB64: string };
     const privateKey = await crypto.subtle.importKey("jwk", privateJwk, { name: "Ed25519" }, false, ["sign"]);
     mkdirSync(CLIENT_DIR, { recursive: true, mode: 0o700 });
     writeFileSync(CLIENT_IDENTITY, JSON.stringify({ privateJwk, publicKeyB64 }), { mode: 0o600 });
     return { publicKeyB64, privateKey };
   }
   if (existsSync(CLIENT_IDENTITY)) {
-    const stored = JSON.parse(readFileSync(CLIENT_IDENTITY, "utf8")) as { privateJwk: JsonWebKey; publicKeyB64: string };
+    const stored = parseNamedJson(readFileSync(CLIENT_IDENTITY, "utf8"), CLIENT_IDENTITY) as { privateJwk: JsonWebKey; publicKeyB64: string };
     const privateKey = await crypto.subtle.importKey("jwk", stored.privateJwk, { name: "Ed25519" }, false, ["sign"]);
     return { publicKeyB64: stored.publicKeyB64, privateKey };
   }

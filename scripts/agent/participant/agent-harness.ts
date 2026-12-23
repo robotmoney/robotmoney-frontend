@@ -30,7 +30,7 @@ import { LOST_SLOT } from "./harness-slot.ts";
 import { INFERENCE_KEY_ENV, INFERENCE_URL_ENV, INFERENCE_WIRE_ID_ENV, SKILLS_PATH_ENV, TAKE_DRAFT_TAG, TAKE_USAGE_TAG, ARCHIVE_PATH_ENV, GATE_REFUSAL_ENV, GATE_REFUSAL_MAX_CHARS, HARNESS_TIMEOUT_EXIT, parseDraftLine } from "./take-runner.ts";
 import { harnessModels } from "../../lib/model-registry.ts";
 import { loadPersona, type HousePersona, type PersonaRole } from "./personas.ts";
-import { handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
+import { endRunUser, handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
 import { joinSections, readSection, SECTION_PROBLEMS_FIELD, SECTIONS_DIR, TAKE_SECTIONS, type SectionRead, type TakeSection } from "./take-sections.ts";
 
 /** The one-shot argv a harness analyst runs per take (resolved against /app by the take runner). */
@@ -290,7 +290,7 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
   // The run owns the workspace while it runs (its config, its skill links, the
   // prompt), and the participant takes it back when it ends (run-as.ts).
   if (options.runAs !== undefined) handOverWorkspace(options.workspace, options.runAs);
-  return new Promise<HarnessRunResult>((resolve) => {
+  return new Promise<HarnessRunResult>((resolve, reject) => {
     let stdout = "";
     let stderr = "";
     const trail = new TrailReader();
@@ -315,12 +315,16 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
     const timer = setTimeout(() => {
       status = "timeout";
       killGroup(child.pid, "SIGTERM");
-      killTimer = setTimeout(() => killGroup(child.pid, "SIGKILL"), 2_000);
+      killTimer = setTimeout(() => {
+        killGroup(child.pid, "SIGKILL");
+        endRunUser(options.runAs);
+      }, 2_000);
     }, options.timeoutMs);
     const lost = (): void => {
       status = "crashed";
       stderr += `\n${options.signal?.reason instanceof HarnessStopped ? options.signal.reason.message : LOST_SLOT}`;
       killGroup(child.pid, "SIGKILL");
+      endRunUser(options.runAs);
     };
     if (options.signal?.aborted) lost();
     else options.signal?.addEventListener("abort", lost, { once: true });
@@ -331,7 +335,12 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
       killGroup(child.pid, "SIGKILL");
-      if (options.runAs !== undefined) reclaimWorkspace(options.workspace, options.runAs);
+      try {
+        if (options.runAs !== undefined) reclaimWorkspace(options.workspace, options.runAs);
+      } catch (err) {
+        reject(err);
+        return;
+      }
       const seen = trail.end();
       // An answer given after the context ran over rests on a conversation the model no longer had: never used, whatever the exit code.
       if (seen.overflow && status === "ok") status = "crashed";

@@ -262,7 +262,7 @@ test("a persona judge's judgement of that take is accepted, and the stored rows 
   const persona = loadPersona("touchstone");
   const config: JudgeClientConfig = {
     apiUrl: s.config.apiUrl, token: j.token, memberId: j.id, name: j.id, identity: j.identity,
-    endpoint: "http://127.0.0.1:1", apiKey: "stub-key", timeoutMs: 20_000, reconnectMs: 1_000,
+    endpoint: "http://127.0.0.1:1", apiKey: "stub-key", timeoutMs: 20_000, workspaceRoot: join(scratch, "judgings"), reconnectMs: 1_000,
     seatModel: "kimi-k3", persona, skillsPath: join(ROOT, "frontend/public/skills"),
   };
   const abort = new AbortController();

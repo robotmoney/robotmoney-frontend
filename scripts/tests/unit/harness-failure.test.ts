@@ -1,7 +1,7 @@
 // Issue 1976: a failed harness run says why, for an analyst's take, its gate retry,
 // its rewrite and a judge. On stage a judge run said "the agent harness exited 1: ".
 // The error event is one the pinned OpenCode 1.18.1 printed for a refused model call.
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +14,9 @@ import { classify, inventory, inventoryVerdict, validateRules } from "../../lib/
 import { api, authors, cleanup, goodDraft, houseConfig, sectionFiles, stubOpenCode, work } from "../support/house-harness.ts";
 
 afterEach(cleanup);
+/** Where the judges of this file run. */
+const ROOT = mkdtempSync(join(tmpdir(), "judge-root-"));
+afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 
 const LEAK = "constructed-take-text";
 const errorEvent = (data: Record<string, unknown> = {}, name = "APIError") => JSON.stringify({ type: "error", timestamp: 1, sessionID: "ses_x", error: { name, data: { message: `Provider said ${LEAK}: the socket connection was closed`, statusCode: 502, isRetryable: false, responseBody: JSON.stringify({ error: { message: LEAK, type: "server_error" } }), ...data } } });
@@ -115,7 +118,7 @@ describe("where it is said", () => {
   const SESSION = "0f33fd61-0899-4e66-a7ce-06f5914959c4";
   const input = { sessionId: SESSION, date: "2026-12-23", subjectId: "s", brief: {}, takes: [{ member_id: "m-a", revision: 1, stance: "neutral", confidence: 0.5, body: LEAK, weights: null }] } as unknown as PendingJudging["input"];
   const item = (ms: number) => ({ sessionId: SESSION, subjectId: "s", date: "2026-12-23", judgingDeadlineAt: new Date(Date.now() + ms).toISOString(), input, model: "kimi-k3" }) as unknown as PendingJudging;
-  const config = { apiUrl: "http://api.test", name: "ledgerlaw", token: "t", memberId: "m", apiKey: "stub-key-123", endpoint: "http://models.test/v1", timeoutMs: 20_000, seatModel: "kimi-k3", skillsPath: join(import.meta.dir, "../../../frontend/public/skills"), persona: { handle: "ledgerlaw", version: 1, role: "judge", judgeBlock: "block" }, retryBaseMs: 1, reconnectMs: 1 } as unknown as JudgeClientConfig;
+  const config = { workspaceRoot: ROOT, apiUrl: "http://api.test", name: "ledgerlaw", token: "t", memberId: "m", apiKey: "stub-key-123", endpoint: "http://models.test/v1", timeoutMs: 20_000, seatModel: "kimi-k3", skillsPath: join(import.meta.dir, "../../../frontend/public/skills"), persona: { handle: "ledgerlaw", version: 1, role: "judge", judgeBlock: "block" }, retryBaseMs: 1, reconnectMs: 1 } as unknown as JudgeClientConfig;
 
   test("a judge, and one stopped by its timeout", async () => {
     const run = (shell: string, timeoutMs: number) => judgeOne({ ...config, timeoutMs }, item(600_000), { runHarnessImpl: (o) => runHarness({ ...o, executable: stubOpenCode([shell]).bin }) });

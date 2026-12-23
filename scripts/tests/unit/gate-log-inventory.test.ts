@@ -238,3 +238,35 @@ describe("main's services against the committed classifications (default deny, w
     expect([...v.fatal.keys()]).toEqual(["refuses to subscribe"]);
   });
 });
+
+// Issue 1971: the group key was cut at 240 characters, so a long path hid the error code and the path's own end.
+describe("an api error line is grouped by its whole path and its error code", () => {
+  const LONG = `/api/public/analytics/archive/csv/${"segment-of-a-long-path/".repeat(12)}file`;
+  const group = (texts: string[], r: ClassificationRule[] = []) =>
+    classify(inventory("api", texts.map((text) => ({ ts: null, text }))), r).map((g) => [g.count, g.rule?.id ?? null]);
+  const rule = (id: string, code: string): ClassificationRule => ({ id, match: `^api error \\(503 /[^\\s)]*\\) ${code}`, class: "expected", reason: "constructed for this test" });
+
+  test("two codes on one path of more than 240 characters are two groups, each under its own rule or none", () => {
+    expect(LONG.length).toBeGreaterThan(240);
+    const lines = ["CONNECT_TIMEOUT:", "57P01:", "57P02:", "db_saturated gate=batch:", "db_saturated gate=request:"].map((code) => `api error (503 ${LONG}) ${code} 92 |           grant`);
+    expect(group([...lines, lines[0]!], [rule("timeout", "CONNECT_TIMEOUT:"), rule("batch", "db_saturated gate=batch:")]))
+      .toEqual([[2, "timeout"], [1, null], [1, null], [1, "batch"], [1, null]]);
+    // The report of an unclassified group names its code, however long the path is.
+    const groups = classify(inventory("api", lines.map((text) => ({ ts: null, text }))), []);
+    for (const code of ["57P01:", "57P02:"]) {
+      expect(inventoryVerdict(groups, "baseline").failures.filter((f) => f.includes(code))).toHaveLength(1);
+      expect(renderInventory(groups).filter((l) => l.includes(code))).toHaveLength(1);
+    }
+  });
+
+  test("two paths that differ only after character 240 are two groups, and repeats of one line are one", () => {
+    const line = (end: string) => `api error (503 ${LONG}${end}): PostgresError: canceling statement due to statement timeout`;
+    expect(group([line("/a"), line("/b"), line("/a"), line("/7"), line("/8")])).toEqual([[2, null], [1, null], [1, null], [1, null]]);
+  });
+
+  test("the status separates groups, and only the numbers of the message after the code are collapsed", () => {
+    const line = (status: number, ms: number) => `api error (${status} /api/x/1): Error: no answer in ${ms} ms`;
+    expect(group([line(500, 10), line(500, 20), line(503, 10)])).toEqual([[2, null], [1, null]]);
+    expect(inventory("api", [{ ts: null, text: line(500, 10) }])[0]!.key).toBe("api error (500 /api/x/1): Error: no answer in <n> ms");
+  });
+});
