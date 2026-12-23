@@ -38,7 +38,7 @@ function hasDecision(root: string): boolean {
 }
 
 /** D66 names exactly one exception, `prod-init rebind-members`, limited to a seated member's public key and token hash (issue 1961).
- *  That item carries its own proposed status: the owner has not accepted it. */
+ *  That item carries its own status: the owner accepted it on 2026-12-22 (issue 1974). */
 function hasOnlyRebindException(root: string): boolean {
   const text = readFileSync(join(root, DECISIONS), "utf8");
   const from = text.search(D66_HEADING);
@@ -48,7 +48,7 @@ function hasOnlyRebindException(root: string): boolean {
   return (entry.match(/exception/gi) ?? []).length === 1 &&
     /\*\*One exception \(issue 1961\):\*\* `prod-init rebind-members` is credential setup, not a production data change/.test(entry) &&
     entry.includes("covers only a member's public key and token hash, for a member already seated.") &&
-    entry.includes("Every other admin-route write stays forbidden. **Status:** proposed. Default taken with issue 1961; the owner can reverse it, and the production rebind step (`C09a-house-seats-rebind`) must then be replaced before the cutover.");
+    entry.includes("Every other admin-route write stays forbidden. **Status:** accepted by the owner on 2026-12-22: \"login keys: yes\". The release sets the twelve house seats' login keys through the admin API (`C09a-house-seats-rebind` on production).");
 }
 
 /** Every current tracked doc whose text (line wraps folded) has the stale phrasing. */
@@ -108,7 +108,7 @@ describe("D66 records the 2026-10-09 migration rule and the scheduler docs agree
     expect(seats).not.toContain("its key in `swarm_member_keys`");
   });
 
-  test("red control: a D66 without the exception, with a second one, or without its proposed status is refused", () => {
+  test("red control: a D66 without the exception, with a second one, or without the owner's acceptance and its quote is refused", () => {
     const edit = (from: RegExp, to: string) => fixtureRepo((r) => {
       const path = join(r, DECISIONS);
       const before = readFileSync(path, "utf8");
@@ -120,9 +120,10 @@ describe("D66 records the 2026-10-09 migration rule and the scheduler docs agree
     expect(hasDecision(without)).toBe(true);
     expect(hasOnlyRebindException(without)).toBe(false);
     expect(hasOnlyRebindException(edit(/^(5\. \*\*One exception)/m, "6. Another exception: a subject's epoch.\n$1"))).toBe(false);
-    // The item without its own status, or marked accepted, would read as an owner decision.
-    expect(hasOnlyRebindException(edit(/^ {3}\*\*Status:\*\* proposed\. Default taken with issue 1961;[\s\S]*?\n\n/m, ""))).toBe(false);
-    expect(hasOnlyRebindException(edit(/^( {3}\*\*Status:\*\*) proposed(?=\. Default taken with issue 1961)/m, "$1 accepted"))).toBe(false);
+    // The item without its own status, back to proposed, or accepted with no quote is refused.
+    expect(hasOnlyRebindException(edit(/^ {3}\*\*Status:\*\* accepted by the owner on 2026-12-22:[\s\S]*?\n\n/m, ""))).toBe(false);
+    expect(hasOnlyRebindException(edit(/^( {3}\*\*Status:\*\*) accepted by the owner on 2026-12-22/m, "$1 proposed"))).toBe(false);
+    expect(hasOnlyRebindException(edit(/: "login keys: yes"\./, "."))).toBe(false);
   });
 
   test("no current doc says the scheduling columns change only through the admin API", () => {

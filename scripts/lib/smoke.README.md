@@ -90,14 +90,7 @@ harness, with its skills mounted read-only from `frontend/public/skills`. A bad
 and field. More than four house analysts on one model family, or two house
 judges on one family, are not rendered: the boot logs
 `participants: ERROR participants not rendered: ...` naming each, and the rest
-start. These family rules are waived on an explicit `RM_ENV=stage`, or on a
-twin (`--local dump`). A production signal always wins: a database enrolled
-`production` (the credential step and the release check read it), the instance
-`rm_prod`, or a declared `RM_ENV` other than exactly `stage` keeps the rules,
-on a twin too. An unset `RM_ENV` with no twin waives
-nothing, even where the boot defaults to stage. A boot that waives a broken
-rule starts every seat and logs `participants: familyRules: waived-on-stage`
-with the rule (`scripts/lib/family-rules.ts`). Spec: `docs/technical/smoke-production-spec.md` §6.1 and §6.2.
+start. Spec: `docs/technical/smoke-production-spec.md` §6.1 and §6.2.
 
 Sessions run in epochs that close on a fixed per-subject grid, timed by `system-scheduler`
 (`docs/technical/system-scheduler-spec.md`), whether or not this host runs

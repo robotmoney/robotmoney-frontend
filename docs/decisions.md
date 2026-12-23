@@ -5860,9 +5860,9 @@ Carried into the release standing runbook as rule 7 by the v0.6.1 runbook pr
    receipt is the record. Every other admin-route write stays
    forbidden.
 
-   **Status:** proposed. Default taken with issue 1961; the owner can reverse
-   it, and the production rebind step (`C09a-house-seats-rebind`) must then be
-   replaced before the cutover.
+   **Status:** accepted by the owner on 2026-12-22: "login keys: yes". The
+   release sets the twelve house seats' login keys through the admin API
+   (`C09a-house-seats-rebind` on production).
 
 **Why.** On 2026-10-09 an operator set the 24 h epoch duration on production by
 hand through the admin route at 16:55 UTC. The change was correct and still left
@@ -7092,7 +7092,7 @@ Trade-offs (drafted by the agent, proposed):
 <a id="d104"></a>
 ## D104 — House seats are tool-calling agents with skills; judges score honesty and the result is reputation-weighted for the whole swarm (issue 1912; amends D42, D71, D101 and D103)
 
-**Status:** proposed. Owner decisions of 2026-12-17, drafted by the agent. Amended on 2026-12-22 (issue 1974), each amendment below: the shared model key (decided by the owner, its rules drafted by the agent, proposed), the stage model spread (two owner statements, the rest drafted by the agent, proposed), and the harness slots and memory limit (drafted by the agent, proposed). Not yet shipped. Supersedes the conflicting items of [D103](#d103) (listed in its status line). The prescriptive design is [`docs/technical/house-swarm-seats-spec.md`](technical/house-swarm-seats-spec.md). It ports the research workbench's swarm coordination design: the work and the rules, not its code or data. `scripts/agent/participant/take-runner.ts`, `scripts/agent/opencode-run.ts`, `scripts/lib/participant-compose.ts`, `scripts/lib/model-registry.ts`, `backend/src/swarm/domain.ts` (`meanTakeWeights`, `getMemberTakes`), `backend/src/swarm/judge.ts`, `backend/src/swarm/judge-model-policy.ts`, `backend/src/swarm/epoch.ts` (`finalizeEpoch`), `backend/src/swarm/model-portfolio-targets.ts`, `contract/src/consensus-receipt.js`, `contract/src/swarm.js`.
+**Status:** proposed. Owner decisions of 2026-12-17, drafted by the agent. Amended on 2026-12-22 (issue 1974), each amendment below: the shared model key (decided by the owner, its rules drafted by the agent, proposed) and the harness slots and memory limit (drafted by the agent, proposed). Not yet shipped. Supersedes the conflicting items of [D103](#d103) (listed in its status line). The prescriptive design is [`docs/technical/house-swarm-seats-spec.md`](technical/house-swarm-seats-spec.md). It ports the research workbench's swarm coordination design: the work and the rules, not its code or data. `scripts/agent/participant/take-runner.ts`, `scripts/agent/opencode-run.ts`, `scripts/lib/participant-compose.ts`, `scripts/lib/model-registry.ts`, `backend/src/swarm/domain.ts` (`meanTakeWeights`, `getMemberTakes`), `backend/src/swarm/judge.ts`, `backend/src/swarm/judge-model-policy.ts`, `backend/src/swarm/epoch.ts` (`finalizeEpoch`), `backend/src/swarm/model-portfolio-targets.ts`, `contract/src/consensus-receipt.js`, `contract/src/swarm.js`.
 
 **Decision.**
 
