@@ -31,7 +31,7 @@ function unarmed(script: string, env: Record<string, string> = {}): { out: strin
     stdout: "pipe",
     stderr: "pipe",
   });
-  return { out: proc.stdout.toString().trim(), code: proc.exitCode, err: proc.stderr.toString() };
+  return { out: proc.stdout.toString().trim(), code: proc.exitCode ?? 1, err: proc.stderr.toString() };
 }
 
 const SEAM_SCRIPT = (module: "client") => `

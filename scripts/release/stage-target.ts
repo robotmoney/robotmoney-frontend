@@ -100,6 +100,7 @@ import {
   portEdit,
   PORT_FILES,
   STAGE_HOME_ENV_KEYS,
+  productionHostRefusal,
   removalRefusal,
   replayMigrationScript,
   RESTORED_STATE_QUERY,
@@ -298,8 +299,9 @@ async function readRunningVersion(): Promise<RunningVersion> {
   return v;
 }
 
-/** The stage user's Bun (~/.bun/bin) comes first: a non-login ssh PATH finds /usr/local/bin's older Bun, which cannot read a v2 bun.lock. */
-const HOST_PATH = "/home/stage-server/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+/** Root's own Bun comes first: a non-login ssh PATH finds /usr/local/bin's older Bun, which cannot read a v2 bun.lock. `up` refuses without it. */
+const HOST_BUN = "/root/.bun/bin/bun";
+const HOST_PATH = "/root/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 async function bunInstall(dir: string, cwds: string[]): Promise<void> {
   for (const cwd of cwds) {
@@ -439,7 +441,7 @@ function readRestoredLedger(): string[] {
  *  the free hosts (issue 1664), so the stage server's own file need not carry one and none is copied. */
 export function writeEnvFiles(
   passwords: Record<GeneratedPasswordRole, string>,
-  stageDefaultPath: string = "/home/stage-server/.env",
+  stageDefaultPath: string = "/root/.env",
   home: string = T.home,
 ): StageHomeEnv {
   const stageDefault = parseEnvFile(readFileSync(stageDefaultPath, "utf8"));
@@ -618,7 +620,7 @@ async function remoteDump(): Promise<number> {
   const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
   const out = join(process.env.HOME ?? "", `rm-backup-prod-${stamp}`);
   log(`capture: ${out} from production's read replica (no dump on this host is at most ${T.maxDumpAgeHours} h old)`);
-  await stream(["bun", "run", "smoke:capture", "--out", out], "smoke:capture", { cwd: checkout, env: { RM_ENV: "stage" } });
+  await stream(["bun", "run", "smoke:capture", "--out", out], "smoke:capture", { cwd: checkout, env: { RM_ENV: "stage", PATH: HOST_PATH } });
   return 0;
 }
 
@@ -628,6 +630,7 @@ async function remoteUp(args: string[]): Promise<number> {
   if (!dumpArg) throw new Refusal("up needs --dump <dir on the stage host | newest>");
   const dumpDir = dumpArg === "newest" ? newestFreshDump(listDumps(), new Date()) : dumpArg;
   if (!dumpDir) throw new Refusal(`--dump newest: no dump on this host is at most ${T.maxDumpAgeHours} h old; run \`stage-target dump\` first (Q02-dump)`);
+  if (!existsSync(HOST_BUN)) throw new Refusal(`${HOST_BUN} is missing: /usr/local/bin's older Bun cannot read a v2 bun.lock. Install the Bun this repository pins there first`);
   const replace = args.includes("--replace");
   const backup = readDumpPreflight(dumpDir);
   const running = await readRunningVersion();
@@ -699,7 +702,7 @@ async function remoteDown(): Promise<number> {
   const tool = [T.runningCheckout, T.checkout].find((d) => existsSync(join(d, "package.json")));
   if (existsSync(state) && tool !== undefined) {
     log(`bun smoke:down --instance ${T.instance} (from ${tool})`);
-    run(["bun", "smoke:down", "--instance", T.instance], { cwd: tool, env: { HOME: T.home, RM_ENV: "stage" } });
+    run(["bun", "smoke:down", "--instance", T.instance], { cwd: tool, env: { HOME: T.home, RM_ENV: "stage", PATH: HOST_PATH } });
   }
   const containers = projectContainers();
   if (containers.length) {
@@ -893,6 +896,8 @@ async function main(argv: string[]): Promise<number> {
   try {
     if (first === "remote") {
       const [command, ...args] = rest;
+      const production = productionHostRefusal(existsSync);
+      if (production !== undefined) throw new Refusal(production);
       if (command === "dump") return await remoteDump();
       if (command === "up") return await remoteUp(args);
       if (command === "down") return await remoteDown();

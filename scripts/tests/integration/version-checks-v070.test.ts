@@ -19,8 +19,8 @@ import { goldenProblems, REFERENCE_DIR, sdkBacktestGolden } from "../../release/
 import { ruleProblems, sdkRulesCheck } from "../../release/version-checks/v0.7.0/sdk-rules-check.ts";
 import { sdkUniverseCheck } from "../../release/version-checks/v0.7.0/sdk-universe-check.ts";
 import { buildIdentityProblems, vintageIdentity } from "../../release/version-checks/v0.7.0/vintage-build-identity.ts";
-import { exportPackage } from "./support/analyst-sdk-export.ts";
-import { COMMIT, fakeNet, fakeServer, RUN_KEY } from "./support/fake-public-api.ts";
+import { exportPackage } from "../unit/support/analyst-sdk-export.ts";
+import { COMMIT, fakeNet, fakeServer, RUN_KEY } from "../unit/support/fake-public-api.ts";
 
 setDefaultTimeout(240_000);
 const cleanup: string[] = [];

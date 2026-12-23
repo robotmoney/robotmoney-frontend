@@ -42,7 +42,7 @@ const RUNTIME_PATHS = [
 
 function git(cwd: string, args: string[]): { code: number; stdout: string } {
   const child = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
-  return { code: child.exitCode, stdout: new TextDecoder().decode(child.stdout) };
+  return { code: child.exitCode ?? 1, stdout: new TextDecoder().decode(child.stdout) };
 }
 
 /**

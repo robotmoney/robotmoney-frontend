@@ -1228,7 +1228,7 @@ describe("W04 to W06: stage QA before any production step writes", () => {
     const h = harness(f, { stageServedOverride: { "/": "home v1 (stale)\n" } });
     expect(await runWebRelease(runbook, inputs(f, [f.m1, f.m2]), h.deps)).toBe(1);
     const log = h.out.join("\n");
-    expect(log).toMatch(/FAILED at W06-stage-check: stage QA failed on http:\/\/127\.0\.0\.1:28787: GET \/ serves sha256 [0-9a-f]{16}, not the manifest's index\.html .*Nothing reached production/);
+    expect(log).toMatch(/FAILED at W06-stage-check: stage QA failed on http:\/\/127\.0\.0\.1:48787: GET \/ serves sha256 [0-9a-f]{16}, not the manifest's index\.html .*Nothing reached production/);
     expect(remoteRef(f, "refs/tags/web-v0.2.0")).toBeUndefined();
     expect(hostWrites(h)).toEqual([]);
     expect(h.state.stageUp).toBe(true);
@@ -1385,7 +1385,7 @@ case "$1 $*" in
   "ps "*label=robotmoney.instance=stage_target*label=com.docker.compose.service=website-server*) ${withStage ? "echo stageweb" : ":"} ;;
   "ps "*) echo previewweb; ${withStage ? "echo stageweb" : ":"} ;;
   "port "*previewweb*) echo 0.0.0.0:48787 ;;
-  "port "*stageweb*) echo 0.0.0.0:28787 ;;
+  "port "*stageweb*) echo 0.0.0.0:48787 ;;
   *) exit 1 ;;
 esac
 `);
@@ -1402,7 +1402,7 @@ esac
   test("it reads the instance's own website-server, not the first on the host", () => {
     const host = twoStacks(true);
     try {
-      expect(host.sha(originShaCommand(STAGE, "/robots.txt"))).toBe(sha("http://127.0.0.1:28787/robots.txt"));
+      expect(host.sha(originShaCommand(STAGE, "/robots.txt"))).toBe(sha("http://127.0.0.1:48787/robots.txt"));
       // red control: the lookup it replaced takes the preview's container.
       const first = `c=$(docker ps --filter name=website-server --format '{{.Names}}' | head -1); p=$(docker port "$c" 8080/tcp | head -1 | sed 's/.*://'); curl -fsS "http://127.0.0.1:$p/robots.txt" | sha256sum`;
       expect(host.sha(first)).toBe(sha("http://127.0.0.1:48787/robots.txt"));

@@ -642,5 +642,47 @@
     "issue": "1291",
     "reason": "projects.fetch_vaults reads every active vault as ERC-4626 inside one try block. The v0 roster's Bankr Agent Token LP (0x7689006F6C3A3473449E42b628544E60D0bCCb07, strategy_type lp-fees) is not an ERC-4626 vault: totalAssets() reverts on Base, and the whole run degrades with updated: 0, so no vault's TVL has updated in production since v0.6.0 (production capture of 2026-10-14). Seen on the v0.6.2 stage QA run, 2026-10-15. The worker loop's summary line for the same degradation (backend/src/worker/loop.ts). Fixed in v0.6.2: issue 1291 reads each vault on its own, so this whole-run line no longer occurs, and issue 1382 (migration 0124) deactivates both Bankr lp-fees rows, which are ERC-20 tokens and not vaults, so fetch_vaults no longer reads them. The rule stays to classify production logs from a release before v0.6.2 in a baseline; after v0.6.2 the line fails.",
     "fixedIn": "0.6.2"
+  },
+  {
+    "id": "external-house-take-gate-refused",
+    "match": "^\\[agent:[^\\]]+\\] \\{\"sessionId\":\"[0-9a-f-]{36}\",\"memberId\":\"[0-9a-f-]{36}\",\"oneShot\":\"ok\",\"submission\":null,\"durationMs\":\\d+,\"reason\":\"final gate refused the draft: check \\d+ \\(",
+    "source": "participant-agent-",
+    "class": "external",
+    "reason": "The runner's final gate refused a house seat's draft (scripts/agent/participant/final-gate.ts), a section problem included (check 'sections'), and filed nothing: the seat is absent from that session, never given a template take (D53). An outcome of the model, not a platform failure, like external-participant-take-rejected. Held to a run that ended ok and sent nothing: a crashed run, and a take the API refused (the report id refusal included), stay unclassified and fail. The report lists the line with its count, so ten refused seats stay visible."
+  },
+  {
+    "id": "external-house-take-gave-up",
+    "match": "^\\[agent:[^\\]]+\\] gave up on [0-9a-f-]{36} after [1-4] failed attempt\\(s\\): no further inference spend for this session$",
+    "source": "participant-agent-",
+    "class": "external",
+    "reason": "The line after a final gate or section refusal: the seat runs no other take for that session (scripts/agent/participant/main.ts). The line names no reason. Fewer than five attempts happen only after such a refusal or after a report id refusal, and the report id refusal logs its own line, which stays unclassified and fails. Five attempts (TAKE_MAX_ATTEMPTS) is a seat that kept failing: it stays unclassified."
+  },
+  {
+    "id": "external-house-judge-answer-refused",
+    "match": "^\\[judge:[^\\]]+\\] \\{\"kind\":\"refused\",\"sessionId\":\"[0-9a-f-]{36}\",\"reason\":\"(answer_refused|inputs_unread)\",",
+    "source": "participant-judge-",
+    "class": "external",
+    "reason": "A house judge's answer was not sent (scripts/agent/participant/judge-client.ts): the server's own parser would refuse it (answer_refused), or the run was not shown every input file in full (inputs_unread). An outcome of the model. The judge gets one more run, and session grading is unchanged: an unjudged publish still fails the sessions check. Every other refusal (runner, credential_rejected, model_disallowed) stays unclassified."
+  },
+  {
+    "id": "external-house-judge-gave-up",
+    "match": "^\\[judge:[^\\]]+\\] gave up on [0-9a-f-]{36} after [2-5] attempts \\(2 refused answers\\): no further inference spend for this session$",
+    "source": "participant-judge-",
+    "class": "external",
+    "reason": "The line after a house judge's second refused answer (MAX_REFUSED_ANSWERS in scripts/agent/participant/judge-client.ts): it starts no other run for that session. A judgement the API refuses with a 422 also counts, and logs its own line, which stays unclassified and fails. Fewer than two refused answers is a judge that kept failing for another reason: it stays unclassified."
+  },
+  {
+    "id": "expected-receipt-sweep-complete",
+    "match": "^receipt sweep: \\d+ receipt\\(s\\) written, 0 still refused, 0 session\\(s\\) left for the next boot$",
+    "source": "-api-\\d+$",
+    "class": "expected",
+    "reason": "The api's boot sweep (backend/src/swarm/receipt-backfill.ts) wrote every missing consensus receipt: none was refused and none is left. The line is an error only by its word 'refused'. Seen on the v0.14.0 stage run 20261223T122425Z (Q28-log-verdict): 6 written. A sweep that refuses a session or leaves one stays unclassified and fails, and each refusal also logs its own line, which no rule matches."
+  },
+  {
+    "id": "external-house-judge-too-late",
+    "match": "^\\[judge:[^\\]]+\\] \\{\"kind\":\"refused\",\"sessionId\":\"[0-9a-f-]{36}\",\"reason\":\"runner\",\"detail\":\"the agent harness did not start: too_late: \\d+ s are left before the deadline, too few for a useful run",
+    "source": "participant-judge-",
+    "class": "external",
+    "reason": "A house judge had too little time before the judging deadline to file a judgement, so it started no run and spent nothing (scripts/agent/participant/harness-slot.ts timeLeftFor). It happens when the judge is seated or restarted near a deadline. When an earlier run of the same session failed, that run logs its own line, which stays unclassified and fails. Session grading is unchanged: an unjudged publish still fails the sessions check."
   }
 ]

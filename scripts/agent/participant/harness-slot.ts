@@ -97,12 +97,14 @@ export interface Slot { signal: AbortSignal; waitedMs: number; release: () => vo
 export const SUBMIT_MARGIN_MS = 15_000;
 /** A run with less time than this is not started. */
 export const MIN_RUN_MS = 30_000;
+/** The same for a house judge: the fastest accepted run took about 198 s, so a shorter one is paid for and files nothing. */
+export const MIN_JUDGE_RUN_MS = 180_000;
 
 /** PURE. A run's timeout, cut to the time left before `deadlineMs`. Throws when too little is left for a useful run. */
-export function timeLeftFor(timeoutMs: number, deadlineMs: number, now: number = Date.now()): number {
+export function timeLeftFor(timeoutMs: number, deadlineMs: number, now: number = Date.now(), minRunMs: number = MIN_RUN_MS): number {
   if (!Number.isFinite(deadlineMs)) return timeoutMs;
   const left = deadlineMs - SUBMIT_MARGIN_MS - now;
-  if (left < Math.min(MIN_RUN_MS, timeoutMs)) throw new Error(`too_late: ${Math.max(0, Math.round((deadlineMs - now) / 1000))} s are left before the deadline, too few for a useful run; the run did not start`);
+  if (left < Math.min(minRunMs, timeoutMs)) throw new Error(`too_late: ${Math.max(0, Math.round((deadlineMs - now) / 1000))} s are left before the deadline, too few for a useful run${minRunMs === MIN_RUN_MS ? "" : ` (${Math.round((minRunMs + SUBMIT_MARGIN_MS) / 1000)} s)`}; the run did not start`);
   return Math.min(timeoutMs, left);
 }
 

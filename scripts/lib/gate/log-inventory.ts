@@ -156,6 +156,9 @@ const JUDGE_REFUSAL_STATUS = /^\[judge:[^\]]+\] \{"kind":"refused",.*?"reason":"
  */
 const POOL_REFUSAL = /^(api error \(\d+ \S+\) db_saturated gate=request:)(?: held by \S+ x\d+(?:, \S+ x\d+)*;(?=\s|$))?/;
 
+/** A participant's give-up counts, which normalisation turns into <n>: five failed attempts must not share a gate refusal's group (issue 1976). */
+const GAVE_UP = /^\[(?:agent|judge):[^\]]+\] gave up on \S+ after (\d+ [^:]*):/;
+
 /** PURE. The text a line is graded on, and its group key. */
 function graded(raw: string): { text: string; key: string } {
   const access = caddyAccessProjection(raw);
@@ -168,6 +171,8 @@ function graded(raw: string): { text: string; key: string } {
     // The path stays as logged: normalising or cutting it could put two paths in one group.
     return { text: refusal[1] + rest, key: `${refusal[1]} ${normalizeLogLine(rest)}` };
   }
+  const gaveUp = GAVE_UP.exec(raw.trim())?.[1];
+  if (gaveUp) return { text: raw, key: `${normalizeLogLine(raw)} [after ${gaveUp}]` };
   const status = JUDGE_REFUSAL_STATUS.exec(raw.trim())?.[1];
   // The whole refusal: a long judge name would push the end of the provider's message past the cut.
   return { text: raw, key: status ? `${normalizeLogLine(raw, Infinity)} [status ${status}]` : normalizeLogLine(raw) };

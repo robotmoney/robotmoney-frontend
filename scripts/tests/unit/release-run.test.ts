@@ -134,7 +134,7 @@ describe("target schema", () => {
     expect(errorsOf("prod", { ...prodRaw(), capture: { ...(p.capture as object), host: "" } })).toEqual(["prod.capture.host must be a non-empty string"]);
     expect(errorsOf("prod", { ...prodRaw(), webPort: 28787 })).toEqual(["prod.webPort is a stage key: every other target serves on 48787"]);
     for (const bad of [80, 65536, 28787.5, "28787"]) expect(errorsOf("stage", { ...stageRaw(), webPort: bad })).toEqual(["stage.webPort must be an integer from 1024 to 65535"]);
-    expect(errorsOf("stage", { ...stageRaw(), webPort: 28788 })).toEqual(["stage.publicOrigin http://127.0.0.1:28787 is on loopback and must be http://127.0.0.1:28788, the target's webPort"]);
+    expect(errorsOf("stage", { ...stageRaw(), webPort: 28788 })).toEqual(["stage.publicOrigin http://127.0.0.1:48787 is on loopback and must be http://127.0.0.1:28788, the target's webPort"]);
     // A later named tunnel changes publicOrigin alone.
     expect(errorsOf("stage", { ...stageRaw(), publicOrigin: "https://stage.example.test" })).toEqual([]);
   });
@@ -166,8 +166,8 @@ describe("target schema", () => {
     (p.capture as Record<string, unknown>).checkout = STAGE_TARGET.checkout;
     const rp = validateTarget("prod", p);
     expect("errors" in rp && rp.errors).toEqual([
-      "prod.capture.checkout /home/stage-server/rm-stage-target is the stage target's checkout, which stage-target down removes: " +
-        `the capture checkout is a dedicated folder the release runner owns (convention: ${STAGE_TARGET.host}:/home/stage-server/rm-capture), never a release checkout`,
+      "prod.capture.checkout /root/rm-stage-target is the stage target's checkout, which stage-target down removes: " +
+        `the capture checkout is a dedicated folder the release runner owns (convention: ${STAGE_TARGET.host}:/root/rm-capture), never a release checkout`,
     ]);
     // stage: the old stage.json named both rules at once.
     const s = JSON.parse(readFileSync(join(targetsDir, "stage.json"), "utf8")) as Record<string, unknown>;
@@ -176,7 +176,7 @@ describe("target schema", () => {
     const rs = validateTarget("stage", s);
     const errs = "errors" in rs ? rs.errors : [];
     expect(errs).toHaveLength(2);
-    expect(errs[1]).toContain(`stage.capture.checkout /home/stage-server/rm-stage-target is this target's own checkout on ${STAGE_TARGET.host}`);
+    expect(errs[1]).toContain(`stage.capture.checkout /root/rm-stage-target is this target's own checkout on ${STAGE_TARGET.host}`);
     // its own checkout on the same host, away from the stage target's path.
     const own = prodRaw();
     own.host = STAGE_TARGET.host;
@@ -188,6 +188,19 @@ describe("target schema", () => {
     (other.capture as Record<string, unknown>).checkout = other.checkout;
     expect("target" in validateTarget("prod", other)).toBe(true);
     expect("target" in validateTarget("prod", prodRaw())).toBe(true);
+  });
+
+  test("red: a target aimed at the other host refuses, and so does a stage home that is the capture home (both hosts run as root)", () => {
+    const errorsOf = (name: string, raw: Record<string, unknown>) => { const r = validateTarget(name, raw); return "errors" in r ? r.errors : []; };
+    expect(errorsOf("stage", { ...stageRaw(), host: "rm-frontend-prod-1" })).toEqual(["stage.host rm-frontend-prod-1 is production's host: a stage target never runs there"]);
+    expect(errorsOf("prod", { ...prodRaw(), host: STAGE_TARGET.host })).toEqual([`prod.host ${STAGE_TARGET.host} is the stage host: a production target never runs there`]);
+    expect(errorsOf("stage", { ...stageRaw(), home: "/root" })).toEqual([
+      `stage.home /root is also the capture home on ${STAGE_TARGET.host}, whose ~/.env names production's replica: a stage target needs its own home`,
+    ]);
+    // green control: production's home is /root and its capture home is /root on the other host.
+    const prod = loadTarget(join(targetsDir, "prod.json"));
+    expect([prod.home, prod.capture.home]).toEqual(["/root", "/root"]);
+    expect(prod.host).not.toBe(prod.capture.host);
   });
 
   test("red: an unknown key refuses, top level and nested", () => {
@@ -257,22 +270,22 @@ describe("one step list for every target (D61 rule 2)", () => {
     const r14 = RELEASE_STEPS.find((s) => s.id === "P04-capture-checkout")!;
     expect(r14.cloneFrom).toBe(RELEASE_REPO_URL);
     expect(RELEASE_STEPS.filter((s) => s.cloneFrom).map((s) => s.id)).toEqual(["Q06-checkout", "Q09-capture-checkout", "P01-checkout", "P04-capture-checkout"]);
-    const env = `env -i HOME=/home/stage-server PATH=${REMOTE_PATH} LANG=C.UTF-8`;
+    const env = `env -i HOME=/root PATH=${REMOTE_PATH} LANG=C.UTF-8`;
     const render = (t: typeof prod) => renderStep(r14, t, templateValues(t, SHA, "20261008T000000Z"));
     const rp = render(prod);
     expect(rp.host).toBe(STAGE_TARGET.host);
     expect(rp.remote).toBe([
-      "mkdir -p /home/stage-server/.local/state/robotmoney-release/prod/20261008T000000Z",
-      "touch /home/stage-server/.local/state/robotmoney-release/prod/20261008T000000Z/.step-P04-capture-checkout",
-      `{ test -e /home/stage-server/rm-capture/.git || ${env} git clone --quiet git@github.com:robotmoney/robotmoney-frontend.git /home/stage-server/rm-capture; }`,
-      "cd /home/stage-server/rm-capture",
+      "mkdir -p /root/.local/state/robotmoney-release/prod/20261008T000000Z",
+      "touch /root/.local/state/robotmoney-release/prod/20261008T000000Z/.step-P04-capture-checkout",
+      `{ test -e /root/rm-capture/.git || ${env} git clone --quiet git@github.com:robotmoney/robotmoney-frontend.git /root/rm-capture; }`,
+      "cd /root/rm-capture",
       `${env} git fetch --tags origin`,
       `${env} git -c advice.detachedHead=false checkout --detach ${SHA}`,
     ].join(" && "));
     // Stage renders the same command; only the run directory's target name differs.
     expect(render(stage).remote).toBe(rp.remote.replaceAll("/robotmoney-release/prod/", "/robotmoney-release/stage/"));
     // Idempotent: the clone runs only when .git is missing, the fetch and detach run every time.
-    expect(rp.remote.indexOf("test -e")).toBeLessThan(rp.remote.indexOf("cd /home/stage-server/rm-capture"));
+    expect(rp.remote.indexOf("test -e")).toBeLessThan(rp.remote.indexOf("cd /root/rm-capture"));
   });
 
   test("P01-checkout clones the release checkout when it is missing, then fetches and detaches (the v0.6.1 preflight: cd /root/rm-061 failed, 2026-10-10)", () => {
@@ -2157,7 +2170,7 @@ describe("preflight", () => {
   });
 
   test("red: a target file that still carries a legacy block refuses before any check", async () => {
-    const f = fixture("stage", { legacy: { checkout: "/home/stage-server/rm-stage-legacy", tmuxSession: "stage-driver" } });
+    const f = fixture("stage", { legacy: { checkout: "/root/rm-stage-legacy", tmuxSession: "stage-driver" } });
     const a = fakeDeps();
     expect(await preflight(f, a.deps)).toBe(2);
     expect(a.ran).toEqual([]);

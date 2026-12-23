@@ -4,8 +4,8 @@
 // The contract under test (scripts/lib/env-role.ts is THE single resolver):
 //
 //   * ONE FILE. `.env` — the SAME `.env` a .env.example describes — lives at
-//     the ROOT OF $HOME (`/root/.env` on a production deployment, on the
-//     staging host `/home/stage-server/.env`). It is THE credential file for
+//     the ROOT OF $HOME (`/root/.env` on a production deployment and on
+//     the staging host). It is THE credential file for
 //     the whole family. There is no `.env.readonly` any more, no second
 //     discrete-keys file alongside it, and no repo-root `.env` either: the
 //     ONLY thing the checkout carries is `.env.example`.
@@ -75,8 +75,8 @@ describe("the file's identity — ONE file, its name, its one location", () => {
 
   test("homeEnvFilePath() resolves to $HOME/.env for any home root", () => {
     expect(homeEnvFilePath("/root")).toBe("/root/.env");
-    expect(homeEnvFilePath("/home/stage-server")).toBe(
-      "/home/stage-server/.env",
+    expect(homeEnvFilePath("/root/stage-target")).toBe(
+      "/root/stage-target/.env",
     );
     expect(homeEnvFilePath()).toBe(join(homedir(), ".env"));
   });

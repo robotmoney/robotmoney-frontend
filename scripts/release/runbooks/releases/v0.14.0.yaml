@@ -13,17 +13,20 @@
 release: v0.14.0
 web: release
 notes: |
-  Fill at the cut. The file loads before the cut, and these values are known only then:
-    - tracking issue: (number, label release:v0.14.0)
-    - scope commit: (the main commit releases-0.14.x is cut from); add every PR merged by then to `scope`, which
-      Q05-scope compares with git
-    - QA branch: (qa/0.14.x-<date>)
-    - checkout folder: (production's new folder; targets/prod.json `checkout`, and `release` in both target files)
-    - web version: (0.8.0 by default; one commit on the QA branch sets frontend/package.json)
+  Cut. The values of this release:
+    - tracking issue: 1976 (label release:v0.14.0)
+    - scope commit: f2a993788c94ca3781d8d1a3e5c53d9f7c4d824b on main; releases-0.14.x holds it. Its scope is complete
+    - QA branch: qa/0.14.x-2026-12-23
+    - checkout folder: /root/rm-0140 on production
+    - web version: 0.8.0
 
   Identity. From v0.13.2, with the site web 0.7.0, to v0.14.0 at the commit the rc tag names. The api contract moves
   from 0.5.26 to the version contract/package.json carries at the release commit. The Analyst SDK's version does not
   move in the range, so no SDK release goes with it (release-runbooks.md section 11).
+
+  Release notes. They state: POST a take, or its dry run or signing payload, with a text over 10,000 characters or a
+  memo link over 2,000 now answers 400 and names the field, its length and the limit. Before, the API dropped the field
+  and stored the take without it.
 
   Template: kitchen-sink. This release changes the api, the database, the swarm participants and the site.
 
@@ -147,6 +150,9 @@ scope:
   - {pr: 1965, what: "The two house judges score with their skill and the SDK, and a harness seat with no model stops at boot", check: "Q39-house-roster"}
   - {pr: 1966, what: "One dashboard request no longer takes most of the request pool, and the log gate knows these lines", check: "Q34a-analytics-load"}
   - {pr: 1967, what: "The house seats can be checked on an accelerated twin, an optional tool, and the credential step seats them in production with a confirmed target", check: "Q18d-house-seats-credentials"}
+  - {pr: 1970, what: "The stage and capture host is one field and moves to the preview's host, on its own port", none: "release tooling the run itself exercises: Q02-dump, Q03-stage-up and the capture steps run on that host"}
+  - {pr: 1973, what: "The v0.14.0 runbook seats and proves the twelve house seats, and D66 names key binding as credential setup", none: "the release runbook the run itself executes, its checks and docs"}
+  - {pr: 1975, what: "Every in-house seat runs on the host's one shared model key, held by the egress proxy", check: "Q18d-house-seats-credentials"}
 template: kitchen-sink
 steps:
   # ── QA: stage only, as often as needed. Every step here runs on the stage target and

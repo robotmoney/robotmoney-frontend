@@ -25,18 +25,18 @@ import { ledgerNotInRepo } from "./ledger.ts";
 export const STAGE_TARGET = {
   /** The ssh alias of the stage host. targets/stage.json `host` is the one place that names it (issue 1969). */
   host: STAGE_TARGET_FILE.host,
-  /** The unprivileged deploying user on the stage host. */
-  user: "stage-server",
+  /** The ssh login on the stage host (owner, 2026-12-22). Production's is root too, so no user or path tells the two hosts apart: productionHostRefusal does. */
+  user: "root",
   /** `$HOME` for every release tool on this target. Production's is `/root`. */
-  home: "/home/stage-server/stage-target",
+  home: "/root/stage-target",
   /** The release checkout: P01-checkout clones it at the go's ref. `up` never creates it; `down` removes it. */
-  checkout: "/home/stage-server/rm-stage-target",
+  checkout: "/root/rm-stage-target",
   /**
    * The checkout the running stack boots from, at the tag and commit
    * production reports (`up` reads them from production's /api/version).
    * Production's is the previous release's checkout (`/root/rm-0NN`).
    */
-  runningCheckout: "/home/stage-server/rm-stage-running",
+  runningCheckout: "/root/rm-stage-running",
   /** The smoke instance. Production's is `rm_prod`. */
   instance: "stage_target",
   /** The long-lived Postgres container and its named data volume. */
@@ -63,7 +63,7 @@ export const STAGE_TARGET = {
   /** The label on everything stage-target.ts creates outside compose. */
   label: "robotmoney.stage-target=1",
   /** Where the control machine copies the bundled tool on the host. */
-  toolDir: "/home/stage-server/.cache/stage-target",
+  toolDir: "/root/.cache/stage-target",
   /** A local checkout on the host to borrow objects from when cloning: the capture checkout, only ever read here. */
   referenceClone: STAGE_TARGET_FILE.capture.checkout,
   /** The repository. */
@@ -252,6 +252,22 @@ export function portEdit(files: PortFiles, port: number): { kind: "own" } | { ki
   }
   const [ports, overlay] = pins.map((p) => p.text.replace(p.line, (l) => l.replace("48787", String(port))));
   return { kind: "edit", files: { ports: ports!, overlay: overlay! } };
+}
+
+/** The smoke state of production's instance. Production's host has it; the stage host never does. */
+export const PRODUCTION_HOST_MARKER = `${PROD_TARGET_FILE.home}/.local/state/robotmoney-smoke/${PROD_TARGET_FILE.instance}`;
+
+/**
+ * PURE. Why the stage tool may not act on this machine, or undefined when it
+ * may. Stage and production both run as root under /root, so a stage command
+ * that reached production's host (a wrong ssh alias, or one `host` for both
+ * target files) would find a readable ~/.env and dumps there. It refuses
+ * before it reads or removes anything.
+ */
+export function productionHostRefusal(exists: (path: string) => boolean): string | undefined {
+  if (STAGE_TARGET_FILE.host === PROD_TARGET_FILE.host) return `targets/stage.json and targets/prod.json name one host, ${PROD_TARGET_FILE.host}`;
+  if (exists(PRODUCTION_HOST_MARKER)) return `this machine holds ${PRODUCTION_HOST_MARKER}, the state of production's stack: it is production's host, and the stage tool never acts there`;
+  return undefined;
 }
 
 /**

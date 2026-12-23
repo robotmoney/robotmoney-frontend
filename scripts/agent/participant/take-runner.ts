@@ -88,6 +88,7 @@ import { ROUTES } from "@robotmoney/contract";
 import type { ParticipantConfig, PendingWork } from "./main.ts";
 import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
 import { LOST_SLOT, timeLeftFor, MIN_RUN_MS, takeSlot, type Slot } from "./harness-slot.ts";
+import { cutWords } from "./harness-failure.ts";
 import { assertPublishable, loggable, publishedText } from "./model-key.ts";
 import { DEFAULT_PUBLIC_ORIGINS, runFinalGate, type GateContext, type GateResult } from "./final-gate.ts";
 import { ownTake } from "./take-fields.ts";
@@ -911,7 +912,7 @@ async function attemptTake(
     submission,
     ...(extra.nonce === undefined ? {} : { nonce: extra.nonce }),
     durationMs: Date.now() - started,
-    ...(extra.reason === undefined ? {} : { reason: extra.reason.slice(0, 400) }),
+    ...(extra.reason === undefined ? {} : { reason: cutWords(extra.reason, REASON_MAX) }),
     ...(extra.final === undefined ? {} : { final: extra.final }),
     ...(extra.usage === undefined ? {} : { usage: extra.usage }),
   });
@@ -1018,7 +1019,7 @@ async function attemptTake(
         const second = await attempt(firstRefusal);
         usage = mergeUsage(usage, second.usage);
         if (second.oneShot.status !== "ok") {
-          return report(second.oneShot.status, null, withUsage({ reason: `${firstRefusal}; the retry then ${second.oneShot.stderr || `exited ${second.oneShot.exitCode}`}` }));
+          return report(second.oneShot.status, null, withUsage({ reason: `${cutWords(firstRefusal, 150)}; the retry then ${second.oneShot.stderr.trim() || `exited ${second.oneShot.exitCode}`}` }));
         }
         const parsed2 = readDraft(second.oneShot.stdout);
         if (!parsed2) return report("ok", null, withUsage({ final: true, reason: `${firstRefusal}; the retry printed no ${TAKE_DRAFT_TAG} line` }));
@@ -1102,6 +1103,9 @@ export function mergeUsage(a: TakeUsageRecord | undefined, b: TakeUsageRecord | 
   if (a.refusals !== undefined || b.refusals !== undefined) out.refusals = [...(a.refusals ?? []), ...(b.refusals ?? [])].slice(0, 50);
   return out;
 }
+
+/** An unfiled take's reason: the start of a gate refusal, and one harness failure in full (harness-failure.ts). */
+const REASON_MAX = 600;
 
 /** What the final gate reads off the API for a session (the brief's facts and the served optimizers answer). */
 export type GateFacts = Pick<GateContext, "bucketOrder" | "regimeLabel" | "optimizers" | "publicOrigins"> & {

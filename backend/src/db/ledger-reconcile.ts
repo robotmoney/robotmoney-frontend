@@ -219,7 +219,7 @@ export function hashMigrationsDir(dir: string): Map<string, string> {
 
 function git(cwd: string, args: readonly string[], stdin?: string): { code: number; out: Buffer } {
   const proc = Bun.spawnSync(["git", ...args], { cwd, stdin: stdin === undefined ? "ignore" : Buffer.from(stdin), stdout: "pipe", stderr: "pipe" });
-  return { code: proc.exitCode, out: Buffer.from(proc.stdout) };
+  return { code: proc.exitCode ?? 1, out: Buffer.from(proc.stdout) };
 }
 
 /** `git rev-parse --verify <ref>^{commit}` in the checkout holding `migrationsDir`; `null` when it does not resolve. */

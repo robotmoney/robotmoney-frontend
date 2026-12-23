@@ -61,8 +61,9 @@ export const CONTROL_HOST = "(control)";
 
 /**
  * The one PATH every remote command runs with (`env -i`), the same on every
- * host. It finds bun in either host user's ~/.bun/bin, and docker and git
- * in the system directories. P02-host-identity and P05-capture-identity prove each tool resolves under it
+ * host. Every host runs as root, so bun is /root/.bun/bin's; docker and git are
+ * in the system directories. The old stage user's folder stays second: this PATH is
+ * part of every release's step-list hash (stepListHash), so removing it would move them all. P02-host-identity and P05-capture-identity prove each tool resolves under it
  * and record where.
  */
 export const REMOTE_PATH = "/root/.bun/bin:/home/stage-server/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";

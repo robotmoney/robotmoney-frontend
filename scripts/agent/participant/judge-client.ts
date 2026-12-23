@@ -79,11 +79,12 @@ import { INFERENCE_KEY_ENV } from "./take-runner.ts";
 import { assertPublishable, EGRESS_HELD_KEY, loggable } from "./model-key.ts";
 import { DEFAULT_SDK_PATH, HARNESS_SKILLS, runHarness, type HarnessRunResult } from "./agent-harness.ts";
 import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
-import { timeLeftFor, withSlot } from "./harness-slot.ts";
+import { MIN_JUDGE_RUN_MS, MIN_RUN_MS, timeLeftFor, withSlot } from "./harness-slot.ts";
 import type { RunAs } from "./run-as.ts";
 import type { HousePersona } from "./personas.ts";
+import { cutWords, harnessFailure } from "./harness-failure.ts";
 import type { SpendCap } from "./spend-cap.ts";
-import { INPUTS_DIR, INPUTS_MANIFEST, unreadFiles, writeJudgeFiles, type JudgeFile } from "./judge-files.ts";
+import { INPUTS_DIR, INPUTS_MANIFEST, JudgeInputTooLargeError, SESSION_DATA_FILE, unreadFiles, writeJudgeFiles, type JudgeFile } from "./judge-files.ts";
 import {
   ANSWER_REFUSED,
   INPUTS_UNREAD,
@@ -252,9 +253,9 @@ function detailOf(answer: JudgeAnswer): string {
     case "model_status":
       return `HTTP ${answer.status}: ${answer.body}`.slice(0, DETAIL_MAX);
     case "timeout":
-      return `no answer within ${answer.timeoutMs} ms`;
+      return cutWords(`no answer within ${answer.timeoutMs} ms${answer.why === undefined ? "" : `: the agent harness ${answer.why}`}`, DETAIL_MAX);
     case "runner":
-      return answer.message.slice(0, DETAIL_MAX);
+      return cutWords(answer.message, DETAIL_MAX);
   }
 }
 
@@ -334,6 +335,10 @@ export async function judgeOne(
         timeoutMs: config.timeoutMs,
       })
       : await judgeInHarness(config, pending, model, files, dir, deps.runHarnessImpl ?? runHarness, deps.refusedBefore);
+  } catch (err) {
+    // No model was asked: the inputs are more than a judge can read.
+    if (!(err instanceof JudgeInputTooLargeError)) throw err;
+    return { kind: "refused", sessionId: pending.sessionId, reason: RUNNER_FAULT, detail: err.message };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -394,6 +399,15 @@ function answerProblem(text: string, input: JudgeInput): string | null {
  * timed out is a refusal and submits nothing (D53). The answer is the run's last
  * assistant text, raw.
  */
+/**
+ * A judge weighs every take in one answer. On the v0.14.0 stage run (issue 1976) a judge of 13 takes ran 230 s on its
+ * last answer, about OpenCode's 32,000 at the 130 tokens a second measured there, and answered no text. 64,000 is about
+ * 8 minutes: inside the seat's 13 minute timeout and the 15 minute judging deadline.
+ */
+export const JUDGE_ANSWER_MAX_TOKENS = 64_000;
+/** How the detail of a run that never started begins. */
+const NOT_STARTED = "the agent harness did not start: ";
+
 async function judgeInHarness(
   config: JudgeClientConfig,
   pending: PendingJudging,
@@ -413,20 +427,27 @@ async function judgeInHarness(
     // A judge waits for its harness slot no longer than the judging deadline;
     // the wait is outside the run's own timeout (harness-slot.ts).
     const deadline = Date.parse(pending.judgingDeadlineAt);
+    // A timeout configured shorter than a judge's minimum is a short epoch or a test: the general minimum holds there.
+    const minRunMs = config.timeoutMs < MIN_JUDGE_RUN_MS ? MIN_RUN_MS : MIN_JUDGE_RUN_MS;
+    const timeLeft = (): number => timeLeftFor(config.timeoutMs, config.egress === undefined ? Number.NaN : deadline, Date.now(), minRunMs);
+    // Before a slot is asked for, and again once it is held: the wait may have used the time up.
+    if (minRunMs === MIN_JUDGE_RUN_MS) timeLeft();
     result = await withSlot(config.egress, Number.isFinite(deadline) ? { maxWaitMs: deadline - Date.now() } : {}, (signal) => harness({
       // Cut to what is left once the slot is held.
-      timeoutMs: (timeoutMs = timeLeftFor(config.timeoutMs, config.egress === undefined ? Number.NaN : deadline)),
+      timeoutMs: (timeoutMs = timeLeft()),
       ...(signal === undefined ? {} : { signal }),
       workspace,
       model,
       apiKey: config.apiKey,
       baseUrl: config.endpoint,
       // Not part of the hashed instruction (judge-prompt.ts).
-      prompt: `Your judging instructions are in ./prompt.txt. Read it. Its last part holds the session's frozen inputs as one line, which your read tool cuts: do not judge from it. The same inputs are in ./${INPUTS_DIR}/ as files your read tool shows whole. Read ./${INPUTS_DIR}/${INPUTS_MANIFEST}, then every file it names, each to its END line, before you score. Use the read tool for them, not the shell. The runner checks that you were shown every file in full, and sends no judgement without it. `
+      prompt: `Your judging instructions are in ./prompt.txt. Read it. Its last part holds the session's frozen inputs as one line, which your read tool cuts: do not judge from it. The same inputs are in ./${INPUTS_DIR}/ as files your read tool shows whole. Read ./${INPUTS_DIR}/${INPUTS_MANIFEST}, then every file it lists as session or take, each to its END line, before you score. Use the read tool for them, not the shell. Long data series are shortened there: the full ones are in ./${INPUTS_DIR}/${SESSION_DATA_FILE}, which you parse with code when a claim needs one and never open with the read tool. A number missing from a shortened series is not thereby false: check the full one before you call a claim wrong. The runner checks that you were shown every file in full, and sends no judgement without it. `
         + "Follow the skill house-judge-scoring to score every take. Use your tools to test what the takes claim: the analyst SDK is linked at ./analyst-sdk, and the skill analyst-sdk names its commands. Answer with exactly the JSON the instructions ask for, and nothing else."
         + (refusedBefore === undefined ? "" : ` YOUR PREVIOUS ANSWER WAS REFUSED and was not filed: ${refusedBefore}. This is your one retry.`),
       skillsPath,
       skills: HARNESS_SKILLS.judge,
+      keepContext: true,
+      answerMaxTokens: JUDGE_ANSWER_MAX_TOKENS,
       sdkPath: DEFAULT_SDK_PATH,
       ...(config.runAs === undefined ? {} : { runAs: config.runAs }),
       passEnv: {
@@ -439,7 +460,7 @@ async function judgeInHarness(
       },
     }));
   } catch (err) {
-    return { kind: "runner", message: `the agent harness did not start: ${err instanceof Error ? err.message : String(err)}` };
+    return { kind: "runner", message: `${NOT_STARTED}${err instanceof Error ? err.message : String(err)}` };
   }
   const report = result.report;
   const usage: JudgeUsage = {
@@ -459,8 +480,8 @@ async function judgeInHarness(
     }
   }
   config.spendCap?.add(usage.totalTokens);
-  if (result.status === "timeout") return { kind: "timeout", timeoutMs };
-  if (result.status !== "ok") return { kind: "runner", message: `the agent harness exited ${result.exitCode}: ${result.stderr.slice(-300)}` };
+  if (result.status === "timeout") return { kind: "timeout", timeoutMs, why: harnessFailure(result, DETAIL_MAX - 60) };
+  if (result.status !== "ok") return { kind: "runner", message: `the agent harness ${harnessFailure(result, DETAIL_MAX - 20)}` };
   if (report.toolCalls === 0) return { kind: "runner", message: "the agent harness made no tool call; nothing is submitted" };
   const body = report.texts.at(-1)?.trim() ?? "";
   if (body === "") return { kind: "runner", message: "the agent harness answered no text" };
@@ -721,6 +742,11 @@ export async function runJudgeClient(
             : (config.persona?.judgeBlock !== undefined && outcome.status === 422 ? refusalCode(outcome.error) : null);
           if (why !== null) refusedAnswers.set(item.sessionId, { count: (refusedAnswers.get(item.sessionId)?.count ?? 0) + 1, reason: why });
           const refused = refusedAnswers.get(item.sessionId)?.count ?? 0;
+          // Later there is only less time.
+          if (outcome.kind === "refused" && outcome.detail.startsWith(`${NOT_STARTED}too_late:`)) {
+            done.add(item.sessionId);
+            continue;
+          }
           if (refused >= MAX_REFUSED_ANSWERS || attempts >= MAX_JUDGE_ATTEMPTS) {
             done.add(item.sessionId);
             log(`gave up on ${item.sessionId} after ${attempts} attempts (${refused} refused answers): no further inference spend for this session`);

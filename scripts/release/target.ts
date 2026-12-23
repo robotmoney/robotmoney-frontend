@@ -23,6 +23,7 @@
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { STAGE_TARGET } from "./stage-target-lib.ts";
+import PROD_TARGET_FILE from "./targets/prod.json";
 import { DEFAULT_WATCH_HOURS, SOAK_HOURS, WATCH_SESSIONS, type WatchSessions } from "./watch.ts";
 
 /**
@@ -36,7 +37,7 @@ import { DEFAULT_WATCH_HOURS, SOAK_HOURS, WATCH_SESSIONS, type WatchSessions } f
  * this folder. Its host is the stage host, which targets/stage.json `host` alone
  * names (issue 1969).
  */
-export const CAPTURE_CHECKOUT = Object.freeze({ host: STAGE_TARGET.host, checkout: "/home/stage-server/rm-capture" });
+export const CAPTURE_CHECKOUT = Object.freeze({ host: STAGE_TARGET.host, checkout: "/root/rm-capture" });
 
 /** The value a target file carries until the operator fills in the real database. */
 export const CONFIRM_TARGET_PLACEHOLDER = "FILL-ME:host:port/database-from-the-host-env";
@@ -165,6 +166,9 @@ export function validateTarget(name: string, raw: unknown): { target: ReleaseTar
   const instance = str(raw, "instance", name, NAME_RE);
   if (rmEnv === "prod" && instance !== undefined && instance !== "rm_prod") errors.push(`${name}: RM_ENV=prod acts on rm_prod only`);
   if (rmEnv === "stage" && instance === "rm_prod") errors.push(`${name}: a stage target never names rm_prod`);
+  // Both hosts run as root under /root, so the paths no longer tell a target aimed at the other host.
+  if (rmEnv === "stage" && host === PROD_TARGET_FILE.host) errors.push(`${name}.host ${host} is production's host: a stage target never runs there`);
+  if (rmEnv === "prod" && host === STAGE_TARGET.host) errors.push(`${name}.host ${host} is the stage host: a production target never runs there`);
   const publicOrigin = str(raw, "publicOrigin", name, /^https?:\/\/[A-Za-z0-9.:-]+$/);
   let webPort: number | undefined;
   if (raw.webPort !== undefined) {
@@ -192,6 +196,8 @@ export function validateTarget(name: string, raw: unknown): { target: ReleaseTar
     if (h && ch && cc) {
       capture = { host: h, home: ch, checkout: cc };
       errors.push(...captureCheckoutProblems(name, capture, host, checkout));
+      // The capture home's ~/.env names production's replica; the stage home's names the stage database.
+      if (rmEnv === "stage" && h === host && ch === home) errors.push(`${name}.home ${home} is also the capture home on ${host}, whose ~/.env names production's replica: a stage target needs its own home`);
     }
   }
 

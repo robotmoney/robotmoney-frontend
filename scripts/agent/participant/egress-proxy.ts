@@ -356,6 +356,13 @@ export function identityFromAuthorization(config: EgressConfig, header: string |
   return authenticate(config, header)?.identity ?? null;
 }
 
+/** One model call, from the moment it is sent. */
+interface ModelCall {
+  answered(status: number): void;
+  piece(bytes: number): void;
+  ended(how: string): void;
+}
+
 /** What one run fetched and was refused. */
 export interface FetchLog {
   urls: string[];
@@ -619,18 +626,62 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
         return deny(res, checked.status, checked.reason);
       }
       record(identity, token, req.method ?? "GET", logged);
+      const end = followCall(identity);
       try {
-        forward(req, res, url, portNum, { path: modelPath, key, payload: checked.payload, written: free });
+        forward(req, res, url, portNum, { path: modelPath, key, payload: checked.payload, written: free, end });
       } catch {
         free();
+        end.ended("not_sent");
         if (res.headersSent) res.destroy();
         else deny(res, 400, "the request is malformed");
       }
     });
   };
 
+  /**
+   * One line when an allowed model call is over (issue 1976): its request line is logged when it is sent, so a call that
+   * died looked like one that answered. Exactly one per call: the first end told wins. Numbers carry their unit and words
+   * are chosen so that the release log gates read no fault in it (log-inventory.ts): the runner's refusal is the fault line.
+   */
+  const followCall = (identity: EgressIdentity): ModelCall => {
+    const began = Date.now();
+    let first: number | undefined;
+    let last = began;
+    let longest = 0;
+    let bytes = 0;
+    let status = "none";
+    let over = false;
+    return {
+      answered: (code) => { status = `http_${code}`; },
+      piece: (size) => {
+        const at = Date.now();
+        first ??= at;
+        longest = Math.max(longest, at - last);
+        last = at;
+        bytes += size;
+      },
+      ended: (how) => {
+        if (over) return;
+        over = true;
+        const at = Date.now();
+        emit(JSON.stringify({
+          egress: "end",
+          member: identity.seat.memberId,
+          principal: identity.user.kind === "run" ? `${EGRESS_RUN_USER_PREFIX}${identity.user.runId}` : EGRESS_PARTICIPANT_USER,
+          status,
+          how,
+          took: `${at - began}ms`,
+          firstByte: first === undefined ? "none" : `${first - began}ms`,
+          longestSilence: `${Math.max(longest, at - last)}ms`,
+          sinceLastByte: first === undefined ? "none" : `${at - last}ms`,
+          bytes: `${bytes}b`,
+        }));
+      },
+    };
+  };
+
   /** Send an allowed request on. A model call carries the body the proxy checked, and `written` is told when it is out. */
-  const forward = (req: IncomingMessage, res: ServerResponse, url: URL, portNum: number, call: { path: string; key: string; payload: Buffer; written: () => void } | null): void => {
+  const forward = (req: IncomingMessage, res: ServerResponse, url: URL, portNum: number, call: { path: string; key: string; payload: Buffer; written: () => void; end: ModelCall } | null): void => {
     const key = call?.key;
     const upstream = resolve(url.hostname, portNum);
     const headers: Record<string, string | string[]> = {};
@@ -646,6 +697,7 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
       headers["accept-encoding"] = "identity";
     }
     const send = upstream.tls ? httpsRequest : httpRequest;
+    let answered = false;
     const out = send(
       {
         host: upstream.host,
@@ -658,8 +710,14 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
         ...(call === null ? {} : { agent: upstream.tls ? new HttpsAgent({ keepAlive: false }) : new HttpAgent({ keepAlive: false }) }),
       },
       (up) => {
-        up.on("error", () => res.destroy());
-        up.on("aborted", () => res.destroy());
+        answered = true;
+        call?.end.answered(up.statusCode ?? 0);
+        const broke = (): void => {
+          call?.end.ended("upstream_closed");
+          res.destroy();
+        };
+        up.on("error", broke);
+        up.on("aborted", broke);
         const back: Record<string, string | string[]> = {};
         for (const [k, v] of Object.entries(up.headers)) {
           if (v === undefined || HOP_HEADERS.has(k.toLowerCase())) continue;
@@ -671,6 +729,7 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
           return;
         }
         if (!["", "identity"].includes(String(back["content-encoding"] ?? "").toLowerCase())) {
+          call?.end.ended("upstream_encoding");
           out.destroy();
           return deny(res, 502, "the inference provider answered in an encoding the proxy cannot read");
         }
@@ -679,10 +738,12 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
         res.writeHead(up.statusCode ?? 502, back);
         const clean = redactKeyStream(key);
         clean.on("error", () => res.destroy());
+        up.on("data", (c: Buffer) => call?.end.piece(c.length));
         up.pipe(clean).pipe(res);
       },
     );
     out.on("error", (err: NodeJS.ErrnoException) => {
+      call?.end.ended(`${answered ? "upstream_closed" : "upstream_unreachable"}:${/^[A-Z0-9_]{1,40}$/.test(err.code ?? "") ? err.code : "unnamed"}`);
       if (res.destroyed) return;
       // The error's code, not its text: a client library may quote the request.
       if (!res.headersSent) deny(res, 502, `upstream ${url.host} unreachable: ${err.code ?? err.name}`);
@@ -690,6 +751,7 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
     });
     // A caller that goes away ends its upstream call: a killed run stops spending.
     res.on("close", () => {
+      call?.end.ended(res.writableFinished ? "complete" : "client_gone");
       if (!res.writableFinished) out.destroy();
     });
     if (call === null) {

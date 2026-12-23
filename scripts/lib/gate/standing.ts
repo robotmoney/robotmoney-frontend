@@ -162,12 +162,26 @@ export function evalVintage(r: { id: number; memberCount: number; covered: numbe
 
 // ── sessions (R8.h, R8.i, R8.j, R8.q, R8.t) ─────────────────────────────────────
 
-/** R8.h. The quorum of every session published since T0 counts the active analysts, never the judge. */
+/**
+ * R8.h's query. A session's quorum is counted on the roster FROZEN when it opened, so that is what it is compared with:
+ * a seat added since is on no session that was already open (a release that adds seats failed here, issue 1976). The
+ * roster is read as backend/src/swarm/domain.ts loadFrozenTakeSet reads it, but never a judge. Only a session with no
+ * roster at all is compared with the active analysts. A missing quorum is a bad one.
+ */
+export const quorumSql = (since: string, active: number): string => `SELECT count(*)::int AS published,
+      (count(*) FILTER (WHERE (s.swarm_recommendation->'quorum'->>'active')::int IS DISTINCT FROM (CASE WHEN r.n > 0 THEN r.analysts ELSE ${active} END)))::int AS bad_quorum
+      FROM swarm_sessions s CROSS JOIN LATERAL (
+        SELECT count(*)::int AS n, (count(*) FILTER (WHERE m.role = 'member'))::int AS analysts
+          FROM swarm_session_members sm JOIN swarm_members m ON m.id = sm.member_id
+         WHERE sm.session_id = s.id AND sm.status <> 'excused') r
+     WHERE s.state = 'published' AND s.published_at >= '${since}'::timestamptz`;
+
+/** R8.h. The quorum of every session published since T0 counts the analysts on its own roster, never the judge. */
 export function evalQuorum(r: { published: number; badQuorum: number } | undefined, active: number): StandingCheck {
   const title = "quorum vs analysts";
   if (!r) return mk("R8.h", title, "FAIL", "the query returned no row");
   if (r.published === 0) return mk("R8.h", title, "INFO", `no session published since T0 yet (${active} active analysts)`);
-  return r.badQuorum === 0 ? mk("R8.h", title, "PASS", `${r.published} published session(s) show quorum = ${active} active analysts`) : mk("R8.h", title, "FAIL", `${r.badQuorum} of ${r.published} published session(s) have quorum <> ${active}`);
+  return r.badQuorum === 0 ? mk("R8.h", title, "PASS", `${r.published} published session(s) show the quorum of their own roster (${active} active analysts now)`) : mk("R8.h", title, "FAIL", `${r.badQuorum} of ${r.published} published session(s) have a quorum that is not their own roster's (${active} active analysts now)`);
 }
 
 /**

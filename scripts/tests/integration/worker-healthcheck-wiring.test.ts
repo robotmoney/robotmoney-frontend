@@ -71,7 +71,7 @@ function runCheck(argv: string[], heartbeatFile: string): { exitCode: number; st
     stderr: "pipe",
   });
   return {
-    exitCode: r.exitCode,
+    exitCode: r.exitCode ?? 1,
     stdout: new TextDecoder().decode(r.stdout) + new TextDecoder().decode(r.stderr),
   };
 }
