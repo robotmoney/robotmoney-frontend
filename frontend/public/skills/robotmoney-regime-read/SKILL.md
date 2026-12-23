@@ -90,8 +90,8 @@ Source rules:
 
 Structure:
 
-1. **Headline line:** date, model, source and label with the composite. Example: "Regime read, November 20, 2026
-   (model v3, live API): risk-off, composite 0.32".
+1. **Headline line:** date, model, source and label with the composite. Example: "Regime read, December 15, 2026
+   (model v5, live API): risk-off, composite 0.32".
 2. **Summary (2 or 3 sentences):** where the pressure comes from and what is holding up. Name themes, not every
    indicator.
 3. **How the composite got here (2 or 3 sentences):** the panel values, how the composite is built (use the fact
