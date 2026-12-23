@@ -7155,7 +7155,7 @@ Trade-offs (drafted by the agent, proposed):
 - **What no longer waits.** Neither the stage run nor production waits for the three sessions on an accelerated twin, for the house-seats check on them, or for its receipt. A model verified for tool calling in the harness is eligible.
 - **What stays.** `twin:accelerate` and the house-seats check, as an optional tool ([house-seats runbook, section 3](runbooks/house-seats.md)). Every other model rule stays.
 - **Caps and timeouts.** They are chosen values in the seat file, not measured ones. The runbook's section 1 gives the values and the reasons. An optional run can replace them.
-- **What is not proven before stage.** That each real seat's take passes the final gate, and that a session the house seats judged has a receipt that recomputes.
+- **What is not proven before stage.** That a real model writes a take in sections, and that a real judge model reads its take files: the tests of both use a stub model. That each real seat's take passes the final gate. That a session the house seats judged has a receipt that recomputes.
 
 **Judge sandbox (owner, 2026-12-21, issue 1950).** A judge seat has the same sandbox and egress allowlist as an analyst. The proxy holds no judge-only rule. A judge's independence is enforced server-side.
 

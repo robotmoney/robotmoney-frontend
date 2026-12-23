@@ -28,9 +28,10 @@ file the script reads and never copies.
 
    A judge's timeout is 780000 or less: with 120 seconds more it must fit the 900 seconds of judging time (section 3).
 
-   These caps and timeouts are operator choices, on production too. They are not measured over full sessions. The cap of 12000000 tokens a day is generous: the
-   workbench's session of 2 July 2026 used about 1.2 million tokens a seat, and production's model portfolio convenes once a
-   day. The judge's timeout comes from the judging time. The analyst's 900000 fits production's day: ten analysts on two slots,
+   These caps and timeouts are operator choices, on production too. They are not measured over full sessions.
+   For comparison with the cap of 12000000 tokens a day, the workbench's session of 2 July 2026 used about 1.2 million tokens a
+   seat. That session predates takes written in sections and judges that read each take as a file, and both add model calls, so
+   a seat's use today is not known. Production's model portfolio convenes once a day. The judge's timeout comes from the judging time. The analyst's 900000 fits production's day: ten analysts on two slots,
    each run twice, take 2.5 hours. An optional twin run (section 3) can replace these values with measured ones.
 3. Run the database migration (0151) before seedLiveRoster, because seedLiveRoster first would make 0151 abort. Then run the credential step after the migration that seats the roster:
 
