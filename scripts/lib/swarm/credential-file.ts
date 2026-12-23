@@ -380,7 +380,7 @@ export function parseCredentialFile(text: string, path: string, known: readonly 
       // participants than its own file says it has.
       throw new CredentialFileRefusal(
         "malformed",
-        `${path} carries an unknown top-level key "${key}"; the only namespaces are agents and judges`,
+        `${path} carries an unknown top-level key (key ${Object.keys(top).indexOf(key) + 1}, name not shown); the only namespaces are agents and judges`,
         { path },
       );
     }

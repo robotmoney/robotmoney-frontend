@@ -219,7 +219,9 @@ describe("parseCredentialFile — the spec §6.1 shape, validated in full", () =
     const text = JSON.stringify({ agents: {}, judges: {}, observers: { argus: identity("argus") } });
     const r = refusal(() => parseCredentialFile(text, "/etc/rm/credential.json"));
     expect(r.reason).toBe("malformed");
-    expect(r.message).toContain("observers");
+    // The name can be a key pasted in the wrong place: its position is shown (issue 1974).
+    expect(r.message).toContain("unknown top-level key (key 3, name not shown)");
+    expect(r.message).not.toContain("observers");
   });
 
   test("a namespace that is not an object is `malformed`", () => {
