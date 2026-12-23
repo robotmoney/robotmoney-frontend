@@ -61,6 +61,9 @@ const SECTIONS = `final gate refused the draft: check 11 (sections): ${"risks.md
 const REPORT_ID = "reportSnapshotId does not match this session's brief (expected 1787)";
 const GATE_RULE = "external-house-take-gate-refused";
 const GAVE_UP_RULE = "external-house-take-gave-up";
+const BLAZEWICK = "rm_smoke_stack_75e6ee6b55-participant-agent-blazewick-1";
+// Logged on stage on 2026-12-23 (the v0.14.0 session loop); only its fetch log is shortened.
+const FILED_AFTER_RETRY = "[agent:blazewick] {\"sessionId\":\"fcefd30f-7c60-4dda-a156-dbe6da47c096\",\"memberId\":\"43e6856d-9e43-46e6-8f4e-280e3a202eb1\",\"oneShot\":\"ok\",\"submission\":\"submitted\",\"nonce\":\"b5306214-be79-4880-a90a-bcad5da27f79\",\"durationMs\":1246388,\"usage\":{\"model\":\"deepseek-v4.1-flash\",\"inputTokens\":5066045,\"outputTokens\":66735,\"totalTokens\":5132780,\"toolCalls\":114,\"costUsd\":0.06105762,\"wallMs\":496891,\"personaVersion\":1,\"fetchLog\":[\"http://opencode.ai:443/zen/v1/chat/completions\",\"http://api:8787/api/swarm/brief?session=fcefd30f-7c60-4dda-a156-dbe6da47c096\",\"http://api:8787/api/dashboards/regime-snapshots\"],\"refusals\":[\"https://models.dev/ (models.dev:443 is not on the house seat allowlist)\",\"https://github.com/ (github.com:443 is not on the house seat allowlist)\",\"http://api:8787/api/dashboards/research-signals/channel-divergence (/api/dashboards/research-signals/channel-divergence is not an API route a house seat may read)\",\"http://api:8787/api/dashboards/research-signals/late-cycle-signals (/api/dashboards/research-signals/late-cycle-signals is not an API route a house seat may read)\",\"http://api:8787/api/public/analytics (/api/public/analytics is not an API route a house seat may read)\",\"https://models.dev/ (models.dev:443 is not on the house seat allowlist)\",\"https://github.com/ (github.com:443 is not on the house seat allowlist)\",\"http://api:8787/api/dashboards/research-signals/channel-divergence (/api/dashboards/research-signals/channel-divergence is not an API route a house seat may read)\",\"http://api:8787/api/dashboards/research-signals/late-cycle-signals (/api/dashboards/research-signals/late-cycle-signals is not an API route a house seat may read)\",\"http://api:8787/api/public/analytics (/api/public/analytics is not an API route a house seat may read)\",\"final gate refused the draft: check 4 (optimizer): parameter \\\"cryptoRiskBudget\\\" of risk_budget is not one blazewick may set (persona params: none)\"],\"optimizer\":{\"key\":\"risk_budget\",\"params\":{}},\"recheck\":{\"result\":\"not_rechecked\",\"reason\":\"The served run is not in the published archive yet.\"},\"gate\":{\"result\":\"pass\",\"retry\":true}}}";
 
 describe("a house analyst's take refused by the runner", () => {
   test("the fixtures start as final-gate.ts starts every refusal", () => {
@@ -75,6 +78,28 @@ describe("a house analyst's take refused by the runner", () => {
       expect(failuresOf(lines, AGENT)).toBe(0);
     });
   }
+
+  test("a take filed after its one gate retry is classified: its line repeats the first refusal", () => {
+    expect(FILED_AFTER_RETRY).toContain('"gate":{"result":"pass","retry":true}');
+    expect(idsOf([FILED_AFTER_RETRY], BLAZEWICK)).toEqual(["external-house-take-filed"]);
+    expect(failuresOf([FILED_AFTER_RETRY], BLAZEWICK)).toBe(0);
+  });
+
+  test("RED CONTROLS: the same line with another end is not the filed one", () => {
+    const other = (from: string, to: string): string => { expect(FILED_AFTER_RETRY).toContain(from); return FILED_AFTER_RETRY.replace(from, to); };
+    for (const line of [
+      other('"submission":"submitted"', '"submission":"refused"'),
+      other('"submission":"submitted"', '"submission":"unconfirmed"'),
+      other('"submission":"submitted"', '"submission":null'),
+      other('"oneShot":"ok"', '"oneShot":"crashed"'),
+      other('"usage":', '"reason":"the store failed","usage":'),
+      other('"toolCalls":114', '"toolCalls":0'),
+    ]) {
+      expect(idsOf([line], BLAZEWICK)).toEqual([null]);
+      expect(failuresOf([line], BLAZEWICK)).toBe(1);
+    }
+    expect(idsOf([FILED_AFTER_RETRY], JUDGE)).toEqual([null]);
+  });
 
   test("ten refused seats stay visible: the report lists each line with its count", async () => {
     const lines = await agentLines({ reason: GATE, final: true });
