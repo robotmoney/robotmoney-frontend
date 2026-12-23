@@ -78,6 +78,15 @@ beforeEach(() => {
   _resetRateLimitStateForTests();
 });
 
+// SUITE-WIDE (D105): the view-fields switch is pinned OFF, so turning the
+// shipped constant on does not refuse every bare take other files submit.
+// Re-applied before every test; swarm-take-view-fields.test.ts sets the switch
+// inside each test.
+beforeEach(async () => {
+  const d = await import("../src/swarm/domain.ts");
+  d.setViewFieldsRequired(false);
+});
+
 function freePort(): Promise<number> {
   return new Promise((res, rej) => {
     const s = net.createServer();

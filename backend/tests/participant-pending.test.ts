@@ -167,7 +167,9 @@ test("the participant's own poll reads the route over HTTP and returns the first
       token: m.token,
     } as Parameters<typeof pollForWork>[0];
     const work = await pollForWork(config);
-    expect(work).toEqual({ sessionId, subjectId, date });
+    // The session's own close instant, read from its row: a seat waits for a harness slot no longer than this (issue 1974).
+    const windowClosesAt = new Date((await sessionRow(sessionId)).window_closes_at).toISOString();
+    expect(work).toEqual({ sessionId, subjectId, date, windowClosesAt });
 
     // Once taken, the same poll reads "no work" — an empty list, not a 404.
     expect((await submitTake(m, date, subjectId)).ok).toBe(true);

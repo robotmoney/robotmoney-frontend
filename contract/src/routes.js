@@ -137,7 +137,7 @@ export const ROUTES = {
     members: "/api/swarm/members", // GET
     waitlist: "/api/swarm/waitlist", // POST — capture interest when roster is full
     member: "/api/swarm/members/:id", // GET
-    memberTakes: "/api/swarm/members/:id/takes", // GET ?limit= — this member's takes across sessions (issue #243), newest first, in-progress included
+    memberTakes: "/api/swarm/members/:id/takes", // GET ?limit= — this member's takes across sessions (issue #243), newest first, in-progress included; a still-collecting session's take is sealed unless the bearer is this member's own (issue 1921)
     // GET ?limit= — this judge's PUBLIC judgements across sessions, newest
     // first. Same limit convention and cap as memberTakes. Public means the
     // rule `sessionJudgements` below states; nothing else is ever served here.
@@ -163,7 +163,10 @@ export const ROUTES = {
     // ?full=1 reproduces the pre-#243 unpaginated/unprojected response for
     // callers (e.g. the admin sessions views) that still need every field.
     sessions: "/api/swarm/sessions",
-    session: "/api/swarm/sessions/:date/:subject", // GET — the LATEST session that day for that subject
+    // GET — the LATEST session that day for that subject. Both session reads
+    // serve a still-collecting session's takes sealed, except to the author's
+    // own bearer (issue 1921).
+    session: "/api/swarm/sessions/:date/:subject",
     // GET one session by its own id. Since migration 0022 a subject may convene
     // more than once a day, so (date, subject) addresses "the latest one that
     // day" and cannot reach the earlier ones; this is the unambiguous handle.
@@ -196,7 +199,7 @@ export const ROUTES = {
     // the mode exists to keep them off public surfaces (docs/decisions.md D42).
     // The privileged admin.sessionJudgements below is the full record.
     sessionJudgements: "/api/swarm/sessions/:id/judgements",
-    take: "/api/swarm/takes/:id", // GET — public read-time-verified receipt
+    take: "/api/swarm/takes/:id", // GET — public read-time-verified receipt; take and memo sealed while the session collects, except for the author's bearer (issue 1921)
     takePermalink: "/swarm/takes/:id", // rendered public verification receipt
     judgement: "/api/swarm/judgements/:id", // GET — one public judgement; 404 unless sessionJudgements would serve it
     openSession: "/api/swarm/open-session", // GET → session currently collecting, if any
@@ -213,7 +216,7 @@ export const ROUTES = {
     brief: "/api/swarm/brief", // GET ?session= | ?date=&subject=
     signingPayload: "/api/swarm/signing-payload", // POST → canonical bytes a member must sign
     memos: "/api/swarm/memos", // POST (member bearer) — publish a long-form memo
-    memo: "/api/swarm/memos/:id", // GET — public memo read
+    memo: "/api/swarm/memos/:id", // GET — public memo read; sealed while its session collects, except for the author's bearer (issue 1921)
     verifyToken: "/api/swarm/verify-token", // GET (member bearer) → { memberId }
     apply: "/api/swarm/apply", // POST — public onboarding (recorded 'applied', inactive key)
     applyStatus: "/api/swarm/apply/:id", // GET — public, redacted application status (applied/approved/claimed)
@@ -222,7 +225,7 @@ export const ROUTES = {
     claimToken: "/api/swarm/token-claim", // POST — first valid key proof returns the sole bearer token
     register: "/api/swarm/register", // POST (privileged) — apply+activate shortcut for demo/E2E
     regime: "/api/swarm/regime", // POST (analytics-provider bearer) — provider SUBMITS computed snapshots ({ snapshots }); never a server-side recompute
-    submit: "/api/swarm/submit", // POST (member bearer, ed25519-signed)
+    submit: "/api/swarm/submit", // POST (member bearer, ed25519-signed) — optional unsigned `usage` beside the signed take (SwarmTakeUsage, issue 1913)
     submitDryRun: "/api/swarm/submit/dry-run", // POST (member bearer): every submit check, the signature included, and nothing written (RM-178)
 
     // ── The scheduler's stream (issue #1026 W4.4, system-scheduler-spec.md §6.3)
@@ -267,8 +270,9 @@ export const ROUTES = {
       judgeSubscribe: "/api/swarm/participants/judge/subscribe", // GET (judge bearer) → text/event-stream: pending | keepalive
       // POST (judge bearer) { sessionId, opinion, model, promptHash,
       // inputsDigest, nonce, signature, usage? } — `usage` is the model call's
-      // spend { inputTokens?, outputTokens?, totalTokens?, costUsd? } (D55
-      // decision 3), outside the signed bytes.
+      // spend { inputTokens?, outputTokens?, totalTokens?, costUsd?, wallMs?,
+      // toolCalls?, personaVersion?, fetchLog? } (D55 decision 3, issue 1913),
+      // outside the signed bytes.
       judgement: "/api/swarm/participants/judgement",
       // POST (judge bearer) { sessionId, reason, detail?, attempt? } — a judge
       // reporting that one attempt submitted nothing, by its D-A7 name. It
@@ -278,7 +282,9 @@ export const ROUTES = {
       // (issue 1495): role, active key fingerprint, last take, consecutive
       // missed sessions, its most recent refusals with reason codes, and for a
       // judge its recent judgements each marked on_time, after_deadline,
-      // late_evidence or drawn. `?member=<id>` must be the bearer's own id.
+      // late_evidence or drawn, and `usageToday` { day, totalTokens }: the
+      // tokens its takes and judgements recorded this UTC day (issue 1913).
+      // `?member=<id>` must be the bearer's own id.
       health: "/api/swarm/participants/health",
     },
 

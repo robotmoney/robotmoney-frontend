@@ -2701,6 +2701,7 @@ CREATE TABLE public.swarm_members (
     role text DEFAULT 'member'::text NOT NULL,
     holdings text,
     holdings_set_at timestamp with time zone,
+    in_house boolean DEFAULT false NOT NULL,
     CONSTRAINT swarm_members_role_check CHECK ((role = ANY (ARRAY['member'::text, 'judge'::text]))),
     CONSTRAINT swarm_members_status_check CHECK ((status = ANY (ARRAY['applied'::text, 'active'::text, 'inactive'::text])))
 );
@@ -2711,6 +2712,13 @@ CREATE TABLE public.swarm_members (
 --
 
 COMMENT ON COLUMN public.swarm_members.role IS 'member submits signed takes; judge authors consensus judgements and is excluded from takes/rosters (issue #812).';
+
+
+--
+-- Name: COLUMN swarm_members.in_house; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.swarm_members.in_house IS 'A house seat (issue 1913). Written only by migrations; read by the third-party judge gate, dormancy, the draw candidates and the release baseline.';
 
 
 --
@@ -2736,7 +2744,9 @@ CREATE TABLE public.swarm_recommendations (
     signing_key_id bigint,
     report_snapshot_id bigint,
     final boolean DEFAULT false NOT NULL,
-    CONSTRAINT swarm_recommendations_revision_positive CHECK ((revision >= 1))
+    usage jsonb,
+    CONSTRAINT swarm_recommendations_revision_positive CHECK ((revision >= 1)),
+    CONSTRAINT swarm_recommendations_usage_object_check CHECK (((usage IS NULL) OR (jsonb_typeof(usage) = 'object'::text)))
 );
 
 
@@ -2759,6 +2769,13 @@ COMMENT ON COLUMN public.swarm_recommendations.report_snapshot_id IS 'The analyt
 --
 
 COMMENT ON COLUMN public.swarm_recommendations.final IS 'Whether this take is the member''s counting take for the session (D51). Exactly one per (session_id, member_id), enforced by swarm_recommendations_one_final_per_member. The only column rm_app may UPDATE: a take''s content is never rewritten.';
+
+
+--
+-- Name: COLUMN swarm_recommendations.usage; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.swarm_recommendations.usage IS 'The take''s unsigned usage record (issue 1913), outside the signed bytes. NULL for a take that sent none.';
 
 
 --
@@ -2789,6 +2806,10 @@ CREATE TABLE public.swarm_session_judgements (
     usage_output_tokens integer,
     usage_total_tokens integer,
     usage_cost_usd numeric(18,8),
+    usage_wall_ms integer,
+    usage_tool_calls integer,
+    usage_persona_version integer,
+    usage_fetch_log jsonb,
     CONSTRAINT swarm_session_judgements_applied_mode_check CHECK (((mode = 'enforce'::text) OR ((applied = false) AND (applied_skipped_reason IS NULL)))),
     CONSTRAINT swarm_session_judgements_applied_reason_check CHECK ((NOT (applied AND (applied_skipped_reason IS NOT NULL)))),
     CONSTRAINT swarm_session_judgements_drop_counts_check CHECK (((dropped_positions >= 0) AND (dropped_disagreements >= 0))),
@@ -2800,6 +2821,7 @@ CREATE TABLE public.swarm_session_judgements (
     CONSTRAINT swarm_session_judgements_source_check CHECK ((source = ANY (ARRAY['model'::text, 'fallback'::text]))),
     CONSTRAINT swarm_session_judgements_take_count_check CHECK ((take_count >= 0)),
     CONSTRAINT swarm_session_judgements_usage_cost_usd_check CHECK (((usage_cost_usd IS NULL) OR (usage_cost_usd >= (0)::numeric))),
+    CONSTRAINT swarm_session_judgements_usage_detail_check CHECK (((usage_wall_ms IS NULL) OR (usage_wall_ms >= 0)) AND ((usage_tool_calls IS NULL) OR (usage_tool_calls >= 0)) AND ((usage_persona_version IS NULL) OR (usage_persona_version >= 1)) AND ((usage_fetch_log IS NULL) OR (jsonb_typeof(usage_fetch_log) = 'array'::text))),
     CONSTRAINT swarm_session_judgements_usage_input_tokens_check CHECK (((usage_input_tokens IS NULL) OR (usage_input_tokens >= 0))),
     CONSTRAINT swarm_session_judgements_usage_output_tokens_check CHECK (((usage_output_tokens IS NULL) OR (usage_output_tokens >= 0))),
     CONSTRAINT swarm_session_judgements_usage_total_tokens_check CHECK (((usage_total_tokens IS NULL) OR (usage_total_tokens >= 0)))
@@ -7132,3 +7154,49 @@ CREATE TRIGGER flow_vault_samples_immutable BEFORE DELETE OR UPDATE OR TRUNCATE 
 ALTER TABLE public.flow_vault_samples ENABLE ALWAYS TRIGGER flow_vault_samples_immutable;
 CREATE TRIGGER flow_vault_samples_immutable_row BEFORE DELETE OR UPDATE ON public.flow_vault_samples FOR EACH ROW EXECUTE FUNCTION public.rm_flow_vault_samples_immutable();
 ALTER TABLE public.flow_vault_samples ENABLE ALWAYS TRIGGER flow_vault_samples_immutable_row;
+
+
+CREATE TABLE public.swarm_judgement_scores (
+    judgement_id bigint NOT NULL REFERENCES public.swarm_session_judgements (id),
+    session_id uuid NOT NULL REFERENCES public.swarm_sessions (id),
+    member_id text NOT NULL,
+    confidence double precision NOT NULL CHECK (((confidence >= (0)::double precision) AND (confidence <= (1)::double precision))),
+    honesty double precision NOT NULL CHECK (((honesty >= (0)::double precision) AND (honesty <= (1)::double precision))),
+    soundness double precision NOT NULL CHECK (((soundness >= (0)::double precision) AND (soundness <= (0.3)::double precision))),
+    signals jsonb DEFAULT '[]'::jsonb NOT NULL CHECK ((jsonb_typeof(signals) = 'array'::text)),
+    evidence text NOT NULL,
+    figure text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    PRIMARY KEY (judgement_id, member_id)
+);
+CREATE INDEX swarm_judgement_scores_session ON public.swarm_judgement_scores (session_id);
+COMMENT ON TABLE public.swarm_judgement_scores IS 'Append-only honesty scores, one per judgement and final take (issue 1839, D104). A judge authors scores, never weights.';
+CREATE TABLE public.swarm_session_weighted_consensus (
+    session_id uuid PRIMARY KEY REFERENCES public.swarm_sessions (id),
+    rule text NOT NULL CHECK ((rule = ANY (ARRAY['reputation-weighted-v1'::text, 'plain-mean-v1'::text]))),
+    candidate_judgement_ids bigint[] DEFAULT '{}'::bigint[] NOT NULL,
+    judges jsonb DEFAULT '[]'::jsonb NOT NULL CHECK ((jsonb_typeof(judges) = 'array'::text)),
+    plain_mean jsonb,
+    result jsonb,
+    no_portfolio boolean DEFAULT false NOT NULL,
+    held boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+COMMENT ON TABLE public.swarm_session_weighted_consensus IS 'The frozen reputation-weighted result of each published session, written at finalize (issue 1839, D104). Never recomputed.';
+CREATE FUNCTION public.rm_swarm_scoring_immutable() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+  RAISE EXCEPTION 'judge scores and frozen weighted results are immutable: % is not permitted on %', TG_OP, TG_TABLE_NAME
+    USING ERRCODE = 'feature_not_supported';
+END;
+$$;
+CREATE TRIGGER swarm_judgement_scores_immutable BEFORE DELETE OR UPDATE OR TRUNCATE ON public.swarm_judgement_scores FOR EACH STATEMENT EXECUTE FUNCTION public.rm_swarm_scoring_immutable();
+ALTER TABLE public.swarm_judgement_scores ENABLE ALWAYS TRIGGER swarm_judgement_scores_immutable;
+CREATE TRIGGER swarm_judgement_scores_immutable_row BEFORE DELETE OR UPDATE ON public.swarm_judgement_scores FOR EACH ROW EXECUTE FUNCTION public.rm_swarm_scoring_immutable();
+ALTER TABLE public.swarm_judgement_scores ENABLE ALWAYS TRIGGER swarm_judgement_scores_immutable_row;
+CREATE TRIGGER swarm_session_weighted_consensus_immutable BEFORE DELETE OR UPDATE OR TRUNCATE ON public.swarm_session_weighted_consensus FOR EACH STATEMENT EXECUTE FUNCTION public.rm_swarm_scoring_immutable();
+ALTER TABLE public.swarm_session_weighted_consensus ENABLE ALWAYS TRIGGER swarm_session_weighted_consensus_immutable;
+CREATE TRIGGER swarm_session_weighted_consensus_immutable_row BEFORE DELETE OR UPDATE ON public.swarm_session_weighted_consensus FOR EACH ROW EXECUTE FUNCTION public.rm_swarm_scoring_immutable();
+ALTER TABLE public.swarm_session_weighted_consensus ENABLE ALWAYS TRIGGER swarm_session_weighted_consensus_immutable_row;

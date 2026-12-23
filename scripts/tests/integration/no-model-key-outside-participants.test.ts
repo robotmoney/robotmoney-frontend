@@ -13,6 +13,10 @@
 //   - a participant carries exactly its own model key, and no other service —
 //     participant or not — carries it.
 //
+// One named exception (issue 1974): a HOUSE seat holds no model key, and the
+// egress proxy holds it for the seat, inside RM_EGRESS_SEATS
+// (smoke-compose-config.test.ts reads that render).
+//
 // And one question settled: `bun smoke` does NOT forward OPENCODE_API_KEY to
 // the stack (smoke-compose-env.ts's passthrough list omits it). The standing
 // boot's inference preflight still hands compose the key as an interpolation
@@ -77,6 +81,7 @@ function baseEnv(extra: Record<string, string> = {}): Record<string, string> {
     RM_STACK_ENV_CLASS: "local",
     RM_STACK_ENV_HASH: "nomodelkey0",
     RM_INSTANCE: "rm_local_nomodelkey",
+    RM_STATIC_WEB_PORT: "48787", // the stage overlay requires it
     RM_INSTANCE_STATE_DIR: "/var/empty/rm_local_nomodelkey",
     WEB_PORT: "18787",
     POSTGRES_PORT: "15432",

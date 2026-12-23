@@ -128,9 +128,11 @@ const postProfileRoute = (ref: string, token: string, body: unknown) => {
   );
 };
 
-const takeReceiptRoute = (id: string) => {
+// `token`: the author's bearer, which reads a still-collecting take in full (issue 1921).
+const takeReceiptRoute = (id: string, token?: string) => {
   const p = routePath(ROUTES.swarm.take, { id });
-  return handleSwarm(new Request(`http://localhost${p}`), new URL(`http://localhost${p}`));
+  const init = token ? { headers: { Authorization: `Bearer ${token}` } } : {};
+  return handleSwarm(new Request(`http://localhost${p}`, init), new URL(`http://localhost${p}`));
 };
 
 // The API's outermost handler turns ANY escaped exception into a sanitized
@@ -239,7 +241,7 @@ test("renaming the handle leaves the id, the child recommendation row, and the s
 
   // …and the signature is re-checked at read time against the member's active
   // key, so this is the assertion that says the rename did not invalidate it.
-  const receipt = await takeReceiptRoute(before.id);
+  const receipt = await takeReceiptRoute(before.id, m.token);
   expect(receipt!.status).toBe(200);
   const body = receipt!.body as any;
   expect(body.take.verified).toBe(true);

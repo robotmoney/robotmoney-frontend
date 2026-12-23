@@ -26,6 +26,7 @@ import { generateKeyPair, signMessage } from "../src/lib/signing.ts";
 import { setJudgeConfig } from "../src/swarm/judge-config.ts";
 import { ConsensusReceiptRefusal, publishConsensusReceipt, getConsensusReceipt, verifyAssembledReceipt } from "../src/swarm/consensus-receipt.ts";
 import { useCleanDatabasePerTest } from "./support/clean-db.ts";
+import { analyst as scoredAnalyst, judge as scoringJudge, scoredSession } from "./support/scored-session.ts";
 
 // A judgement is a model's opinion, signed by the judge that formed it: the
 // support module seats an in-house judge and submits its model's answer the way
@@ -259,6 +260,46 @@ test("a judged session publishes a receipt that is fetchable, verified, and byte
     SELECT canonical_bytes, receipt FROM swarm_consensus_receipts WHERE session_id = ${sessionId}`) as any[];
   expect(res.body.canonicalBytes).toBe(row.canonical_bytes);
   expect(res.body.receipt).toEqual(row.receipt);
+});
+
+test("issue 1885: a drawn safe with a concern above min_takes publishes its receipt, never refused (D101)", async () => {
+  // Session ef458289 in production: the drawn judge answered `safe` and listed
+  // a concern, at or above min_takes. The draw published the session `judged`,
+  // then the 1.0 verifier recomputed `hold` from the concern and refused the
+  // receipt as semantics_invalid. Under D101 the concern rides beside the advice.
+  const { sessionId } = await collectingSession("rec1885", [[0.15, 0.55, 0.2, 0.1], [0.1, 0.65, 0.15, 0.1]]);
+  expect((await verbs.closeSessionAdmin(sessionId, undefined)).ok).toBe(true);
+  expect((await verbs.aggregateSessionAdmin(sessionId, undefined)).ok).toBe(true);
+  await judgeNow(sessionId, JSON.stringify({
+    rationale: "Both takes favour stable yield; one analyst's sources could not be checked.",
+    disagreements: [],
+    release_safety: { release: "safe", concerns: [{ text: "One analyst's sources could not be checked.", about: "session" }] },
+  }));
+  const drawn = await drawNow(sessionId);
+  expect(drawn.ok).toBe(true);
+  expect((drawn as any).outcome).toBe("judged");
+
+  // The same call the scheduler makes after the draw.
+  const published = await admin.publishConsensusReceiptAdmin(sessionId, "system-scheduler");
+  expect(published.ok).toBe(true);
+  const [stored] = (await sql`SELECT count(*)::int AS n FROM swarm_consensus_receipts WHERE session_id = ${sessionId}`) as any[];
+  expect(stored.n).toBe(1);
+  const refusals = (await sql`
+    SELECT count(*)::int AS n FROM audit_log
+     WHERE action = 'consensus_receipt_refused' AND scope->>'sessionId' = ${sessionId}`) as any[];
+  expect(refusals[0].n).toBe(0);
+
+  // The stored receipt carries the drawn advice as given, and verifies.
+  const res = (await get(path(ROUTES.swarm.sessionConsensusReceipt, { id: sessionId }))) as { status: number; body: any };
+  expect(res.status).toBe(200);
+  const rs = res.body.receipt.judge.release_safety;
+  expect(rs.release).toBe("safe");
+  expect(rs.thinly_supported).toBe(false);
+  expect(rs.concerns).toEqual(["One analyst's sources could not be checked."]);
+  // The read path runs receiptSemanticErrors() over the stored receipt with
+  // this session's bucket order; every invariant it reports lands here.
+  expect(res.body.unverifiedReasons).toEqual([]);
+  expect(res.body.verified).toBe(true);
 });
 
 test("a published receipt is IMMUTABLE: re-publishing returns the same bytes even after the session moves", async () => {
@@ -873,4 +914,72 @@ test("the shipped verifier catches a submission filed under the wrong member, ov
   expect(verdict.signatures.every((s) => s.verified)).toBe(true);
   expect(verdict.verified).toBe(false);
   expect(verdict.unverifiedReasons.join(" ")).toContain("is filed under");
+});
+
+test("a judged position_actions session publishes a 1.1 receipt: no vector means no portfolio is possible, and it is not a hold (issue 1930)", async () => {
+  // A position_actions take carries no vector, so finalize freezes the weighted
+  // rule with no result and no_portfolio false. The verifier recomputed it as
+  // true and refused every such receipt as semantics_invalid.
+  const analysts = [await scoredAnalyst("pa_a0"), await scoredAnalyst("pa_a1")];
+  const judges = [await scoringJudge("pa_j0")];
+  const s = await scoredSession({
+    recommendationType: "position_actions",
+    takes: analysts.map((a) => ({ analyst: a, weights: null })),
+    judges: [{ judge: judges[0]!, scores: [0.9, 0.6] }],
+  });
+
+  const published = await admin.publishConsensusReceiptAdmin(s.sessionId);
+  expect((published as any).error).toBeUndefined();
+  expect(published.ok).toBe(true);
+  const [row] = (await sql`
+    SELECT schema_version, receipt FROM swarm_consensus_receipts WHERE session_id = ${s.sessionId}`) as any[];
+  expect(row.schema_version).toBe("1.1");
+  expect(row.receipt.consensus_rule).toBe("reputation-weighted-v1");
+  expect(row.receipt.no_portfolio).toBe(false);
+  expect(row.receipt.weights ?? null).toBeNull();
+  const [refused] = (await sql`
+    SELECT count(*)::int AS n FROM audit_log
+    WHERE action = 'consensus_receipt_refused' AND scope->>'sessionId' = ${s.sessionId}`) as any[];
+  expect(refused.n).toBe(0);
+  expect((await getConsensusReceipt(s.sessionId))!.verified).toBe(true);
+});
+
+test("a judged position_actions session whose only vector take every judge scores 0 publishes a verified 1.1 receipt (issue 1935)", async () => {
+  // A position_actions take may carry an optional vector. Scored 0 by every
+  // judge, it recomputes no_portfolio true, but finalize froze false. The
+  // verifier recomputed a denied no_portfolio whenever a take carried a vector
+  // and refused the receipt; it now keys on plain_mean, which finalize writes
+  // only for bucket_weights subjects.
+  const analysts = [await scoredAnalyst("pz_a0"), await scoredAnalyst("pz_a1")];
+  const judges = [await scoringJudge("pz_j0"), await scoringJudge("pz_j1")];
+  const s = await scoredSession({
+    recommendationType: "position_actions",
+    takes: [{ analyst: analysts[0]!, weights: [0.25, 0.25, 0.25, 0.25] }, { analyst: analysts[1]!, weights: null }],
+    judges: [{ judge: judges[0]!, scores: [0, 0.8] }, { judge: judges[1]!, scores: [0, 0.6] }],
+  });
+
+  const published = await admin.publishConsensusReceiptAdmin(s.sessionId);
+  expect((published as any).error).toBeUndefined();
+  expect(published.ok).toBe(true);
+  const [row] = (await sql`
+    SELECT schema_version, receipt FROM swarm_consensus_receipts WHERE session_id = ${s.sessionId}`) as any[];
+  expect(row.schema_version).toBe("1.1");
+  expect(row.receipt.consensus_rule).toBe("reputation-weighted-v1");
+  expect(row.receipt.no_portfolio).toBe(false);
+  expect(row.receipt.plain_mean ?? null).toBeNull();
+  expect(row.receipt.weights ?? null).toBeNull();
+  // The vector really is in the signed take, and every judge weighted it 0.
+  const vectorTakes = row.receipt.analyst_signatures.filter((a: any) => JSON.parse(a.canonical_submission).weights);
+  expect(vectorTakes.length).toBe(1);
+  for (const j of row.receipt.scoring) {
+    expect(j.scored).toBe(true);
+    expect(j.takes.find((t: any) => t.member_id === analysts[0]!.id).take_weight_e8).toBe(0);
+  }
+  const [refused] = (await sql`
+    SELECT count(*)::int AS n FROM audit_log
+    WHERE action = 'consensus_receipt_refused' AND scope->>'sessionId' = ${s.sessionId}`) as any[];
+  expect(refused.n).toBe(0);
+  const stored = (await getConsensusReceipt(s.sessionId))!;
+  expect(stored.verified).toBe(true);
+  expect(stored.unverifiedReasons).toEqual([]);
 });

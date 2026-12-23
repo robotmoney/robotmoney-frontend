@@ -111,6 +111,11 @@ roadmaps, task checklists, or phase ordering to `docs/`.
 
 ## Canonical documents
 
+- [Product requirements](../prd.md) — the product requirements document: the
+  problem, goals and success metrics, user roles and stories, workflows, entity
+  lifecycles, permanent boundaries, constraints, open questions and glossary.
+  It states what users need and why. It names no technology and links to no
+  implementation; what exists and how it is built is in the architecture files.
 - [Architecture](../architecture.md) — product and system boundaries, runtime
   components, data flow, and the D13 network topology.
 - [Decisions](../decisions.md) — accepted decision records; D47 owns deployment
@@ -149,6 +154,14 @@ roadmaps, task checklists, or phase ordering to `docs/`.
   rules and the private attribution report CLI. Launch stays gated on the owner
   items in the spec's §10; the on-chain carrier adapter is core conformance
   pending.
+- [House swarm seats specification](../technical/house-swarm-seats-spec.md) —
+  ten analyst seats and two persona judges run in house as tool-calling agents
+  with skills, each with its own identity, on one shared model key; optimizers
+  run with the analyst SDK; no open web; runner final gate; judges score honesty
+  and the result becomes reputation-weighted for the whole swarm.
+  Prescriptive; planned for v0.14 (issue 1912), recorded as
+  [D104](../decisions.md#d104) (proposed), which supersedes parts of
+  [D103](../decisions.md#d103); not yet shipped.
 
 ## Reviews and investigations
 

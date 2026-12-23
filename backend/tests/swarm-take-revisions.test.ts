@@ -125,9 +125,12 @@ async function openCollectingSession(prefix: string) {
   return { subj, session: s, date: sessionDate(s) };
 }
 
-const takeReceipt = async (id: string) => {
+// A collecting session's take reads in full only for its author's own bearer
+// (issue 1921), so the reads below send it.
+const asBearer = (token: string) => ({ headers: { Authorization: `Bearer ${token}` } });
+const takeReceipt = async (id: string, token: string) => {
   const p = routePath(ROUTES.swarm.take, { id });
-  return handleSwarm(new Request(`http://localhost${p}`), new URL(`http://localhost${p}`));
+  return handleSwarm(new Request(`http://localhost${p}`, asBearer(token)), new URL(`http://localhost${p}`));
 };
 
 const rows = (sessionId: string, memberId: string) => sql<
@@ -173,7 +176,7 @@ test("amendment inside the window is ACCEPTED, becomes the latest, and APPENDS �
   expect(after.map((r) => r.final)).toEqual([false, true]);
 
   // The session read resolves to ONE take for this member — the latest.
-  const detail = await ic.getSession(date, subj);
+  const detail = await ic.getSession(date, subj, m.id);
   const mine = detail!.takes.filter((t) => t.memberId === m.id);
   expect(mine).toHaveLength(1);
   expect(mine[0]!.body).toBe("a filing landed; revised");
@@ -183,7 +186,7 @@ test("amendment inside the window is ACCEPTED, becomes the latest, and APPENDS �
   // ...and so does the member's own record page (getMemberTakes), which is a
   // per-SESSION collapse rather than a per-member one and so is a genuinely
   // separate code path.
-  const record = await ic.getMemberTakes(m.id, 10);
+  const record = await ic.getMemberTakes(m.id, 10, m.id);
   const forThisSession = record.takes.filter((t) => t.subjectId === subj);
   expect(forThisSession).toHaveLength(1);
   expect(forThisSession[0]!.take.body).toBe("a filing landed; revised");
@@ -207,7 +210,7 @@ test("EVERY revision verifies independently — including the superseded one, wh
   // artifact, and rendering it as `verified: false` would accuse the member of
   // forgery for the act of changing its mind.
   for (const row of all) {
-    const res = await takeReceipt(row.id);
+    const res = await takeReceipt(row.id, m.token);
     expect(res?.status).toBe(200);
     const receipt = res?.body as any;
     expect(receipt.take.verified).toBe(true);
@@ -224,7 +227,7 @@ test("a superseded permalink keeps RESOLVING, keeps showing the bytes that were 
   await submit(m, date, subj, { body: "second word" });
   const [r1, r2] = await rows(session.id, m.id);
 
-  const superseded = (await takeReceipt(r1!.id))?.body as any;
+  const superseded = (await takeReceipt(r1!.id, m.token))?.body as any;
   // NOT a 404 (asserted by the 200 in the loop above and again here) and NOT a
   // silent substitution: the URL still serves revision 1's prose.
   expect(superseded.take.body).toBe("first word");
@@ -236,7 +239,7 @@ test("a superseded permalink keeps RESOLVING, keeps showing the bytes that were 
   });
 
   // The current revision says it is current.
-  const current = (await takeReceipt(r2!.id))?.body as any;
+  const current = (await takeReceipt(r2!.id, m.token))?.body as any;
   expect(current.take.body).toBe("second word");
   expect(current.supersededBy).toBeNull();
 
@@ -245,7 +248,7 @@ test("a superseded permalink keeps RESOLVING, keeps showing the bytes that were 
   // currently says, in one hop.
   await submit(m, date, subj, { body: "third word" });
   const r3 = (await rows(session.id, m.id))[2]!;
-  const stillSuperseded = (await takeReceipt(r1!.id))?.body as any;
+  const stillSuperseded = (await takeReceipt(r1!.id, m.token))?.body as any;
   expect(stillSuperseded.take.body).toBe("first word");
   expect(stillSuperseded.supersededBy.id).toBe(r3.id);
   expect(stillSuperseded.supersededBy.revision).toBe(3);
@@ -598,10 +601,14 @@ test("the session payload carries ONE take per member with revisions present —
   await submit(a, date, subj, { body: "A v3" });
   await submit(b, date, subj, { body: "B v1" });
 
+  // Each member reads its own take in full while the session collects (issue 1921).
   const p = routePath(ROUTES.swarm.session, { date, subject: subj });
-  const res = await handleSwarm(new Request(`http://localhost${p}`), new URL(`http://localhost${p}`));
-  expect(res?.status).toBe(200);
-  const takes = (res?.body as any).takes as { id: string; memberId: string; body: string; revision: number }[];
+  const readAs = async (token: string) => {
+    const res = await handleSwarm(new Request(`http://localhost${p}`, asBearer(token)), new URL(`http://localhost${p}`));
+    expect(res?.status).toBe(200);
+    return (res?.body as any).takes as { id: string; memberId: string; body: string; revision: number }[];
+  };
+  const takes = await readAs(a.token);
 
   expect(takes).toHaveLength(2);
   expect(new Set(takes.map((t) => t.memberId)).size).toBe(2);
@@ -611,5 +618,5 @@ test("the session payload carries ONE take per member with revisions present —
   expect(new Set(takes.map((t) => t.id)).size).toBe(2);
   expect(takes.find((t) => t.memberId === a.id)!.body).toBe("A v3");
   expect(takes.find((t) => t.memberId === a.id)!.revision).toBe(3);
-  expect(takes.find((t) => t.memberId === b.id)!.body).toBe("B v1");
+  expect((await readAs(b.token)).find((t) => t.memberId === b.id)!.body).toBe("B v1");
 });

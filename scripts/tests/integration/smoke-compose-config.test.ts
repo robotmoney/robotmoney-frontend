@@ -19,17 +19,29 @@
 // a missing docker CLI fails this test loudly — never a silent skip
 // (test-coverage policy).
 import { beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveSmokeEnv } from "../../smoke.ts";
 import { COMMITTED_REGIME_CRON, COMMITTED_RESEARCH_CRON, resolveSmokeCadence } from "../../lib/smoke-cadence.ts";
 import { scenarioPlan } from "../../lib/smoke-mode.ts";
 import { instancePaths } from "../../lib/smoke-state.ts";
-import { SERVICE_BUILD_CONTEXTS, WEBSITE_IMAGE_COMPOSE_FILE } from "../../stack/config.ts";
+import { instanceComposeEnv, SERVICE_BUILD_CONTEXTS, WEBSITE_IMAGE_COMPOSE_FILE } from "../../stack/config.ts";
 import { randomBytes } from "node:crypto";
-import { planParticipants, type CredentialFile } from "../../lib/swarm/credential-file.ts";
-import { applyParticipantPlan, listRunningParticipants, type DockerRun } from "../../lib/participant-compose.ts";
+import { planParticipants, type CredentialEntry, type CredentialFile } from "../../lib/swarm/credential-file.ts";
+import {
+  applyParticipantPlan,
+  listRunningParticipants,
+  PARTICIPANT_LABEL,
+  refusedParticipantsMessage,
+  renderParticipantServices,
+  writeParticipantFiles,
+  type DockerRun,
+} from "../../lib/participant-compose.ts";
+import { HARNESS_SKILLS } from "../../agent/participant/agent-harness.ts";
+import { PERSONA_DIR } from "../../agent/participant/personas.ts";
+import { readParticipantConfig, SeatConfigError } from "../../agent/participant/main.ts";
+import { ZEN_API_BASE_URL } from "../../lib/opencode-key.ts";
 import { homeEnvComposeEnv, smokePassthroughEnv } from "../../lib/smoke-compose-env.ts";
 import { credentialEntry, credentialFile, entriesOf, secretsOf, writeParticipantOverlay, type WrittenOverlay } from "./participant-fixture.ts";
 
@@ -46,6 +58,7 @@ interface ComposeConfig {
   services: Record<string, {
     build?: { context?: string; dockerfile?: string; args?: Record<string, string | null> };
     environment?: Record<string, string | null>;
+    ports?: Array<{ target?: number; published?: string }>;
     secrets?: Array<{ source: string; target: string }>;
     volumes?: Array<{ source?: string; target?: string; read_only?: boolean }>;
     image?: string;
@@ -75,7 +88,7 @@ function baseEnv(): Record<string, string> {
     if ([
       "BASE_RPC_URL", "BASE_RPC_SOURCE", "ANALYTICS_SOURCE", "ANALYTICS_FLOOR_SEED",
       // The instance is set below for every render, never inherited.
-      "RM_INSTANCE", "RM_INSTANCE_STATE_DIR",
+      "RM_INSTANCE", "RM_INSTANCE_STATE_DIR", "RM_STATIC_WEB_PORT",
       "HTTP_FETCH_CACHE_TTL_MS", "TOKEN_PRICE_CACHE_TTL_MS",
       "ANALYTICS_TOKEN", "ANALYTICS_TOKEN_FILE_HOST", "COMPOSE_FILE", "COMPOSE_PROJECT_NAME",
       // Cadence knobs (issue #371): only resolveSmokeEnv's stage path may set
@@ -114,6 +127,8 @@ function baseEnv(): Record<string, string> {
   // mount interpolate (criteria 40, 113).
   env.RM_INSTANCE = INSTANCE;
   env.RM_INSTANCE_STATE_DIR = INSTANCE_DIR;
+  // Required by the stage overlay alone (issue 1969): the static web port the instance pins.
+  env.RM_STATIC_WEB_PORT = "48787";
   return env;
 }
 
@@ -243,7 +258,12 @@ interface RenderArgs {
 // The INPUT knobs are duplicated here on purpose: the values a case asserts on
 // stay written out in the case itself, so mutating an expected value still
 // turns that case red.
+/** The stage overlay as `--static-port --instance <name>` renders it: the values are the stack's own (instanceComposeEnv). */
+const staticPortKnobs = (instance: string) => instanceComposeEnv({ name: instance, stateDir: INSTANCE_DIR });
+
 const PREWARM: readonly RenderArgs[] = [
+  // "--static-port publishes website-server on the instance's port only" (issue 1969).
+  ...["stage_target", "rm_prod"].map((instance): RenderArgs => ({ knobs: staticPortKnobs(instance), files: STAGE_COMPOSE_FILES })),
   ...ALL_COMPOSITIONS.flatMap((files): RenderArgs[] => [
     // "AUM producer revision reaches every backend image build", explicit.
     { knobs: { AUM_PRODUCER_REVISION: "git-fixture-abc123" }, files },
@@ -371,6 +391,17 @@ const HTTP_CACHE_CONSUMERS = [...RPC_CONSUMERS, "analytics-producer"] as const;
 // build args must reach it) while reading none of that image's data-path
 // configuration.
 const BACKEND_IMAGE_BUILDS = [...RPC_CONSUMERS, "system-scheduler", "analytics-producer"] as const;
+
+describe("--static-port publishes website-server on the instance's port only (issue 1969)", () => {
+  for (const [instance, port] of [["stage_target", "28787"], ["rm_prod", "48787"]] as const) {
+    test(`--instance ${instance}: one website-server mapping, on ${port}, and no other fixed port in the stack`, () => {
+      const services = composeConfig(staticPortKnobs(instance), STAGE_COMPOSE_FILES).services ?? {};
+      expect((services["website-server"]!.ports ?? []).map((p) => [p.target, p.published])).toEqual([[8080, port]]);
+      const fixed = Object.entries(services).flatMap(([name, s]) => (s.ports ?? []).filter((p) => p.published).map(() => name));
+      expect(fixed).toEqual(["website-server"]);
+    });
+  }
+});
 
 describe("AUM producer revision reaches every backend image build", () => {
   // The same three file lists PREWARM renders — shared so a case can never ask
@@ -1598,5 +1629,233 @@ describe("compose renders stay hoisted out of the case bodies (issue #809)", () 
     // A failure lists the argument sets that missed. The fix is to add each one
     // to PREWARM, not to give the case a bigger timeout.
     expect(coldRendersAfterPrewarm).toEqual([]);
+  });
+});
+
+// ── HOUSE SEATS (issue 1913, house swarm seats spec §§2, 5.3, 12; D104 item 8) ──
+// A house seat is an entry that names a persona. Its seat settings reach its
+// container's env, it sits on an internal network whose one way out is the
+// egress proxy, a harness seat's skills are mounted read-only, and the family
+// spread drops (and names) the entries that break it while the rest render.
+// A bad model is refused by the container at boot, naming the entry and field,
+// so one bad entry stops one container.
+describe("house seats: seat settings, the egress network, skills, family spread and per-entry boot refusal", () => {
+  const HOUSE_TIMEOUT_MS = 300_000;
+  const houseEntry = (name: string, over: Partial<CredentialEntry>): CredentialEntry => ({ ...credentialEntry(name), ...over });
+
+  /** A persona dir with the shipped personas plus `h1`, a harness analyst (athena with optimizers). */
+  function personaDir(): string {
+    const dir = mkdtempSync(join(tmpdir(), "rm-house-personas-"));
+    for (const f of ["athena", "noop-analyst", "robot-money", "themis"]) {
+      writeFileSync(join(dir, `${f}.json`), readFileSync(join(PERSONA_DIR, `${f}.json`), "utf8"));
+    }
+    const athena = JSON.parse(readFileSync(join(PERSONA_DIR, "athena.json"), "utf8"));
+    writeFileSync(join(dir, "h1.json"), JSON.stringify({ ...athena, handle: "h1", optimizers: ["naive"] }));
+    for (const j of ["j1", "j2", "j3"]) {
+      const themis = JSON.parse(readFileSync(join(PERSONA_DIR, "themis.json"), "utf8"));
+      writeFileSync(join(dir, `${j}.json`), JSON.stringify({ ...themis, handle: j }));
+    }
+    return dir;
+  }
+  function skillsRoot(): string {
+    const dir = mkdtempSync(join(tmpdir(), "rm-house-skills-"));
+    for (const skill of new Set([...HARNESS_SKILLS.analyst, ...HARNESS_SKILLS.judge])) {
+      mkdirSync(join(dir, skill));
+      writeFileSync(join(dir, skill, "SKILL.md"), "# skill\n");
+    }
+    return dir;
+  }
+  function renderHouse(file: CredentialFile, personas: string, skills: string) {
+    const dir = mkdtempSync(join(tmpdir(), "rm-house-"));
+    const envDir = join(dir, "participants");
+    const overlay = join(dir, "participants.json");
+    const rendered = renderParticipantServices(entriesOf(file), {
+      instance: "rm_it_house",
+      envDir,
+      apiUrl: "http://api:8787",
+      inference: { wireId: "deepseek-v4.1-flash", baseUrl: ZEN_API_BASE_URL },
+      image: "rm-it-participant:render-only",
+      skillsRoot: skills,
+      personaDir: personas,
+    });
+    writeParticipantFiles(rendered, envDir, overlay);
+    const cfg = JSON.parse(renderComposeConfig({}, [...DEMO_COMPOSE_FILES, overlay], [])) as ComposeConfig & {
+      services: Record<string, { networks?: Record<string, unknown> | string[]; labels?: Record<string, string> }>;
+      networks?: Record<string, { internal?: boolean }>;
+    };
+    return { rendered, cfg };
+  }
+  /** Boot a rendered participant's env the way its container does. */
+  const boot = (env: Record<string, string | null> | undefined, personas: string) =>
+    // processUid 0: the participant image runs as root, so it can start its runs as the run user.
+    readParticipantConfig(Object.fromEntries(Object.entries(env ?? {}).map(([k, v]) => [k, v ?? undefined])), { dockerSocketProbePaths: [], personaDir: personas, processUid: 0 });
+
+  let personas: string;
+  let skills: string;
+  let mixed: ReturnType<typeof renderHouse>;
+  let mixedFile: CredentialFile;
+  beforeAll(() => {
+    personas = personaDir();
+    skills = skillsRoot();
+    mixedFile = {
+      agents: {
+        h1: houseEntry("h1", { persona: "h1", model: "kimi/k3", dailyTokenCap: 2_000_000, takeTimeoutMs: 900_000 }),
+        athena: houseEntry("athena", { persona: "athena" }),
+        "bad-model": houseEntry("bad-model", { persona: "athena", model: "gpt/5.4" }),
+        "keyless-model": houseEntry("keyless-model", { persona: "athena", model: "opencode/big-pickle" }),
+        "no-cutoff": houseEntry("no-cutoff", { persona: "athena", model: "opencode/some-raw-id" }),
+        "unknown-model": houseEntry("unknown-model", { persona: "athena", model: "nosuchfamily" }),
+        plain: credentialEntry("plain"),
+      },
+      judges: { themis: houseEntry("themis", { persona: "themis", model: "claude/sonnet-5-6" }) },
+    };
+    mixed = renderHouse(mixedFile, personas, skills);
+  }, HOUSE_TIMEOUT_MS);
+
+  test("each house seat's settings reach its env under the selection signal's own name", () => {
+    const env = mixed.cfg.services["participant-agent-h1"]?.environment ?? {};
+    expect(env).toMatchObject({ AGENT_MODEL: "kimi/k3", RM_PERSONA: "h1", RM_DAILY_TOKEN_CAP: "2000000", RM_TAKE_TIMEOUT_MS: "900000", RM_SKILLS_PATH: "/skills" });
+    expect(env.RM_EGRESS_URL).toBe("http://egress-proxy:3128");
+    expect(env.HTTPS_PROXY).toMatch(/^http:\/\/participant:[0-9a-f]{40}@egress-proxy:3128$/);
+    // Its runs start as the image's run user, never as the participant (run-as.ts).
+    expect(env).toMatchObject({ RM_RUN_UID: "10001", RM_RUN_GID: "10001" });
+    // An entry with no persona is not a house seat and is untouched.
+    const plain = mixed.cfg.services["participant-agent-plain"]?.environment ?? {};
+    for (const k of ["AGENT_MODEL", "RM_PERSONA", "HTTPS_PROXY", "RM_EGRESS_URL", "RM_RUN_UID"]) expect(plain[k]).toBeUndefined();
+  });
+
+  test("house seats sit on an internal network; the egress proxy is on it and on the default network, and is not a participant", () => {
+    expect(mixed.cfg.networks?.["house-egress"]?.internal).toBe(true);
+    const networksOf = (svc: string) => {
+      const n = mixed.cfg.services[svc]?.networks;
+      return Array.isArray(n) ? [...n].sort() : Object.keys(n ?? {}).sort();
+    };
+    expect(networksOf("participant-agent-h1")).toEqual(["house-egress"]);
+    expect(networksOf("participant-judge-themis")).toEqual(["house-egress"]);
+    expect(networksOf("egress-proxy")).toEqual(["default", "house-egress"]);
+    expect(mixed.rendered.supportServices).toEqual(["egress-proxy"]);
+    expect(mixed.cfg.services["egress-proxy"]?.labels?.[PARTICIPANT_LABEL]).toBeUndefined();
+    const proxyEnv = mixed.cfg.services["egress-proxy"]?.environment ?? {};
+    const seats = JSON.parse(String(proxyEnv.RM_EGRESS_SEATS));
+    expect(Object.values(seats)).toContainEqual({ memberId: mixedFile.judges.themis!.memberId, role: "judge", modelKey: mixedFile.judges.themis!.modelKey, model: "claude-sonnet-5-6" });
+    // The proxy holds each house seat's egress token and model key, never a bearer or a signing key.
+    for (const entry of [...Object.values(mixedFile.agents), ...Object.values(mixedFile.judges)]) for (const secret of secretsOf(entry).filter((s) => s !== entry.modelKey)) expect(JSON.stringify(proxyEnv)).not.toContain(secret);
+    expect(JSON.stringify(proxyEnv)).not.toContain(mixedFile.agents.plain!.modelKey);
+    // No house seat's service holds a model key, its own included, and each spells the endpoint for the proxy.
+    for (const [name, svc] of Object.entries(mixed.cfg.services)) {
+      if (name === "egress-proxy" || name === "participant-agent-plain") continue;
+      const text = JSON.stringify(svc);
+      for (const entry of [...Object.values(mixedFile.agents), ...Object.values(mixedFile.judges)]) expect({ name, holds: text.includes(entry.modelKey) }).toEqual({ name, holds: false });
+    }
+    expect(mixed.cfg.services["participant-agent-h1"]?.environment?.RM_INFERENCE_URL).toBe("http://opencode.ai:443/zen/v1");
+    expect(mixed.cfg.services["participant-judge-themis"]?.environment?.RM_JUDGE_BASE_URL).toBe("http://opencode.ai:443/zen/v1");
+    // It boots only without a key of its own.
+    expect(() => boot({ ...mixed.cfg.services["participant-agent-athena"]?.environment, RM_INFERENCE_KEY: "constructed-model-key" }, personas)).toThrow(/behind the egress proxy, which holds the key/);
+  });
+
+  test("a harness seat's skills are bind-mounted read-only; a one-shot seat mounts nothing", () => {
+    const all = (mixed.cfg.services["participant-agent-h1"]?.volumes ?? []).map((v) => ({ source: v.source, target: v.target, read_only: v.read_only }));
+    // The skills are all it mounts: a house analyst keeps no archive copy (issue 1974).
+    const vols = all.filter((v) => (v.target ?? "").startsWith("/skills/"));
+    expect(vols).toEqual(HARNESS_SKILLS.analyst.map((s) => ({ source: join(skills, s), target: `/skills/${s}`, read_only: true })));
+    expect(all.filter((v) => !(v.target ?? "").startsWith("/skills/")).map((v) => v.target)).toEqual([]);
+    expect(mixed.cfg.services["participant-agent-athena"]?.volumes ?? []).toEqual([]);
+  });
+
+  test("an unknown, keyless, unverified or no-cutoff model stops THAT container at boot naming the entry and field; the valid entries render and boot", () => {
+    const refusals: Record<string, RegExp> = {
+      "bad-model": /not marked verified for tool calling/,
+      "keyless-model": /keyless/,
+      "no-cutoff": /no cutoff/,
+      "unknown-model": /unknown/,
+    };
+    for (const [name, why] of Object.entries(refusals)) {
+      const env = mixed.cfg.services[`participant-agent-${name}`]?.environment;
+      expect(env, `${name} renders; its container refuses`).toBeDefined();
+      let err: unknown;
+      try {
+        boot(env, personas);
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(SeatConfigError);
+      expect((err as Error).message).toContain(`participant agent "${name}": model`);
+      expect((err as Error).message).toMatch(why);
+    }
+    // Inside the container /skills is the read-only mount of the host skills
+    // root; here the boot reads the same directory by its host path.
+    expect(boot({ ...mixed.cfg.services["participant-agent-h1"]?.environment, RM_SKILLS_PATH: skills }, personas).harness).toBe(true);
+    expect(boot(mixed.cfg.services["participant-agent-athena"]?.environment, personas).harness).toBe(false);
+    expect(boot(mixed.cfg.services["participant-agent-plain"]?.environment, personas).persona).toBeUndefined();
+    expect(mixed.rendered.refused).toEqual([]);
+  });
+
+  test("no family is refused by name: a house seat on each verified family renders and boots", () => {
+    const file: CredentialFile = {
+      agents: Object.fromEntries(["deepseek", "kimi/k3", "claude/sonnet-5-6"].map((model, i) => [`fam${i}`, houseEntry(`fam${i}`, { persona: "athena", model })])),
+      judges: {},
+    };
+    const { rendered, cfg } = renderHouse(file, personas, skills);
+    expect(rendered.refused).toEqual([]);
+    for (const i of [0, 1, 2]) expect(() => boot(cfg.services[`participant-agent-fam${i}`]?.environment, personas)).not.toThrow();
+  });
+
+  test("five house analysts on one family are not rendered and are named; the other entries render", () => {
+    const agents: Record<string, CredentialEntry> = {};
+    for (let i = 1; i <= 5; i++) agents[`ds${i}`] = houseEntry(`ds${i}`, { persona: "athena", model: "deepseek" });
+    agents.k1 = houseEntry("k1", { persona: "athena", model: "kimi/k3" });
+    agents.plain = credentialEntry("plain");
+    const { rendered, cfg } = renderHouse({ agents, judges: { themis: houseEntry("themis", { persona: "themis", model: "claude/sonnet-5-6" }) } }, personas, skills);
+    expect(rendered.refused.map((r) => r.name).sort()).toEqual(["ds1", "ds2", "ds3", "ds4", "ds5"]);
+    for (const r of rendered.refused) expect(r.reason).toMatch(/5 house analysts run on the deepseek family; at most 4/);
+    expect(refusedParticipantsMessage(rendered.refused)).toContain('agent "ds1"');
+    const names = Object.keys(cfg.services).filter((s) => s.startsWith("participant-")).sort();
+    expect(names).toEqual(["participant-agent-k1", "participant-agent-plain", "participant-judge-themis"]);
+  });
+
+  test("four house analysts on one family is the limit and all render", () => {
+    const agents: Record<string, CredentialEntry> = {};
+    for (let i = 1; i <= 4; i++) agents[`ds${i}`] = houseEntry(`ds${i}`, { persona: "athena", model: "deepseek" });
+    expect(renderHouse({ agents, judges: {} }, personas, skills).rendered.refused).toEqual([]);
+  });
+
+  test("a harness analyst with no model gets no valid analyst refused, and refuses at its own boot (issue 1959)", () => {
+    const seat = { persona: "h1", dailyTokenCap: 2_000_000 };
+    const agents: Record<string, CredentialEntry> = {};
+    for (let i = 1; i <= 4; i++) agents[`ds${i}`] = houseEntry(`ds${i}`, { ...seat, model: "deepseek" });
+    agents.nomodel = houseEntry("nomodel", seat);
+    const { rendered, cfg } = renderHouse({ agents, judges: {} }, personas, skills);
+    expect(rendered.refused).toEqual([]);
+    const bootSeat = (name: string) => boot({ ...cfg.services[`participant-agent-${name}`]?.environment, RM_SKILLS_PATH: skills }, personas);
+    for (let i = 1; i <= 4; i++) expect(bootSeat(`ds${i}`).harness).toBe(true);
+    let err: unknown;
+    try {
+      bootSeat("nomodel");
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(SeatConfigError);
+    expect([(err as SeatConfigError).entry, (err as SeatConfigError).field]).toEqual(['agent "nomodel"', "model"]);
+  }, HOUSE_TIMEOUT_MS);
+
+  test("two of the house judges on one family are not rendered and are named; the judge on another family renders", () => {
+    const judges = {
+      j1: houseEntry("j1", { persona: "j1", model: "kimi/k3" }),
+      j2: houseEntry("j2", { persona: "j2", model: "kimi/k3" }),
+      j3: houseEntry("j3", { persona: "j3", model: "claude/sonnet-5-6" }),
+    };
+    const { rendered, cfg } = renderHouse({ agents: {}, judges }, personas, skills);
+    expect(rendered.refused.map((r) => `${r.kind}:${r.name}`).sort()).toEqual(["judge:j1", "judge:j2"]);
+    expect(rendered.refused[0]!.reason).toMatch(/run on the kimi family; each house judge runs on a different family/);
+    expect(Object.keys(cfg.services).filter((s) => s.startsWith("participant-"))).toEqual(["participant-judge-j3"]);
+  });
+
+  test("a house judge with no entry model counts as the pinned judge model's family", () => {
+    const judges = {
+      j1: houseEntry("j1", { persona: "j1" }),
+      j2: houseEntry("j2", { persona: "j2", model: "deepseek" }),
+    };
+    // A seat on another model keeps the roster from being a single-model one, where no family rule applies (issue 1974).
+    expect(renderHouse({ agents: { k1: houseEntry("k1", { persona: "athena", model: "kimi/k3" }) }, judges }, personas, skills).rendered.refused.map((r) => r.name).sort()).toEqual(["j1", "j2"]);
   });
 });

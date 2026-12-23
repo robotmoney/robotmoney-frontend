@@ -65,15 +65,28 @@ import { join } from "node:path";
 import {
   inputsDigest,
   JUDGE_PROMPT_HASH,
-  renderJudgePrompt,
+  JudgeResponseError,
+  noDrops,
+  parseJudgeResponse,
   type JudgeInput,
+  type JudgeScore,
 } from "../../../backend/src/swarm/judge.ts";
 import type { InferencePathOptions } from "../../../backend/src/acceptance-path.ts";
 import { assertJudgeModelAllowed } from "../../../backend/src/swarm/judge-model-policy.ts";
 import type { PersonaIdentity } from "../../lib/swarm/credential-file.ts";
 import { runJudge, type JudgeAnswer, type JudgeUsage } from "./judge-runner.ts";
 import { INFERENCE_KEY_ENV } from "./take-runner.ts";
+import { assertPublishable, EGRESS_HELD_KEY, loggable } from "./model-key.ts";
+import { DEFAULT_SDK_PATH, HARNESS_SKILLS, runHarness, type HarnessRunResult } from "./agent-harness.ts";
+import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
+import { timeLeftFor, withSlot } from "./harness-slot.ts";
+import type { RunAs } from "./run-as.ts";
+import type { HousePersona } from "./personas.ts";
+import type { SpendCap } from "./spend-cap.ts";
+import { INPUTS_DIR, INPUTS_MANIFEST, unreadFiles, writeJudgeFiles, type JudgeFile } from "./judge-files.ts";
 import {
+  ANSWER_REFUSED,
+  INPUTS_UNREAD,
   failureCodeForAnswer,
   RUNNER_FAULT,
   type JudgeFailureCode,
@@ -113,7 +126,28 @@ export interface JudgeClientConfig {
   reconnectMs: number;
   /** First retry delay for a refused item; doubles per attempt up to `RETRY_MAX_MS`. */
   retryBaseMs?: number;
+  /**
+   * This judge seat's own model (issue 1913; D104 item 8), as the endpoint
+   * spells it, from its `credential.json` entry. It replaces the served
+   * `swarm_judge_config.model` and passes the per-seat allowlist.
+   */
+  seatModel?: string;
+  /** This judge's persona. One with a `judgeBlock` is prompted with it and judges in the agent harness. */
+  persona?: HousePersona;
+  /** Where the judge's read-only skills are mounted (a harness judge only). */
+  skillsPath?: string;
+  /** The egress proxy a house judge reaches the network through. */
+  egress?: { url: string; token: string };
+  /** The uid and gid a harness run starts as (run-as.ts), never the participant's own. */
+  runAs?: RunAs;
+  /** The seat's daily token cap (issue 1913). */
+  spendCap?: SpendCap | null;
 }
+
+// The persona judge's instruction text and prompt hash (issue 1913) live in
+// judge-prompt.ts, re-exported here for the judge's callers.
+export { judgeInstruction, judgePromptFor, judgePromptHash } from "./judge-prompt.ts";
+import { judgePromptFor, judgePromptHash } from "./judge-prompt.ts";
 
 /**
  * A configuration this judge cannot run under. `reason` is the D-A7 name when
@@ -160,7 +194,8 @@ export function readJudgeClientConfig(env: Record<string, string | undefined> = 
   //
   // THE MODEL IS NOT READ HERE (issue 1118). It is `swarm_judge_config.model`,
   // served with each judging request and checked per request in `judgeOne`.
-  const apiKey = need(JUDGE_CLIENT_ENV.apiKey, "credential_unconfigured");
+  // Behind the egress proxy the proxy holds the key (model-key.ts).
+  const apiKey = (env.RM_EGRESS_URL ?? "").trim() === "" ? need(JUDGE_CLIENT_ENV.apiKey, "credential_unconfigured") : EGRESS_HELD_KEY;
   const timeout = Number.parseInt(env[JUDGE_CLIENT_ENV.timeoutMs] ?? "", 10);
   return {
     apiUrl: need(JUDGE_CLIENT_ENV.apiUrl).replace(/\/$/, ""),
@@ -241,28 +276,36 @@ export async function judgeOne(
   deps: {
     fetchImpl?: typeof globalThis.fetch;
     runJudgeImpl?: typeof runJudge;
+    /** Injected so a persona judge's harness run is testable without OpenCode. */
+    runHarnessImpl?: typeof runHarness;
     /**
      * Which path the model policy judges by. A participant container knows
      * nothing about its stack, so the default is the acceptance path (only the
      * pinned model). Tests state `development` to use stub model ids.
      */
     modelPath?: InferencePathOptions;
+    /** Why this judge's last answer for the session was refused: the harness run is told, once. */
+    refusedBefore?: string;
   } = {},
 ): Promise<JudgeOutcome> {
   const doFetch = deps.fetchImpl ?? fetch;
   const run = deps.runJudgeImpl ?? runJudge;
 
-  // THE MODEL IS THE ONE THE API SERVED (issue 1118): `swarm_judge_config.model`
-  // at the moment the frame was built. None configured, or one this environment
-  // may not use, refuses by its D-A7 name and submits nothing.
-  const model = typeof pending.model === "string" ? pending.model.trim() : "";
+  // THE MODEL IS THE SEAT'S OWN when its entry names one (issue 1913), else
+  // the one the API served (issue 1118): `swarm_judge_config.model` at the
+  // moment the frame was built. None configured, or one this environment may
+  // not use, refuses by its D-A7 name and submits nothing.
+  const seatModel = config.seatModel?.trim() || undefined;
+  const model = seatModel ?? (typeof pending.model === "string" ? pending.model.trim() : "");
   if (model === "") {
     return { kind: "refused", sessionId: pending.sessionId, reason: "model_unconfigured", detail: "swarm_judge_config.model is not set" };
   }
   try {
     // WHICH model, not merely some model (AC-MODEL-01): a keyless model
-    // everywhere, and anything but the pinned model on an acceptance path.
-    assertJudgeModelAllowed(model, deps.modelPath ?? {});
+    // everywhere; a seat model must be verified for tool calling (the per-seat
+    // allowlist, D104 item 8); and a judge with no entry model runs only the
+    // pinned model on an acceptance path.
+    assertJudgeModelAllowed(model, { ...(deps.modelPath ?? {}), ...(seatModel === undefined ? {} : { seatModel: true }) });
   } catch (err) {
     const detail = (err instanceof Error ? err.message : String(err)).slice(0, DETAIL_MAX);
     return { kind: "refused", sessionId: pending.sessionId, reason: "model_disallowed", detail };
@@ -274,34 +317,154 @@ export async function judgeOne(
     return { kind: "refused", sessionId: pending.sessionId, reason: RUNNER_FAULT, detail: "the subscription served no input for this session" };
   }
 
+  const judgeBlock = config.persona?.judgeBlock;
   const dir = await mkdtemp(join(tmpdir(), "rm-judge-"));
   const promptFile = join(dir, "prompt.txt");
-  let answer: JudgeAnswer;
+  let answer: JudgeAnswer & { unread?: string[] };
   try {
-    await writeFile(promptFile, renderJudgePrompt(pending.input), "utf8");
-    answer = await run({
-      promptFile,
-      endpoint: config.endpoint,
-      model,
-      apiKey: config.apiKey,
-      timeoutMs: config.timeoutMs,
-    });
+    const prompt = judgePromptFor(pending.input, judgeBlock);
+    await writeFile(promptFile, prompt, "utf8");
+    const files = judgeBlock === undefined ? [] : writeJudgeFiles(dir, pending.input, prompt);
+    answer = judgeBlock === undefined
+      ? await run({
+        promptFile,
+        endpoint: config.endpoint,
+        model,
+        apiKey: config.apiKey,
+        timeoutMs: config.timeoutMs,
+      })
+      : await judgeInHarness(config, pending, model, files, dir, deps.runHarnessImpl ?? runHarness, deps.refusedBefore);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 
+  // A plain judge's call counts toward its cap here; a harness run counted itself.
+  if (judgeBlock === undefined && answer.kind === "ok") config.spendCap?.add(answer.usage?.totalTokens);
   const failure = failureCodeForAnswer(answer);
   if (failure !== null || answer.kind !== "ok") {
     // THE ONLY BRANCH THERE IS. Each failure keeps its own D-A7 name, because
     // an operator topping up an account, fixing a key, fixing a model id and
     // debugging this container are looking for different things — but none of
     // them produces a judgement.
-    return { kind: "refused", sessionId: pending.sessionId, reason: failure ?? RUNNER_FAULT, detail: detailOf(answer) };
+    return { kind: "refused", sessionId: pending.sessionId, reason: failure ?? RUNNER_FAULT, detail: await loggable(config.egress, detailOf(answer)) };
+  }
+
+  // Nothing that holds the model key is published, and an unanswered check publishes nothing (issue 1974).
+  try {
+    await assertPublishable(config.egress, "judgement", { opinion: answer.body, usage: answer.usage });
+  } catch (err) {
+    return { kind: "refused", sessionId: pending.sessionId, reason: RUNNER_FAULT, detail: err instanceof Error ? err.message : String(err) };
+  }
+
+  // A judge that was not shown every take has not judged the session. Paths and line numbers only, never a take's words.
+  if (answer.unread !== undefined && answer.unread.length > 0) {
+    const detail = `you were not shown ${answer.unread.length} of your input files in full. Read each to its END line, with the read tool, not the shell: ${answer.unread.join(", ")}`;
+    return { kind: "refused", sessionId: pending.sessionId, reason: INPUTS_UNREAD, detail: await loggable(config.egress, detail.slice(0, DETAIL_MAX)) };
+  }
+
+  // A persona judge's answer the API would refuse is not signed or sent (issue 1974). It is never repaired.
+  const problem = judgeBlock === undefined ? null : answerProblem(answer.body, pending.input);
+  if (problem !== null) {
+    return { kind: "refused", sessionId: pending.sessionId, reason: ANSWER_REFUSED, detail: await loggable(config.egress, problem.slice(0, DETAIL_MAX)) };
   }
 
   // The call's spend goes with the judgement it paid for (D55 (3)); a vendor
   // that reported none sends none, and the API stores NULL rather than 0.
-  return submitJudgement(config, pending, answer.body, doFetch, answer.usage, model);
+  return submitJudgement(config, pending, answer.body, doFetch, answer.usage, model, judgePromptHash(judgeBlock));
+}
+
+/** PURE. Why the server's own parser refuses `text`, or null. A house judge scores every final take. */
+function answerProblem(text: string, input: JudgeInput): string | null {
+  const scored: { scores: JudgeScore[] | null } = { scores: null };
+  try {
+    parseJudgeResponse(text, input, noDrops(), scored);
+  } catch (err) {
+    if (err instanceof JudgeResponseError) return err.reason;
+    // Anything else thrown is a refusal too: a throw from here would leave the paid run uncounted.
+    return `parser_error: ${err instanceof Error ? err.message : String(err)}`;
+  }
+  return scored.scores === null ? "scores_missing" : null;
+}
+
+/**
+ * A persona judge judges in the agent harness (issue 1913): OpenCode on the
+ * seat's model in a fresh workspace, the prompt in a file it reads, its skills
+ * read-only, the analyst SDK linked at ./analyst-sdk (issue 1959), its egress
+ * through the proxy under this run's id. A run that made no tool call, failed or
+ * timed out is a refusal and submits nothing (D53). The answer is the run's last
+ * assistant text, raw.
+ */
+async function judgeInHarness(
+  config: JudgeClientConfig,
+  pending: PendingJudging,
+  model: string,
+  files: readonly JudgeFile[],
+  workspace: string,
+  harness: typeof runHarness,
+  refusedBefore?: string,
+): Promise<JudgeAnswer & { unread?: string[] }> {
+  const skillsPath = config.skillsPath;
+  if (skillsPath === undefined) return { kind: "runner", message: "a harness judge has no skills mounted" };
+  const runId = crypto.randomUUID().replace(/-/g, "").slice(0, 24);
+  const proxy = config.egress === undefined ? undefined : egressRunProxyUrl(config.egress.url, config.egress.token, runId);
+  let result: HarnessRunResult;
+  let timeoutMs = config.timeoutMs;
+  try {
+    // A judge waits for its harness slot no longer than the judging deadline;
+    // the wait is outside the run's own timeout (harness-slot.ts).
+    const deadline = Date.parse(pending.judgingDeadlineAt);
+    result = await withSlot(config.egress, Number.isFinite(deadline) ? { maxWaitMs: deadline - Date.now() } : {}, (signal) => harness({
+      // Cut to what is left once the slot is held.
+      timeoutMs: (timeoutMs = timeLeftFor(config.timeoutMs, config.egress === undefined ? Number.NaN : deadline)),
+      ...(signal === undefined ? {} : { signal }),
+      workspace,
+      model,
+      apiKey: config.apiKey,
+      baseUrl: config.endpoint,
+      // Not part of the hashed instruction (judge-prompt.ts).
+      prompt: `Your judging instructions are in ./prompt.txt. Read it. Its last part holds the session's frozen inputs as one line, which your read tool cuts: do not judge from it. The same inputs are in ./${INPUTS_DIR}/ as files your read tool shows whole. Read ./${INPUTS_DIR}/${INPUTS_MANIFEST}, then every file it names, each to its END line, before you score. Use the read tool for them, not the shell. The runner checks that you were shown every file in full, and sends no judgement without it. `
+        + "Follow the skill house-judge-scoring to score every take. Use your tools to test what the takes claim: the analyst SDK is linked at ./analyst-sdk, and the skill analyst-sdk names its commands. Answer with exactly the JSON the instructions ask for, and nothing else."
+        + (refusedBefore === undefined ? "" : ` YOUR PREVIOUS ANSWER WAS REFUSED and was not filed: ${refusedBefore}. This is your one retry.`),
+      skillsPath,
+      skills: HARNESS_SKILLS.judge,
+      sdkPath: DEFAULT_SDK_PATH,
+      ...(config.runAs === undefined ? {} : { runAs: config.runAs }),
+      passEnv: {
+        RM_API_URL: config.apiUrl,
+        RM_SESSION_ID: pending.sessionId,
+        RM_SUBJECT_ID: pending.subjectId,
+        RM_SESSION_DATE: pending.date,
+        RM_WORKSPACE: workspace,
+        ...(proxy === undefined ? {} : { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, https_proxy: proxy }),
+      },
+    }));
+  } catch (err) {
+    return { kind: "runner", message: `the agent harness did not start: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  const report = result.report;
+  const usage: JudgeUsage = {
+    inputTokens: report.inputTokens,
+    outputTokens: report.outputTokens,
+    totalTokens: report.totalTokens,
+    ...(report.costUsd > 0 ? { costUsd: report.costUsd } : {}),
+    wallMs: result.durationMs,
+    toolCalls: report.toolCalls,
+    ...(config.persona === undefined ? {} : { personaVersion: config.persona.version }),
+  };
+  if (config.egress !== undefined) {
+    try {
+      usage.fetchLog = (await readFetchLog(config.egress.url, config.egress.token, runId)).urls.slice(0, 500);
+    } catch {
+      // No log read is not an empty log.
+    }
+  }
+  config.spendCap?.add(usage.totalTokens);
+  if (result.status === "timeout") return { kind: "timeout", timeoutMs };
+  if (result.status !== "ok") return { kind: "runner", message: `the agent harness exited ${result.exitCode}: ${result.stderr.slice(-300)}` };
+  if (report.toolCalls === 0) return { kind: "runner", message: "the agent harness made no tool call; nothing is submitted" };
+  const body = report.texts.at(-1)?.trim() ?? "";
+  if (body === "") return { kind: "runner", message: "the agent harness answered no text" };
+  return { kind: "ok", body, usage, unread: unreadFiles(files, report.toolOutputs, workspace) };
 }
 
 /**
@@ -354,13 +517,14 @@ export async function submitJudgement(
   fetchImpl: typeof globalThis.fetch = fetch,
   usage?: JudgeUsage,
   model: string = (pending.model ?? "").trim(),
+  promptHash: string = JUDGE_PROMPT_HASH,
 ): Promise<JudgeOutcome> {
   const sessionId = pending.sessionId;
   const body = {
     sessionId,
     opinion,
     model,
-    promptHash: JUDGE_PROMPT_HASH,
+    promptHash,
     inputsDigest: inputsDigest(pending.input),
     nonce: crypto.randomUUID(),
   };
@@ -429,6 +593,16 @@ export async function* readPendingFrames(body: ReadableStream<Uint8Array>): Asyn
   }
 }
 
+/** PURE. The parser's code alone (`score_missing`, not the member id after it): the model wrote the rest, and the retry's prompt carries none of its words. */
+export function refusalCode(detail: string): string {
+  return /^[a-z_]{1,60}/.exec(detail.replace(/^judgement_refused:/, ""))?.[0] ?? "refused";
+}
+
+/** Refused answers a persona judge pays for in one session: the first, and one more run (issue 1974). */
+export const MAX_REFUSED_ANSWERS = 2;
+/** Attempts per session, whatever each one failed on: some of them are paid runs. */
+export const MAX_JUDGE_ATTEMPTS = 5;
+
 const RETRY_BASE_MS = 15_000;
 const RETRY_MAX_MS = 300_000;
 
@@ -472,6 +646,8 @@ export async function runJudgeClient(
     log?: (m: string) => void;
     /** Injected so the loop is testable without a model credential or a network. */
     runJudgeImpl?: typeof runJudge;
+    /** The same, for a persona judge's harness run. */
+    runHarnessImpl?: typeof runHarness;
     /** Injected so backoff and the deadline are testable without waiting. */
     now?: () => number;
   } = {},
@@ -480,6 +656,8 @@ export async function runJudgeClient(
   const log = deps.log ?? ((m: string) => console.log(`[judge:${config.name}] ${m}`));
   const done = new Set<string>();
   const retries = new Map<string, { attempts: number; nextAt: number }>();
+  /** Per session: how many answers were refused, and why the last one was. */
+  const refusedAnswers = new Map<string, { count: number; reason: string }>();
   const now = deps.now ?? Date.now;
 
   while (!signal?.aborted) {
@@ -514,9 +692,14 @@ export async function runJudgeClient(
           }
           const state = retries.get(item.sessionId);
           if (state && t < state.nextAt) continue; // still backing off
+          // At the seat's daily token cap no judging starts until the next UTC
+          // day (issue 1913); the session publishes without this judge.
+          if (config.spendCap?.reached()) continue;
           const outcome = await judgeOne(config, item, {
             fetchImpl: doFetch,
             runJudgeImpl: deps.runJudgeImpl,
+            runHarnessImpl: deps.runHarnessImpl,
+            refusedBefore: refusedAnswers.get(item.sessionId)?.reason,
           });
           log(JSON.stringify(outcome));
           if (outcome.kind === "submitted") {
@@ -531,6 +714,16 @@ export async function runJudgeClient(
           retries.set(item.sessionId, { attempts, nextAt: now() + backoffMs(attempts, config.retryBaseMs) });
           if (outcome.kind === "refused") {
             await reportRefusal(config, outcome, attempts, doFetch).catch(() => undefined);
+          }
+          // An answer the parser refuses, here or at the API, or one given without reading every take, was paid for: one more run, which is told why, and then never again for this session.
+          const why = outcome.kind === "refused"
+            ? (outcome.reason === ANSWER_REFUSED ? refusalCode(outcome.detail) : outcome.reason === INPUTS_UNREAD ? outcome.detail : null)
+            : (config.persona?.judgeBlock !== undefined && outcome.status === 422 ? refusalCode(outcome.error) : null);
+          if (why !== null) refusedAnswers.set(item.sessionId, { count: (refusedAnswers.get(item.sessionId)?.count ?? 0) + 1, reason: why });
+          const refused = refusedAnswers.get(item.sessionId)?.count ?? 0;
+          if (refused >= MAX_REFUSED_ANSWERS || attempts >= MAX_JUDGE_ATTEMPTS) {
+            done.add(item.sessionId);
+            log(`gave up on ${item.sessionId} after ${attempts} attempts (${refused} refused answers): no further inference spend for this session`);
           }
         }
       }

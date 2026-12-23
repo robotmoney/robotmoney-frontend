@@ -49,22 +49,21 @@ export const PINNED_JUDGE_MODEL = "deepseek-v4.1-flash";
 // training cutoff already knows what happened next, so a session dated before the
 // configured judge model's cutoff is refused (model-cutoff.ts). No provider's
 // published cutoff is recorded here: each value is the date the registry first
-// verified the model (2026-07-28), a safe upper bound. A model absent from this
+// verified the newest member of the model's family, a safe upper bound. A model absent from this
 // table has no declared cutoff and is refused for any date before today. Kept in
 // lockstep with `cutoff` in scripts/lib/model-registry.ts by
 // scripts/tests/unit/judge-model-policy-matches-registry.test.ts.
 const VERIFIED_ON = "2026-07-28";
+const CLAUDE_VERIFIED_ON = "2026-12-22";
 export const MODEL_CUTOFF_DATES: Readonly<Record<string, string>> = Object.freeze({
   "deepseek-v4.1-flash": VERIFIED_ON,
   "deepseek-v4-pro": VERIFIED_ON,
-  "kimi-k2.7-code": VERIFIED_ON,
-  "kimi-k2.6": VERIFIED_ON,
-  "kimi-k2.5": VERIFIED_ON,
   "kimi-k3": VERIFIED_ON,
-  "claude-sonnet-5": VERIFIED_ON,
-  "claude-haiku-4-5": VERIFIED_ON,
-  "claude-opus-5": VERIFIED_ON,
-  "claude-fable-5": VERIFIED_ON,
+  "kimi-k2.5": VERIFIED_ON,
+  "claude-sonnet-5-6": CLAUDE_VERIFIED_ON,
+  "claude-haiku-4-5": CLAUDE_VERIFIED_ON,
+  "claude-opus-5": CLAUDE_VERIFIED_ON,
+  "claude-fable-5": CLAUDE_VERIFIED_ON,
   "gpt-5.4": VERIFIED_ON,
   "gpt-5.4-mini": VERIFIED_ON,
   "gpt-5.4-nano": VERIFIED_ON,
@@ -85,6 +84,28 @@ export const MODEL_CUTOFF_DATES: Readonly<Record<string, string>> = Object.freez
   "gemini-3.6-flash": VERIFIED_ON,
   "gemini-3.1-pro": VERIFIED_ON,
 });
+
+// MODELS VERIFIED FOR TOOL CALLING IN THE AGENT HARNESS (D104 item 8). A judge
+// seat whose credential entry names its own model may run any id here that is
+// not keyless and has a cutoff, on every path: the AC-MODEL-01 pin became a
+// per-seat allowlist. Kept in lockstep with `toolCalling` in
+// scripts/lib/model-registry.ts by judge-model-policy-matches-registry.test.ts.
+export const TOOL_CALLING_MODELS: readonly string[] = Object.freeze([
+  "deepseek-v4.1-flash",
+  "kimi-k3",
+  "claude-sonnet-5-6",
+]);
+
+/** Options for `assertJudgeModelAllowed`: the path, and whether the id is the judge seat's own entry model. */
+export type JudgeModelPolicyOptions = InferencePathOptions & {
+  /**
+   * True when the model is the judge seat's own `credential.json` model (D104
+   * item 8), not `swarm_judge_config.model`. A seat model passes on every path
+   * when it is verified for tool calling, not keyless and has a cutoff. A judge
+   * with no entry model still must run the pinned model.
+   */
+  seatModel?: boolean;
+};
 
 /**
  * True when this id is a Zen keyless free-tier id: any `-free` id, or
@@ -110,7 +131,7 @@ export function isKeylessJudgeModel(model: string): boolean {
  */
 export function assertJudgeModelAllowed(
   model: string,
-  opts: InferencePathOptions = {},
+  opts: JudgeModelPolicyOptions = {},
 ): void {
   const id = model.trim();
   const path = resolveInferencePath(opts);
@@ -120,6 +141,15 @@ export function assertJudgeModelAllowed(
         `(AC-MODEL-01: "a run in which any agent used a free-tier model is not evidence"). A keyless model needs ` +
         `no credential, so it degrades silently instead of failing closed. Use "${PINNED_JUDGE_MODEL}".`,
     );
+  }
+  if (opts.seatModel === true) {
+    // The per-seat allowlist: no family is refused by name (D104 item 8).
+    const wire = id.replace(/^opencode\//, "");
+    if (!TOOL_CALLING_MODELS.includes(wire)) {
+      throw new Error(`judge seat model "${id}" is not verified for tool calling in the harness; a judge seat runs only a verified model (D104 item 8)`);
+    }
+    if (MODEL_CUTOFF_DATES[wire] === undefined) throw new Error(`judge seat model "${id}" has no cutoff date`);
+    return;
   }
   if (isAcceptancePath(path) && id !== PINNED_JUDGE_MODEL) {
     throw new Error(

@@ -207,6 +207,20 @@ describe("main's services against the committed classifications (default deny, w
     expect(verdictOf("api", [fred("404 Not Found")]).failures).toHaveLength(1);
   });
 
+  // Issue 1927: fetchFred reads ALFRED's latest vintage, since fredgraph.csv refuses automated clients.
+  test("a FRED series 404, 429 or 5xx from ALFRED's alfredgraph.csv is external; a 400 or 403 there stays unclassified", () => {
+    const alfred = (status: string, id = "T10Y2Y") => `[extract] fetch ${id} (fred) FAILED: ${status} for https://alfred.stlouisfed.org/graph/alfredgraph.csv?id=${id}&cosd=2010-01-01`;
+    expect(verdictOf("analytics-producer", [alfred("404 Not Found"), alfred("429 Too Many Requests", "ICSA"), alfred("503 Service Unavailable", "MTSDS133FMS")]).failures).toEqual([]);
+    expect(classify(inventory("analytics-producer", [{ ts: null, text: alfred("429 Too Many Requests") }]), committed)[0]!.rule?.id).toBe("external-fred-series-http-error");
+    // the old fredgraph.csv URL still classifies on a 429.
+    expect(classify(inventory("analytics-producer", [{ ts: null, text: "[extract] fetch ICSA (fred) FAILED: 429 Too Many Requests for https://fred.stlouisfed.org/graph/fredgraph.csv?id=ICSA&cosd=2010-01-01" }]), committed)[0]!.rule?.id).toBe("external-fred-series-http-error");
+    // red controls: a refusal says the request is wrong, and another host or container stays unclassified.
+    expect(verdictOf("analytics-producer", [alfred("403 Forbidden")]).failures).toHaveLength(1);
+    expect(verdictOf("analytics-producer", [alfred("400 Bad Request")]).failures).toHaveLength(1);
+    expect(verdictOf("analytics-producer", [alfred("404 Not Found").replace("alfred.stlouisfed.org", "alfred.example.org")]).failures).toHaveLength(1);
+    expect(verdictOf("api", [alfred("404 Not Found")]).failures).toHaveLength(1);
+  });
+
   test("lines of components main retired are no longer excused", () => {
     for (const line of [
       "swarm session failed (stack still running): independent analytics producer exited 1 for regime",

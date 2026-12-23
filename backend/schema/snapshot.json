@@ -148,7 +148,11 @@
     "0144_model_portfolio_operator_notes.sql",
     "0145_lobster_coins_liquidity.sql",
     "0146_swarm_session_view_swing.sql",
-    "0147_vintage_members_drop_version_fkeys.sql"
+    "0147_vintage_members_drop_version_fkeys.sql",
+    "0148_model_portfolio_subject_text.sql",
+    "0149_swarm_judge_scores_and_weighted_consensus.sql",
+    "0150_house_seat_in_house_and_take_usage.sql",
+    "0151_house_analysts_and_persona_judges.sql"
   ],
   "exclusions": {
     "roles": [
@@ -161,7 +165,7 @@
       "plpgsql"
     ]
   },
-  "contentHash": "492bda6981ac29c30486a91b001716653f3738bca9b2cca40fe38c410ae1ba72",
+  "contentHash": "b5328bc0caa898e862fdba7f29aa89d6cf83829089e63bb03602a12e46583add",
   "fingerprint": {
     "column public.admin_credential.claimed_at": {
       "type": "timestamp with time zone",
@@ -2669,6 +2673,48 @@
       "notnull": "yes",
       "default": "now()"
     },
+    "column public.swarm_judgement_scores.confidence": {
+      "type": "double precision",
+      "notnull": "yes"
+    },
+    "column public.swarm_judgement_scores.created_at": {
+      "type": "timestamp with time zone",
+      "notnull": "yes",
+      "default": "now()"
+    },
+    "column public.swarm_judgement_scores.evidence": {
+      "type": "text",
+      "notnull": "yes"
+    },
+    "column public.swarm_judgement_scores.figure": {
+      "type": "text",
+      "notnull": "no"
+    },
+    "column public.swarm_judgement_scores.honesty": {
+      "type": "double precision",
+      "notnull": "yes"
+    },
+    "column public.swarm_judgement_scores.judgement_id": {
+      "type": "bigint",
+      "notnull": "yes"
+    },
+    "column public.swarm_judgement_scores.member_id": {
+      "type": "text",
+      "notnull": "yes"
+    },
+    "column public.swarm_judgement_scores.session_id": {
+      "type": "uuid",
+      "notnull": "yes"
+    },
+    "column public.swarm_judgement_scores.signals": {
+      "type": "jsonb",
+      "notnull": "yes",
+      "default": "'[]'::jsonb"
+    },
+    "column public.swarm_judgement_scores.soundness": {
+      "type": "double precision",
+      "notnull": "yes"
+    },
     "column public.swarm_member_avatars.byte_size": {
       "type": "integer",
       "notnull": "yes"
@@ -2761,6 +2807,11 @@
     "column public.swarm_members.id": {
       "type": "text",
       "notnull": "yes"
+    },
+    "column public.swarm_members.in_house": {
+      "type": "boolean",
+      "notnull": "yes",
+      "default": "false"
     },
     "column public.swarm_members.key_hash": {
       "type": "text",
@@ -2921,6 +2972,10 @@
       "type": "text",
       "notnull": "yes"
     },
+    "column public.swarm_recommendations.usage": {
+      "type": "jsonb",
+      "notnull": "no"
+    },
     "column public.swarm_recommendations.verified": {
       "type": "boolean",
       "notnull": "yes",
@@ -3051,6 +3106,10 @@
       "type": "numeric(18,8)",
       "notnull": "no"
     },
+    "column public.swarm_session_judgements.usage_fetch_log": {
+      "type": "jsonb",
+      "notnull": "no"
+    },
     "column public.swarm_session_judgements.usage_input_tokens": {
       "type": "integer",
       "notnull": "no"
@@ -3059,7 +3118,19 @@
       "type": "integer",
       "notnull": "no"
     },
+    "column public.swarm_session_judgements.usage_persona_version": {
+      "type": "integer",
+      "notnull": "no"
+    },
+    "column public.swarm_session_judgements.usage_tool_calls": {
+      "type": "integer",
+      "notnull": "no"
+    },
     "column public.swarm_session_judgements.usage_total_tokens": {
+      "type": "integer",
+      "notnull": "no"
+    },
+    "column public.swarm_session_judgements.usage_wall_ms": {
       "type": "integer",
       "notnull": "no"
     },
@@ -3096,6 +3167,47 @@
       "type": "text",
       "notnull": "yes",
       "default": "'expected'::text"
+    },
+    "column public.swarm_session_weighted_consensus.candidate_judgement_ids": {
+      "type": "bigint[]",
+      "notnull": "yes",
+      "default": "'{}'::bigint[]"
+    },
+    "column public.swarm_session_weighted_consensus.created_at": {
+      "type": "timestamp with time zone",
+      "notnull": "yes",
+      "default": "now()"
+    },
+    "column public.swarm_session_weighted_consensus.held": {
+      "type": "boolean",
+      "notnull": "yes",
+      "default": "false"
+    },
+    "column public.swarm_session_weighted_consensus.judges": {
+      "type": "jsonb",
+      "notnull": "yes",
+      "default": "'[]'::jsonb"
+    },
+    "column public.swarm_session_weighted_consensus.no_portfolio": {
+      "type": "boolean",
+      "notnull": "yes",
+      "default": "false"
+    },
+    "column public.swarm_session_weighted_consensus.plain_mean": {
+      "type": "jsonb",
+      "notnull": "no"
+    },
+    "column public.swarm_session_weighted_consensus.result": {
+      "type": "jsonb",
+      "notnull": "no"
+    },
+    "column public.swarm_session_weighted_consensus.rule": {
+      "type": "text",
+      "notnull": "yes"
+    },
+    "column public.swarm_session_weighted_consensus.session_id": {
+      "type": "uuid",
+      "notnull": "yes"
     },
     "column public.swarm_sessions.brief_opens_at": {
       "type": "timestamp with time zone",
@@ -4822,6 +4934,27 @@
     "constraint public.swarm_judge_config.swarm_judge_config_pkey": {
       "definition": "PRIMARY KEY (id)"
     },
+    "constraint public.swarm_judgement_scores.swarm_judgement_scores_confidence_check": {
+      "definition": "CHECK (((confidence >= (0)::double precision) AND (confidence <= (1)::double precision)))"
+    },
+    "constraint public.swarm_judgement_scores.swarm_judgement_scores_honesty_check": {
+      "definition": "CHECK (((honesty >= (0)::double precision) AND (honesty <= (1)::double precision)))"
+    },
+    "constraint public.swarm_judgement_scores.swarm_judgement_scores_judgement_id_fkey": {
+      "definition": "FOREIGN KEY (judgement_id) REFERENCES public.swarm_session_judgements(id)"
+    },
+    "constraint public.swarm_judgement_scores.swarm_judgement_scores_pkey": {
+      "definition": "PRIMARY KEY (judgement_id, member_id)"
+    },
+    "constraint public.swarm_judgement_scores.swarm_judgement_scores_session_id_fkey": {
+      "definition": "FOREIGN KEY (session_id) REFERENCES public.swarm_sessions(id)"
+    },
+    "constraint public.swarm_judgement_scores.swarm_judgement_scores_signals_check": {
+      "definition": "CHECK ((jsonb_typeof(signals) = 'array'::text))"
+    },
+    "constraint public.swarm_judgement_scores.swarm_judgement_scores_soundness_check": {
+      "definition": "CHECK (((soundness >= (0)::double precision) AND (soundness <= (0.3)::double precision)))"
+    },
     "constraint public.swarm_member_avatars.swarm_member_avatars_member_id_fkey": {
       "definition": "FOREIGN KEY (member_id) REFERENCES public.swarm_members(id) ON DELETE CASCADE"
     },
@@ -4879,6 +5012,9 @@
     "constraint public.swarm_recommendations.swarm_recommendations_subject_fk": {
       "definition": "FOREIGN KEY (subject_id) REFERENCES public.swarm_subjects(id)"
     },
+    "constraint public.swarm_recommendations.swarm_recommendations_usage_object_check": {
+      "definition": "CHECK (((usage IS NULL) OR (jsonb_typeof(usage) = 'object'::text)))"
+    },
     "constraint public.swarm_session_events.committee_session_events_job_id_fkey": {
       "definition": "FOREIGN KEY (job_id) REFERENCES public.jobs(id) ON DELETE SET NULL"
     },
@@ -4930,6 +5066,9 @@
     "constraint public.swarm_session_judgements.swarm_session_judgements_usage_cost_usd_check": {
       "definition": "CHECK (((usage_cost_usd IS NULL) OR (usage_cost_usd >= (0)::numeric)))"
     },
+    "constraint public.swarm_session_judgements.swarm_session_judgements_usage_detail_check": {
+      "definition": "CHECK ((((usage_wall_ms IS NULL) OR (usage_wall_ms >= 0)) AND ((usage_tool_calls IS NULL) OR (usage_tool_calls >= 0)) AND ((usage_persona_version IS NULL) OR (usage_persona_version >= 1)) AND ((usage_fetch_log IS NULL) OR (jsonb_typeof(usage_fetch_log) = 'array'::text))))"
+    },
     "constraint public.swarm_session_judgements.swarm_session_judgements_usage_input_tokens_check": {
       "definition": "CHECK (((usage_input_tokens IS NULL) OR (usage_input_tokens >= 0)))"
     },
@@ -4950,6 +5089,18 @@
     },
     "constraint public.swarm_session_members.swarm_session_members_status_check": {
       "definition": "CHECK ((status = ANY (ARRAY['expected'::text, 'excused'::text])))"
+    },
+    "constraint public.swarm_session_weighted_consensus.swarm_session_weighted_consensus_judges_check": {
+      "definition": "CHECK ((jsonb_typeof(judges) = 'array'::text))"
+    },
+    "constraint public.swarm_session_weighted_consensus.swarm_session_weighted_consensus_pkey": {
+      "definition": "PRIMARY KEY (session_id)"
+    },
+    "constraint public.swarm_session_weighted_consensus.swarm_session_weighted_consensus_rule_check": {
+      "definition": "CHECK ((rule = ANY (ARRAY['reputation-weighted-v1'::text, 'plain-mean-v1'::text])))"
+    },
+    "constraint public.swarm_session_weighted_consensus.swarm_session_weighted_consensus_session_id_fkey": {
+      "definition": "FOREIGN KEY (session_id) REFERENCES public.swarm_sessions(id)"
     },
     "constraint public.swarm_sessions.swarm_sessions_judge_mode_check": {
       "definition": "CHECK (((judge_mode IS NULL) OR (judge_mode = ANY (ARRAY['off'::text, 'enforce'::text]))))"
@@ -5278,6 +5429,10 @@
     "function public.rm_swarm_briefs_allocation()": {
       "owner": "rm_owner",
       "definition": "CREATE OR REPLACE FUNCTION public.rm_swarm_briefs_allocation()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  NEW.allocation := NEW.body -> 'allocation';\n  RETURN NEW;\nEND\n$function$\n"
+    },
+    "function public.rm_swarm_scoring_immutable()": {
+      "owner": "rm_owner",
+      "definition": "CREATE OR REPLACE FUNCTION public.rm_swarm_scoring_immutable()\n RETURNS trigger\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'pg_temp'\nAS $function$\nBEGIN\n  RAISE EXCEPTION 'judge scores and frozen weighted results are immutable: % is not permitted on %', TG_OP, TG_TABLE_NAME\n    USING ERRCODE = 'feature_not_supported';\nEND;\n$function$\n"
     },
     "function public.rm_text_array_is_canonical_set(text[])": {
       "owner": "rm_owner",
@@ -5841,6 +5996,12 @@
     "index public.swarm_judge_config_pkey": {
       "definition": "CREATE UNIQUE INDEX swarm_judge_config_pkey ON public.swarm_judge_config USING btree (id)"
     },
+    "index public.swarm_judgement_scores_pkey": {
+      "definition": "CREATE UNIQUE INDEX swarm_judgement_scores_pkey ON public.swarm_judgement_scores USING btree (judgement_id, member_id)"
+    },
+    "index public.swarm_judgement_scores_session": {
+      "definition": "CREATE INDEX swarm_judgement_scores_session ON public.swarm_judgement_scores USING btree (session_id)"
+    },
     "index public.swarm_member_avatars_pkey": {
       "definition": "CREATE UNIQUE INDEX swarm_member_avatars_pkey ON public.swarm_member_avatars USING btree (member_id)"
     },
@@ -5903,6 +6064,9 @@
     },
     "index public.swarm_session_members_pkey": {
       "definition": "CREATE UNIQUE INDEX swarm_session_members_pkey ON public.swarm_session_members USING btree (session_id, member_id)"
+    },
+    "index public.swarm_session_weighted_consensus_pkey": {
+      "definition": "CREATE UNIQUE INDEX swarm_session_weighted_consensus_pkey ON public.swarm_session_weighted_consensus USING btree (session_id)"
     },
     "index public.swarm_sessions_one_collecting_per_subject": {
       "definition": "CREATE UNIQUE INDEX swarm_sessions_one_collecting_per_subject ON public.swarm_sessions USING btree (subject_id) WHERE (state = 'collecting'::text)"
@@ -6705,6 +6869,9 @@
     "table public.swarm_judge_config": {
       "owner": "rm_owner"
     },
+    "table public.swarm_judgement_scores": {
+      "owner": "rm_owner"
+    },
     "table public.swarm_member_avatars": {
       "owner": "rm_owner"
     },
@@ -6727,6 +6894,9 @@
       "owner": "rm_owner"
     },
     "table public.swarm_session_members": {
+      "owner": "rm_owner"
+    },
+    "table public.swarm_session_weighted_consensus": {
       "owner": "rm_owner"
     },
     "table public.swarm_sessions": {
@@ -7026,6 +7196,14 @@
       "definition": "CREATE TRIGGER swarm_consensus_receipts_immutable_row BEFORE UPDATE ON public.swarm_consensus_receipts FOR EACH ROW EXECUTE FUNCTION public.rm_consensus_receipt_immutable()",
       "fires": "always"
     },
+    "trigger public.swarm_judgement_scores.swarm_judgement_scores_immutable": {
+      "definition": "CREATE TRIGGER swarm_judgement_scores_immutable BEFORE DELETE OR UPDATE OR TRUNCATE ON public.swarm_judgement_scores FOR EACH STATEMENT EXECUTE FUNCTION public.rm_swarm_scoring_immutable()",
+      "fires": "always"
+    },
+    "trigger public.swarm_judgement_scores.swarm_judgement_scores_immutable_row": {
+      "definition": "CREATE TRIGGER swarm_judgement_scores_immutable_row BEFORE DELETE OR UPDATE ON public.swarm_judgement_scores FOR EACH ROW EXECUTE FUNCTION public.rm_swarm_scoring_immutable()",
+      "fires": "always"
+    },
     "trigger public.swarm_member_keys.swarm_member_keys_append_only": {
       "definition": "CREATE TRIGGER swarm_member_keys_append_only BEFORE DELETE OR TRUNCATE ON public.swarm_member_keys FOR EACH STATEMENT EXECUTE FUNCTION public.rm_append_only_guard()",
       "fires": "always"
@@ -7092,6 +7270,14 @@
     },
     "trigger public.swarm_session_members.swarm_session_members_append_only_row": {
       "definition": "CREATE TRIGGER swarm_session_members_append_only_row BEFORE DELETE ON public.swarm_session_members FOR EACH ROW EXECUTE FUNCTION public.rm_append_only_guard()",
+      "fires": "always"
+    },
+    "trigger public.swarm_session_weighted_consensus.swarm_session_weighted_consensus_immutable": {
+      "definition": "CREATE TRIGGER swarm_session_weighted_consensus_immutable BEFORE DELETE OR UPDATE OR TRUNCATE ON public.swarm_session_weighted_consensus FOR EACH STATEMENT EXECUTE FUNCTION public.rm_swarm_scoring_immutable()",
+      "fires": "always"
+    },
+    "trigger public.swarm_session_weighted_consensus.swarm_session_weighted_consensus_immutable_row": {
+      "definition": "CREATE TRIGGER swarm_session_weighted_consensus_immutable_row BEFORE DELETE OR UPDATE ON public.swarm_session_weighted_consensus FOR EACH ROW EXECUTE FUNCTION public.rm_swarm_scoring_immutable()",
       "fires": "always"
     },
     "trigger public.swarm_sessions.swarm_sessions_append_only": {

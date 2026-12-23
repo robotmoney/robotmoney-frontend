@@ -131,7 +131,8 @@ test("a stored 2.0 take keeps its 2.0 bytes, still verifies and serves no view",
   const canonical = canonicalizeSubmission(row.payload);
   expect(canonical.startsWith('{"schemaVersion":"2.0",')).toBe(true);
   expect(canonical.endsWith(`"reportSnapshotId":"${reportSnapshotId}"}`)).toBe(true);
-  const receipt = await ic.getTakeReceipt(String(row.id));
+  // Read as the author: the session still collects (issue 1921).
+  const receipt = await ic.getTakeReceipt(String(row.id), m.id);
   expect(receipt!.take.verified).toBe(true);
   expect("view" in receipt!.take).toBe(false);
 });

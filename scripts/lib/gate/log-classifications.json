@@ -100,6 +100,13 @@
     "reason": "The judge participant's open SSE stream was reset by the peer (Bun fetch: ECONNRESET). runJudgeClient (scripts/agent/participant/judge-client.ts) logs it, sleeps reconnectMs and subscribes again, as after any stream drop: one such line is a reconnect, not a dead judge. Seen once on participant-judge-themis-1 of the v0.8.0 stage target in the v0.9.0 stage run 20261115T063127Z (Q13-log-baseline), 0.13 s after the judge filed a judgement and followed by 'subscribed' 5 s later. Held to that message and to judge participant containers, like expected-judge-subscribe-connect-retry: an HTTP refusal makes the client exit (the participants check catches the restart), every other subscription error stays unclassified and fails, and a judge that never reconnects fails the sessions check as an unjudged publish."
   },
   {
+    "id": "expected-caddy-judge-stream-client-abort",
+    "match": "^\\{\"level\":\"warn\",\"ts\":[\\d.]+,\"logger\":\"http\\.handlers\\.reverse_proxy\",\"msg\":\"aborting with incomplete response\",\"request\":\\{\"method\":\"GET\",\"host\":\"[^\"]*\",\"uri\":\"/api/swarm/participants/judge/subscribe\"\\},\"error\":\"reading: context canceled\"\\}$",
+    "source": "website-server",
+    "class": "expected",
+    "reason": "A judge client closed its own SSE subscribe stream, so Caddy's copy from the api ended with 'context canceled': the client went away, not the api. Seen three times in production, 2026-12-14T18:17:15Z, 2026-12-15T03:20:27Z (run 20261215T020501Z, C20-soak-gate) and 2026-12-16T00:34:16Z; at the second, an external judge client left after 7 ms, the api logged no error and the site answered 200 (issue 1890). The inventory reads this line as level, ts, logger, msg, method, host, uri and error (caddyAbortProjection). Held to website-server, GET, that exact uri and that exact error: another uri, another abort cause such as 'reading: unexpected EOF' (the api dropped the stream) and any other container stay unclassified and fail. A judge that never comes back fails the sessions check as an unjudged publish."
+  },
+  {
     "id": "expected-twin-autovacuum-cancel",
     "match": "ERROR: canceling autovacuum task$",
     "source": "^rm-restore-",
@@ -255,7 +262,7 @@
   },
   {
     "id": "external-geckoterminal",
-    "match": "geckoterminal.*(throttled|retry budget exhausted|HTTP <n> — retrying|HTTP 429)",
+    "match": "(^\\[geckoterminal\\] |(^|\\s)geckoterminal: ).*(throttled|retry budget exhausted|HTTP <n> — retrying|HTTP 429)",
     "class": "external",
     "reason": "GeckoTerminal rate limiting; the code retries, then degrades to last-persisted data."
   },
@@ -315,6 +322,28 @@
     "reason": "A market-data fetch timing out. Either the provider was slow, or the run's shared deadline was used up waiting on the api under analytics-ledger load (issue 1035), which shows as every fetch timing out in the same millisecond. Either way the extractor falls back to the persisted real floor, never synthetic data."
   },
   {
+    "id": "external-aapl-fetch-aborted",
+    "match": "^\\[extract\\] AAPL FAILED: The operation was aborted\\.$",
+    "source": "analytics-producer",
+    "class": "external",
+    "sourceFetch": {
+      "provider": "yahoo",
+      "cacheIdentity": "AAPL:2010-01-01"
+    },
+    "reason": "The research run's Yahoo request for AAPL hit the SDK's 15 s fetch abort (packages/analyst-sdk/src/extract/http.ts), which bun words 'The operation was aborted.' The run used the stored rows. Seen once in production, 2026-12-16T00:00:29Z (C20-soak-gate, run 20261215T224500Z; issues 1907 and 1908). It holds only while the source has a successful fetch in the last 24 hours, so a dead source still fails. Any other series stays unclassified."
+  },
+  {
+    "id": "external-btc-active-fetch-aborted",
+    "match": "^\\[extract\\] fetch BTC_ACTIVE \\(blockchain_com\\) FAILED: The operation was aborted\\.$",
+    "source": "analytics-producer",
+    "class": "external",
+    "sourceFetch": {
+      "provider": "blockchain_com",
+      "cacheIdentity": "\"n-unique-addresses\""
+    },
+    "reason": "The blockchain.com request for BTC_ACTIVE hit the SDK's 15 s fetch abort (packages/analyst-sdk/src/extract/http.ts), which bun words 'The operation was aborted.' The run used the stored rows. Seen in production three times from 2026-12-15T12:30Z to 21:30Z (P08-log-baseline) and once at 2026-12-16T00:00:29Z (C20-soak-gate), both in run 20261215T224500Z (issues 1907 and 1908). It holds only while the source has a successful fetch in the last 24 hours, so a dead source still fails. Any other series or provider stays unclassified."
+  },
+  {
     "id": "external-regime-run-deadline",
     "match": "\\[analytics-producer\\] regime failed: The operation timed out",
     "class": "external",
@@ -346,10 +375,10 @@
   },
   {
     "id": "external-fred-series-http-error",
-    "match": "^\\[extract\\] fetch \\S+ \\(fred\\) FAILED: (404 Not Found|5[0-9][0-9] [A-Za-z ]+) for https://fred\\.stlouisfed\\.org/graph/fredgraph\\.csv\\?id=[A-Z0-9_]+&cosd=\\d{4}-\\d{2}-\\d{2}$",
+    "match": "^\\[extract\\] fetch \\S+ \\(fred\\) FAILED: (404 Not Found|429 Too Many Requests|5[0-9][0-9] [A-Za-z ]+) for https://(fred\\.stlouisfed\\.org/graph/fredgraph|alfred\\.stlouisfed\\.org/graph/alfredgraph)\\.csv\\?id=[A-Z0-9_]+&cosd=\\d{4}-\\d{2}-\\d{2}$",
     "source": "analytics-producer",
     "class": "external",
-    "reason": "FRED answering a series download with a 404 or a 5xx. backend/src/analytics/access/data-source.ts safe() drops only that series for the run and the extractor keeps its persisted real floor, as with external-fred-series-timeout. Seen on production between 2026-11-26 and 2026-11-27: DFII10, MTSDS133FMS and T10Y2Y each 404 on 2 of about 13 ticks, and the same URLs answered 200 again (issue 1754). Held to the analytics-producer, to the fredgraph.csv URL shape and to 404 and 5xx: a 400 or 403 says the request is wrong and stays unclassified."
+    "reason": "FRED answering a series download with a 404 or a 5xx. backend/src/analytics/access/data-source.ts safe() drops only that series for the run and the extractor keeps its persisted real floor, as with external-fred-series-timeout. Seen on production between 2026-11-26 and 2026-11-27: DFII10, MTSDS133FMS and T10Y2Y each 404 on 2 of about 13 ticks, and the same URLs answered 200 again (issue 1754). Issue 1927 moved the series download to ALFRED's latest-vintage alfredgraph.csv, because fredgraph.csv answers automated clients 403 since 2026-12-19; both URL shapes match so a log from either side of that release is read. A 429 is FRED throttling and is handled the same way. Held to the analytics-producer, to those two URL shapes and to 404, 429 and 5xx: a 400 or 403 says the request is wrong and stays unclassified, because a classified 403 would have hidden issue 1927's refusal while ten series went stale."
   },
   {
     "id": "external-shiller-multpl-unreachable",
@@ -377,6 +406,13 @@
     "reason": "The judge participant's model did not answer within its timeout and the judge submitted nothing (judge-client.ts, D-A7 model_timeout). This is the model's outcome; if no attempt lands a consensus by the deadline the session publishes no_consensus, and the sessions check fails that as an unjudged publish. Every other judge refusal (credit_exhausted, credential_rejected, model_not_supported, model_unconfigured, runner) is a dead judge and stays unclassified."
   },
   {
+    "id": "external-judge-provider-overloaded",
+    "match": "^\\[judge:[^\\]]+\\] \\{\"kind\":\"refused\",\"sessionId\":\"[0-9a-f-]{36}\",\"reason\":\"model_unavailable:429\",\"detail\":\"HTTP 429: \\{\\\\\"error\\\\\":\\{\\\\\"type\\\\\":\\\\\"server_error\\\\\",\\\\\"message\\\\\":\\\\\"The inference service is overloaded\\. Please try again later\\.\\\\\"\\}\\}\"\\}$",
+    "source": "participant-judge-",
+    "class": "external",
+    "reason": "The judge's model provider answered HTTP 429 because its inference service was overloaded; the judge submitted nothing for that attempt and retries. Seen twice in the v0.13.1 production preflight (2026-12-15T00:52:25Z and 00:52:55Z), and the judge submitted on time at 01:02:18Z (issues 1886 and 1890). Session grading is unchanged: an unjudged publish still fails the sessions check. Held to judge participant containers, status 429 and the provider's exact message: a 5xx, credit_exhausted (a 402 or a credit message), an account limit and a 429 with any other text stay unclassified and fail."
+  },
+  {
     "id": "known-db-read-only",
     "match": "cannot execute (UPDATE|INSERT|DELETE|SELECT FOR UPDATE) in a read-only transaction|a DELETE was refused, but NOT by the guard .* read-only transaction",
     "class": "known-issue",
@@ -394,7 +430,7 @@
   },
   {
     "id": "known-db-connection-dropped",
-    "match": "CONNECTION_CLOSED|CONNECT_TIMEOUT|terminating connection due to administrator command|database unavailable|connect ECONNREFUSED [0-9.]+:25060",
+    "match": "^(?!api error \\(\\S+ \\S*(CONNECTION_CLOSED|CONNECT_TIMEOUT))[\\s\\S]*(CONNECTION_CLOSED|CONNECT_TIMEOUT)|terminating connection due to administrator command|database unavailable|connect ECONNREFUSED [0-9.]+:25060",
     "class": "known-issue",
     "issue": "1035",
     "fixedIn": "0.5.2",
@@ -497,6 +533,30 @@
     "reason": "The wallet backfill's gaps.reports read ran one detectGaps per series through Promise.all, so one pipeline request drew two batch connections while the batch share counts one per request; with the analytics transactions holding theirs, its own second read was refused (v0.10.0 production soak, run 20261121T220208Z, x1). Fixed by reading the series one at a time (issue 1721). Held to this route and gate: a db_saturated on any other route or gate stays unclassified."
   },
   {
+    "id": "known-request-pool-saturated-brief",
+    "match": "^api error \\(503 /api/swarm/brief\\) db_saturated gate=request:",
+    "class": "known-issue",
+    "issue": "1907",
+    "fixedIn": "0.14.0",
+    "reason": "Production refused three request-pool reads within 350 ms on 2026-12-15 (06:48:42.870Z to 06:48:43.217Z, v0.13.1; P08-log-baseline, run 20261215T224500Z). The likely cause, from the code: the project, list, entities and overview reads started up to seven statements at once, so one page view could take all six request connections. Fixed by running them one at a time (issue 1907), and the refusal now names the paths that held the pool. Held to this route and gate."
+  },
+  {
+    "id": "known-request-pool-saturated-pending",
+    "match": "^api error \\(503 /api/swarm/participants/pending\\) db_saturated gate=request:",
+    "class": "known-issue",
+    "issue": "1907",
+    "fixedIn": "0.14.0",
+    "reason": "Production refused three request-pool reads within 350 ms on 2026-12-15 (06:48:42.870Z to 06:48:43.217Z, v0.13.1; P08-log-baseline, run 20261215T224500Z). The likely cause, from the code: the project, list, entities and overview reads started up to seven statements at once, so one page view could take all six request connections. Fixed by running them one at a time (issue 1907), and the refusal now names the paths that held the pool. Held to this route and gate."
+  },
+  {
+    "id": "known-request-pool-saturated-allocation",
+    "match": "^allocation-framework: target change record read failed, serving none: \\d+ \\|\\s+grant: \\(\\) => resolve\\(permit\\(\\)\\),$",
+    "class": "known-issue",
+    "issue": "1907",
+    "fixedIn": "0.14.0",
+    "reason": "Production refused three request-pool reads within 350 ms on 2026-12-15 (06:48:42.870Z to 06:48:43.217Z, v0.13.1; P08-log-baseline, run 20261215T224500Z). The likely cause, from the code: the project, list, entities and overview reads started up to seven statements at once, so one page view could take all six request connections. Fixed by running them one at a time (issue 1907), and the refusal now names the paths that held the pool. This line names no gate, so it is held to the pool gate's own source excerpt (backend/src/db/pool-gate.ts), which bun prints for that refusal alone: any other read failure stays unclassified."
+  },
+  {
     "id": "known-api-statement-timeout-under-load",
     "match": "PostgresError: canceling statement due to statement timeout",
     "class": "known-issue",
@@ -506,7 +566,7 @@
   },
   {
     "id": "known-ledger-successor-refused-overlapping-runs",
-    "match": "source_value_versions_one_successor_idx|POST /api/analytics/source-acquisitions failed: HTTP 500",
+    "match": "^(?!api error \\(\\S+ \\S*(source_value_versions_one_successor_idx))[\\s\\S]*source_value_versions_one_successor_idx|POST /api/analytics/source-acquisitions failed: HTTP 500",
     "class": "known-issue",
     "issue": "1035",
     "fixedIn": "0.5.2",

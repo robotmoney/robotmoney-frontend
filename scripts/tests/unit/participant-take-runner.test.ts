@@ -33,14 +33,16 @@
 // stubbed `fetch` — no Docker, no daemon, no network. A take is a PROCESS, not
 // a container (#1014's `agent-launcher` + `/var/run/docker.sock` is reverted),
 // which is exactly why this runs at the unit tier at all.
-import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createEgressProxy, egressRunToken } from "../../agent/participant/egress-proxy.ts";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { generateKeyPairSync, verify } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { ROUTES } from "@robotmoney/contract";
 import {
   createTakeWorkspace,
+  findPersistedSubmissions,
   INFERENCE_KEY_ENV,
   REFUSAL_VERDICT_STATUSES,
   resendPendingSubmissions,
@@ -50,7 +52,15 @@ import {
   SIGNED_SUBMISSION_FILE,
   submitTake,
   resolveOneShotArgv,
+  oneShotEnv,
+  parseUsageLine,
+  mergeUsage,
+  GATE_REFUSAL_ENV,
+  RECHECK_UNAVAILABLE,
 } from "../../agent/participant/take-runner.ts";
+import { loadPersona } from "../../agent/participant/personas.ts";
+import { filesOf } from "../../../packages/csvb/src/api-fill.ts";
+import { assertRunCannotWrite, participantCanWrite, refreshArchive } from "../../agent/participant/archive-refresh.ts";
 import type { ParticipantConfig, PendingWork } from "../../agent/participant/main.ts";
 
 const SESSION_ID = "11111111-2222-3333-4444-555555555555";
@@ -342,7 +352,8 @@ interface Row {
 }
 
 function canonicalOf(draft: Record<string, unknown>): string {
-  const { signature: _signature, ...rest } = draft;
+  // The usage record rides outside the signed bytes (issue 1913), as the real route strips it.
+  const { signature: _signature, usage: _usage, ...rest } = draft;
   return JSON.stringify(Object.fromEntries(Object.keys(rest).sort().map((k) => [k, rest[k]])));
 }
 
@@ -364,10 +375,16 @@ function fakeApi(
   const submits: string[] = [];
   const signingDrafts: Record<string, unknown>[] = [];
   const requests: string[] = [];
+  const memos: { auth: string | null; body: Record<string, unknown> }[] = [];
   globalThis.fetch = (async (input: any, init?: any): Promise<Response> => {
     const url = String(input);
     requests.push(url);
     const text = init?.body ? String(init.body) : "";
+    if (url.includes(ROUTES.swarm.memos)) {
+      // The long-running participant posts the memo on its own bearer (issue 1913).
+      memos.push({ auth: new Headers(init?.headers).get("authorization"), body: JSON.parse(text) as Record<string, unknown> });
+      return Response.json({ ok: true, url: `https://example.test/memo/${memos.length}` });
+    }
     if (url.includes(ROUTES.swarm.signingPayload)) {
       const draftBody = JSON.parse(text) as Record<string, unknown>;
       signingDrafts.push(draftBody);
@@ -413,7 +430,7 @@ function fakeApi(
     }
     throw new Error(`unexpected fetch: ${url}`);
   }) as typeof fetch;
-  return { rows, submits, signingDrafts, requests };
+  return { rows, submits, signingDrafts, requests, memos };
 }
 
 /** The persisted signed submission in a workspace, parsed. */
@@ -860,6 +877,7 @@ describe("runTake — fresh workspace → one-shot → sign → persist → subm
       if (url.includes(ROUTES.swarm.signingPayload)) {
         return new Response(JSON.stringify({ canonical: canonicalOf(JSON.parse(String(init?.body))) }), { status: 200 });
       }
+      if (url.includes(ROUTES.swarm.memos)) return Response.json({ ok: true, url: "https://example.test/memo/1" });
       return new Response(JSON.stringify({ ok: false, error: "window closed" }), { status: 409 });
     }) as typeof fetch;
     const outcome = await runTake(config({ workspaceRoot: root, takeCommand: authoringCommand(markers) }), work);
@@ -938,10 +956,12 @@ describe("runTake — fresh workspace → one-shot → sign → persist → subm
     const takeCommand = [...PARTICIPANT_TAKE_COMMAND];
     const seen: { auth: string | null; model: unknown; prompt: string }[] = [];
     const memos: { auth: string | null; body: Record<string, unknown> }[] = [];
+    const bearersSeen: string[] = [];
     const server = Bun.serve({
       port: 0,
       async fetch(req) {
         const url = new URL(req.url);
+        if (url.pathname.startsWith("/api/") && req.headers.get("authorization")) bearersSeen.push(url.pathname);
         if (url.pathname === ROUTES.swarm.brief) {
           return Response.json({ body: { subject: { recommendationType: "stance" }, regime: { composite: 0.412, regime: "neutral" }, prompt: "Assess woon." }, reportSnapshotId: "rs-7" });
         }
@@ -981,11 +1001,14 @@ describe("runTake — fresh workspace → one-shot → sign → persist → subm
       expect(seen[0]?.prompt).toContain("through a macro risk lens");
       expect(seen[0]?.prompt).toContain("Composite 0.412");
       expect(seen[0]?.prompt).toContain("**SUBJECT**");
-      // The memo is posted on the member's own bearer, and the signed draft carries its url.
-      expect(memos).toHaveLength(1);
-      expect(memos[0]?.body).toMatchObject({ sessionId: SESSION_ID });
+      // Issue 1913: the one-shot sent no bearer anywhere and posted no memo.
+      expect(bearersSeen).toEqual([]);
+      expect(memos).toHaveLength(0);
+      // The LONG-RUNNING participant posted the memo on its own bearer, and the signed draft carries its url.
+      expect(api.memos).toHaveLength(1);
+      expect(api.memos[0]).toMatchObject({ auth: "Bearer member-bearer-token", body: { sessionId: SESSION_ID } });
       // The signed draft is what the model authored, bound to the brief's report.
-      expect(api.signingDrafts[0]).toMatchObject({ memberId: MEMBER_ID, subjectId: "woon", date: "2026-09-23", stance: "constructive", confidence: 0.72, reportSnapshotId: "rs-7", memoUrl: "https://example.test/memo/9" });
+      expect(api.signingDrafts[0]).toMatchObject({ memberId: MEMBER_ID, subjectId: "woon", date: "2026-09-23", stance: "constructive", confidence: 0.72, reportSnapshotId: "rs-7", memoUrl: "https://example.test/memo/1" });
       expect(String(api.signingDrafts[0]?.body)).toContain("**SUBJECT**");
     } finally {
       server.stop(true);
@@ -1059,7 +1082,8 @@ describe("runTake — fresh workspace → one-shot → sign → persist → subm
   });
 
   test("a failed take is a REPORTED OUTCOME, not a throw — one bad session must not kill the container", async () => {
-    globalThis.fetch = (async (_input?: any): Promise<Response> => {
+    globalThis.fetch = (async (input?: any): Promise<Response> => {
+      if (String(input).includes(ROUTES.swarm.memos)) return Response.json({ ok: true, url: "https://example.test/memo/1" });
       return new Response(JSON.stringify({ ok: false, error: "no session for subject" }), { status: 404 });
     }) as typeof fetch;
     const root = dir();
@@ -1150,3 +1174,463 @@ describe("resolveOneShotArgv — a relative script path means the participant's 
   });
 });
 
+
+// ── ISSUE 1913: THE ONE-SHOT HOLDS NO BEARER AND NO KEY; THE USAGE RECORD ──
+describe("issue 1913: the one-shot's env, the harness rule and the usage record", () => {
+  const realFetch = globalThis.fetch;
+  const dirs: string[] = [];
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    while (dirs.length) rmSync(dirs.pop() as string, { recursive: true, force: true });
+  });
+  const dir = (): string => {
+    const d = tempDir();
+    dirs.push(d);
+    return d;
+  };
+
+  /** A one-shot that dumps its env, reports a usage line, and prints a draft. */
+  function reportingCommand(markers: string, toolCalls: number): string[] {
+    const script = join(markers, "harness.sh");
+    writeFileSync(
+      script,
+      [
+        `env > '${markers}/env'`,
+        `printf 'RM_TAKE_USAGE {"model":"kimi-k3","inputTokens":1200,"outputTokens":300,"totalTokens":1500,"toolCalls":${toolCalls}}\\n'`,
+        `printf 'RM_TAKE_DRAFT {"memberId":"%s","date":"%s","subjectId":"%s","stance":"neutral","confidence":0.5,"body":"a take"}\\n' "$RM_MEMBER_ID" "$RM_SESSION_DATE" "$RM_SUBJECT_ID"`,
+        "",
+      ].join("\n"),
+    );
+    return ["/bin/sh", script];
+  }
+
+  /** fakeApi, plus the egress proxy's fetch log for any run. */
+  function withFetchLog(api: ReturnType<typeof fakeApi>, urls: string[], keyCheck: () => Response = () => Response.json({ holds: false })): { runs: string[] } {
+    const inner = globalThis.fetch;
+    const runs: string[] = [];
+    globalThis.fetch = (async (input: any, init?: any) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/__egress/fetch-log") {
+        runs.push(url.searchParams.get("run") ?? "");
+        return Response.json({ urls, refused: [] });
+      }
+      if (url.pathname === "/__egress/key-check") return keyCheck();
+      return inner(input, init);
+    }) as typeof fetch;
+    void api;
+    return { runs };
+  }
+
+  test("oneShotEnv carries no RM_MEMBER_IDENTITY and no RM_MEMBER_TOKEN, for a plain seat and a harness seat", () => {
+    const ws = createTakeWorkspace(dir(), SESSION_ID, MEMBER_ID);
+    const persona = { handle: "a1", version: 3 } as ParticipantConfig["persona"];
+    for (const cfg of [config(), config({ harness: true, persona, egress: { url: "http://egress-proxy:3128", token: "seat-token-123456" }, skillsPath: "/skills" })]) {
+      const env = oneShotEnv(cfg, work, ws, "run1");
+      expect(env).not.toHaveProperty("RM_MEMBER_IDENTITY");
+      expect(env).not.toHaveProperty("RM_MEMBER_TOKEN");
+      expect(Object.values(env).join("\n")).not.toContain("member-bearer-token");
+      expect(Object.values(env).join("\n")).not.toContain(String((REAL_PRIVATE_JWK as { d: string }).d));
+    }
+    const harnessEnv = oneShotEnv(config({ persona, egress: { url: "http://egress-proxy:3128", token: "seat-token-123456" }, skillsPath: "/skills" }), work, ws, "run1");
+    // The run's own credential: user run-<id>, secret HMAC(seat token, id). The
+    // seat token itself never reaches the one-shot.
+    expect(harnessEnv).toMatchObject({ RM_PERSONA: "a1", RM_SKILLS_PATH: "/skills", HTTPS_PROXY: `http://run-run1:${egressRunToken("seat-token-123456", "run1")}@egress-proxy:3128` });
+    expect(Object.values(harnessEnv).join("\n")).not.toContain("seat-token-123456");
+  });
+
+  test("a real one-shot run sees neither the bearer nor the signing key in its environment", async () => {
+    const root = dir();
+    const markers = dir();
+    fakeApi();
+    await runTake(config({ workspaceRoot: root, takeCommand: reportingCommand(markers, 0) }), work);
+    const env = readFileSync(join(markers, "env"), "utf8");
+    expect(env).not.toContain("RM_MEMBER_TOKEN");
+    expect(env).not.toContain("RM_MEMBER_IDENTITY");
+    expect(env).not.toContain("member-bearer-token");
+  }, 30_000);
+
+  test("a harness run that made no tool call files nothing: no memo, no signing, no submit", async () => {
+    const root = dir();
+    const markers = dir();
+    const api = fakeApi();
+    const outcome = await runTake(config({ workspaceRoot: root, harness: true, takeCommand: reportingCommand(markers, 0) }), work);
+    expect(outcome.submission).toBeNull();
+    expect(outcome.reason).toContain("no tool call");
+    expect(api.memos).toEqual([]);
+    expect(api.signingDrafts).toEqual([]);
+    expect(api.submits).toEqual([]);
+    // Its spend is still reported, so the cap counts it.
+    expect(outcome.usage?.totalTokens).toBe(1500);
+    expect(readdirSync(root)).toEqual([]);
+  }, 30_000);
+
+  test("a harness run that called tools and printed a draft is filed: the participant posts the memo, signs and submits", async () => {
+    const root = dir();
+    const markers = dir();
+    const api = fakeApi();
+    const log = withFetchLog(api, ["http://api:8787/api/swarm/brief?session=s", "https://fred.stlouisfed.org/series/DGS10"]);
+    const persona = { handle: "a1", version: 3 } as ParticipantConfig["persona"];
+    // The real proxy: the run takes its harness slot there (issue 1974).
+    const proxy = await createEgressProxy({ apiOrigin: "http://api:8787", inferenceHosts: [], seats: { "seat-token-123456": { memberId: MEMBER_ID, role: "analyst" } }, onLog: () => {} }, 0, "127.0.0.1");
+    const outcome = await runTake(
+      config({ workspaceRoot: root, harness: true, persona, inferenceWireId: "kimi-k3", egress: { url: `http://127.0.0.1:${proxy.port}`, token: "seat-token-123456" }, takeCommand: reportingCommand(markers, 4) }),
+      work,
+    ).finally(() => proxy.close());
+    expect(outcome.submission).toBe("submitted");
+    expect(api.memos).toHaveLength(1);
+    expect(api.signingDrafts[0]).not.toHaveProperty("usage");
+    // The usage record rides beside the signed take: the model it ran, the
+    // tokens and tool calls the harness reported, the wall time, the persona
+    // version and the run's fetch log.
+    const sent = JSON.parse(api.submits[0]!) as { usage?: Record<string, unknown> };
+    expect(sent.usage).toMatchObject({
+      model: "kimi-k3",
+      inputTokens: 1200,
+      outputTokens: 300,
+      totalTokens: 1500,
+      toolCalls: 4,
+      personaVersion: 3,
+      fetchLog: ["http://api:8787/api/swarm/brief?session=s", "https://fred.stlouisfed.org/series/DGS10"],
+    });
+    expect(typeof sent.usage?.wallMs).toBe("number");
+    // The fetch log read was this run's: the one-shot's proxy user names the same id.
+    const env = readFileSync(join(markers, "env"), "utf8");
+    expect(env).toContain(`HTTPS_PROXY=http://run-${log.runs[0]}:${egressRunToken("seat-token-123456", log.runs[0]!)}@127.0.0.1:${proxy.port}`);
+    expect(env).not.toContain("seat-token-123456");
+    expect(api.rows).toHaveLength(1);
+  }, 30_000);
+
+  test("a draft that the proxy says holds the model key is not posted, signed or submitted, and its words are not in the outcome (issue 1974)", async () => {
+    const root = dir();
+    const api = fakeApi();
+    withFetchLog(api, [], () => Response.json({ holds: true }));
+    const persona = { handle: "a1", version: 3 } as ParticipantConfig["persona"];
+    const proxy = await createEgressProxy({ apiOrigin: "http://api:8787", inferenceHosts: [], seats: { "seat-token-123456": { memberId: MEMBER_ID, role: "analyst" } }, onLog: () => {} }, 0, "127.0.0.1");
+    const seat = config({ workspaceRoot: root, harness: true, persona, egress: { url: `http://127.0.0.1:${proxy.port}`, token: "seat-token-123456" }, takeCommand: reportingCommand(dir(), 4) });
+    try {
+      const outcome = await runTake(seat, work);
+      expect(outcome).toMatchObject({ submission: null, reason: "model_key_in_text: the take holds the model key; nothing is published" });
+      expect(outcome.usage).toMatchObject({ totalTokens: 1500 });
+      const failed = await runTake({ ...seat, takeCommand: ["sh", "-c", "echo constructed-output >&2; exit 5"] }, work);
+      expect(failed.reason).toBe("[withheld: the text holds the model key]");
+    } finally {
+      await proxy.close();
+    }
+    expect([api.memos, api.signingDrafts, api.submits]).toEqual([[], [], []]);
+  }, 30_000);
+
+  test("parseUsageLine reads the last whole usage line and ignores a torn one", () => {
+    const out = 'RM_TAKE_USAGE {"model":"m","inputTokens":5,"outputTokens":2,"toolCalls":1}\nRM_TAKE_USAGE {"model":"m2","totalT';
+    expect(parseUsageLine(out)).toEqual({ model: "m", inputTokens: 5, outputTokens: 2, totalTokens: 7, toolCalls: 1 });
+    expect(parseUsageLine("nothing")).toBeNull();
+  });
+});
+
+// ── THE FINAL GATE IN THE RUNNER (issue 1914) ──────────────────────────────
+// The one-shot below is a test command that prints a draft, not a model. The
+// draft is CONSTRUCTED TEST DATA (scripts/tests/fixtures/house-take/
+// constructed-draft.json, findings emptied: a citation needs the egress proxy's
+// fetch log, which final-gate.test.ts covers). Real inference is proven on the
+// stage rehearsal.
+describe("runTake — the final gate, one retry, no fallback (issue 1914)", () => {
+  const realFetch = globalThis.fetch;
+  const dirs: string[] = [];
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    while (dirs.length) rmSync(dirs.pop() as string, { recursive: true, force: true });
+  });
+  const dir = (): string => {
+    const d = tempDir();
+    dirs.push(d);
+    return d;
+  };
+  const FIXTURE = JSON.parse(readFileSync(join(import.meta.dir, "..", "fixtures", "house-take", "constructed-draft.json"), "utf8")) as { draft: Record<string, any> };
+  const OPTIMIZERS = JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "..", "frontend", "public", "data", "optimizers.json"), "utf8"));
+  const SLEEVES = ["conservative_defi_yield", "hard_assets", "protocol_tokens", "real_world_assets"];
+  const persona = { ...loadPersona("athena"), optimizers: ["min_variance"] as const, limitPp: 50, params: {} } as unknown as ParticipantConfig["persona"];
+
+  const goodDraft = () => ({ ...structuredClone(FIXTURE.draft), memberId: MEMBER_ID, date: work.date, subjectId: work.subjectId, findings: [] });
+  const badDraft = () => {
+    const d: Record<string, unknown> = goodDraft();
+    d.limitPp = 40; // check 5: not the persona's
+    return d;
+  };
+
+  let optimizerReads = 0;
+  let briefReads = 0;
+  let boundReport: string | null = null;
+  beforeEach(() => { optimizerReads = 0; briefReads = 0; boundReport = null; });
+  /** The API of the session plus the brief and the served optimizers the gate reads. */
+  function api() {
+    const fake = fakeApi();
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (input: any, init?: any): Promise<Response> => {
+      const url = String(input);
+      if (url.includes(ROUTES.swarm.brief)) { briefReads++; return Response.json({ reportSnapshotId: boundReport, body: { regime: { regime: "neutral" }, takeSchema: { optimizer: { mix: { buckets: SLEEVES } } } } }); }
+      if (url.includes(ROUTES.dashboards.optimizers)) { optimizerReads++; return Response.json(OPTIMIZERS); }
+      return inner(input, init);
+    }) as typeof fetch;
+    return fake;
+  }
+
+  /** A test command: attempt n prints drafts[n-1] after one RM_TAKE_USAGE line, and records the refusal text it was handed. */
+  function command(markers: string, drafts: unknown[]): string[] {
+    const script = join(markers, "author.sh");
+    const lines = [`n=$(cat '${markers}/n' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '${markers}/n'`, `printf '%s' "$${GATE_REFUSAL_ENV}" > '${markers}/refusal-'$n`];
+    drafts.forEach((d, i) => {
+      writeFileSync(join(markers, `draft-${i + 1}.json`), JSON.stringify(d));
+      lines.push(`if [ $n = ${i + 1} ]; then echo 'RM_TAKE_USAGE {"toolCalls":4,"totalTokens":100}'; printf 'RM_TAKE_DRAFT %s\\n' "$(cat '${markers}/draft-${i + 1}.json')"; fi`);
+    });
+    writeFileSync(script, lines.join("\n") + "\n");
+    return ["/bin/sh", script];
+  }
+  const houseConfig = (root: string, cmd: string[]) => config({ workspaceRoot: root, takeCommand: cmd, harness: true, persona });
+
+  test("a draft that passes the gate is signed and submitted once, with usage.optimizer and usage.gate filled", async () => {
+    const root = dir();
+    const markers = dir();
+    const a = api();
+    const out = await runTake(houseConfig(root, command(markers, [goodDraft()])), work);
+    expect(out.submission).toBe("submitted");
+    expect(readFileSync(join(markers, "n"), "utf8").trim()).toBe("1");
+    expect(a.rows).toHaveLength(1);
+    expect(out.usage?.optimizer).toEqual({ key: "min_variance", params: {} });
+    expect(out.usage?.gate).toEqual({ result: "pass", retry: false });
+    // The draft claims an agreement and the seat has no archive copy: the runner states the result, signed and recorded (issue 1974).
+    expect((goodDraft() as unknown as { profile: { recheck: unknown } }).profile.recheck).toEqual({ result: "agree" });
+    const stated = { result: "not_rechecked", reason: RECHECK_UNAVAILABLE };
+    expect(out.usage?.recheck).toEqual(stated);
+    expect(JSON.parse(a.submits[0]!).profile.recheck).toEqual(stated);
+    // The signed bytes carry no optimizer parameter.
+    expect(a.submits[0]).not.toContain("optimizerParams");
+  }, 60_000);
+
+  test("a failing draft is not submitted: the agent gets ONE retry carrying the refusal text, and a passing retry is filed", async () => {
+    const root = dir();
+    const markers = dir();
+    const a = api();
+    const out = await runTake(houseConfig(root, command(markers, [badDraft(), goodDraft()])), work);
+    expect(readFileSync(join(markers, "n"), "utf8").trim()).toBe("2");
+    expect(readFileSync(join(markers, "refusal-1"), "utf8")).toBe("");
+    expect(readFileSync(join(markers, "refusal-2"), "utf8")).toContain("check 5 (limit_pp)");
+    expect(out.submission).toBe("submitted");
+    expect(a.rows).toHaveLength(1);
+    expect(out.usage?.gate).toEqual({ result: "pass", retry: true });
+    expect(out.usage?.refusals?.[0]).toContain("limit_pp");
+    // Both runs' spend counts.
+    expect(out.usage?.toolCalls).toBe(8);
+    // Two gate passes, one /optimizers answer: a changed second answer cannot cause a mix mismatch.
+    expect(optimizerReads).toBe(1);
+  }, 60_000);
+
+  for (const [label, over, told] of [
+    ["a text over the limit", { body: "x".repeat(10_001) }, "the text is 10001 characters; the limit is 10000"],
+    ["no text", { body: undefined }, "the draft carries no text"],
+    ["a stance outside the list", { stance: "positive" }, 'stance is "positive"; it must be one of bearish, cautious, neutral, constructive, bullish'],
+    ["a confidence out of range", { confidence: 60 }, "confidence is 60; it must be a number from 0 to 1"],
+    ["a field no take has", { cites: ["https://x.example"] }, "the draft carries fields no take has: cites"],
+  ] as const) {
+    test(`${label} is not submitted: the one retry is told why, and the corrected draft is filed`, async () => {
+      const markers = dir();
+      const a = api();
+      const out = await runTake(houseConfig(dir(), command(markers, [{ ...goodDraft(), ...over }, goodDraft()])), work);
+      expect(readFileSync(join(markers, "refusal-2"), "utf8")).toContain(told);
+      expect(out.submission).toBe("submitted");
+      expect(a.submits).toHaveLength(1);
+      expect(JSON.parse(a.submits[0]!).body).toBe(FIXTURE.draft.body);
+    }, 60_000);
+  }
+
+  test("the member, the date, the subject, the session, the nonce, the link, the usage and the signature are the runner's, whatever the draft claims", async () => {
+    const a = api();
+    const claimed = {
+      ...goodDraft(), memberId: "m-other", date: "2020-01-01", subjectId: "other", sessionId: "00000000-0000-4000-8000-000000000000", nonce: "mine",
+      memoUrl: "https://evil.example/memo", usage: { totalTokens: 1 }, signature: "forged", reportSnapshotId: "999999",
+    };
+    const out = await runTake(houseConfig(dir(), command(dir(), [claimed])), work);
+    expect(out.submission).toBe("submitted");
+    const signed = a.signingDrafts[0] as Record<string, any>;
+    const { signature, usage, ...sent } = JSON.parse(a.submits[0]!) as Record<string, any>;
+    expect(sent).toEqual(signed);
+    expect(signed).toMatchObject({ memberId: MEMBER_ID, date: work.date, subjectId: work.subjectId, sessionId: work.sessionId, memoUrl: "https://example.test/memo/1" });
+    expect(signed.nonce).toMatch(/^[0-9a-f-]{36}$/);
+    expect(signed.reportSnapshotId).not.toBe("999999");
+    expect(signature).not.toBe("forged");
+    expect(usage.totalTokens).toBe(100);
+    const { memberId: _m, date: _d, subjectId: _s, profile: _p, optimizerParams: _o, ...authored } = goodDraft() as Record<string, unknown>;
+    expect(signed).toMatchObject(authored);
+  }, 60_000);
+
+  test("a second failure submits nothing and the seat is absent: no fallback take", async () => {
+    const root = dir();
+    const markers = dir();
+    const a = api();
+    const out = await runTake(houseConfig(root, command(markers, [badDraft(), badDraft()])), work);
+    expect(readFileSync(join(markers, "n"), "utf8").trim()).toBe("2");
+    expect(out.submission).toBeNull();
+    expect(a.submits).toHaveLength(0);
+    expect(a.rows).toHaveLength(0);
+    expect(a.memos).toHaveLength(0);
+    expect(out.usage?.gate?.retry).toBe(true);
+    expect(out.usage?.gate?.result).toContain("limit_pp");
+    expect(out.reason).toContain("nothing is filed");
+    expect(readdirSync(root)).toEqual([]);
+  }, 60_000);
+
+  // ── THE REPORT ID IS THE BRIEF'S (issue 1974): the API refuses a take that names no report, or another one.
+  for (const [name, bound, drafts] of [
+    ["a bound brief's report id is copied into the signed take", "1787", () => [goodDraft()]],
+    ["a report id the draft claims is overridden by the brief's", "1787", () => [{ ...goodDraft(), reportSnapshotId: "9" }]],
+    ["the gate's retry carries the report id too", "1787", () => [badDraft(), goodDraft()]],
+    ["an unbound brief sends none, and drops one the draft claims", null, () => [{ ...goodDraft(), reportSnapshotId: "9" }]],
+  ] as const) {
+    test(name, async () => {
+      const root = dir();
+      const a = api();
+      boundReport = bound;
+      const out = await runTake(houseConfig(root, command(dir(), drafts())), work);
+      expect(out.submission).toBe("submitted");
+      const signed = a.signingDrafts[0] as Record<string, unknown>;
+      const sent = JSON.parse(a.submits[0]!) as Record<string, unknown>;
+      if (bound === null) {
+        expect(signed).not.toHaveProperty("reportSnapshotId");
+        expect(sent).not.toHaveProperty("reportSnapshotId");
+      } else {
+        expect(signed.reportSnapshotId).toBe(bound);
+        expect(sent.reportSnapshotId).toBe(bound);
+      }
+      // The id comes from the one brief read the gate checked against.
+      expect(briefReads).toBe(1);
+    }, 60_000);
+  }
+
+  test("an unanswered send keeps the persisted bytes, and they hold the report id", async () => {
+    const root = dir();
+    api();
+    boundReport = "1787";
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (input: any, init?: any) => String(input).endsWith(ROUTES.swarm.submit) ? new Response("down", { status: 503 }) : inner(input, init)) as typeof fetch;
+    const out = await runTake(houseConfig(root, command(dir(), [goodDraft()])), work);
+    expect(out.submission).toBe("unconfirmed");
+    const [kept] = findPersistedSubmissions(root, MEMBER_ID, work.sessionId);
+    expect(JSON.parse(kept!.record.bytes).reportSnapshotId).toBe("1787");
+  }, 60_000);
+
+  test("mergeUsage adds the spend of two runs, joins the fetch logs and keeps the refusals in order", () => {
+    expect(mergeUsage({ toolCalls: 2, totalTokens: 10, fetchLog: ["a"], refusals: ["r1"], costUsd: 0.1 }, { toolCalls: 3, totalTokens: 5, fetchLog: ["a", "b"], refusals: ["r2"], costUsd: 0.2 })).toEqual({
+      toolCalls: 5, totalTokens: 15, fetchLog: ["a", "b"], refusals: ["r1", "r2"], costUsd: 0.3,
+    });
+    expect(mergeUsage(undefined, { toolCalls: 1 })).toEqual({ toolCalls: 1 });
+  });
+});
+
+// ── THE ARCHIVE COPY: REFRESHED BEFORE A TAKE, READ-ONLY TO THE RUN (issue 1914) ──
+describe("the archive copy of a house seat (issue 1914)", () => {
+  const dirs: string[] = [];
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    for (const d of dirs.splice(0)) {
+      try {
+        chmodSync(d, 0o755);
+      } catch {}
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+  const dir = (): string => {
+    const d = tempDir();
+    dirs.push(d);
+    return d;
+  };
+  test("refreshArchive runs `csvb backup --source api` against the copy and the API, and reports ok", async () => {
+    const markers = dir();
+    const copy = join(dir(), "archive");
+    const r = await refreshArchive({ archivePath: copy, apiUrl: "http://api:8787", command: ["/bin/sh", "-c", `echo "$@" > '${markers}/argv'; exit 0`, "csvb"] });
+    expect(r).toEqual({ ok: true, exitCode: 0 });
+    const argv = readFileSync(join(markers, "argv"), "utf8");
+    expect(argv).toContain("backup --source api --repo " + copy + " --api http://api:8787");
+    expect(existsSync(copy)).toBe(true);
+  });
+
+  test("a failed refresh is a record, not a throw: the budget exit says the copy is partial", async () => {
+    const markers = dir();
+    const r = await refreshArchive({ archivePath: join(dir(), "a"), apiUrl: "http://api:8787", command: ["/bin/sh", "-c", "exit 3", "csvb"] });
+    expect(r.ok).toBe(false);
+    expect(r.exitCode).toBe(3);
+    expect(r.reason).toContain("partial");
+    const missing = await refreshArchive({ archivePath: join(dir(), "b"), apiUrl: "http://api:8787", command: [join(markers, "no-such-binary")] });
+    expect(missing.ok).toBe(false);
+    expect(missing.reason).toContain("could not start");
+  });
+
+  test("assertRunCannotWrite refuses a copy the run user owns or can write, and accepts one it can only read", () => {
+    const copy = dir();
+    chmodSync(copy, 0o755);
+    const owner = statSync(copy).uid;
+    // The run user is another uid: a 0755 copy owned by the participant is read-only to it.
+    expect(() => assertRunCannotWrite(copy, { uid: owner + 1, gid: 99999 })).not.toThrow();
+    expect(() => assertRunCannotWrite(copy, { uid: owner, gid: 99999 })).toThrow("owned by the run user");
+    chmodSync(copy, 0o777);
+    expect(() => assertRunCannotWrite(copy, { uid: owner + 1, gid: 99999 })).toThrow("writable by the run user");
+    chmodSync(copy, 0o700);
+    expect(() => assertRunCannotWrite(copy, { uid: owner + 1, gid: 99999 })).toThrow("not readable");
+  });
+
+  test("assertRunCannotWrite walks nested entries: a nested file or directory the run user owns or can write refuses", () => {
+    const copy = dir();
+    chmodSync(copy, 0o755);
+    const owner = statSync(copy).uid;
+    mkdirSync(join(copy, "csv", "b1"), { recursive: true });
+    writeFileSync(join(copy, "csv", "b1", "f.csv.gz"), "x");
+    for (const p of [join(copy, "csv"), join(copy, "csv", "b1")]) chmodSync(p, 0o755);
+    chmodSync(join(copy, "csv", "b1", "f.csv.gz"), 0o644);
+    expect(() => assertRunCannotWrite(copy, { uid: owner + 1, gid: 99999 })).not.toThrow();
+    expect(() => assertRunCannotWrite(copy, { uid: owner, gid: 99999 })).toThrow("owned by the run user");
+    chmodSync(join(copy, "csv", "b1", "f.csv.gz"), 0o666);
+    expect(() => assertRunCannotWrite(copy, { uid: owner + 1, gid: 99999 })).toThrow("f.csv.gz is writable by the run user");
+    chmodSync(join(copy, "csv", "b1", "f.csv.gz"), 0o644);
+    chmodSync(join(copy, "csv", "b1"), 0o777);
+    expect(() => assertRunCannotWrite(copy, { uid: owner + 1, gid: 99999 })).toThrow("b1 is writable by the run user");
+  });
+
+  test("csvb refresh refuses an API-derived file name that is absolute or holds a dot-dot segment", () => {
+    const id = "2001-01-02T000000Z";
+    const rec = (path: string) => ({ format: 1, backup: id, source: "api", consistency: "paged", append_only: { t: { files: [{ path, rows: 1, bytes_raw: 1, sha256_raw: "0".repeat(64) }] } } });
+    for (const bad of ["/root/passwd", `csv/${id}/data/../../../x.csv.gz`, `csv/${id}/data/a/b.csv.gz`, `/csv/${id}/data/a.csv.gz`]) {
+      expect(() => filesOf(id, rec(bad)), bad).toThrow("bad path");
+    }
+    expect(filesOf(id, rec(`csv/${id}/data/t.csv.gz`))).toHaveLength(1);
+  });
+
+  test("a write into a read-only copy fails, and the participant's refresh is what fills it", async () => {
+    const copy = dir();
+    await refreshArchive({ archivePath: copy, apiUrl: "http://api:8787", command: ["/bin/sh", "-c", `echo filled > '${copy}/filled.txt'`, "csvb"] });
+    expect(readFileSync(join(copy, "filled.txt"), "utf8").trim()).toBe("filled");
+    chmodSync(copy, 0o555);
+    // As a process that has no write permission (a non-owner is the run user's case; this test is not root).
+    if (process.getuid?.() !== 0) {
+      expect(participantCanWrite(copy)).toBe(false);
+      expect(() => writeFileSync(join(copy, "run-wrote.txt"), "x")).toThrow();
+      expect(existsSync(join(copy, "run-wrote.txt"))).toBe(false);
+    }
+  });
+
+  test("runTake refreshes the copy BEFORE the one-shot runs, and hands the run its path", async () => {
+    const root = dir();
+    const markers = dir();
+    const copy = join(dir(), "archive");
+    mkdirSync(copy);
+    const order: string[] = [];
+    const script = join(markers, "author.sh");
+    writeFileSync(script, `echo "one-shot sees $RM_ARCHIVE_PATH: $(cat "$RM_ARCHIVE_PATH/refreshed" 2>/dev/null || echo none)" > '${markers}/seen'\n`);
+    const fake = fakeApi();
+    void fake;
+    const persona = { ...loadPersona("athena"), optimizers: ["min_variance"], limitPp: 50, params: {} } as unknown as ParticipantConfig["persona"];
+    const csvb = join(markers, "csvb.sh");
+    writeFileSync(csvb, `echo refreshed > '${copy}/refreshed'\n`);
+    // The gate cannot read the brief here (the fake has no such route), so the take fails after the one-shot: this test is about the order only.
+    await runTake(config({ workspaceRoot: root, takeCommand: ["/bin/sh", script], harness: true, persona, archivePath: copy, csvbCommand: ["/bin/sh", csvb] }), work);
+    order.push(readFileSync(join(markers, "seen"), "utf8").trim());
+    expect(order).toEqual([`one-shot sees ${copy}: refreshed`]);
+  }, 60_000);
+});

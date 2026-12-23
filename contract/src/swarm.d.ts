@@ -13,6 +13,11 @@ export const STANCES: readonly ["bearish", "cautious", "neutral", "constructive"
 /** Fixed target size for the standing smoke swarm roster. */
 export const SWARM_ROSTER_CAP: number;
 
+/** The longest take text the API stores, in characters after the trim. */
+export const TAKE_BODY_MAX_CHARS: number;
+/** The longest memo link a take may carry, in characters after the trim. */
+export const TAKE_MEMO_URL_MAX_CHARS: number;
+
 /**
  * Hard ceiling on take rows (original + amendments) per member per session.
  * See swarm.js for why it is a count rather than a rate.
@@ -47,6 +52,22 @@ export function takeViewRefusal(
   take: Record<string, unknown>,
   ctx: { weightsAllowed: boolean; bucketOrder: readonly string[]; regimeLabel?: string | null },
 ): { code: string; error: string } | null;
+/** The asset classes a take profile multiplies, in their signed order (issue 1914). */
+export const TAKE_PROFILE_CLASSES: readonly ["crypto", "us_equities", "gold", "cash"];
+/** The largest class multiplier a profile may state. */
+export const TAKE_PROFILE_MULTIPLIER_BOUND: 10;
+/** The three results of a regime recheck. */
+export const TAKE_PROFILE_RECHECK_RESULTS: readonly ["agree", "differ", "not_rechecked"];
+/** The fields of a profile, in their signed order. */
+export const TAKE_PROFILE_FIELDS: readonly ["riskBudget", "ruleFollowing", "classMultipliers", "settingsChanges", "recheck"];
+/** The most settings changes and recheck fields one profile carries. */
+export const TAKE_PROFILE_LIST_MAX: 20;
+/**
+ * The one rule for a take's `profile` (schema 2.2; submit, dry run, signing
+ * payload and the house participant): the refusal, or null when it passes or
+ * the take names none.
+ */
+export function takeProfileRefusal(take: Record<string, unknown>): { code: string; error: string } | null;
 /** True for an https:// address. */
 export function isHttpsUrl(v: unknown): boolean;
 /** The served view of a stored take payload, with gapPp and overLimit; null when it carries none. */
@@ -179,6 +200,8 @@ export interface SwarmTake {
    * take filed without them.
    */
   view?: SwarmTakeView;
+  /** The settings the take was filed under (issue 1914, schema 2.2), as signed. Absent on a take filed without a profile. */
+  profile?: SwarmTakeProfile;
   verified: boolean;
   /**
    * True when this take is v0 pre-launch archive content rather than a member
@@ -200,11 +223,42 @@ export interface SwarmTake {
    */
   revision?: number;
   receivedAt: string;
+  /** Never set on a full take; `SwarmSealedTake` carries `sealed: true` (issue 1921). */
+  sealed?: undefined;
   // Optional provenance (legacy/prototype; absent for signed recommendations).
   sessionId?: string;
   mode?: string | null;
   model?: string | null;
   generatedAt?: string;
+}
+
+/**
+ * A final take of a session that still accepts takes, as a public read serves
+ * it (issue 1921): who filed and when, with no stance, confidence, body, memo
+ * URL, weights, view fields or signature. It reads in full as a `SwarmTake` once
+ * the window closes by the database clock, and at once for its author's own
+ * member bearer.
+ */
+export interface SwarmSealedTake {
+  id: string;
+  memberId: string;
+  memberHandle?: string;
+  memberName: string;
+  revision?: number;
+  receivedAt: string;
+  sealed: true;
+  // Absent on a sealed take; declared so a read of `take.body` on either shape
+  // type-checks and yields undefined.
+  stance?: undefined;
+  confidence?: undefined;
+  body?: undefined;
+  memoUrl?: undefined;
+  weights?: undefined;
+  cites?: undefined;
+  view?: undefined;
+  profile?: undefined;
+  verified?: undefined;
+  archival?: undefined;
 }
 
 /**
@@ -256,6 +310,19 @@ export interface SwarmMemo {
   title: string;
   body: string;
   createdAt: string | null;
+  /** Never set on a full memo; `SwarmSealedMemo` carries `sealed: true` (issue 1921). */
+  sealed?: undefined;
+}
+
+/** A memo of a session that still accepts takes, as a public read serves it (issue 1921): no title or body until the window closes. */
+export interface SwarmSealedMemo {
+  id: string | number;
+  memberId: string;
+  sessionId: string;
+  createdAt: string | null;
+  sealed: true;
+  title?: undefined;
+  body?: undefined;
 }
 
 export interface SwarmTakeSigner {
@@ -283,8 +350,8 @@ export interface SwarmTakeSupersededBy {
 export interface SwarmTakeReceipt {
   /** The session this take was filed in (GET /api/swarm/sessions/:id). */
   sessionId: string;
-  take: SwarmTake;
-  memo: SwarmMemo | null;
+  take: SwarmTake | SwarmSealedTake;
+  memo: SwarmMemo | SwarmSealedMemo | null;
   signer: SwarmTakeSigner;
   supersededBy: SwarmTakeSupersededBy | null;
 }
@@ -421,6 +488,37 @@ export interface SwarmTakeViewFields {
   reasoningWeights: SwarmReasoningWeights;
   feelings: SwarmFeeling[];
   findings: SwarmFinding[];
+}
+
+/** One setting a take changed since its author's last take (issue 1914). */
+export interface SwarmSettingsChange {
+  setting: string;
+  old: number;
+  new: number;
+  event: string;
+  rule: string;
+}
+
+/** The result of the regime recheck (house swarm seats spec section 8). */
+export type SwarmRecheck =
+  | { result: "agree" }
+  | { result: "differ"; fields: { field: string; published: string; replayed: string }[] }
+  | { result: "not_rechecked"; reason: string };
+
+/**
+ * The settings a take was filed under (issue 1914, take schema 2.2): optional
+ * for every member, signed after the view's `findings`, and valid only beside
+ * the five view fields.
+ */
+export interface SwarmTakeProfile {
+  /** 0 to 100; 50 agrees with the regime. */
+  riskBudget: number;
+  /** 0 to 1. */
+  ruleFollowing: number;
+  /** Each asset class's multiplier, 0 (a ban) to 10. */
+  classMultipliers: { crypto: number; us_equities: number; gold: number; cash: number };
+  settingsChanges: SwarmSettingsChange[];
+  recheck: SwarmRecheck;
 }
 
 /** A served view: the signed fields, plus two figures worked out at read time and never signed. */
@@ -622,7 +720,8 @@ export interface SwarmSession {
   swarmRecommendation: SwarmRecommendation | null;
   socialDraftId: string | null;
   generatedAt: string;
-  takes?: SwarmTake[];
+  /** Sealed while the session still accepts takes (issue 1921). */
+  takes?: (SwarmTake | SwarmSealedTake)[];
   /**
    * Issue #1802. Present only while the session is `collecting` and it has a
    * frozen roster: every member seated on it (the non-excused
@@ -640,6 +739,48 @@ export interface SwarmSession {
    * were stored (nothing is backfilled).
    */
   viewSwing?: SwarmSessionViewSwing | null;
+  /**
+   * Issue 1839 (D104). On a published session finalize froze a weighted
+   * record for: each judge's scores, each pair's reputation before and take
+   * weight, each judge's portfolio, the plain mean and the published result.
+   * null on any other session, and on one published before it existed.
+   */
+  scoring?: SwarmSessionScoring | null;
+}
+
+/** One judge's score of one take, with the pair's reputation before the session and the take's weight under that judge. */
+export interface SwarmSessionScoredTake {
+  memberId: string;
+  /** max(0, 1 - honesty - soundness). */
+  confidence: number;
+  deductions: { honesty: number; soundness: number };
+  signals: string[];
+  evidence: string;
+  /** The supplied figure a soundness deduction names; null with none. */
+  figure: string | null;
+  reputationBefore: number;
+  /** min(confidence, (confidence + reputationBefore) / 2). */
+  takeWeight: number;
+}
+
+/** One on-time judge. `portfolio` is null when its take weights sum to 0, or when it sent no scores. */
+export interface SwarmSessionScoringJudge {
+  judgementId: number;
+  memberId: string;
+  scored: boolean;
+  takes: SwarmSessionScoredTake[];
+  portfolio: { bucket: string; weight: number }[] | null;
+}
+
+export interface SwarmSessionScoring {
+  /** "reputation-weighted-v1" when an on-time judge scored; "plain-mean-v1" otherwise. */
+  rule: "reputation-weighted-v1" | "plain-mean-v1";
+  plainMean: { bucket: string; weight: number }[] | null;
+  /** The published result; null when held or when no judge has a portfolio. */
+  result: { bucket: string; weight: number }[] | null;
+  noPortfolio: boolean;
+  held: boolean;
+  judges: SwarmSessionScoringJudge[];
 }
 
 /**
@@ -746,7 +887,8 @@ export interface SwarmMemberTakeRow {
   subjectId: string;
   subjectName: string | null;
   sessionState: SwarmSession["state"];
-  take: SwarmTake;
+  /** Sealed while the session still accepts takes, unless the bearer is this member's own (issue 1921). */
+  take: SwarmTake | SwarmSealedTake;
 }
 
 export interface SwarmMemberTakesResponse {
@@ -881,6 +1023,31 @@ export interface SwarmBriefBody {
         citations: { type: "array"; minItems: 1; maxItems: 10; items: { type: "string"; format: "https"; maxLength: 2048 } };
       };
     };
+    /**
+     * The settings the view was filed under (issue 1914, take schema 2.2):
+     * optional for every member, signed after `findings`, and only beside the
+     * five view fields. Absent on a brief published before it existed.
+     */
+    profile?: {
+      type: "object";
+      optional: true;
+      requires: "optimizer";
+      riskBudget: { type: "number"; minimum: 0; maximum: 100 };
+      ruleFollowing: { type: "number"; minimum: 0; maximum: 1 };
+      classMultipliers: { type: "object"; keys: string[]; items: { type: "number"; minimum: 0; maximum: number } };
+      settingsChanges: {
+        type: "array";
+        maxItems: 20;
+        items: {
+          setting: { type: "string"; minLength: 1; maxLength: 80 };
+          old: { type: "number" };
+          new: { type: "number" };
+          event: { type: "string"; minLength: 1; maxLength: 500 };
+          rule: { type: "string"; minLength: 1; maxLength: 500 };
+        };
+      };
+      recheck: { type: "object"; results: string[] };
+    };
     cites: {
       type: "array";
       optional: true;
@@ -917,6 +1084,37 @@ export interface SwarmSubmission {
   weights?: SwarmBucketWeight[];
   cites?: string[];
   signature: string;
+  /** Issue 1913: the run's unsigned usage record, beside the signed take. */
+  usage?: SwarmTakeUsage;
+}
+
+/**
+ * The unsigned usage record a participant may send beside a signed take on
+ * `POST /api/swarm/submit` (issue 1913, house swarm seats spec §15). Every
+ * field optional; null counts as absent. Never part of the signed bytes: the
+ * signing-payload route ignores it and the take verifies the same with or
+ * without it. A malformed or unknown field refuses the take 400
+ * `usage_malformed:<field>` (`unknown_field:<name>`, `not_an_object`).
+ */
+export interface SwarmTakeUsage {
+  model?: string;
+  /** Whole, non-negative. */
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  /** Non-negative. */
+  costUsd?: number;
+  wallMs?: number;
+  toolCalls?: number;
+  /** >= 1. */
+  personaVersion?: number;
+  optimizer?: { key: string; params?: Record<string, unknown> };
+  recheck?: string | Record<string, unknown>;
+  gate?: { result: string; retry: boolean };
+  /** http(s) URLs the run fetched, at most 500, each at most 2048 chars. */
+  fetchLog?: string[];
+  /** At most 50 lines, each at most 2000 chars. */
+  refusals?: string[];
 }
 
 /**

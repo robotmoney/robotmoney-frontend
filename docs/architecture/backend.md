@@ -75,6 +75,7 @@ them — this repo's own local dev/smoke/e2e harness included.
   within `PG_ADMISSION_WAIT_MS` is answered `503 db_saturated` with
   `Retry-After`, a statement or lock timeout is answered `503 db_timeout`, and
   `/health` reports each pool's counts under `db_pool` (issue 1034).
+  A request-pool read holds one connection at a time: it runs its statements one after another (issues 1690 and 1907).
 - `src/lib/` — small helpers (e.g. `keys.ts`, sha256 access-key hashing).
 - `migrations/` — forward-only numbered `*.sql`, applied once each, tracked in
   `schema_migrations`. In production a migration is its own operator step

@@ -247,6 +247,51 @@
         </section>
 
 
+        <!-- HOW THE JUDGES SCORED EACH VIEW (issue 1839, D104): every judge's
+             honesty score of every view side by side, the reputation and
+             weight each view carried under that judge, each judge's portfolio,
+             and the plain mean beside the weighted result. -->
+        <template x-if="scoringPart()">
+          <section class="rr-sec" id="scoring" aria-labelledby="scoring-h">
+            <div class="rr-sec__head"><h2 class="rr-sec__h" id="scoring-h">How the judges scored each view</h2></div>
+            <p class="rr-note" data-scoring-rule x-text="scoringPart().ruleLine"></p>
+            <div class="rr-tablewrap">
+              <table class="rr-table rr-table--compact" data-scoring-mix>
+                <thead><tr><th scope="col">Sleeve</th><th scope="col">Plain mean</th><th scope="col">Weighted result</th></tr></thead>
+                <tbody>
+                  <template x-for="r in scoringPart().mix" :key="r.bucket">
+                    <tr :data-bucket="r.bucket"><th scope="row" x-text="r.label"></th><td x-text="r.plain"></td><td x-text="r.result"></td></tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+            <template x-for="j in scoringPart().judges" :key="j.judgementId">
+              <div class="rr-block" :data-judge="j.memberId">
+                <div class="rr-subhead"><h3 class="rr-subhead__h" x-text="j.title"></h3></div>
+                <template x-if="j.takes.length">
+                  <div class="rr-tablewrap">
+                    <table class="rr-table rr-table--compact" data-scoring-takes>
+                      <thead><tr><th scope="col">Analyst</th><th scope="col">Score</th><th scope="col">Trust before</th><th scope="col">Weight</th><th scope="col">Why</th></tr></thead>
+                      <tbody>
+                        <template x-for="t in j.takes" :key="t.memberId">
+                          <tr :data-take="t.memberId">
+                            <th scope="row" x-text="t.name"></th>
+                            <td data-c="score" x-text="t.score"></td>
+                            <td data-c="rep" x-text="t.rep"></td>
+                            <td data-c="weight" x-text="t.weight"></td>
+                            <td data-c="why" x-text="t.why || '–'"></td>
+                          </tr>
+                        </template>
+                      </tbody>
+                    </table>
+                  </div>
+                </template>
+                <p class="rr-note" data-portfolio x-text="j.portfolioLine"></p>
+              </div>
+            </template>
+          </section>
+        </template>
+
         <!-- THE BRIEFING: what every analyst read when the session opened. -->
         <!-- THE BOOK: a portfolio review's wallets, read in the week before the
              session. The brief carries no holdings, so the book is not under it. -->

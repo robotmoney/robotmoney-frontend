@@ -16,12 +16,18 @@ import {
   STANCES,
   type SwarmSubmitDryRunResult,
   type SwarmTakeCheck,
+  type SwarmTakeProfile,
   type SwarmTakeViewFields,
+  takeProfileRefusal,
   takeViewRefusal,
+  TAKE_PROFILE_CLASSES,
+  TAKE_PROFILE_MULTIPLIER_BOUND,
   TAKE_VIEW_OPTIMIZER_KEYS,
   TAKE_VIEW_REASONING_KEYS,
   TAKE_VIEW_RISK_ON_SHARE,
+  TAKE_VIEW_FIELDS,
 } from "@robotmoney/contract";
+import type { SwarmMemo, SwarmSealedMemo, SwarmSealedTake, SwarmTake } from "@robotmoney/contract";
 import { testSeamArmed } from "../test-seam.ts";
 import { ALLOCATION_FRAMEWORK_SEED } from "../chain/allocation-framework.ts";
 import type { JudgeDraw } from "./judge-draw.ts";
@@ -57,13 +63,22 @@ import {
   DIGEST_SCHEME,
   findWeightLikeKey,
   inputsDigest,
+  JUDGE_SCORES_REQUIRED_FROM,
   JudgeResponseError,
   noDrops,
   parseJudgeResponse,
   type JudgeInput,
   type JudgeOpinion,
+  type JudgeScore,
   type JudgeTake,
+  type JudgingInputs,
 } from "./judge.ts";
+// The reputation-weighted result's one author (issue 1839, D104): defined in
+// weighted-consensus.ts, named here beside meanTakeWeights, the plain mean it
+// is published beside. That module reads this one only at call time.
+import { judgeScoresToday, recordJudgeScores, sessionScoring } from "./weighted-consensus.ts";
+import { loadJudgingInputs } from "./judging-inputs.ts";
+export { weightedConsensus } from "./weighted-consensus.ts";
 // Pure canonicalization shared with the #977/#978 analytics ledgers — no DB
 // import, so pulling it in here carries no cycle risk. Every brief revision's
 // body is hashed the SAME way an analytics report/output snapshot is, so "the
@@ -97,6 +112,8 @@ function servedRegimeFigures(r: Record<string, unknown>): ServedComposite {
 import { deriveMemberHandle, handleIsUnset } from "./handle.ts";
 import { dormancyThresholdSessions, silentSessionsByMember } from "./dormancy.ts";
 import { refusalsForMember } from "./judge-refusals.ts";
+import { parseUsageDetail, type TakeUsage, type UsageDetail } from "./usage.ts";
+import { seatUsageToday, type SeatUsageToday } from "./usage-read.ts";
 import { SESSIONS_LIST_DEFAULT_LIMIT, SESSIONS_LIST_MAX_LIMIT } from "./sessions-list-limits.ts";
 import {
   day,
@@ -165,7 +182,7 @@ const TOKEN_PROBE = {
     WHERE k.token_hash = $1 AND k.active LIMIT 1`,
   params: ["0"],
 } as const;
-const TOKEN_CALLERS = [SWARM_ROUTE, ONBOARDING_ROUTE, ADMIN_ROUTE, JUDGE_ROUTE, STREAM_ROUTE];
+const TOKEN_CALLERS = [SWARM_ROUTE, ONBOARDING_ROUTE, ADMIN_ROUTE, JUDGE_ROUTE, STREAM_ROUTE, RECEIPTS_ROUTE];
 const tokenKeys = registerQuery({
   role: "rm_app",
   object: "swarm_member_keys",
@@ -898,7 +915,7 @@ const MEMBER_TAKES_PROBE = {
   statement: `SELECT r.id, r.member_id, m.handle AS member_handle, m.name AS member_name,
            r.stance, r.confidence, r.body,
            r.memo_url, r.payload, r.signature, r.received_at, r.nonce, r.revision,
-           s.date AS session_date, s.generated_at AS session_generated_at,
+           s.id AS session_id, s.date AS session_date, s.generated_at AS session_generated_at,
            s.subject_id, s.subject_name, s.state AS session_state,
            ${SIGNING_KEY_PROBE} AS public_key
       FROM swarm_recommendations r
@@ -947,7 +964,7 @@ const memberTakesKeys = registerQuery({
   callers: [SWARM_ROUTE],
   probe: MEMBER_TAKES_PROBE,
 });
-export async function getMemberTakes(memberId: string, limit?: number) {
+export async function getMemberTakes(memberId: string, limit?: number, viewerMemberId: string | null = null) {
   const cappedLimit = parseSessionsLimit(limit);
   // RESOLVE THE PUBLIC REFERENCE FIRST (issue #597). This used to match both
   // namespaces inside the takes join — `WHERE m.handle = $ref OR m.id = $ref` —
@@ -980,7 +997,7 @@ export async function getMemberTakes(memberId: string, limit?: number) {
     SELECT r.id, r.member_id, m.handle AS member_handle, m.name AS member_name,
            r.stance, r.confidence, r.body,
            r.memo_url, r.payload, r.signature, r.received_at, r.nonce, r.revision,
-           s.date AS session_date, s.generated_at AS session_generated_at,
+           s.id AS session_id, s.date AS session_date, s.generated_at AS session_generated_at,
            s.subject_id, s.subject_name, s.state AS session_state,
            COALESCE(
              (SELECT k.public_key FROM swarm_member_keys k WHERE k.id = r.signing_key_id),
@@ -1001,7 +1018,7 @@ export async function getMemberTakes(memberId: string, limit?: number) {
     subjectId: row.subject_id,
     subjectName: row.subject_name ?? null,
     sessionState: row.session_state,
-    take: await toVerifiedTake(row),
+    take: await sealUnlessReadable(await toVerifiedTake(row), row.session_state === "collecting" && await sessionStillCollecting(row.session_id), viewerMemberId),
   })));
   return { takes };
 }
@@ -1082,7 +1099,8 @@ const sessionOpenedAt_getSession = registerQuery({
 export async function getSession(
   date: string,
   subjectId: string,
-): Promise<{ session: ReturnType<typeof toSession>; takes: Awaited<ReturnType<typeof toVerifiedTake>>[] } | null> {
+  viewerMemberId: string | null = null,
+): Promise<{ session: ReturnType<typeof toSession>; takes: (SwarmTake | SwarmSealedTake)[] } | null> {
   // A date no longer identifies ONE session (migration 0022 — a subject may
   // convene several times a day), so this public route resolves to the LATEST
   // session that day. That keeps every existing link and the frontend's
@@ -1092,7 +1110,7 @@ export async function getSession(
                        WHERE date = ${date} AND subject_id = ${subjectId}
                        ORDER BY convened_at DESC LIMIT 1`)[0];
   if (!s) return null;
-  return withTakes(s);
+  return withTakes(s, viewerMemberId);
 }
 
 /**
@@ -1122,14 +1140,15 @@ const sessionOpenedAt_getSessionById = registerQuery({
 });
 export async function getSessionById(
   id: string,
-): Promise<{ session: ReturnType<typeof toSession>; takes: Awaited<ReturnType<typeof toVerifiedTake>>[] } | null> {
+  viewerMemberId: string | null = null,
+): Promise<{ session: ReturnType<typeof toSession>; takes: (SwarmTake | SwarmSealedTake)[] } | null> {
   // `id` is a uuid column, so a non-uuid path segment would make Postgres throw
   // rather than miss. Treat anything unparseable as simply not found — this is a
   // public GET and a 404 is the honest answer for "no session with that handle".
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
   const s = (await on(sql, sessionById, sessionOpenedAt_getSessionById)<any>`SELECT *, (SELECT min(rv.created_at) FROM swarm_brief_revisions rv WHERE rv.session_id = swarm_sessions.id) AS opened_at FROM swarm_sessions WHERE id = ${id}`)[0];
   if (!s) return null;
-  return withTakes(s);
+  return withTakes(s, viewerMemberId);
 }
 
 // The shared body of both lookups above: a session row plus its verified takes.
@@ -1217,7 +1236,7 @@ const withTakesSeatMembers = registerQuery({
   callers: [SWARM_ROUTE],
   probe: WITH_TAKES_SEATS_PROBE,
 });
-async function withTakes(s: Record<string, unknown>) {
+async function withTakes(s: Record<string, unknown>, viewerMemberId: string | null) {
   const takes = await on(sql, withTakesTakes, withTakesMembers, withTakesKeys)<any>`
     SELECT r.id, r.member_id, m.handle AS member_handle, m.name AS member_name,
            r.stance, r.confidence, r.body,
@@ -1248,7 +1267,58 @@ async function withTakes(s: Record<string, unknown>) {
       session.stillToFile = seats.filter((seat) => !filed.has(seat.member_id)).map(({ handle, name }) => ({ handle, name }));
     }
   }
-  return { session, takes: await Promise.all(takes.map(toVerifiedTake)) };
+  // Issue 1839: the scores, reputations, take weights and portfolios behind a
+  // published session's result, as finalize froze them.
+  if (s.state === "published") session.scoring = await sessionScoring(String(s.id));
+  const sealed = s.state === "collecting" && await sessionStillCollecting(s.id as string);
+  return { session, takes: await Promise.all(takes.map(async (t: any) => sealUnlessReadable(await toVerifiedTake(t), sealed, viewerMemberId))) };
+}
+
+// A FINAL TAKE OF A STILL-COLLECTING SESSION IS SEALED (issue 1921, house swarm
+// seats spec section 5.2 and section 17 item 2). While another member can still
+// file, a public read that served this take's content would let that member
+// copy it, and a copy borrows the copied analyst's say in the
+// reputation-weighted consensus (D104). So until the window closes a public
+// read names who filed and when, nothing more. The author's own member bearer
+// reads its own take in full; no other bearer, the operator's included, does.
+//
+// "Still collecting" is the predicate the take INSERT accepts on (state
+// `collecting`, and `window_closes_at` unset or after `clock_timestamp()`):
+// the seal lifts exactly when a late take starts being refused. Judging,
+// aggregation and the consensus receipt read the take set through their own
+// statements, never through these public reads, so they always see full takes.
+const sessionStillCollectingRead = registerQuery({
+  role: "rm_app",
+  object: "swarm_sessions",
+  privileges: ["SELECT"],
+  site: "src/swarm/domain:sessionStillCollecting",
+  purpose: "Ask whether a session still accepts takes by the database clock, so its takes and memos read sealed (issue 1921).",
+  callers: [SWARM_ROUTE, RECEIPTS_ROUTE],
+  probe: {
+    statement: `SELECT id FROM swarm_sessions
+     WHERE id = $1 AND state = 'collecting'
+       AND (window_closes_at IS NULL OR window_closes_at > clock_timestamp())`,
+    params: [SAMPLE_ID],
+  },
+});
+async function sessionStillCollecting(sessionId: string): Promise<boolean> {
+  const rows = await on(sql, sessionStillCollectingRead)<{ id: string }>`
+    SELECT id FROM swarm_sessions
+     WHERE id = ${sessionId} AND state = 'collecting'
+       AND (window_closes_at IS NULL OR window_closes_at > clock_timestamp())`;
+  return rows.length > 0;
+}
+function sealUnlessReadable(take: SwarmTake, sealed: boolean, viewerMemberId: string | null): SwarmTake | SwarmSealedTake {
+  if (!sealed || (viewerMemberId != null && take.memberId === viewerMemberId)) return take;
+  return {
+    id: take.id,
+    memberId: take.memberId,
+    memberHandle: take.memberHandle,
+    memberName: take.memberName,
+    revision: take.revision,
+    receivedAt: take.receivedAt,
+    sealed: true,
+  };
 }
 
 function hostedMemoId(memoUrl: string | null): number | null {
@@ -1317,7 +1387,7 @@ const receiptSuperseding = registerQuery({
     params: [SAMPLE_ID, "probe", SAMPLE_ID],
   },
 });
-export async function getTakeReceipt(id: string) {
+export async function getTakeReceipt(id: string, viewerMemberId: string | null = null) {
   const row = (await on(sql, receiptTakes, receiptMembers, receiptKeys)<any>`
     SELECT r.id, r.session_id, r.member_id, m.handle AS member_handle, m.name AS member_name,
            r.stance, r.confidence, r.body,
@@ -1355,15 +1425,16 @@ export async function getTakeReceipt(id: string) {
       AND id <> ${row.id as string}
     LIMIT 1`)[0];
 
-  const take = await toVerifiedTake(row);
-  const memoId = hostedMemoId(take.memoUrl ?? null);
+  const fullTake = await toVerifiedTake(row);
+  const memoId = hostedMemoId(fullTake.memoUrl ?? null);
+  const take = sealUnlessReadable(fullTake, await sessionStillCollecting(String(row.session_id)), viewerMemberId);
   return {
     // The session this take was filed in — a take carries no date/subject
     // handle that resolves to ONE session (migration 0022), so a receipt page
     // links back by id.
     sessionId: String(row.session_id),
     take,
-    memo: memoId == null ? null : await getMemo(memoId),
+    memo: memoId == null ? null : await getMemo(memoId, viewerMemberId),
     supersededBy: superseding
       ? { id: superseding.id, revision: Number(superseding.revision), receivedAt: instant(superseding.received_at) ?? "" }
       : null,
@@ -1513,6 +1584,8 @@ export interface SubmissionInput {
   reasoningWeights?: SwarmTakeViewFields["reasoningWeights"];
   feelings?: SwarmTakeViewFields["feelings"];
   findings?: SwarmTakeViewFields["findings"];
+  // Issue 1914: the optional profile block, signed after `findings` as schema 2.2.
+  profile?: SwarmTakeProfile;
   cites?: string[];
   // Issue #1249: the session whose brief this take was authored from. Optional
   // and OUTSIDE the signed bytes (canonicalizeSubmission never reads it). When
@@ -1520,6 +1593,9 @@ export interface SubmissionInput {
   // refuses it; it is never redirected to the subject's next session.
   sessionId?: string;
   signature: string;
+  // Issue 1913: the run's unsigned usage record (swarm/usage.ts), stored in
+  // its own column and never in `payload` or the signed bytes.
+  usage?: TakeUsage;
 }
 
 /** A take already recorded under a member's nonce — the identity of a retry (D52). */
@@ -1622,6 +1698,8 @@ export type SubmitTakeResult =
       verified: boolean;
       revision: number;
       final: boolean;
+      /** Additive notices, e.g. that the view fields will become required (D105). */
+      warnings?: { code: string; missing: string[]; docs: string }[];
       error?: undefined;
     }
   | { ok: false; status: number; error: string; verified?: undefined };
@@ -1658,6 +1736,33 @@ export async function frameworkAsOf(h: DbHandle = sql): Promise<string> {
 }
 
 /**
+ * D105: whether a model portfolio view must state how it was built. ONE switch,
+ * read by the submit check, the warning and the brief builder. An owner
+ * decision turns it on, in a reviewed one-line change; a date never does.
+ */
+export const VIEW_FIELDS_REQUIRED: boolean = false;
+/** Where the skill describes the five view fields. */
+export const VIEW_FIELDS_DOCS = "frontend/public/skills/swarm-onboarding/SKILL.md (view fields)";
+const VIEW_FIELDS_WARNING_CODE = "view_fields_required_from";
+
+/** Test hook: when set, it stands in for VIEW_FIELDS_REQUIRED; null restores the shipped value. */
+let viewFieldsRequiredForTest: boolean | null = null;
+export function setViewFieldsRequired(required: boolean | null): void {
+  viewFieldsRequiredForTest = required;
+}
+function viewFieldsRequired(): boolean {
+  return viewFieldsRequiredForTest ?? VIEW_FIELDS_REQUIRED;
+}
+
+/** The brief's sentence saying whether the view fields are required. */
+export function viewFieldsSentence(): string {
+  const fields = TAKE_VIEW_FIELDS.join(", ");
+  return viewFieldsRequired()
+    ? `A model portfolio view must state how it was built: ${fields} are required. A view without them is refused.`
+    : `A model portfolio view should state how it was built: ${fields} will become required. Until then a view without them is accepted with a warning.`;
+}
+
+/**
  * The brief's task text (issue 1695): what the subject is, which sleeves the
  * weights cover, and that the targets in force are the starting point, not the
  * answer. The first sentence is the one the brief always carried.
@@ -1679,7 +1784,11 @@ export function briefTaskText(t: {
     inForce.length
       ? `The targets in force are ${inForce.join(" / ")}. They are the starting point, not the answer: state the split you would run and why.`
       : "This brief states no targets in force.",
-    "The regime block holds the readings for the brief's own snapshot. A null reading is missing: do not estimate it.",
+    "The regime block holds the readings for the brief's own snapshot. A reading is null only when that day has none: do not estimate it.",
+    "Start from one of the six optimizers on https://robotmoney.network/optimizers, or run your own with the analyst SDK (its newest analyst-sdk-v* release).",
+    "State the optimizer, the limit, the reasons and sourced findings with the weights.",
+    "Put the source and date beside every figure the brief does not carry.",
+    viewFieldsSentence(),
   ].join(" ");
 }
 
@@ -1742,10 +1851,25 @@ export async function weightsRefusal(
  * Returns the refusal, or null when the take passes or names none of them.
  */
 export async function viewRefusal(
-  sub: Pick<SubmissionInput, "subjectId" | "date" | "weights" | "sessionId"> & Partial<SwarmTakeViewFields>,
+  sub: Pick<SubmissionInput, "subjectId" | "date" | "weights" | "sessionId"> & Partial<SwarmTakeViewFields> & { profile?: SwarmTakeProfile },
 ): Promise<{ ok: false; status: 400; error: string; code: string } | null> {
+  // Issue 1914: a profile is judged by the contract's takeProfileRefusal, which
+  // also refuses it on a take that does not name all five view fields.
+  const profileRefused = takeProfileRefusal(sub as Record<string, unknown>);
+  if (profileRefused) return { ok: false, status: 400, error: profileRefused.error, code: profileRefused.code };
   if (sub.optimizer === undefined && sub.limitPp === undefined && sub.reasoningWeights === undefined &&
-    sub.feelings === undefined && sub.findings === undefined) return null;
+    sub.feelings === undefined && sub.findings === undefined) {
+    // D105: once the switch is on, a model portfolio view must carry the fields.
+    if (viewFieldsRequired() && (await isModelPortfolioSubject(sub.subjectId))) {
+      return {
+        ok: false,
+        status: 400,
+        code: "view_fields_required",
+        error: `view_fields_required: a model portfolio view must name all five of ${TAKE_VIEW_FIELDS.join(", ")}; this take names none of them. See ${VIEW_FIELDS_DOCS}`,
+      };
+    }
+    return null;
+  }
   const subjectRow = (await on(sql, submitSubject)<{ recommendation_type: string | null }>`
     SELECT recommendation_type FROM swarm_subjects WHERE id = ${sub.subjectId}`)[0];
   const weightsAllowed = subjectRow?.recommendation_type === "bucket_weights" && sub.weights != null && sub.weights.length > 0;
@@ -1760,13 +1884,30 @@ export async function viewRefusal(
   return refused ? { ok: false, status: 400, error: refused.error, code: refused.code } : null;
 }
 
+async function isModelPortfolioSubject(subjectId: string): Promise<boolean> {
+  const row = (await on(sql, submitSubject)<{ recommendation_type: string | null }>`
+    SELECT recommendation_type FROM swarm_subjects WHERE id = ${subjectId}`)[0];
+  return row?.recommendation_type === "bucket_weights";
+}
+
+/** The warning a model portfolio view with none of the fields gets while they are not yet required (D105), or null. */
+export async function viewFieldsWarning(
+  sub: Pick<SubmissionInput, "subjectId"> & Partial<SwarmTakeViewFields>,
+): Promise<{ code: string; missing: string[]; docs: string } | null> {
+  if (viewFieldsRequired()) return null;
+  const missing = TAKE_VIEW_FIELDS.filter((f) => (sub as Record<string, unknown>)[f] === undefined);
+  if (missing.length !== TAKE_VIEW_FIELDS.length) return null;
+  if (!(await isModelPortfolioSubject(sub.subjectId))) return null;
+  return { code: VIEW_FIELDS_WARNING_CODE, missing: [...missing], docs: VIEW_FIELDS_DOCS };
+}
+
 const SUBMIT_INSERT_PROBE = {
   statement: `INSERT INTO swarm_recommendations
-          (session_id, member_id, subject_id, date, nonce, stance, confidence, body, memo_url, payload, signature, verified, revision, signing_key_id, report_snapshot_id, received_at)
+          (session_id, member_id, subject_id, date, nonce, stance, confidence, body, memo_url, payload, signature, verified, revision, signing_key_id, report_snapshot_id, received_at, usage)
         SELECT s.id, $1, $2, $3::date, $4, $5, $6::numeric, $7, $8, $9::jsonb, $10, true,
                (SELECT coalesce(max(r.revision), 0) + 1 FROM swarm_recommendations r
                 WHERE r.session_id = s.id AND r.member_id = $11),
-               $12::bigint, $13::bigint, c.at
+               $12::bigint, $13::bigint, c.at, $17::jsonb
         FROM swarm_sessions s, (SELECT clock_timestamp() AS at) c
         WHERE s.id = $14
           AND s.subject_id = $2
@@ -1775,7 +1916,7 @@ const SUBMIT_INSERT_PROBE = {
           AND (SELECT count(*) FROM swarm_recommendations r
                WHERE r.session_id = s.id AND r.member_id = $15) < $16
         RETURNING id, revision, final`,
-  params: ["probe", "probe", "2000-01-01", "probe", "probe", 0.5, null, null, "{}", "probe", "probe", "1", null, SAMPLE_ID, "probe", 1],
+  params: ["probe", "probe", "2000-01-01", "probe", "probe", 0.5, null, null, "{}", "probe", "probe", "1", null, SAMPLE_ID, "probe", 1, null],
 } as const;
 const submitMemberRole = registerQuery({
   role: "rm_app",
@@ -2485,17 +2626,19 @@ export async function submitRecommendation(token: string, sub: SubmissionInput):
     // The cap is re-checked here as a conjunct for the same reason — the count
     // above is a read, this is the write. `latestRevision` is used only to make
     // the two-statement path explainable in the audit row.
+    // The usage record rides beside the take, never inside the signed payload.
+    const { usage: takeUsage, ...signedSub } = sub;
     const rows = await sql.begin(async (tx) => {
       await on(tx, submitSessionLock)`SELECT id FROM swarm_sessions WHERE id = ${session.id} FOR SHARE`;
       await onStatement(tx, submitTakeLock)`SELECT pg_advisory_xact_lock(hashtextextended(${`swarm_recommendations:${session.id}:${memberId}`}, 0))`;
       return await on(tx, submitInsertTakes, submitInsertSessions)`
         INSERT INTO swarm_recommendations
-          (session_id, member_id, subject_id, date, nonce, stance, confidence, body, memo_url, payload, signature, verified, revision, signing_key_id, report_snapshot_id, received_at)
+          (session_id, member_id, subject_id, date, nonce, stance, confidence, body, memo_url, payload, signature, verified, revision, signing_key_id, report_snapshot_id, received_at, usage)
         SELECT s.id, ${memberId}, ${sub.subjectId}, ${sub.date}, ${sub.nonce}, ${sub.stance},
-               ${sub.confidence}, ${sub.body ?? null}, ${sub.memoUrl ?? null}, ${tx.json(sub as any)}, ${sub.signature}, true,
+               ${sub.confidence}, ${sub.body ?? null}, ${sub.memoUrl ?? null}, ${tx.json(signedSub as any)}, ${sub.signature}, true,
                (SELECT coalesce(max(r.revision), 0) + 1 FROM swarm_recommendations r
                 WHERE r.session_id = s.id AND r.member_id = ${memberId}),
-               ${key.id}, ${sub.reportSnapshotId ?? null}::bigint, c.at
+               ${key.id}, ${sub.reportSnapshotId ?? null}::bigint, c.at, ${takeUsage ? tx.json(takeUsage as any) : null}::jsonb
         FROM swarm_sessions s, (SELECT clock_timestamp() AS at) c
         WHERE s.id = ${session.id}
           AND s.subject_id = ${sub.subjectId}
@@ -2524,6 +2667,7 @@ export async function submitRecommendation(token: string, sub: SubmissionInput):
       return { ok: false, status: 409, error: windowClosedError };
     }
     const revision = Number(rows[0].revision);
+    const warning = await viewFieldsWarning(sub);
     await on(sql, submitAudit)`INSERT INTO audit_log (actor, action, scope) VALUES (${memberId}, ${revision > 1 ? "amend_recommendation" : "submit_recommendation"}, ${sql.json({ sessionId: session.id, revision, supersedes: revision > 1 ? latestRevision : null })})`;
     return {
       ok: true,
@@ -2533,6 +2677,7 @@ export async function submitRecommendation(token: string, sub: SubmissionInput):
       verified: true,
       revision,
       final: rows[0].final === true,
+      ...(warning ? { warnings: [warning] } : {}),
     };
   } catch (e: any) {
     const message = String(e?.message ?? e);
@@ -3971,6 +4116,7 @@ export const JUDGE_INPUT_FIELDS: Readonly<Record<string, InputFieldSpec>> = Obje
   byStance: { source: "swarm_sessions.swarm_recommendation", asOf: "Aggregated at close", cutAtSessionDate: true },
   meanConfidence: { source: "swarm_sessions.swarm_recommendation", asOf: "Aggregated at close", cutAtSessionDate: true },
   regimeSummary: { source: "swarm_sessions.regime_summary", asOf: "Stored when the session aggregated", cutAtSessionDate: true },
+  judgingInputs: { source: "swarm_sessions.swarm_recommendation.judging_inputs (flags, SDK backtests of each mix)", asOf: "Aggregated at close; prices cut at the session date", cutAtSessionDate: true },
 });
 
 /**
@@ -4091,7 +4237,7 @@ export async function buildBriefBody(
   const served = await ledgerLabelledRegimeRows(today, 1, {}, h);
   // Issue 1798: `composite` is the served 1/n panel mean and `composite_rank`
   // its rank since inception (v5), the SDK's servedComposite of the stored row.
-  type BriefRegimeRow = { date: string | Date; composite: unknown; composite_rank: unknown; regime: unknown; macro_regime: unknown; onchain_regime: unknown; factor_regime: unknown; macro_percentile: unknown; onchain_percentile: unknown; factor_percentile: unknown };
+  type BriefRegimeRow = { date: string | Date; composite: unknown; composite_rank: unknown; macro_index: unknown; onchain_index: unknown; factor_index: unknown; regime: unknown; macro_regime: unknown; onchain_regime: unknown; factor_regime: unknown; macro_percentile: unknown; onchain_percentile: unknown; factor_percentile: unknown };
   let regimeRow: BriefRegimeRow | null;
   if (served !== null) {
     const r = served[0];
@@ -4099,6 +4245,7 @@ export async function buildBriefBody(
     regimeRow = r && figures
       ? {
           date: r.date, composite: figures.composite, composite_rank: figures.compositeRank, regime: r.regime,
+          macro_index: r.macroIndex ?? null, onchain_index: r.onchainIndex ?? null, factor_index: r.factorIndex ?? null,
           macro_regime: r.macroRegime ?? null, onchain_regime: r.onchainRegime ?? null, factor_regime: r.factorRegime ?? null,
           macro_percentile: r.macroPercentile ?? null, onchain_percentile: r.onchainPercentile ?? null, factor_percentile: r.factorPercentile ?? null,
         }
@@ -4109,6 +4256,7 @@ export async function buildBriefBody(
     regimeRow = r && figures
       ? {
           date: r.date, composite: figures.composite, composite_rank: figures.compositeRank, regime: r.regime,
+          macro_index: r.macro_index, onchain_index: r.onchain_index, factor_index: r.factor_index,
           macro_regime: r.macro_regime, onchain_regime: r.onchain_regime, factor_regime: r.factor_regime,
           macro_percentile: r.macro_percentile, onchain_percentile: r.onchain_percentile, factor_percentile: r.factor_percentile,
         }
@@ -4119,13 +4267,16 @@ export async function buildBriefBody(
   // percentile stays null: it is shown as missing, never estimated. The
   // composite's 3-year percentile stays out (retired by 1660).
   const reading = (v: unknown): number | null => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+  // Issue 1896: v5 serves panel indices, not percentiles, so the block carries
+  // the indices the site serves and the methodology that produced them.
+  const { macro_percentile: _mp, onchain_percentile: _op, factor_percentile: _fp, ...regimeFigures } = regimeRow ?? ({} as BriefRegimeRow);
   const regime = regimeRow
     ? {
-        ...regimeRow,
-        macro_percentile: reading(regimeRow.macro_percentile),
-        onchain_percentile: reading(regimeRow.onchain_percentile),
-        factor_percentile: reading(regimeRow.factor_percentile),
-        method: REGIME_METHOD.id,
+        ...regimeFigures,
+        macro_index: reading(regimeRow.macro_index),
+        onchain_index: reading(regimeRow.onchain_index),
+        factor_index: reading(regimeRow.factor_index),
+        method: CURRENT_REGIME_VERSION,
       }
     : null;
   // Each ref carries its session id (issue #965): a subject may convene more
@@ -4253,6 +4404,29 @@ export async function buildBriefBody(
           claim: { type: "string", minLength: 1, maxLength: 500 },
           citations: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", format: "https", maxLength: 2048 } },
         },
+      },
+      // THE SETTINGS THE VIEW WAS FILED UNDER (issue 1914), signed after
+      // `findings` as schema 2.2. Optional for every member, and only beside
+      // the five view fields. The API's rule is the contract's takeProfileRefusal.
+      profile: {
+        type: "object",
+        optional: true,
+        requires: "optimizer",
+        riskBudget: { type: "number", minimum: 0, maximum: 100 },
+        ruleFollowing: { type: "number", minimum: 0, maximum: 1 },
+        classMultipliers: { type: "object", keys: [...TAKE_PROFILE_CLASSES], items: { type: "number", minimum: 0, maximum: TAKE_PROFILE_MULTIPLIER_BOUND } },
+        settingsChanges: {
+          type: "array",
+          maxItems: 20,
+          items: {
+            setting: { type: "string", minLength: 1, maxLength: 80 },
+            old: { type: "number" },
+            new: { type: "number" },
+            event: { type: "string", minLength: 1, maxLength: 500 },
+            rule: { type: "string", minLength: 1, maxLength: 500 },
+          },
+        },
+        recheck: { type: "object", results: ["agree", "differ", "not_rechecked"] },
       },
       cites: {
         type: "array",
@@ -5321,6 +5495,7 @@ export async function judgeInputFromFrozen(
     byStance: (rec.stances as Record<string, number>) ?? {},
     meanConfidence: typeof rec.meanConfidence === "number" ? rec.meanConfidence : null,
     regimeSummary: (s.regime_summary as JudgeInput["regimeSummary"]) ?? null,
+    judgingInputs: (rec.judging_inputs as JudgingInputs | undefined) ?? null,
   };
 }
 
@@ -5471,6 +5646,12 @@ export async function aggregateSession(sessionId: string) {
   };
   if (rationale) rec.rationale = rationale;
   if (weights) rec.weights = weights;
+  // THE JUDGING INPUTS (issue 1839, derivation-v3): each take's mechanical
+  // flags and soundness figures, and equal weight's, computed once here so
+  // every judge reads, and every digest pins, the same numbers.
+  if (recType === "bucket_weights") {
+    rec.judging_inputs = await loadJudgingInputs(sql, sessionDate, await bucketOrderForSession(sessionDate), takes);
+  }
 
   const synthesis = authoredTakes.length
     ? buildSynthesis(subjectLabel, activeMembers.length, submittedCount, participation, byStance, disagreements[0]?.topic)
@@ -5607,11 +5788,14 @@ const memoRead = registerQuery({
     params: [1],
   },
 });
-export async function getMemo(id: number) {
+export async function getMemo(id: number, viewerMemberId: string | null = null): Promise<SwarmMemo | SwarmSealedMemo | null> {
   const r = (await on(sql, memoRead)<any>`SELECT id, member_id, session_id, title, body, created_at
                        FROM swarm_memos WHERE id = ${id}`)[0] ?? null;
   if (!r) return null;
-  return toMemo(r);
+  const memo = toMemo(r);
+  // Sealed while its session still collects, as its take is (issue 1921).
+  if (memo.memberId === viewerMemberId || !(await sessionStillCollecting(String(r.session_id)))) return memo;
+  return { id: memo.id, memberId: memo.memberId, sessionId: memo.sessionId, createdAt: memo.createdAt, sealed: true };
 }
 
 // ── Self-service profile (issue #325) ───────────────────────────────────────
@@ -6145,16 +6329,16 @@ const PENDING_JUDGING_PROBE = {
        AND EXISTS (
          SELECT 1 FROM swarm_members m
           WHERE m.id = $1
-            AND (m.operator = $2 OR m.handle = ANY(string_to_array($5, ','))
+            AND (m.in_house
                  OR COALESCE((SELECT c.third_party_enabled FROM swarm_judge_config c WHERE c.id = 1), false)))
        AND NOT EXISTS (
          SELECT 1 FROM swarm_session_judgements j
-          WHERE j.session_id = s.id AND j.judged_by_member_id = $3)
+          WHERE j.session_id = s.id AND j.judged_by_member_id = $2)
        AND NOT EXISTS (
          SELECT 1 FROM swarm_recommendations r
-          WHERE r.session_id = s.id AND r.member_id = $4)
+          WHERE r.session_id = s.id AND r.member_id = $3)
      ORDER BY s.judging_deadline_at`,
-    params: ["probe", "robotmoney", "probe", "probe", "athena,noop-analyst,robot-money,themis"],
+    params: ["probe", "probe", "probe"],
   } as const;
 const pendingJudgingSessions = registerQuery({
   role: "rm_app",
@@ -6220,7 +6404,7 @@ export async function pendingJudgingFor(memberId: string): Promise<PendingJudgin
        AND EXISTS (
          SELECT 1 FROM swarm_members m
           WHERE m.id = ${memberId}
-            AND (m.operator = ${IN_HOUSE_OPERATOR} OR m.handle = ANY(string_to_array(${IN_HOUSE_SEAT_HANDLES.join(",")}, ','))
+            AND (m.in_house
                  OR COALESCE((SELECT c.third_party_enabled FROM swarm_judge_config c WHERE c.id = 1), false)))
        AND NOT EXISTS (
          SELECT 1 FROM swarm_session_judgements j
@@ -6334,6 +6518,8 @@ export interface SeatHealth {
   missedThreshold: number;
   /** Newest first. `kind` says which store the code came from. */
   refusals: { kind: "rejected_take" | "rejected_signature" | "judge_report"; sessionId: string | null; code: string; at: string }[];
+  /** Tokens this seat's takes and judgements recorded on the current UTC day (issue 1913): its spend cap's seed. */
+  usageToday: SeatUsageToday;
   /** A judge's own recent judgements, newest first. Absent for a member seat. */
   judgements?: { judgementId: string; sessionId: string; at: string; judgingDeadlineAt: string | null; timing: JudgementTiming }[];
 }
@@ -6369,6 +6555,7 @@ export async function getSeatHealth(memberId: string): Promise<SeatHealth | null
     missedSessions: silent.get(memberId) ?? null,
     missedThreshold: dormancyThresholdSessions(),
     refusals: refusals.slice(0, SEAT_HEALTH_LIMIT),
+    usageToday: await seatUsageToday(memberId),
   };
   if (role === "judge") {
     const rows = await on(sql, seatJudgementsRead, seatJudgementSessionsRead)<{
@@ -6411,10 +6598,10 @@ export interface JudgeFeed {
 }
 
 const judgeGateProbe = {
-  statement: `SELECT (m.operator = $2 OR m.handle = ANY(string_to_array($3, ','))
+  statement: `SELECT (m.in_house
             OR COALESCE((SELECT c.third_party_enabled FROM swarm_judge_config c WHERE c.id = 1), false)) AS enabled
       FROM swarm_members m WHERE m.id = $1`,
-  params: ["probe", "robotmoney", "athena"],
+  params: ["probe"],
 } as const;
 const judgeGateMembers = registerQuery({
   role: "rm_app",
@@ -6438,7 +6625,7 @@ const judgeGateConfig = registerQuery({
 /** The pending list with an explicit state: an off switch is not an empty list. */
 export async function judgeFeedFor(memberId: string): Promise<JudgeFeed> {
   const [gate] = await on(sql, judgeGateMembers, judgeGateConfig)<{ enabled: boolean }>`
-    SELECT (m.operator = ${IN_HOUSE_OPERATOR} OR m.handle = ANY(string_to_array(${IN_HOUSE_SEAT_HANDLES.join(",")}, ','))
+    SELECT (m.in_house
             OR COALESCE((SELECT c.third_party_enabled FROM swarm_judge_config c WHERE c.id = 1), false)) AS enabled
       FROM swarm_members m WHERE m.id = ${memberId}`;
   if (gate && gate.enabled !== true) {
@@ -6495,8 +6682,8 @@ export interface JudgementSubmission {
   usage?: unknown;
 }
 
-/** A judgement's validated spend, one field per `usage_*` column (migration 0059). */
-export interface JudgementUsage {
+/** A judgement's validated spend, one field per `usage_*` column (migrations 0059 and 0150). */
+export interface JudgementUsage extends UsageDetail {
   inputTokens: number | null;
   outputTokens: number | null;
   totalTokens: number | null;
@@ -6511,6 +6698,8 @@ export interface JudgementUsage {
 const USAGE_MAX_TOKENS = 10_000_000;
 const USAGE_MAX_COST_USD = 10_000;
 const USAGE_FIELDS = ["inputTokens", "outputTokens", "totalTokens", "costUsd"] as const;
+/** Issue 1913's additions, validated by swarm/usage.ts as a take's are. */
+const USAGE_DETAIL_FIELDS = ["wallMs", "toolCalls", "personaVersion", "fetchLog"] as const;
 
 /**
  * Validate a judgement's `usage` block (D55 decision 3).
@@ -6529,9 +6718,11 @@ export function parseJudgementUsage(
   if (raw === undefined || raw === null) return { ok: true, usage: null };
   if (typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "usage_malformed:not_an_object" };
   const record = raw as Record<string, unknown>;
-  const unknownField = Object.keys(record).find((k) => !(USAGE_FIELDS as readonly string[]).includes(k));
+  const unknownField = Object.keys(record).find((k) => !([...USAGE_FIELDS, ...USAGE_DETAIL_FIELDS] as readonly string[]).includes(k));
   if (unknownField) return { ok: false, error: `usage_malformed:unknown_field:${unknownField.slice(0, 40)}` };
-  const usage: JudgementUsage = { inputTokens: null, outputTokens: null, totalTokens: null, costUsd: null };
+  const detail = parseUsageDetail(record);
+  if (!detail.ok) return detail;
+  const usage: JudgementUsage = { inputTokens: null, outputTokens: null, totalTokens: null, costUsd: null, ...detail.detail };
   for (const field of USAGE_FIELDS) {
     const v = record[field];
     if (v === undefined || v === null) continue;
@@ -6581,15 +6772,14 @@ const refuseSubmission = (status: number, error: string): SubmitJudgementResult 
 /** The operator literal that marks an in-house member (smoke-production-spec.md §6.2). */
 export const IN_HOUSE_OPERATOR = "robotmoney";
 
-/**
- * The in-house SEATS, in-house by handle whatever their `operator` text says
- * (owner, 2026-10-06; smoke-production-spec.md §6.2). Production's admin set
- * themis's operator to "RM Protocol Labs" on 2026-09-29, so a gate keyed only
- * on the literal served the real judge nothing and every session published
- * no_consensus. Handles are unique and admin-managed (no member can set its
- * own), and these are the four seats migration 0101 already exempts.
- */
-export const IN_HOUSE_SEAT_HANDLES: readonly string[] = Object.freeze(["athena", "noop-analyst", "robot-money", "themis"]);
+// IN-HOUSE IS ONE COLUMN, `swarm_members.in_house` (issue 1913, house seats
+// spec §4). Migration 0150 seeded it from the operator literal and the four
+// seats production's admin had relabelled (themis's operator became "RM
+// Protocol Labs" on 2026-09-29). No route writes it, so no member can make
+// itself in-house. Besides migrations, only repo data sets it, and only ever to
+// true: the live roster seed (roster-seed.ts, for a `robotmoney` seat) and the
+// v0 seed (scripts/v0-seed-bootstrap.ts, 0150's own rule on a fresh install). The third-party judge gate, dormancy and
+// the draw's candidate read all read it.
 
 /** The raw answer a judge may submit. Far above any real answer; a bound, not a budget. */
 const MAX_JUDGEMENT_CHARS = 100_000;
@@ -6703,7 +6893,7 @@ const judgeMember = registerQuery({
   site: "src/swarm/domain:submitJudgement.member",
   purpose: "Hold the judge's member row FOR SHARE while its status, role and operator are checked.",
   callers: [JUDGE_ROUTE],
-  probe: { statement: "SELECT status, role, operator, handle FROM swarm_members WHERE id = $1 FOR SHARE", params: ["probe"] },
+  probe: { statement: "SELECT status, role, in_house FROM swarm_members WHERE id = $1 FOR SHARE", params: ["probe"] },
 });
 const judgeConfig = registerQuery({
   role: "rm_app",
@@ -6748,15 +6938,17 @@ const judgeInsert = registerQuery({
         (session_id, mode, source, model, prompt_hash, inputs_digest, digest_scheme, take_count, min_takes,
          applied, applied_skipped_reason, dropped_positions, dropped_disagreements,
          judged_by, judged_by_member_id, opinion,
-         usage_input_tokens, usage_output_tokens, usage_total_tokens, usage_cost_usd, created_at)
+         usage_input_tokens, usage_output_tokens, usage_total_tokens, usage_cost_usd,
+         usage_wall_ms, usage_tool_calls, usage_persona_version, usage_fetch_log, created_at)
       SELECT $1, 'enforce', 'model', $2, $3, $4, $5,
               $6, $7, $8, $9,
               $10, $11,
               $12, $13, $14::jsonb,
               $15, $16,
-              $17, $18, $19::text::timestamptz WHERE false
+              $17, $18,
+              $19::int, $20::int, $21::int, $22::jsonb, $23::text::timestamptz WHERE false
       RETURNING id`,
-    params: [SAMPLE_ID, "probe", "probe", "probe", "probe", 1, 1, false, null, 0, 0, "probe", "probe", "{}", null, null, null, null, "2000-01-01 00:00:00+00"],
+    params: [SAMPLE_ID, "probe", "probe", "probe", "probe", 1, 1, false, null, 0, 0, "probe", "probe", "{}", null, null, null, null, null, null, null, null, "2000-01-01 00:00:00+00"],
   },
 });
 const judgeAudit = registerQuery({
@@ -6886,19 +7078,16 @@ export async function submitJudgement(
     // ── ELIGIBILITY, read inside the write transaction ──────────────────────
     // An admin revoking the judge, or turning third-party judging off, while
     // its model was thinking is observed before any row can land.
-    const [member] = await on(tx, judgeMember)<{ status: string; role: string; operator: string | null; handle: string | null }>`
-      SELECT status, role, operator, handle FROM swarm_members WHERE id = ${memberId} FOR SHARE`;
+    const [member] = await on(tx, judgeMember)<{ status: string; role: string; in_house: boolean }>`
+      SELECT status, role, in_house FROM swarm_members WHERE id = ${memberId} FOR SHARE`;
     if (!member || member.status !== "active") return refuseSubmission(403, "judge_member_inactive");
     if (member.role !== "judge") return refuseSubmission(403, "judge_role_required");
     const [cfg] = await on(tx, judgeConfig)<{ third_party_enabled: boolean; min_takes: number }>`
       SELECT third_party_enabled, min_takes FROM swarm_judge_config WHERE id = 1`;
     const thirdPartyEnabled = cfg?.third_party_enabled === true;
-    // THE THIRD-PARTY GATE (§6.2, D52, owner 2026-10-06): in-house is the
-    // operator literal OR an in-house seat's handle. `operator` is only
-    // trustworthy because no non-admin writer may set it to the in-house
-    // literal: `updateMemberProfile` refuses it (the #925 forgery), and apply
-    // and registration never write the column at all. A handle is admin-managed.
-    const inHouse = member.operator === IN_HOUSE_OPERATOR || (member.handle !== null && IN_HOUSE_SEAT_HANDLES.includes(member.handle));
+    // THE THIRD-PARTY GATE (§6.2, D52): in-house is `swarm_members.in_house`,
+    // which only a migration writes (issue 1913).
+    const inHouse = member.in_house === true;
     if (!inHouse && !thirdPartyEnabled) {
       return refuseSubmission(403, "third_party_judging_disabled");
     }
@@ -6916,9 +7105,10 @@ export async function submitJudgement(
 
     // ── THE ANSWER PARSES, OR THERE IS NO JUDGEMENT ─────────────────────────
     const drops = noDrops();
+    const scored: { scores: JudgeScore[] | null } = { scores: null };
     let parsed: JudgeOpinion;
     try {
-      parsed = parseJudgeResponse(opinion, judged, drops);
+      parsed = parseJudgeResponse(opinion, judged, drops, scored);
     } catch (err) {
       if (err instanceof JudgeResponseError) return refuseSubmission(422, `judgement_refused:${err.reason}`);
       throw err;
@@ -6942,6 +7132,13 @@ export async function submitJudgement(
         FROM swarm_sessions WHERE id = ${sessionId}`;
     session.past_deadline = clock?.past_deadline === true;
 
+    // THE SCORES GRACE (issue 1839, D104). Before JUDGE_SCORES_REQUIRED_FROM an
+    // answer with no scores block is accepted and drawable and adds no
+    // portfolio; from it, the answer is refused and nothing is written.
+    if (scored.scores === null && judgeScoresToday(present) >= JUDGE_SCORES_REQUIRED_FROM) {
+      return refuseSubmission(422, "judgement_refused:scores_missing");
+    }
+
     // AN ANSWER ONLY RECORDS EVIDENCE (D71). It never reaches the session's
     // record, records no consensus and writes no event; the draw after the
     // judging deadline decides which answer does.
@@ -6963,15 +7160,20 @@ export async function submitJudgement(
         (session_id, mode, source, model, prompt_hash, inputs_digest, digest_scheme, take_count, min_takes,
          applied, applied_skipped_reason, dropped_positions, dropped_disagreements,
          judged_by, judged_by_member_id, opinion,
-         usage_input_tokens, usage_output_tokens, usage_total_tokens, usage_cost_usd, created_at)
+         usage_input_tokens, usage_output_tokens, usage_total_tokens, usage_cost_usd,
+         usage_wall_ms, usage_tool_calls, usage_persona_version, usage_fetch_log, created_at)
       VALUES (${sessionId}, 'enforce', 'model', ${model}, ${promptHash}, ${claimedDigest}, ${DIGEST_SCHEME},
               ${judged.takes.length}, ${judged.minTakes}, ${false}, ${skipped},
               ${drops.positions}, ${drops.disagreements},
               ${memberId}, ${memberId}, ${sql.json(parsed as any)},
               ${usage?.inputTokens ?? null}, ${usage?.outputTokens ?? null},
-              ${usage?.totalTokens ?? null}, ${usage?.costUsd ?? null}, ${present}::text::timestamptz)
+              ${usage?.totalTokens ?? null}, ${usage?.costUsd ?? null},
+              ${usage?.wallMs ?? null}, ${usage?.toolCalls ?? null}, ${usage?.personaVersion ?? null},
+              ${usage?.fetchLog ? sql.json(usage.fetchLog) : null}::jsonb, ${present}::text::timestamptz)
       RETURNING id`;
     const judgementId = Number(row.id);
+    // The judge's scores, beside the judgement, in this transaction (issue 1839).
+    if (scored.scores) await recordJudgeScores(tx, judgementId, sessionId, scored.scores);
     // The signature is kept beside the row it authorizes, so "which key signed
     // this judgement, over which nonce" is answerable after the fact.
     await on(tx, judgeAudit)`INSERT INTO audit_log (actor, action, scope) VALUES (${memberId}, 'submit_judgement', ${sql.json({

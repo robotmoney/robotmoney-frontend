@@ -153,6 +153,22 @@ export function fmtUtc(iso) {
   }
 }
 
+// Issue 1913: one seat's activity on the admin members list (AdminSeatActivity).
+// `seat` is null for a seat the list has no activity for.
+export function seatModelText(seat) {
+  return seat?.model || "—";
+}
+
+export function seatLastSessionText(seat) {
+  if (!seat || !seat.lastOutcome) return "—";
+  const tokens = seat.lastSessionTokens == null ? "" : ` · ${Number(seat.lastSessionTokens).toLocaleString("en-US")} tokens`;
+  return `${seat.lastOutcome}${tokens}`;
+}
+
+export function seatAbsencesText(seat) {
+  return seat ? String(seat.absences) : "—";
+}
+
 export function fmtLocal(iso) {
   if (!iso) return "—";
   try {

@@ -27,7 +27,7 @@
 // Nothing here opens an ssh connection: the runner's exec is injected.
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { originProblems, qaBranchPrefix, releaseBranch, validateGo } from "../../release/go.ts";
@@ -35,6 +35,7 @@ import { CHECK_ONLY_PATHS, checkResume, checkStageJournal, isCheckOnlyPath, runS
 import { lineScrubber, scrubSecrets, forbiddenReceiptPath } from "../../release/scrub.ts";
 import { CONTROL_HOST, CONTROL_REPO, READY_PENDING, REMOTE_PATH, RELEASE_REPO_URL, RELEASE_STEPS, WINDOW_START_PENDING, fill, renderStep, stepIds, stepListHash, templateValues, windowStartIsoOf, type StepTemplate } from "../../release/steps.ts";
 import { CAPTURE_CHECKOUT, CONFIRM_TARGET_PLACEHOLDER, PAST_FACT_KEYS, loadTarget, validateTarget } from "../../release/target.ts";
+import { targetOrigin } from "../../release/sdk-check.ts";
 import { newestFreshDump, STAGE_TARGET } from "../../release/stage-target-lib.ts";
 import { parseArgs, receiptPathsInOutput, resolveGo, runRelease, type RunnerDeps } from "../../release/run.ts";
 import { checkAfterPreflight, ciProblems, controlChangedPaths, laneOf, preflightOrder, preflightSteps, REQUIRED_CI, runPreflight, runsInFlight, type PreflightReport } from "../../release/preflight.ts";
@@ -48,11 +49,11 @@ import { compareBaseline } from "../../release/compare-baseline.ts";
 import { exposesPostgresUrl, keysOutsideAllowlist, othersCanTraverse, scanForPostgresUrls, socketMounts, tokenFileProblems } from "../../release/host-guards.ts";
 import type { StackStateRecord } from "../../lib/smoke-state.ts";
 import { ledgerNotInRepo, ledgerProblems, parseRunningVersion, reconcileLedger, repoMigrations, runningPinRef } from "../../release/ledger.ts";
-import { checkAddOnly, loadTemplate, parseReleaseRunbook, releaseBefore, templatePath, type ReleaseRunbook, type RunbookStep } from "../../release/runbook.ts";
+import { loadReleaseRunbook, checkAddOnly, loadTemplate, parseReleaseRunbook, releaseBefore, templatePath, type ReleaseRunbook, type RunbookStep } from "../../release/runbook.ts";
 import { nextRcTag, rcCiProblems, rcStageProblems, rcTagsAt } from "../../release/tag.ts";
 import { checkRunsGhArgs } from "../../release/ci-status.ts";
 import { epochProblems, inFlightCloseProblems, inFlightProblems, inFlightProblemsFor, parseSessionsFlag, paritySweep, paritySweepScheduleProblems, regimeCronProblems } from "../../release/schedule-parity.ts";
-import { baselineProblems, WOULD_CLEAR_SQL } from "../../release/baseline.ts";
+import { baselineProblems, inHouseSeedHandles, inHouseSql, IN_HOUSE_MIGRATION, WOULD_CLEAR_SQL } from "../../release/baseline.ts";
 import { identityProblems } from "../../release/identity-check.ts";
 import { apiVersionBody } from "../../../backend/src/ops/api-version.ts";
 import { buildIdentityJson, resolveBuildIdentity } from "../../../backend/src/ops/build-identity.ts";
@@ -77,6 +78,7 @@ const ENV_FILE_ALLOWED_KEYS: string[] = (() => {
   return [...body.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
 })();
 
+const stageRaw = () => JSON.parse(readFileSync(join(targetsDir, "stage.json"), "utf8")) as Record<string, unknown>;
 const prodRaw = () => JSON.parse(readFileSync(join(targetsDir, "prod.json"), "utf8")) as Record<string, unknown>;
 
 describe("target schema", () => {
@@ -88,21 +90,84 @@ describe("target schema", () => {
     expect(prod.confirmTarget).toMatch(/^[a-z0-9.-]+:25060\/defaultdb$/);
     expect(stage.rmEnv).toBe("stage");
     expect(stage.release).toBe(prod.release);
-    // The capture checkout convention: one runner-owned folder on stage-2 for both targets.
+    // The capture checkout convention: one runner-owned folder on the stage host for both targets.
     for (const t of [prod, stage]) {
       expect(t.capture.host).toBe(CAPTURE_CHECKOUT.host);
       expect(t.capture.checkout).toBe(CAPTURE_CHECKOUT.checkout);
     }
   });
 
+  test("the stage host is one field: stage.json `host` moves the stage target, the stage tool and both capture hosts (issue 1969)", () => {
+    const raw = stageRaw();
+    for (const t of [loadTarget(join(targetsDir, "stage.json")), loadTarget(join(targetsDir, "prod.json"))]) expect(t.capture.host, t.name).toBe("rm-frontend-stage-1");
+    expect(loadTarget(join(targetsDir, "stage.json")).host).toBe("rm-frontend-stage-1");
+    // Neither target file repeats it, and no file under scripts/release names a stage host as a value (comments aside).
+    expect(raw.capture).not.toHaveProperty("host");
+    expect(prodRaw().capture).not.toHaveProperty("host");
+    const releaseDir = join(targetsDir, "..");
+    const naming = [...new Bun.Glob("**/*.{ts,json,yaml}").scanSync(releaseDir)]
+      .filter((f) => readFileSync(join(releaseDir, f), "utf8").split("\n").some((l) => !/^\s*(\/\/|\*|\/\*)/.test(l) && /rm-frontend-stage-\d/.test(l)));
+    expect(naming).toEqual(["targets/stage.json"]);
+    // The swap itself: a copy of the tree's modules with only that one field changed.
+    const dir = mkdtempSync(join(tmpdir(), "rm-one-host-"));
+    try {
+      cpSync(join(releaseDir, ".."), join(dir, "scripts"), { recursive: true, filter: (from) => from !== join(releaseDir, "..", "tests") });
+      for (const linked of ["backend", "contract", "packages", "node_modules", "package.json", "tsconfig.json"]) symlinkSync(join(releaseDir, "..", "..", linked), join(dir, linked));
+      writeFileSync(join(dir, "scripts/release/targets/stage.json"), JSON.stringify({ ...raw, host: "rm-frontend-swap-9" }));
+      const probe = `import { loadTarget, CAPTURE_CHECKOUT } from "./scripts/release/target.ts"; import { STAGE_TARGET } from "./scripts/release/stage-target-lib.ts";
+        const [s, p] = ["stage", "prod"].map((n) => loadTarget("./scripts/release/targets/" + n + ".json"));
+        console.log(JSON.stringify([s.host, s.capture.host, p.capture.host, STAGE_TARGET.host, CAPTURE_CHECKOUT.host, p.host]));`;
+      const r = Bun.spawnSync([process.execPath, "-e", probe], { cwd: dir, stdout: "pipe", stderr: "pipe" });
+      expect(r.stderr.toString()).toBe("");
+      expect(JSON.parse(r.stdout.toString())).toEqual([...Array<string>(5).fill("rm-frontend-swap-9"), "rm-frontend-prod-1"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a capture block may name its own host; webPort is a stage key, in range, and a loopback origin is that port", () => {
+    const p = prodRaw();
+    (p.capture as Record<string, unknown>).host = "rm-capture-7";
+    const rp = validateTarget("prod", p);
+    expect("target" in rp && rp.target.capture.host).toBe("rm-capture-7");
+    const errorsOf = (name: string, raw: Record<string, unknown>) => { const r = validateTarget(name, raw); return "errors" in r ? r.errors : []; };
+    expect(errorsOf("prod", { ...prodRaw(), capture: { ...(p.capture as object), host: "" } })).toEqual(["prod.capture.host must be a non-empty string"]);
+    expect(errorsOf("prod", { ...prodRaw(), webPort: 28787 })).toEqual(["prod.webPort is a stage key: every other target serves on 48787"]);
+    for (const bad of [80, 65536, 28787.5, "28787"]) expect(errorsOf("stage", { ...stageRaw(), webPort: bad })).toEqual(["stage.webPort must be an integer from 1024 to 65535"]);
+    expect(errorsOf("stage", { ...stageRaw(), webPort: 28788 })).toEqual(["stage.publicOrigin http://127.0.0.1:28787 is on loopback and must be http://127.0.0.1:28788, the target's webPort"]);
+    // A later named tunnel changes publicOrigin alone.
+    expect(errorsOf("stage", { ...stageRaw(), publicOrigin: "https://stage.example.test" })).toEqual([]);
+  });
+
+  test("moving the stage host and port changes no committed runbook's step-list hash (issue 1969)", () => {
+    // The hashes on main before the move. A host, a port or an origin is a target value, which the hash never sees.
+    const before: Record<string, string> = {
+      "v0.6.2": "f08607af8baef900f0a0ff610c6bfb5d747d24b9f72a0d61f0a0a9a5c55e2277",
+      "v0.7.0": "51df66c60a62389fc2ae5769877a7679ed000801b04a8115c49554c240384c72",
+      "v0.10.0": "1192e172e6a4c409c41f46e503b566a7fba4cc46cc6b63de1228e18c2cfdc539",
+      "v0.11.0": "09d861b7c08c37fc31c98ab17ef2911eac7f676bebfc3d074af6acf492f1a690",
+      "v0.12.0": "2c92a55d76ce00513b99d932ff00c0bc261807cf6d5c874ba9a15203c8d83c78",
+      "v0.13.0": "ce2841e04551999c12b3a8742ebf5f3dab200b28df4e4e9433d66328cde3e44f",
+      "v0.13.1": "0792cddfddb04cf1fd8cbd33f10c24f2852c37cadf9d62f114cb93af97ed392d",
+      "v0.13.2": "abb53ed4e56cc961e79a7113000b64220d6103d9580699686278918b9e5b91b2",
+    };
+    for (const [release, hash] of Object.entries(before)) expect(stepListHash(loadReleaseRunbook(release).steps), release).toBe(hash);
+  });
+
+  test("sdk-check --target reads each origin from its target file", () => {
+    expect(targetOrigin("stage")).toBe(loadTarget(join(targetsDir, "stage.json")).publicOrigin);
+    expect(targetOrigin("prod")).toBe("https://robotmoney.network");
+    expect(targetOrigin("../stage")).toBeUndefined();
+  });
+
   test("red: a capture checkout that is the stage target's checkout or the target's own refuses, with the rule", () => {
-    // prod: the stage target's checkout on stage-2 (the 2026-10-08 P04-capture-checkout failure).
+    // prod: the stage target's checkout on the stage host (the 2026-10-08 P04-capture-checkout failure).
     const p = prodRaw();
     (p.capture as Record<string, unknown>).checkout = STAGE_TARGET.checkout;
     const rp = validateTarget("prod", p);
     expect("errors" in rp && rp.errors).toEqual([
       "prod.capture.checkout /home/stage-server/rm-stage-target is the stage target's checkout, which stage-target down removes: " +
-        "the capture checkout is a dedicated folder the release runner owns (convention: rm-frontend-stage-2:/home/stage-server/rm-capture), never a release checkout",
+        `the capture checkout is a dedicated folder the release runner owns (convention: ${STAGE_TARGET.host}:/home/stage-server/rm-capture), never a release checkout`,
     ]);
     // stage: the old stage.json named both rules at once.
     const s = JSON.parse(readFileSync(join(targetsDir, "stage.json"), "utf8")) as Record<string, unknown>;
@@ -111,13 +176,13 @@ describe("target schema", () => {
     const rs = validateTarget("stage", s);
     const errs = "errors" in rs ? rs.errors : [];
     expect(errs).toHaveLength(2);
-    expect(errs[1]).toContain("stage.capture.checkout /home/stage-server/rm-stage-target is this target's own checkout on rm-frontend-stage-2");
+    expect(errs[1]).toContain(`stage.capture.checkout /home/stage-server/rm-stage-target is this target's own checkout on ${STAGE_TARGET.host}`);
     // its own checkout on the same host, away from the stage target's path.
     const own = prodRaw();
-    own.host = "rm-frontend-stage-2";
+    own.host = STAGE_TARGET.host;
     (own.capture as Record<string, unknown>).checkout = own.checkout;
     const ro = validateTarget("prod", own);
-    expect("errors" in ro && ro.errors.join()).toContain("is this target's own checkout on rm-frontend-stage-2");
+    expect("errors" in ro && ro.errors.join()).toContain(`is this target's own checkout on ${STAGE_TARGET.host}`);
     // green controls: the same path on another host is not the target's own; the convention passes.
     const other = prodRaw();
     (other.capture as Record<string, unknown>).checkout = other.checkout;
@@ -195,7 +260,7 @@ describe("one step list for every target (D61 rule 2)", () => {
     const env = `env -i HOME=/home/stage-server PATH=${REMOTE_PATH} LANG=C.UTF-8`;
     const render = (t: typeof prod) => renderStep(r14, t, templateValues(t, SHA, "20261008T000000Z"));
     const rp = render(prod);
-    expect(rp.host).toBe("rm-frontend-stage-2");
+    expect(rp.host).toBe(STAGE_TARGET.host);
     expect(rp.remote).toBe([
       "mkdir -p /home/stage-server/.local/state/robotmoney-release/prod/20261008T000000Z",
       "touch /home/stage-server/.local/state/robotmoney-release/prod/20261008T000000Z/.step-P04-capture-checkout",
@@ -1092,7 +1157,20 @@ describe("baseline and comparison (P07-state-baseline, C18-compare-baseline)", (
     expect(baselineProblems(reconcileLedger(repo.slice(0, 100)), [])).toEqual([]);
     expect(baselineProblems(reconcileLedger([...repo.slice(0, 100), "0999_x.sql"]), []).join()).toContain("0999_x.sql");
     expect(baselineProblems(reconcileLedger(repo.slice(0, 100)), [{ handle: "themis" }]).join()).toContain("themis");
-    expect(WOULD_CLEAR_SQL).toContain("m.handle <> ALL (ARRAY['athena','noop-analyst','robot-money','themis'])");
+    // Issue 1913: in-house is the one migration-maintained source, never a list in the baseline.
+    expect(baselineProblems(reconcileLedger(repo.slice(0, 100)), [{ handle: "new-house-seat", in_house: true }]).join()).toContain("new-house-seat");
+    expect(baselineProblems(reconcileLedger(repo.slice(0, 100)), [{ handle: "outsider", in_house: false }])).toEqual([]);
+    expect(WOULD_CLEAR_SQL).toContain(`NOT ${inHouseSql()}`);
+    expect(WOULD_CLEAR_SQL).toContain("to_jsonb(m)->>'in_house'");
+  });
+  test("the baseline's in-house seed is read off the migration that writes swarm_members.in_house (issue 1913)", () => {
+    expect(inHouseSeedHandles()).toEqual(["athena", "noop-analyst", "robot-money", "themis"]);
+    const migration = readFileSync(join(import.meta.dir, "..", "..", "..", "backend", "migrations", IN_HOUSE_MIGRATION), "utf8");
+    expect(migration).toContain("ADD COLUMN IF NOT EXISTS in_house boolean NOT NULL DEFAULT false");
+    expect(() => inHouseSeedHandles("-- no seed here")).toThrow("seed clause");
+    // No file under scripts/release spells the four handles as a list any more.
+    const baselineSource = readFileSync(join(import.meta.dir, "..", "..", "release", "baseline.ts"), "utf8");
+    expect(baselineSource).not.toContain('"athena", "noop-analyst"');
   });
 });
 
@@ -2420,7 +2498,7 @@ describe("the scheduler runs a step with after alongside a long waiting one (iss
     // The printed plan lists the steps in runbook order and names each after list.
     const plan = a.logs.find((l) => l.startsWith("release:run plan"))!;
     expect([...plan.matchAll(/^  \[([^\]]+)\]/gm)].map((m) => m[1])).toEqual(ids);
-    expect(plan).toContain("[Q36-chain] after Q35-quick on rm-frontend-stage-2");
+    expect(plan).toContain(`[Q36-chain] after Q35-quick on ${STAGE_TARGET.host}`);
   });
 
   test("a step list with no after runs one step at a time, in order, with the same run.json and output as the sequential runner", async () => {
@@ -2439,7 +2517,7 @@ describe("the scheduler runs a step with after alongside a long waiting one (iss
     expect(lines.some((l) => /^\[Q\d/.test(l))).toBe(false);
     // The lines a step prints, in order: header, output, ok.
     const q35 = lines.findIndex((l) => l.includes("── Q35-quick"));
-    expect(lines.slice(q35, q35 + 4)).toEqual(["[release:run] ── Q35-quick on rm-frontend-stage-2: Q35-quick", "line one", "line two", "[release:run] Q35-quick ok (0 s, 0 receipt(s))"]);
+    expect(lines.slice(q35, q35 + 4)).toEqual([`[release:run] ── Q35-quick on ${STAGE_TARGET.host}: Q35-quick`, "line one", "line two", "[release:run] Q35-quick ok (0 s, 0 receipt(s))"]);
   });
 
   test("every streamed line of a step that runs alongside another carries that step's id", async () => {

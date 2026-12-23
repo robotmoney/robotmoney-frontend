@@ -33,9 +33,10 @@ import { DEFAULT_WATCH_HOURS, SOAK_HOURS, WATCH_SESSIONS, type WatchSessions } f
  * (./stage-target.ts) removes its own checkout on every `down`, and a capture
  * checkout that was the stage checkout vanished with it (the v0.6.0 production
  * preflight's Q09-capture-checkout/P04-capture-checkout failure, 2026-10-08). stage-target never creates or removes
- * this folder.
+ * this folder. Its host is the stage host, which targets/stage.json `host` alone
+ * names (issue 1969).
  */
-export const CAPTURE_CHECKOUT = Object.freeze({ host: "rm-frontend-stage-2", checkout: "/home/stage-server/rm-capture" });
+export const CAPTURE_CHECKOUT = Object.freeze({ host: STAGE_TARGET.host, checkout: "/home/stage-server/rm-capture" });
 
 /** The value a target file carries until the operator fills in the real database. */
 export const CONFIRM_TARGET_PLACEHOLDER = "FILL-ME:host:port/database-from-the-host-env";
@@ -60,6 +61,7 @@ export const BOOT_ENV_KEYS: readonly string[] = Object.freeze([
 ]);
 
 export interface CaptureHost {
+  /** The stage host unless the target's capture block names another. */
   readonly host: string;
   /** HOME on the capture host: its `~/.env` holds `rm_readonly` against production's replica. */
   readonly home: string;
@@ -83,6 +85,8 @@ export interface ReleaseTarget {
   /** HOME on the host for every command. Its `.env` is the target's credential file. */
   readonly home: string;
   readonly instance: string;
+  /** Stage only: the port `--static-port` pins for this instance (scripts/stack/ports.ts staticWebPort). Absent: 48787. */
+  readonly webPort?: number;
   /** The public origin, for the identity check (Q26-verify-version/C14-verify-version). */
   readonly publicOrigin: string;
   /**
@@ -113,7 +117,7 @@ export interface ReleaseTarget {
   readonly bootEnv: Readonly<Record<string, string>>;
 }
 
-const TOP_KEYS = ["release", "rmEnv", "host", "checkout", "home", "instance", "publicOrigin", "watchMinAttendance", "watchHours", "watchSessions", "capture", "confirmTarget", "bootEnv", "$comment"];
+const TOP_KEYS = ["release", "rmEnv", "host", "checkout", "home", "instance", "webPort", "publicOrigin", "watchMinAttendance", "watchHours", "watchSessions", "capture", "confirmTarget", "bootEnv", "$comment"];
 const CAPTURE_KEYS = ["host", "home", "checkout"];
 /**
  * Keys a target once carried and may never carry again: each is a past-upgrade
@@ -162,6 +166,17 @@ export function validateTarget(name: string, raw: unknown): { target: ReleaseTar
   if (rmEnv === "prod" && instance !== undefined && instance !== "rm_prod") errors.push(`${name}: RM_ENV=prod acts on rm_prod only`);
   if (rmEnv === "stage" && instance === "rm_prod") errors.push(`${name}: a stage target never names rm_prod`);
   const publicOrigin = str(raw, "publicOrigin", name, /^https?:\/\/[A-Za-z0-9.:-]+$/);
+  let webPort: number | undefined;
+  if (raw.webPort !== undefined) {
+    const v = raw.webPort;
+    if (rmEnv !== "stage") errors.push(`${name}.webPort is a stage key: every other target serves on 48787`);
+    else if (typeof v !== "number" || !Number.isInteger(v) || v < 1024 || v > 65535) errors.push(`${name}.webPort must be an integer from 1024 to 65535`);
+    else webPort = v;
+  }
+  // A loopback origin is this port, on the host itself and through the control machine's forward (./stage-forward.ts).
+  if (webPort !== undefined && publicOrigin !== undefined && /^https?:\/\/(127\.0\.0\.1|localhost)(:|$)/.test(publicOrigin) && publicOrigin !== `http://127.0.0.1:${webPort}`) {
+    errors.push(`${name}.publicOrigin ${publicOrigin} is on loopback and must be http://127.0.0.1:${webPort}, the target's webPort`);
+  }
   const confirmTarget = str(raw, "confirmTarget", name);
   if (confirmTarget !== undefined && confirmTarget !== CONFIRM_TARGET_PLACEHOLDER && !CONFIRM_TARGET_RE.test(confirmTarget)) {
     errors.push(`${name}.confirmTarget must be host:port/database or the placeholder`);
@@ -171,7 +186,7 @@ export function validateTarget(name: string, raw: unknown): { target: ReleaseTar
   if (!isObj(raw.capture)) errors.push(`${name}.capture must be an object`);
   else {
     unknown(raw.capture, CAPTURE_KEYS, `${name}.capture`);
-    const h = str(raw.capture, "host", `${name}.capture`, HOST_RE);
+    const h = raw.capture.host === undefined ? CAPTURE_CHECKOUT.host : str(raw.capture, "host", `${name}.capture`, HOST_RE);
     const ch = str(raw.capture, "home", `${name}.capture`, ABS_PATH_RE);
     const cc = str(raw.capture, "checkout", `${name}.capture`, ABS_PATH_RE);
     if (h && ch && cc) {
@@ -220,6 +235,7 @@ export function validateTarget(name: string, raw: unknown): { target: ReleaseTar
     target: {
       name, release: release!,
       rmEnv: rmEnv as "stage" | "prod", host: host!, checkout: checkout!, home: home!, instance: instance!,
+      ...(webPort === undefined ? {} : { webPort }),
       publicOrigin: publicOrigin!, watchMinAttendance, watchHours, watchSessions, capture: capture!, confirmTarget: confirmTarget!, bootEnv,
     },
   };

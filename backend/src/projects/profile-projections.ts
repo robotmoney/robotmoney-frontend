@@ -15,7 +15,8 @@
 // this DTO — see contract/src/projects.d.ts's ProjectDetail doc comment for
 // the full rationale (no `wallet_holdings`-equivalent table for Holdings; no
 // buyer/holder column anywhere in this schema for Buyers/Txn).
-import { sql } from "../db/client.ts";
+import { sql, type DbHandle } from "../db/client.ts";
+import { oneAtATime } from "../db/pool-gate.ts";
 import { on, registerQuery } from "../db/registry.ts";
 import type {
   ProjectActivityEntry,
@@ -237,8 +238,8 @@ const detailActivityAgents = registerQuery({
 /** A row whose `chain` column feeds the project's primary chain. */
 type ChainRow = Record<string, unknown> & { chain: string | null };
 
-export async function fetchProjectDetail(slug: string): Promise<ProjectDetail | null> {
-  const [project] = await on(sql, detailProject)`
+export async function fetchProjectDetail(slug: string, db: DbHandle = sql): Promise<ProjectDetail | null> {
+  const [project] = await on(db, detailProject)`
     SELECT id, slug, display_name, logo_url, overview_short, overview_long,
            website_url, twitter_handle, data_coverage_score, is_sticky,
            breadth_score, identity_score, onchain_score, activity_score,
@@ -250,16 +251,16 @@ export async function fetchProjectDetail(slug: string): Promise<ProjectDetail | 
 
   const pid = project.id as string;
 
-  const [agents, coins, wallets, vaults] = await Promise.all([
-    on(sql, detailAgents)`SELECT id, name, protocol_standard, x402_score, x402_txn_count, x402_resources_count,
+  const [agents, coins, wallets, vaults] = await oneAtATime([
+    on(db, detailAgents)`SELECT id, name, protocol_standard, x402_score, x402_txn_count, x402_resources_count,
                x402_volume_usd, productivity_score, is_active
         FROM openclaw_agents WHERE project_id = ${pid} AND is_active = true`,
-    on(sql, detailCoins)<ChainRow>`SELECT id, name, ticker, market_cap, fdv, percent_change_24h, price_usd, volume_24h,
+    on(db, detailCoins)<ChainRow>`SELECT id, name, ticker, market_cap, fdv, percent_change_24h, price_usd, volume_24h,
                liquidity_usd, chain, refreshed_at
         FROM lobster_coins WHERE project_id = ${pid} AND is_active = true`,
-    on(sql, detailWallets)<ChainRow>`SELECT id, label, chain, balance_usd, address, last_tx_at, refreshed_at
+    on(db, detailWallets)<ChainRow>`SELECT id, label, chain, balance_usd, address, last_tx_at, refreshed_at
         FROM tracked_wallets WHERE project_id = ${pid} AND is_active = true`,
-    on(sql, detailVaults)<ChainRow>`SELECT id, name, protocol, chain, strategy_type, tvl_usd, yield_apy, vault_address, refreshed_at
+    on(db, detailVaults)<ChainRow>`SELECT id, name, protocol, chain, strategy_type, tvl_usd, yield_apy, vault_address, refreshed_at
         FROM agent_vaults WHERE project_id = ${pid} AND is_active = true`,
   ]);
 
@@ -270,33 +271,33 @@ export async function fetchProjectDetail(slug: string): Promise<ProjectDetail | 
   const cutoff30 = since(30);
   const cutoff90 = since(90);
 
-  const [revenue90, coinSnaps90, agentSnaps90, walletSnaps90, vaultSnaps90, activityRows] = await Promise.all([
+  const [revenue90, coinSnaps90, agentSnaps90, walletSnaps90, vaultSnaps90, activityRows] = await oneAtATime([
     agentIds.length
-      ? on(sql, detailRevenue)`SELECT agent_id, revenue_usd, revenue_date::text AS revenue_date FROM agent_revenue_daily
-            WHERE agent_id IN ${sql(agentIds)} AND revenue_date >= ${cutoff90} ORDER BY revenue_date ASC`
+      ? on(db, detailRevenue)`SELECT agent_id, revenue_usd, revenue_date::text AS revenue_date FROM agent_revenue_daily
+            WHERE agent_id IN ${db(agentIds)} AND revenue_date >= ${cutoff90} ORDER BY revenue_date ASC`
       : Promise.resolve([] as Record<string, unknown>[]),
     coinIds.length
-      ? on(sql, detailCoinSnapshots)`SELECT coin_id, snapshot_date::text AS snapshot_date, price_usd, market_cap FROM daily_coin_snapshots
-            WHERE coin_id IN ${sql(coinIds)} AND snapshot_date >= ${cutoff90} ORDER BY snapshot_date ASC`
+      ? on(db, detailCoinSnapshots)`SELECT coin_id, snapshot_date::text AS snapshot_date, price_usd, market_cap FROM daily_coin_snapshots
+            WHERE coin_id IN ${db(coinIds)} AND snapshot_date >= ${cutoff90} ORDER BY snapshot_date ASC`
       : Promise.resolve([] as Record<string, unknown>[]),
     agentIds.length
-      ? on(sql, detailAgentSnapshots)`SELECT agent_id, snapshot_date::text AS snapshot_date, productivity_score FROM daily_agent_snapshots
-            WHERE agent_id IN ${sql(agentIds)} AND snapshot_date >= ${cutoff90} ORDER BY snapshot_date ASC`
+      ? on(db, detailAgentSnapshots)`SELECT agent_id, snapshot_date::text AS snapshot_date, productivity_score FROM daily_agent_snapshots
+            WHERE agent_id IN ${db(agentIds)} AND snapshot_date >= ${cutoff90} ORDER BY snapshot_date ASC`
       : Promise.resolve([] as Record<string, unknown>[]),
     walletIds.length
-      ? on(sql, detailWalletSnapshots)`SELECT wallet_id, snapshot_date::text AS snapshot_date, total_balance_usd FROM daily_wallet_snapshots
-            WHERE wallet_id IN ${sql(walletIds)} AND snapshot_date >= ${cutoff90} ORDER BY snapshot_date ASC`
+      ? on(db, detailWalletSnapshots)`SELECT wallet_id, snapshot_date::text AS snapshot_date, total_balance_usd FROM daily_wallet_snapshots
+            WHERE wallet_id IN ${db(walletIds)} AND snapshot_date >= ${cutoff90} ORDER BY snapshot_date ASC`
       : Promise.resolve([] as Record<string, unknown>[]),
     vaultIds.length
-      ? on(sql, detailVaultSnapshots)`SELECT vault_id, snapshot_date::text AS snapshot_date, tvl_usd FROM daily_tvl_snapshots
-            WHERE vault_id IN ${sql(vaultIds)} AND snapshot_date >= ${cutoff90} ORDER BY snapshot_date ASC`
+      ? on(db, detailVaultSnapshots)`SELECT vault_id, snapshot_date::text AS snapshot_date, tvl_usd FROM daily_tvl_snapshots
+            WHERE vault_id IN ${db(vaultIds)} AND snapshot_date >= ${cutoff90} ORDER BY snapshot_date ASC`
       : Promise.resolve([] as Record<string, unknown>[]),
     agentIds.length
-      ? on(sql, detailActivity, detailActivityAgents)`SELECT al.id, al.occurred_at, al.agent_id, al.agent_name, oa.name AS live_agent_name,
+      ? on(db, detailActivity, detailActivityAgents)`SELECT al.id, al.occurred_at, al.agent_id, al.agent_name, oa.name AS live_agent_name,
                    al.action_type, al.status, al.commit_summary
             FROM agent_activity_log al
             LEFT JOIN openclaw_agents oa ON oa.id = al.agent_id
-            WHERE al.agent_id IN ${sql(agentIds)} AND (al.score IS NULL OR al.score <> 0)
+            WHERE al.agent_id IN ${db(agentIds)} AND (al.score IS NULL OR al.score <> 0)
             ORDER BY al.occurred_at DESC
             LIMIT ${ACTIVITY_FETCH_LIMIT}`
       : Promise.resolve([] as Record<string, unknown>[]),

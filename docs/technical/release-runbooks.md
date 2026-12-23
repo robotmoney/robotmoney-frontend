@@ -342,7 +342,9 @@ too. Accepted risk: the checks that overlap Q34a's window add their own api requ
 grades. They are light reads, and Q34a's report lists every route, so their requests are visible.
 
 Checks that need a seated roster and short epochs run on a twin (`--local dump`, spoofed keys,
-`bun run twin:accelerate`, `bun run twin:gate`). **The runner tears stage down after a pass (issue
+`bun run twin:accelerate`, `bun run twin:gate`). The house seats' optional check over three sessions
+runs there too, and no release waits for it: `version-check.ts --twin --credentials <file>` reads the named instance's twin, never `~/.env`
+([house-seats.md](../runbooks/house-seats.md)). **The runner tears stage down after a pass (issue
 1684).** A stage run that ends passed (every step ok, skipped or accepted, including through
 `--accept`) runs `bun scripts/release/stage-target.ts down` on the control machine once, because a
 stage stack spends inference credits, and records `stageDown: {at, exit}` in `run.json`. A failed
@@ -596,6 +598,18 @@ production: a `full` leg publishes sessions and spends inference. A WARN is not 
 distinct error in every log must match a classification in
 `scripts/lib/gate/log-classifications.json` with a written reason. A session that publishes
 `no_consensus` is a warning, never a good session (owner, 2026-10-06).
+
+**Which subjects are graded, and when sessions have stopped (issue 1911).** Both gates read the
+active subjects from `swarm_subjects`, and no active subject at all fails the sessions check.
+`twin:gate` and `prod:gate --mode post-release` need `--min-sessions` good sessions from each active
+subject. An inactive subject has no minimum, but its session in the window still fails when it
+published unjudged, has no receipt, or is stuck past its deadline. `prod:gate` also grades liveness in
+both modes. An active subject is live while it has an open session at most `--stuck-after` minutes
+past its stored deadline. Without one, it fails once it has been idle for longer than its epoch, plus
+its judging duration, plus `--stuck-after`. That is 26.25 h for a 24 h epoch with 900 s of judging.
+Idle time runs from the last publish, however old. A baseline measures it from the stack's start when
+that is later. `--liveness-hours N` replaces the derived limit, and has no default. `twin:gate` has no
+liveness limit.
 
 **CoinGecko 429s (issue 1664).** Stage and CI hold no CoinGecko key and read the keyless hosts, so a
 `429 Too Many Requests` for `api.geckoterminal.com` or `api.coingecko.com` is `external`
@@ -1064,7 +1078,7 @@ platform release builds. The steps run in order:
   the control machine: the same command W10 runs on production. Nothing is cloned, installed or
   built on the stage host.
 - **W06-stage-check.** W11's live check, all of it, against the stage origin
-  (`https://stage.robotmoney-labs.dev`). It reads, as the kitchen sink's product checks do; it
+  (`publicOrigin` in `targets/stage.json`). It reads, as the kitchen sink's product checks do; it
   writes nothing to stage. On a pass the runner records it for the release commit and the bundle's
   sha256 digest (`<tag>-stage-pass.json` in its work directory) and tears the stage target down
   (`stage-target.ts down`), as the kitchen sink does after a pass. On a failure nothing has reached

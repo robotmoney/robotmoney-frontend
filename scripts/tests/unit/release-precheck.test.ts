@@ -17,11 +17,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadReleaseRunbook } from "../../release/runbook.ts";
+import { STAGE_TARGET } from "../../release/stage-target-lib.ts";
 import { parsePrecheckArgs, runPrecheck, selectPrecheckSteps, type PrecheckDeps, type PrecheckReport } from "../../release/precheck.ts";
 
 const RELEASE = "v0.0.1";
 const COMMIT = "a".repeat(40);
-const STAGE_HOST = "rm-frontend-stage-2";
+const STAGE_HOST = STAGE_TARGET.host;
 
 const step = (id: string, host: "target" | "control", extra = "") => `
   - id: "${id}"

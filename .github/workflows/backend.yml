@@ -122,12 +122,20 @@ jobs:
               # there alone must run the backend suite.
               - 'scripts/ops/**'
               - 'scripts/release/**'
+              # gate-convening-subjects.test.ts runs the gates' subject query (issue 1911).
+              - 'scripts/lib/gate/subjects.ts'
               # The suite's preload starts the test run scope (issue 1868).
               - 'scripts/tests/support/run-scope.ts'
               - 'scripts/lib/smoke-reap.ts'
               # Same-tree reuse (part 8): the proof action and its decision.
               - '.github/actions/tree-proof/**'
               - 'scripts/ci/tree-proof.ts'
+              # gate-source-fetches.test.ts runs the gates' ledger query and reads the rules (issue 1907).
+              - 'scripts/lib/gate/log-inventory.ts'
+              - 'scripts/lib/gate/log-classifications.json'
+              # swarm-house-take.test.ts runs the participant's own final gate, and house-seat-end-to-end.test.ts its stub judge's reads (issue 1974).
+              - 'scripts/agent/participant/**'
+              - 'scripts/tests/support/judge-reads.ts'
 
   # ── sharded (docs/plans/ci-reduction-engineering.md, part 7) ──────────────
   # The part 6 pattern: backend-setup runs the one-off steps once,

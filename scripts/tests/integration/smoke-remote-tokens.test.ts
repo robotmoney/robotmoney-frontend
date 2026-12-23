@@ -36,7 +36,10 @@ beforeAll(async () => {
   db = await startRemoteDb("remote_tokens");
 }, 180_000);
 
-afterAll(() => db?.close());
+// close() is a synchronous `docker rm -f -v` of the database container and its
+// volume. On a CI runner that alone takes about 4 s, so bun's default 5 s hook
+// budget killed it ("killed 1 dangling process") and failed the file.
+afterAll(() => db?.close(), 60_000);
 
 describe("a remote rehearsal boot with no token files refuses and mints nothing (criterion 43)", () => {
   test("refuses before any write, naming the provisioning command; no journal record, no file, no automation_tokens row", async () => {

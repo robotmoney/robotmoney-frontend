@@ -9,6 +9,7 @@
 //     receipt, is a platform failure and always fails.
 
 import { describeLastStop, type ContainerState } from "./io.ts";
+import type { ConveningSubject } from "./subjects.ts";
 
 export type CheckStatus = "PASS" | "FAIL" | "WARN";
 export interface CheckRecord { id: string; title: string; status: CheckStatus; detail: string[] }
@@ -36,6 +37,8 @@ export interface SessionRow {
   judged: boolean;
   /** A consensus receipt exists. */
   receipt: boolean;
+  /** The newest `consensus_receipt_refused` audit for a receiptless session: "<reason>: <first detail>" (issue 1885). */
+  receiptRefusal?: string | null;
   /** Finalize held the session below its minimum (issue 1805): no swarm average, no receipt owed. */
   held?: boolean;
 }
@@ -50,11 +53,14 @@ export interface SessionGradeOptions {
   minAttendance: number;
   /** Minutes a session may stay open past its own deadline (see SessionRow.overdueMin). */
   stuckAfterMin: number;
-  /** FAIL when nothing has published for this many hours. Omit to skip. */
-  livenessHours?: number;
+  /** Grade that each active subject still convenes. Omit to skip (twin:gate). */
+  liveness?: {
+    /** Replaces each subject's derived limit (its epoch, plus its judging duration, plus stuckAfterMin). */
+    limitHours?: number;
+    /** Baseline: the stack's earliest container start; idle time runs from the later of this and the last publish. */
+    sinceMs?: number;
+  };
   nowMs: number;
-  /** Baseline: the stack's earliest container start; idle time runs from the later of this and the last publish. */
-  livenessSinceMs?: number;
 }
 
 /** PURE. The earliest container start of the stack under grade, in ms; undefined when none is readable. */
@@ -87,21 +93,27 @@ export interface SessionVerdict {
  *    (stage practice run 2026-10-14);
  *  - a session under the attendance bar is a WARNING, not a failure: a take that
  *    timed out or was rejected is a model outcome;
- *  - a subject needs `minSessions` good (judged, receipted, attended) sessions,
- *    or `totalSessions` good sessions across all subjects;
- *  - with `livenessHours`, nothing published for that long FAILS, measured from the later of the
- *    last publish and `livenessSinceMs` (a restored dump's last session ages with the dump).
+ *  - `subjects` are the ACTIVE subjects, and none at all FAILS. An inactive
+ *    subject's session is graded by every rule above but it has no minimum;
+ *  - an active subject needs `minSessions` good (judged, receipted, attended)
+ *    sessions, or the window `totalSessions` good sessions across all subjects;
+ *  - with `liveness`, an active subject is live while it has an open session at
+ *    most `stuckAfterMin` past its stored deadline (a first epoch can run longer
+ *    than one epoch). Without one it FAILS once it has been idle for longer than
+ *    its own epoch, judging duration and `stuckAfterMin` together, or
+ *    `limitHours` when given. Idle time runs from the later of its last publish
+ *    and `sinceMs` (a restored dump's last session ages with the dump).
  */
 export function evaluateSessions(
   rows: readonly SessionRow[],
-  subjects: readonly string[],
+  subjects: readonly ConveningSubject[],
   activeAnalysts: number,
   opts: SessionGradeOptions,
 ): SessionVerdict {
   const failures: string[] = [];
   const warnings: string[] = [];
   const need = Math.max(1, Math.ceil(activeAnalysts * opts.minAttendance));
-  const goodBySubject = new Map(subjects.map((s) => [s, 0]));
+  const goodBySubject = new Map(subjects.map((s) => [s.id, 0]));
   for (const r of rows) {
     if (r.state === "published") {
       if (r.outcome === "no_consensus") {
@@ -111,7 +123,10 @@ export function evaluateSessions(
       } else {
         if (r.outcome !== "judged") failures.push(`session ${r.id} (${r.subject}) published unjudged (judging outcome '${r.outcome ?? "none"}')`);
         if (!r.judged) failures.push(`session ${r.id} (${r.subject}) published without a judged model/enforce answer (applied or drawn)`);
-        if (!r.receipt) failures.push(`session ${r.id} (${r.subject}) published without a consensus receipt`);
+        if (!r.receipt) {
+          const refused = r.receiptRefusal ? ` (refused: ${r.receiptRefusal})` : "";
+          failures.push(`session ${r.id} (${r.subject}) published without a consensus receipt${refused}`);
+        }
       }
       if (r.takes < need) warnings.push(`session ${r.id} (${r.subject}) published with ${r.takes} take(s), under ${need} of ${activeAnalysts} active`);
       if (r.outcome === "judged" && r.judged && r.receipt && r.takes >= need) goodBySubject.set(r.subject, (goodBySubject.get(r.subject) ?? 0) + 1);
@@ -125,20 +140,28 @@ export function evaluateSessions(
       }
     }
   }
+  if (subjects.length === 0) failures.push("no active subject in swarm_subjects: no session can convene");
   if (opts.totalSessions !== undefined) {
     const n = [...goodBySubject.values()].reduce((a, b) => a + b, 0);
     if (n < opts.totalSessions) failures.push(`${n} published, judged, attended session(s) in the window; need ${opts.totalSessions}`);
   } else {
-    for (const [subject, n] of goodBySubject) {
-      if (n < opts.minSessions) failures.push(`subject ${subject}: ${n} published, judged, attended session(s) in the window; need ${opts.minSessions}`);
+    for (const { id } of subjects) {
+      const n = goodBySubject.get(id) ?? 0;
+      if (n < opts.minSessions) failures.push(`subject ${id}: ${n} published, judged, attended session(s) in the window; need ${opts.minSessions}`);
     }
   }
-  if (opts.livenessHours !== undefined) {
-    const last = rows.reduce((m, r) => Math.max(m, r.state === "published" ? (r.publishedAtMs ?? 0) : 0), 0);
-    const from = Math.max(last, opts.livenessSinceMs ?? 0);
-    const idleH = from ? (opts.nowMs - from) / 3_600_000 : Infinity;
-    if (idleH > opts.livenessHours) {
-      failures.push(`no session has published for ${Number.isFinite(idleH) ? `${idleH.toFixed(1)} h` : "the whole window"} (limit ${opts.livenessHours} h): sessions have stopped`);
+  if (opts.liveness) {
+    for (const s of subjects) {
+      const onSchedule = rows.some((r) => r.subject === s.id && r.state !== "published" && r.state !== "cancelled"
+        && r.overdueMin != null && r.overdueMin <= opts.stuckAfterMin);
+      if (onSchedule) continue;
+      const limitH = opts.liveness.limitHours ?? (s.epochSeconds + s.judgingSeconds) / 3600 + opts.stuckAfterMin / 60;
+      const from = Math.max(s.lastPublishedAtMs ?? 0, opts.liveness.sinceMs ?? 0);
+      const idleH = from ? (opts.nowMs - from) / 3_600_000 : Infinity;
+      if (idleH > limitH) {
+        const idle = Number.isFinite(idleH) ? `idle for ${idleH.toFixed(1)} h` : "has never published";
+        failures.push(`subject ${s.id}: ${idle} (limit ${Number(limitH.toFixed(2))} h) with no open session on schedule: its sessions have stopped`);
+      }
     }
   }
   return { failures, warnings, goodBySubject };

@@ -623,9 +623,16 @@ describe("onboarding eval infra rails (Docker, no inference)", () => {
           // POST response's `verified` flag: session projection re-verifies the
           // stored payload/signature, and the public receipt exposes the exact
           // active-key fingerprint used for that verification.
-          const sessionRes = await fetch(
-            `${stack!.backendUrl}${routePath(ROUTES.swarm.session, { date, subject: subjectId })}`,
-          );
+          // The session is still collecting, so an anonymous read names the
+          // take sealed and only the author's own bearer reads it in full
+          // (issue 1921).
+          const sessionPath = routePath(ROUTES.swarm.session, { date, subject: subjectId });
+          const authorRead = { headers: { Authorization: `Bearer ${claimed.token}` } };
+          const anonymousSession = await (await fetch(`${stack!.backendUrl}${sessionPath}`)).json();
+          const sealedTake = anonymousSession.takes.find((candidate: { memberId?: string }) => candidate.memberId === memberId);
+          expect(sealedTake).toMatchObject({ memberId, sealed: true });
+          expect(sealedTake.stance).toBeUndefined();
+          const sessionRes = await fetch(`${stack!.backendUrl}${sessionPath}`, authorRead);
           expect(sessionRes.status).toBe(200);
           const session = await sessionRes.json();
           const take = session.takes.find((candidate: { memberId?: string }) => candidate.memberId === memberId);
@@ -650,6 +657,7 @@ describe("onboarding eval infra rails (Docker, no inference)", () => {
 
           const receiptRes = await fetch(
             `${stack!.backendUrl}${routePath(ROUTES.swarm.take, { id: take.id })}`,
+            authorRead,
           );
           expect(receiptRes.status).toBe(200);
           const receipt = await receiptRes.json();

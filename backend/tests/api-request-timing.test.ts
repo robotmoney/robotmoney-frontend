@@ -147,3 +147,28 @@ test("a db_saturated log names the gate that refused: a pool, or a pipeline toke
   const src = readFileSync(join(import.meta.dir, "../src/api/index.ts"), "utf8");
   expect(src).toContain("console.error(dbFailureLogPrefix(failure.status, pathname, err), err);");
 });
+
+test("a pool holder is named by its route pattern from ROUTES, never by its own path (issue 1907)", async () => {
+  const named = async (pathname: string) => {
+    const gate = createPoolGate("request", 1, 0);
+    let refusal = "";
+    await withRequestTiming(get(pathname), pathname, async () => {
+      const release = await gate.acquire();
+      refusal = dbFailureLogPrefix(503, "/api/swarm/brief", await gate.acquire().then(() => null, (err: unknown) => err));
+      release();
+      return new Response("ok");
+    });
+    return /held by (.*) x1;$/.exec(refusal)?.[1];
+  };
+  for (const [pathname, route] of [
+    ["/api/dashboards/list2", "/api/dashboards/list2"],
+    ["/api/projects/robot-money", "/api/projects/:slug"],
+    ["/api/projects/a;b x1; c", "/api/projects/:slug"],
+    ["/api/projects/a%3Bb", "/api/projects/:slug"],
+    ["/api/projects/admin/robot-money", "/api/projects/admin/:slug"],
+    ["/api/swarm/sessions/2026-09-28/woon", "/api/swarm/sessions/:date/:subject"],
+    ["/api/swarm/sessions/0b0e/judgements", "/api/swarm/sessions/:id/judgements"],
+    ["/api/projects/a/b/c", "other"],
+    ["/nothing-here", "other"],
+  ]) expect([pathname, await named(pathname!)]).toEqual([pathname, route]);
+});

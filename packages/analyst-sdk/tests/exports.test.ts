@@ -400,7 +400,7 @@ describe("package entry exports the multi-portfolio building blocks (issue 1766)
   test("every new function and constant is on the package entry", () => {
     for (const name of [
       "dailyCashRate", "latestStoredSeries", "sampleEquityCurve", "evaluateEquityCurve", "monthsBefore", "assetClassReturns", "weightingRuleSchedule",
-      "labelScaledTargets", "computePortfolioWeighting", "labelStrategyCurves", "equityCurveViolations", "crossCurveViolations", "weightingRuleViolations",
+      "labelScaledTargets", "computePortfolioWeighting", "solveOptimizer", "solveNaive", "solveInverseVol", "solveEqualRisk", "solveRiskBudget", "solveMinVariance", "solveMarkowitz", "solveInputOf", "optimizerMix", "labelStrategyCurves", "equityCurveViolations", "crossCurveViolations", "weightingRuleViolations",
     ] as const) {
       expect(typeof sdk[name]).toBe("function");
     }

@@ -15,7 +15,8 @@
 // container log (participants included: a participant is a standing container).
 // No SMOKE_PROJECT, no --db, no host driver, no Docker socket, no admin token.
 //
-//   1. sessions     Every SMOKE_SUBJECTS subject has at least --min-sessions
+//   1. sessions     Every active subject (swarm_subjects.status) has at least
+//                   --min-sessions
 //                   sessions that published after the boot started (T0) with
 //                   judging outcome `judged`, an applied model/enforce
 //                   judgement, a consensus receipt and enough takes. A session
@@ -23,7 +24,9 @@
 //                   `no_consensus` is an acceptable outcome (a warning, never
 //                   counted as good). A session open more than
 //                   --stuck-after minutes past its own deadline (window close,
-//                   or judging deadline) is stuck.
+//                   or judging deadline) is stuck. An inactive subject has no
+//                   minimum; its sessions are graded all the same. No active
+//                   subject at all FAILS.
 //   2. participants At least one judge and one agent participant container is
 //                   running and has never restarted.
 //   3. judge        swarm_judge_config is `enforce`.
@@ -46,11 +49,12 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SMOKE_SUBJECTS } from "./lib/smoke-mode.ts";
 import { classify, inventory, inventoryVerdict, renderInventory, validateRules, type ClassifiedGroup, type RawLine } from "./lib/gate/log-inventory.ts";
+import { readSourceFetches, type SourceFetchRow } from "./lib/gate/log-inventory.ts";
 import { containerLogs, dbQuery, projectContainers, sh, type ContainerState } from "./lib/gate/io.ts";
 import { DEFAULT_STUCK_AFTER_MIN, evaluateContainers, evaluateJudgeConfig, evaluateParticipants, evaluateSessions, type CheckRecord, type SessionRow } from "./lib/gate/grade.ts";
 import { resolveGateStack } from "./lib/gate/stack.ts";
+import { CONVENING_SUBJECTS_SQL, toConveningSubject, type ConveningSubjectRaw } from "./lib/gate/subjects.ts";
 
 export type { CheckRecord, SessionRow } from "./lib/gate/grade.ts";
 export { evaluateSessions } from "./lib/gate/grade.ts";
@@ -209,6 +213,18 @@ export const JUDGED_COLUMN_SQL =
   "                      AND (j.applied OR j.id = (s.swarm_recommendation->'judge'->>'judgement_id')::bigint)) AS judged";
 
 /**
+ * Why a published session has no receipt: the newest `consensus_receipt_refused`
+ * audit row since it published, as "<reason>: <first detail>" (issue 1885).
+ * Read only when the receipt is missing, so the audit scan runs for those
+ * sessions alone. Both gates select it.
+ */
+export const RECEIPT_REFUSAL_COLUMN_SQL =
+  "CASE WHEN s.published_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM swarm_consensus_receipts r WHERE r.session_id = s.id) THEN\n" +
+  "              (SELECT concat_ws(': ', a.scope->>'reason', a.scope->'details'->>0) FROM audit_log a\n" +
+  "                WHERE a.action = 'consensus_receipt_refused' AND a.at >= s.published_at AND a.scope->>'sessionId' = s.id::text\n" +
+  "                ORDER BY a.id DESC LIMIT 1) END AS receipt_refusal";
+
+/**
  * The sessions a twin boot is graded on, as one SELECT through the api
  * container. A session is admitted by what THIS boot did to it: it convened
  * after T0, it published after T0 (an adopted session the boot closed), or it
@@ -224,6 +240,7 @@ export function sessionsQuery(t0: string): string {
             (SELECT count(DISTINCT r.member_id) FROM swarm_recommendations r WHERE r.session_id = s.id)::text AS takes,
             ${JUDGED_COLUMN_SQL},
             EXISTS (SELECT 1 FROM swarm_consensus_receipts r WHERE r.session_id = s.id) AS receipt,
+            ${RECEIPT_REFUSAL_COLUMN_SQL},
             (s.swarm_recommendation -> 'held') IS NOT NULL AS held
        FROM swarm_sessions s
       WHERE s.convened_at >= '${t0}'::timestamptz
@@ -232,7 +249,7 @@ export function sessionsQuery(t0: string): string {
       ORDER BY s.convened_at`;
 }
 
-interface SessionRaw { id: string; subject: string; state: string; outcome: string | null; age: string; overdue?: string | null; pub: string | null; takes: string; judged: boolean; receipt: boolean; held?: boolean }
+interface SessionRaw { id: string; subject: string; state: string; outcome: string | null; age: string; overdue?: string | null; pub: string | null; takes: string; judged: boolean; receipt: boolean; receipt_refusal?: string | null; held?: boolean }
 
 /** PURE. A database row as a SessionRow. */
 export function toSessionRow(r: SessionRaw): SessionRow {
@@ -240,6 +257,7 @@ export function toSessionRow(r: SessionRaw): SessionRow {
     id: r.id, subject: r.subject, state: r.state, outcome: r.outcome, ageMin: Number(r.age),
     overdueMin: r.overdue == null ? null : Number(r.overdue),
     publishedAtMs: r.pub ? Number(r.pub) : null, takes: Number(r.takes), judged: r.judged, receipt: r.receipt,
+    ...(r.receipt_refusal ? { receiptRefusal: r.receipt_refusal } : {}),
     ...(r.held ? { held: true } : {}),
   };
 }
@@ -368,7 +386,7 @@ async function main(): Promise<number> {
   const t0 = parsed.since ?? new Date(sh(["docker", "inspect", stack.api, "--format", "{{.State.StartedAt}}"]).out.trim()).toISOString();
   log(`instance ${stack.instance}, project ${stack.project}, T0 ${t0}`);
 
-  const subjects = SMOKE_SUBJECTS.map((s) => s.id);
+  const subjects = dbQuery<ConveningSubjectRaw>(stack.api, CONVENING_SUBJECTS_SQL).map(toConveningSubject);
   const gradeOpts = (nowMs: number) => ({ ...parsed, nowMs });
   const active = Number(dbQuery<{ n: string }>(stack.api, "SELECT count(*)::text AS n FROM swarm_members WHERE status = 'active' AND role = 'member'")[0]?.n ?? 0);
   const readRows = () => dbQuery<SessionRaw>(stack.api, sessionsQuery(t0)).map(toSessionRow);
@@ -386,7 +404,7 @@ async function main(): Promise<number> {
   const add = (id: string, title: string, failures: string[], detail: string[], warn = false) =>
     checks.push({ id, title, status: failures.length ? "FAIL" : warn ? "WARN" : "PASS", detail: [...failures, ...detail] });
 
-  add("sessions", "Every subject published a judged, attended session after T0", verdict.failures,
+  add("sessions", "Every active subject published a judged, attended session after T0", verdict.failures,
     [...verdict.warnings, `${[...verdict.goodBySubject].map(([s, n]) => `${s}: ${n} good`).join("; ")}`, `active analysts ${active}`], verdict.warnings.length > 0);
 
   const containers = projectContainers(stack.project);
@@ -418,7 +436,8 @@ async function main(): Promise<number> {
   const logScans: LogScan[] = sources.map(({ source, lines }) => scanLog(source, lines.map((l) => l.text), parsed.waive));
   const rules = validateRules(JSON.parse(readFileSync(CLASSIFICATIONS_PATH, "utf8")));
   const classified = classify(sources.flatMap(({ source, lines }) => inventory(source, lines)), rules);
-  const inv = inventoryVerdict(classified, "post-release", parsed.release);
+  const inv = inventoryVerdict(classified, "post-release", parsed.release,
+    readSourceFetches(classified, (q) => dbQuery<SourceFetchRow>(stack.api, q)));
   add("inventory", "Every distinct error in every log is classified (default deny), and no known issue this release fixes is still present",
     inv.failures,
     [`${classified.length} distinct message(s) across ${sources.length} source(s); ${inv.unclassifiedErrors} unclassified error(s)`,
@@ -462,7 +481,7 @@ async function main(): Promise<number> {
     console.error(`[${NAME}] FAIL — ${failed.length} check(s) failed. This rehearsal does NOT support the release.`);
     return 1;
   }
-  log("PASS — every subject closed a judged session this boot, no job died, no container restarted, no unclassified error.");
+  log("PASS — every active subject closed a judged session this boot, no job died, no container restarted, no unclassified error.");
   return 0;
 }
 

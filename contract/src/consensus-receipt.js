@@ -36,10 +36,23 @@
 // catch, so a supplied spec missing a field is refused instead.
 
 /** The one domain prefix schema 1.0 hashes under. */
+import { CONSENSUS_RULE_PLAIN, CONSENSUS_RULE_WEIGHTED, SCORE_SCALE, computeWeightedConsensus, takeWeightE8 } from "./weighted-consensus.js";
+
 export const RECEIPT_DOMAIN_SEPARATOR = "robotmoney:consensus-receipt:v1\n";
 
 /** The one schema version these rules implement — see the version check below. */
 export const RECEIPT_SCHEMA_VERSION = "1.0";
+
+/**
+ * Schema 1.1 (issue 1839, decision D104): 1.0 plus the reputation-weighted
+ * result. A 1.1 receipt adds `consensus_rule`, `no_portfolio`, the optional
+ * `plain_mean` and `scoring` (one entry per on-time judge: each take's score,
+ * the pair's reputation before the session and the take's weight, and the
+ * judge's portfolio). Its `weights` is the session's published result. Every
+ * 1.0 receipt keeps its bytes and its rules: a verifier picks the rules by the
+ * receipt's own version.
+ */
+export const RECEIPT_SCHEMA_VERSION_1_1 = "1.1";
 
 /** The canonical bytes end with a newline. */
 export const RECEIPT_TRAILING_NEWLINE = true;
@@ -90,6 +103,25 @@ const PINNED_SPEC = Object.freeze({
   canonical_bucket_order: RECEIPT_CANONICAL_BUCKET_ORDER,
   nested_field_order: Object.freeze({ stances: RECEIPT_STANCE_KEYS }),
 });
+
+// THE 1.1 PIN: the same separator, newline and orders; only the version moves.
+// Chosen when no spec is supplied and the receipt itself declares 1.1, which is
+// version_policy#selection: the receipt's own version, never "latest".
+const PINNED_SPEC_1_1 = Object.freeze({ ...PINNED_SPEC, schema_version: RECEIPT_SCHEMA_VERSION_1_1 });
+
+/** The pin for a receipt's own declared version, when the caller supplies no spec. */
+function pinFor(receipt, spec) {
+  if (spec !== undefined) return spec;
+  return receipt?.schema_version === RECEIPT_SCHEMA_VERSION_1_1 ? PINNED_SPEC_1_1 : undefined;
+}
+
+/** A bps vector, field by field, for the canonical bytes. */
+function bpsVector(vector, path) {
+  return vector.map((item, i) => ({
+    bucket: required(item, "bucket", `${path}/${i}/bucket`),
+    weight_bps: required(item, "weight_bps", `${path}/${i}/weight_bps`),
+  }));
+}
 
 /**
  * Ascending by Unicode code point — which is byte-for-byte the order UTF-8
@@ -213,7 +245,7 @@ export function canonicalizeReceipt(receipt, spec) {
   // SPEC FIRST, BEFORE THE RECEIPT IS EVEN READ. All three fields are pulled
   // here rather than at their use sites so a partial spec is refused before any
   // byte is shaped, and named by the first key it is missing.
-  const s = resolveSpec(spec, "canonicalizeReceipt");
+  const s = resolveSpec(pinFor(receipt, spec), "canonicalizeReceipt");
   const pinnedVersion = requiredSpecField(s, "schema_version", "canonicalizeReceipt");
   const domainSeparator = requiredSpecField(s, "domain_separator", "canonicalizeReceipt");
   const trailingNewline = requiredSpecField(s, "trailing_newline", "canonicalizeReceipt");
@@ -313,10 +345,31 @@ export function canonicalizeReceipt(receipt, spec) {
     })),
   };
   if (receipt.weights != null) {
-    ordered.weights = receipt.weights.map((item, i) => ({
-      bucket: required(item, "bucket", `/weights/${i}/bucket`),
-      weight_bps: required(item, "weight_bps", `/weights/${i}/weight_bps`),
-    }));
+    ordered.weights = bpsVector(receipt.weights, "/weights");
+  }
+  // ── 1.1: THE WEIGHTED RESULT AND EVERY NUMBER IT IS COMPUTED FROM ────────
+  // Appended after every 1.0 field, so the 1.0 prefix of the object is
+  // unchanged in shape. Scores, reputations and take weights are integers in
+  // units of 1e-8; portfolios and the plain mean are bps vectors.
+  if (schemaVersion === RECEIPT_SCHEMA_VERSION_1_1) {
+    ordered.consensus_rule = required(receipt, "consensus_rule", "/consensus_rule");
+    ordered.no_portfolio = required(receipt, "no_portfolio", "/no_portfolio");
+    if (receipt.plain_mean != null) ordered.plain_mean = bpsVector(receipt.plain_mean, "/plain_mean");
+    ordered.scoring = required(receipt, "scoring", "/scoring").map((j, i) => {
+      const entry = {
+        judgement_id: required(j, "judgement_id", `/scoring/${i}/judgement_id`),
+        member_id: required(j, "member_id", `/scoring/${i}/member_id`),
+        scored: required(j, "scored", `/scoring/${i}/scored`),
+        takes: required(j, "takes", `/scoring/${i}/takes`).map((t, k) => ({
+          member_id: required(t, "member_id", `/scoring/${i}/takes/${k}/member_id`),
+          confidence_e8: required(t, "confidence_e8", `/scoring/${i}/takes/${k}/confidence_e8`),
+          reputation_before_e8: required(t, "reputation_before_e8", `/scoring/${i}/takes/${k}/reputation_before_e8`),
+          take_weight_e8: required(t, "take_weight_e8", `/scoring/${i}/takes/${k}/take_weight_e8`),
+        })),
+      };
+      if (j.portfolio_bps != null) entry.portfolio_bps = bpsVector(j.portfolio_bps, `/scoring/${i}/portfolio_bps`);
+      return entry;
+    });
   }
   assertIntegers(ordered, "");
   // JSON.stringify's escaping IS the normative rule, stated independently of it
@@ -770,7 +823,8 @@ export function receiptSemanticErrors(receipt, spec, options) {
   // same reason: `canonical_bucket_order` is only consulted for a receipt that
   // carries `weights`, so reading it at its use site would let a partial spec
   // pass unnoticed for every receipt that omits them.
-  const s = resolveSpec(spec, "receiptSemanticErrors");
+  const s = resolveSpec(pinFor(receipt, spec), "receiptSemanticErrors");
+  const v11 = receipt.schema_version === RECEIPT_SCHEMA_VERSION_1_1;
   // With `options.frameworkAsOf` the list is the one the receipt's own session
   // asOf selects (issue 1496); without it, the spec's list decides as before.
   const specOrder = requiredSpecField(s, "canonical_bucket_order", "receiptSemanticErrors");
@@ -796,8 +850,23 @@ export function receiptSemanticErrors(receipt, spec, options) {
   if (rs.take_count !== q.submitted) errors.push("release_safety: take_count !== quorum.submitted");
   const thin = rs.take_count < rs.min_takes;
   if (rs.thinly_supported !== thin) errors.push("release_safety: thinly_supported !== (take_count < min_takes)");
-  const release = thin || rs.concerns.length > 0 ? "hold" : "safe";
-  if (rs.release !== release) errors.push("release_safety: release is not recomputable from thin support and concerns");
+  if (v11) {
+    // D101 UNDER 1.1: `release` is the drawn judge's advice. Only the program's
+    // overrides are recomputable: a thin session, or one with no judge
+    // portfolio, is a hold. A drawn `safe` beside a concern is the advice as
+    // given, and verifies. (1.0 follows D101 too, below; issue 1885.)
+    if ((thin || receipt.no_portfolio === true) && rs.release !== "hold") {
+      errors.push("release_safety: a thin session or one with no judge portfolio must be a hold");
+    }
+  } else if (thin && rs.release !== "hold") {
+    // D101 UNDER 1.0 (issue 1885): the backend still emits 1.0 when no judge
+    // scored, so the old rule (any concern forces `hold`) refused a valid drawn
+    // `safe` beside a concern and left a judged session with no receipt. Only
+    // thin support is a program override here; 1.0 carries no `no_portfolio`.
+    // The shared canonicalization fixture still words the old rule: its bytes
+    // change only by re-vendoring from robotmoney-core (core issue 2084).
+    errors.push("release_safety: a thin session must be a hold");
+  }
 
   for (const d of receipt.judge.disagreements) {
     for (const p of d.positions) {
@@ -905,7 +974,11 @@ export function receiptSemanticErrors(receipt, spec, options) {
     }
   }
 
-  if (receipt.weights != null) {
+  if (v11) errors.push(...weightedSemanticErrors(receipt, allParsed ? submissions : null, memberIds, bucketOrder));
+
+  // Under 1.1's weighted rule `weights` is the weighted result, recomputed in
+  // weightedSemanticErrors; the plain mean check below is the plain rule's.
+  if (receipt.weights != null && !(v11 && receipt.consensus_rule === CONSENSUS_RULE_WEIGHTED)) {
     const buckets = receipt.weights.map((w) => w.bucket);
     if (buckets.join(",") !== bucketOrder.join(",")) errors.push("weights: not in canonical bucket order");
     const sum = receipt.weights.reduce((acc, w) => acc + w.weight_bps, 0);
@@ -950,6 +1023,113 @@ export function receiptSemanticErrors(receipt, spec, options) {
         }
       }
     }
+  }
+  return errors;
+}
+
+// ── Schema 1.1: the weighted result, RECOMPUTED (issue 1839, D104) ──────────
+
+/** Shares to bps over `bucketOrder`, or a reason when they cannot be carried. */
+function sharesBps(shares, bucketOrder) {
+  try {
+    return { bps: bucketSharesToBps(new Map(shares.map((e) => [e.bucket, e.weight])), bucketOrder) };
+  } catch (e) {
+    return { reason: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+const sameBps = (a, b) =>
+  Array.isArray(a) && Array.isArray(b) && a.length === b.length &&
+  a.every((e, i) => e?.bucket === b[i].bucket && e?.weight_bps === b[i].weight_bps);
+
+/**
+ * Every 1.1 invariant a stranger can recompute from the receipt alone. The
+ * reputation before is STATED (it folds the whole published history); each
+ * take weight is recomputed from it and the score, each portfolio from the
+ * take weights and the embedded signed vectors, and the result from the
+ * portfolios, with the one shared reference computeWeightedConsensus.
+ */
+function weightedSemanticErrors(receipt, submissions, memberIds, bucketOrder) {
+  const errors = [];
+  const rule = receipt.consensus_rule;
+  if (rule !== CONSENSUS_RULE_WEIGHTED && rule !== CONSENSUS_RULE_PLAIN) {
+    errors.push(`consensus_rule: "${String(rule)}" is not a published rule`);
+    return errors;
+  }
+  const scoring = Array.isArray(receipt.scoring) ? receipt.scoring : [];
+  const ids = scoring.map((j) => j.judgement_id);
+  if (ids.some((id, i) => i > 0 && !(id > ids[i - 1]))) errors.push("scoring: not sorted by judgement_id ascending, or a judgement twice");
+  const sortedMembers = [...memberIds].sort(compareCodePoints);
+  for (const [i, j] of scoring.entries()) {
+    if (!j.scored) {
+      if (j.takes.length > 0 || j.portfolio_bps != null) errors.push(`scoring/${i}: a judge with no scores carries take weights or a portfolio`);
+      continue;
+    }
+    if (j.takes.map((t) => t.member_id).join(" ") !== sortedMembers.join(" ")) {
+      errors.push(`scoring/${i}: the scored takes are not exactly the receipt's final takes, in member_id order`);
+    }
+    for (const [k, t] of j.takes.entries()) {
+      for (const key of ["confidence_e8", "reputation_before_e8", "take_weight_e8"]) {
+        if (!Number.isInteger(t[key]) || t[key] < 0 || t[key] > SCORE_SCALE) errors.push(`scoring/${i}/takes/${k}: ${key} is not an integer in 0..${SCORE_SCALE}`);
+      }
+      if (t.take_weight_e8 !== takeWeightE8(t.confidence_e8, t.reputation_before_e8)) {
+        errors.push(`scoring/${i}/takes/${k}: take_weight_e8 is ${t.take_weight_e8}, but min(c, (c + r) / 2) is ${takeWeightE8(t.confidence_e8, t.reputation_before_e8)}`);
+      }
+    }
+  }
+  const anyScored = scoring.some((j) => j.scored);
+  if (rule === CONSENSUS_RULE_PLAIN) {
+    if (anyScored) errors.push("consensus_rule: plain-mean-v1 with a scoring judge");
+    if (receipt.no_portfolio) errors.push("no_portfolio: true under plain-mean-v1");
+  } else if (!anyScored) {
+    errors.push("consensus_rule: reputation-weighted-v1 with no scoring judge");
+  }
+  if (submissions === null) return errors;
+  const vectors = submissions.map((p) => normalizedSubmissionWeights(p.weights)).filter((v) => v !== null);
+
+  if (receipt.plain_mean != null) {
+    let expected = null;
+    try { expected = vectors.length ? meanWeightsBps(vectors, bucketOrder) : null; } catch { expected = null; }
+    if (!sameBps(receipt.plain_mean, expected)) errors.push("plain_mean: is not the mean of the embedded submissions");
+  }
+  if (rule !== CONSENSUS_RULE_WEIGHTED || errors.length > 0) return errors;
+
+  // Recompute with the receipt's own stated numbers.
+  const repOf = new Map();
+  for (const j of scoring) for (const t of j.takes) repOf.set(`${j.member_id}\u0000${t.member_id}`, t.reputation_before_e8);
+  const computed = computeWeightedConsensus({
+    takes: submissions.map((p) => ({ member_id: p.memberId, weights: p.weights })),
+    judges: scoring.map((j) => ({
+      judgement_id: j.judgement_id, member_id: j.member_id,
+      scores: j.scored ? j.takes.map((t) => ({ member_id: t.member_id, confidence: t.confidence_e8 / SCORE_SCALE })) : null,
+    })),
+    reputationBefore: (judge, analyst) => repOf.get(`${judge}\u0000${analyst}`),
+  });
+  for (const [i, j] of computed.judges.entries()) {
+    const carried = scoring[i].portfolio_bps ?? null;
+    if (j.portfolio === null) {
+      if (carried !== null) errors.push(`scoring/${i}: carries a portfolio, but its take weights sum to 0`);
+      continue;
+    }
+    const want = sharesBps(j.portfolio, bucketOrder);
+    if (want.reason) errors.push(`scoring/${i}: portfolio cannot be recomputed — ${want.reason}`);
+    else if (!sameBps(carried, want.bps)) errors.push(`scoring/${i}: portfolio_bps is not Σ w × weights / Σ w over its take weights`);
+  }
+  // A claimed no_portfolio must recompute. A denied one must too, but only for a
+  // weighted (`bucket_weights`) subject, marked by the signed `plain_mean`:
+  // finalize writes it only there, and every such take carries a vector. A
+  // `position_actions` subject has no portfolio to miss, so finalize freezes
+  // false (not a hold) even when a take carries an optional vector every judge
+  // scores 0; the receipt does not carry the subject's type (issues 1930, 1935).
+  if (receipt.no_portfolio === true ? !computed.noPortfolio : computed.noPortfolio && receipt.plain_mean != null) {
+    errors.push(`no_portfolio: is ${receipt.no_portfolio}, but recomputes to ${computed.noPortfolio}`);
+  }
+  if (computed.result === null) {
+    if (receipt.weights != null) errors.push("weights: present, but no judge has a portfolio");
+  } else if (receipt.weights != null) {
+    const want = sharesBps(computed.result, bucketOrder);
+    if (want.reason) errors.push(`weights: the weighted result cannot be recomputed — ${want.reason}`);
+    else if (!sameBps(receipt.weights, want.bps)) errors.push("weights: is not the mean of the judges' portfolios");
   }
   return errors;
 }

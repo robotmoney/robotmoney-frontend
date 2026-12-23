@@ -92,6 +92,21 @@ const memberByHandle = registerQuery({
   },
 });
 
+/**
+ * The house seats migration 0150 marks in-house by handle, beside every
+ * `robotmoney`-operator member (issue 1913). On a fresh install prod-bootstrap
+ * runs 0150 BEFORE this seed inserts the rows, so its UPDATE matches nothing:
+ * the seed inserts each member with the value 0150 would have written, so a
+ * fresh install and production agree. backend/tests/v0-seed-bootstrap.test.ts
+ * holds this list to the migration's own.
+ */
+export const MIGRATION_0150_HOUSE_HANDLES: readonly string[] = Object.freeze(["athena", "noop-analyst", "robot-money", "themis"]);
+
+/** In-house exactly as migration 0150's seed decides it. */
+export function inHouseByMigration0150(handle: string, operator: string | null | undefined): boolean {
+  return (operator ?? "").trim().toLowerCase() === "robotmoney" || MIGRATION_0150_HOUSE_HANDLES.includes(handle);
+}
+
 const insertMember = registerQuery({
   role: "rm_owner",
   object: "swarm_members",
@@ -100,9 +115,9 @@ const insertMember = registerQuery({
   purpose: "Insert an archived member missing from this database.",
   callers: BOOTSTRAP_CALLERS,
   probe: {
-    statement: `INSERT INTO swarm_members (id, handle, status, name, tagline, lens, mandate, biases, voice_md, mode, submit, operator, avatar)
-      SELECT $1, $2, $3, $4, NULL, NULL, NULL, NULL::jsonb, $5, NULL, NULL::jsonb, NULL, NULL::jsonb WHERE false`,
-    params: [SAMPLE_ID, "probe-member", "inactive", "Probe", ""],
+    statement: `INSERT INTO swarm_members (id, handle, status, name, tagline, lens, mandate, biases, voice_md, mode, submit, operator, avatar, in_house)
+      SELECT $1, $2, $3, $4, NULL, NULL, NULL, NULL::jsonb, $5, NULL, NULL::jsonb, NULL, NULL::jsonb, $6 WHERE false`,
+    params: [SAMPLE_ID, "probe-member", "inactive", "Probe", "", false],
   },
 });
 
@@ -485,11 +500,12 @@ async function processMember(m: V0Member, drifts: Drift[]): Promise<RowOutcome> 
 
   if (!existing) {
     await on(sql, insertMember)`
-      INSERT INTO swarm_members (id, handle, status, name, tagline, lens, mandate, biases, voice_md, mode, submit, operator, avatar)
+      INSERT INTO swarm_members (id, handle, status, name, tagline, lens, mandate, biases, voice_md, mode, submit, operator, avatar, in_house)
       VALUES (
         ${dbId}, ${handle}, ${m.status ?? "inactive"}, ${m.name}, ${m.tagline ?? null}, ${m.lens ?? null}, ${m.mandate ?? null},
         ${sql.json(jsonValue(m.biases ?? null))}, ${m.voice_md ?? ""}, ${m.mode ?? null},
-        ${sql.json(jsonValue(m.submit ?? null))}, ${m.operator ?? null}, ${sql.json(jsonValue(avatar))}
+        ${sql.json(jsonValue(m.submit ?? null))}, ${m.operator ?? null}, ${sql.json(jsonValue(avatar))},
+        ${inHouseByMigration0150(handle, m.operator)}
       )
     `;
     return "inserted";

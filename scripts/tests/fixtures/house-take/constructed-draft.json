@@ -1,0 +1,88 @@
+{
+  "_constructed_test_data": "CONSTRUCTED TEST DATA (issue 1914). Not model output. Built by hand from frontend/public/data/optimizers.json (min_variance at riskOnShare 0.5, sleeves in the Hard Assets order) with the weights 5 pp off the mix in two sleeves (a 10 pp gap, inside a 50 pp limit). It exists to prove the eight final-gate checks and the API accept a well-formed house take. Real inference is proven on the stage rehearsal (issue 1918).",
+  "draft": {
+    "stance": "neutral",
+    "confidence": 0.6,
+    "body": "## Inputs\nConstructed test data.\n## Research\nConstructed test data.\n## Regime recheck\nagree\n## Reasoning\nConstructed test data.\n## Settings update\nNone.\n## Optimizer choice\nmin_variance.\n## Reference\nthe weighting command's mix.\n## Veering\nTwo sleeves 5 pp off the mix.\n## Limit\n10 pp, inside 50 pp.\n## Challenge\nNone.",
+    "weights": [
+      {
+        "bucket": "conservative_defi_yield",
+        "weight": 0.45
+      },
+      {
+        "bucket": "hard_assets",
+        "weight": 0.08110416265080754
+      },
+      {
+        "bucket": "protocol_tokens",
+        "weight": 0.0
+      },
+      {
+        "bucket": "real_world_assets",
+        "weight": 0.4688958373491925
+      }
+    ],
+    "optimizer": {
+      "key": "min_variance",
+      "riskOnShare": 0.5,
+      "mix": [
+        {
+          "bucket": "conservative_defi_yield",
+          "weight": 0.5
+        },
+        {
+          "bucket": "hard_assets",
+          "weight": 0.031104162650807538
+        },
+        {
+          "bucket": "protocol_tokens",
+          "weight": 0.0
+        },
+        {
+          "bucket": "real_world_assets",
+          "weight": 0.4688958373491925
+        }
+      ]
+    },
+    "limitPp": 50,
+    "reasoningWeights": {
+      "data": 0.4,
+      "preferences": 0.2,
+      "context": 0.3,
+      "feelings": 0.1
+    },
+    "feelings": [
+      {
+        "label": "fear",
+        "score": 0.3
+      },
+      {
+        "label": "greed",
+        "score": 0.4
+      }
+    ],
+    "findings": [
+      {
+        "claim": "The served optimizers table carries the min_variance engine.",
+        "citations": [
+          "https://robotmoney.network/api/dashboards/optimizers?include=backtests"
+        ]
+      }
+    ],
+    "profile": {
+      "riskBudget": 50,
+      "ruleFollowing": 0.75,
+      "classMultipliers": {
+        "crypto": 1,
+        "us_equities": 1,
+        "gold": 1,
+        "cash": 1
+      },
+      "settingsChanges": [],
+      "recheck": {
+        "result": "agree"
+      }
+    },
+    "optimizerParams": {}
+  }
+}

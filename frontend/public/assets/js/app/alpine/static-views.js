@@ -229,6 +229,8 @@ export function camelSession(raw) {
     // (#1802); absent on every other state.
     // The swings the session stored when it published (#1834); null on a session published before that.
     viewSwing: raw.viewSwing && typeof raw.viewSwing === "object" ? raw.viewSwing : raw.view_swing && typeof raw.view_swing === "object" ? raw.view_swing : null,
+    // The judges' scores behind the result (#1839); null on a session finalize froze none for.
+    scoring: raw.scoring && typeof raw.scoring === "object" ? raw.scoring : null,
     ...(Array.isArray(raw.seated) ? { seated: raw.seated, stillToFile: Array.isArray(raw.stillToFile) ? raw.stillToFile : [] } : {}),
   };
 }
@@ -258,7 +260,8 @@ export function camelTake(raw) {
     memberName: raw.memberName || raw.member_name,
     mode: raw.mode || "submit",
     stance: raw.stance,
-    confidence: Number(raw.confidence ?? 0),
+    // A sealed take (issue 1921) has none to read: undefined, never 0.
+    confidence: raw.sealed === true ? undefined : Number(raw.confidence ?? 0),
     body: raw.body || "",
     model: raw.model,
     memoUrl: raw.memoUrl || raw.memo_url,
@@ -281,6 +284,9 @@ export function camelTake(raw) {
     // none and on the shipped archive, whose takes predate the field; the
     // take card's "Proposed weights" panel renders only when they are here.
     weights: Array.isArray(raw.weights) ? raw.weights : null,
+    // A take of a still-collecting session, served sealed (issue 1921): it
+    // carries who filed and when, and no content, until the window closes.
+    ...(raw.sealed === true ? { sealed: true } : {}),
   };
 }
 
@@ -923,6 +929,15 @@ export function registerStaticViews(Alpine) {
       if ((this.take?.revision || 1) > 1) parts.push(`revision ${this.take.revision}`);
       return parts.join(" · ");
     },
+
+    // The Signature block's seal. A take served sealed (issue 1921) has no
+    // signature to check until its window closes: it reads "sealed", neutral,
+    // never as a check that failed (issue 1929).
+    sealLabel() { return this.take?.sealed ? "sealed" : this.verifyLabel(this.take?.verified, this.take?.archival); },
+    sealTip() { return this.take?.sealed ? this.sealedLine() : this.verifyTip(this.take?.verified, this.take?.archival); },
+    sealPath() { return this.take?.sealed ? "M4.4 8h7.2" : this.verifyPath(this.take?.verified, this.take?.archival); },
+    sealBad() { return !this.take?.sealed && !this.take?.verified && !this.take?.archival; },
+    sealedLine() { return `Filed ${tkModel.fmtDayTime(this.take?.receivedAt)}. Sealed until the session's window closes.`; },
 
     // ── its weights against the targets it was briefed with ──────────────
     // The view's weights, in percent, by sleeve. Null when it proposed none
@@ -2347,11 +2362,12 @@ export function registerStaticViews(Alpine) {
     recordStats() {
       const all = this.allTakes();
       const conf = all.map((r) => Number(r.take.confidence)).filter((n) => Number.isFinite(n));
-      const verifiable = all.filter((r) => !r.take.archival);
+      // A sealed take (issue 1921) carries no signature to check yet.
+      const verifiable = all.filter((r) => !r.take.archival && !r.take.sealed);
       return {
         takes: all.length,
         verifiable: verifiable.length,
-        archival: all.length - verifiable.length,
+        archival: all.filter((r) => r.take.archival).length,
         verified: verifiable.filter((r) => r.take.verified).length,
         conviction: conf.length ? this.fmtPct(conf.reduce((a, b) => a + b, 0) / conf.length) : "—",
       };
@@ -2549,6 +2565,8 @@ export function registerStaticViews(Alpine) {
     latestKind() {
       const row = this.latestRow();
       if (!row) return null;
+      // Its session still collects: no content to show yet (issue 1921).
+      if (row.take.sealed) return "sealed";
       if (this.latestWeights() && mbTargetRows(this.allocationFw).length) return "weights";
       return mbQuoteOf(row.take.body, [], 3).key === "ALLOCATION" ? "allocation" : "opening";
     },

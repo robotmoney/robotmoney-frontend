@@ -23,7 +23,8 @@
 // plan: 26 Monday-anchored weeks, `last` aggregation (carrying the prior
 // week's value forward when a week has no rows) for price/TVL/balance
 // series, `sum` for revenue/volume series.
-import { sql } from "../db/client.ts";
+import { sql, type DbHandle } from "../db/client.ts";
+import { oneAtATime } from "../db/pool-gate.ts";
 import { on, registerQuery } from "../db/registry.ts";
 import {
   num,
@@ -264,15 +265,15 @@ const overviewTvl7d = registerQuery({
   },
 });
 
-export async function fetchEntities(): Promise<EntitiesResponse> {
-  const [agents, coins, vaults, wallets] = await Promise.all([
-    on(sql, entitiesAgents)`SELECT id, name, protocol_standard, x402_score, is_active, enriched_at
+export async function fetchEntities(db: DbHandle = sql): Promise<EntitiesResponse> {
+  const [agents, coins, vaults, wallets] = await oneAtATime([
+    on(db, entitiesAgents)`SELECT id, name, protocol_standard, x402_score, is_active, enriched_at
         FROM openclaw_agents`,
-    on(sql, entitiesCoins)`SELECT id, name, ticker, market_cap, volume_24h, percent_change_24h, chain, is_active, refreshed_at
+    on(db, entitiesCoins)`SELECT id, name, ticker, market_cap, volume_24h, percent_change_24h, chain, is_active, refreshed_at
         FROM lobster_coins`,
-    on(sql, entitiesVaults)`SELECT id, name, protocol, strategy_type, tvl_usd, yield_apy, is_active, refreshed_at
+    on(db, entitiesVaults)`SELECT id, name, protocol, strategy_type, tvl_usd, yield_apy, is_active, refreshed_at
         FROM agent_vaults`,
-    on(sql, entitiesWallets)`SELECT id, label, chain, balance_usd, address, last_tx_at, is_active, refreshed_at
+    on(db, entitiesWallets)`SELECT id, label, chain, balance_usd, address, last_tx_at, is_active, refreshed_at
         FROM tracked_wallets`,
   ]);
 
@@ -283,22 +284,22 @@ export async function fetchEntities(): Promise<EntitiesResponse> {
   const cutoff182 = since182();
   const cutoff30 = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
 
-  const [revenue, coinSnaps, vaultSnaps, walletSnaps] = await Promise.all([
+  const [revenue, coinSnaps, vaultSnaps, walletSnaps] = await oneAtATime([
     agentIds.length
-      ? on(sql, entitiesRevenue)`SELECT agent_id, revenue_date::text AS revenue_date, revenue_usd FROM agent_revenue_daily
-            WHERE agent_id IN ${sql(agentIds)} AND revenue_date >= ${cutoff182}`
+      ? on(db, entitiesRevenue)`SELECT agent_id, revenue_date::text AS revenue_date, revenue_usd FROM agent_revenue_daily
+            WHERE agent_id IN ${db(agentIds)} AND revenue_date >= ${cutoff182}`
       : Promise.resolve([] as Record<string, unknown>[]),
     coinIds.length
-      ? on(sql, entitiesCoinSnapshots)`SELECT coin_id, snapshot_date::text AS snapshot_date, price_usd FROM daily_coin_snapshots
-            WHERE coin_id IN ${sql(coinIds)} AND snapshot_date >= ${cutoff182}`
+      ? on(db, entitiesCoinSnapshots)`SELECT coin_id, snapshot_date::text AS snapshot_date, price_usd FROM daily_coin_snapshots
+            WHERE coin_id IN ${db(coinIds)} AND snapshot_date >= ${cutoff182}`
       : Promise.resolve([] as Record<string, unknown>[]),
     vaultIds.length
-      ? on(sql, entitiesVaultSnapshots)`SELECT vault_id, snapshot_date::text AS snapshot_date, tvl_usd FROM daily_tvl_snapshots
-            WHERE vault_id IN ${sql(vaultIds)} AND snapshot_date >= ${cutoff182}`
+      ? on(db, entitiesVaultSnapshots)`SELECT vault_id, snapshot_date::text AS snapshot_date, tvl_usd FROM daily_tvl_snapshots
+            WHERE vault_id IN ${db(vaultIds)} AND snapshot_date >= ${cutoff182}`
       : Promise.resolve([] as Record<string, unknown>[]),
     walletIds.length
-      ? on(sql, entitiesWalletSnapshots)`SELECT wallet_id, snapshot_date::text AS snapshot_date, total_balance_usd FROM daily_wallet_snapshots
-            WHERE wallet_id IN ${sql(walletIds)} AND snapshot_date >= ${cutoff182}`
+      ? on(db, entitiesWalletSnapshots)`SELECT wallet_id, snapshot_date::text AS snapshot_date, total_balance_usd FROM daily_wallet_snapshots
+            WHERE wallet_id IN ${db(walletIds)} AND snapshot_date >= ${cutoff182}`
       : Promise.resolve([] as Record<string, unknown>[]),
   ]);
 
@@ -437,15 +438,15 @@ export async function fetchEntities(): Promise<EntitiesResponse> {
 // leaders consider only non-pending (is_active) rows — pending rows are the
 // "Show unverified" set the table hides by default, and the same convention
 // applies to the summary cards above it.
-export async function fetchMarketOverview(): Promise<MarketOverview> {
-  const [agents, coins, vaults, wallets] = await Promise.all([
-    on(sql, overviewAgents)<{ id: string; name: string | null; x402_score: string | null; productivity_score: string | null; is_active: boolean }>`
+export async function fetchMarketOverview(db: DbHandle = sql): Promise<MarketOverview> {
+  const [agents, coins, vaults, wallets] = await oneAtATime([
+    on(db, overviewAgents)<{ id: string; name: string | null; x402_score: string | null; productivity_score: string | null; is_active: boolean }>`
       SELECT id, name, x402_score, productivity_score, is_active FROM openclaw_agents`,
-    on(sql, overviewCoins)<{ id: string; name: string | null; market_cap: string | null; is_active: boolean }>`
+    on(db, overviewCoins)<{ id: string; name: string | null; market_cap: string | null; is_active: boolean }>`
       SELECT id, name, market_cap, is_active FROM lobster_coins`,
-    on(sql, overviewVaults)<{ id: string; name: string | null; tvl_usd: string | null; is_active: boolean }>`
+    on(db, overviewVaults)<{ id: string; name: string | null; tvl_usd: string | null; is_active: boolean }>`
       SELECT id, name, tvl_usd, is_active FROM agent_vaults`,
-    on(sql, overviewWallets)<{ id: string; label: string | null; balance_usd: string | null; is_active: boolean }>`
+    on(db, overviewWallets)<{ id: string; label: string | null; balance_usd: string | null; is_active: boolean }>`
       SELECT id, label, balance_usd, is_active FROM tracked_wallets`,
   ]);
 
@@ -459,8 +460,8 @@ export async function fetchMarketOverview(): Promise<MarketOverview> {
   const walletBalUsd = activeWallets.reduce((s, w) => s + (num(w.balance_usd) ?? 0), 0);
 
   const vaultSnaps = vaultIds.length
-    ? await on(sql, overviewTvl7d)`SELECT snapshot_date::text AS snapshot_date, tvl_usd FROM daily_tvl_snapshots
-        WHERE vault_id IN ${sql(vaultIds)} AND snapshot_date >= ${since7()}`
+    ? await on(db, overviewTvl7d)`SELECT snapshot_date::text AS snapshot_date, tvl_usd FROM daily_tvl_snapshots
+        WHERE vault_id IN ${db(vaultIds)} AND snapshot_date >= ${since7()}`
     : [];
   const tvlByDate = new Map<string, number>();
   for (const s of vaultSnaps) {

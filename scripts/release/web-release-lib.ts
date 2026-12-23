@@ -1377,13 +1377,21 @@ export async function runDeploy(rel: Release, inputs: Inputs, deps: Deps): Promi
 const settledWeb = (t: WebTarget, deps: Deps) => settledHostWeb(() => readHostWeb(t, deps), deps);
 
 /**
+ * PURE. The sha256 of one file as the instance's OWN website-server serves it on the host. By instance label, never the
+ * first website-server there: the stage host also runs the preview stack (issue 1969). No port, no read.
+ */
+export function originShaCommand(t: Pick<WebTarget, "instance">, url: string): string {
+  const own = [`label=${INSTANCE_LABEL}=${t.instance}`, `label=${SERVICE_LABEL}=${WEBSITE_SERVICE}`].map((f) => `--filter ${shellQuote(f)}`).join(" ");
+  return `c=$(docker ps -q ${own}); p=$(docker port "$c" 8080/tcp | head -1 | sed 's/.*://'); test -n "$p" && curl -fsS "http://127.0.0.1:$p${url}" | sha256sum`;
+}
+
+/**
  * A served file's sha256 read at the host's website-server, upstream of Cloudflare. Stage's zone answers
  * /robots.txt with Cloudflare's managed robots.txt (Content-Signal) at the edge, so off production the live
  * check compares that one file at the origin. Undefined when it cannot be read.
  */
 async function originSha(t: WebTarget, url: string, deps: Deps): Promise<string | undefined> {
-  const remote = `c=$(docker ps --filter name=website-server --format '{{.Names}}' | head -1); p=$(docker port "$c" 8080/tcp | head -1 | sed 's/.*://'); curl -fsS "http://127.0.0.1:$p${url}" | sha256sum`;
-  const r = await deps.ssh(t.host, remote);
+  const r = await deps.ssh(t.host, originShaCommand(t, url));
   const m = r.status === 0 ? /^([0-9a-f]{64})/.exec(r.stdout.trim()) : null;
   return m?.[1];
 }

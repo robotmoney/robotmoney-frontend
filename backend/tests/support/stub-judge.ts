@@ -63,7 +63,8 @@ export async function seatJudge(
   const r = await registerMember({ memberId: id, name: id, publicKey: publicKeyB64 });
   if (!("token" in r) || !r.token) throw new Error(`seatJudge(): registerMember failed: ${JSON.stringify(r)}`);
   const operator = opts.operator === undefined ? "robotmoney" : opts.operator;
-  await sql`UPDATE swarm_members SET role = 'judge', operator = ${operator} WHERE id = ${id}`;
+  // In-house is `in_house` (issue 1913), which production sets by migration; the fixture sets it with the operator.
+  await sql`UPDATE swarm_members SET role = 'judge', operator = ${operator}, in_house = ${operator === "robotmoney"} WHERE id = ${id}`;
   return { id, token: r.token, privateKey };
 }
 

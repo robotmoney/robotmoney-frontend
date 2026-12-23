@@ -5,8 +5,8 @@
 // signing payload refuse a bad set with the same rule, and every read that
 // serves a take serves `view` with its gap from its own mix against its own
 // limit. A take filed without the fields reads exactly as before.
-import { expect, test } from "bun:test";
-import { canonicalizeSubmission, RECEIPT_HARD_ASSETS_BUCKET_ORDER, ROUTES } from "@robotmoney/contract";
+import { expect, setSystemTime, test } from "bun:test";
+import { canonicalizeSubmission, TAKE_VIEW_FIELDS, RECEIPT_HARD_ASSETS_BUCKET_ORDER, ROUTES } from "@robotmoney/contract";
 import { handleSwarm } from "../src/api/routes/swarm.ts";
 import * as ic from "../src/swarm/domain.ts";
 import { sql } from "../src/db/client.ts";
@@ -208,23 +208,25 @@ test("the session, the take receipt and the member's takes serve view with gapPp
   expect((await submit(over, s, { weights: WEIGHTS, ...viewFields(), limitPp: 5 })).status).toBe(201);
   expect((await submit(plain, s, { weights: WEIGHTS })).status).toBe(201);
 
-  const read = await ic.getSessionById(s.sessionId);
-  const byMember = new Map(read!.takes.map((t) => [t.memberId, t]));
-  const w = byMember.get(within.id)!;
+  // The session still collects, so each member reads its own take in full and
+  // anyone else reads it sealed (issue 1921).
+  const ownTake = async (m: { id: string }) =>
+    (await ic.getSessionById(s.sessionId, m.id))!.takes.find((t) => t.memberId === m.id)!;
+  const w = await ownTake(within);
   expect(w.verified).toBe(true);
   expect(w.view).toEqual({ ...viewFields(), gapPp: 10, overLimit: false });
-  expect(byMember.get(over.id)!.view).toMatchObject({ limitPp: 5, gapPp: 10, overLimit: true });
-  const old = byMember.get(plain.id)!;
+  expect((await ownTake(over)).view).toMatchObject({ limitPp: 5, gapPp: 10, overLimit: true });
+  const old = await ownTake(plain);
   expect("view" in old).toBe(false);
   expect(old.verified).toBe(true);
 
-  const receipt = await ic.getTakeReceipt(w.id);
+  const receipt = await ic.getTakeReceipt(w.id, within.id);
   expect(receipt!.take.view).toEqual(w.view);
-  expect("view" in (await ic.getTakeReceipt(old.id))!.take).toBe(false);
+  expect("view" in (await ic.getTakeReceipt(old.id, plain.id))!.take).toBe(false);
 
-  const mine = await ic.getMemberTakes(over.id);
+  const mine = await ic.getMemberTakes(over.id, undefined, over.id);
   expect(mine!.takes[0]!.take.view).toMatchObject({ gapPp: 10, overLimit: true });
-  expect("view" in (await ic.getMemberTakes(plain.id))!.takes[0]!.take).toBe(false);
+  expect("view" in (await ic.getMemberTakes(plain.id, undefined, plain.id))!.takes[0]!.take).toBe(false);
 
   // The stored payload holds the signed fields, and the derived two are never stored.
   const [row] = await sql`SELECT payload FROM swarm_recommendations WHERE id = ${w.id}`;
@@ -232,3 +234,101 @@ test("the session, the take receipt and the member's takes serve view with gapPp
   expect("gapPp" in row.payload).toBe(false);
   expect("overLimit" in row.payload).toBe(false);
 });
+
+// ── D105: required only when the owner's switch is on ────────────────────────
+
+/** Any calendar date: ISO, "29 Dec" or "December 29". */
+const CALENDAR_DATE = /\d{4}-\d{2}-\d{2}|\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d/;
+const WARNING = { code: "view_fields_required_from", missing: [...TAKE_VIEW_FIELDS], docs: ic.VIEW_FIELDS_DOCS };
+
+/** Runs `fn` with the switch set; `null` is the shipped value. */
+async function withRequired<T>(required: boolean | null, fn: () => Promise<T>): Promise<T> {
+  ic.setViewFieldsRequired(required);
+  try {
+    return await fn();
+  } finally {
+    ic.setViewFieldsRequired(false);
+  }
+}
+
+/** The one draft's answer on submit, the dry run's view check and the signing payload. */
+async function threeAnswers(m: Member, s: Session, extra: Record<string, unknown>) {
+  const draft = draftOf(m, s, extra);
+  const signature = await signMessage(canonicalizeSubmission(draft as any), m.privateKey);
+  const signing = await route(ROUTES.swarm.signingPayload, draft);
+  const dry = await route(ROUTES.swarm.submitDryRun, { ...draft, signature }, m.token);
+  const view = dry.body.checks.find((c: { check: string }) => c.check === "view");
+  const submitted: any = await ic.submitRecommendation(m.token, { ...(draft as any), signature });
+  return { submitted, view, signing };
+}
+
+test("1958: the shipped value of the switch is false", () => {
+  expect(ic.VIEW_FIELDS_REQUIRED).toBe(false);
+});
+
+test("1958: as shipped, with the clock years ahead, a bare model portfolio view lands with the warning and no date", async () => {
+  const s = await session("shipped");
+  const m = await member();
+  setSystemTime(new Date("2040-01-01T00:00:00Z"));
+  try {
+    const r: any = await withRequired(null, () => submit(m, s, { weights: WEIGHTS }));
+    expect(r.ok).toBe(true);
+    expect(r.warnings).toEqual([WARNING]);
+    expect(Object.keys(r.warnings[0]).sort()).toEqual(["code", "docs", "missing"]);
+    expect(JSON.stringify(r.warnings)).not.toMatch(CALENDAR_DATE);
+  } finally {
+    setSystemTime();
+  }
+});
+
+test("1958: with the switch on the same view is refused with 400 naming the fields and the skill section, and no date", async () => {
+  const s = await session("on");
+  const m = await member();
+  const read = async () => JSON.stringify(await sql`SELECT id, payload, body, revision FROM swarm_recommendations WHERE session_id = ${s.sessionId} ORDER BY id`);
+  expect((await withRequired(false, () => submit(m, s, { weights: WEIGHTS }))).ok).toBe(true);
+  const stored = await read();
+  const r: any = await withRequired(true, () => submit(m, s, { weights: WEIGHTS }));
+  expect(r.ok).toBe(false);
+  expect(r.status).toBe(400);
+  expect(r.error).toStartWith("view_fields_required:");
+  for (const f of TAKE_VIEW_FIELDS) expect(r.error).toContain(f);
+  expect(r.error).toContain(ic.VIEW_FIELDS_DOCS);
+  expect(r.error).not.toMatch(CALENDAR_DATE);
+  expect(r.warnings).toBeUndefined();
+  // The view stored while the switch was off is unchanged.
+  expect(await read()).toBe(stored);
+});
+
+test("1958: submit, the dry run and the signing payload agree on a bare view with the switch off and on", async () => {
+  const s = await session("agree");
+  const m = await member();
+  const off = await withRequired(false, () => threeAnswers(m, s, { weights: WEIGHTS }));
+  expect(off.signing.status).toBe(200);
+  expect(off.view).toEqual({ check: "view", ok: true });
+  expect(off.submitted.status).toBe(201);
+  const on = await withRequired(true, () => threeAnswers(m, s, { weights: WEIGHTS }));
+  expect(on.submitted.error).toStartWith("view_fields_required:");
+  expect(on.view).toMatchObject({ ok: false, status: 400, error: on.submitted.error });
+  expect(on.signing.status).toBe(400);
+  expect(on.signing.body.error).toBe(on.submitted.error);
+});
+
+for (const required of [false, true]) {
+  const state = required ? "on" : "off";
+
+  test(`1958: a full view lands with no warning with the switch ${state}`, async () => {
+    const s = await session("full");
+    const r: any = await withRequired(required, async () => submit(await member(), s, { weights: WEIGHTS, ...viewFields() }));
+    expect(r.ok).toBe(true);
+    expect(r.warnings).toBeUndefined();
+  });
+
+  test(`1958: a partial or malformed set keeps its refusal code with the switch ${state}`, async () => {
+    for (const refusal of REFUSALS) {
+      const s = await session("same-code", refusal.label === undefined ? "neutral" : refusal.label, refusal.type ?? "bucket_weights");
+      const r: any = await withRequired(required, async () => submit(await member(), s, refusal.extra(s)));
+      expect(r.status).toBe(400);
+      expect(r.error).toStartWith(`${refusal.code}:`);
+    }
+  });
+}

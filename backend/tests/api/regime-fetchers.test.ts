@@ -31,7 +31,7 @@ function mockFetchText(csv: string) {
 
 test("fetchFred requests the cosd=2010-01-01 override (the fix that works for every OTHER FRED series)", () => {
   expect(fredUrl("BAMLH0A0HYM2")).toBe(
-    "https://fred.stlouisfed.org/graph/fredgraph.csv?id=BAMLH0A0HYM2&cosd=2010-01-01",
+    "https://alfred.stlouisfed.org/graph/alfredgraph.csv?id=BAMLH0A0HYM2&cosd=2010-01-01",
   );
 });
 

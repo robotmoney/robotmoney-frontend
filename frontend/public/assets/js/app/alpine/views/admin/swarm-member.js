@@ -20,7 +20,7 @@ import { api, ROUTES, path } from "../../../lib/api.js";
 import { memberAvatarMarkup } from "../../../lib/member-mark.js";
 import { isUploadedAvatar, memberAvatarSrc, memberLogo } from "../../../lib/member-logos.js";
 import { helpers } from "../../static-views.js";
-import { adminAuthState, apiErrorText, fmtUtc, redactForDisplay } from "./shared.js";
+import { adminAuthState, apiErrorText, fmtUtc, redactForDisplay, seatAbsencesText, seatLastSessionText, seatModelText } from "./shared.js";
 
 // ── Avatar upload (RM-184) ──────────────────────────────────────────────────
 // The bytes go to the #626 route, which stores them in Postgres so they
@@ -180,6 +180,11 @@ export function registerAdminSwarmMember(Alpine) {
 
     // Issue 1371: AdminMember.referral's state, spelled for the page. `enabled`
     // is exactly state === "active"; a scheduled or draft code says so.
+    // Issue 1913: the seat's model, last session and absences (admin list only).
+    seatModel() { return seatModelText(this.member?.seat); },
+    seatLastSession() { return seatLastSessionText(this.member?.seat); },
+    seatAbsences() { return seatAbsencesText(this.member?.seat); },
+    seatKind() { return this.member?.seat?.kind === "judgements" ? "Judgements" : "Takes"; },
     referralStateLabel() {
       const r = this.member?.referral;
       if (!r) return "—";

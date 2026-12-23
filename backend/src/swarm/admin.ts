@@ -30,6 +30,7 @@ import { deriveMemberHandle } from "./handle.ts";
 // Issue 1371 — the member's referral code from the reviewed registry (config, no DB read).
 import { memberReferral } from "../referrals/lookup.ts";
 import { dormancyThresholdSessions, silentSessionsByMember } from "./dormancy.ts";
+import { seatActivityByMember } from "./seat-activity.ts";
 // Issue #752 — the consensus judge's runtime switch. A DATABASE row, not an env
 // var, because the swarm is live and an operator must be able to take the
 // judge off without restarting anything. The judge itself is a participant
@@ -628,6 +629,19 @@ const listAudit = registerQuery({
   },
 });
 
+const refusalAuditSeen = registerQuery({
+  role: "rm_app", object: "audit_log", privileges: ["SELECT"],
+  site: "src/swarm/admin:publishConsensusReceiptAdmin.refusalSeen",
+  purpose: "Test whether a consensus_receipt_refused audit row already exists for a session and reason, so the boot sweep audits a repeat refusal once.",
+  callers: [...ADMIN_CALLERS, "src/api/index"],
+  probe: {
+    statement:
+      "SELECT 1 FROM audit_log WHERE action = 'consensus_receipt_refused' " +
+      "AND scope->>'sessionId' = $1 AND scope->>'reason' = $2 LIMIT 1",
+    params: ["s", "r"],
+  },
+});
+
 type Actor = string;
 export const ADMIN_ACTOR = "admin";
 
@@ -727,6 +741,9 @@ function toMemberAdmin(row: Record<string, any>): AdminMember {
     // its state and times, or null. Admin only: no public member projection
     // carries it.
     referral: memberReferral(row.id),
+    // Issue 1913: model, last-session tokens, last outcome and absences,
+    // read by listMembersAdmin() only; null on every other admin response.
+    seat: row.seat ?? null,
   };
 }
 
@@ -1046,11 +1063,12 @@ export async function activateSubjectAdmin(
 
 // ── Members ─────────────────────────────────────────────────────────────────
 export async function listMembersAdmin() {
-  const [rows, silent] = await Promise.all([
+  const [rows, silent, seats] = await Promise.all([
     on(sql, listMembers)<Row>`SELECT * FROM swarm_members ORDER BY id`,
     silentSessionsByMember(),
+    seatActivityByMember(),
   ]);
-  return rows.map((row) => toMemberAdmin({ ...row, silent_sessions: silent.get(row.id) ?? null }));
+  return rows.map((row) => toMemberAdmin({ ...row, silent_sessions: silent.get(row.id) ?? null, seat: seats.get(row.id) ?? null }));
 }
 
 // ── Silence flags (issue #563) ──────────────────────────────────────────────
@@ -2037,13 +2055,30 @@ export async function getJudgementAdmin(id: string): Promise<AdminResult> {
 // schema 1.0 cannot carry is refused here rather than published with the
 // allocation silently dropped, which would have the signed artifact contradict
 // what GET /api/swarm/sessions/:id serves for the same session.
-export async function publishConsensusReceiptAdmin(sessionId: string, actor: Actor = ADMIN_ACTOR) {
+//
+// `createdAt` (issue 1938) stamps the receipt's `created_at` with an instant
+// other than now: the boot sweep passes the session's own `published_at`, so a
+// receipt written late carries the bytes the publish path would have written.
+// ONE AUDIT ROW PER RECEIPT: a call that finds the row already on file, or
+// loses the insert to a concurrent publish, writes no `published` audit row.
+export async function publishConsensusReceiptAdmin(
+  sessionId: string,
+  actor: Actor = ADMIN_ACTOR,
+  opts: { createdAt?: Date; auditRefusalOnce?: boolean } = {},
+) {
   let stored;
   try {
-    stored = await publishConsensusReceipt(sessionId);
+    stored = await publishConsensusReceipt(sessionId, opts.createdAt);
   } catch (e) {
     if (e instanceof ConsensusReceiptRefusal) {
-      await audit(actor, "consensus_receipt_refused", { sessionId, reason: e.reason, details: e.details.slice(0, 10) });
+      // The boot sweep retries a refused session every boot: it audits a
+      // (session, reason) pair once, and a changed reason audits again.
+      const seen = opts.auditRefusalOnce
+        ? (await on(sql, refusalAuditSeen)`
+            SELECT 1 FROM audit_log WHERE action = 'consensus_receipt_refused'
+              AND scope->>'sessionId' = ${sessionId} AND scope->>'reason' = ${e.reason} LIMIT 1`).length > 0
+        : false;
+      if (!seen) await audit(actor, "consensus_receipt_refused", { sessionId, reason: e.reason, details: e.details.slice(0, 10) });
       return {
         ok: false as const,
         status: e.reason === "no_session" ? 404 : 409,
@@ -2055,10 +2090,12 @@ export async function publishConsensusReceiptAdmin(sessionId: string, actor: Act
     }
     throw e;
   }
-  await audit(actor, "consensus_receipt_published", {
-    sessionId, subjectId: stored.subjectId, schemaVersion: stored.schemaVersion,
-    canonicalByteLength: stored.canonicalBytes.length,
-  });
+  if (stored.inserted) {
+    await audit(actor, "consensus_receipt_published", {
+      sessionId, subjectId: stored.subjectId, schemaVersion: stored.schemaVersion,
+      canonicalByteLength: stored.canonicalBytes.length,
+    });
+  }
   return {
     ok: true as const, status: 200, sessionId,
     receipt: {

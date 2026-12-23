@@ -339,6 +339,9 @@ async function submitToSession(options: StarterOptions, session: StarterSession)
     options.backendUrl,
     routePath(ROUTES.swarm.session, { date: session.date, subject: session.subjectId }),
     "read back REST recommendation",
+    // A still-collecting session serves each take sealed to everyone but its
+    // author (issue 1921), so the readback presents the member's own bearer.
+    { headers: { Authorization: `Bearer ${options.memberToken}` } },
   );
   return { transport: "rest", draft, canonical, signature, take: verifiedTake(readback, options.memberId) };
 }

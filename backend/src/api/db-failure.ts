@@ -25,9 +25,16 @@ export function dbFailureResponse(err: unknown): Response | null {
  * e.g. CONNECT_TIMEOUT, so bun's source excerpt printed after the prefix no
  * longer stands in for the error on the line the log gate classifies. The
  * "api error (<status> <path>)" prefix is kept for every reader of the old line.
+ *
+ * A refusal by the request pool then names each route that held a permit, by its
+ * ROUTES pattern, and how many (issue 1907): the three refusals of 2026-12-15
+ * named only their victims, so what filled the pool stayed a guess.
  */
 export function dbFailureLogPrefix(status: number, pathname: string, err: unknown): string {
-  if (err instanceof DbSaturatedError) return `api error (${status} ${pathname}) db_saturated gate=${err.pool}:`;
+  if (err instanceof DbSaturatedError) {
+    const held = err.pool === "request" && err.heldBy ? ` held by ${err.heldBy};` : "";
+    return `api error (${status} ${pathname}) db_saturated gate=${err.pool}:${held}`;
+  }
   if (isDatabaseUnavailable(err)) return `api error (${status} ${pathname}) ${(err as { code: string }).code}:`;
   return `api error (${status} ${pathname}):`;
 }

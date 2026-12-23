@@ -517,13 +517,29 @@ for (const [index, { name: tag }] of PINNED_RELEASES.entries()) {
     // ── The data assertions ───────────────────────────────────────────────
 
     test("members, the subject, audit history and the waitlist survive unchanged", async () => {
-      expect(await rows(db`SELECT id, status, name, handle, role FROM swarm_members ORDER BY id`)).toEqual([
+      // Migration 0151 (issue 1917) seats twelve in-house members on every upgrade.
+      // Read the seats from the migration's own JSON so the test names them exactly.
+      const seats = JSON.parse(
+        /\$json\$(\[[\s\S]*?\])\$json\$/.exec(
+          readFileSync(join(import.meta.dir, "..", "migrations", "0151_house_analysts_and_persona_judges.sql"), "utf8"),
+        )![1]!,
+      ) as { id: string; handle: string; role: string; name: string }[];
+      expect(seats).toHaveLength(12);
+      const seatIds = new Set(seats.map((x) => x.id));
+      const all = await rows(db`SELECT id, status, name, handle, role FROM swarm_members ORDER BY id`);
+      // Every member the fixture held survives unchanged, and nothing else is there but 0151's twelve.
+      expect(all.filter((m) => !seatIds.has(m.id as string))).toEqual([
         { id: "m-alpha", status: "active", name: "Alpha", handle: "alpha", role: "member" },
         { id: "m-beta", status: "active", name: "Beta", handle: "beta", role: "member" },
         { id: "m-forged", status: "active", name: "Forged", handle: "forged", role: "member" },
         { id: "m-judge", status: "active", name: "Judge", handle: "judge-one", role: "judge" },
         { id: "m-partner", status: "active", name: "Partner", handle: "partner", role: "member" },
       ]);
+      expect(all.filter((m) => seatIds.has(m.id as string))).toEqual(
+        seats
+          .map((x) => ({ id: x.id, status: "active", name: x.name, handle: x.handle, role: x.role }))
+          .sort((a, b) => (a.id < b.id ? -1 : 1)),
+      );
       expect(await rows(db`SELECT id, name, status FROM swarm_subjects`)).toEqual([
         { id: "subj-1", name: "Subject One", status: "active" },
       ]);
@@ -868,7 +884,8 @@ for (const [index, { name: tag }] of PINNED_RELEASES.entries()) {
       await db.begin(async (tx) => {
         await tx.unsafe("SET LOCAL ROLE rm_owner");
         await tx`UPDATE swarm_judge_config SET mode = 'enforce', model = 'test/model' WHERE id = 1`;
-        await tx`UPDATE swarm_members SET operator = 'robotmoney' WHERE id = 'm-judge'`;
+        // In-house is swarm_members.in_house since migration 0150 (issue 1913); the fixture seats this judge after the upgrade.
+        await tx`UPDATE swarm_members SET operator = 'robotmoney', in_house = true WHERE id = 'm-judge'`;
         await tx`INSERT INTO swarm_sessions (id, subject_id, subject_name, state, window_closes_at, convened_at) VALUES
           (${legacyWindowClosed}, 'subj-1', 'Subject One', 'window_closed', '2026-09-13T12:00:00Z', '2026-09-13T11:00:00Z'),
           (${legacyAggregated},   'subj-1', 'Subject One', 'aggregated',   '2026-09-14T12:00:00Z', '2026-09-14T11:00:00Z')`;

@@ -26,25 +26,39 @@
 // not deprecated: any surviving "pick a free port" helper is an invitation to
 // re-introduce the race.
 //
-// THE ONE EXCEPTION is the stage web port. `bun run smoke -- --stage` appends
-// docker-compose.stage.yml, which pins api to 48787 with `ports: !override`.
+// THE ONE EXCEPTION is the static web port. `bun smoke --static-port` appends
+// docker-compose.stage.yml, which pins website-server with `ports: !override`.
+// The number follows from the instance NAME alone (staticWebPort below): the
+// stage target's comes from its target file, every other instance's is 48787.
 // That is a CLI ARGUMENT, never an env var (the same hard rule `--pg-data`
-// follows: no per-property env config), because pinning the tunnel-facing port
+// follows: no per-property env config), because pinning the public port
 // is a property of one deliberate invocation and never of a shell that happens
 // to have something exported. `assertStageWebPortFree` below is the PRE-FLIGHT
 // for it — see that function's comment for why a bind probe there is not the
 // TOCTOU pattern this module exists to delete.
 import { createServer } from "node:net";
+import STAGE_TARGET_FILE from "../release/targets/stage.json";
 
-// The single fixed host port in the whole system: cloudflared on the smoke host
-// routes stage.robotmoney-labs.dev to localhost:48787 and to nothing else, so
-// a stage boot that "helpfully" fell back to a random port would come up green
-// and serve a 502 to every visitor. That is why a stage pin is REQUIRED, not
+// The static web port of every instance but the stage target: a cloudflared
+// tunnel forwards the public hostname to localhost:48787 and to nothing else,
+// so a boot that "helpfully" fell back to a random port would come up green
+// and serve a 502 to every visitor. That is why the pin is REQUIRED, not
 // preferred: unavailable means stop, loudly, naming what holds it.
-export const STAGE_WEB_PORT = 48787;
+export const STATIC_WEB_PORT = 48787;
+
+/**
+ * PURE. The host port `--static-port` pins for an instance (issue 1969). The
+ * stage target shares its host with the preview stack, which holds 48787, so
+ * its port is `webPort` in scripts/release/targets/stage.json. Every other
+ * instance, `rm_prod` included, pins 48787.
+ */
+export function staticWebPort(instance: string): number {
+  const stage: { readonly instance: string; readonly webPort?: number } = STAGE_TARGET_FILE;
+  return instance === stage.instance ? (stage.webPort ?? STATIC_WEB_PORT) : STATIC_WEB_PORT;
+}
 
 // Spelled once, used in the pre-flight below and in the operator-facing error.
-export const STAGE_WEB_PORT_PURPOSE = "web/api (--stage — the cloudflared tunnel origin)";
+export const STATIC_WEB_PORT_PURPOSE = "web/api (--static-port, the port the public origin forwards to)";
 
 // Env vars that USED to pin a host port and now influence nothing whatsoever.
 // They are no longer even compose interpolation OUTPUTS: docker-compose.yml has
@@ -68,7 +82,7 @@ export function stalePortEnvWarnings(env: Record<string, string | undefined>): s
         `now — the compose files publish container ports only, so there is no host side left for this ` +
         `variable to fill. Pinning one from the environment was removed because a pinned :48787 raced ` +
         `the stage tunnel and took the site down. Delete ${name} from your .env / shell. ` +
-        `(The only pin left is \`bun smoke --stage\`, which pins the web port to ${STAGE_WEB_PORT} and nothing else.)`,
+        `(The only pin left is \`bun smoke --static-port\`, which pins the web port to the instance's own, ${STATIC_WEB_PORT} unless its target file names another, and nothing else.)`,
     );
   }
   return out;
@@ -184,14 +198,14 @@ function bindProbe(port: number): Promise<boolean> {
 }
 
 /**
- * PRE-FLIGHT for `bun run smoke -- --stage`: refuse to start when something
- * already holds 48787.
+ * PRE-FLIGHT for `bun smoke --static-port`: refuse to start when something
+ * already holds the instance's static web port.
  *
  * This binds, and that is deliberately NOT the TOCTOU pattern this module's
  * header condemns. The difference is that nothing here CHOOSES a number. The
- * stage port is 48787 whatever the probe says; the probe only decides whether
+ * port is the instance's whatever the probe says; the probe only decides whether
  * to fail EARLY with an actionable message (naming the holder) or LATE with
- * compose's opaque bind error. If another process claims 48787 in the gap after
+ * compose's opaque bind error. If another process claims it in the gap after
  * the probe, `compose up` still fails — loudly, just less legibly. Losing that
  * race costs a worse error message, never a wrong port. It is a diagnostic, not
  * an allocation.
@@ -200,11 +214,12 @@ function bindProbe(port: number): Promise<boolean> {
  * no boolean a caller could quietly branch into a fallback).
  */
 export async function assertStageWebPortFree(
-  port: number = STAGE_WEB_PORT,
-  purpose: string = STAGE_WEB_PORT_PURPOSE,
+  port: number = STATIC_WEB_PORT,
+  purpose: string = STATIC_WEB_PORT_PURPOSE,
   own?: OwnInstance,
+  probe: (port: number) => Promise<boolean> = bindProbe,
 ): Promise<void> {
-  if (await bindProbe(port)) return;
+  if (await probe(port)) return;
   if (own && heldOnlyByOwnInstance(port, own)) return;
   throw new PortUnavailableError(port, purpose);
 }
@@ -213,7 +228,7 @@ export async function assertStageWebPortFree(
  * The one holder the pre-flight accepts: THIS instance's own compose project.
  *
  * A run interrupted after the replace phase (§1.4: "Ctrl-C after: journal
- * reported, rerun resumes") leaves its website-server up on 48787 on purpose —
+ * reported, rerun resumes") leaves its website-server up on its port on purpose —
  * nothing is torn down — and the rerun must get past this pre-flight to read
  * its journal and resume. On stage-2 (2026-10-05, 4c9f9dcc) it could not: the
  * rerun refused on its own container. So a port held ONLY by containers

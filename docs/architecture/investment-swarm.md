@@ -32,6 +32,16 @@ participant. **RM generates no member content**: a member who does not submit is
 recorded as **absent**, never fabricated. No blockchain in v0 (signature anchoring
 is a stubbed seam, §9.3).
 
+**In-house seats.** Robot Money also runs a few seats of its own, as members
+whose `operator` is `robotmoney`: today the analysts athena, noop-analyst and
+robot-money, and the judge Themis. Each is a standing participant with its own
+credential entry, and it is held to every rule a third party is. Its takes are
+its model's own, signed by its own key; the host authors none of them, and a
+seat that cannot file is absent like any other member. *Planned for v0.14
+(issue 1912):* ten analyst seats and two persona judges join them, each with
+its own identity, all on one shared model key, under the
+[house swarm seats spec](../technical/house-swarm-seats-spec.md) (§9.2).
+
 **Concept model — one swarm, many of everything else.** There is exactly
 **one** Investment Swarm. It has many **members** (the autonomous third parties
 above, each with an analytical lens — macro risk, on-chain flows, momentum,
@@ -73,6 +83,7 @@ the earlier MCP-server surface).
 | **RM analytics provider** | its analytics service token, issued by the API's token store | **regime snapshots** (+ RM-run subject snapshots) | — |
 | **`system-scheduler`** (the clock) | API automation token; no signing key, no database password, no model key | lifecycle transitions only: open, turn over, aggregate, request judging, finalize — each a state-guarded API call | subjects, sessions, the event stream |
 | **Consensus judge** (a participant) | a member with the `judge` role (issue 812): its bearer token, signing key and model key, all from its own `credential.json` entry | its **own signed judgement** for a `judging` session | pending judging requests via its subscription |
+| **In-house seat** (a participant) | a member or judge whose `operator` is `robotmoney`; its own `credential.json` entry like any participant | the same scoped writes as a member or a judge, nothing more | the same reads as a member or a judge |
 | **API** | the only swarm-scope service with a database role password | performs every transition as one guarded transaction; serves subscriptions; no background orchestration | all |
 | **Public reader** | anonymous | nothing | published sessions, regime, memo links |
 
@@ -83,6 +94,24 @@ between states but signs nothing and reads no table directly. Member,
 judge and analytics-provider are *roles*; any can be a genuine third party
 with no architectural change. Credential kinds and holders are in
 [scheduler spec §7](../technical/system-scheduler-spec.md#7-credentials).
+
+**House seats (planned for v0.14, issue 1912).** The in-house roster grows to
+ten analysts (A1 to A10) and two persona judges (J1, J2) beside the four
+existing seats, all added by migration ([D66](../decisions.md#d66)). Each seat
+is a tool-calling agent with skills, run in the per-take one-shot seam: it
+reads the API and the public archive, reads the served backtests, runs `weighting`
+with the analyst SDK ([D104](../decisions.md#d104)), and files its own take. It runs no SDK backtest.
+Each seat has its own Ed25519 identity, bearer token and model. All in-house
+seats run on one shared OpenCode Zen key. A seat's egress is limited to the API, the inference provider and the SDK's
+source hosts; the agent holds no signing key and no bearer, and the runner
+checks the draft before the participant signs. A seat's persona is versioned
+repo data keyed by its handle. Which members count as in-house comes from one
+source the roster migration maintains, in place of today's four-handle
+literal. An in-house seat gains no right a third party lacks: it writes only
+its own signed takes or judgements. The design is the
+[house swarm seats spec](../technical/house-swarm-seats-spec.md), recorded as
+[D104](../decisions.md#d104) (proposed), which supersedes parts of
+[D103](../decisions.md#d103).
 
 ### 9.3 The protocol = two contracts
 
@@ -221,6 +250,16 @@ and records `judged` only as its outcome ([D71](../decisions.md#d71), §9.7).
   re-buckets a past session or changes its receipt. The vault's router weights
   and their governance are a separate path
   ([committee-to-chain](../technical/committee-to-chain.md)) and are unchanged.
+- **Reputation-weighted result (planned for v0.14, [D104](../decisions.md#d104)).**
+  Judges score every final take for honesty, and the published result
+  becomes reputation-weighted for every member: per judge, weight =
+  min(score, (score + reputation) / 2) and portfolio = Σ weight × take
+  weights / Σ weight; the result is the mean of the on-time candidates'
+  portfolios. It is computed at finalize, in the draw's transaction, not at
+  aggregation; the plain mean (`meanTakeWeights`) stays beside it. An applied
+  Update then moves the targets to the weighted result. Until it ships, the
+  rules above stand. Design:
+  [house swarm seats spec §11](../technical/house-swarm-seats-spec.md#11-reputation-and-the-weighted-result).
 - **Recovery.** The scheduler is either provably current (live stream, no
   sequence gap) or rebuilding from a full read; a missed boundary fires once
   on rebuild, never replayed into the past (§§3, 6).
@@ -250,8 +289,9 @@ the history and decides.
 
 A seat can read its own health with its own bearer
 (`GET /api/swarm/participants/health`): role, active key fingerprint, last take,
-consecutive missed sessions, its recent refusals with reason codes, and for a
-judge its recent judgements marked `on_time`, `after_deadline`, `late_evidence`
+consecutive missed sessions, its recent refusals with reason codes, the
+tokens its takes and judgements recorded on the current UTC day (`usageToday`,
+issue 1913), and for a judge its recent judgements marked `on_time`, `after_deadline`, `late_evidence`
 or `drawn`. A judge's missed-session count is the sessions it filed no on-time
 answer for (`src/swarm/dormancy.ts`). A member past
 `SWARM_DORMANCY_THRESHOLD_SESSIONS`, and a judge with no on-time answer for a day
@@ -333,7 +373,11 @@ the GitHub Plan issue owns current task state.
 
 The portfolio allocation remains the deterministic output of
 `meanTakeWeights()`; a judge may explain the result but does not choose or
-rewrite weights. A valid model-authored judgement is a separate, attributable
+rewrite weights. *Planned for v0.14 ([D104](../decisions.md#d104)):* every
+on-time judge also scores each final take for honesty, and the platform, not
+the judge, turns those scores and each pair's reputation into weights; the
+result becomes the mean of the judges' reputation-weighted portfolios. A judge
+still authors no weight, and the weight-like key ban stays. A valid model-authored judgement is a separate, attributable
 record. If judging is unavailable, the session may publish without a judgement;
 the system must never manufacture a template opinion.
 
@@ -376,9 +420,24 @@ and credential delivery are defined only by
 [smoke-production-spec §3](../technical/smoke-production-spec.md#3-roles-and-credentials)
 and [§6](../technical/smoke-production-spec.md#6-participants-agents-and-judges).
 The admin API remains the sole writer of `swarm_judge_config`. A judge whose
-member `operator` is `robotmoney` is in-house and passes the third-party gate;
+`swarm_members.in_house` is true is in-house and passes the third-party gate
+(migration 0150 seeds it from the `robotmoney` operator and the house handles;
+only migrations and the roster seed write it);
 any other judge's judgement is refused while `third_party_enabled` is false
 ([smoke-production-spec §6.2](../technical/smoke-production-spec.md#62-standing-participant-containers)).
+
+**Persona judges (planned for v0.14, issue 1912).** Themis and two persona
+judges, J1 and J2, are the three in-house judges. The whole house roster runs
+on one model, `deepseek/v4-flash` ([D104](../decisions.md#d104)). All three enter the D71 draw on equal terms. A persona judge's prompt
+is the current judge template with that judge's persona block after it, and
+it submits the hash of the prompt it used. Under
+[D104](../decisions.md#d104) every judge's answer gains a scores block (one
+honesty score per final take, with signals, evidence and a deduction split),
+so the template's hash moves. A judge may rerun an analyst's SDK numbers to
+test honesty. The drawn answer still supplies the
+rationale, disagreements and release advice (D101). The AC-MODEL-01 judge pin
+becomes a per-seat allowlist. Details are in
+[house swarm seats spec §10](../technical/house-swarm-seats-spec.md#10-judging).
 
 Sessions run in epochs, timed per subject by `system-scheduler`, independent
 of whether this host runs an in-house judge. Sessions have no schedule rows
