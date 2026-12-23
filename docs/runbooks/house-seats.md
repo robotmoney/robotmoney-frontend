@@ -13,12 +13,13 @@ file the script reads and never copies.
 ## 1. Provision the twelve entries
 
 1. Choose each seat's model from the registry (`scripts/lib/model-registry.ts`): a model verified for tool calling
-   (`toolCalling`), not keyless. At most four analysts share a family. J1, J2 and Themis run on three different families.
-   A stage host and a twin may break these two family rules (see below). Production may not.
+   (`toolCalling`), not keyless. The roster runs whole on `deepseek/v4-flash`, Themis included, on every host (owner,
+   2026-12-22). Any other roster keeps two family rules: at most four analysts share a family, and J1, J2 and Themis run on
+   three different families.
 2. Write the seat file, mode 0600, one object per seat handle that the in-house source holds beyond the four:
 
    ```json
-   { "<handle>": { "model": "<family>/<model>", "persona": "<handle>", "dailyTokenCap": 12000000, "takeTimeoutMs": 900000 } }
+   { "<handle>": { "model": "deepseek/v4-flash", "persona": "<handle>", "dailyTokenCap": 12000000, "takeTimeoutMs": 900000 } }
    ```
 
    The first caps are generous: they cover every session a twin runs in one UTC day (section 3). The receipt of the measured
@@ -36,12 +37,12 @@ file the script reads and never copies.
    puts five analysts on one family, or puts two of J1, J2 and Themis on one family. Its output names handles and field
    names only.
 
-   **The stage exception.** The two family rules are waived on an explicit `RM_ENV=stage` and on a twin, so a rehearsal can
-   run the whole roster on one cheap model, for example `deepseek/v4-flash`. The credential step, the boot and the
-   house-seats check share the exception. Each prints `familyRules: waived-on-stage` when it lets a broken rule through, and
-   both receipts record it. With `RM_ENV` unset and no twin, all three keep
-   the rules. Any production signal keeps them everywhere. Every other rule stays: tool calling, no keyless model, persona, cap
-   and timeout.
+   **The single-model roster.** The two family rules do not apply when every house seat and Themis run exactly
+   `deepseek/v4-flash`. The host does not matter. One seat on any other model, another deepseek member included, brings both
+   rules back. A Themis entry with no `model` runs `deepseek/v4-flash`. athena, noop-analyst and robot-money are not house
+   seats, so their models do not count. The credential step, the boot and the house-seats check ask the same question
+   (`scripts/lib/family-rules.ts`). The receipts of the step and the check record `familyRules: single-model-roster`, or
+   `applied` for any other roster. Every other rule stays: tool calling, no keyless model, persona, cap and timeout.
 
    A second run with the same seat file changes nothing.
 
@@ -69,8 +70,8 @@ file the script reads and never copies.
   step (section 1, step 3) and the rebind (step 4), and boot the instance again. The step rewrites the one missing entry
   and leaves every other entry's values unchanged (the file is re-serialised). The rebind then writes a new bearer for every entry, so each running participant
   gets 401 until the boot recreates it.
-- A model, persona, cap or timeout: edit those fields in that seat's entry, then boot the instance again. Keep the family
-  spread of section 1.
+- A model, persona, cap or timeout: edit those fields in that seat's entry, then boot the instance again. Keep the
+  roster single-model, or keep the family rules of section 1.
 
 The boot command is step 3 of the next section. A plain container restart loads none of these changes.
 
@@ -97,7 +98,7 @@ them all.
 
 A seat with no measured run does not go to production (spec section 14). The proof is three consecutive model portfolio
 sessions on the seats' own models (D104 item 8). A cap or a timeout measured on one model sizes only a seat that runs that
-model: a run on `deepseek/v4-flash` sizes no seat on another model. They need not be three days. They run on a twin: a throwaway copy of
+model: a run on `deepseek/v4-flash` sizes production too, whose seats all run it. They need not be three days. They run on a twin: a throwaway copy of
 production on the stage host, with accelerated sessions. The stage target keeps production's epochs. Every session spends
 real inference credits.
 
@@ -166,12 +167,12 @@ and recheck result, the number of sessions on each UTC day, and per seat the lar
 the largest run times one session a day, which is production's pace) and the suggested take timeout (1.5 times the largest
 wall time, in whole seconds). `rechecks` counts each session's recheck results with their reasons. In v0.14.0 every one is
 `not_rechecked`, because the served run is not in the published archive while its session is open ([D104](../decisions.md#d104),
-proposed). That fails nothing. A take with no recheck record fails. `familyRules` is `waived-on-stage` when the run broke a family rule. Such a receipt is no
-proof of a production roster of mixed families, though it holds no problem.
+proposed). That fails nothing. A take with no recheck record fails. `familyRules` is `single-model-roster` when every graded take and
+judgement ran `deepseek/v4-flash`, else `applied`.
 
 6. Copy each seat's suggested cap into `dailyTokenCap` and its timeout into `takeTimeoutMs`, in the stage host's seat file.
-   Copy them into production's only for a seat that runs the measured model there. A production seat on another model needs
-   its own measured run first. Do it before the stage run starts: the run copies the file from the login user's home into the
+   Copy them into production's seat file too, which names the same model. A seat on another model needs its own measured
+   run first. Do it before the stage run starts: the run copies the file from the login user's home into the
    stage target's home. For a seat that is already seated, edit its entry in `credential.json` and boot the instance again
    (`bun run smoke --static-port --instance <name>`, with the target file's `bootEnv`). A container restart does not load
    the edit, because the boot renders each participant's settings from `credential.json`.

@@ -1855,6 +1855,7 @@ describe("house seats: seat settings, the egress network, skills, family spread 
       j1: houseEntry("j1", { persona: "j1" }),
       j2: houseEntry("j2", { persona: "j2", model: "deepseek" }),
     };
-    expect(renderHouse({ agents: {}, judges }, personas, skills).rendered.refused.map((r) => r.name).sort()).toEqual(["j1", "j2"]);
+    // A seat on another model keeps the roster from being a single-model one, where no family rule applies (issue 1974).
+    expect(renderHouse({ agents: { k1: houseEntry("k1", { persona: "athena", model: "kimi/k3" }) }, judges }, personas, skills).rendered.refused.map((r) => r.name).sort()).toEqual(["j1", "j2"]);
   });
 });

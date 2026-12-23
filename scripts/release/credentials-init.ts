@@ -38,8 +38,8 @@
 // daily token cap and take timeout from the 0600 seat file `{ "<handle>": { model, persona, dailyTokenCap,
 // takeTimeoutMs } }`. The script never copies the seat file. Existing entries stay as they are. It refuses a seat
 // file that holds a key, names an unknown, keyless or not tool-calling-verified model, omits a seat the database
-// holds, puts five analysts on one family, or puts two of J1, J2 and Themis on one family. The last two are waived on an
-// explicit RM_ENV=stage and on a twin (scripts/lib/family-rules.ts), printed and recorded in the receipt.
+// holds, puts five analysts on one family, or puts two of J1, J2 and Themis on one family. The last two do not
+// apply to a roster that runs whole on deepseek/v4-flash (scripts/lib/family-rules.ts), and the receipt says which rule held.
 //
 // THE SHARED MODEL KEY (issue 1974, D103). Every in-house seat runs on one key. An existing file is its own source: a
 // new entry takes the key the file's entries carry, and any OPENCODE_API_KEY in ~/.env or the process environment is
@@ -66,7 +66,7 @@ import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homeEnvFilePath, loadEnvFile } from "../lib/env-role.ts";
-import { familyRulesOutcome, familyWaiver, familyWaiverLine } from "../lib/family-rules.ts";
+import { type FamilyRules, familyRules, SINGLE_MODEL_ROSTER } from "../lib/family-rules.ts";
 import { DEFAULT_AGENT_MODEL, familyOf, houseSeatModelProblem, resolveAgentModel } from "../lib/model-registry.ts";
 import { confirmTargetFlag, homeEnvTarget, requireConfirmTarget } from "../lib/privileged-env.ts";
 import { PRODUCTION_INSTANCE, type InstancePaths } from "../lib/smoke-state.ts";
@@ -162,18 +162,16 @@ function seatFamily(selector: string): string | null {
 /**
  * PURE. Every reason the seat file cannot seat the database's house seats, naming handles and fields and never a
  * value. `kept` holds the entries a file already carries for house seats (their models count for the family spread);
- * `themisModel` is the judge the four predecessors already run. With `waiver` (family-rules.ts) a broken family rule is
- * written there and is no problem.
+ * `themisModel` is the judge the four predecessors already run. A kept entry stays as it is, so its model counts, not
+ * the seat file's. The family rules do not apply to a single-model roster (family-rules.ts).
  */
 export function seatFileProblems(
   houseRows: readonly MemberRow[],
   seats: SeatFile,
   kept: Readonly<Record<string, Pick<CredentialEntry, "model">>> = {},
   themisModel: string = DEFAULT_AGENT_MODEL,
-  waiver?: string[],
 ): string[] {
   const out: string[] = [];
-  const familyBreaks = waiver ?? out;
   const held = new Map(houseRows.map((r) => [r.handle, r]));
   for (const [index, handle] of Object.keys(seats).entries()) if (!held.has(handle)) out.push(`${seatLabel(handle, index)}: the seat file names a seat the database does not hold as a house seat`);
   for (const handle of held.keys()) if (seats[handle] === undefined) out.push(`${handle}: the seat file omits a seat the database holds`);
@@ -186,27 +184,33 @@ export function seatFileProblems(
     if (f !== null) family.set(handle, f);
   }
   for (const [handle, e] of Object.entries(kept)) {
-    if (e.model === undefined || family.has(handle)) continue;
+    if (e.model === undefined) continue;
     const f = seatFamily(e.model);
     if (f !== null) family.set(handle, f);
   }
+  if (familyRules([...houseRows.map((r) => (kept[r.handle] ?? seats[r.handle])?.model), themisModel]) === SINGLE_MODEL_ROSTER) return out;
   const perFamily = new Map<string, string[]>();
   for (const r of houseRows) {
     const f = family.get(r.handle);
     if (f === undefined || r.role !== "member") continue;
     perFamily.set(f, [...(perFamily.get(f) ?? []), r.handle]);
   }
-  for (const [f, handles] of perFamily) if (handles.length > MAX_ANALYSTS_PER_FAMILY) familyBreaks.push(`${handles.length} analysts run on one family (${f}); at most ${MAX_ANALYSTS_PER_FAMILY}: ${handles.join(", ")}`);
+  for (const [f, handles] of perFamily) if (handles.length > MAX_ANALYSTS_PER_FAMILY) out.push(`${handles.length} analysts run on one family (${f}); at most ${MAX_ANALYSTS_PER_FAMILY}: ${handles.join(", ")}`);
   const judges = houseRows.filter((r) => r.role === "judge").map((r) => [r.handle, family.get(r.handle)] as const);
   judges.push(["themis", familyOf(resolveAgentModel({ AGENT_MODEL: themisModel })) ?? undefined]);
   const seen = new Map<string, string>();
   for (const [handle, f] of judges) {
     if (f === undefined) continue;
     const other = seen.get(f);
-    if (other !== undefined) familyBreaks.push(`${handle} and ${other} run on one family (${f}); J1, J2 and Themis run on three different families`);
+    if (other !== undefined) out.push(`${handle} and ${other} run on one family (${f}); J1, J2 and Themis run on three different families`);
     else seen.set(f, handle);
   }
   return out;
+}
+
+/** PURE. The rule the house seats of a credential file fall under, Themis included, for the receipt. */
+export function fileFamilyRules(file: CredentialFile, houseRows: readonly MemberRow[]): FamilyRules {
+  return familyRules([...houseRows.map((r) => file[r.role === "judge" ? "judges" : "agents"][r.handle]?.model), file.judges.themis?.model ?? DEFAULT_AGENT_MODEL]);
 }
 
 /** `<home>/.config/robotmoney/credential.json`. */
@@ -304,8 +308,6 @@ export interface InitInput {
   readonly seats?: SeatFile;
   /** A production run ({@link productionRun}): it only extends the file `~/.env` already names. */
   readonly production?: boolean;
-  /** A waiver of the family rules (family-rules.ts): given, a broken rule is written here and refuses nothing. */
-  readonly familyWaiver?: string[];
 }
 
 /** What says whether a run is a production run. An absent value says nothing. */
@@ -372,7 +374,7 @@ const houseIds = (houseRows: readonly MemberRow[]) => ({
  * PURE apart from key generation. The rehearsal file of a twin: every active member, by role, an outside one included,
  * on `modelKey`. The house seats take their settings from the seat file under the same refusals as {@link planInit}.
  */
-export function planTwin(rows: readonly MemberRow[], seats: SeatFile, modelKey: string, identity = freshIdentity, waiver?: string[]): { file: CredentialFile } | { problems: string[] } {
+export function planTwin(rows: readonly MemberRow[], seats: SeatFile, modelKey: string, identity = freshIdentity): { file: CredentialFile } | { problems: string[] } {
   const active = rows.filter((r) => r.status === "active");
   const house = houseSeatRows(active);
   const problems = active.filter((r) => r.role !== "member" && r.role !== "judge").map((r) => `${r.handle} has role ${r.role}, not member or judge`);
@@ -380,7 +382,7 @@ export function planTwin(rows: readonly MemberRow[], seats: SeatFile, modelKey: 
   const seated = new Set(house.map((r) => r.handle));
   const others = active.filter((r) => !seated.has(r.handle));
   if (modelKey === "") problems.push(`the process environment has no ${INFERENCE_KEY_LINE}, the model key every member of the twin runs on`);
-  problems.push(...seatFileProblems(house, seats, {}, DEFAULT_AGENT_MODEL, waiver).map((p) => `seat file: ${p}`));
+  problems.push(...seatFileProblems(house, seats, {}).map((p) => `seat file: ${p}`));
   if (problems.length > 0) return { problems };
   const file = buildHouseEntries(house, seats, null, modelKey, identity);
   for (const r of others) file[r.role === "judge" ? "judges" : "agents"][r.handle] = sharedKeyEntry(r.id, modelKey, identity);
@@ -418,7 +420,7 @@ export function planInit(input: InitInput, identity = freshIdentity): InitPlan {
       const e = existing[r.role === "judge" ? "judges" : "agents"][r.handle];
       if (e) kept[r.handle] = e.model === undefined ? {} : { model: e.model };
     }
-    return seatFileProblems(house, input.seats!, kept, existing?.judges.themis?.model ?? DEFAULT_AGENT_MODEL, input.familyWaiver).map((p) => `seat file: ${p}`);
+    return seatFileProblems(house, input.seats!, kept, existing?.judges.themis?.model ?? DEFAULT_AGENT_MODEL).map((p) => `seat file: ${p}`);
   };
   if (existing) {
     if (input.seats === undefined) return { action: "keep", path, appendEnv };
@@ -529,15 +531,12 @@ async function twinMain(instance: string, seats: SeatFile, homeEnv: Record<strin
   }
   const { rows, identity } = await readMembers(await openReadOnlyAt(twin.readerUrl), "status = 'active'");
   if (identity === "production") return refuse([`instance ${instance}'s database is enrolled production, so it is not a twin`]);
-  const waiver = familyWaiver({ rmEnv: [process.env.RM_ENV, homeEnv.RM_ENV], twin: true, identity, instance });
-  const plan = planTwin(rows, seats, (process.env[INFERENCE_KEY_LINE] ?? "").trim(), freshIdentity, waiver);
+  const plan = planTwin(rows, seats, (process.env[INFERENCE_KEY_LINE] ?? "").trim());
   if ("problems" in plan) return refuse(plan.problems);
-  const waived = familyWaiverLine(waiver);
-  if (waived !== null) console.log(`[credentials-init] ${waived}`);
   replaceFile(path, `${JSON.stringify(plan.file, null, 2)}\n`);
   const agents = Object.keys(plan.file.agents);
   const judges = Object.keys(plan.file.judges);
-  const written = { step: "twin", instance, path, agents, judges, houseSeats: houseSeatRows(rows).map((r) => r.handle), familyRules: familyRulesOutcome(waiver), at: new Date().toISOString() };
+  const written = { step: "twin", instance, path, agents, judges, houseSeats: houseSeatRows(rows).map((r) => r.handle), familyRules: fileFamilyRules(plan.file, houseSeatRows(rows)), at: new Date().toISOString() };
   const dir = receiptDir ?? twin.paths.dir;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(join(dir, "credentials-init.json"), `${JSON.stringify(written, null, 2)}\n`, { mode: 0o600 });
@@ -586,10 +585,7 @@ async function hostMain(home: string, envPath: string, homeEnv: Record<string, s
       return refuse([error instanceof Error ? error.message : String(error)]);
     }
   }
-  const waiver = run.production ? undefined : familyWaiver({ rmEnv: [process.env.RM_ENV, homeEnv.RM_ENV], identity, ...(instance === undefined ? {} : { instance }) });
-  const plan = planInit({ home, homeEnv, rows, load: loadCredentialFile, exists: existsSync, production: run.production, ...(seats ? { seats } : {}), ...(waiver ? { familyWaiver: waiver } : {}) });
-  const waived = familyWaiverLine(waiver);
-  if (waived !== null) console.log(`[credentials-init] ${waived}`);
+  const plan = planInit({ home, homeEnv, rows, load: loadCredentialFile, exists: existsSync, production: run.production, ...(seats ? { seats } : {}) });
 
   if (plan.action === "write") {
     mkdirSync(dirname(plan.path), { recursive: true, mode: 0o700 });
@@ -623,7 +619,7 @@ async function hostMain(home: string, envPath: string, homeEnv: Record<string, s
     roster: { agents: IN_HOUSE_ROSTER.agents, judges: IN_HOUSE_ROSTER.judges },
     members: rows.filter((r) => FOUR.has(r.handle)).map((r) => ({ handle: r.handle, id: r.id, role: r.role, status: r.status })),
     houseSeats: { requested: seats !== undefined, held: houseSeatRows(rows).map((r) => r.handle), added },
-    ...(seats ? { familyRules: familyRulesOutcome(waiver) } : {}),
+    ...(seats && plan.action !== "refuse" ? { familyRules: fileFamilyRules(loadCredentialFile(plan.path), houseSeatRows(rows)) } : {}),
     entryFields: ["memberId", "publicKeyB64", "privateJwk", "bearer", "modelKey", ...(seats ? ["model", "persona", "dailyTokenCap", "takeTimeoutMs"] : [])],
     bearers: plan.action === "write" || plan.action === "extend" ? "placeholders; rebind-members (R6.7c) writes the real ones" : "kept",
     rmCredentialsAppended: plan.action !== "refuse" && plan.appendEnv,

@@ -55,8 +55,7 @@ import { EGRESS_HEALTH_PATH } from "../agent/participant/egress-proxy.ts";
 import { HARNESS_SLOTS, judgeSlotsFor } from "../agent/participant/harness-slot.ts";
 import { RUN_GID_ENV, RUN_UID_ENV, SEAT_RUN_GID, SEAT_RUN_UID } from "../agent/participant/run-as.ts";
 import { AGENT_MODEL_ENV, familyOf, resolveAgentModel } from "./model-registry.ts";
-import { familyWaiverLine } from "./family-rules.ts";
-export { familyWaiver } from "./family-rules.ts";
+import { familyRules, SINGLE_MODEL_ROSTER } from "./family-rules.ts";
 import { PINNED_JUDGE_MODEL } from "../../backend/src/swarm/judge-model-policy.ts";
 
 /** Label every participant container carries, so a boot can find them again. */
@@ -108,8 +107,6 @@ export interface ParticipantRenderOptions {
   readonly skillsRoot?: string;
   /** Where persona files are read from. Default: scripts/agent/personas (personas.ts PERSONA_DIR). */
   readonly personaDir?: string;
-  /** A waiver of the family rules (family-rules.ts): given, a broken rule is written here and refuses no entry. */
-  readonly familyWaiver?: string[] | undefined;
 }
 
 /** The egress proxy service every house seat reaches the network through (house swarm seats spec §5.3). */
@@ -188,8 +185,6 @@ export interface RenderedParticipants {
   readonly compose: { services: Record<string, ParticipantService>; networks?: Record<string, { internal: true }>; volumes?: Record<string, Record<string, never>> };
   /** Entries that break a roster rule: not rendered, each named with its reason. */
   readonly refused: readonly RefusedParticipant[];
-  /** The one line naming the family rules a stage or twin waived; null when none was. */
-  readonly waived: string | null;
   /** Services that are not participants but must be up for them (the egress proxy). */
   readonly supportServices: readonly string[];
   /** Env-file path → its exact contents. Each holds ONE participant's secrets. */
@@ -331,9 +326,7 @@ export function renderParticipantServices(
   const services: Record<string, ParticipantService> = {};
   const envFiles: Record<string, string> = {};
   const index: Array<{ service: string; name: string; kind: ParticipantKind; generation?: string }> = [];
-  const spread = familySpreadRefusals(entries, options);
-  options.familyWaiver?.push(...new Set(spread.map((r) => r.reason)));
-  const refused = options.familyWaiver === undefined ? spread : [];
+  const refused = familySpreadRefusals(entries, options);
   const refusedKeys = new Set(refused.map((r) => `${r.kind}:${r.name}`));
   const houseSeats: RosterEntry[] = [];
   for (const entry of entries) {
@@ -401,39 +394,43 @@ export function renderParticipantServices(
     supportServices.push(EGRESS_PROXY_SERVICE);
     networks = { [HOUSE_EGRESS_NETWORK]: { internal: true } };
   }
-  return { compose: { services, ...(networks === undefined ? {} : { networks }), }, envFiles, services: index, refused, waived: familyWaiverLine(options.familyWaiver), supportServices };
+  return { compose: { services, ...(networks === undefined ? {} : { networks }), }, envFiles, services: index, refused, supportServices };
 }
 
 /** The most house analysts that may run on one model family (D104 item 8). */
 export const MAX_ANALYSTS_PER_FAMILY = 4;
 
 /**
- * The family spread of D104 item 8, over house seats (entries with a persona):
+ * The family spread of D104 item 8, over house seats (entries with a persona) and Themis, who has no persona:
  * at most four analysts on one family, and the house judges (J1, J2 and Themis)
  * on pairwise different families. Every entry in a family that breaks a rule
  * is refused, named with the reason; every other entry renders. An entry whose
  * model does not resolve, or a harness entry with no model, is left to its
  * container, which refuses at boot.
- * Families are the registry's; no family is refused by name.
+ * Families are the registry's; no family is refused by name. The spread does
+ * not apply to a single-model roster (family-rules.ts).
  */
 export function familySpreadRefusals(entries: readonly RosterEntry[], options: Pick<ParticipantRenderOptions, "inference" | "personaDir">): RefusedParticipant[] {
-  const familyOfEntry = (entry: RosterEntry): string | null => {
+  const spreadOver = entries.filter((e) => isHouseSeat(e) || (e.kind === "judge" && e.name === "themis"));
+  const modelOfEntry = (entry: RosterEntry): string | null => {
     if (entry.credential.model !== undefined) {
       try {
-        return familyOf(resolveAgentModel({ [AGENT_MODEL_ENV]: entry.credential.model }));
+        return resolveAgentModel({ [AGENT_MODEL_ENV]: entry.credential.model });
       } catch {
         return null;
       }
     }
     if (runsHarness(personaOf(entry, options.personaDir))) return null;
     // No entry model on a one-shot seat: an analyst runs the shared default, a judge the pinned judge model.
-    return familyOf(entry.kind === "agent" ? options.inference.wireId : PINNED_JUDGE_MODEL);
+    return entry.kind === "agent" ? options.inference.wireId : PINNED_JUDGE_MODEL;
   };
+  if (familyRules(spreadOver.map(modelOfEntry)) === SINGLE_MODEL_ROSTER) return [];
   const byFamily = (kind: ParticipantKind): Map<string, RosterEntry[]> => {
     const groups = new Map<string, RosterEntry[]>();
-    for (const e of entries) {
-      if (e.kind !== kind || !isHouseSeat(e)) continue;
-      const family = familyOfEntry(e);
+    for (const e of spreadOver) {
+      if (e.kind !== kind) continue;
+      const model = modelOfEntry(e);
+      const family = model === null ? null : familyOf(model);
       if (family === null) continue;
       groups.set(family, [...(groups.get(family) ?? []), e]);
     }
@@ -463,16 +460,14 @@ export function refusedParticipantsMessage(refused: readonly RefusedParticipant[
 /**
  * Take the entries the family spread refused out of a reconciliation plan:
  * none is started or kept, and a running container of one is stopped. Logs
- * the one refusal line naming each, and the one line naming the rules waived.
+ * the one refusal line naming each.
  */
 export function dropRefusedParticipants(
   plan: ReconciliationPlan,
   running: readonly RunningParticipant[],
   refused: readonly RefusedParticipant[],
   log: (line: string) => void,
-  waived: string | null = null,
 ): void {
-  if (waived !== null) log(`participants: ${waived}`);
   if (refused.length === 0) return;
   log(`participants: ERROR ${refusedParticipantsMessage(refused)}`);
   const keys = new Set(refused.map((r) => `${r.kind}:${r.name}`));

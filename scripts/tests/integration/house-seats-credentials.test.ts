@@ -281,23 +281,28 @@ describe("against a database enrolled production", () => {
     expect(hostFiles()).toEqual({ ...before, credential: null });
   }, 120_000);
 
-  test("a one-family seat file is seated on an explicit stage with the waiver in the receipt, and refused with RM_ENV unset and on production", async () => {
-    const one = join(op.home, "one-family.json");
-    writeFileSync(one, JSON.stringify(Object.fromEntries(Object.entries(SEATS).map(([h, s]) => [h, { ...s, model: "deepseek/v4-flash" }]))), { mode: 0o600 });
-    const seat = (args: readonly string[], env: Record<string, string>) => init(["--seat-file", one, ...args], env);
+  test("a seat file whole on deepseek/v4-flash is seated on production, on stage and with RM_ENV unset, the receipt names the rule, and one other model is refused", async () => {
+    const all = Object.fromEntries(Object.entries(SEATS).map(([h, s]) => [h, { ...s, model: "deepseek/v4-flash" }]));
+    const one = join(op.home, "one-model.json");
+    const mixed = join(op.home, "one-model-but-one.json");
+    writeFileSync(one, JSON.stringify(all), { mode: 0o600 });
+    writeFileSync(mixed, JSON.stringify(Object.fromEntries(Object.entries(all).map(([h, s], i) => [h, i === 0 ? { ...s, model: "kimi/k3" } : s]))), { mode: 0o600 });
     const before = hostFiles();
-    const prod = await seat(["--instance", "rm_prod", "--confirm-target", target()], PROD);
-    expect([prod.code, prod.screen.includes("10 analysts run on one family")]).toEqual([1, true]);
+    const prod = await init(["--seat-file", mixed, "--instance", "rm_prod", "--confirm-target", target()], PROD);
+    expect(prod.code).toBe(1);
+    expect(prod.screen).toContain("analysts run on one family");
+    expect(JSON.parse(prod.receipts)).not.toHaveProperty("familyRules");
+    expect(hostFiles()).toEqual(before);
+    const seated = await init(["--seat-file", one, "--instance", "rm_prod", "--confirm-target", target()], PROD);
+    expect(seated.code, seated.screen).toBe(0);
+    expect(JSON.parse(seated.receipts).familyRules).toBe("single-model-roster");
     db.setIdentity("rehearsal");
     try {
-      const unset = await seat(["--instance", "stage_target"], {});
-      expect([unset.code, unset.screen.includes("10 analysts run on one family")]).toEqual([1, true]);
-      expect(JSON.parse(unset.receipts).familyRules).toBe("applied");
-      expect(hostFiles()).toEqual(before);
-      const stage = await seat(["--instance", "stage_target"], { RM_ENV: "stage" });
-      expect(stage.code, stage.screen).toBe(0);
-      expect(stage.screen).toContain("familyRules: waived-on-stage");
-      expect(JSON.parse(stage.receipts).familyRules).toBe("waived-on-stage");
+      for (const env of [{}, { RM_ENV: "stage" }] as Record<string, string>[]) {
+        const r = await init(["--seat-file", one, "--instance", "stage_target"], env);
+        expect(r.code, r.screen).toBe(0);
+        expect(JSON.parse(r.receipts).familyRules).toBe("single-model-roster");
+      }
     } finally {
       db.setIdentity("production");
     }

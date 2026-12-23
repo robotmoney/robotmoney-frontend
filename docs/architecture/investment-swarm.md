@@ -427,8 +427,8 @@ any other judge's judgement is refused while `third_party_enabled` is false
 ([smoke-production-spec §6.2](../technical/smoke-production-spec.md#62-standing-participant-containers)).
 
 **Persona judges (planned for v0.14, issue 1912).** Themis and two persona
-judges, J1 and J2, are the three in-house judges, each on a different model
-family. All three enter the D71 draw on equal terms. A persona judge's prompt
+judges, J1 and J2, are the three in-house judges. The whole house roster runs
+on one model, `deepseek/v4-flash` ([D104](../decisions.md#d104)). All three enter the D71 draw on equal terms. A persona judge's prompt
 is the current judge template with that judge's persona block after it, and
 it submits the hash of the prompt it used. Under
 [D104](../decisions.md#d104) every judge's answer gains a scores block (one

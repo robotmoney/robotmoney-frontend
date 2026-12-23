@@ -59,12 +59,10 @@ function homeWithCredentials(): string {
 }
 
 /** The check's reads, answered from constructed rows. `stopped` seats file no take in the named session. */
-function ctxOf(stopped: { handle: string; date: string } | null, over: { oneFamily?: boolean; args?: string[]; identity?: string } = {}): VersionCheckContext {
+function ctxOf(stopped: { handle: string; date: string } | null, over: { oneFamily?: boolean; args?: string[] } = {}): VersionCheckContext {
   const sessions = DATES.map((d) => ({ id: sid(d), date: d, state: "published", convened: `${d}T00:00:00.000000Z`, successor: null as string | null })).reverse();
   sessions.forEach((s, i) => { s.successor = sessions[i - 1]?.id ?? null; });
   const answer = (text: string): unknown[] => {
-    if (text.includes("to_regclass('public.deployment_identity')")) return [{ present: true }];
-    if (text.includes("FROM public.deployment_identity")) return [{ kind: over.identity ?? "rehearsal" }];
     if (text.includes("FROM swarm_members WHERE in_house")) {
       return [
         ...["athena", "noop-analyst", "robot-money"].map((h) => ({ id: memberId(h), handle: h, role: "member" })),
@@ -143,19 +141,12 @@ describe("house-seats against recorded-shape responses, with no model service", 
   });
 });
 
-describe("a one-family roster (issue 1974)", () => {
-  test("passes on a twin and on RM_ENV=stage, and the receipt records the waiver", async () => {
-    for (const [args, rmEnv] of [[["--twin"], undefined], [[], "stage"]] as const) {
+describe("a single-model roster (issue 1974)", () => {
+  test("passes on a twin, on stage, on production and with RM_ENV unset, and the receipt records the rule", async () => {
+    for (const [args, rmEnv] of [[["--twin"], undefined], [[], "stage"], [[], "prod"], [[], undefined]] as const) {
       const r = await run(ctxOf(null, { oneFamily: true, args: [...args] }), rmEnv);
       expect(r.problems).toEqual([]);
-      expect(r.found.familyRules).toBe("waived-on-stage");
-    }
-  });
-  test("red: refused on production, with RM_ENV unset, and on a production database whatever RM_ENV says; no waiver is claimed", async () => {
-    for (const [args, rmEnv, identity] of [[[], "prod", "production"], [["--twin"], "prod", "rehearsal"], [[], undefined, "rehearsal"], [["--twin"], "stage", "production"]] as const) {
-      const r = await run(ctxOf(null, { oneFamily: true, args: [...args], identity }), rmEnv);
-      expect(r.problems.join("\n")).toContain("10 analysts ran on the deepseek family");
-      expect(r.found.familyRules).toBe("applied");
+      expect(r.found.familyRules).toBe("single-model-roster");
     }
   });
 });

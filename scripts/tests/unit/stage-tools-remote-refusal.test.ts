@@ -116,7 +116,6 @@ const NOT_A_REMOTE_STAGE_TOOL: Readonly<Record<string, string>> = {
   "backend/src/db/seed.ts": "the --seed gate (requireRehearsalTarget), covered by behaviour above",
   "backend/src/db/target-lock.ts": "the lock's own state read, not a policy decision",
   "backend/src/deploy-policy.ts": "the policy",
-  "scripts/lib/family-rules.ts": "a pure judgement of an identity its caller read; it opens no connection",
   "scripts/lib/restore-container.ts": "restores into a local container only",
   "scripts/lib/smoke-database.ts": "local container provisioning",
   "scripts/lib/smoke-env-policy.ts": "re-exports the policy",
@@ -129,7 +128,6 @@ const NOT_A_REMOTE_STAGE_TOOL: Readonly<Record<string, string>> = {
   "scripts/release/precondition.ts": "a pure judgement of the identity P02-host-identity read; it opens no connection",
   "scripts/release/stage-target.ts": "the D61 stage target's setup and status; it checks the restored copy has no identity row, read through its own local container",
   "scripts/release/stage-target-lib.ts": "the stage target's pure state query and its judgement (no identity row before the cutover)",
-  "scripts/release/version-checks/v0.14.0/house-seats.ts": "the house-seats version check; reads the identity row through rm_readonly to keep the family rules on production, and writes nothing",
   "scripts/release/baseline.ts": "the release baseline (P07-state-baseline); reads whether the table exists through rm_readonly on a read-only session and writes nothing",
 };
 

@@ -162,20 +162,20 @@ describe("red controls name the seat and the session date", () => {
     const five = s.takes.map((t, i) => (i === 4 ? takeOf(t.handle, i, id, "2026-12-21", usageOf(id, "2026-12-21", { model: M.deepseek })) : t));
     expect(problems(withSession("2026-12-21", { takes: five })).join("\n")).toContain(`${on("session", "2026-12-21")}: 5 analysts ran on the deepseek family`);
   });
-  test("8: a one-family roster is waived only with a waiver, and the receipt says so (issue 1974)", () => {
+  test("8: a session run whole on deepseek/v4-flash breaks no family rule, and one seat on another model brings the rules back (issue 1974)", () => {
     const one: Observation = { ...BASE, sessions: BASE.sessions.map((s) => ({ ...s, takes: s.takes.map((t) => ({ ...t, usage: { ...t.usage!, model: M.deepseek } })), judgements: s.judgements.map((j) => ({ ...j, model: M.deepseek })) })) };
-    const refused = decide(one, 3);
-    expect(refused.problems.join("\n")).toContain("10 analysts ran on the deepseek family");
-    expect(refused.found.familyRules).toBe("applied");
-    expect(refused.found).not.toHaveProperty("waivedFamilyRules");
-    const waived = decide({ ...one, familyWaiver: [] }, 3);
-    expect(waived.problems).toEqual([]);
-    expect(waived.found.familyRules).toBe("waived-on-stage");
-    expect(waived.found.waivedFamilyRules).toEqual(refused.problems);
-    // A mixed roster claims no waiver, even where one is allowed.
-    const mixed = decide({ ...BASE, familyWaiver: [] }, 3).found;
-    expect(mixed.familyRules).toBe("applied");
-    expect(mixed).not.toHaveProperty("waivedFamilyRules");
+    expect(decide(one, 3).problems).toEqual([]);
+    expect(decide(one, 3).found.familyRules).toBe("single-model-roster");
+    const edit = (f: (s: SessionObs) => Partial<SessionObs>): Observation => ({ ...one, sessions: one.sessions.map((s, i) => (i === 1 ? { ...s, ...f(s) } : s)) });
+    for (const back of [
+      edit((s) => ({ takes: s.takes.map((t) => (t.handle === "house-a1" ? { ...t, usage: { ...t.usage!, model: M.kimi } } : t)) })),
+      edit((s) => ({ judgements: s.judgements.map((j) => (j.handle === "themis" ? { ...j, model: M.kimi } : j)) })),
+    ]) {
+      const r = decide(back, 3);
+      expect(r.problems.join("\n")).toContain("10 analysts ran on the deepseek family");
+      expect(r.found.familyRules).toBe("applied");
+    }
+    expect(decide(BASE, 3).found.familyRules).toBe("applied");
   });
   test("9: a result not under reputation-weighted-v1, and a receipt that does not verify or recompute", () => {
     expect(problems(withSession("2026-12-22", { rule: "plain-mean-v1" }))).toContain(`${on("session", "2026-12-22")}: the result is under "plain-mean-v1", not reputation-weighted-v1`);

@@ -8,9 +8,8 @@ import { mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  IN_HOUSE_ROSTER, argumentProblems, UNBOUND_BEARER_PREFIX, buildCredentialFile, defaultCredentialPath, parseSeatFile, planInit, planTwin, productionRun, resolveRoster, rosterDifferences, type InitPlan, type MemberRow, type SeatFile,
+  IN_HOUSE_ROSTER, argumentProblems, UNBOUND_BEARER_PREFIX, buildCredentialFile, defaultCredentialPath, fileFamilyRules, houseSeatRows, parseSeatFile, planInit, planTwin, productionRun, resolveRoster, rosterDifferences, seatFileProblems, type InitPlan, type MemberRow, type SeatFile,
 } from "../../release/credentials-init.ts";
-import { familyWaiver } from "../../lib/family-rules.ts";
 import { loadCredentialFile, parseCredentialFile, rosterEntries } from "../../lib/swarm/credential-file.ts";
 import { RELEASE_STEPS, stepIds } from "../../release/steps.ts";
 
@@ -354,22 +353,34 @@ describe("red: the seat file refuses, and nothing is written", () => {
     // Themis runs the registry default (deepseek): J2 on deepseek collides with it.
     expect(problemsOf(refuse(withSeat("house-j2", { model: "deepseek/v4-flash" })))).toContain("run on one family (deepseek)");
   });
-  test("a one-family roster passes on an explicit stage and on a twin, and is refused on production and with RM_ENV unset", () => {
+  test("a roster whole on deepseek/v4-flash passes everywhere, and one seat on another model brings the rules back (issue 1974)", () => {
     const one: SeatFile = Object.fromEntries(Object.entries(SEATS).map(([h, s]) => [h, { ...s, model: "deepseek/v4-flash" }]));
-    const init = (rmEnv: string | undefined) => {
-      const waiver = familyWaiver({ rmEnv: [rmEnv] });
-      return { waiver, plan: planInit(seated({ seats: one, ...(waiver ? { familyWaiver: waiver } : {}) })) };
-    };
-    const stage = init("stage");
-    expect(stage.plan.action).toBe("write");
-    expect(stage.waiver!.join("\n")).toMatch(/10 analysts run on one family \(deepseek\)[\s\S]*J1, J2 and Themis/);
-    for (const env of ["prod", undefined]) expect(problemsOf(init(env).plan), String(env)).toContain("10 analysts run on one family (deepseek)");
-    const waiver = familyWaiver({ rmEnv: [undefined], twin: true });
-    expect(planTwin(SIXTEEN, one, MODEL_KEY, undefined, waiver)).toHaveProperty("file");
-    expect(waiver!.length).toBeGreaterThan(0);
-    expect(planTwin(SIXTEEN, one, MODEL_KEY)).toHaveProperty("problems");
-    // Every other seat rule stays under a waiver.
-    const bad = planInit(seated({ seats: { ...one, "house-a1": { ...one["house-a1"]!, model: "deepseek/v4-pro" } }, familyWaiver: [] }));
+    const saved = process.env.RM_ENV;
+    try {
+      for (const env of ["stage", "prod", undefined]) {
+        if (env === undefined) delete process.env.RM_ENV;
+        else process.env.RM_ENV = env;
+        const plan = planInit(seated({ seats: one }));
+        expect(plan.action, String(env)).toBe("write");
+        if (plan.action === "write") expect(fileFamilyRules(plan.file, houseSeatRows(SIXTEEN))).toBe("single-model-roster");
+      }
+    } finally {
+      if (saved === undefined) delete process.env.RM_ENV;
+      else process.env.RM_ENV = saved;
+    }
+    const twin = planTwin(SIXTEEN, one, MODEL_KEY);
+    expect("file" in twin && fileFamilyRules(twin.file, houseSeatRows(SIXTEEN))).toBe("single-model-roster");
+    // One analyst, one judge, or Themis on another model.
+    for (const h of ["house-a1", "house-j1"]) {
+      const mixed = { ...one, [h]: { ...one[h]!, model: "kimi/k3" } };
+      expect(problemsOf(planInit(seated({ seats: mixed }))), h).toContain("analysts run on one family (deepseek)");
+      expect(planTwin(SIXTEEN, mixed, MODEL_KEY), h).toHaveProperty("problems");
+    }
+    expect(seatFileProblems(houseSeatRows(SIXTEEN), one, {}, "kimi/k3").join("\n")).toContain("10 analysts run on one family (deepseek)");
+    // A kept entry's own model counts, not what the seat file says of it.
+    expect(seatFileProblems(houseSeatRows(SIXTEEN), one, { "house-a1": { model: "kimi/k3" } }).join("\n")).toContain("9 analysts run on one family (deepseek)");
+    // Every other seat rule stays.
+    const bad = planInit(seated({ seats: { ...one, "house-a1": { ...one["house-a1"]!, model: "deepseek/v4-pro" } } }));
     expect(problemsOf(bad)).toContain("house-a1: model is not eligible");
   });
   test("a bad cap, timeout or persona, and a file that is not an object", () => {

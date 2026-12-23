@@ -108,7 +108,7 @@ import { planConfiguration } from "./smoke-plan-configuration.ts";
 import {
   applyParticipantPlan,
   assertTwinSeatsEveryActiveMember,
-  familyWaiver, fetchMemberRoles,
+  fetchMemberRoles,
   listRunningParticipants,
   participantContainerIds,
   dropRefusedParticipants,
@@ -1200,9 +1200,8 @@ async function reconcileParticipants(apiUrl: string): Promise<ParticipantsReconc
     inference: { wireId: model.startsWith(ZEN_PREFIX) ? model.slice(ZEN_PREFIX.length) : model, baseUrl: ZEN_API_BASE_URL },
     image: apiImage,
     skillsRoot: join(repoRoot, "frontend", "public", "skills"),
-    familyWaiver: familyWaiver({ rmEnv: [declaredRmEnv], twin: requestedDataPath.kind === "smoke-twin", instance: instance.name }), // the declared RM_ENV: `policy` turns an unset one into stage
   });
-  dropRefusedParticipants(planned, running, rendered.refused, log, rendered.waived);
+  dropRefusedParticipants(planned, running, rendered.refused, log);
   writeParticipantFiles(rendered, envDir, overlay);
   // `compose up` covers the kept services too, and compose recreates one whose
   // image or env file changed. The container ids before and after tell a kept

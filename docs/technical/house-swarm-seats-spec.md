@@ -573,9 +573,12 @@ earlier Claude exclusion rested on persona authoring under a bare prompt: the
 registry says Zen's Claude models are "fine for agentic/coding work,
 unreliable for persona authoring" (`model-registry.ts:75`). An agent seat gets
 its persona through a skill, and its output faces a mechanical gate, so a
-refusal shows up as an absence on stage, not as a bad take. Spread: no more
-than four analysts on one family; J1, J2 and Themis on three different
-families. No keyless model.
+refusal shows up as an absence on stage, not as a bad take. No keyless model.
+
+**One model for the roster.** Every house seat and Themis run
+`deepseek/v4-flash`, on every host (owner, 2026-12-22,
+[D104](../decisions.md#d104)). Any other roster keeps the spread: no more than
+four analysts on one family; J1, J2 and Themis on three different families.
 
 **Declared to the harness.** A seat's OpenCode config declares its model, with
 tool calling, limits and prices, from the registry (`harness` in
@@ -585,11 +588,14 @@ declaration. The proxy's allowlist does not grow for it.
 
 A harness run installs no package at start.
 
-**Stage exception.** The spread is waived on an explicit `RM_ENV=stage` and on
-a twin, so a rehearsal may run every seat on one model. A production signal
-always wins, and an unset or unknown `RM_ENV` is no stage signal
-(`scripts/lib/family-rules.ts`). A tool that lets a broken rule through says
-`familyRules: waived-on-stage`. Every other model rule stays.
+**When the spread does not apply.** Exactly when every house seat, Themis
+included, runs `deepseek/v4-flash` (`scripts/lib/family-rules.ts`). One seat on
+any other model, another deepseek member included, brings it back. The answer
+comes from the roster alone, never from the host. The older analysts are not
+house seats and do not count. The credential step and the house-seats check
+record `familyRules: single-model-roster`, or `applied` for any other roster.
+Every other model rule stays. The trade-off: ten analysts and three judges on
+one model share its blind spots, so their agreement is weaker evidence.
 
 **Code that blocks this.** On every deployed stack the judge model must equal
 `PINNED_JUDGE_MODEL`, `deepseek-v4.1-flash`
@@ -629,9 +635,8 @@ families.
   (`backend/migrations/0090_subject_grid_columns.sql:82`), changed by
   migration if judges need longer.
 - A seat with no measured run does not go to production. A run measures the
-  model it ran: a cap or timeout measured on `deepseek/v4-flash` sizes only a
-  seat that runs `deepseek/v4-flash`. A receipt with
-  `familyRules: waived-on-stage` proves no roster of mixed families.
+  model it ran. Every seat runs `deepseek/v4-flash`, so a cap or timeout measured
+  on it sizes production too. A seat on another model needs its own measured run.
 
 ## 15. Observability
 

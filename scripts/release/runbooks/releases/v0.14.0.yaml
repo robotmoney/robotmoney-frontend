@@ -33,8 +33,9 @@ notes: |
   seat file (docs/runbooks/house-seats.md section 3). The receipt is version-check-house-seats.json, with no problem
   in it. The check is no step of this file: policy section 4.4 puts short-epoch checks on a twin, release:precheck
   would rerun hours of paid inference, and the caps it measures must be in the seat file before the stage run starts.
-  A receipt with `familyRules: waived-on-stage` clears the stage go only. Its caps and timeouts size only seats on the
-  model it measured. A production seat needs a measured run on its own model before the production go.
+  Every house seat and Themis run deepseek/v4-flash on stage and on production (owner, 2026-12-22), so the receipt
+  records `familyRules: single-model-roster` and its caps and timeouts size production too. A seat on another model
+  needs its own measured run before the production go.
 
   The seat file. One 0600 file per host, never in the repository, an issue or a log:
   ~/.config/robotmoney/house-seats.json. On the stage host it sits in the login user's home, and
