@@ -610,7 +610,8 @@ describe("the pinned OpenCode with models.dev refused", () => {
 
     type Call = { name: string; input: Record<string, unknown> };
     /** One judge run whose model makes the tool calls `plan` names, one per turn, and then answers. */
-    async function judge(plan: (workspace: string) => Call[]) {
+    async function judge(plan: (workspace: string) => Call[], o: { timeoutMs?: number; /** After its plan the model goes on checking until it is told to answer. */ checksOn?: boolean; /** How long the answer takes to write. */ answerMs?: number } = {}) {
+      const runs: { resumed: boolean; status: string }[] = [];
       let calls: Call[] = [];
       let last = "";
       const model = createServer((req, out) => {
@@ -618,10 +619,12 @@ describe("the pinned OpenCode with models.dev refused", () => {
         req.on("data", (c) => (body += c));
         req.on("end", () => {
           last = body;
-          const next = calls[(JSON.parse(body) as { messages: { role: string }[] }).messages.filter((m) => m.role === "tool").length];
+          const planned = calls[(JSON.parse(body) as { messages: { role: string }[] }).messages.filter((m) => m.role === "tool").length];
+          const next = planned ?? (o.checksOn === true && !body.includes("Your time for checking is over") ? { name: "bash", input: { command: "sleep 1; echo constructed-check", description: "constructed" } } : undefined);
           const chunk = (delta: unknown, finish: string | null) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: "kimi-k3", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
           out.writeHead(200, { "content-type": "text/event-stream" });
-          out.end((next === undefined
+          const send = (text: string) => (next === undefined && o.answerMs !== undefined ? void setTimeout(() => out.end(text), o.answerMs) : void out.end(text));
+          send((next === undefined
             ? chunk({ role: "assistant", content: scored }, null) + chunk({}, "stop")
             : chunk({ role: "assistant", tool_calls: [{ index: 0, id: `call_${crypto.randomUUID().slice(0, 8)}`, type: "function", function: { name: next.name, arguments: JSON.stringify(next.input) } }] }, null) + chunk({}, "tool_calls")) + "data: [DONE]\n\n");
         });
@@ -635,14 +638,19 @@ describe("the pinned OpenCode with models.dev refused", () => {
       };
       try {
         const outcome = await judgeOne(
-          { apiUrl: "http://api.test", token: "t", memberId: "m-judge", name: "j", identity, endpoint: `http://127.0.0.1:${port}/v1`, apiKey: "k", timeoutMs: 150_000, reconnectMs: 1, seatModel: "kimi-k3", persona: loadPersona("touchstone"), skillsPath: join(import.meta.dir, "..", "..", "..", "frontend", "public", "skills") },
+          { apiUrl: "http://api.test", token: "t", memberId: "m-judge", name: "j", identity, endpoint: `http://127.0.0.1:${port}/v1`, apiKey: "k", timeoutMs: o.timeoutMs ?? 150_000, reconnectMs: 1, seatModel: "kimi-k3", persona: loadPersona("touchstone"), skillsPath: join(import.meta.dir, "..", "..", "..", "frontend", "public", "skills") },
           { sessionId: "s-1", subjectId: input.subjectId, date: input.date, judgingDeadlineAt: new Date(Date.now() + 600_000).toISOString(), judgingRequestedAt: new Date().toISOString(), model: "kimi-k3", input },
           {
             fetchImpl: (async (url: string | URL | Request) => { posts.push(String(url)); return Response.json({ ok: true }); }) as unknown as typeof fetch,
-            runHarnessImpl: (o) => { calls = plan(o.workspace); return runHarness({ ...o, executable: bin }); },
+            runHarnessImpl: async (h) => {
+              calls = plan(h.workspace);
+              const result = await runHarness({ ...h, executable: bin });
+              runs.push({ resumed: h.resumeSession !== undefined, status: result.status });
+              return result;
+            },
           },
         );
-        return { outcome, posts, ends: takes.filter((_, i) => last.includes(`constructed-end-of-take-${i}.`)).length };
+        return { outcome, posts, runs, last, ends: takes.filter((_, i) => last.includes(`constructed-end-of-take-${i}.`)).length };
       } finally {
         model.close();
       }
@@ -661,6 +669,31 @@ describe("the pinned OpenCode with models.dev refused", () => {
     test("a take read in pages counts once every page was shown", async () => {
       const r = await judge((ws) => all(ws).flatMap((c) => (fourth(c) ? [read(String(c.input.filePath), { limit: 15 }), read(String(c.input.filePath), { offset: 16 })] : [c])));
       expect(r.outcome).toMatchObject({ kind: "submitted" });
+    }, 200_000);
+
+    // Stage session 60d47b05 (issue 1976): a judge checked claims for all of its time and filed nothing.
+    test("a judge that never stops checking is stopped at half its time, answers from what it read, and files", async () => {
+      const r = await judge(all, { timeoutMs: 40_000, checksOn: true });
+      expect(r.outcome).toMatchObject({ kind: "submitted" });
+      expect(r.runs).toEqual([{ resumed: false, status: "stopped" }, { resumed: true, status: "ok" }]);
+      // The answer rests on the whole conversation: every take and the checks are still in it.
+      expect(r.ends).toBe(10);
+      expect(r.last).toContain("constructed-check");
+      // The stop leaves no empty turn behind, which a provider may refuse.
+      const messages = (JSON.parse(r.last) as { messages: { role: string; content?: unknown; tool_calls?: unknown[] }[] }).messages;
+      expect(messages.filter((m) => m.role === "assistant" && !m.content && !m.tool_calls?.length)).toEqual([]);
+    }, 200_000);
+
+    test("an answer being written at half the time is not cut", async () => {
+      const r = await judge(all, { timeoutMs: 40_000, answerMs: 22_000 });
+      expect(r.outcome).toMatchObject({ kind: "submitted" });
+      expect(r.runs).toEqual([{ resumed: false, status: "ok" }]);
+    }, 200_000);
+
+    test("a judge not yet shown every file is not stopped", async () => {
+      const r = await judge((ws) => all(ws).filter((c) => !fourth(c)), { timeoutMs: 24_000, checksOn: true });
+      expect(r.runs).toEqual([{ resumed: false, status: "timeout" }]);
+      expect(r.posts).toEqual([]);
     }, 200_000);
 
     test("red control: the one line of prompt.txt, read and printed, shows the end of no take, and nothing is sent", async () => {

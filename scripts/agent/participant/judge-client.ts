@@ -77,7 +77,7 @@ import type { PersonaIdentity } from "../../lib/swarm/credential-file.ts";
 import { runJudge, type JudgeAnswer, type JudgeUsage } from "./judge-runner.ts";
 import { INFERENCE_KEY_ENV } from "./take-runner.ts";
 import { assertPublishable, EGRESS_HELD_KEY, loggable } from "./model-key.ts";
-import { DEFAULT_SDK_PATH, HARNESS_SKILLS, runHarness, type HarnessRunResult } from "./agent-harness.ts";
+import { DEFAULT_SDK_PATH, HARNESS_SKILLS, addReports, runHarness, type HarnessRunOptions, type HarnessRunResult } from "./agent-harness.ts";
 import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
 import { MIN_JUDGE_RUN_MS, MIN_RUN_MS, timeLeftFor, withSlot } from "./harness-slot.ts";
 import type { RunAs } from "./run-as.ts";
@@ -405,6 +405,26 @@ function answerProblem(text: string, input: JudgeInput): string | null {
  * 8 minutes: inside the seat's 13 minute timeout and the 15 minute judging deadline.
  */
 export const JUDGE_ANSWER_MAX_TOKENS = 64_000;
+/** Not part of the hashed instruction. */
+export const ANSWER_NOW_PROMPT = "Your time for checking is over. Call no more tools. Answer now, from what you have read and checked, with exactly the JSON that ./prompt.txt asks for, the scores block with every take included, and nothing else. A claim you did not get to check is no reason to deduct.";
+
+/**
+ * Half of a judge's time is for reading and checking, half for its answer. On stage (session 60d47b05, issue 1976) a
+ * judge checked claims in 32 model calls for all of its 780 s and filed nothing. So once half is used, a judge that was
+ * shown every file is stopped at the end of its step, and its session goes on with one request: answer now. The answer
+ * has all the rest of the time, and an answer already being written is never cut. The two runs are reported as one.
+ */
+async function judgeInTime(harness: typeof runHarness, options: HarnessRunOptions, files: readonly JudgeFile[]): Promise<HarnessRunResult> {
+  const first = await harness({
+    ...options,
+    stopAfterStep: (elapsedMs, report) => elapsedMs >= options.timeoutMs / 2 && unreadFiles(files, report().toolOutputs, options.workspace).length === 0,
+  });
+  if (first.status !== "stopped") return first;
+  console.log(`[judge] checking stopped after ${Math.round(first.durationMs / 1000)} s and ${first.report.toolCalls} tool calls; asked to answer now`);
+  const second = await harness({ ...options, prompt: ANSWER_NOW_PROMPT, resumeSession: first.report.sessionId!, timeoutMs: Math.max(1, options.timeoutMs - first.durationMs) });
+  return { ...second, report: { ...addReports(first.report, second.report), texts: second.report.texts }, durationMs: first.durationMs + second.durationMs };
+}
+
 /** How the detail of a run that never started begins. */
 const NOT_STARTED = "the agent harness did not start: ";
 
@@ -432,7 +452,7 @@ async function judgeInHarness(
     const timeLeft = (): number => timeLeftFor(config.timeoutMs, config.egress === undefined ? Number.NaN : deadline, Date.now(), minRunMs);
     // Before a slot is asked for, and again once it is held: the wait may have used the time up.
     if (minRunMs === MIN_JUDGE_RUN_MS) timeLeft();
-    result = await withSlot(config.egress, Number.isFinite(deadline) ? { maxWaitMs: deadline - Date.now() } : {}, (signal) => harness({
+    result = await withSlot(config.egress, Number.isFinite(deadline) ? { maxWaitMs: deadline - Date.now() } : {}, (signal) => judgeInTime(harness, {
       // Cut to what is left once the slot is held.
       timeoutMs: (timeoutMs = timeLeft()),
       ...(signal === undefined ? {} : { signal }),
@@ -458,7 +478,7 @@ async function judgeInHarness(
         RM_WORKSPACE: workspace,
         ...(proxy === undefined ? {} : { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, https_proxy: proxy }),
       },
-    }));
+    }, files));
   } catch (err) {
     return { kind: "runner", message: `${NOT_STARTED}${err instanceof Error ? err.message : String(err)}` };
   }

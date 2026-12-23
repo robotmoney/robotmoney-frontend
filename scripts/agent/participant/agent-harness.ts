@@ -244,6 +244,11 @@ export interface HarnessRunOptions {
   keepContext?: boolean;
   /** The most tokens one model answer may hold, reasoning included. Omitted: OpenCode's own cap, 32,000. */
   answerMaxTokens?: number;
+  /**
+   * Asked each time a step that called tools has ended, with the run's time so far: true stops the run there, status
+   * `stopped`, for a caller that goes on with its session. A model call at work is never cut by it.
+   */
+  stopAfterStep?: (elapsedMs: number, report: () => HarnessReport) => boolean;
   /** Aborted when the run loses its harness slot (harness-slot.ts) or its runner stops it: the run is killed at once. */
   signal?: AbortSignal;
 }
@@ -252,7 +257,7 @@ export interface HarnessRunOptions {
 class HarnessStopped extends Error {}
 
 export interface HarnessRunResult {
-  status: "ok" | "timeout" | "crashed";
+  status: "ok" | "timeout" | "crashed" | "stopped";
   exitCode: number | null;
   /** The signal that ended it, when one did. */
   signal?: string | null;
@@ -293,6 +298,7 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
   return new Promise<HarnessRunResult>((resolve) => {
     let stdout = "";
     let stderr = "";
+    let partLine = "";
     const trail = new TrailReader();
     let status: HarnessRunResult["status"] = "ok";
     let settled = false;
@@ -307,6 +313,12 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
     child.stdout?.setEncoding("utf8").on("data", (c: string) => {
       trail.push(c);
       if (stdout.length < 8 * 1024 * 1024) stdout += c;
+      if (options.stopAfterStep === undefined || settled || status !== "ok") return;
+      const lines = (partLine + c).split("\n");
+      partLine = lines.pop()!;
+      if (!lines.some(endsToolStep) || !options.stopAfterStep(Date.now() - started, () => readHarnessEvents(stdout))) return;
+      status = "stopped";
+      killGroup(child.pid, "SIGKILL");
     });
     child.stderr?.setEncoding("utf8").on("data", (c: string) => {
       if (stderr.length < 64 * 1024) stderr += c;
@@ -348,6 +360,17 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
       finish(code, signal);
     });
   });
+}
+
+/** PURE. Whether an event line ends a step after which OpenCode asks the model again. */
+function endsToolStep(line: string): boolean {
+  if (!line.includes('"step_finish"')) return false;
+  try {
+    const event = JSON.parse(line) as { type?: string; part?: { reason?: string } };
+    return event.type === "step_finish" && event.part?.reason === "tool-calls";
+  } catch {
+    return false;
+  }
 }
 
 function killGroup(pid: number | undefined, signal: NodeJS.Signals): void {
