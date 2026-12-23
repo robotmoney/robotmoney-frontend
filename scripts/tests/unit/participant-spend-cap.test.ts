@@ -103,6 +103,35 @@ describe("the participant loop at the cap", () => {
     ...over,
   });
 
+  // Issue 1974: the id is the brief's, so authoring again cannot repair the refusal, only spend.
+  for (const [name, harness, reason, at, runs] of [
+    ["a harness seat refused for its report id runs once: that refusal is final", true, "reportSnapshotId does not match this session's brief (expected 1787)", "take", 1],
+    ["so is an unbound brief's refusal", true, "this session's brief is bound to no analytics report snapshot; submit no reportSnapshotId", "take", 1],
+    ["and the same refusal of a resent take starts no run", true, "reportSnapshotId does not match this session's brief (expected 1787)", "resend", 0],
+    ["another refusal keeps its five attempts", true, "some other refusal", "take", 5],
+    ["a one-shot seat keeps its five attempts", false, "reportSnapshotId does not match this session's brief (expected 1787)", "take", 5],
+  ] as const) {
+    test(name, async () => {
+      const ctl = new AbortController();
+      const refused = { sessionId: "s-1", memberId: "m-a1", oneShot: "ok", submission: "refused", durationMs: 1, reason } as TakeOutcome;
+      let takes = 0;
+      let polls = 0;
+      let resends = 0;
+      await runParticipantLoop(config({ harness }), ctl.signal, {
+        diagnose: async () => ({ apiReachable: true, tokenValid: true, serverMemberId: "m-a1", identityMatchesRoster: true }),
+        resend: async () => (at === "resend" && resends++ === 0 ? [refused] : []),
+        poll: async (): Promise<PendingWork> => {
+          if (++polls >= 10) ctl.abort();
+          return { sessionId: "s-1", subjectId: "robotmoney-allocation", date: "2026-12-17" };
+        },
+        runTake: async () => { takes += 1; return refused; },
+        sleep: async () => {},
+        spendCap: null,
+      });
+      expect(takes).toBe(runs);
+    });
+  }
+
   /**
    * Drive the loop for `ticks` waits on an injected clock that each wait moves
    * forward by `stepMs`. Every poll offers a new session; every take spends

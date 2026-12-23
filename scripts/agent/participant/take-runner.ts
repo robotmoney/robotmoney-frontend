@@ -1018,7 +1018,9 @@ async function attemptTake(
         gate: { result: "pass", retry: retried },
         ...(firstRefusal === undefined ? {} : { refusals: [...(usage?.refusals ?? []), firstRefusal.slice(0, 500)].slice(0, 50) }),
       };
-      submitted = result.signed;
+      // The report id is the brief's, never the model's: the same brief read the gate checked against.
+      const { reportSnapshotId: _drafted, ...gated } = result.signed;
+      submitted = facts.reportSnapshotId === undefined ? gated : { ...gated, reportSnapshotId: facts.reportSnapshotId };
     }
 
     // Nothing that holds the model key is published, and an unanswered check publishes nothing (issue 1974).
@@ -1081,7 +1083,10 @@ export function mergeUsage(a: TakeUsageRecord | undefined, b: TakeUsageRecord | 
 }
 
 /** What the final gate reads off the API for a session (the brief's facts and the served optimizers answer). */
-export type GateFacts = Pick<GateContext, "bucketOrder" | "regimeLabel" | "optimizers" | "publicOrigins">;
+export type GateFacts = Pick<GateContext, "bucketOrder" | "regimeLabel" | "optimizers" | "publicOrigins"> & {
+  /** The report the session's brief is bound to: the API refuses a take that names another, or any on an unbound brief. */
+  reportSnapshotId?: string;
+};
 
 /**
  * Read the brief and the /optimizers answer the gate checks against. The runner
@@ -1094,16 +1099,18 @@ export async function loadGateFacts(config: Pick<ParticipantConfig, "apiUrl">, w
     if (!res.ok) throw new Error(`the final gate could not read ${path.split("?")[0]}: HTTP ${res.status}`);
     return res.json();
   };
-  const brief = (await get(`${ROUTES.swarm.brief}?session=${encodeURIComponent(work.sessionId)}`)) as { body?: { regime?: { regime?: unknown } | null; takeSchema?: { optimizer?: { mix?: { buckets?: unknown } } } } } | null;
+  const brief = (await get(`${ROUTES.swarm.brief}?session=${encodeURIComponent(work.sessionId)}`)) as { body?: { regime?: { regime?: unknown } | null; takeSchema?: { optimizer?: { mix?: { buckets?: unknown } } } }; reportSnapshotId?: unknown } | null;
   const buckets = brief?.body?.takeSchema?.optimizer?.mix?.buckets;
   if (!Array.isArray(buckets) || buckets.length === 0) throw new Error("the final gate found no sleeves in the session's brief (takeSchema.optimizer.mix.buckets)");
   const label = brief?.body?.regime?.regime;
+  const reportSnapshotId = brief?.reportSnapshotId;
   const publicOrigins = (process.env.RM_PUBLIC_ORIGINS ?? "").split(",").map((o) => o.trim()).filter((o) => o !== "");
   return {
     bucketOrder: buckets.map(String),
     regimeLabel: typeof label === "string" ? label : null,
     optimizers: await get(ROUTES.dashboards.optimizers),
     publicOrigins: publicOrigins.length > 0 ? publicOrigins : DEFAULT_PUBLIC_ORIGINS,
+    ...(typeof reportSnapshotId === "string" && reportSnapshotId !== "" ? { reportSnapshotId } : {}),
   };
 }
 

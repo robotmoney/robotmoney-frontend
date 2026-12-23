@@ -42,6 +42,7 @@ import { basename, join } from "node:path";
 import { ROUTES } from "@robotmoney/contract";
 import {
   createTakeWorkspace,
+  findPersistedSubmissions,
   INFERENCE_KEY_ENV,
   REFUSAL_VERDICT_STATUSES,
   resendPendingSubmissions,
@@ -1356,14 +1357,16 @@ describe("runTake — the final gate, one retry, no fallback (issue 1914)", () =
   };
 
   let optimizerReads = 0;
-  beforeEach(() => { optimizerReads = 0; });
+  let briefReads = 0;
+  let boundReport: string | null = null;
+  beforeEach(() => { optimizerReads = 0; briefReads = 0; boundReport = null; });
   /** The API of the session plus the brief and the served optimizers the gate reads. */
   function api() {
     const fake = fakeApi();
     const inner = globalThis.fetch;
     globalThis.fetch = (async (input: any, init?: any): Promise<Response> => {
       const url = String(input);
-      if (url.includes(ROUTES.swarm.brief)) return Response.json({ body: { regime: { regime: "neutral" }, takeSchema: { optimizer: { mix: { buckets: SLEEVES } } } } });
+      if (url.includes(ROUTES.swarm.brief)) { briefReads++; return Response.json({ reportSnapshotId: boundReport, body: { regime: { regime: "neutral" }, takeSchema: { optimizer: { mix: { buckets: SLEEVES } } } } }); }
       if (url.includes(ROUTES.dashboards.optimizers)) { optimizerReads++; return Response.json(OPTIMIZERS); }
       return inner(input, init);
     }) as typeof fetch;
@@ -1434,6 +1437,45 @@ describe("runTake — the final gate, one retry, no fallback (issue 1914)", () =
     expect(out.usage?.gate?.result).toContain("limit_pp");
     expect(out.reason).toContain("nothing is filed");
     expect(readdirSync(root)).toEqual([]);
+  }, 60_000);
+
+  // ── THE REPORT ID IS THE BRIEF'S (issue 1974): the API refuses a take that names no report, or another one.
+  for (const [name, bound, drafts] of [
+    ["a bound brief's report id is copied into the signed take", "1787", () => [goodDraft()]],
+    ["a report id the draft claims is overridden by the brief's", "1787", () => [{ ...goodDraft(), reportSnapshotId: "9" }]],
+    ["the gate's retry carries the report id too", "1787", () => [badDraft(), goodDraft()]],
+    ["an unbound brief sends none, and drops one the draft claims", null, () => [{ ...goodDraft(), reportSnapshotId: "9" }]],
+  ] as const) {
+    test(name, async () => {
+      const root = dir();
+      const a = api();
+      boundReport = bound;
+      const out = await runTake(houseConfig(root, command(dir(), drafts())), work);
+      expect(out.submission).toBe("submitted");
+      const signed = a.signingDrafts[0] as Record<string, unknown>;
+      const sent = JSON.parse(a.submits[0]!) as Record<string, unknown>;
+      if (bound === null) {
+        expect(signed).not.toHaveProperty("reportSnapshotId");
+        expect(sent).not.toHaveProperty("reportSnapshotId");
+      } else {
+        expect(signed.reportSnapshotId).toBe(bound);
+        expect(sent.reportSnapshotId).toBe(bound);
+      }
+      // The id comes from the one brief read the gate checked against.
+      expect(briefReads).toBe(1);
+    }, 60_000);
+  }
+
+  test("an unanswered send keeps the persisted bytes, and they hold the report id", async () => {
+    const root = dir();
+    api();
+    boundReport = "1787";
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (input: any, init?: any) => String(input).endsWith(ROUTES.swarm.submit) ? new Response("down", { status: 503 }) : inner(input, init)) as typeof fetch;
+    const out = await runTake(houseConfig(root, command(dir(), [goodDraft()])), work);
+    expect(out.submission).toBe("unconfirmed");
+    const [kept] = findPersistedSubmissions(root, MEMBER_ID, work.sessionId);
+    expect(JSON.parse(kept!.record.bytes).reportSnapshotId).toBe("1787");
   }, 60_000);
 
   test("mergeUsage adds the spend of two runs, joins the fetch logs and keeps the refusals in order", () => {

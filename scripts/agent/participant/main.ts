@@ -817,6 +817,7 @@ export async function runParticipantLoop(
     // the same bytes: a crash-restart resends, it never re-authors.
     for (const outcome of await resend(config)) {
       console.log(`[${config.kind}:${config.name}] ${JSON.stringify(outcome)}`);
+      if (config.harness && reportSnapshotRefused(outcome)) abandoned.add(outcome.sessionId);
     }
     // At the cap no run starts until the next UTC day, and nothing is filed:
     // the session records this seat absent (spec §12).
@@ -838,7 +839,7 @@ export async function runParticipantLoop(
       // the key (stage-2, 2026-10-05, 55967256). The delay grows per failure
       // of this session and is capped; a submission resets it.
       const prior = failures.get(work.sessionId) ?? 0;
-      const next = takeRetryPolicy(outcome, prior, config.pollIntervalMs);
+      const next: TakeRetryDecision = config.harness && reportSnapshotRefused(outcome) ? { kind: "give-up" } : takeRetryPolicy(outcome, prior, config.pollIntervalMs);
       if (next.kind === "submitted") {
         failures.delete(work.sessionId);
         continue;
@@ -892,6 +893,14 @@ export async function spendCapFor(config: ParticipantConfig, now?: () => number)
 export const TAKE_RETRY_MAX_MS = 5 * 60_000;
 /** Attempts a seat makes on one session before it gives up on it (owner, 2026-10-05: "at some point the agent needs to fail instead of consume inference costs"). */
 export const TAKE_MAX_ATTEMPTS = 5;
+
+/**
+ * PURE. The API refused the take for its report id. The runner copies that id
+ * from the session's brief, so a harness seat does not pay for another run.
+ */
+export function reportSnapshotRefused(outcome: { submission: string | null; reason?: string }): boolean {
+  return outcome.submission === "refused" && (outcome.reason ?? "").includes("reportSnapshotId");
+}
 
 export type TakeRetryDecision = { kind: "submitted" } | { kind: "retry"; delayMs: number } | { kind: "give-up" };
 
