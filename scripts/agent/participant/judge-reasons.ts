@@ -32,6 +32,10 @@
 // "why two of its arms must never merge"). It is its own code, beside the
 // taxonomy rather than inside it.
 //
+// AND `answer_refused`: a persona judge's model answered, and the API's own
+// parser (parseJudgeResponse) refuses the answer. It is not signed or sent
+// (issue 1974). Not a vendor fault and not the container's: read its detail.
+//
 // EVERY ONE OF THESE SUBMITS NOTHING. A judge refuses rather than fakes: the
 // session reaches its deadline with no eligible consensus and publishes
 // `no_consensus` (system-scheduler-spec.md §4.4). The code is what the operator
@@ -52,7 +56,10 @@ export type JudgeRefusalReason =
 /** The runner's own fault. Deliberately not a `JudgeRefusalReason`. */
 export const RUNNER_FAULT = "runner" as const;
 
-export type JudgeFailureCode = JudgeRefusalReason | typeof RUNNER_FAULT;
+/** The model's answer does not pass the server's parser. */
+export const ANSWER_REFUSED = "answer_refused" as const;
+
+export type JudgeFailureCode = JudgeRefusalReason | typeof RUNNER_FAULT | typeof ANSWER_REFUSED;
 
 /** Credit/quota wording, from any status. An exhausted workspace, not an outage. */
 const CREDIT_BODY = /insufficient|credit|balance|quota|billing|payment_required|payment required/i;

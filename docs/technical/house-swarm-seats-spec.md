@@ -578,7 +578,11 @@ Each resolution is a default the owner may change.
 - **Missing or unknown model, persona or skill.** That container stops at boot
   with an error naming the entry and the field. Other seats run.
 - **Egress proxy down.** The run fails closed; the seat is absent.
-- **Judge scores refused by the parser.** That judge is not a candidate.
+- **A judge's answer refused by the parser.** A persona judge's client runs the
+  server's own `parseJudgeResponse` before it signs, and requires the scores. A
+  refused answer is not sent and is reported as `answer_refused`. The judge runs
+  once more and is told why, then stops for that session and is not a candidate.
+- **A judge that keeps failing.** Five attempts per session, whatever the causes.
 
 ## 13. Models
 
