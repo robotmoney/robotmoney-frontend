@@ -152,7 +152,7 @@ describe("the house seats runbook (issue 1918)", () => {
     const f = flat(doc);
     expect(f).toContain("## 1. Provision the twelve entries");
     expect(f).toContain("## 2. Rotate one seat without touching another");
-    expect(f).toContain("## 3. Prove the seats and size the caps on a twin");
+    expect(f).toContain("## 3. Optional: check the seats and size the caps on a twin");
     for (const fact of ["--seat-file", "version-check-house-seats.json", "suggested daily cap", "suggested take timeout", "rebind-members", "house-seats.seated"]) expect(f, fact).toContain(fact);
   });
 
@@ -165,7 +165,8 @@ describe("the house seats runbook (issue 1918)", () => {
     // The check reads the twin's own credential file, and its caps go into the seat file before the stage run.
     expect(twin).toContain(`--twin --credentials ~/.local/state/robotmoney-smoke/house_seats_twin/${REHEARSAL_CREDENTIAL_FILE}`);
     expect(twin).toMatch(/Copy each seat's suggested cap into `dailyTokenCap` and its timeout into `takeTimeoutMs`/);
-    expect(flat(twin)).toContain("It is a precondition of the stage go.");
+    expect(flat(twin)).toContain("This run is optional. Neither the stage run nor production waits for it.");
+    expect(flat(doc)).not.toMatch(/precondition of the stage go|no measured run does not go to production|needs its own measured run/);
     expect(flat(twin)).toContain("edit its entry in `credential.json` and boot the instance again");
     expect(section(doc, /^## 4\. Seat production/)).toMatch(/credentials-init\.ts --receipt-dir <dir> --seat-file \S+ --instance rm_prod --confirm-target <host:port\/database>/);
     // The first caps cover every session of a day: the example allows more than three runs of 3 million tokens.

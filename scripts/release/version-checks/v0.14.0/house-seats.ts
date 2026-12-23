@@ -1,6 +1,6 @@
-// Q-house-seats (issue 1918, D103, D104, docs/technical/house-swarm-seats-spec.md section 14): the stage proof that the
-// twelve house seats work, and the measured run that sizes each seat's spend cap and timeout (a seat with no measured
-// run does not go to production). It runs against a twin (`--twin`, issue 1960), whose accelerated sessions publish
+// house-seats (issue 1918, D103, D104, docs/technical/house-swarm-seats-spec.md section 14): an optional check that the
+// twelve house seats work, and a measured run that can size each seat's spend cap and timeout. No stage run and no
+// production run waits for it (owner, 2026-12-23, D104). It runs against a twin (`--twin`, issue 1960), whose accelerated sessions publish
 // in hours. On production the same check is a report after the cutover, not a gate.
 //
 // READS ONLY: swarm_* tables as rm_readonly, GET /api/swarm/sessions/<id>/consensus-receipt through the public origin,
@@ -36,7 +36,7 @@
 // did not apply, else `applied`.
 //
 // Its logic is a pure function of an Observation, tested against constructed observations and recorded responses with
-// no model service (scripts/tests/unit/version-checks-v0140.test.ts). The real-inference proof is the release stage run.
+// no model service (scripts/tests/unit/version-checks-v0140.test.ts). They prove nothing about real inference.
 import { ROUTES, takeViewOf } from "@robotmoney/contract";
 import { receiptSemanticErrors } from "@robotmoney/contract/consensus-receipt";
 import { homeEnvFilePath, loadEnvFile } from "../../../lib/env-role.ts";

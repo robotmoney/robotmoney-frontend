@@ -541,12 +541,19 @@ describe("the v0.14.0 runbook", () => {
     for (const id of ["Q34b-fred-series", "Q38-api-contract", "Q39-house-roster", "Q40-consensus-receipts"]) expect(rb.scope.some((e) => e.check === id), id).toBe(true);
   });
 
-  test("notes: the cut list, the twin receipt, the older seats' model, and the two report commands as they run on production", () => {
+  test("notes: the cut list, the optional accelerated twin, the older seats' model, and the two report commands as they run on production", () => {
     const notes = flat(rb.notes);
     expect(notes).toStartWith("Fill at the cut.");
     const list = notes.slice(0, notes.indexOf("Identity."));
-    for (const item of ["tracking issue", "scope commit", "QA branch", "checkout folder", "web version", "twin receipt"]) expect(list, item).toContain(`- ${item}: (`);
-    expect(notes).toMatch(/Precondition of the stage go: the twin receipt\..*version-check-house-seats\.json/);
+    for (const item of ["tracking issue", "scope commit", "QA branch", "checkout folder", "web version"]) expect(list, item).toContain(`- ${item}: (`);
+    // The owner's decision, 2026-12-23: no run waits for the accelerated sessions, and no proof rests on their receipt.
+    expect(notes).toContain('The accelerated twin is optional. The owner decided it on 2026-12-23: "you don\'t need the 6.6 hour test, that\'s confabulated" (D104).');
+    expect(notes).toMatch(/Neither the stage run nor production waits for the three accelerated sessions, the house-seats check on them or its receipt, version-check-house-seats\.json/);
+    expect(notes).toContain("operator choices, on production too, not measured over full sessions");
+    const requires = (s: string) => /precondition|needs its own measured run|twin receipt/i.test(s);
+    expect(requires(notes)).toBe(false);
+    for (const e of rb.scope) expect(requires(`${e.what} ${e.none ?? ""}`), String(e.pr)).toBe(false);
+    expect(requires("Precondition of the stage go: the twin receipt.")).toBe(true);
     expect(notes).toMatch(/athena, noop-analyst and robot-money need no `model`.*edit `model` in that seat's entry of credential\.json before the rolling boot\. Add no `persona`/);
     const { instance, publicOrigin } = targets.prod;
     for (const check of ["house-seats --sessions 1", "fred-series"]) {

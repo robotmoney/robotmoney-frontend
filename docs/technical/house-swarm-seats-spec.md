@@ -636,9 +636,7 @@ change without a release.
 
 **The family rule for tool-calling agents.** A model is eligible for a house
 seat when the registry marks that exact model verified for tool calling in
-the harness, and it passes the stage acceptance (three consecutive stage
-sessions whose takes pass the final gate). They run on an accelerated twin and
-may share one UTC day (§14). No family is excluded by name. The
+the harness. No run of sessions is required first (§14). No family is excluded by name. The
 earlier Claude exclusion rested on persona authoring under a bare prompt: the
 registry says Zen's Claude models are "fine for agentic/coding work,
 unreliable for persona authoring" (`model-registry.ts:75`). An agent seat gets
@@ -680,12 +678,15 @@ families.
   model key, so one provider balance and one rate limit cover them all, and
   spend per seat is read from the local count (§15). Agentic runs cost
   far more than one completion: the workbench's 2 July 2026 session used 14.6
-  million tokens for twelve seats. A cap is sized from a measured run.
-- **Measured run.** On a twin on the stage host, each seat runs three
+  million tokens for twelve seats. Caps and timeouts are chosen values in the seat
+  file ([house-seats.md §1](../runbooks/house-seats.md)). A measured run can
+  replace them.
+- **Measured run, optional.** Neither the stage run nor production waits for it
+  ([D104](../decisions.md#d104)). On a twin on the stage host, each seat runs three
   consecutive sessions on its own model
   ([house-seats.md §3](../runbooks/house-seats.md)). The check grades sessions,
-  not days: each is the `successor_session_id` of the one before it. The release
-  records tokens and wall time per seat per session. The cap is
+  not days: each is the `successor_session_id` of the one before it. Its receipt
+  records tokens and wall time per seat per session. The cap it suggests is
   1.5 × the largest measured run × sessions per day. Sessions per day is
   production's one, whatever the twin's pace: the model portfolio
   convenes once a day (`backend/migrations/0121_subject_closes_six_hours_apart.sql:45`).
@@ -701,13 +702,12 @@ families.
   largest analyst timeout for each wave of analysts, + 120 s (a take's one
   deadline is twice its timeout, §9). The judging time is at least the largest judge timeout
   for each wave of judges, + 120 s.
-- The same run sizes `RM_TAKE_TIMEOUT_MS` per seat, and the subject's
+- The same run can size `RM_TAKE_TIMEOUT_MS` per seat, and the subject's
   `judging_duration_seconds`, default 900
   (`backend/migrations/0090_subject_grid_columns.sql:82`), changed by
   migration if judges need longer.
-- A seat with no measured run does not go to production. A run measures the
-  model it ran. Every seat runs `deepseek/v4-flash`, so a cap or timeout measured
-  on it sizes production too. A seat on another model needs its own measured run.
+- A run measures the model it ran. Every seat runs `deepseek/v4-flash`, so a cap or timeout measured
+  on it sizes production too.
 
 ## 15. Observability
 

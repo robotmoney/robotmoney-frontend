@@ -1,10 +1,10 @@
-# House seats: provisioning, rotation and the measured run
+# House seats: provisioning, rotation and the optional twin run
 
 The twelve house seats are ten analysts and two persona judges (J1, J2). They join Themis, the four seats that predate the
 roster, in the in-house source (`swarm_members.in_house`, migration 0150), which the roster migration 0151 fills. Each seat
 runs in its own container from its own `credential.json` entry. The design is
 [the house swarm seats spec](../technical/house-swarm-seats-spec.md), D103 and D104. This runbook is how an operator seats
-them on a host, rotates one, proves them on a twin, and sizes the caps from that run.
+them on a host and rotates one. It also holds an optional tool: a twin run that checks the seats and measures their spend.
 
 Every in-house seat, the four older ones included, runs on one shared model key. It sits in the `modelKey` field of each
 `credential.json` entry. The boot gives a house seat's key to the egress proxy, never to the seat's container. Keys never go into the repository, an issue or a log. The seat file below holds no key. It is a 0600
@@ -28,8 +28,10 @@ file the script reads and never copies.
 
    A judge's timeout is 780000 or less: with 120 seconds more it must fit the 900 seconds of judging time (section 3).
 
-   The first caps are generous: they cover every session a twin runs in one UTC day (section 3). The receipt of the measured
-   run replaces them before production.
+   These caps and timeouts are operator choices, on production too. They are not measured over full sessions. The cap of 12000000 tokens a day is generous: the
+   workbench's session of 2 July 2026 used about 1.2 million tokens a seat, and production's model portfolio convenes once a
+   day. The judge's timeout comes from the judging time. The analyst's 900000 fits production's day: ten analysts on two slots,
+   each run twice, take 2.5 hours. An optional twin run (section 3) can replace these values with measured ones.
 3. Run the database migration (0151) before seedLiveRoster, because seedLiveRoster first would make 0151 abort. Then run the credential step after the migration that seats the roster:
 
    ```bash
@@ -103,11 +105,12 @@ them all.
    recreated. A house run that is open when the proxy restarts is lost and tried again. A plain container restart does not
    read the new key.
 
-## 3. Prove the seats and size the caps on a twin
+## 3. Optional: check the seats and size the caps on a twin
 
-A seat with no measured run does not go to production (spec section 14). The proof is three consecutive model portfolio
-sessions on the seats' own models (D104 item 8). A cap or a timeout measured on one model sizes only a seat that runs that
-model: a run on `deepseek/v4-flash` sizes production too, whose seats all run it. They need not be three days. They run on a twin: a throwaway copy of
+This run is optional. Neither the stage run nor production waits for it. The owner decided it on 2026-12-23: "you don't need
+the 6.6 hour test, that's confabulated" ([D104](../decisions.md#d104)). Use it when you want a measurement. It grades three
+consecutive model portfolio sessions on the seats' own models. A cap or a timeout measured on one model sizes only a seat that runs that
+model: a run on `deepseek/v4-flash` sizes production too, whose seats all run it. The sessions need not be three days. They run on a twin: a throwaway copy of
 production on the stage host, with accelerated sessions. The stage target keeps production's epochs. Every session spends
 real inference credits.
 
@@ -180,21 +183,18 @@ That fails nothing. A take with no recheck record fails. `familyRules` is `singl
 judgement ran `deepseek/v4-flash`, else `applied`.
 
 6. Copy each seat's suggested cap into `dailyTokenCap` and its timeout into `takeTimeoutMs`, in the stage host's seat file.
-   Copy them into production's seat file too, which names the same model. A seat on another model needs its own measured
-   run first. Do it before the stage run starts: the run copies the file from the login user's home into the
+   Copy them into production's seat file too, which names the same model. Do it before the stage run starts: the run copies the file from the login user's home into the
    stage target's home. For a seat that is already seated, edit its entry in `credential.json` and boot the instance again
    (`bun run smoke --static-port --instance <name>`, with the target file's `bootEnv`). A container restart does not load
    the edit, because the boot renders each participant's settings from `credential.json`.
-7. Name the receipt's path and result in the release runbook's `notes`. It is a precondition of the stage go.
-8. Stop the twin before any stage run starts. The slot limit is per stack, so a twin beside the stage stack doubles the runs
+7. Stop the twin before any stage run starts. The slot limit is per stack, so a twin beside the stage stack doubles the runs
    open on the host, and it spends inference credits while it runs.
 
    ```bash
    bun smoke:down --instance house_seats_twin
    ```
 
-**Judge times against production.** The receipt's rows for J1 and J2 hold each judge run's wall time. Read production's
-judging time as `rm_readonly`:
+**Judge times against production.** This holds with or without a twin run. Read production's judging time as `rm_readonly`:
 
 ```sql
 SELECT judging_duration_seconds FROM swarm_subjects WHERE id = 'robotmoney-allocation';
@@ -202,8 +202,8 @@ SELECT judging_duration_seconds FROM swarm_subjects WHERE id = 'robotmoney-alloc
 
 The largest judge timeout plus 120 seconds must fit in it. The default is 900 seconds, so a judge timeout above 780 seconds
 does not fit. The runner then cuts a late judge run to the time left, and a run with too little time files nothing. Lower the
-timeout when 1.5 times the largest measured judge run still fits. Otherwise raise `judging_duration_seconds` by migration
-before the cutover.
+timeout, or raise `judging_duration_seconds` by migration before the cutover. After a twin run, the receipt's rows for J1 and
+J2 give each judge run's wall time: a lower timeout should still hold 1.5 times the largest.
 
 **Where waits and memory kills show.** An analyst that waits for a slot logs `waiting for a harness slot for <session>` in its own
 container's log. A waiting judge shows only in the `egress-proxy` container's log, as `"slot":"waiting"` with its member id. A run that lost its slot logs `the run lost its harness slot and was killed`. A run stopped by the 1.5 GB
@@ -224,7 +224,7 @@ gate. The release runbook's `notes` give the exact command.
 
 ## 4. Seat production
 
-Production needs its own seat file, with the measured caps and timeouts and no key. The house seats take the key production's
+Production needs its own seat file, with each seat's cap and timeout (section 1) and no key. The house seats take the key production's
 existing entries carry. Make the three checks below after a green preflight and before the cutover run, in the release checkout
 on the production host. The cutover run migrates (C05-migrate) before it reads the file or the key, so a wrong one found later
 stops a half-done release.
@@ -280,7 +280,7 @@ changes nothing. A stage run needs no confirmation, and one that is given must m
 The v0.14.0 release runbook, [`v0.14.0.yaml`](../../scripts/release/runbooks/releases/v0.14.0.yaml), holds the step
 entries: the seat file, the credential step, the rebind before the rolling boot, and the `house-roster` check after
 READY. An operator runs none of them by hand in a release. This document holds what comes before and after them: the
-seat file (section 1), the measured run (section 3) and rotation (section 2).
+seat file (section 1), rotation (section 2) and the optional twin run (section 3).
 
 Place each host's seat file before its run starts. The runbook refuses a missing or empty one, on production in the
 preflight.
@@ -288,6 +288,6 @@ preflight.
 The credential step is gated on the `house-seats.seated` marker beside `credential.json`, so a rerun of the release skips
 it. The rebind rotates every entry, and each running participant gets 401 until the rolling boot recreates it.
 
-The seat run is no runner step. Short-epoch checks run on a twin
-([release runbooks section 4.4](../technical/release-runbooks.md#44-stage-qa)), `release:precheck` would repeat hours of
-paid inference, and the caps it measures must be in the seat file before the stage run starts.
+The twin run of section 3 is optional and no runner step. Short-epoch checks run on a twin
+([release runbooks section 4.4](../technical/release-runbooks.md#44-stage-qa)), and `release:precheck` would repeat hours of
+paid inference.
