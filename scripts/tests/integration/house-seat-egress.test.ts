@@ -638,7 +638,7 @@ describe("the pinned OpenCode with models.dev refused", () => {
       };
       try {
         const outcome = await judgeOne(
-          { apiUrl: "http://api.test", token: "t", memberId: "m-judge", name: "j", identity, endpoint: `http://127.0.0.1:${port}/v1`, apiKey: "k", timeoutMs: o.timeoutMs ?? 150_000, reconnectMs: 1, seatModel: "kimi-k3", persona: loadPersona("touchstone"), skillsPath: join(import.meta.dir, "..", "..", "..", "frontend", "public", "skills") },
+          { apiUrl: "http://api.test", token: "t", memberId: "m-judge", name: "j", identity, endpoint: `http://127.0.0.1:${port}/v1`, apiKey: "k", timeoutMs: o.timeoutMs ?? 150_000, workspaceRoot: join(box, "judge"), reconnectMs: 1, seatModel: "kimi-k3", persona: loadPersona("touchstone"), skillsPath: join(import.meta.dir, "..", "..", "..", "frontend", "public", "skills") },
           { sessionId: "s-1", subjectId: input.subjectId, date: input.date, judgingDeadlineAt: new Date(Date.now() + 600_000).toISOString(), judgingRequestedAt: new Date().toISOString(), model: "kimi-k3", input },
           {
             fetchImpl: (async (url: string | URL | Request) => { posts.push(String(url)); return Response.json({ ok: true }); }) as unknown as typeof fetch,

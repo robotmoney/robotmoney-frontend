@@ -161,7 +161,7 @@ describe("readParticipantConfig — every value is an explicit injection", () =>
   });
 
   test("a malformed RM_MEMBER_IDENTITY refuses — a key it cannot sign with is not a key", () => {
-    expect(() => read({ ...ENV, RM_MEMBER_IDENTITY: "not json" })).toThrow(/RM_MEMBER_IDENTITY/);
+    expect(() => read({ ...ENV, RM_MEMBER_IDENTITY: "not json" })).toThrow(/^RM_MEMBER_IDENTITY is not JSON$/);
     expect(() => read({ ...ENV, RM_MEMBER_IDENTITY: JSON.stringify({ publicKeyB64: "pub" }) })).toThrow(/privateJwk/);
   });
 
@@ -1015,5 +1015,49 @@ describe("issue 1913: a seat's persona, model, cap and skills decide its one-sho
     expect(fieldOf(houseSeat({}))).toBe("skills");
     // A judge persona on an agent entry is the wrong character.
     expect(() => readParticipantConfig({ ...ENV, RM_PERSONA: "themis" }, { dockerSocketProbePaths: [] })).toThrow(/themis" is a judge persona, not a analyst one/);
+  });
+});
+
+// Issue 1971: the JSON parser quotes the bare word it stopped at, and a value with a missing quote can be a key.
+describe("issue 1971: a setting that is not JSON is named, and nothing it holds is shown", () => {
+  // Assembled at run time, so no secret scanner reads it as a key.
+  const bare = ["constructed", "Bare", "Key", "1971"].join("");
+  const said = (run: () => unknown): string => {
+    try {
+      run();
+    } catch (err) {
+      expect(`${(err as Error).stack}\n${Bun.inspect(err)}`).not.toContain(bare);
+      expect((err as Error).cause).toBeUndefined();
+      return (err as Error).message;
+    }
+    throw new Error("expected a refusal");
+  };
+
+  test("control: the parser's own message does quote it", () => {
+    expect(() => JSON.parse(`{"d":${bare}}`)).toThrow(bare);
+  });
+
+  test("the participant's identity, its take command and its csvb command", () => {
+    expect(said(() => read({ ...ENV, RM_MEMBER_IDENTITY: `{"publicKeyB64":"p","privateJwk":{"d":${bare}"}}` }))).toBe("RM_MEMBER_IDENTITY is not JSON");
+    expect(said(() => read({ ...ENV, RM_TAKE_COMMAND: `["bun",${bare}"]` }))).toBe("RM_TAKE_COMMAND is not JSON");
+    expect(said(() => read({ ...ENV, RM_CSVB_COMMAND: `["bun",${bare}"]` }))).toBe("RM_CSVB_COMMAND is not JSON");
+  });
+
+  test("the judge's identity and the egress proxy's seats", async () => {
+    const { readJudgeClientConfig } = await import("../../agent/participant/judge-client.ts");
+    const { readEgressConfig } = await import("../../agent/participant/egress-proxy.ts");
+    expect(said(() => readJudgeClientConfig({ ...ENV, RM_JUDGE_BASE_URL: "https://x", RM_MEMBER_IDENTITY: `{"d":${bare}"}` }))).toBe("RM_MEMBER_IDENTITY is not JSON");
+    expect(said(() => readEgressConfig({ RM_EGRESS_API_ORIGIN: "http://api:8787", RM_EGRESS_SEATS: `{"token":{"modelKey":${bare}"}}` }))).toBe("RM_EGRESS_SEATS is not JSON");
+  });
+
+  test("a seat's persona file", async () => {
+    const { loadPersona } = await import("../../agent/participant/personas.ts");
+    const dir = mkdtempSync(join(tmpdir(), "rm-persona-"));
+    try {
+      writeFileSync(join(dir, "athena.json"), `{"handle":${bare}"}`);
+      expect(said(() => loadPersona("athena", dir))).toEndWith("file is not JSON");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

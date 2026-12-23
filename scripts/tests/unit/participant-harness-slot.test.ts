@@ -144,7 +144,7 @@ describe("judges", () => {
   test("a persona judge runs its harness inside a slot, and refuses when none is free before its deadline", async () => {
     const { url } = await proxy({ harnessSlots: 1, harnessJudgeSlots: 0 });
     const cfg = {
-      apiUrl: "http://127.0.0.1:9", token: "b", memberId: "j", name: "ledgerlaw", endpoint: "https://models.example/v1", apiKey: "k", timeoutMs: 1_000, reconnectMs: 1,
+      apiUrl: "http://127.0.0.1:9", token: "b", memberId: "j", name: "ledgerlaw", endpoint: "https://models.example/v1", apiKey: "k", timeoutMs: 1_000, workspaceRoot: dir(), reconnectMs: 1,
       seatModel: "claude-sonnet-5-6", persona: loadPersona("ledgerlaw"), skillsPath: "/skills", egress: { url, token: judges[0]! },
     } as unknown as JudgeClientConfig;
     const pending = (ms: number) => ({ sessionId: "s", subjectId: "robotmoney-allocation", date: "2026-12-22", judgingDeadlineAt: new Date(Date.now() + ms).toISOString(), judgingRequestedAt: null, input: { takes: [] } }) as unknown as PendingJudging;
@@ -178,7 +178,7 @@ describe("judges", () => {
     const held = await takeSlot({ url, token: analysts[0]! });
     try {
       const cfg = (timeoutMs: number) => ({
-        apiUrl: "http://api.test", token: "b", memberId: "j", name: "ledgerlaw", endpoint: "https://models.example/v1", apiKey: "k", timeoutMs, reconnectMs: 1, retryBaseMs: 1,
+        apiUrl: "http://api.test", token: "b", memberId: "j", name: "ledgerlaw", endpoint: "https://models.example/v1", apiKey: "k", timeoutMs, workspaceRoot: dir(), reconnectMs: 1, retryBaseMs: 1,
         seatModel: "claude-sonnet-5-6", persona: loadPersona("ledgerlaw"), skillsPath: "/skills", egress: { url, token: judges[0]! },
       }) as unknown as JudgeClientConfig;
       const pending = { sessionId: "s", subjectId: "robotmoney-allocation", date: "2026-12-22", judgingDeadlineAt: new Date(Date.now() + 194_000).toISOString(), judgingRequestedAt: null, input: { takes: [] } } as unknown as PendingJudging;

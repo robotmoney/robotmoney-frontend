@@ -53,6 +53,7 @@
 //     owner password the operator typed. That caller takes the target lock
 //     itself.
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { parseNamedJson } from "../src/lib/named-json.ts";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { urlForRole } from "../../scripts/lib/env-role.ts";
@@ -224,8 +225,8 @@ async function main(request: ProvisionRequest): Promise<ProvisionResult> {
 /** The request from `--request <file>`, else RM_PROVISION_REQUEST, else null. */
 function readRequest(argv: readonly string[], env: Record<string, string | undefined>): ProvisionRequest | null {
   const at = argv.indexOf("--request");
-  if (at >= 0 && argv[at + 1]) return JSON.parse(readFileSync(argv[at + 1]!, "utf8")) as ProvisionRequest;
-  return JSON.parse(env.RM_PROVISION_REQUEST ?? "null") as ProvisionRequest | null;
+  if (at >= 0 && argv[at + 1]) return parseNamedJson(readFileSync(argv[at + 1]!, "utf8"), argv[at + 1]!) as ProvisionRequest;
+  return parseNamedJson(env.RM_PROVISION_REQUEST ?? "null", "RM_PROVISION_REQUEST") as ProvisionRequest | null;
 }
 
 if (import.meta.main) {

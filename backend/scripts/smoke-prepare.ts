@@ -49,6 +49,7 @@
 //              check 2's input (§7, §7.1). The report goes to the result file
 //              and the boot refuses on any refusal.
 import { writeFileSync } from "node:fs";
+import { parseNamedJson } from "../src/lib/named-json.ts";
 import { join } from "node:path";
 import postgres from "postgres";
 import { loadEnvFile, urlForRole } from "../../scripts/lib/env-role.ts";
@@ -142,7 +143,7 @@ function required(url: string | undefined, role: string): string {
 }
 
 async function main(): Promise<PrepareResult> {
-  const request = JSON.parse(process.env.RM_PREPARE_REQUEST ?? "null") as PrepareRequest | null;
+  const request = parseNamedJson(process.env.RM_PREPARE_REQUEST ?? "null", "RM_PREPARE_REQUEST") as PrepareRequest | null;
   if (request === null) throw new Error("RM_PREPARE_REQUEST is not set; this process is started by `bun smoke`");
   const readerUrl = required(urlFor(request, "rm_readonly"), "rm_readonly");
 
@@ -407,7 +408,7 @@ if (import.meta.main) {
   // included. The boot records it and stops at its next phase boundary (§1.4);
   // this step must not die of it halfway through a fenced write.
   process.on("SIGINT", () => {});
-  const request = JSON.parse(process.env.RM_PREPARE_REQUEST ?? "null") as PrepareRequest | null;
+  const request = parseNamedJson(process.env.RM_PREPARE_REQUEST ?? "null", "RM_PREPARE_REQUEST") as PrepareRequest | null;
   let result: PrepareResult;
   try {
     result = await main();

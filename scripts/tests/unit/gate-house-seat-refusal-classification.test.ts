@@ -3,7 +3,7 @@
 // none fails the gate, and the report still lists each with its count.
 // The lines come from the participant's own loops, so a changed line fails here before it fails a release.
 // RED CONTROLS: a report id refusal, a crash, a seat that kept failing and an unknown line stay unclassified and fail.
-import { describe, expect, spyOn, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -138,12 +138,16 @@ describe("a house analyst's take refused by the runner", () => {
   });
 });
 
+/** Where the judges of this file run. */
+const ROOT = mkdtempSync(join(tmpdir(), "judge-root-"));
+afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
+
 /** What a persona judge's client logs over eight frames of one session, each answer read or not read in full. */
 async function judgeLines(o: { reads: boolean; status?: number }): Promise<string[]> {
   const input = { takes: [{ member_id: "m-a", body: "a take" }] } as unknown as PendingJudging["input"];
   const deadline = Date.parse("2026-12-23T13:07:00Z");
   const item = { sessionId: SESSION, judgingDeadlineAt: new Date(deadline).toISOString(), input, model: "kimi-k3" } as unknown as PendingJudging;
-  const config = { apiUrl: "http://api:8787", name: "ledgerlaw", token: "t", memberId: MEMBER, seatModel: "kimi-k3", skillsPath: "/skills", persona: { handle: "ledgerlaw", version: 1, role: "judge", judgeBlock: "block" }, retryBaseMs: 1, reconnectMs: 1 } as unknown as JudgeClientConfig;
+  const config = { workspaceRoot: ROOT, apiUrl: "http://api:8787", name: "ledgerlaw", token: "t", memberId: MEMBER, seatModel: "kimi-k3", skillsPath: "/skills", persona: { handle: "ledgerlaw", version: 1, role: "judge", judgeBlock: "block" }, retryBaseMs: 1, reconnectMs: 1 } as unknown as JudgeClientConfig;
   const lines: string[] = [];
   const ctl = new AbortController();
   let t = deadline - 600_000;

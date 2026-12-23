@@ -159,6 +159,13 @@ const POOL_REFUSAL = /^(api error \(\d+ \S+\) db_saturated gate=request:)(?: hel
 /** A participant's give-up counts, which normalisation turns into <n>: five failed attempts must not share a gate refusal's group (issue 1976). */
 const GAVE_UP = /^\[(?:agent|judge):[^\]]+\] gave up on \S+ after (\d+ [^:]*):/;
 
+/**
+ * An api error line up to the end of its error code (issue 1971): `api error (<status> <path>)`, then the code
+ * backend/src/api/db-failure.ts prints, when it prints one. This part goes into the group key uncut and as logged: a path
+ * holds no space, and two paths or two codes are never one group, however long the path is.
+ */
+const API_ERROR = /^api error \(\d+ \S+\)(?: db_saturated gate=\S+:(?=\s|$)| \w+:(?=\s|$)|:(?=\s|$))?/;
+
 /** PURE. The text a line is graded on, and its group key. */
 function graded(raw: string): { text: string; key: string } {
   const access = caddyAccessProjection(raw);
@@ -173,9 +180,17 @@ function graded(raw: string): { text: string; key: string } {
   }
   const gaveUp = GAVE_UP.exec(raw.trim())?.[1];
   if (gaveUp) return { text: raw, key: `${normalizeLogLine(raw)} [after ${gaveUp}]` };
+  const apiError = API_ERROR.exec(raw.trim())?.[0];
+  if (apiError) return { text: raw, key: `${apiError} ${normalizeLogLine(raw.trim().slice(apiError.length))}`.trimEnd() };
   const status = JUDGE_REFUSAL_STATUS.exec(raw.trim())?.[1];
   // The whole refusal: a long judge name would push the end of the provider's message past the cut.
   return { text: raw, key: status ? `${normalizeLogLine(raw, Infinity)} [status ${status}]` : normalizeLogLine(raw) };
+}
+
+/** PURE. A key cut for a report. A long api error keeps its code: the path loses its middle, not the line its end. */
+function shownKey(key: string, max: number): string {
+  if (key.length <= max) return key;
+  return key.replace(/^(api error \(\d+ )(\S{60})\S+(\S{20}\)(?=\s|:|$))/, "$1$2…$3").slice(0, max);
 }
 
 /** PURE. Group one source's error- and warning-like lines. */
@@ -302,7 +317,7 @@ export function inventoryVerdict(
   const warnings: string[] = [];
   let unclassifiedErrors = 0;
   for (const g of groups) {
-    const where = `${g.source}: ×${g.count} "${g.key.slice(0, 160)}"`;
+    const where = `${g.source}: ×${g.count} "${shownKey(g.key, 160)}"`;
     if (!g.rule) {
       if (g.level === "ERROR") {
         unclassifiedErrors++;
@@ -350,7 +365,7 @@ export function renderInventory(groups: readonly ClassifiedGroup[]): string[] {
   for (const [source, gs] of bySource) {
     for (const g of gs) {
       const cls = g.rule ? `${g.rule.class}: \`${g.rule.id}\`${g.rule.issue ? ` (${g.rule.issue})` : ""}` : "**UNCLASSIFIED**";
-      out.push(`| \`${esc(source)}\` | ${g.level} | ${g.count} | ${g.first ?? "—"} | ${g.last ?? "—"} | ${cls} | \`${esc(g.key.slice(0, 180))}\` |`);
+      out.push(`| \`${esc(source)}\` | ${g.level} | ${g.count} | ${g.first ?? "—"} | ${g.last ?? "—"} | ${cls} | \`${esc(shownKey(g.key, 180))}\` |`);
     }
   }
   return out;

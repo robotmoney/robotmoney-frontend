@@ -65,6 +65,7 @@
 // proxy down, a seat on the internal network reaches nothing, and the run
 // files nothing.
 import { Agent as HttpAgent, createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { parseNamedJson } from "../../../backend/src/lib/named-json.ts";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { connect as netConnect, type Socket } from "node:net";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -870,13 +871,7 @@ export function readEgressConfig(env: Record<string, string | undefined>): { con
   if (apiOrigin === "") throw new Error("RM_EGRESS_API_ORIGIN was not injected into the egress proxy");
   new URL(apiOrigin);
   const inferenceHosts = (env.RM_EGRESS_INFERENCE_HOSTS ?? "").split(",").map((h) => h.trim()).filter((h) => h !== "");
-  let seatsRaw: unknown;
-  try {
-    seatsRaw = JSON.parse(env.RM_EGRESS_SEATS ?? "{}");
-  } catch {
-    // The parser's own message can quote the value, which holds keys.
-    throw new Error("RM_EGRESS_SEATS is not JSON");
-  }
+  const seatsRaw = parseNamedJson(env.RM_EGRESS_SEATS ?? "{}", "RM_EGRESS_SEATS");
   if (!seatsRaw || typeof seatsRaw !== "object" || Array.isArray(seatsRaw)) throw new Error("RM_EGRESS_SEATS must be a JSON object");
   const seats: Record<string, EgressSeat> = {};
   for (const [token, seat] of Object.entries(seatsRaw as Record<string, unknown>)) {
