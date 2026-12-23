@@ -242,6 +242,8 @@ export interface HarnessRunOptions {
   resumeSession?: string;
   /** Never summarise the conversation: a run that outgrows the model's context fails. A judge scores what it read, not a summary of it. */
   keepContext?: boolean;
+  /** The most tokens one model answer may hold, reasoning included. Omitted: OpenCode's own cap, 32,000. */
+  answerMaxTokens?: number;
   /** Aborted when the run loses its harness slot (harness-slot.ts) or its runner stops it: the run is killed at once. */
   signal?: AbortSignal;
 }
@@ -282,6 +284,7 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
     HOME: options.workspace,
     OPENCODE_API_KEY: options.apiKey,
     OPENCODE_CONFIG: configPath,
+    ...(options.answerMaxTokens === undefined ? {} : { OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX: String(options.answerMaxTokens) }),
     ...(options.passEnv ?? {}),
   };
   // The run owns the workspace while it runs (its config, its skill links, the

@@ -399,6 +399,12 @@ function answerProblem(text: string, input: JudgeInput): string | null {
  * timed out is a refusal and submits nothing (D53). The answer is the run's last
  * assistant text, raw.
  */
+/**
+ * A judge weighs every take in one answer. On the v0.14.0 stage run (issue 1976) a judge of 13 takes ran 230 s on its
+ * last answer, about OpenCode's 32,000 at the 130 tokens a second measured there, and answered no text. 64,000 is about
+ * 8 minutes: inside the seat's 13 minute timeout and the 15 minute judging deadline.
+ */
+export const JUDGE_ANSWER_MAX_TOKENS = 64_000;
 /** How the detail of a run that never started begins. */
 const NOT_STARTED = "the agent harness did not start: ";
 
@@ -441,6 +447,7 @@ async function judgeInHarness(
       skillsPath,
       skills: HARNESS_SKILLS.judge,
       keepContext: true,
+      answerMaxTokens: JUDGE_ANSWER_MAX_TOKENS,
       sdkPath: DEFAULT_SDK_PATH,
       ...(config.runAs === undefined ? {} : { runAs: config.runAs }),
       passEnv: {

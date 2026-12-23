@@ -125,14 +125,18 @@ describe("where it is said", () => {
     expect((late as { detail: string }).detail).toMatch(/^no answer within 1000 ms: the agent harness timed out: no error event; before the end: step_finish [01] s; stderr empty; 1 events, 1 finished steps$/);
   }, 30_000);
 
-  test("a judge's run never summarises its conversation, and an analyst's may", async () => {
+  test("a judge's run never summarises its conversation and may answer at length, and an analyst's keeps the defaults", async () => {
     let judges: unknown = "no run";
+    let cap = "";
     await judgeOne(config, item(600_000), { runHarnessImpl: async (o) => {
-      const r = await runHarness({ ...o, executable: stubOpenCode(["exit 1"]).bin });
+      const r = await runHarness({ ...o, executable: stubOpenCode(['echo "$OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX" > answer-cap; exit 1']).bin });
+      cap = readFileSync(join(o.workspace, "answer-cap"), "utf8").trim();
       judges = JSON.parse(readFileSync(join(o.workspace, ".opencode-seat.json"), "utf8")).compaction;
       return r;
     } });
     expect(judges).toEqual({ auto: false, prune: false });
+    // OpenCode's own cap of 32,000 left a judge no room for its text.
+    expect(cap).toBe("64000");
     expect(buildHarnessConfig({ model: "kimi-k3" }).compaction).toBeUndefined();
   });
 
