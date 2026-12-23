@@ -267,8 +267,8 @@ export function loadPersona(handle: string, dir: string = PERSONA_DIR): HousePer
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(path, "utf8"));
-  } catch (err) {
-    throw new PersonaError(handle, "persona", `file is not JSON: ${err instanceof Error ? err.message : String(err)}`);
+  } catch {
+    throw new PersonaError(handle, "persona", "file is not JSON");
   }
   return parsePersona(raw, handle);
 }

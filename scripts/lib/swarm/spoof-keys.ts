@@ -88,6 +88,7 @@
 // only copy of a host's real participant keys. It never runs on production:
 // four independent guards below each refuse on their own.
 import { spawn } from "node:child_process";
+import { parseNamedJson } from "../../../backend/src/lib/named-json.ts";
 import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -384,16 +385,9 @@ function freshIdentity(): PersonaIdentity {
 export function readSpoofGeneration(stateRoot: string, instance: string): SpoofGeneration | null {
   const generationPath = instancePaths(stateRoot, instance).spoofGenerationFile;
   if (!existsSync(generationPath)) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(generationPath, "utf8"));
-  } catch (err) {
-    // A corrupt generation reported as absent would mint a SECOND generation
-    // while the database may already hold the first.
-    throw new Error(
-      `${generationPath} is not readable JSON: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
+  // A corrupt generation reported as absent would mint a SECOND generation
+  // while the database may already hold the first.
+  const parsed = parseNamedJson(readFileSync(generationPath, "utf8"), generationPath);
   const gen = parsed as Partial<SpoofGeneration> | null;
   if (!gen || typeof gen !== "object" || typeof gen.generationId !== "string" || gen.generationId === "") {
     throw new Error(`${generationPath} carries no generationId; it is not a spoof generation`);

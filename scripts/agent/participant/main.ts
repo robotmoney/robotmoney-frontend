@@ -67,6 +67,7 @@
 // startup diagnostic), §1 (containers stay up under Docker; `smoke:down` is
 // the only stop), §10 W3.
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { parseNamedJson } from "../../../backend/src/lib/named-json.ts";
 import { join } from "node:path";
 import { ROUTES } from "@robotmoney/contract";
 import {
@@ -83,7 +84,7 @@ import {
 import { HARNESS_COMMAND, HARNESS_SKILLS } from "./agent-harness.ts";
 import { loadPersona, PersonaError, runsHarness, type HousePersona } from "./personas.ts";
 import { seedSpendCapFromServer, SpendCap } from "./spend-cap.ts";
-import { readRunAs, RUN_UID_ENV, type RunAs } from "./run-as.ts";
+import { readRunAs, RUN_UID_ENV, type RunAs, workspaceRootOf } from "./run-as.ts";
 import { AGENT_MODEL_ENV, houseSeatModelProblem, resolveAgentModel, ZEN_PREFIX } from "../../lib/model-registry.ts";
 import { EGRESS_HELD_KEY } from "./model-key.ts";
 import { readJudgeClientConfig, runJudgeClient } from "./judge-client.ts";
@@ -326,7 +327,7 @@ export interface ParticipantConfig {
   pollIntervalMs: number;
   /** Wall-clock ceiling for one take's one-shot process. */
   takeTimeoutMs: number;
-  /** Parent directory under which each take gets a FRESH workspace. */
+  /** The private root under which each take, or each judge run, gets a FRESH workspace (run-as.ts). */
   workspaceRoot: string;
   /** The spoof-keys generation this container holds, when any (spec §6.4). */
   generationId?: string;
@@ -391,16 +392,7 @@ export function readParticipantConfig(
     );
   }
 
-  const identityRaw = required(env, "RM_MEMBER_IDENTITY");
-  let identityParsed: unknown;
-  try {
-    identityParsed = JSON.parse(identityRaw);
-  } catch (err) {
-    throw new Error(
-      `RM_MEMBER_IDENTITY is not JSON: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-  const identity = identityParsed as Partial<PersonaIdentity> | null;
+  const identity = parseNamedJson(required(env, "RM_MEMBER_IDENTITY"), "RM_MEMBER_IDENTITY") as Partial<PersonaIdentity> | null;
   if (!identity || typeof identity !== "object" || typeof identity.publicKeyB64 !== "string" || identity.publicKeyB64 === "") {
     throw new Error("RM_MEMBER_IDENTITY carries no publicKeyB64");
   }
@@ -455,7 +447,7 @@ export function readParticipantConfig(
     pollIntervalMs: positiveInt(env.RM_POLL_INTERVAL_MS, 5_000),
     // An entry's `takeTimeoutMs` arrives here; the default is today's 600 000 ms.
     takeTimeoutMs: positiveInt(env.RM_TAKE_TIMEOUT_MS, 600_000),
-    workspaceRoot: (env.RM_WORKSPACE_ROOT ?? "").trim() || "/var/lib/rm/takes",
+    workspaceRoot: workspaceRootOf(env),
     ...(generationId === "" ? {} : { generationId }),
     ...seat,
   };
@@ -532,7 +524,7 @@ export function readSeatSettings(
   const archivePath = (env[ARCHIVE_PATH_ENV] ?? "").trim();
   if (archivePath !== "") out.archivePath = archivePath;
   const csvb = (env.RM_CSVB_COMMAND ?? "").trim();
-  if (csvb !== "") out.csvbCommand = parseTakeCommand(csvb);
+  if (csvb !== "") out.csvbCommand = parseTakeCommand(csvb, "RM_CSVB_COMMAND");
   const egressUrl = (env.RM_EGRESS_URL ?? "").trim();
   const egressToken = (env.RM_EGRESS_TOKEN ?? "").trim();
   if ((egressUrl === "") !== (egressToken === "")) throw new SeatConfigError(entry, "egress", "needs both RM_EGRESS_URL and RM_EGRESS_TOKEN");
@@ -564,18 +556,13 @@ export function readSeatSettings(
  * on whitespace. A value that starts as a JSON array and does not parse as one
  * REFUSES — guessing a command to run as the member is worse than not starting.
  */
-function parseTakeCommand(raw: string | undefined): string[] {
+function parseTakeCommand(raw: string | undefined, name: string = TAKE_COMMAND_ENV): string[] {
   const text = (raw ?? "").trim();
   if (text === "") return [];
   if (!text.startsWith("[")) return text.split(/\s+/);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (err) {
-    throw new Error(`${TAKE_COMMAND_ENV} is not a JSON array: ${err instanceof Error ? err.message : String(err)}`);
-  }
+  const parsed = parseNamedJson(text, name);
   if (!Array.isArray(parsed) || parsed.length === 0 || !parsed.every((v) => typeof v === "string" && v !== "")) {
-    throw new Error(`${TAKE_COMMAND_ENV} must be a non-empty JSON array of non-empty strings`);
+    throw new Error(`${name} must be a non-empty JSON array of non-empty strings`);
   }
   return parsed as string[];
 }

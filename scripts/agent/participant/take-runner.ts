@@ -93,7 +93,7 @@ import { DEFAULT_PUBLIC_ORIGINS, runFinalGate, type GateContext, type GateResult
 import { ownTake } from "./take-fields.ts";
 import { SECTION_PROBLEMS_FIELD } from "./take-sections.ts";
 import { assertRunCannotWrite, refreshArchive } from "./archive-refresh.ts";
-import { handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
+import { assertPrivateWorkspace, handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
 
 /**
  * The environment name the one-shot's argv is injected under (spec §6.2: a
@@ -923,6 +923,13 @@ async function attemptTake(
   let workspace: TakeWorkspace;
   try {
     workspace = createTakeWorkspace(config.workspaceRoot, work.sessionId, config.memberId);
+    try {
+      // Refused before it waits for a slot; `handOverWorkspace` checks again before each run.
+      if (config.runAs !== undefined) assertPrivateWorkspace(workspace.path, config.runAs);
+    } catch (err) {
+      disposeQuietly(workspace);
+      throw err;
+    }
   } catch (err) {
     return report("crashed", null, { reason: `workspace unusable: ${errorText(err)}` });
   }

@@ -267,6 +267,18 @@ refuses that user the participant's environ, memory and ptrace. The run owns
 its workspace while it runs. When it ends, every process of the run user is
 killed and the workspace goes back to the participant before it signs.
 
+A run starts from the seat's own configuration and from nothing an earlier run
+wrote. OpenCode reads a config file from every directory above its workspace. So
+every take and every judging, of every attempt, gets a fresh workspace under the
+participant's private root (`RM_WORKSPACE_ROOT`, `/var/lib/rm/takes`), never
+under a shared temp directory. Before each run the participant checks that no
+directory above the workspace belongs to the run user or can be written by it.
+A root that fails the check refuses the run before it starts. A second attempt
+of a take starts in an empty workspace. When a run ends, normally or by timeout,
+what the run user left in the image's shared temp directories is removed, and
+files of other users stay. The same cleanup runs before each run, for a
+participant that died during one.
+
 ## 6. Skills
 
 Each seat's skills teach it the SDK and the API. They are mounted read-only.

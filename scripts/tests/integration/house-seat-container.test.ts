@@ -195,3 +195,73 @@ describe("a house seat inside its container", () => {
     expect(result.run.forged).toBe("407");
   });
 });
+
+// ── ONE RUN LEAVES NOTHING FOR THE NEXT (issue 1971, spec section 5.4) ──────
+// The shipped runTake, judgeOne and agent-harness.ts as root, with every run as
+// the image's run user and a stub agent binary: house-seat-workspace-driver.ts.
+describe("a run's workspace and leftovers, as root with the run user", () => {
+  let r: any;
+  beforeAll(() => {
+    mustDocker(["pull", "-q", IMAGE], 300_000);
+    const id = mustDocker([
+      "create", ...labels, "--name", `${project}_workspace`, "--network", "none",
+      "-v", `${REPO}:/repo:ro`, "-v", `${realpathSync(join(REPO, "node_modules"))}:/repo/node_modules:ro`, "-w", "/repo",
+      "-e", `RM_RUN_UID=${SEAT_RUN_UID}`, "-e", `RM_RUN_GID=${SEAT_RUN_UID}`, IMAGE, "bun", "run", "scripts/tests/support/house-seat-workspace-driver.ts",
+    ]);
+    containers.push(id);
+    const started = docker(["start", "-a", id], TIMEOUT_MS - 60_000);
+    const line = started.out.split("\n").find((l) => l.startsWith("RESULT "));
+    if (!line) throw new Error(`the workspace driver printed no result: ${started.out}\n${started.err}`);
+    r = JSON.parse(line.slice("RESULT ".length));
+  }, TIMEOUT_MS);
+
+  test("every directory of the image that everyone can write is one the cleanup covers", () => {
+    expect(r.openDirs.length).toBeGreaterThan(0);
+    expect(r.openDirs.filter((d: string) => !r.covered.includes(d))).toEqual([]);
+  });
+
+  for (const how of ["normal", "timeout"]) {
+    test(`after a take that ends by ${how}, no file or process of the run user is left, and other users' files stay`, () => {
+      const t = r.takes[how];
+      expect(t.oneShot).toBe(how === "normal" ? "ok" : "timeout");
+      // It did leave files in every shared directory, so the cleanup had work.
+      expect(t.wrote.length).toBe(r.covered.length);
+      expect(t.left).toEqual([]);
+      expect(t.processes).toEqual([]);
+      expect(t.others).toEqual(r.others);
+      expect(t.workspaces).toEqual([]);
+    });
+  }
+
+  test("a take through the real harness: a refused first draft, then a second attempt in an empty workspace that files", () => {
+    expect(r.harness.outcome).toMatchObject({ oneShot: "ok", submission: "submitted", usage: { gate: { result: "pass", retry: true } } });
+    expect(r.harness.submits).toBe(1);
+    expect(r.harness.runs).toHaveLength(2);
+    for (const run of r.harness.runs) {
+      expect(run).toMatchObject({ uid: String(SEAT_RUN_UID), sdk: true, found: [] });
+      expect(run.cwd).toStartWith("/var/lib/rm/takes/take-");
+      expect(run.skills).toEqual(["analyst-sdk", "house-analyst-session", "robotmoney-regime-read", "swarm-onboarding"]);
+    }
+    expect(r.harness.runs[1].files).toEqual(r.harness.runs[0].files);
+    expect(r.harness.left).toEqual([]);
+  });
+
+  test("a judge's run through the real harness starts under the private root, finds no planted config, and submits", () => {
+    expect(r.judge.outcome).toMatchObject({ kind: "submitted" });
+    expect(r.judge.run).toMatchObject({ uid: String(SEAT_RUN_UID), found: [] });
+    expect(r.judge.run.cwd).toStartWith("/var/lib/rm/takes/judge-");
+    expect(r.judge.left).toEqual([]);
+    expect(r.judge.workspaces).toEqual([]);
+  });
+
+  test("control: the same search from the shared temp directory does find the planted config", () => {
+    expect(r.control.found).toContain(r.planted);
+  });
+
+  test("a workspace root under the shared temp directory refuses a take and a judging, and starts no run", () => {
+    expect(r.refused.take.reason).toContain("is writable by the run user (mode 1777)");
+    expect(r.refused.judge).toMatchObject({ kind: "refused", reason: "runner" });
+    expect(r.refused.judge.detail).toContain("is writable by the run user (mode 1777)");
+    expect(r.refused.started).toBe(false);
+  });
+});

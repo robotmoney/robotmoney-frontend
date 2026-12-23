@@ -63,6 +63,7 @@
 // rewritten, so a resume after C07-env-rewrite needs no model key. A different roster
 // refuses. It prints key names and handles, never a value.
 import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { parseNamedJson } from "../../backend/src/lib/named-json.ts";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homeEnvFilePath, loadEnvFile } from "../lib/env-role.ts";
@@ -595,7 +596,7 @@ async function hostMain(home: string, envPath: string, homeEnv: Record<string, s
   }
   if (plan.action === "extend") {
     // The existing entries are carried as the file holds them; only the new ones are added.
-    const raw = JSON.parse(readFileSync(plan.path, "utf8")) as { agents: Record<string, unknown>; judges: Record<string, unknown> };
+    const raw = parseNamedJson(readFileSync(plan.path, "utf8"), plan.path) as { agents: Record<string, unknown>; judges: Record<string, unknown> };
     Object.assign(raw.agents, plan.additions.agents);
     Object.assign(raw.judges, plan.additions.judges);
     replaceFile(plan.path, `${JSON.stringify(raw, null, 2)}\n`);

@@ -725,3 +725,74 @@ describe("issue 1913: an entry's optional seat settings — model, persona, dail
     });
   }
 });
+
+// Issue 1971: every other parser of a credential file or setting has the same one message.
+describe("issue 1971: a credential value that is not JSON is named, and nothing it holds is shown", () => {
+  const ROOT = join(import.meta.dir, "..", "..", "..");
+  // Assembled at run time, so no secret scanner reads it as a key.
+  const bare = ["constructed", "Bare", "Key", "1971"].join("");
+  const BROKEN = `{"modelKey":${bare}"}`;
+  const said = async (run: () => unknown): Promise<string> => {
+    try {
+      await run();
+    } catch (err) {
+      expect(`${(err as Error).stack}\n${Bun.inspect(err)}`).not.toContain(bare);
+      expect((err as Error).cause).toBeUndefined();
+      return (err as Error).message;
+    }
+    throw new Error("expected a refusal");
+  };
+  const inDir = async (run: (dir: string) => Promise<void>): Promise<void> => {
+    const dir = mkdtempSync(join(tmpdir(), "rm-not-json-"));
+    try {
+      await run(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("a missing quote in the credential file", async () => {
+    expect(await said(() => parseCredentialFile(BROKEN, "/rm/credential.json"))).toBe("/rm/credential.json is not JSON");
+  });
+
+  test("the spoof-key generation", () => inDir(async (dir) => {
+    const { readSpoofGeneration } = await import("../../lib/swarm/spoof-keys.ts");
+    const { instancePaths } = await import("../../lib/smoke-state.ts");
+    const file = instancePaths(dir, "stage").spoofGenerationFile;
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, BROKEN);
+    expect(await said(() => readSpoofGeneration(dir, "stage"))).toBe(`${file} is not JSON`);
+  }));
+
+  test("the credential vault", () => inDir(async (dir) => {
+    const { loadVault } = await import("../../lib/credential-vault.ts");
+    const path = join(dir, "vault.json");
+    writeFileSync(path, BROKEN);
+    expect(await said(() => loadVault(path, "p"))).toBe(`${path} is not JSON`);
+  }));
+
+  for (const [script, args, setting] of [
+    ["scripts/agent/member-session-client.ts", ["enroll"], "RM_MEMBER_IDENTITY"],
+    ["backend/scripts/spoof-rebind.ts", [], "RM_SPOOF_REQUEST"],
+    ["backend/scripts/provision-tokens.ts", [], "RM_PROVISION_REQUEST"],
+    ["backend/scripts/smoke-prepare.ts", [], "RM_PREPARE_REQUEST"],
+  ] as const) {
+    test(`${script} on ${setting}`, () => inDir(async (dir) => {
+      const r = Bun.spawnSync([process.execPath, "--no-env-file", join(ROOT, script), ...args], { cwd: dir, env: { PATH: process.env.PATH ?? "", HOME: dir, RM_API_URL: "http://127.0.0.1:1", [setting]: BROKEN } });
+      const printed = `${r.stdout}${r.stderr}`;
+      expect(r.exitCode).not.toBe(0);
+      expect(printed).toContain(`${setting} is not JSON`);
+      expect(printed).not.toContain(bare);
+    }), 30_000);
+  }
+
+  test("the member client's stored identity", () => inDir(async (dir) => {
+    const file = join(dir, ".rm-member", "identity.jwk.json");
+    mkdirSync(join(file, ".."));
+    writeFileSync(file, BROKEN);
+    const r = Bun.spawnSync([process.execPath, "--no-env-file", join(ROOT, "scripts/agent/member-session-client.ts"), "enroll"], { cwd: dir, env: { PATH: process.env.PATH ?? "", HOME: dir, RM_API_URL: "http://127.0.0.1:1" } });
+    expect(r.exitCode).not.toBe(0);
+    expect(`${r.stderr}`).toContain(`${file} is not JSON`);
+    expect(`${r.stdout}${r.stderr}`).not.toContain(bare);
+  }), 30_000);
+});
