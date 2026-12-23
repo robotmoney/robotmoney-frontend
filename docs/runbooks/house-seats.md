@@ -68,9 +68,8 @@ file the script reads and never copies.
    bun scripts/prod-init.ts rebind-members --instance <name> --confirm-target <host:port/database>
    ```
 
-   The rebind also sets the login keys of the four older seats again and gives each a new token. The owner approved the login
-   keys of the twelve new seats. Whether that covers the older four is an open question for the owner
-   ([D66](../decisions.md#d66) item 5).
+   The rebind also sets the login keys of the four older seats again and gives each a new token. Before a production run,
+   read which seats the owner's approval covers ([D66](../decisions.md#d66) item 5).
 
 5. Boot. Each seat's container gets its own entry and no database credential or Docker socket.
 
@@ -176,8 +175,8 @@ Its receipt, `version-check-house-seats.json`, holds per seat and session the mo
 and recheck result, the number of sessions on each UTC day, and per seat the largest run, the suggested daily cap (1.5 times
 the largest run times one session a day, which is production's pace) and the suggested take timeout (1.5 times the largest
 wall time, in whole seconds). `rechecks` counts each session's recheck results with their reasons. In v0.14.0 every one is
-`not_rechecked`, because the served run is not in the published archive while its session is open ([D104](../decisions.md#d104),
-proposed). That fails nothing. A take with no recheck record fails. `familyRules` is `single-model-roster` when every graded take and
+`not_rechecked`, because the served run is not in the published archive while its session is open ([D104](../decisions.md#d104)).
+That fails nothing. A take with no recheck record fails. `familyRules` is `single-model-roster` when every graded take and
 judgement ran `deepseek/v4-flash`, else `applied`.
 
 6. Copy each seat's suggested cap into `dailyTokenCap` and its timeout into `takeTimeoutMs`, in the stage host's seat file.

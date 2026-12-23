@@ -235,7 +235,10 @@ boot gives the proxy with the key. The proxy reads the whole request body, then
 sends its own serialization of it. Another model, or none, is refused 403. A
 body that is not a JSON object is refused 400, and one that takes over 60
 seconds to arrive 408. One body is at most 16 MiB, and so are one seat's open
-bodies together (413). Nothing reaches the provider on a refusal. OpenCode's
+bodies together (413). A body with more than 200,000 of `[`, `{` and `,`
+outside its strings is refused 413 before it is parsed, which bounds the
+memory. A top-level field outside `MODEL_BODY_FIELDS` is refused 403, and so is
+a query string. Nothing reaches the provider on a refusal. OpenCode's
 own side calls (title, compaction) run on the seat's model too, by its config.
 
 **The publish check.** Before a take, its memo or a judgement leaves the seat,
