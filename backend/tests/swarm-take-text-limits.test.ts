@@ -25,7 +25,7 @@ async function post(path: string, token: string, body: unknown): Promise<{ statu
 
 async function opened() {
   const m = await activeMember();
-  const subjectId = await activeSubject();
+  const subjectId = await activeSubject("take_text");
   const epoch = await ic.openEpoch(subjectId);
   if (!epoch.ok) throw new Error(`openEpoch: ${JSON.stringify(epoch)}`);
   const [row] = await sql`SELECT id, date FROM swarm_sessions WHERE id = ${epoch.sessionId}`;
