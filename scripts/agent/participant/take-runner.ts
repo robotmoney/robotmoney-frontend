@@ -293,11 +293,11 @@ export async function runOneShot(
 
     // Both pipes are drained throughout: a child that fills a pipe buffer
     // while nobody reads it blocks forever.
-    child.stdout?.on("data", (chunk: Buffer) => {
-      if (stdout.length < OUTPUT_MAX) stdout += redact(chunk.toString(), env);
+    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+      if (stdout.length < OUTPUT_MAX) stdout += redact(chunk, env);
     });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      if (stderr.length < OUTPUT_MAX) stderr += redact(chunk.toString(), env);
+    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+      if (stderr.length < OUTPUT_MAX) stderr += redact(chunk, env);
     });
 
     const timer = setTimeout(() => {
@@ -694,6 +694,8 @@ export interface TakeOutcome {
   durationMs: number;
   /** Bounded operator-facing reason when the take did not submit. */
   reason?: string;
+  /** The runner refused the draft or its sections (issue 1974): the seat is absent for this session and starts no other take. */
+  final?: true;
   /** What the run reported it spent (issue 1913): the spend cap counts it whether or not a take was filed. */
   usage?: TakeUsageRecord;
 }
@@ -902,7 +904,7 @@ async function attemptTake(
   const report = (
     oneShot: OneShotStatus | null,
     submission: SubmissionStatus | null,
-    extra: { reason?: string; nonce?: string; usage?: TakeUsageRecord } = {},
+    extra: { reason?: string; nonce?: string; usage?: TakeUsageRecord; final?: true } = {},
   ): TakeOutcome => ({
     ...base,
     oneShot,
@@ -910,6 +912,7 @@ async function attemptTake(
     ...(extra.nonce === undefined ? {} : { nonce: extra.nonce }),
     durationMs: Date.now() - started,
     ...(extra.reason === undefined ? {} : { reason: extra.reason.slice(0, 400) }),
+    ...(extra.final === undefined ? {} : { final: extra.final }),
     ...(extra.usage === undefined ? {} : { usage: extra.usage }),
   });
 
@@ -984,7 +987,7 @@ async function attemptTake(
     const first = await attempt();
     const oneShot = first.oneShot;
     usage = first.usage;
-    const withUsage = (extra: { reason?: string; nonce?: string }) => ({ ...extra, ...(usage === undefined ? {} : { usage }) });
+    const withUsage = (extra: { reason?: string; nonce?: string; final?: true }) => ({ ...extra, ...(usage === undefined ? {} : { usage }) });
     if (oneShot.status !== "ok") {
       return report(oneShot.status, null, withUsage({ reason: oneShot.stderr || `one-shot exited ${oneShot.exitCode}` }));
     }
@@ -1018,13 +1021,13 @@ async function attemptTake(
           return report(second.oneShot.status, null, withUsage({ reason: `${firstRefusal}; the retry then ${second.oneShot.stderr || `exited ${second.oneShot.exitCode}`}` }));
         }
         const parsed2 = readDraft(second.oneShot.stdout);
-        if (!parsed2) return report("ok", null, withUsage({ reason: `${firstRefusal}; the retry printed no ${TAKE_DRAFT_TAG} line` }));
+        if (!parsed2) return report("ok", null, withUsage({ final: true, reason: `${firstRefusal}; the retry printed no ${TAKE_DRAFT_TAG} line` }));
         result = gateOf(parsed2, usage?.fetchLog ?? []);
       }
       if (!result.ok) {
         // A last failure files nothing and the seat is absent: no templated or fallback take (D53).
         usage = { ...(usage ?? {}), gate: { result: result.refusal!.slice(0, 3_900), retry: retried } };
-        return report("ok", null, withUsage({ reason: `${result.refusal} (${retried ? "the second refusal" : "sections get no second run"}: nothing is filed)` }));
+        return report("ok", null, withUsage({ final: true, reason: `${result.refusal} (${retried ? "the second refusal" : "sections get no second run"}: nothing is filed)` }));
       }
       // What the gate learned rides the unsigned usage record; the signed draft carries no optimizer parameter.
       const key = (result.signed.optimizer as { key: string }).key;

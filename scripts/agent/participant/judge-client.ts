@@ -358,7 +358,7 @@ export async function judgeOne(
 
   // A judge that was not shown every take has not judged the session. Paths and line numbers only, never a take's words.
   if (answer.unread !== undefined && answer.unread.length > 0) {
-    const detail = `you were not shown ${answer.unread.length} of your input files in full. Read each to its END line: ${answer.unread.join(", ")}`;
+    const detail = `you were not shown ${answer.unread.length} of your input files in full. Read each to its END line, with the read tool, not the shell: ${answer.unread.join(", ")}`;
     return { kind: "refused", sessionId: pending.sessionId, reason: INPUTS_UNREAD, detail: await loggable(config.egress, detail.slice(0, DETAIL_MAX)) };
   }
 
@@ -422,7 +422,7 @@ async function judgeInHarness(
       apiKey: config.apiKey,
       baseUrl: config.endpoint,
       // Not part of the hashed instruction (judge-prompt.ts).
-      prompt: `Your judging instructions are in ./prompt.txt. Read it. Its last part holds the session's frozen inputs as one line, which your read tool cuts: do not judge from it. The same inputs are in ./${INPUTS_DIR}/ as files your read tool shows whole. Read ./${INPUTS_DIR}/${INPUTS_MANIFEST}, then every file it names, each to its END line, before you score. The runner checks that you were shown every file in full, and sends no judgement without it. `
+      prompt: `Your judging instructions are in ./prompt.txt. Read it. Its last part holds the session's frozen inputs as one line, which your read tool cuts: do not judge from it. The same inputs are in ./${INPUTS_DIR}/ as files your read tool shows whole. Read ./${INPUTS_DIR}/${INPUTS_MANIFEST}, then every file it names, each to its END line, before you score. Use the read tool for them, not the shell. The runner checks that you were shown every file in full, and sends no judgement without it. `
         + "Follow the skill house-judge-scoring to score every take. Use your tools to test what the takes claim: the analyst SDK is linked at ./analyst-sdk, and the skill analyst-sdk names its commands. Answer with exactly the JSON the instructions ask for, and nothing else."
         + (refusedBefore === undefined ? "" : ` YOUR PREVIOUS ANSWER WAS REFUSED and was not filed: ${refusedBefore}. This is your one retry.`),
       skillsPath,
@@ -593,6 +593,11 @@ export async function* readPendingFrames(body: ReadableStream<Uint8Array>): Asyn
   }
 }
 
+/** PURE. The parser's code alone (`score_missing`, not the member id after it): the model wrote the rest, and the retry's prompt carries none of its words. */
+export function refusalCode(detail: string): string {
+  return /^[a-z_]{1,60}/.exec(detail.replace(/^judgement_refused:/, ""))?.[0] ?? "refused";
+}
+
 /** Refused answers a persona judge pays for in one session: the first, and one more run (issue 1974). */
 export const MAX_REFUSED_ANSWERS = 2;
 /** Attempts per session, whatever each one failed on: some of them are paid runs. */
@@ -712,8 +717,8 @@ export async function runJudgeClient(
           }
           // An answer the parser refuses, here or at the API, or one given without reading every take, was paid for: one more run, which is told why, and then never again for this session.
           const why = outcome.kind === "refused"
-            ? (outcome.reason === ANSWER_REFUSED || outcome.reason === INPUTS_UNREAD ? outcome.detail : null)
-            : (config.persona?.judgeBlock !== undefined && outcome.status === 422 ? outcome.error.slice(0, DETAIL_MAX) : null);
+            ? (outcome.reason === ANSWER_REFUSED ? refusalCode(outcome.detail) : outcome.reason === INPUTS_UNREAD ? outcome.detail : null)
+            : (config.persona?.judgeBlock !== undefined && outcome.status === 422 ? refusalCode(outcome.error) : null);
           if (why !== null) refusedAnswers.set(item.sessionId, { count: (refusedAnswers.get(item.sessionId)?.count ?? 0) + 1, reason: why });
           const refused = refusedAnswers.get(item.sessionId)?.count ?? 0;
           if (refused >= MAX_REFUSED_ANSWERS || attempts >= MAX_JUDGE_ATTEMPTS) {

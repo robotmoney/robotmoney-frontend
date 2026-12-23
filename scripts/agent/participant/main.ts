@@ -839,7 +839,7 @@ export async function runParticipantLoop(
       // the key (stage-2, 2026-10-05, 55967256). The delay grows per failure
       // of this session and is capped; a submission resets it.
       const prior = failures.get(work.sessionId) ?? 0;
-      const next: TakeRetryDecision = config.harness && reportSnapshotRefused(outcome) ? { kind: "give-up" } : takeRetryPolicy(outcome, prior, config.pollIntervalMs);
+      const next: TakeRetryDecision = outcome.final === true || (config.harness && reportSnapshotRefused(outcome)) ? { kind: "give-up" } : takeRetryPolicy(outcome, prior, config.pollIntervalMs);
       if (next.kind === "submitted") {
         failures.delete(work.sessionId);
         continue;
@@ -910,7 +910,8 @@ export type TakeRetryDecision = { kind: "submitted" } | { kind: "retry"; delayMs
  * session — 5 s, 10 s, 20 s, 40 s — capped at TAKE_RETRY_MAX_MS; and once
  * TAKE_MAX_ATTEMPTS have failed, give up on that session for good. Five
  * attempts bound the spend at five model calls per seat per session, and the
- * session then records this member absent. Pure, so the policy is pinned by
+ * session then records this member absent. A refusal of the runner's own final
+ * gate (`outcome.final`) never comes here: it ends the session at once. Pure, so the policy is pinned by
  * test.
  */
 export function takeRetryPolicy(outcome: { submission: string | null }, priorFailures: number, pollIntervalMs: number): TakeRetryDecision {

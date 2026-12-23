@@ -184,6 +184,18 @@ describe("the seat's skills are mounted read-only", () => {
 });
 
 describe("runHarness and the take one-shot, on a stub model", () => {
+  test("a character cut in two between two writes of the harness is read whole", async () => {
+    const ws = mkdtempSync(join(tmpdir(), "split-"));
+    try {
+      const bin = join(ws, "opencode");
+      writeFileSync(bin, `#!/bin/bash\nprintf '{"type":"text","part":{"type":"text","text":"caf\\xc3'; sleep 0.3; printf '\\xa9"}}\\n'\n`, { mode: 0o755 });
+      const r = await runHarness({ workspace: ws, model: "kimi-k3", apiKey: "k", baseUrl: "http://127.0.0.1:1", prompt: "p", skillsPath: ws, skills: [], timeoutMs: 10_000, executable: bin });
+      expect(r.report.texts).toEqual(["caf\u00e9"]);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
   const baseEnv = (workspace: string, skills: string): Record<string, string> => ({
     RM_WORKSPACE: workspace,
     RM_PERSONA: "athena",

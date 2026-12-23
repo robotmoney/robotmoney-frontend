@@ -7146,7 +7146,7 @@ Trade-offs (drafted by the agent, proposed):
 
 - **Sections.** The agent writes its draft, then the ten sections of its text, one file and one write call at a time. The budgets come from the longest section of each kind in four real takes (`TAKE_SECTIONS`, `scripts/agent/participant/take-sections.ts`).
 - **What is not enforced.** The agent is asked for one write call per response. OpenCode's own instructions recommend parallel calls, so a model may write several sections in one request. The budgets hold either way.
-- **The rewrite.** Sections that are missing, malformed or over budget are written again once, by one more request in the same session. The other sections and the draft do not change. A section still wrong ends the take, and the seat is absent. Nothing cuts a text.
+- **The rewrite.** Sections that are missing, malformed or over budget are written again once, by one more request in the same session. The other sections and the draft do not change. A section still wrong ends the take, and the seat is absent for that session. A final gate refusal after its one retry does the same. Nothing cuts a text.
 - **The bound.** A take is two full runs and one rewrite at most, inside one deadline of twice the take timeout, on one harness slot. So the epoch arithmetic of the harness slots amendment stands.
 - **Outside members.** The API refuses an over-long text or memo link with a 400 that names the field, its length and the limit. It dropped the field before.
 

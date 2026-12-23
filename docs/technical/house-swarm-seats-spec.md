@@ -391,7 +391,9 @@ served run can check the regime (skill `regime-recheck`):
 
 The runner, not the agent, checks the draft. A failing draft is not
 submitted. The seat retries once with the refusal text, in an empty workspace.
-Otherwise it is absent.
+Otherwise it is absent: the participant starts no other take for that session.
+That memory is in the process, so a participant restarted inside an open session
+may run one again.
 
 1. The weights sum to 1.
 2. The weights name the four canonical sleeves.
@@ -605,8 +607,10 @@ Each resolution is a default the owner may change.
 - **Too late to be useful.** A run's timeout is cut to the time left before the
   window or the judging deadline, less 15 seconds. With under 30 seconds left it
   does not start (`timeLeftFor`, `harness-slot.ts`).
-- **Final gate fails:** one retry, then absent.
-- **A section still wrong after its one rewrite:** absent, with no gate retry.
+- **Final gate fails:** one retry, then absent for that session.
+- **A section still wrong after its one rewrite:** absent for that session, with no gate
+  retry. A run that crashed, timed out, was killed, got no slot or met a failed API
+  read is no refusal: the seat tries again, five attempts a session at most.
 - **Spend cap reached.** No model call until the next UTC day; absent meanwhile.
   §16.2 names the calls the cap does not count.
 - **Missing or unknown model, persona or skill.** That container stops at boot
@@ -753,6 +757,8 @@ families.
 - An error of its own for a text too long for the key check.
 - Reading the brief once more after the API refuses a take's report id, before the seat gives up on the session.
 - A test of a consensus receipt built from a house take that names a report.
+- Remembering a refused take over a restart, so that a restarted participant does not run that session again.
+- Giving an analyst the brief as a readable file. The gate reads the brief after the run, and the citation check needs the agent's own request of it.
 
 ## 17. Open owner defaults
 

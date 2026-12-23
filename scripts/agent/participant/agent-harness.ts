@@ -290,11 +290,12 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
       stdio: ["ignore", "pipe", "pipe"],
       ...spawnIdentity(options.runAs),
     });
-    child.stdout?.on("data", (c: Buffer) => {
-      if (stdout.length < 8 * 1024 * 1024) stdout += c.toString();
+    // Decoded across chunks: a character cut in two would make a line the judge was shown look unread (judge-files.ts).
+    child.stdout?.setEncoding("utf8").on("data", (c: string) => {
+      if (stdout.length < 8 * 1024 * 1024) stdout += c;
     });
-    child.stderr?.on("data", (c: Buffer) => {
-      if (stderr.length < 64 * 1024) stderr += c.toString().split(options.apiKey).join("[redacted]");
+    child.stderr?.setEncoding("utf8").on("data", (c: string) => {
+      if (stderr.length < 64 * 1024) stderr += c.split(options.apiKey).join("[redacted]");
     });
     let killTimer: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {

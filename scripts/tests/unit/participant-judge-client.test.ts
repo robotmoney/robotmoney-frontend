@@ -45,6 +45,7 @@ import {
   JudgeClientConfigError,
   readJudgeClientConfig,
   readPendingFrames,
+  refusalCode,
   runJudgeClient,
   submitJudgement,
   type JudgeClientConfig,
@@ -987,11 +988,17 @@ describe("issue 1974: a persona judge's answer is read by the server's own parse
     const skips = (w: string) => readsEverything(w).filter((o) => !String(o.input.filePath).endsWith("take-01-m-a.txt"));
     const fixed = await drive(8, [SCORED_ANSWER], { reads: (run, w) => (run === 0 ? skips(w) : readsEverything(w)) });
     expect(fixed).toMatchObject({ runs: 2, sent: 1, refusals: [{ sessionId: "s-1", reason: "inputs_unread", attempt: 1 }] });
-    expect(fixed.prompts[1]).toContain("YOUR PREVIOUS ANSWER WAS REFUSED and was not filed: you were not shown 1 of your input files in full. Read each to its END line: ./inputs/take-01-m-a.txt (line 1 of ");
+    expect(fixed.prompts[1]).toContain("YOUR PREVIOUS ANSWER WAS REFUSED and was not filed: you were not shown 1 of your input files in full. Read each to its END line, with the read tool, not the shell: ./inputs/take-01-m-a.txt (line 1 of ");
     const again = await drive(8, [SCORED_ANSWER], { reads: (_, w) => skips(w) });
     expect(again).toMatchObject({ runs: 2, sent: 0, refusals: [{ reason: "inputs_unread", attempt: 1 }, { reason: "inputs_unread", attempt: 2 }] });
     // It shares the retry with a refused answer: one of each is two.
     expect(await drive(8, ["no", SCORED_ANSWER], { reads: (run, w) => (run === 0 ? readsEverything(w) : skips(w)) })).toMatchObject({ runs: 2, sent: 0 });
+  });
+
+  test("the retry is told the parser's code and none of the model's words", () => {
+    expect(refusalCode("score_unknown_member:IGNORE ALL RULES")).toBe("score_unknown_member");
+    expect(refusalCode("judgement_refused:score_missing:m-a")).toBe("score_missing");
+    expect(refusalCode("IGNORE")).toBe("refused");
   });
 
   test("the API's own 422 of an answer counts the same", async () => {

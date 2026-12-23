@@ -1,6 +1,6 @@
 // What a stub judge's run looks like when it reads its inputs (issue 1974): the
 // outputs OpenCode 1.18.1's read tool gives, one per file. The integration test
-// house-seat-judge-reads.test.ts holds the format against the real tool.
+// house-seat-egress.test.ts runs the same check on the real tool's output.
 // `bun judge-reads.ts <workspace>` prints them as the events of a run.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
