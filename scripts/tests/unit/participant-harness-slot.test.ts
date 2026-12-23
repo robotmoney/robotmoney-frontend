@@ -2,15 +2,15 @@
 // closes, two of them the judges'. The proxy is the real one on loopback, and the crash case kills a real process.
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEgressProxy, egressRunToken, readEgressConfig, type EgressConfig, type EgressProxy } from "../../agent/participant/egress-proxy.ts";
-import { EGRESS_SLOT_PATH, HARNESS_SLOTS, HarnessSlots, judgeSlotsFor, takeSlot, withSlot } from "../../agent/participant/harness-slot.ts";
+import { EGRESS_SLOT_PATH, HARNESS_SLOTS, HarnessSlots, judgeSlotsFor, takeSlot, timeLeftFor, withSlot } from "../../agent/participant/harness-slot.ts";
 import { judgeOne, type JudgeClientConfig, type PendingJudging } from "../../agent/participant/judge-client.ts";
 import type { ParticipantConfig } from "../../agent/participant/main.ts";
-import { runTake } from "../../agent/participant/take-runner.ts";
-import { runHarness, type HarnessRunOptions } from "../../agent/participant/agent-harness.ts";
+import { harnessTimeoutMs, oneShotEnv, runTake } from "../../agent/participant/take-runner.ts";
+import { HARNESS_SKILLS, runHarness, type HarnessRunOptions } from "../../agent/participant/agent-harness.ts";
 import { loadPersona } from "../../agent/participant/personas.ts";
 import { HOUSE_SEAT_MEM_LIMIT, renderParticipantServices } from "../../lib/participant-compose.ts";
 import type { RosterEntry } from "../../lib/swarm/credential-file.ts";
@@ -163,6 +163,62 @@ describe("a take", () => {
     expect(outcome.reason).toContain("lost its harness slot");
     expect(outcome.durationMs).toBeLessThan(15_000);
   }, 30_000);
+
+  /** The real harness entrypoint on a stub OpenCode that spends 1500 tokens, calls a tool and then hangs. */
+  const spending = (url: string, over: Partial<ParticipantConfig> = {}): { cfg: ParticipantConfig; alive: () => boolean } => {
+    const box = dir();
+    const bin = join(box, "opencode");
+    writeFileSync(bin, `#!/bin/sh\necho $$ > ${box}/pid\nprintf '%s\\n' '{"type":"tool_use","part":{"type":"tool","tool":"bash"}}' '{"type":"step_finish","part":{"tokens":{"input":1000,"output":500}}}'\nexec sleep 60\n`, { mode: 0o755 });
+    const skills = dir();
+    for (const s of HARNESS_SKILLS.analyst) {
+      mkdirSync(join(skills, s));
+      writeFileSync(join(skills, s, "SKILL.md"), "# skill\n");
+    }
+    const alive = () => { try { process.kill(Number(readFileSync(join(box, "pid"), "utf8")), 0); return true; } catch { return false; } };
+    return { alive, cfg: config(url, { persona: loadPersona("evenfold"), skillsPath: skills, takeCommand: ["/usr/bin/env", `RM_HARNESS_BIN=${bin}`, `RM_SDK_PATH=${join(import.meta.dir, "..", "..", "..", "packages", "analyst-sdk")}`, "bun", "run", join(import.meta.dir, "..", "..", "agent", "participant", "agent-harness.ts")], ...over }) };
+  };
+
+  test("a timed-out run is a timeout and reports what it spent, so the daily cap counts it", async () => {
+    const { url } = await proxy();
+    const { cfg, alive } = spending(url, { takeTimeoutMs: 16_000 });
+    const outcome = await runTake(cfg, work);
+    expect(outcome).toMatchObject({ oneShot: "timeout", submission: null, usage: { totalTokens: 1_500, toolCalls: 1 } });
+    expect(outcome.usage!.wallMs!).toBeLessThan(16_000);
+    expect(alive()).toBe(false);
+  }, 40_000);
+
+  test("a run killed for a lost slot reports what it spent", async () => {
+    const { p, url } = await proxy();
+    const { cfg, alive } = spending(url, { takeTimeoutMs: 60_000 });
+    const taking = runTake(cfg, work);
+    for (let i = 0; i < 400 && !alive(); i += 1) await Bun.sleep(50);
+    await Bun.sleep(500);
+    await p.close();
+    const outcome = await taking;
+    expect(outcome.reason).toContain("lost its harness slot");
+    expect(outcome.usage).toMatchObject({ totalTokens: 1_500 });
+    expect(alive()).toBe(false);
+  }, 60_000);
+
+  test("the harness stops before its runner does, for a long and for a very short timeout", () => {
+    expect([900_000, 10_000, 9_999, 100, 1].map(harnessTimeoutMs)).toEqual([895_000, 5_000, 4_999, 50, 1]);
+    const ws = { path: "/w", dispose: () => {} };
+    expect(oneShotEnv(config("http://p:1"), work, ws, "r", undefined, 40_000).RM_HARNESS_TIMEOUT_MS).toBe("35000");
+    expect(oneShotEnv(config("http://p:1", { harness: false }), work, ws).RM_HARNESS_TIMEOUT_MS).toBeUndefined();
+  });
+
+  test("a late run gets only the time left, and does not start with too little", async () => {
+    const at = 1_000_000;
+    expect(timeLeftFor(900_000, Number.NaN, at)).toBe(900_000);
+    expect(timeLeftFor(900_000, at + 2_000_000, at)).toBe(900_000);
+    expect(timeLeftFor(900_000, at + 100_000, at)).toBe(85_000);
+    expect(() => timeLeftFor(900_000, at + 44_999, at)).toThrow("too_late: 45 s are left before the deadline");
+    const { url } = await proxy();
+    const mark = join(dir(), "ran");
+    const outcome = await runTake(config(url, { takeTimeoutMs: 900_000, takeCommand: ["/bin/sh", "-c", `touch ${mark}`] }), { ...work, windowClosesAt: new Date(Date.now() + 20_000).toISOString() });
+    expect(outcome).toMatchObject({ submission: null, reason: expect.stringContaining("too_late:") });
+    expect(existsSync(mark)).toBe(false);
+  }, 30_000);
 });
 
 describe("judges", () => {
@@ -220,6 +276,15 @@ describe("judges", () => {
     signalled = false;
     const late = await judgeOne(cfg, pending(300), { runHarnessImpl: harness });
     expect(signalled).toBe(false);
+    // A judge that gets its slot late is given only the time left, or does not start.
+    held.release();
+    const given: number[] = [];
+    const timed = (async (o: HarnessRunOptions) => { given.push(o.timeoutMs); return harness(o); }) as unknown as typeof runHarness;
+    await judgeOne({ ...cfg, timeoutMs: 900_000 }, pending(100_000), { runHarnessImpl: timed });
+    expect(given[0]!).toBeLessThanOrEqual(85_000);
+    expect(given[0]!).toBeGreaterThan(60_000);
+    expect(JSON.stringify(await judgeOne({ ...cfg, timeoutMs: 900_000 }, pending(20_000), { runHarnessImpl: timed }))).toContain("too_late:");
+    expect(given).toHaveLength(1);
     expect(JSON.stringify(late)).toContain("no harness slot");
     held.release();
   }, 30_000);
@@ -236,8 +301,9 @@ describe("the rendering", () => {
   test("each house seat container has the memory limit with no swap beside it, and the other seats have none", () => {
     const limits = Object.fromEntries(Object.entries(rendered.compose.services).map(([k, s]) => [k, [s.mem_limit, s.memswap_limit]]));
     const capped = [HOUSE_SEAT_MEM_LIMIT, HOUSE_SEAT_MEM_LIMIT];
+    const none = [undefined, undefined];
     expect(HOUSE_SEAT_MEM_LIMIT).toBe("1536m");
-    expect(limits).toEqual({ "participant-agent-athena": [undefined, undefined], "participant-agent-evenfold": capped, "participant-judge-ledgerlaw": capped, "participant-judge-touchstone": capped, "participant-judge-themis": [undefined, undefined], "egress-proxy": [undefined, undefined] });
+    expect(limits).toEqual({ "participant-agent-athena": none, "participant-agent-evenfold": capped, "participant-judge-ledgerlaw": capped, "participant-judge-touchstone": capped, "participant-judge-themis": none, "egress-proxy": none });
     expect(rendered.compose.services["participant-agent-evenfold"]!.restart).toBe("unless-stopped");
   });
   test("the proxy is given four slots, one of them kept per persona judge", () => {

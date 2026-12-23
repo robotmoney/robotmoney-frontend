@@ -87,7 +87,7 @@ import { isAbsolute, join } from "node:path";
 import { ROUTES } from "@robotmoney/contract";
 import type { ParticipantConfig, PendingWork } from "./main.ts";
 import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
-import { LOST_SLOT, withSlot } from "./harness-slot.ts";
+import { LOST_SLOT, timeLeftFor, withSlot } from "./harness-slot.ts";
 import { assertPublishable, loggable, publishedText } from "./model-key.ts";
 import { DEFAULT_PUBLIC_ORIGINS, runFinalGate, type GateContext, type GateResult } from "./final-gate.ts";
 import { assertRunCannotWrite, refreshArchive } from "./archive-refresh.ts";
@@ -260,7 +260,7 @@ export async function runOneShot(
   env: Record<string, string>,
   timeoutMs: number,
   runAs?: RunAs,
-  /** Aborted when the run loses its harness slot: the group is killed at once. */
+  /** Aborted when the run loses its harness slot: the group is stopped at once, and killed 2 s later. */
   signal?: AbortSignal,
 ): Promise<OneShotResult> {
   const started = Date.now();
@@ -308,7 +308,9 @@ export async function runOneShot(
     const lost = (): void => {
       status = "crashed";
       stderr += `\n${LOST_SLOT}`;
-      killGroup(child.pid, "SIGKILL");
+      // The harness stops its agent at once on SIGTERM and prints what the run spent; the daily cap counts it.
+      killGroup(child.pid, "SIGTERM");
+      killTimer = setTimeout(() => killGroup(child.pid, "SIGKILL"), 2_000);
     };
     if (signal?.aborted) lost();
     else signal?.addEventListener("abort", lost, { once: true });
@@ -948,10 +950,12 @@ async function attemptTake(
     }, (signal) => runOnce(signal, refusal));
     const runOnce = async (signal: AbortSignal | undefined, refusal?: string): Promise<{ oneShot: OneShotResult; usage: TakeUsageRecord | undefined }> => {
       const runId = randomUUID().replace(/-/g, "").slice(0, 24);
+      const timeoutMs = config.harness ? timeLeftFor(config.takeTimeoutMs, closesMs) : config.takeTimeoutMs;
       if (config.runAs !== undefined) handOverWorkspace(workspace.path, config.runAs);
       let oneShot: OneShotResult;
       try {
-        oneShot = await runOneShot(workspace, config.takeCommand, oneShotEnv(config, work, workspace, runId, refusal), config.takeTimeoutMs, config.runAs, signal);
+        oneShot = await runOneShot(workspace, config.takeCommand, oneShotEnv(config, work, workspace, runId, refusal, timeoutMs), timeoutMs, config.runAs, signal);
+        if (config.harness && oneShot.status === "crashed" && oneShot.exitCode === HARNESS_TIMEOUT_EXIT) oneShot = { ...oneShot, status: "timeout" };
       } finally {
         if (config.runAs !== undefined) reclaimWorkspace(workspace.path, config.runAs);
       }
@@ -1132,6 +1136,7 @@ export function oneShotEnv(
   workspace: TakeWorkspace,
   runId: string = randomUUID().replace(/-/g, "").slice(0, 24),
   gateRefusal?: string,
+  timeoutMs: number = config.takeTimeoutMs,
 ): Record<string, string> {
   const proxy = config.egress === undefined
     ? undefined
@@ -1153,6 +1158,8 @@ export function oneShotEnv(
     ...(config.skillsPath === undefined ? {} : { [SKILLS_PATH_ENV]: config.skillsPath }),
     ...(config.archivePath === undefined ? {} : { [ARCHIVE_PATH_ENV]: config.archivePath }),
     ...(proxy === undefined ? {} : { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, https_proxy: proxy }),
+    // The harness ends its run before this runner would, so a timed-out run still reports its spend.
+    ...(config.harness ? { RM_HARNESS_TIMEOUT_MS: String(harnessTimeoutMs(timeoutMs)) } : {}),
     // The retry of the final gate (issue 1914): the refusal text of the first draft.
     ...(gateRefusal === undefined ? {} : { [GATE_REFUSAL_ENV]: gateRefusal.slice(0, GATE_REFUSAL_MAX_CHARS) }),
     RM_SESSION_ID: work.sessionId,
@@ -1166,6 +1173,14 @@ export function oneShotEnv(
 export const GATE_REFUSAL_ENV = "RM_GATE_REFUSAL";
 /** The refusal text is bounded: a retry prompt, not a log. */
 export const GATE_REFUSAL_MAX_CHARS = 6_000;
+
+/** The exit code of a harness run that its own timeout ended (agent-harness.ts). */
+export const HARNESS_TIMEOUT_EXIT = 6;
+
+/** PURE. The harness's own timeout: 5 s before the runner's (it needs up to 2 s to stop OpenCode), or half of a very short one. */
+export function harnessTimeoutMs(runnerMs: number): number {
+  return Math.max(1, runnerMs >= 10_000 ? runnerMs - 5_000 : Math.floor(runnerMs / 2));
+}
 
 /** Where a harness seat's read-only skill directories are mounted (one directory per skill). */
 export const SKILLS_PATH_ENV = "RM_SKILLS_PATH";

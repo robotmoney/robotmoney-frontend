@@ -26,7 +26,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LOST_SLOT } from "./harness-slot.ts";
-import { INFERENCE_KEY_ENV, INFERENCE_URL_ENV, INFERENCE_WIRE_ID_ENV, SKILLS_PATH_ENV, TAKE_DRAFT_TAG, TAKE_USAGE_TAG, ARCHIVE_PATH_ENV, GATE_REFUSAL_ENV, GATE_REFUSAL_MAX_CHARS, parseDraftLine } from "./take-runner.ts";
+import { INFERENCE_KEY_ENV, INFERENCE_URL_ENV, INFERENCE_WIRE_ID_ENV, SKILLS_PATH_ENV, TAKE_DRAFT_TAG, TAKE_USAGE_TAG, ARCHIVE_PATH_ENV, GATE_REFUSAL_ENV, GATE_REFUSAL_MAX_CHARS, HARNESS_TIMEOUT_EXIT, parseDraftLine } from "./take-runner.ts";
 import { harnessModels } from "../../lib/model-registry.ts";
 import { loadPersona, type HousePersona, type PersonaRole } from "./personas.ts";
 import { handOverWorkspace, reclaimWorkspace, spawnIdentity, type RunAs } from "./run-as.ts";
@@ -214,9 +214,12 @@ export interface HarnessRunOptions {
    * the take runner started it as one.
    */
   runAs?: RunAs;
-  /** Aborted when the run loses its harness slot (harness-slot.ts): the run is killed at once. */
+  /** Aborted when the run loses its harness slot (harness-slot.ts) or its runner stops it: the run is killed at once. */
   signal?: AbortSignal;
 }
+
+/** The runner stopped this run with a SIGTERM. */
+class HarnessStopped extends Error {}
 
 export interface HarnessRunResult {
   status: "ok" | "timeout" | "crashed";
@@ -276,7 +279,7 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
     }, options.timeoutMs);
     const lost = (): void => {
       status = "crashed";
-      stderr += `\n${LOST_SLOT}`;
+      stderr += `\n${options.signal?.reason instanceof HarnessStopped ? options.signal.reason.message : LOST_SLOT}`;
       killGroup(child.pid, "SIGKILL");
     };
     if (options.signal?.aborted) lost();
@@ -366,7 +369,7 @@ export function readHarnessDraft(workspace: string, report: HarnessReport): Reco
  * The take one-shot: read the env the take runner built (no bearer, no signing
  * key), run the harness on the seat's persona, print the usage line, then the
  * draft. Returns the exit code: 0 with a draft, 3 with no tool call, 4 with no
- * draft, 5 for a failed or timed-out run.
+ * draft, 5 for a failed run, 6 for a timed-out one.
  */
 export async function runTakeHarness(env: Record<string, string | undefined>, executable?: string): Promise<number> {
   const need = (key: string): string => {
@@ -382,7 +385,12 @@ export async function runTakeHarness(env: Record<string, string | undefined>, ex
     const v = env[key];
     if (v !== undefined && v !== "") passEnv[key] = v;
   }
+  // A runner that stops this run sends SIGTERM and waits 2 s: OpenCode dies at once, and its spend is still reported.
+  const stop = new AbortController();
+  const onTerm = (): void => stop.abort(new HarnessStopped("the runner stopped the run"));
+  process.on("SIGTERM", onTerm);
   const result = await runHarness({
+    signal: stop.signal,
     workspace,
     model,
     apiKey: need(INFERENCE_KEY_ENV),
@@ -396,12 +404,12 @@ export async function runTakeHarness(env: Record<string, string | undefined>, ex
     timeoutMs: Number.parseInt(env.RM_HARNESS_TIMEOUT_MS ?? "", 10) > 0 ? Number.parseInt(env.RM_HARNESS_TIMEOUT_MS as string, 10) : 3_600_000,
     passEnv,
     executable: executable ?? ((env[HARNESS_BIN_ENV] ?? "").trim() || undefined),
-  });
+  }).finally(() => process.off("SIGTERM", onTerm));
   // Spend is reported whatever happened: the cap counts a failed run too.
   console.log(`${TAKE_USAGE_TAG} ${JSON.stringify(usageOfRun(model, result.report))}`);
   if (result.status !== "ok") {
     console.error(`the agent harness ${result.status === "timeout" ? "timed out" : `exited ${result.exitCode}`}: ${result.stderr.slice(-400)}`);
-    return 5;
+    return result.status === "timeout" ? HARNESS_TIMEOUT_EXIT : 5;
   }
   if (result.report.toolCalls === 0) {
     console.error("the agent harness made no tool call; a seat that did not read the API, the archive or the SDK files nothing");

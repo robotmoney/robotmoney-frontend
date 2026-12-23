@@ -534,7 +534,12 @@ Each resolution is a default the owner may change.
 ## 12. Failure semantics
 
 - **Model or harness fails or times out.** Nothing is submitted; the seat is
-  absent. No templated take (D53). **Final gate fails:** one retry, then absent.
+  absent. No templated take (D53). The daily cap still counts every finished
+  model step of a run that timed out or lost its slot.
+- **Too late to be useful.** A run's timeout is cut to the time left before the
+  window or the judging deadline, less 15 seconds. With under 30 seconds left it
+  does not start (`timeLeftFor`, `harness-slot.ts`).
+- **Final gate fails:** one retry, then absent.
 - **Spend cap reached.** No model call until the next UTC day; absent meanwhile.
 - **Missing or unknown model, persona or skill.** That container stops at boot
   with an error naming the entry and the field. Other seats run.

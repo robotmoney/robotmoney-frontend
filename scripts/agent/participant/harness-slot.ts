@@ -93,6 +93,19 @@ export interface SlotOptions {
 /** A held slot. `signal` aborts when the slot is lost, and the run it covers must die then. */
 export interface Slot { signal: AbortSignal; waitedMs: number; release: () => void }
 
+/** Kept free at the end of a window for the gate, the key check and the submission. */
+export const SUBMIT_MARGIN_MS = 15_000;
+/** A run with less time than this is not started. */
+export const MIN_RUN_MS = 30_000;
+
+/** PURE. A run's timeout, cut to the time left before `deadlineMs`. Throws when too little is left for a useful run. */
+export function timeLeftFor(timeoutMs: number, deadlineMs: number, now: number = Date.now()): number {
+  if (!Number.isFinite(deadlineMs)) return timeoutMs;
+  const left = deadlineMs - SUBMIT_MARGIN_MS - now;
+  if (left < Math.min(MIN_RUN_MS, timeoutMs)) throw new Error(`too_late: ${Math.max(0, Math.round((deadlineMs - now) / 1000))} s are left before the deadline, too few for a useful run; the run did not start`);
+  return Math.min(timeoutMs, left);
+}
+
 /** What a run killed for a lost slot reports. */
 export const LOST_SLOT = "the run lost its harness slot and was killed";
 

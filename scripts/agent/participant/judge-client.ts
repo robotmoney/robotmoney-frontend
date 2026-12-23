@@ -75,7 +75,7 @@ import { INFERENCE_KEY_ENV } from "./take-runner.ts";
 import { assertPublishable, EGRESS_HELD_KEY, loggable } from "./model-key.ts";
 import { DEFAULT_SDK_PATH, HARNESS_SKILLS, runHarness, type HarnessRunResult } from "./agent-harness.ts";
 import { egressRunProxyUrl, readFetchLog } from "./egress-proxy.ts";
-import { withSlot } from "./harness-slot.ts";
+import { timeLeftFor, withSlot } from "./harness-slot.ts";
 import type { RunAs } from "./run-as.ts";
 import type { HousePersona } from "./personas.ts";
 import type { SpendCap } from "./spend-cap.ts";
@@ -372,11 +372,14 @@ async function judgeInHarness(
   const runId = crypto.randomUUID().replace(/-/g, "").slice(0, 24);
   const proxy = config.egress === undefined ? undefined : egressRunProxyUrl(config.egress.url, config.egress.token, runId);
   let result: HarnessRunResult;
+  let timeoutMs = config.timeoutMs;
   try {
     // A judge waits for its harness slot no longer than the judging deadline;
     // the wait is outside the run's own timeout (harness-slot.ts).
     const deadline = Date.parse(pending.judgingDeadlineAt);
     result = await withSlot(config.egress, Number.isFinite(deadline) ? { maxWaitMs: deadline - Date.now() } : {}, (signal) => harness({
+      // Cut to what is left once the slot is held.
+      timeoutMs: (timeoutMs = timeLeftFor(config.timeoutMs, config.egress === undefined ? Number.NaN : deadline)),
       ...(signal === undefined ? {} : { signal }),
       workspace,
       model,
@@ -387,7 +390,6 @@ async function judgeInHarness(
       skillsPath,
       skills: HARNESS_SKILLS.judge,
       sdkPath: DEFAULT_SDK_PATH,
-      timeoutMs: config.timeoutMs,
       ...(config.runAs === undefined ? {} : { runAs: config.runAs }),
       passEnv: {
         RM_API_URL: config.apiUrl,
@@ -419,7 +421,7 @@ async function judgeInHarness(
     }
   }
   config.spendCap?.add(usage.totalTokens);
-  if (result.status === "timeout") return { kind: "timeout", timeoutMs: config.timeoutMs };
+  if (result.status === "timeout") return { kind: "timeout", timeoutMs };
   if (result.status !== "ok") return { kind: "runner", message: `the agent harness exited ${result.exitCode}: ${result.stderr.slice(-300)}` };
   if (report.toolCalls === 0) return { kind: "runner", message: "the agent harness made no tool call; nothing is submitted" };
   const body = report.texts.at(-1)?.trim() ?? "";
