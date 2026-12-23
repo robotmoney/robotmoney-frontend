@@ -2,8 +2,13 @@
 // proxy's model path over real loopback sockets. Every key here is constructed.
 import { afterEach, describe, expect, test } from "bun:test";
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
-import { checkedModelBody, createEgressProxy, egressRunToken, MODEL_BODY_MAX_BYTES, readEgressConfig, type EgressConfig, type EgressProxy } from "../../agent/participant/egress-proxy.ts";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { askModel } from "../../agent/participant/author-take.ts";
+import { checkedModelBody, createEgressProxy, egressRunToken, MODEL_BODY_FIELDS, MODEL_BODY_MAX_BYTES, MODEL_BODY_MAX_TOKENS, readEgressConfig, type EgressConfig, type EgressProxy } from "../../agent/participant/egress-proxy.ts";
+import { runJudge } from "../../agent/participant/judge-runner.ts";
 import { takeSlot } from "../../agent/participant/harness-slot.ts";
 import { askKeyCheck, assertPublishable, EGRESS_HELD_KEY, EGRESS_KEY_CHECK_PATH, holdsKey, KeyCheckUnavailableError, KeyHeldError, loggable, publishedText, redactKeyStream } from "../../agent/participant/model-key.ts";
 import type { RosterEntry } from "../../lib/swarm/credential-file.ts";
@@ -145,6 +150,24 @@ describe("the proxy adds the key to a model call", () => {
     expect(calls).toBe(2);
   });
 
+  test("a 503 and a 429 are handed back, each after one call", async () => {
+    for (const status of [503, 429]) {
+      let calls = 0;
+      const p = await start(await upstream((_req, res) => { calls += 1; res.writeHead(status, { "retry-after": "0" }); res.end("later"); }));
+      expect(await call(p, CHAT, asRun())).toMatchObject({ status, body: "later" });
+      await Bun.sleep(200);
+      expect(calls, String(status)).toBe(1);
+    }
+  });
+
+  test("two calls use two connections", async () => {
+    const ports: (number | undefined)[] = [];
+    const p = await start(await upstream((req, res) => { ports.push(req.socket.remotePort); req.resume(); req.on("end", () => res.end("ok")); }));
+    for (let i = 0; i < 2; i += 1) expect((await call(p, CHAT, asRun())).status).toBe(200);
+    expect(ports).toHaveLength(2);
+    expect(new Set(ports).size).toBe(2);
+  });
+
   test("a redirect is handed back, not followed", async () => {
     const urls: string[] = [];
     const p = await start(await upstream((req, res) => { urls.push(req.url!); res.writeHead(307, { location: "/elsewhere" }); res.end(); }));
@@ -226,7 +249,7 @@ describe("a model call names only its seat's own model", () => {
   };
   /** A body of exactly `bytes` bytes that names the seat's model and carries text of more than one byte a letter. */
   const bodyOf = (bytes: number): Buffer => {
-    const head = `{"model":"${MODEL}","note":"d\u00e9j\u00e0 \u6f22\u5b57 \u{1f600}`;
+    const head = `{"model":"${MODEL}","system":"d\u00e9j\u00e0 \u6f22\u5b57 \u{1f600}`;
     return Buffer.from(`${head}${"x".repeat(bytes - Buffer.byteLength(head) - 2)}"}`);
   };
   /** Open a call and send `parts` without ending it. */
@@ -274,13 +297,88 @@ describe("a model call names only its seat's own model", () => {
     expect(got.map((g) => String(g.body))).toEqual([BODY]);
   });
 
+  test("a field no house seat sends is refused 403 and never named, and every listed one passes", async () => {
+    const { got, port } = await recorder();
+    const p = await start(port);
+    for (const field of ["models", "route", "provider", "Model", "metadata", "constructed-field", "__proto__"]) for (const path of [CHAT, MESSAGES]) {
+      expect(await call(p, path, asRun(), { body: `{"model":"${MODEL}","messages":[],"${field}":"constructed-value"}` }), field).toMatchObject({ status: 403, body: '{"error":"the model call carries a field no house seat sends"}' });
+    }
+    expect(got).toHaveLength(0);
+    expect(log).toHaveLength(14);
+    for (const l of log) {
+      expect(JSON.parse(l)).toMatchObject({ egress: "refuse", reason: "the model call carries a field no house seat sends" });
+      expect(l).not.toMatch(/"models"|constructed-field|constructed-value|__proto__|metadata/);
+    }
+    const all = JSON.stringify({ ...Object.fromEntries([...MODEL_BODY_FIELDS].map((f) => [f, { nested: { models: 1 } }])), model: MODEL });
+    expect((await call(p, CHAT, asRun(), { body: all })).status).toBe(200);
+    expect(got.map((g) => String(g.body))).toEqual([all]);
+  });
+
+  test("the one-shot calls of a take and a judgement carry only listed fields", async () => {
+    const { got, port } = await recorder((_q, r) => { r.setHeader("content-type", "application/json"); r.end(JSON.stringify({ choices: [{ message: { content: "ok" } }] })); });
+    const endpoint = `http://127.0.0.1:${port}/v1`;
+    await askModel({ inferenceUrl: endpoint, inferenceKey: "constructed", inferenceWireId: MODEL } as Parameters<typeof askModel>[0], "constructed prompt");
+    const dir = mkdtempSync(join(tmpdir(), "rm-one-shot-"));
+    try {
+      writeFileSync(join(dir, "prompt"), "constructed prompt");
+      await runJudge({ endpoint, apiKey: "constructed", model: MODEL, promptFile: join(dir, "prompt"), timeoutMs: 5_000 } as Parameters<typeof runJudge>[0]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    expect(got.map((g) => Object.keys(JSON.parse(String(g.body))))).toEqual([["model", "messages"], ["model", "temperature", "messages"]]);
+    for (const g of got) expect(checkedModelBody(g.body, MODEL)).toEqual({ payload: g.body });
+  });
+
+  test("a query string is refused 403 before the body is read, and no log line holds it", async () => {
+    const { got, port } = await recorder();
+    const p = await start(port);
+    for (const path of [CHAT, MESSAGES]) for (const query of [`?key=${KEY}`, "?constructed-text", "?"]) {
+      const waiting = connect(p.port, "127.0.0.1");
+      let answer = "";
+      waiting.on("data", (c) => (answer += c));
+      waiting.write(`POST ${path}${query} HTTP/1.1\r\nhost: x\r\nproxy-authorization: ${asRun()["proxy-authorization"]}\r\ncontent-length: 100\r\n\r\n`);
+      await until(() => answer.includes("no query string"));
+      expect(answer).toStartWith("HTTP/1.1 403");
+      waiting.destroy();
+    }
+    expect((await call(p, `${CHAT}?key=${KEY}`, {})).status).toBe(407);
+    expect((await call(p, `${CHAT}?key=${KEY}`, asRun(), { method: "GET" })).status).toBe(403);
+    expect((await call(p, CHAT.replace("http://", `http://constructed-text:${KEY}@`), asRun(), { body: "{}" })).status).toBe(403);
+    expect(got).toHaveLength(0);
+    for (const l of log) for (const text of [KEY, "constructed-text", "?"]) expect(l).not.toContain(text);
+    expect(log.filter((l) => JSON.parse(l).reason === "a model call carries no query string")).toHaveLength(6);
+  });
+
+  test("a body of too many parts is refused 413 before it is parsed; text in strings is no part", async () => {
+    const { got, port } = await recorder();
+    const p = await start(port);
+    const head = `{"model":"${MODEL}","messages":`;
+    const hostile = ["[", "[],"].map((part) => Buffer.from(head + part.repeat(Math.floor((FULL - head.length) / part.length))));
+    for (const body of hostile) expect(await call(p, CHAT, asRun(), { body })).toMatchObject({ status: 413, body: '{"error":"the model call\'s body has too many parts"}' });
+    expect(got).toHaveLength(0);
+    // The head holds two parts, the array's own bracket is one, and each further item adds a comma.
+    const exact = (parts: number) => `${head}[${Array.from({ length: parts - 2 }, () => "0").join(",")}]}`;
+    expect((await call(p, CHAT, asRun(), { body: exact(MODEL_BODY_MAX_TOKENS + 1) })).status).toBe(413);
+    expect(got).toHaveLength(0);
+    expect((await call(p, CHAT, asRun(), { body: exact(MODEL_BODY_MAX_TOKENS) })).status).toBe(200);
+    // Text at the size limit, with the counted characters, escaped quotes and escaped backslashes before a closing quote.
+    const text = '[{,\\"[{,\\\\'.repeat(100_000);
+    const most = `{"model":"${MODEL}","messages":["${text}","${text}"],"system":"`;
+    const full = Buffer.from(`${most}${"x".repeat(FULL - most.length - 2)}"}`);
+    expect(full.length).toBe(FULL);
+    expect((await call(p, CHAT, asRun(), { body: full })).status).toBe(200);
+    expect(got).toHaveLength(2);
+    expect(got[1]!.body.equals(full)).toBe(true);
+    expect(await allFree(p)).toBe(true);
+  }, 30_000);
+
   test("the provider gets one plain JSON body with its own length, whatever the caller said about it", async () => {
     const { got, port } = await recorder();
     const p = await start(port);
-    expect((await call(p, CHAT, { ...asRun(), "transfer-encoding": "chunked", "content-type": "application/json; charset=utf-16", "content-encoding": "gzip" }, { body: `{ "model": "${MODEL}", "note": "\u00e9" }` })).status).toBe(200);
+    expect((await call(p, CHAT, { ...asRun(), "transfer-encoding": "chunked", "content-type": "application/json; charset=utf-16", "content-encoding": "gzip" }, { body: `{ "model": "${MODEL}", "system": "\u00e9" }` })).status).toBe(200);
     expect(got).toHaveLength(1);
     const { headers, body } = got[0]!;
-    expect(String(body)).toBe(`{"model":"${MODEL}","note":"\u00e9"}`);
+    expect(String(body)).toBe(`{"model":"${MODEL}","system":"\u00e9"}`);
     expect([headers["content-length"], headers["transfer-encoding"], headers["content-type"], headers["content-encoding"]]).toEqual([String(body.length), undefined, "application/json", undefined]);
   });
 
@@ -396,7 +494,7 @@ describe("a model call names only its seat's own model", () => {
   }, 30_000);
 
   test("the proxy's serialization keeps what a client's own JSON.stringify wrote, byte for byte", () => {
-    const value = { model: MODEL, temperature: 0.1, max_tokens: 32000, big: Number.MAX_SAFE_INTEGER, tiny: 1e-7, none: null, "2": "b", "10": "a", text: "\ud83d\ude00 \ud800 \u2028 \u0000 \"", tools: [{ function: { parameters: { properties: { z: {}, a: {} } } } }] };
+    const value = { model: MODEL, temperature: 0.1, max_tokens: 32000, messages: [{ big: Number.MAX_SAFE_INTEGER, tiny: 1e-7, none: null, "2": "b", "10": "a", text: "\ud83d\ude00 \ud800 \u2028 \u0000 \"" }], tools: [{ function: { parameters: { properties: { z: {}, a: {} } } } }] };
     const sent = JSON.stringify(value);
     const r = checkedModelBody(Buffer.from(sent), MODEL);
     expect("payload" in r && String(r.payload)).toBe(sent);

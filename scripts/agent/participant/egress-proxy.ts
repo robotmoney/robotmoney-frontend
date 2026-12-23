@@ -49,7 +49,8 @@
 // refused, because the proxy could not add the key inside it.
 // A call may name only its seat's own model. So the proxy holds the request
 // body, within MODEL_BODY_MAX_BYTES, until it has ended, and sends its own
-// serialization of what it checked. The answer is streamed, a call is never
+// serialization of what it checked: a known set of fields, no query string,
+// and at most MODEL_BODY_MAX_TOKENS parts. The answer is streamed, a call is never
 // retried, and it is cancelled when the caller goes.
 // The key is taken out of every answer, and no log line or error holds it.
 //
@@ -181,12 +182,33 @@ const BODY_HEADERS = new Set(["content-length", "content-encoding", "content-typ
 export const MODEL_BODY_MAX_BYTES = 16 * 1024 * 1024;
 /** How long a model call's body may take to arrive. */
 export const MODEL_BODY_WAIT_MS = 60_000;
+/** The most `[`, `{` and `,` a model call's body may hold outside its strings: they bound what parsing it costs in memory. */
+export const MODEL_BODY_MAX_TOKENS = 200_000;
+/** The only top-level fields a model call may carry: those the pinned OpenCode and the one-shot runners send. */
+export const MODEL_BODY_FIELDS: ReadonlySet<string> = new Set([
+  "model", "messages", "system", "max_tokens", "temperature", "reasoning_effort", "tools", "tool_choice", "stream", "stream_options", "thinking", "output_config",
+]);
+
+/** PURE. Whether `body` holds more than `most` of `[`, `{` and `,` outside its strings. It reads each byte once and copies none. */
+function tooManyTokens(body: Buffer, most: number): boolean {
+  let count = 0;
+  let quoted = false;
+  for (let i = 0; i < body.length; i += 1) {
+    const c = body[i]!;
+    if (c === 0x22) quoted = !quoted;
+    else if (quoted) {
+      if (c === 0x5c) i += 1;
+    } else if ((c === 0x5b || c === 0x7b || c === 0x2c) && (count += 1) > most) return true;
+  }
+  return false;
+}
 
 /**
  * PURE. The body to send for a model call, or the refusal. It is the proxy's own serialization of the checked value, so a
- * name given twice reaches the provider once, with the value that was checked. No refusal quotes the body.
+ * name given twice reaches the provider once, with the value that was checked. No refusal quotes the body or a field name.
  */
 export function checkedModelBody(body: Buffer, model: string): { payload: Buffer } | { status: number; reason: string } {
+  if (tooManyTokens(body, MODEL_BODY_MAX_TOKENS)) return { status: 413, reason: "the model call's body has too many parts" };
   let value: unknown;
   let text: string;
   try {
@@ -197,6 +219,7 @@ export function checkedModelBody(body: Buffer, model: string): { payload: Buffer
   }
   if (value === null || typeof value !== "object" || Array.isArray(value)) return { status: 400, reason: "the model call's body is not a JSON object" };
   if (!Object.hasOwn(value, "model") || (value as { model: unknown }).model !== model) return { status: 403, reason: "the model call does not name this seat's own model" };
+  if (!Object.keys(value).every((field) => MODEL_BODY_FIELDS.has(field))) return { status: 403, reason: "the model call carries a field no house seat sends" };
   return { payload: Buffer.from(text, "utf8") };
 }
 
@@ -546,26 +569,33 @@ export async function createEgressProxy(config: EgressConfig, port = 0, hostname
       return deny(res, 400, "the request target is not an absolute URL");
     }
     if (url.protocol !== "http:" && url.protocol !== "https:") return deny(res, 400, "only http and https are proxied");
+    const toInference = config.inferenceHosts.some((h) => h.toLowerCase() === url.hostname.toLowerCase());
+    // A model call has no query, so a request to that host is logged without one.
+    const logged = toInference ? `${url.origin}${url.pathname}` : url.toString();
     const auth = authenticate(config, req.headers["proxy-authorization"]);
     if (!auth) {
-      emit(JSON.stringify({ egress: "refuse", principal: null, method: req.method ?? "GET", url: target, reason: "no seat credential" }));
+      emit(JSON.stringify({ egress: "refuse", principal: null, method: req.method ?? "GET", url: toInference ? logged : target, reason: "no seat credential" }));
       return deny(res, 407, "no seat credential");
     }
     const { identity, seatToken: token } = auth;
     const scheme = url.protocol === "https:" ? "https" : "http";
     const portNum = url.port === "" ? defaultPort(scheme) : Number(url.port);
     const decision = egressDecision(config, identity, { method: req.method ?? "GET", scheme, host: url.hostname, port: portNum, pathname: url.pathname });
-    const logged = url.toString();
     if (!decision.allow) {
       record(identity, token, req.method ?? "GET", logged, decision.reason);
       return deny(res, 403, decision.reason);
     }
-    const modelPath = config.inferenceHosts.some((h) => h.toLowerCase() === url.hostname.toLowerCase()) && portNum === 443 ? modelPathOf(config, url.pathname) : null;
+    const modelPath = toInference && portNum === 443 ? modelPathOf(config, url.pathname) : null;
     if (modelPath === null) {
       record(identity, token, req.method ?? "GET", logged);
       return forward(req, res, url, portNum, null);
     }
     const refused = (reason: string): void => record(identity, token, req.method ?? "GET", logged, reason);
+    if (target.includes("?")) {
+      const reason = "a model call carries no query string";
+      refused(reason);
+      return deny(res, 403, reason);
+    }
     const { modelKey: key, model } = identity.seat;
     if (key === undefined || model === undefined) {
       const reason = `the egress proxy holds no ${key === undefined ? "model key" : "model"} for this seat`;

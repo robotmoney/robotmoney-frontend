@@ -414,6 +414,18 @@ describe("the pinned OpenCode with models.dev refused", () => {
         // The first request with tools is the agent's own; a title request may come before it.
         if (firstCall !== null && (sent.tools?.length ?? 0) > 0 && asked.filter((a) => a.tools > 0).length === 1) {
           const call = { index: 0, id: "call_1", type: "function", function: { name: firstCall.name, arguments: JSON.stringify(firstCall.input) } };
+          if ((req.url ?? "").endsWith("/messages")) {
+            const events: [string, unknown][] = [
+              ["message_start", { type: "message_start", message: { id: "m", type: "message", role: "assistant", model: sent.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: firstCall.promptTokens ?? 100, output_tokens: 0 } } }],
+              ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "call_1", name: firstCall.name, input: {} } }],
+              ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify(firstCall.input) } }],
+              ["content_block_stop", { type: "content_block_stop", index: 0 }],
+              ["message_delta", { type: "message_delta", delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: 1 } }],
+              ["message_stop", { type: "message_stop" }],
+            ];
+            res2.end(events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join(""));
+            return;
+          }
           const usage = firstCall.promptTokens === undefined ? "" : `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: sent.model, choices: [], usage: { prompt_tokens: firstCall.promptTokens, completion_tokens: 1, total_tokens: firstCall.promptTokens + 1 } })}\n\n`;
           const part = (delta: unknown, finish: string | null) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: sent.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
           res2.end(`${part({ role: "assistant", tool_calls: [call] }, null)}${part({}, "tool_calls")}${usage}data: [DONE]\n\n`);
@@ -489,15 +501,15 @@ describe("the pinned OpenCode with models.dev refused", () => {
   const withTask = () => wrapper("with-task", `args=("$@"); sed -i 's/"task": "deny"/"task": "allow"/' "$OPENCODE_CONFIG"`);
   const refusedModelCalls = () => log.filter((l) => l.egress === "refuse" && l.url.includes("inference.test"));
 
-  for (const [role, token] of [["analyst", "tok-a"], ["judge", "tok-j"]] as const) {
-    test(`every call of a run names the seat's model: title, compaction and subagent calls too (${role})`, async () => {
-      const model = "deepseek-v4.1-flash";
+  for (const model of MODELS) for (const [role, token] of [["analyst", "tok-a"], ["judge", "tok-j"]] as const) {
+    test(`every call of a run names the seat's model and only listed fields: title, compaction and subagent calls too (${model}, ${role})`, async () => {
       try {
         const plain = await runModel(model, { token });
         expect(plain.status, plain.stderr).toBe("ok");
         // As the harness starts it, a run asks for no title and has no subagent tool.
         expect(asked).toHaveLength(1);
-        expect((JSON.parse(asked[0]!.body) as { tools: { function: { name: string } }[] }).tools.map((t) => t.function.name)).not.toContain("task");
+        expect(refusedModelCalls()).toEqual([]);
+        expect((JSON.parse(asked[0]!.body) as { tools: { name?: string; function?: { name: string } }[] }).tools.map((t) => t.name ?? t.function!.name)).not.toContain("task");
 
         const titled = await runModel(model, { token, executable: untitled() });
         expect(titled.status, titled.stderr).toBe("ok");
