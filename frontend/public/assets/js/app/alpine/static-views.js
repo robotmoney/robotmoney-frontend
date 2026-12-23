@@ -1239,7 +1239,7 @@ export function registerStaticViews(Alpine) {
         d: weightChange.weightDelta(Math.round((view[k] ?? 0) * 10) / 10, Math.round((avg[k] ?? 0) * 10) / 10),
       }));
     },
-    // The signed views the average is the mean of: those with weights, as
+    // The signed views the recommendation is made from: those with weights, as
     // the session page counts them, never the quorum (which counts every
     // view filed), and the analyst's name when there is one.
     averageOf() { return tkTips.viewsWithWeights(this.sessionTakes, (t) => this.viewWeights(t)); },
@@ -1255,7 +1255,7 @@ export function registerStaticViews(Alpine) {
     avgTip() {
       const v = this.averageOf();
       const archived = this.sessionTakes.length > 0 && this.sessionTakes.every((t) => t.archival);
-      return tkTips.recommendationTip(null, v.count, { only: v.only, archived });
+      return tkTips.recommendationTip(null, v.count, { only: v.only, archived, weighted: tkTips.isWeighted(this.rec()) });
     },
     // A view archived from the pre-launch record was never signed (v0).
     viewsWord() { return this.take?.archival ? "Views" : "Signed views"; },
@@ -1633,7 +1633,7 @@ export function registerStaticViews(Alpine) {
     // filing its first take.
     //
     // NOT "Vote". Nothing in this system votes: a member files a signed take,
-    // and the recommendation is the arithmetic mean over the take set. There is
+    // and the recommendation is computed from the takes and the judges' scores. There is
     // no ballot, no tally and no voting table behind the word, so it promised a
     // mechanism the code does not have.
     STEP_LABELS: { applied: "Apply", approved: "Approve", claimed: "File a take" },

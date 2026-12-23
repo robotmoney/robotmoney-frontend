@@ -644,7 +644,7 @@ export function registerSubjectAllocation(Alpine) {
       if (rec) cols.push({ label: "Swarm recommendation", tip: partHelpers.recTip(this.leadTip()) });
       return {
         mixCls: "sma__mix", ring: { svg: this.leadRingSvg(), aria: this.leadRingLabel(), total: "", centre: "" },
-        cols, note: this.noViewYet() && rows.length ? "No view with weights is filed yet." : "",
+        cols, note: this.noViewYet() && rows.length ? tips.noMixYet(this.liveTakesFailed ? this.liveRow?.takeCount || 0 : this.liveTakes.length) : "",
         rows: rows.map((r) => ({
           key: r.key, label: r.label, hue: r.hue, pctText: pct1(r.other ?? 0),
           cells: rec ? [partHelpers.curCell(r.target), partHelpers.recCell(r.other, r.target, r.d)] : [partHelpers.curCell(r.target)],
@@ -669,8 +669,8 @@ export function registerSubjectAllocation(Alpine) {
     // The columns' definitions, each a header's tooltip.
     currentTip() { return tips.currentTip(this.targets ? this.targetsAsOf : null); },
     diffTip() { return this.liveRow ? tips.SO_FAR_DIFFERENCE_TIP : tips.DIFFERENCE_TIP; },
-    // A session open with no view with weights filed: nothing to average,
-    // so the lead keeps the targets and says so in one line.
+    // A session open with no weights to read (none filed, or all sealed):
+    // nothing to average, so the lead keeps the targets and says so in a line.
     noViewYet() { return !!this.liveRow && !this.leadW(); },
     // Counted from the views with weights, published or so far, never the
     // quorum (which counts every view filed); none counted while the
@@ -678,7 +678,7 @@ export function registerSubjectAllocation(Alpine) {
     leadTip() {
       const v = tips.viewsWithWeights(this.leadTakes());
       const read = this.liveRow || this.latestTakes.length > 0;
-      return tips.recommendationTip(null, read ? v.count : null, { soFar: !!this.liveRow, only: v.only });
+      return tips.recommendationTip(null, read ? v.count : null, { soFar: !!this.liveRow, only: v.only, weighted: tips.isWeighted(this.latestRow?.swarmRecommendation) });
     },
 
     // ── the history chart ───────────────────────────────────────────────

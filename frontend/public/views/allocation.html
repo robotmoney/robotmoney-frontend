@@ -47,20 +47,6 @@
 
         <template x-if="ready()">
           <div>
-            <template x-if="changed()">
-              <div class="mpf__changed">
-                <p class="mpf__status" x-text="`The weights changed on ${fmtDay(asOf())}.`"></p>
-                <div class="rr-tablewrap"><table class="rr-table rr-table--compact">
-                  <thead><tr><th scope="col">Sleeve</th><th scope="col" class="q">Before</th><th scope="col" class="q">After</th><th scope="col" class="q">Change</th></tr></thead>
-                  <tbody>
-                    <template x-for="r in changed().rows" :key="r.bucket">
-                      <tr><th scope="row"><i data-mark="series" aria-hidden="true" :style="`background:${r.hue}`"></i><span x-text="r.name"></span></th><td class="q" x-text="fmtPct1(r.was)"></td><td class="q"><b x-text="fmtPct1(r.now)"></b></td><td class="q"><span class="rm-dcell"><span class="alp__mv" :class="changeClass(r.diff)" x-text="changeLabel(r.diff)"></span></span></td></tr>
-                    </template>
-                  </tbody>
-                </table></div>
-              </div>
-            </template>
-
             <!-- The ring and the table as one explorer, as the home page's ring
                  and legend (lib/sleeve-explorer.js): a sleeve under the pointer,
                  on the ring or in the table, holds its colour while the rest
@@ -207,7 +193,7 @@
       <ol class="mpf__steps">
         <li><span class="rr-k">Step 1</span><h3>The regime sets the risk-on share</h3><p>Thirty indicators in three panels give one regime a day. <span x-text="sharesLine()"></span></p><a class="rr-lnk" href="/regime">See the regime</a></li>
         <li><span class="rr-k">Step 2</span><h3>An optimizer splits it</h3><p>Crypto, US equities and gold, reset on the first trading day of each month.</p><a class="rr-lnk" href="/optimizers">See the optimizers</a></li>
-        <li><span class="rr-k">Step 3</span><h3>The swarm recommends, the judge advises</h3><p>Analysts file signed views; the mean of their weights is the swarm recommendation. <span x-text="targetsRule">When an Update is applied, the swarm recommendation becomes the weights in force.</span></p><a class="rr-lnk" :href="subjectHref">See the sessions</a></li>
+        <li><span class="rr-k">Step 3</span><h3>The swarm recommends, the judge advises</h3><p>Analysts file signed views; their weights, each view counted by the judges' honesty scores, make the swarm recommendation. <span x-text="targetsRule">When an Update is applied, the swarm recommendation becomes the weights in force.</span></p><a class="rr-lnk" :href="subjectHref">See the sessions</a></li>
       </ol>
     </section>
 
