@@ -117,7 +117,8 @@ describe("the harness alone", () => {
     expect(Date.now() - started).toBeLessThan(6_000);
     expect(r.code).toBe(0);
     expect(r.usage.totalTokens).toBe(1_300);
-    expect(r.draft.sectionProblems).toEqual(["## Limit (09-limit.txt) is missing"]);
+    // The failed rewrite comes first, because the take's reason is cut at its end.
+    expect(r.draft.sectionProblems).toEqual([expect.stringMatching(/^the rewrite timed out: /), "## Limit (09-limit.txt) is missing"]);
     expect(r.draft).not.toHaveProperty("body");
   }, 20_000);
 
