@@ -47,20 +47,6 @@
 
         <template x-if="ready()">
           <div>
-            <template x-if="changed()">
-              <div class="mpf__changed">
-                <p class="mpf__status" x-text="`The weights changed on ${fmtDay(asOf())}.`"></p>
-                <div class="rr-tablewrap"><table class="rr-table rr-table--compact">
-                  <thead><tr><th scope="col">Sleeve</th><th scope="col" class="q">Before</th><th scope="col" class="q">After</th><th scope="col" class="q">Change</th></tr></thead>
-                  <tbody>
-                    <template x-for="r in changed().rows" :key="r.bucket">
-                      <tr><th scope="row"><i data-mark="series" aria-hidden="true" :style="`background:${r.hue}`"></i><span x-text="r.name"></span></th><td class="q" x-text="fmtPct1(r.was)"></td><td class="q"><b x-text="fmtPct1(r.now)"></b></td><td class="q"><span class="rm-dcell"><span class="alp__mv" :class="changeClass(r.diff)" x-text="changeLabel(r.diff)"></span></span></td></tr>
-                    </template>
-                  </tbody>
-                </table></div>
-              </div>
-            </template>
-
             <!-- The ring and the table as one explorer, as the home page's ring
                  and legend (lib/sleeve-explorer.js): a sleeve under the pointer,
                  on the ring or in the table, holds its colour while the rest
