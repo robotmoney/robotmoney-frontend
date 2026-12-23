@@ -44,8 +44,9 @@ notes: |
   production it sits in the target's own home before the preflight, with production's own values.
   P03a-house-seat-file refuses a missing or empty one.
 
-  Before the production go, by hand on the production host (docs/runbooks/house-seats.md section 4): check the seat
-  file, count the model keys, and make one tool call on production's key. Compare the measured judge times with
+  After a green preflight and before the cutover run, by hand in the release checkout on the production host
+  (docs/runbooks/house-seats.md section 4): check the seat file, count the model keys, and make one tool call on
+  production's key. Compare the measured judge times with
   production's judging_duration_seconds (section 3). Stop the twin before the stage run starts.
 
   Web: release. The pages that show judge scores, reputation and the weighted result are not in web 0.7.0, which
@@ -62,7 +63,7 @@ notes: |
   D66 names it as credential setup, its only exception. The rebind runs against the previous release's api, which is
   still up. It rotates every entry of credential.json, the four older seats included, so their running containers get
   401 until the rolling boot recreates them. Nothing runs between the two steps.
-  Before the production go, read D66 item 5: it says which seats the owner's approval covers.
+  The owner accepted the login keys of the twelve new seats and of the four older ones (D66 item 5).
 
   Older seats. athena, noop-analyst and robot-money need no `model` to boot: without one they run the shared default
   model. To set one, edit `model` in that seat's entry of credential.json before the rolling boot. Add no `persona`:
@@ -103,6 +104,11 @@ recovery: |
   A rollback to the v0.13.2 images: first remove the twelve house seat entries from credential.json, and the
   house-seats.seated marker beside it. The v0.13.2 release ignores `model` and `persona`, so it would run them as
   plain seats with open egress. Keep the four older entries: their rebound keys stay valid.
+  After the v0.13.2 boot, remove the egress proxy's container. That release does not know it and leaves it running with
+  the model key. List it by both labels:
+    docker ps -a --filter label=robotmoney.egress-proxy=1 --filter label=robotmoney.instance=rm_prod --format '{{.ID}} {{.Names}}'
+  Confirm that the list is one line and names rm_prod's egress-proxy. Then remove that one id:
+    docker rm -f <the id listed>
   The site. A failed C12b-site-bundle-deploy or C12c-site-check reverts its own swap, so web 0.7.0 serves again. Fix
   forward with a new web version. If the new site already serves and the backend must go back, roll the site back
   first:

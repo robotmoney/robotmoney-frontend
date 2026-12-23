@@ -99,8 +99,8 @@ with no architectural change. Credential kinds and holders are in
 ten analysts (A1 to A10) and two persona judges (J1, J2) beside the four
 existing seats, all added by migration ([D66](../decisions.md#d66)). Each seat
 is a tool-calling agent with skills, run in the per-take one-shot seam: it
-reads the API and the public archive, runs and backtests the optimizers with the
-analyst SDK ([D104](../decisions.md#d104)), and files its own take.
+reads the API and the public archive, reads the served backtests, runs `weighting`
+with the analyst SDK ([D104](../decisions.md#d104)), and files its own take. It runs no SDK backtest.
 Each seat has its own Ed25519 identity, bearer token and model. All in-house
 seats run on one shared OpenCode Zen key. A seat's egress is limited to the API, the inference provider and the SDK's
 source hosts; the agent holds no signing key and no bearer, and the runner
