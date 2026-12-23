@@ -432,6 +432,7 @@ async function judgeInHarness(
         + (refusedBefore === undefined ? "" : ` YOUR PREVIOUS ANSWER WAS REFUSED and was not filed: ${refusedBefore}. This is your one retry.`),
       skillsPath,
       skills: HARNESS_SKILLS.judge,
+      keepContext: true,
       sdkPath: DEFAULT_SDK_PATH,
       ...(config.runAs === undefined ? {} : { runAs: config.runAs }),
       passEnv: {
