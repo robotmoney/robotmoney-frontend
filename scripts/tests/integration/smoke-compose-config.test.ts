@@ -1737,7 +1737,7 @@ describe("house seats: seat settings, the egress network, skills, family spread 
     expect(mixed.cfg.services["egress-proxy"]?.labels?.[PARTICIPANT_LABEL]).toBeUndefined();
     const proxyEnv = mixed.cfg.services["egress-proxy"]?.environment ?? {};
     const seats = JSON.parse(String(proxyEnv.RM_EGRESS_SEATS));
-    expect(Object.values(seats)).toContainEqual({ memberId: mixedFile.judges.themis!.memberId, role: "judge", modelKey: mixedFile.judges.themis!.modelKey });
+    expect(Object.values(seats)).toContainEqual({ memberId: mixedFile.judges.themis!.memberId, role: "judge", modelKey: mixedFile.judges.themis!.modelKey, model: "claude-sonnet-5-6" });
     // The proxy holds each house seat's egress token and model key, never a bearer or a signing key.
     for (const entry of [...Object.values(mixedFile.agents), ...Object.values(mixedFile.judges)]) for (const secret of secretsOf(entry).filter((s) => s !== entry.modelKey)) expect(JSON.stringify(proxyEnv)).not.toContain(secret);
     expect(JSON.stringify(proxyEnv)).not.toContain(mixedFile.agents.plain!.modelKey);
