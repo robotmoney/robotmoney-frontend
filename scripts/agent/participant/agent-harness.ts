@@ -374,7 +374,7 @@ export function harnessTakePrompt(persona: HousePersona, env: { memberId: string
     JSON.stringify(persona),
     "",
     `Session ${env.sessionId}, subject ${env.subjectId}, dated ${env.date}. Your member id is ${env.memberId}.`,
-    "Read the brief and the data through the API at $RM_API_URL with your shell tools, follow your skills, and use only the API, the public archive and the analyst SDK's sources: you have no open web.",
+    "Read the brief and the data through the API at $RM_API_URL with your shell tools, follow your skills, and use only the API and the analyst SDK's sources: you have no open web.",
     "Follow the skill house-analyst-session step by step: it names every tool, every section of the text and the shape of the draft. The SDK is linked at ./analyst-sdk. You have no local copy of the archive, so do not try to recheck or replay the regime: the runner records why.",
     `When your analysis is done, write your take as JSON to ./${HARNESS_DRAFT_FILE}: stance, confidence, weights, the five view fields (optimizer, limitPp, reasoningWeights, feelings, findings), profile, and optimizerParams (the optimizer parameters you ran). It holds no text.`,
     `Then write the text, one section at a time: one write call for one file in ./${SECTIONS_DIR}, wait for its result, then the next. Never write two sections in one response. The files, each with its most characters: ${TAKE_SECTIONS.map((s) => `${s.file} ${s.max}`).join(", ")}. The runner joins them and checks the take against its final gate before anything is signed.`,

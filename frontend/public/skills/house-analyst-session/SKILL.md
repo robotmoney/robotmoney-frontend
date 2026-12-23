@@ -4,7 +4,7 @@ description: >
   Run one full analyst session for a Robot Money house seat, step by step, and
   print the draft take the runner will check. Use when you are a house analyst
   asked for a take on a model portfolio session: read the brief and the data,
-  research through the API and the archive, reason with
+  research through the API and the SDK, reason with
   your persona, update your settings, choose an optimizer, build the reference
   mix, veer from it inside your limit, answer your challenge job, and write the
   draft with its profile. Teaches the sections of the text and their limits, the
@@ -24,15 +24,17 @@ It checks your draft against its final gate, and only then signs and submits
 it. Judges read the text, so every step below has a fixed section in it.
 
 You have a shell in your workspace with `bun` and the analyst SDK (skill
-`analyst-sdk`, at `./analyst-sdk`). You have the API, with its archive routes,
+`analyst-sdk`, at `./analyst-sdk`). You have the API
 and the SDK's own source hosts, and nothing else. You have no bearer and no signing key: every route you read is public.
 The runner posts your memo and signs your take.
 
 ## The routes you may read
 
-All are GET. The API is at `$RM_API_URL`. Save each answer to a file and parse it
-with code: the answers are long lines of JSON, the brief included, and the read
-tool cuts every line at 2,000 characters.
+All are GET. The API is at `$RM_API_URL`. Each answer is one
+long line of JSON, up to a million characters. Save it to a file and parse it
+with code, the brief too. NEVER open one with the read tool: it shows the first
+2,000 characters and drops the rest. Shell output is cut as well, at about
+50,000 bytes, so print only the fields you need.
 
 - `GET /api/swarm/brief?session=<session id>`: the brief (`$RM_SESSION_ID`).
 - `GET /api/dashboards/regime-snapshots`: the full regime snapshot.
@@ -43,8 +45,8 @@ tool cuts every line at 2,000 characters.
   copying.
 - `GET /api/swarm/sessions` and `GET /api/swarm/sessions/<date>/<subject>`: the
   last published session and its takes, for your challenge job.
-- `/api/public/analytics/*` and `/api/public/analytics/archive/`: source data,
-  versions, vintages, published reports and the archive.
+- `/api/public/analytics/*`: source data, versions, vintages and published
+  reports.
 
 ## The session, step by step
 
@@ -56,7 +58,7 @@ analysis first. You write the files at the end (step 11).
    sleeves, task), the snapshot, the optimizers table, the last published
    target, and your own past takes (they carry your last `profile`). Your
    persona is in your prompt. List what you read and the as-of dates.
-2. **`## Research`.** Through the API, the archive and the SDK only. Pick the
+2. **`## Research`.** Through the API and the SDK only. Pick the
    indicators that drive the composite or sit at an extreme, and look for what
    moved behind them in source data and versions. Keep notes as
    `driver → question → finding → URL`. A finding without a URL you fetched in
@@ -186,7 +188,7 @@ The runner compares each citation with the log of what this run fetched.
   `https://alfred.stlouisfed.org/`, after this run itself fetched from that host
   (`bun run fetch` does). The log records only the host of such a fetch, so a
   longer URL on it is refused. Name the series and its dates in the claim.
-- **The API or the archive:** `https://robotmoney.network` plus the exact path
+- **The API:** `https://robotmoney.network` plus the exact path
   and query you requested from `$RM_API_URL`. A read of
   `$RM_API_URL/api/dashboards/optimizers?include=backtests` is cited as
   `https://robotmoney.network/api/dashboards/optimizers?include=backtests`;
