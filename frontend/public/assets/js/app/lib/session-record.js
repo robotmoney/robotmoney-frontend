@@ -8,8 +8,9 @@
 //   targets   the session's own brief (allocation: asof, buckets, items): what
 //             the analysts were handed. The live brief carries it for the
 //             model portfolio; a portfolio review's brief does not.
-//   average   swarmRecommendation.weights: the plain mean of the signed views'
-//             weights, each view counting the same.
+//   average   swarmRecommendation.weights: the signed views' weights,
+//             each view counted by the judges' scores (D104), or their
+//             plain mean when no judge scored them.
 //   views     takes[]: stance, confidence, weights, body, verified.
 //   advice    swarmRecommendation.release_safety ("safe" reads Update).
 //   previous  the subject's published session before this one, read once.
@@ -966,7 +967,7 @@ export function sessionRecord() {
             : `No view on ${d} or in this session carries weights.`;
         }
         const was = this.previous?.archival ? `No view on ${d} carries weights: its recommendation comes from the archived record.` : `No view on ${d} carries weights.`;
-        const now = vw.length === 1 ? `This one is ${possessive(vw[0].name)} weights alone.` : `This one is the mean of ${numberWord(vw.length)} views' weights.`;
+        const now = vw.length === 1 ? `This one is ${possessive(vw[0].name)} weights alone.` : `This one comes from ${numberWord(vw.length)} views' weights.`;
         return `${was} ${now}`;
       }
       const parts = [];
@@ -1286,7 +1287,7 @@ export function sessionRecord() {
     // session's archived record), the record's own figures (lib/column-tips.js).
     avgTip() {
       const vw = this.viewList();
-      return tips.recommendationTip(null, vw.length, { only: vw.length === 1 ? vw[0].name : null, archived: this.sealArchival() });
+      return tips.recommendationTip(null, vw.length, { only: vw.length === 1 ? vw[0].name : null, archived: this.sealArchival(), weighted: tips.isWeighted(/** @type {any} */ (this).session?.swarmRecommendation) });
     },
     // A session whose views were archived from the pre-launch record names
     // them views: none was signed.

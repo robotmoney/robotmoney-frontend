@@ -328,6 +328,7 @@ export function registerSwarmView(Alpine) {
       return {
         rows: mixRows(rows, avgS.avg).map((r) => ({ ...r, pct: r.other ?? 0 })),
         avgDate: avgS.date,
+        weighted: avgS.weighted,
         avgId: avgS.id,
       };
     },
@@ -366,6 +367,9 @@ export function registerSwarmView(Alpine) {
       if (!avg || !rows.length) return null;
       return { rows: mixRows(rows, avg).map((r) => ({ ...r, pct: r.other ?? 0 })) };
     },
+    // Why the section draws no mix, by the record's views, or the list's
+    // count while they are unread (lib/column-tips.js).
+    liveEmptyText() { return tips.noMixYet(Math.max(this.liveTakes?.length || 0, Number(this.modelLive()?.takeCount) || 0)); },
     leadMix() { return this.modelLive() ? this.liveMix() : this.model()?.mix || null; },
     // The ring and the table, one explorer (lib/sleeve-explorer.js reads
     // these by name), keyed by sleeve as the ring's arcs are.
@@ -407,7 +411,7 @@ export function registerSwarmView(Alpine) {
       const m = this.model()?.mix;
       if (!m) return "";
       const v = this.avgViews?.id === m.avgId ? this.avgViews : null;
-      return tips.recommendationTip(m.avgDate, v ? v.count : null, { only: v?.only });
+      return tips.recommendationTip(m.avgDate, v ? v.count : null, { only: v?.only, weighted: m.weighted });
     },
     // A stance badge explains itself: a split is named as one.
     viewTip(s) { return this.leanStance(s) ? SWARM_VIEW_TIP : "No single stance led: the signed views split between two or more."; },

@@ -306,7 +306,7 @@ export function registerAllocationView(Alpine) {
     avgTip() {
       const s = this.averaged();
       const v = s && this.avgViews?.id === s.id ? this.avgViews : null;
-      return tips.recommendationTip(s?.date ?? null, v ? v.count : null, { only: v?.only });
+      return tips.recommendationTip(s?.date ?? null, v ? v.count : null, { only: v?.only, weighted: s?.weighted });
     },
     async loadAvgViews() {
       const id = this.averaged()?.id;
