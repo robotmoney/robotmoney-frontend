@@ -7,7 +7,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONSENSUS_RULE_PLAIN, CONSENSUS_RULE_WEIGHTED } from "../../../contract/src/weighted-consensus.js";
 import { ROUTES } from "../../../contract/src/routes.js";
-import { HARNESS_SKILLS } from "../../agent/participant/agent-harness.ts";
+import { HARNESS_SKILLS, harnessTakePrompt } from "../../agent/participant/agent-harness.ts";
+import { loadPersona } from "../../agent/participant/personas.ts";
+import { RECHECK_UNAVAILABLE } from "../../agent/participant/take-runner.ts";
 import { SDK_SOURCE_HOSTS } from "../../agent/participant/egress-proxy.ts";
 import { DEFAULT_PUBLIC_ORIGINS } from "../../agent/participant/final-gate.ts";
 import { JUDGE_SCORES_REQUIRED_FROM, MECHANICAL_FLAGS, SOUNDNESS_CAP, SOUNDNESS_FIGURE_NAMES } from "../../../backend/src/swarm/judge.ts";
@@ -178,7 +180,9 @@ describe("the house analyst skills name only what exists (issue 1914)", () => {
       expect(text).toMatch(/exactly `https:\/\/query2/);
       expect(text).toContain("the series and its dates");
       for (const origin of DEFAULT_PUBLIC_ORIGINS) expect(text).toContain(`\`${origin}\` plus the exact path and query you requested from \`$RM_API_URL\``);
-      expect(text).toMatch(/`\$RM_ARCHIVE_PATH`,?( is| which is)? not a fetch/);
+      // A house analyst has no copy, so its session skill never names one (issue 1974).
+      if (name === "house-analyst-session") expect(text).not.toContain("RM_ARCHIVE_PATH");
+      else expect(text).toMatch(/`\$RM_ARCHIVE_PATH`,?( is| which is)? not a fetch/);
     });
   }
 
@@ -192,8 +196,15 @@ describe("the house analyst skills name only what exists (issue 1914)", () => {
     expect(HARNESS_SKILLS.judge).toEqual(["swarm-onboarding", "house-judge-scoring", "analyst-sdk"]);
   });
 
-  test("an analyst seat is given the three skills", () => {
-    for (const n of NAMES) expect(HARNESS_SKILLS.analyst).toContain(n);
+  test("an analyst seat is given the SDK and session skills, and nothing tells it to recheck a run it has no copy of (issue 1974)", () => {
+    expect(HARNESS_SKILLS.analyst).toEqual(["swarm-onboarding", "robotmoney-regime-read", "analyst-sdk", "house-analyst-session"]);
+    const session = SKILLS["house-analyst-session"];
+    expect(session).toContain("Do not run one.");
+    expect(session).toContain(`"recheck": { "result": "not_rechecked", "reason": "${RECHECK_UNAVAILABLE}" }`);
+    expect(session).not.toMatch(/bun run replay|"agree"|`agree`|`differ`/);
+    const prompt = harnessTakePrompt(loadPersona("evenfold"), { memberId: "m", sessionId: "s", subjectId: "x", date: "2026-12-22" });
+    expect(prompt).toContain("do not try to recheck or replay the regime");
+    expect(prompt).not.toContain("RM_ARCHIVE_PATH");
   });
 
   test("the onboarding skill and the API reference name the profile and its refusals", () => {

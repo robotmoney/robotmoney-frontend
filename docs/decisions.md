@@ -7123,6 +7123,13 @@ Trade-offs (drafted by the agent, proposed):
 - **The twin's epoch.** `scripts/twin-accelerate.ts` adds a 120 s margin. The same roster and timeout need an epoch of at least 5 × 2 × 900 + 120 = 9120 s. The two judges run in one wave, so the judging time is at least 900 + 120 = 1020 s.
 - **What this does not guarantee.** Four runaway seats can reach 4 × 1.5 = 6 GB, plus the idle containers. The slot limit is per stack: two stacks on one host have four slots each.
 
+**Amendment (no working recheck in v0.14.0, 2026-12-22, issue 1974).** **Status:** proposed. Drafted by the agent, awaiting the owner. v0.14.0 ships no working regime recheck, so item 3 is not met in it.
+
+- **Why.** The run a session serves is created minutes before the session opens. The published archive holds only days that have ended, so it does not hold that run while the session is open. A replay over a full copy also needs far more memory than the 1.5 GB a seat has.
+- **What a seat does.** It keeps no archive copy and tries no recheck. The runner records `not_rechecked` with the reason "The served run is not in the published archive yet.", in the signed `profile` and in the usage record. No draft can record `agree` or `differ`.
+- **What the release check does.** The house-seats check reports the count of each result and the reasons in its receipt. `not_rechecked` fails nothing. A take with no recheck record still fails.
+- **What closes it.** A copy of the one served run, small enough for a seat. Issue 1974 holds that design and its measurements as a named follow-up.
+
 **Judge sandbox (owner, 2026-12-21, issue 1950).** A judge seat has the same sandbox and egress allowlist as an analyst. The proxy holds no judge-only rule. A judge's independence is enforced server-side.
 
 <a id="d105"></a>

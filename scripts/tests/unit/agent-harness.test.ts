@@ -20,7 +20,7 @@ import {
   runTakeHarness,
   skipPluginInstall,
 } from "../../agent/participant/agent-harness.ts";
-import { renderParticipantServices, ARCHIVE_MOUNT, SKILLS_MOUNT } from "../../lib/participant-compose.ts";
+import { renderParticipantServices, SKILLS_MOUNT } from "../../lib/participant-compose.ts";
 import { MODEL_FAMILIES, resolveAgentModel } from "../../lib/model-registry.ts";
 import { PERSONA_DIR } from "../../agent/participant/personas.ts";
 import type { RosterEntry } from "../../lib/swarm/credential-file.ts";
@@ -156,13 +156,12 @@ describe("the seat's skills are mounted read-only", () => {
     writeFileSync(join(personaDir, "athena.json"), JSON.stringify(athena));
     const rendered = renderParticipantServices([entry("a1"), entry("athena")], { ...options(skills), personaDir });
     const harness = rendered.compose.services["participant-agent-a1"]!;
-    // The skills read-only, then the seat's own archive volume (issue 1914), which the participant refreshes.
+    // The skills read-only, and nothing else: no archive copy, volume or refresh (issue 1974).
     expect(harness.volumes).toEqual([
       ...HARNESS_SKILLS.analyst.map((skill) => ({ type: "bind" as const, source: join(skills, skill), target: `${SKILLS_MOUNT}/${skill}`, read_only: true as const })),
-      { type: "volume" as const, source: "rm_t-archive-participant-agent-a1", target: ARCHIVE_MOUNT },
     ]);
-    expect(rendered.compose.volumes).toEqual({ "rm_t-archive-participant-agent-a1": {} });
-    expect(rendered.envFiles[harness.env_file[0]!]).toContain(`RM_ARCHIVE_PATH='${ARCHIVE_MOUNT}'`);
+    expect(rendered.compose.volumes).toBeUndefined();
+    expect(rendered.envFiles[harness.env_file[0]!]).not.toContain("RM_ARCHIVE_PATH");
     expect(rendered.envFiles[harness.env_file[0]!]).toContain(`RM_SKILLS_PATH='${SKILLS_MOUNT}'`);
     expect(rendered.compose.services["participant-agent-athena"]?.volumes).toBeUndefined();
   });

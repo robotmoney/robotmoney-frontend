@@ -36,13 +36,14 @@ export const HARNESS_COMMAND: readonly string[] = Object.freeze(["bun", "run", "
 
 /**
  * The skills each harness role is given, by directory name under the skills
- * mount. An analyst's three (issue 1914: analyst-sdk, regime-recheck and
- * house-analyst-session) join the two that existed. A persona judge scores with
+ * mount. An analyst's two (issue 1914: analyst-sdk and house-analyst-session)
+ * join the two that existed; it gets no regime-recheck, because it has no copy
+ * of the served run (issue 1974). A persona judge scores with
  * house-judge-scoring and tests claims with analyst-sdk (issue 1959). A missing
  * one stops the seat's container at boot (main.ts).
  */
 export const HARNESS_SKILLS: Readonly<Record<PersonaRole, readonly string[]>> = Object.freeze({
-  analyst: Object.freeze(["swarm-onboarding", "robotmoney-regime-read", "analyst-sdk", "regime-recheck", "house-analyst-session"]),
+  analyst: Object.freeze(["swarm-onboarding", "robotmoney-regime-read", "analyst-sdk", "house-analyst-session"]),
   judge: Object.freeze(["swarm-onboarding", "house-judge-scoring", "analyst-sdk"]),
 });
 
@@ -342,7 +343,7 @@ export function harnessTakePrompt(persona: HousePersona, env: { memberId: string
     "",
     `Session ${env.sessionId}, subject ${env.subjectId}, dated ${env.date}. Your member id is ${env.memberId}.`,
     "Read the brief and the data through the API at $RM_API_URL with your shell tools, follow your skills, and use only the API, the public archive and the analyst SDK's sources: you have no open web.",
-    "Follow the skill house-analyst-session step by step: it names every tool, every heading of the body and the shape of the draft. The SDK is linked at ./analyst-sdk; the local copy of the public archive is at $RM_ARCHIVE_PATH.",
+    "Follow the skill house-analyst-session step by step: it names every tool, every heading of the body and the shape of the draft. The SDK is linked at ./analyst-sdk. You have no local copy of the archive, so do not try to recheck or replay the regime: the runner records why.",
     `When you are done, write your take as JSON to ./${HARNESS_DRAFT_FILE}: memberId, date, subjectId, stance, confidence, body, weights, the five view fields (optimizer, limitPp, reasoningWeights, feelings, findings), profile, and optimizerParams (the optimizer parameters you ran). The runner checks the draft against its final gate before anything is signed.`,
     ...(gateRefusal === undefined || gateRefusal === ""
       ? []

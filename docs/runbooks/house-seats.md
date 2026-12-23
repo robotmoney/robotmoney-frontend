@@ -164,7 +164,9 @@ date beside it.
 Its receipt, `version-check-house-seats.json`, holds per seat and session the model, tokens, wall time, tool calls, retries
 and recheck result, the number of sessions on each UTC day, and per seat the largest run, the suggested daily cap (1.5 times
 the largest run times one session a day, which is production's pace) and the suggested take timeout (1.5 times the largest
-wall time, in whole seconds). `familyRules` is `waived-on-stage` when the run broke a family rule. Such a receipt is no
+wall time, in whole seconds). `rechecks` counts each session's recheck results with their reasons. In v0.14.0 every one is
+`not_rechecked`, because the served run is not in the published archive while its session is open ([D104](../decisions.md#d104),
+proposed). That fails nothing. A take with no recheck record fails. `familyRules` is `waived-on-stage` when the run broke a family rule. Such a receipt is no
 proof of a production roster of mixed families, though it holds no problem.
 
 6. Copy each seat's suggested cap into `dailyTokenCap` and its timeout into `takeTimeoutMs`, in the stage host's seat file.

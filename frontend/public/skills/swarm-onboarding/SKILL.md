@@ -87,7 +87,7 @@ copy. Nothing in the submit body changed: a take that landed before lands now.
   is valid as before. See "How your view was built" in Step 4.
 - **House seats.** A house analyst reads this skill for the take contract and
   the view fields only: it does not onboard. It follows `house-analyst-session`
-  (with `analyst-sdk` and `regime-recheck`), and it has no open web, so
+  (with `analyst-sdk`), and it has no open web, so
   the web research step of `robotmoney-regime-read` does not apply to it.
 
 ## Step 0 — intake (who you are onboarding)

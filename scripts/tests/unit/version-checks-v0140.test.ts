@@ -135,14 +135,18 @@ describe("red controls name the seat and the session date", () => {
     expect(usageProblems(usageOf(id, "2026-12-20"), id, "2026-12-20")).toEqual([]);
     expect(recheckOf({ recheck: "differ" })).toBe("differ");
   });
-  test("6: every recheck not_rechecked in one session", () => {
+  test("6: every recheck not_rechecked fails nothing and the receipt counts it with its reason; a missing one fails", () => {
     const id = sid("2026-12-21");
     const s = BASE.sessions[1]!;
     const takes = s.takes.map((t, i) => takeOf(t.handle, i, id, "2026-12-21", usageOf(id, "2026-12-21", { model: analystModel(i), recheck: { result: "not_rechecked", reason: "no run key" } })));
-    expect(problems(withSession("2026-12-21", { takes }))).toContain(`${on("session", "2026-12-21")}: every analyst's recheck is not_rechecked or missing`);
-    // One agree among them is enough: single not_rechecked results are not failures.
-    const one = takes.map((t, i) => (i === 0 ? takeOf(t.handle, i, id, "2026-12-21") : t));
-    expect(problems(withSession("2026-12-21", { takes: one }))).toEqual([]);
+    const all = decide(withSession("2026-12-21", { takes }), 3);
+    expect(all.problems).toEqual([]);
+    const counts = (d: ReturnType<typeof decide>) => (d.found.rechecks as Record<string, unknown>[]).find((r) => r.session === id);
+    expect(counts(all)).toEqual({ session: id, agree: 0, differ: 0, not_rechecked: 10, missing: 0, reasons: ["no run key"] });
+    const lost = takes.map((t, i) => (i === 0 ? takeOf(t.handle, i, id, "2026-12-21", usageOf(id, "2026-12-21", { model: analystModel(i), recheck: undefined })) : t));
+    const one = decide(withSession("2026-12-21", { takes: lost }), 3);
+    expect(one.problems).toEqual([expect.stringContaining("the usage record has no regime recheck result")]);
+    expect(counts(one)).toMatchObject({ not_rechecked: 9, missing: 1 });
   });
   test("7: a missing or late judgement, and one that leaves a take unscored, from J1, J2 and Themis", () => {
     const s = BASE.sessions[0]!;

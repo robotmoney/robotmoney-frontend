@@ -55,6 +55,7 @@ import {
   parseUsageLine,
   mergeUsage,
   GATE_REFUSAL_ENV,
+  RECHECK_UNAVAILABLE,
 } from "../../agent/participant/take-runner.ts";
 import { loadPersona } from "../../agent/participant/personas.ts";
 import { filesOf } from "../../../packages/csvb/src/api-fill.ts";
@@ -1392,7 +1393,11 @@ describe("runTake — the final gate, one retry, no fallback (issue 1914)", () =
     expect(a.rows).toHaveLength(1);
     expect(out.usage?.optimizer).toEqual({ key: "min_variance", params: {} });
     expect(out.usage?.gate).toEqual({ result: "pass", retry: false });
-    expect(out.usage?.recheck).toEqual({ result: "agree" });
+    // The draft claims an agreement and the seat has no archive copy: the runner states the result, signed and recorded (issue 1974).
+    expect((goodDraft() as unknown as { profile: { recheck: unknown } }).profile.recheck).toEqual({ result: "agree" });
+    const stated = { result: "not_rechecked", reason: RECHECK_UNAVAILABLE };
+    expect(out.usage?.recheck).toEqual(stated);
+    expect(JSON.parse(a.submits[0]!).profile.recheck).toEqual(stated);
     // The signed bytes carry no optimizer parameter.
     expect(a.submits[0]).not.toContain("optimizerParams");
   }, 60_000);

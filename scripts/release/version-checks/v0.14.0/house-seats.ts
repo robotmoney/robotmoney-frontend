@@ -18,7 +18,8 @@
 //   4. each of those takes carries the five view fields, and its served view has overLimit false;
 //   5. each take's usage record shows at least one tool call, a fetch log with the session's brief and the /optimizers
 //      reads, a regime recheck result and a passed final gate;
-//   6. in each session at least one analyst's recheck is agree or differ, not all not_rechecked;
+//   6. each of those takes records a recheck result. Its value fails nothing: a seat has no copy of the served run
+//      (spec section 8), so the receipt reports the counts and the reasons in `rechecks`;
 //   7. J1, J2 and Themis each have an on-time judgement in each session that scores every final take;
 //   8. J1, J2 and Themis ran on three different model families in every session, and no family ran more than four analysts;
 //      waived on a twin and on RM_ENV=stage (scripts/lib/family-rules.ts), never on production;
@@ -133,6 +134,12 @@ export function viewProblems(payload: unknown): string[] {
   const out = missing.length > 0 ? [`the view lacks ${missing.join(", ")}`] : [];
   if (view.overLimit === true) out.push(`the served view is over its limit (gap ${String(view.gapPp)} pp, limit ${String(view.limitPp)} pp)`);
   return out;
+}
+
+/** PURE. The reason a usage record gives for no recheck, bounded; null when it gives none. */
+export function recheckReason(usage: Record<string, unknown> | null): string | null {
+  const r = usage?.recheck;
+  return isObject(r) && typeof r.reason === "string" ? r.reason.slice(0, 400) : null;
 }
 
 /** PURE. The recheck result of a usage record: agree, differ or not_rechecked; null when it records none. */
@@ -257,6 +264,7 @@ export function decide(obs: Observation, asked: number): { problems: string[]; f
   const sessions = [...obs.sessions].sort((a, b) => a.convenedAt.localeCompare(b.convenedAt));
   if (sessions.length < asked) problems.push(`found ${sessions.length} of the ${asked} model portfolio sessions asked for`);
   const runs: SeatRun[] = [];
+  const recheckCounts: Record<string, unknown>[] = [];
 
   sessions.forEach((s, i) => {
     const at = `${s.id} (${s.date})`;
@@ -290,7 +298,12 @@ export function decide(obs: Observation, asked: number): { problems: string[]; f
       if (model !== null && f === null) problems.push(`${a.handle} ${at}: model ${model} is not in the registry, so its family is unknown`);
       if (f !== null) families.set(f, [...(families.get(f) ?? []), a.handle]);
     }
-    if (rechecks.length > 0 && !rechecks.some((r) => r === "agree" || r === "differ")) problems.push(`${where}: every analyst's recheck is not_rechecked or missing`);
+    recheckCounts.push({
+      session: s.id,
+      ...Object.fromEntries(RECHECK_RESULTS.map((r) => [r, rechecks.filter((x) => x === r).length])),
+      missing: rechecks.filter((x) => x === null).length,
+      reasons: [...new Set(s.takes.filter((t) => analysts.some((a) => a.handle === t.handle)).map((t) => recheckReason(t.usage)).filter((r): r is string => r !== null))],
+    });
     for (const [f, handles] of families) if (handles.length > MAX_ANALYSTS_PER_FAMILY) familyBreaks.push(`${where}: ${handles.length} analysts ran on the ${f} family (${handles.join(", ")}); at most ${MAX_ANALYSTS_PER_FAMILY}`);
 
     // Judges: an on-time judgement that scores every final take, and three different families.
@@ -346,6 +359,7 @@ export function decide(obs: Observation, asked: number): { problems: string[]; f
       sessions: sessions.map((s) => ({ id: s.id, date: s.date, convenedAt: s.convenedAt, state: s.state })),
       newerNotGraded: obs.newer.map((s) => ({ id: s.id, date: s.date, convenedAt: s.convenedAt, state: s.state })),
       sessionsByDay: obs.sessionsByDay,
+      rechecks: recheckCounts,
       runs: runs.filter((r) => twelve.some((t) => t.handle === r.handle)),
       perSeat,
     },

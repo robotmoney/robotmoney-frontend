@@ -43,9 +43,10 @@ Every command prints its usage on a bad option and exits 2.
 
 ## The local copy
 
-A full download of the public archive is slow, so the participant keeps one
-local copy for you. Its folder is in `$RM_ARCHIVE_PATH`. It is read-only: a
-write to it fails. Pass it as `--archive "$RM_ARCHIVE_PATH"` to `replay` and
+`replay` and `inputs` read a local copy of the public archive. When
+`$RM_ARCHIVE_PATH` is not set you have no copy: do not run them and do not
+build one. A full download is slow. When it is set, it names the copy's folder,
+which is read-only to you. Pass it as `--archive "$RM_ARCHIVE_PATH"` to `replay` and
 `inputs`. The copy is what the API's archive routes serve
 (`/api/public/analytics/archive/`). A copy that is old or incomplete is not an
 error to fix: say what it lacked in your take.

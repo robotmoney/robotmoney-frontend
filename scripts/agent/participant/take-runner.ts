@@ -962,6 +962,8 @@ async function attemptTake(
       oneShotStatus = oneShot.status;
       return { oneShot, usage: await runUsage(config, oneShot, runId) };
     };
+    // With no archive copy the runner states the recheck result, whatever the draft claims.
+    const readDraft = (stdout: string) => (house && config.archivePath === undefined ? withoutRecheck(parseDraftLine(stdout)) : parseDraftLine(stdout));
     const first = await attempt();
     const oneShot = first.oneShot;
     usage = first.usage;
@@ -974,7 +976,7 @@ async function attemptTake(
     if (config.harness && (usage?.toolCalls ?? 0) === 0) {
       return report("crashed", null, withUsage({ reason: "the agent harness made no tool call; nothing is filed" }));
     }
-    const parsed = parseDraftLine(oneShot.stdout);
+    const parsed = readDraft(oneShot.stdout);
     if (!parsed) return report("ok", null, withUsage({ reason: `the one-shot printed no ${TAKE_DRAFT_TAG} line` }));
 
     let submitted: Record<string, unknown> = parsed;
@@ -997,7 +999,7 @@ async function attemptTake(
         if (second.oneShot.status !== "ok") {
           return report(second.oneShot.status, null, withUsage({ reason: `${firstRefusal}; the retry then ${second.oneShot.stderr || `exited ${second.oneShot.exitCode}`}` }));
         }
-        const parsed2 = parseDraftLine(second.oneShot.stdout);
+        const parsed2 = readDraft(second.oneShot.stdout);
         if (!parsed2) return report("ok", null, withUsage({ reason: `${firstRefusal}; the retry printed no ${TAKE_DRAFT_TAG} line` }));
         result = gateOf(parsed2, usage?.fetchLog ?? []);
       }
@@ -1048,6 +1050,16 @@ async function attemptTake(
     // stays, because it is resent as it is.
     if (!keepForResend) disposeQuietly(workspace);
   }
+}
+
+/** Why a seat with no archive copy rechecks nothing: the publication holds only days that have ended (issue 1974). */
+export const RECHECK_UNAVAILABLE = "The served run is not in the published archive yet.";
+
+/** PURE. The draft with its recheck set to `not_rechecked`: a seat with no archive copy cannot claim another result. */
+export function withoutRecheck(draft: Record<string, unknown> | null): Record<string, unknown> | null {
+  const profile = draft?.profile;
+  if (draft === null || profile === null || typeof profile !== "object" || Array.isArray(profile)) return draft;
+  return { ...draft, profile: { ...profile, recheck: { result: "not_rechecked", reason: RECHECK_UNAVAILABLE } } };
 }
 
 /**

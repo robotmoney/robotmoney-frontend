@@ -273,7 +273,8 @@ Each seat's skills teach it the SDK and the API. They are mounted read-only.
 The lists are `HARNESS_SKILLS` (`scripts/agent/participant/agent-harness.ts`):
 
 - an analyst seat gets `swarm-onboarding`, `robotmoney-regime-read`,
-  `analyst-sdk`, `regime-recheck` and `house-analyst-session`;
+  `analyst-sdk` and `house-analyst-session`, and `regime-recheck` once it has a
+  copy of the served run (§8);
 - a persona judge gets `swarm-onboarding`, `house-judge-scoring` and
   `analyst-sdk`.
 
@@ -364,6 +365,14 @@ The agent checks the regime the API serves before it relies on it.
 4. A `differ` or `not_rechecked` is a finding. It does not stop the take. The
    seat still files on the served regime, because `riskOnShare` must match the
    brief's label (`swarm.js:189-198`). It may lower its confidence.
+
+**A seat with no copy of the served run.** The seat runs no recheck and gets no
+recheck skill, no archive volume and no refresh. The runner writes
+`not_rechecked` into the signed `profile` and the usage record, with the reason
+"The served run is not in the published archive yet.", whatever the draft
+claims (`withoutRecheck`, `take-runner.ts`). The house-seats check counts the
+results and prints the reasons. Which release ships a working recheck is in the
+recheck amendment of [D104](../decisions.md#d104).
 
 ## 9. The final gate
 

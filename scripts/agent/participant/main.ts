@@ -340,7 +340,7 @@ export interface ParticipantConfig {
   dailyTokenCap?: number;
   /** Where the seat's read-only skill directories are mounted. */
   skillsPath?: string;
-  /** The archive copy this participant refreshes before each take and a run reads, when it keeps one. */
+  /** The archive copy this participant refreshes before each take and a run reads. No rendered seat keeps one (issue 1974). */
   archivePath?: string;
   /** The csvb argv the refresh runs (`RM_CSVB_COMMAND`, a JSON array); default the image's own. */
   csvbCommand?: string[];
