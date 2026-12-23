@@ -5,7 +5,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { canonicalizeJudgeInputs, inputsDigest, type JudgeInput } from "../../../backend/src/swarm/judge.ts";
-import { FILE_MAX_BYTES, FILE_MAX_LINES, unreadFiles, writeJudgeFiles } from "../../agent/participant/judge-files.ts";
+import { FILE_MAX_BYTES, FILE_MAX_LINES, JudgeInputTooLargeError, REQUIRED_MAX_BYTES, SESSION_DATA_FILE, unreadFiles, writeJudgeFiles } from "../../agent/participant/judge-files.ts";
 import { judgePromptFor } from "../../agent/participant/judge-prompt.ts";
 import { loadPersona, PERSONA_DIR } from "../../agent/participant/personas.ts";
 import { readsEverything, readTool } from "../support/judge-reads.ts";
@@ -24,7 +24,7 @@ function written(input: JudgeInput) {
   const prompt = judgePromptFor(input, loadPersona("touchstone").judgeBlock);
   writeFileSync(join(ws, "prompt.txt"), prompt);
   const files = writeJudgeFiles(ws, input, prompt);
-  return { ws, files, read: (f: string) => readFileSync(join(ws, "inputs", f), "utf8"), names: readdirSync(join(ws, "inputs")).sort() };
+  return { ws, files, read: (f: string) => readFileSync(join(ws, "inputs", f), "utf8"), names: readdirSync(join(ws, "inputs")).filter((n) => n !== SESSION_DATA_FILE).sort() };
 }
 /** The data of files, with the runner's marks taken off and the wrapped lines joined again. */
 const dataOf = (texts: string[]) => texts.flatMap((t) => t.split("\n")).filter((l) => /^[|+] /.test(l)).map((l) => (l[0] === "|" ? "\n" : "") + l.slice(2)).join("").slice(1);
@@ -112,5 +112,39 @@ describe("the check", () => {
     // A judge that rewrote the file was not shown the take.
     const forged = readTool(path);
     expect(unreadFiles(files, swap(ws, [{ ...forged, output: forged.output.replace("A constructed line.", "Changed.") }]), ws)).toHaveLength(1);
+  });
+});
+
+describe("long data series", () => {
+  const points = (n: number) => Array.from({ length: n }, (_, i) => ({ date: `day-${i}`, value: i }));
+  const signals = { researchSignals: [{ date: "2026-12-22", payload: { asof: "2026-12-22", spec: { source: "constructed" }, btc_price: points(3_278), dates: points(887).map((p) => p.date), few: points(20) } }] };
+
+  test("are stated stubs in the file the judge must read, and whole in session.json, which it need not be shown", () => {
+    const input = inputOf([take(0, { weights: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`b${i}`, 0.025])) })], { brief: signals });
+    const { ws, files, read } = written(input);
+    const { takes, ...session } = JSON.parse(canonicalizeJudgeInputs(input));
+    expect(JSON.parse(read(SESSION_DATA_FILE))).toEqual(session);
+    const payload = JSON.parse(dataOf([read("session.txt")])).brief.researchSignals[0].payload;
+    expect(payload).toMatchObject({ asof: "2026-12-22", spec: { source: "constructed" }, few: points(20) });
+    expect(payload.btc_price).toMatchObject({ items: 3_278, first: points(2), last: points(3_278).slice(-5) });
+    expect(payload.btc_price.shortened_list).toContain(`./inputs/${SESSION_DATA_FILE}`);
+    expect(payload.dates.last.at(-1)).toBe("day-886");
+    expect(files.map((f) => f.path)).not.toContain(join(ws, "inputs", SESSION_DATA_FILE));
+    expect(unreadFiles(files, files.map((f) => readTool(f.path)), ws)).toEqual([]);
+    expect(read("manifest.txt")).toContain("NOT thereby false");
+  });
+
+  test("the judging inputs of a room over the list limit stay whole", () => {
+    const judged = Array.from({ length: 32 }, (_, i) => ({ member_id: `m-${i}`, flags: [], figures: null }));
+    const { read } = written(inputOf([take(0)], { judgingInputs: { hypothetical: true, takes: judged } }));
+    expect(JSON.parse(dataOf([read("session.txt")])).judging_inputs.takes).toEqual(judged);
+  });
+
+  test("are shortened further when the required files are over the budget, and refused when that is not enough", () => {
+    const many = Array.from({ length: 20 }, () => ({ rows: Array.from({ length: 15 }, () => "x".repeat(1_500)) }));
+    const { files, read } = written(inputOf([take(0)], { brief: { many } }));
+    expect(files.reduce((n, f) => n + Buffer.byteLength(f.lines.join("\n")) + 1, 0)).toBeLessThanOrEqual(REQUIRED_MAX_BYTES);
+    expect(read("session.txt")).toContain("shortened_list");
+    expect(() => written(inputOf([take(0)], { brief: { note: "words ".repeat(REQUIRED_MAX_BYTES / 5) } }))).toThrow(JudgeInputTooLargeError);
   });
 });
