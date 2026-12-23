@@ -55,7 +55,7 @@ import { EGRESS_HEALTH_PATH } from "../agent/participant/egress-proxy.ts";
 import { HARNESS_SLOTS, judgeSlotsFor } from "../agent/participant/harness-slot.ts";
 import { RUN_GID_ENV, RUN_UID_ENV, SEAT_RUN_GID, SEAT_RUN_UID } from "../agent/participant/run-as.ts";
 import { AGENT_MODEL_ENV, familyOf, resolveAgentModel } from "./model-registry.ts";
-import { familyRules, SINGLE_MODEL_ROSTER } from "./family-rules.ts";
+import { familyRules, SINGLE_ROSTER_RULE } from "./family-rules.ts";
 import { PINNED_JUDGE_MODEL } from "../../backend/src/swarm/judge-model-policy.ts";
 
 /** Label every participant container carries, so a boot can find them again. */
@@ -424,7 +424,7 @@ export function familySpreadRefusals(entries: readonly RosterEntry[], options: P
     // No entry model on a one-shot seat: an analyst runs the shared default, a judge the pinned judge model.
     return entry.kind === "agent" ? options.inference.wireId : PINNED_JUDGE_MODEL;
   };
-  if (familyRules(spreadOver.map(modelOfEntry)) === SINGLE_MODEL_ROSTER) return [];
+  if (familyRules(spreadOver.map(modelOfEntry)) === SINGLE_ROSTER_RULE) return [];
   const byFamily = (kind: ParticipantKind): Map<string, RosterEntry[]> => {
     const groups = new Map<string, RosterEntry[]>();
     for (const e of spreadOver) {

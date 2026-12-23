@@ -40,7 +40,7 @@
 import { ROUTES, takeViewOf } from "@robotmoney/contract";
 import { receiptSemanticErrors } from "@robotmoney/contract/consensus-receipt";
 import { homeEnvFilePath, loadEnvFile } from "../../../lib/env-role.ts";
-import { familyRules, SINGLE_MODEL_ROSTER } from "../../../lib/family-rules.ts";
+import { familyRules, SINGLE_ROSTER_RULE } from "../../../lib/family-rules.ts";
 import { familyOf } from "../../../lib/model-registry.ts";
 import { loadCredentialFile } from "../../../lib/swarm/credential-file.ts";
 import { defaultCredentialPath } from "../../credentials-init.ts";
@@ -270,7 +270,7 @@ export function decide(obs: Observation, asked: number): { problems: string[]; f
     ...s.takes.filter((t) => isAnalyst.has(t.handle)).map((t) => (typeof t.usage?.model === "string" ? t.usage.model : null)),
     ...s.judgements.filter((j) => j.onTime && isJudge.has(j.handle)).map((j) => j.model),
   ]));
-  const familyBreaks: string[] = rules === SINGLE_MODEL_ROSTER ? [] : problems;
+  const familyBreaks: string[] = rules === SINGLE_ROSTER_RULE ? [] : problems;
 
   sessions.forEach((s, i) => {
     const at = `${s.id} (${s.date})`;

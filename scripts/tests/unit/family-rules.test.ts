@@ -3,8 +3,8 @@
 // house-seats-check.test.ts. Constructed test data: no key or member below is real.
 import { afterEach, describe, expect, test } from "bun:test";
 import { PINNED_JUDGE_MODEL } from "../../../backend/src/swarm/judge-model-policy.ts";
-import { familyRules, ROSTER_MODEL } from "../../lib/family-rules.ts";
-import { DEFAULT_AGENT_MODEL, houseSeatModelProblem } from "../../lib/model-registry.ts";
+import { familyRules } from "../../lib/family-rules.ts";
+import { DEFAULT_AGENT_MODEL, HOUSE_ROSTER_MODEL, houseSeatModelProblem } from "../../lib/model-registry.ts";
 import { renderParticipantServices } from "../../lib/participant-compose.ts";
 import type { CredentialEntry, CredentialFile } from "../../lib/swarm/credential-file.ts";
 import { rosterEntries } from "../../lib/swarm/credential-file.ts";
@@ -31,7 +31,7 @@ afterEach(() => {
 
 describe("familyRules", () => {
   test("a roster whole on deepseek/v4-flash is a single-model roster, by selector or by recorded id", () => {
-    expect(ROSTER_MODEL).toBe(FLASH);
+    expect(HOUSE_ROSTER_MODEL).toBe(FLASH);
     expect(familyRules([FLASH, "deepseek-v4.1-flash", "opencode/deepseek-v4.1-flash", "deepseek"])).toBe("single-model-roster");
   });
   test("a Themis entry with no model runs that same model: the judge's pin and the shared default both name it", () => {
@@ -42,7 +42,7 @@ describe("familyRules", () => {
     expect(familyRules([])).toBe("applied");
   });
   test("the roster model passes every other seat rule: known, not keyless, verified for tool calling, with a cutoff", () => {
-    expect(houseSeatModelProblem(ROSTER_MODEL)).toBeNull();
+    expect(houseSeatModelProblem(HOUSE_ROSTER_MODEL)).toBeNull();
   });
 });
 

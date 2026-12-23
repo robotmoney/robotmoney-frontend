@@ -66,7 +66,7 @@ import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homeEnvFilePath, loadEnvFile } from "../lib/env-role.ts";
-import { type FamilyRules, familyRules, SINGLE_MODEL_ROSTER } from "../lib/family-rules.ts";
+import { type FamilyRules, familyRules, SINGLE_ROSTER_RULE } from "../lib/family-rules.ts";
 import { DEFAULT_AGENT_MODEL, familyOf, houseSeatModelProblem, resolveAgentModel } from "../lib/model-registry.ts";
 import { confirmTargetFlag, homeEnvTarget, requireConfirmTarget } from "../lib/privileged-env.ts";
 import { PRODUCTION_INSTANCE, type InstancePaths } from "../lib/smoke-state.ts";
@@ -188,7 +188,7 @@ export function seatFileProblems(
     const f = seatFamily(e.model);
     if (f !== null) family.set(handle, f);
   }
-  if (familyRules([...houseRows.map((r) => (kept[r.handle] ?? seats[r.handle])?.model), themisModel]) === SINGLE_MODEL_ROSTER) return out;
+  if (familyRules([...houseRows.map((r) => (kept[r.handle] ?? seats[r.handle])?.model), themisModel]) === SINGLE_ROSTER_RULE) return out;
   const perFamily = new Map<string, string[]>();
   for (const r of houseRows) {
     const f = family.get(r.handle);
