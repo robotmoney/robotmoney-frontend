@@ -996,11 +996,11 @@ async function attemptTake(
       let retried = false;
       let firstRefusal: string | undefined;
       if (!result.ok) {
-        // ONE retry carrying the refusal text. The first draft goes: a retry that
-        // left it would be read as the agent's answer.
+        // ONE retry carrying the refusal text, in an EMPTY workspace. A draft left there would be read as
+        // the agent's answer, and the first run's links stopped the second before its first model call (issue 1974).
         retried = true;
         firstRefusal = result.refusal!;
-        rmSync(join(workspace.path, "draft.json"), { force: true });
+        for (const name of readdirSync(workspace.path)) rmSync(join(workspace.path, name), { recursive: true, force: true });
         const second = await attempt(firstRefusal);
         usage = mergeUsage(usage, second.usage);
         if (second.oneShot.status !== "ok") {
