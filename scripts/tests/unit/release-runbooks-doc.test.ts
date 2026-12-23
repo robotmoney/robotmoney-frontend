@@ -16,6 +16,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { buildCredentialFile, parseSeatFile } from "../../release/credentials-init.ts";
+import { HOUSE_SEATS } from "../../release/version-checks/v0.14.0/house-roster.ts";
 import { readFileSync } from "node:fs";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -269,8 +270,24 @@ describe("the house seats run on one shared model key (issue 1974)", () => {
     const path = join(home, ".config", "robotmoney", "house-seats.json");
     mkdirSync(join(home, ".config", "robotmoney"), { recursive: true });
     const seat = { model: "deepseek/v4-flash", persona: "evenfold", dailyTokenCap: 1, takeTimeoutMs: 1 };
-    writeFileSync(path, JSON.stringify({ evenfold: seat }), { mode: 0o600 });
-    expect(pasted("readSeatFile", home)).toEqual({ code: 0, out: "1 seats\n", err: "" });
+    const good = Object.fromEntries(HOUSE_SEATS.map((s) => [s.handle, { ...seat, persona: s.handle }]));
+    const check = (file: Record<string, unknown>) => {
+      writeFileSync(path, JSON.stringify(file), { mode: 0o600 });
+      return pasted("readSeatFile", home);
+    };
+    expect(check(good)).toEqual({ code: 0, out: "12 seats\n", err: "" });
+    // Red: a model the registry no longer holds, a misspelled handle (never printed: it can be a pasted key), a missing seat.
+    const retired = ["claude", "retired-model"].join("/");
+    const bad = check({ ...good, evenfold: { ...seat, model: retired } });
+    expect(bad).toMatchObject({ code: 1, err: "" });
+    expect(bad.out).toStartWith("evenfold: model is not eligible (unknown, keyless or not tool-calling-verified)\n");
+    expect(bad.out).not.toContain(retired);
+    const { evenfold, ...others } = good;
+    const misspelled = check({ ...others, evenfoldd: evenfold });
+    expect(misspelled).toMatchObject({ code: 1, err: "" });
+    expect(misspelled.out).toStartWith("seat 12 (handle not shown): the seat file names a seat the database does not hold as a house seat\nevenfold: the seat file omits a seat the database holds\n");
+    expect(misspelled.out).not.toContain("evenfoldd");
+    expect(check({})).toMatchObject({ code: 1, err: "" });
     writeFileSync(path, JSON.stringify({ evenfold: { ...seat, dailyTokenCap: 0 } }), { mode: 0o600 });
     expect(pasted("readSeatFile", home)).toEqual({ code: 1, out: "seat file: evenfold: dailyTokenCap is not a positive integer\n", err: "" });
   });

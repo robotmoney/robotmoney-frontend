@@ -68,8 +68,8 @@ file the script reads and never copies.
    bun scripts/prod-init.ts rebind-members --instance <name> --confirm-target <host:port/database>
    ```
 
-   The rebind also sets the login keys of the four older seats again and gives each a new token. Before a production run,
-   read which seats the owner's approval covers ([D66](../decisions.md#d66) item 5).
+   The rebind also sets the login keys of the four older seats again and gives each a new token. The owner accepted
+   the login keys of the twelve new seats and of these four ([D66](../decisions.md#d66) item 5).
 
 5. Boot. Each seat's container gets its own entry and no database credential or Docker socket.
 
@@ -205,13 +205,19 @@ does not fit. The runner then cuts a late judge run to the time left, and a run 
 timeout when 1.5 times the largest measured judge run still fits. Otherwise raise `judging_duration_seconds` by migration
 before the cutover.
 
-**Where waits and memory kills show.** A seat that waits for a slot logs `waiting for a harness slot for <session>` in its own
-container's log. A run that lost its slot logs `the run lost its harness slot and was killed`. A run stopped by the 1.5 GB
+**Where waits and memory kills show.** An analyst that waits for a slot logs `waiting for a harness slot for <session>` in its own
+container's log. A waiting judge shows only in the `egress-proxy` container's log, as `"slot":"waiting"` with its member id. A run that lost its slot logs `the run lost its harness slot and was killed`. A run stopped by the 1.5 GB
 limit shows in the seat's log as a crashed run with no draft. The host's kernel log gives the cause:
 
 ```bash
 journalctl -k --since "<start of the run>" | grep -i "out of memory"
 ```
+
+**Where a refused model call shows.** The `egress-proxy` container logs one line per call. A line with `"egress":"refuse"` is
+the proxy's own refusal, and its `reason` says why. A line with `"egress":"allow"` says only that the proxy sent the call on.
+It does not hold the provider's answer. An `allow` line followed by `the agent harness exited 1:` with nothing after it in the
+seat's log can mean that the provider refused the call or could not be reached. The tool call command of section 4 prints the
+provider's HTTP status for the key.
 
 On production the same check, with `--origin <url>`, `--sessions 1` and no `--twin`, is a report after the cutover, not a
 gate. The release runbook's `notes` give the exact command.
@@ -219,16 +225,18 @@ gate. The release runbook's `notes` give the exact command.
 ## 4. Seat production
 
 Production needs its own seat file, with the measured caps and timeouts and no key. The house seats take the key production's
-existing entries carry. Make the three checks below before the migration (C05-migrate). After it, a wrong file or key stops a
-half-done release.
+existing entries carry. Make the three checks below after a green preflight and before the cutover run, in the release checkout
+on the production host. The cutover run migrates (C05-migrate) before it reads the file or the key, so a wrong one found later
+stops a half-done release.
 
-**The seat file.** It prints the number of seats, or each problem by handle and field:
+**The seat file.** It checks the file's form, that it names exactly the twelve house seats, and that each model is eligible. It
+prints the number of seats, or each problem by handle and field. A handle it does not know is given by its position:
 
 ```bash
-bun -e 'import { readSeatFile } from "./scripts/release/credentials-init.ts"; const r = readSeatFile(`${process.env.HOME}/.config/robotmoney/house-seats.json`); console.log("problems" in r ? r.problems.join("\n") : `${Object.keys(r.seats).length} seats`); process.exit("problems" in r ? 1 : 0)'
+bun -e 'import { readSeatFile, seatFileProblems } from "./scripts/release/credentials-init.ts"; import { HOUSE_SEATS } from "./scripts/release/version-checks/v0.14.0/house-roster.ts"; const r = readSeatFile(`${process.env.HOME}/.config/robotmoney/house-seats.json`); const problems = "problems" in r ? r.problems : seatFileProblems(HOUSE_SEATS.map((s) => ({ ...s, status: "active" })), r.seats); console.log(problems.length > 0 || "problems" in r ? problems.join("\n") : `${Object.keys(r.seats).length} seats`); process.exit(problems.length > 0 ? 1 : 0)'
 ```
 
-The answer must be `12 seats`. The credential step later compares the handles with the database.
+The answer must be `12 seats`. Fix a named model or handle first: lines about one model family can follow from it. The credential step later compares the handles with the database.
 
 **The key count.** Count the distinct model keys in the credential file. Run this from the
 repository root on the host. Like the credential step, it reads the path from the `RM_CREDENTIALS` line of `~/.env`, never

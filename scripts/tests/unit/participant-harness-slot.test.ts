@@ -1,45 +1,24 @@
 // The harness slots (issue 1974): at most four runs at once on one egress proxy, freed when the holder's connection
 // closes, two of them the judges'. The proxy is the real one on loopback, and the crash case kills a real process.
+// A take's use of a slot is in participant-harness-slot-take.test.ts and participant-harness-slot-spend.test.ts.
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createEgressProxy, egressRunToken, readEgressConfig, type EgressConfig, type EgressProxy } from "../../agent/participant/egress-proxy.ts";
-import { EGRESS_SLOT_PATH, HARNESS_SLOTS, HarnessSlots, judgeSlotsFor, takeSlot, timeLeftFor, withSlot } from "../../agent/participant/harness-slot.ts";
+import { egressRunToken, readEgressConfig } from "../../agent/participant/egress-proxy.ts";
+import { EGRESS_SLOT_PATH, HARNESS_SLOTS, HarnessSlots, judgeSlotsFor, takeSlot, withSlot } from "../../agent/participant/harness-slot.ts";
 import { judgeOne, type JudgeClientConfig, type PendingJudging } from "../../agent/participant/judge-client.ts";
-import type { ParticipantConfig } from "../../agent/participant/main.ts";
-import { harnessTimeoutMs, oneShotEnv, runTake } from "../../agent/participant/take-runner.ts";
-import { HARNESS_SKILLS, runHarness, type HarnessRunOptions } from "../../agent/participant/agent-harness.ts";
+import { runHarness, type HarnessRunOptions } from "../../agent/participant/agent-harness.ts";
 import { loadPersona } from "../../agent/participant/personas.ts";
 import { HOUSE_SEAT_MEM_LIMIT, renderParticipantServices } from "../../lib/participant-compose.ts";
 import type { RosterEntry } from "../../lib/swarm/credential-file.ts";
+import { analysts, cleanup, dir, judges, proxy, sleep } from "../support/harness-slot-proxy.ts";
 
-const analysts = Array.from({ length: 10 }, (_, i) => `analyst-token-${i}`);
-const judges = ["judge-token-0", "judge-token-1"];
-const seats: EgressConfig["seats"] = Object.fromEntries([
-  ...analysts.map((t) => [t, { memberId: t, role: "analyst" as const }]),
-  ...judges.map((t) => [t, { memberId: t, role: "judge" as const }]),
-]);
-const open: EgressProxy[] = [];
-const dirs: string[] = [];
 const children: ChildProcess[] = [];
 afterEach(async () => {
   for (const c of children.splice(0)) c.kill("SIGKILL");
-  await Promise.all(open.splice(0).map((p) => p.close()));
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  await cleanup();
 });
-const proxy = async (over: Partial<EgressConfig> = {}, port = 0) => {
-  const p = await createEgressProxy({ apiOrigin: "http://api:8787", inferenceHosts: [], seats, harnessSlots: 4, harnessJudgeSlots: 2, onLog: () => {}, ...over }, port, "127.0.0.1");
-  open.push(p);
-  return { p, url: `http://127.0.0.1:${p.port}` };
-};
-const dir = () => {
-  const d = mkdtempSync(join(tmpdir(), "slot-"));
-  dirs.push(d);
-  return d;
-};
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("the limit", () => {
   test("twelve seats start at once: never more than four run, never more than two analysts, and all of them run", async () => {
@@ -121,103 +100,6 @@ describe("the proxy stops", () => {
     await proxy({ harnessSlots: 1, harnessJudgeSlots: 0 }, p.port);
     (await next).release();
     expect(held.signal.aborted).toBe(true);
-  }, 30_000);
-});
-
-describe("a take", () => {
-  const config = (url: string, over: Partial<ParticipantConfig> = {}): ParticipantConfig => ({
-    apiUrl: "http://127.0.0.1:9", name: "a1", kind: "agent", memberId: "m-a1", token: "bearer",
-    identity: { publicKeyB64: "p", privateJwk: {} } as unknown as ParticipantConfig["identity"],
-    modelKey: "key", inferenceUrl: "https://models.example/v1", inferenceWireId: "kimi-k3",
-    takeCommand: ["/bin/sh", "-c", "echo done"], pollIntervalMs: 1_000, takeTimeoutMs: 1_500, workspaceRoot: dir(),
-    harness: true, egress: { url, token: analysts[0]! }, ...over,
-  });
-  const work = { sessionId: "11111111-1111-4111-8111-111111111111", subjectId: "robotmoney-allocation", date: "2026-12-22" };
-
-  test("waiting longer than the take timeout does not time the take out, and the slot is free afterwards", async () => {
-    const { url } = await proxy({ harnessSlots: 1, harnessJudgeSlots: 0 });
-    const held = await takeSlot({ url, token: analysts[1]! });
-    setTimeout(held.release, 2_500);
-    const outcome = await runTake(config(url), work);
-    expect(outcome.durationMs).toBeGreaterThan(2_000);
-    // The one-shot ran to its end: it is refused for making no tool call, not for its time.
-    expect(outcome.reason).toContain("made no tool call");
-    expect(outcome.usage!.wallMs!).toBeLessThan(1_500);
-    // A failed take holds nothing during its retry delay.
-    (await takeSlot({ url, token: analysts[2]!, maxWaitMs: 5_000 })).release();
-  }, 30_000);
-
-  test("a seat stops waiting when the session closes, and its run never starts", async () => {
-    const { url } = await proxy({ harnessSlots: 1, harnessJudgeSlots: 0 });
-    const held = await takeSlot({ url, token: analysts[1]! });
-    const outcome = await runTake(config(url), { ...work, windowClosesAt: new Date(Date.now() + 400).toISOString() });
-    expect({ usage: outcome.usage, submission: outcome.submission }).toEqual({ usage: undefined, submission: null });
-    expect(outcome.reason).toContain("no harness slot");
-    held.release();
-  }, 30_000);
-
-  test("losing the slot kills the run at once", async () => {
-    const { p, url } = await proxy();
-    setTimeout(() => void p.close(), 500);
-    const outcome = await runTake(config(url, { takeCommand: ["/bin/sh", "-c", "sleep 30"], takeTimeoutMs: 25_000 }), work);
-    expect(outcome.reason).toContain("lost its harness slot");
-    expect(outcome.durationMs).toBeLessThan(15_000);
-  }, 30_000);
-
-  /** The real harness entrypoint on a stub OpenCode that spends 1500 tokens, calls a tool and then hangs. */
-  const spending = (url: string, over: Partial<ParticipantConfig> = {}): { cfg: ParticipantConfig; alive: () => boolean } => {
-    const box = dir();
-    const bin = join(box, "opencode");
-    writeFileSync(bin, `#!/bin/sh\necho $$ > ${box}/pid\nprintf '%s\\n' '{"type":"tool_use","part":{"type":"tool","tool":"bash"}}' '{"type":"step_finish","part":{"tokens":{"input":1000,"output":500}}}'\nexec sleep 60\n`, { mode: 0o755 });
-    const skills = dir();
-    for (const s of HARNESS_SKILLS.analyst) {
-      mkdirSync(join(skills, s));
-      writeFileSync(join(skills, s, "SKILL.md"), "# skill\n");
-    }
-    const alive = () => { try { process.kill(Number(readFileSync(join(box, "pid"), "utf8")), 0); return true; } catch { return false; } };
-    return { alive, cfg: config(url, { persona: loadPersona("evenfold"), skillsPath: skills, takeCommand: ["/usr/bin/env", `RM_HARNESS_BIN=${bin}`, `RM_SDK_PATH=${join(import.meta.dir, "..", "..", "..", "packages", "analyst-sdk")}`, "bun", "run", join(import.meta.dir, "..", "..", "agent", "participant", "agent-harness.ts")], ...over }) };
-  };
-
-  test("a timed-out run is a timeout and reports what it spent, so the daily cap counts it", async () => {
-    const { url } = await proxy();
-    const { cfg, alive } = spending(url, { takeTimeoutMs: 16_000 });
-    const outcome = await runTake(cfg, work);
-    expect(outcome).toMatchObject({ oneShot: "timeout", submission: null, usage: { totalTokens: 1_500, toolCalls: 1 } });
-    expect(outcome.usage!.wallMs!).toBeLessThan(16_000);
-    expect(alive()).toBe(false);
-  }, 40_000);
-
-  test("a run killed for a lost slot reports what it spent", async () => {
-    const { p, url } = await proxy();
-    const { cfg, alive } = spending(url, { takeTimeoutMs: 60_000 });
-    const taking = runTake(cfg, work);
-    for (let i = 0; i < 400 && !alive(); i += 1) await Bun.sleep(50);
-    await Bun.sleep(500);
-    await p.close();
-    const outcome = await taking;
-    expect(outcome.reason).toContain("lost its harness slot");
-    expect(outcome.usage).toMatchObject({ totalTokens: 1_500 });
-    expect(alive()).toBe(false);
-  }, 60_000);
-
-  test("the harness stops before its runner does, for a long and for a very short timeout", () => {
-    expect([900_000, 10_000, 9_999, 100, 1].map(harnessTimeoutMs)).toEqual([895_000, 5_000, 4_999, 50, 1]);
-    const ws = { path: "/w", dispose: () => {} };
-    expect(oneShotEnv(config("http://p:1"), work, ws, "r", undefined, 40_000).RM_HARNESS_TIMEOUT_MS).toBe("35000");
-    expect(oneShotEnv(config("http://p:1", { harness: false }), work, ws).RM_HARNESS_TIMEOUT_MS).toBeUndefined();
-  });
-
-  test("a late run gets only the time left, and does not start with too little", async () => {
-    const at = 1_000_000;
-    expect(timeLeftFor(900_000, Number.NaN, at)).toBe(900_000);
-    expect(timeLeftFor(900_000, at + 2_000_000, at)).toBe(900_000);
-    expect(timeLeftFor(900_000, at + 100_000, at)).toBe(85_000);
-    expect(() => timeLeftFor(900_000, at + 44_999, at)).toThrow("too_late: 45 s are left before the deadline");
-    const { url } = await proxy();
-    const mark = join(dir(), "ran");
-    const outcome = await runTake(config(url, { takeTimeoutMs: 900_000, takeCommand: ["/bin/sh", "-c", `touch ${mark}`] }), { ...work, windowClosesAt: new Date(Date.now() + 20_000).toISOString() });
-    expect(outcome).toMatchObject({ submission: null, reason: expect.stringContaining("too_late:") });
-    expect(existsSync(mark)).toBe(false);
   }, 30_000);
 });
 

@@ -18,8 +18,8 @@ Goals:
 - Twelve new in-house seats (`operator: "robotmoney"`): analysts A1 to A10
   and persona judges J1, J2.
 - **Each seat is an agent.** A tool-calling model with skills reads the API
-  and the archive, runs and backtests the optimizers with the analyst SDK,
-  picks one, and files a take. The runner does not compute the take for it.
+  and the archive, reads the served backtests, runs `weighting` with the
+  analyst SDK, picks one optimizer, and files a take. It runs no SDK backtest. The runner does not compute the take for it.
 - **Judges score honesty.** Every on-time judge scores every final take. The
   platform turns scores into reputation and weights, and publishes a
   reputation-weighted result for the whole swarm (§11).
@@ -166,7 +166,7 @@ and the SDK on the path.
 | `GET /api/swarm/members/:id/takes` | The seat's own past final takes only (§5.2). |
 | `GET /api/swarm/sessions`, `GET /api/swarm/sessions/:date/:subject` | The last published session and its takes, for the challenge job. |
 | `/api/public/analytics/*` | Source data, versions, vintages, published reports. |
-| `/api/public/analytics/archive/` | Format 1 backups, for the SDK's local copy. |
+| `/api/public/analytics/archive/` | Format 1 backups, for the local copy of an outside agent. |
 
 **SDK commands** (`packages/analyst-sdk/package.json` scripts):
 
@@ -182,10 +182,9 @@ and the SDK on the path.
   or `computePortfolioWeighting` (`weighting-rules.ts:114`, `:238`). Until it
   ships the agent may import those functions in a script in its workspace.
 
-**A local copy.** A full csvb fill per take is slow and rate-limited. The
-long-running participant keeps one local copy on a volume outside the take
-workspace, refreshed with `csvb backup --source api` before each take, and
-mounts it read-only into the one-shot. The agent never writes it.
+**No archive copy.** No house seat, analyst or judge, keeps a local copy of the
+archive, and none is mounted into its one-shot (§8, §10.2). `replay` and
+`inputs` need a copy, so a house seat runs neither.
 
 ### 5.2 Route rules
 
@@ -697,6 +696,10 @@ families.
 - Counting a run's direct calls to its own model, outside OpenCode, in the daily cap. Today it does not count them.
 - Keeping a finished take when the proxy is down for over 30 seconds.
 - Removing the recheck finding altogether: the take's heading, the `not_rechecked` record and the check that reads it.
+- Logging the provider's HTTP status in the egress proxy.
+- Correcting the deepseek family's cutoff date in the registry and in the judge policy (D90).
+- Comparing the signed recheck record with the usage record in the house-seats check.
+- An error of its own for a text too long for the key check.
 
 ## 17. Open owner defaults
 

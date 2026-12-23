@@ -5865,10 +5865,10 @@ Carried into the release standing runbook as rule 7 by the v0.6.1 runbook pr
    the release sets those keys through the admin API, in the step
    `C09a-house-seats-rebind` on production.
 
-   **Open question for the owner.** The step rebinds every entry of
-   `credential.json`. So it also sets the login keys of the four older seats
-   (athena, noop-analyst, robot-money and Themis) again and gives each a new
-   token. The approval above does not cover those four.
+   **The four older seats.** The step rebinds every entry of
+   `credential.json`. So it also sets the login keys of athena, noop-analyst,
+   robot-money and Themis again and gives each a new token. Accepted by the
+   owner on 2026-12-23: "older seats keys can be replaced".
 
 **Why.** On 2026-10-09 an operator set the 24 h epoch duration on production by
 hand through the admin route at 16:55 UTC. The change was correct and still left
@@ -6814,7 +6814,7 @@ The stage load check (`Q34a-analytics-load`, `scripts/release/analytics-load-che
 
 **Rejected.** A historical committee replay. An as-of parameter on the session entry points. Backfilling `n_eff` into stored rows.
 
-**Amendment (one cutoff date per model family, 2026-12-22, issue 1974).** **Status:** proposed. Drafted by the agent, not decided by the owner. It changes item 3, whose accepted text above stays as the record. Where a provider's cutoff is not recorded, the value is the date the registry first verified the newest member of the model's family, a safe upper bound for every member. For the claude family that date is 2026-12-22, when `claude-sonnet-5-6` was verified. So a session dated before 2026-12-22 is refused for every claude model in the table, the older ones included. For every other family the date is 2026-07-28. The dates are `MODEL_CUTOFF_DATES` in `backend/src/swarm/judge-model-policy.ts`, equal to each family's `cutoff` in `scripts/lib/model-registry.ts`.
+**Amendment (one cutoff date per model family, 2026-12-22, issue 1974).** **Status:** proposed. Drafted by the agent, not decided by the owner. It changes item 3, whose accepted text above stays as the record. Where a provider's cutoff is not recorded, the value is the date the registry first verified the newest member of the model's family, a safe upper bound for every member. For the claude family that date is 2026-12-22, when `claude-sonnet-5-6` was verified. So a session dated before 2026-12-22 is refused for every claude model in the table, the older ones included. For every other family the date is 2026-07-28. The deepseek family is a known exception to this rule: `deepseek-v4.1-flash` entered the registry on 2026-10-05, in place of `deepseek-v4-flash`, and the family's date stays 2026-07-28. So a session dated from 2026-07-28 to 2026-10-04 is not refused for that model. The dates are `MODEL_CUTOFF_DATES` in `backend/src/swarm/judge-model-policy.ts`, equal to each family's `cutoff` in `scripts/lib/model-registry.ts`.
 
 
 ## D91 — Panel weights follow a fixed refresh calendar, never the run's last day (issue 1739; owner, 2026-11-23)
