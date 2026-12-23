@@ -50,7 +50,7 @@
 // A call may name only its seat's own model. So the proxy holds the request
 // body, within MODEL_BODY_MAX_BYTES, until it has ended, and sends its own
 // serialization of what it checked: a known set of fields, no query string,
-// and at most MODEL_BODY_MAX_TOKENS parts. The answer is streamed, a call is never
+// at most MODEL_BODY_MAX_TOKENS parts and MODEL_BODY_MAX_DEPTH levels. The answer is streamed, a call is never
 // retried, and it is cancelled when the caller goes.
 // The key is taken out of every answer, and no log line or error holds it.
 //
@@ -184,21 +184,30 @@ export const MODEL_BODY_MAX_BYTES = 16 * 1024 * 1024;
 export const MODEL_BODY_WAIT_MS = 60_000;
 /** The most `[`, `{` and `,` a model call's body may hold outside its strings: they bound what parsing it costs in memory. */
 export const MODEL_BODY_MAX_TOKENS = 200_000;
+/** The deepest a model call's body may nest, its outer object included: serializing a deeper one can hold up every seat. */
+export const MODEL_BODY_MAX_DEPTH = 200;
 /** The only top-level fields a model call may carry: those the pinned OpenCode and the one-shot runners send. */
 export const MODEL_BODY_FIELDS: ReadonlySet<string> = new Set([
   "model", "messages", "system", "max_tokens", "temperature", "reasoning_effort", "tools", "tool_choice", "stream", "stream_options", "thinking", "output_config",
 ]);
 
-/** PURE. Whether `body` holds more than `most` of `[`, `{` and `,` outside its strings. It reads each byte once and copies none. */
-function tooManyTokens(body: Buffer, most: number): boolean {
+/**
+ * PURE. Whether `body` holds more than `most` of `[`, `{` and `,`, or nests deeper than `deepest`, outside its strings. An
+ * extra closing bracket never takes the depth below zero. It reads each byte once and copies none.
+ */
+function tooCostlyToParse(body: Buffer, most: number, deepest: number): boolean {
   let count = 0;
+  let depth = 0;
   let quoted = false;
   for (let i = 0; i < body.length; i += 1) {
     const c = body[i]!;
     if (c === 0x22) quoted = !quoted;
     else if (quoted) {
       if (c === 0x5c) i += 1;
-    } else if ((c === 0x5b || c === 0x7b || c === 0x2c) && (count += 1) > most) return true;
+    } else if (c === 0x5b || c === 0x7b) {
+      if ((count += 1) > most || (depth += 1) > deepest) return true;
+    } else if (c === 0x5d || c === 0x7d) depth = Math.max(0, depth - 1);
+    else if (c === 0x2c && (count += 1) > most) return true;
   }
   return false;
 }
@@ -208,7 +217,7 @@ function tooManyTokens(body: Buffer, most: number): boolean {
  * name given twice reaches the provider once, with the value that was checked. No refusal quotes the body or a field name.
  */
 export function checkedModelBody(body: Buffer, model: string): { payload: Buffer } | { status: number; reason: string } {
-  if (tooManyTokens(body, MODEL_BODY_MAX_TOKENS)) return { status: 413, reason: "the model call's body has too many parts" };
+  if (tooCostlyToParse(body, MODEL_BODY_MAX_TOKENS, MODEL_BODY_MAX_DEPTH)) return { status: 413, reason: "the model call's body has too many parts or nests too deep" };
   let value: unknown;
   let text: string;
   try {

@@ -7,7 +7,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { askModel } from "../../agent/participant/author-take.ts";
-import { checkedModelBody, createEgressProxy, egressRunToken, MODEL_BODY_FIELDS, MODEL_BODY_MAX_BYTES, MODEL_BODY_MAX_TOKENS, readEgressConfig, type EgressConfig, type EgressProxy } from "../../agent/participant/egress-proxy.ts";
+import { checkedModelBody, createEgressProxy, egressRunToken, MODEL_BODY_FIELDS, MODEL_BODY_MAX_BYTES, MODEL_BODY_MAX_DEPTH, MODEL_BODY_MAX_TOKENS, readEgressConfig, type EgressConfig, type EgressProxy } from "../../agent/participant/egress-proxy.ts";
 import { runJudge } from "../../agent/participant/judge-runner.ts";
 import { takeSlot } from "../../agent/participant/harness-slot.ts";
 import { askKeyCheck, assertPublishable, EGRESS_HELD_KEY, EGRESS_KEY_CHECK_PATH, holdsKey, KeyCheckUnavailableError, KeyHeldError, loggable, publishedText, redactKeyStream } from "../../agent/participant/model-key.ts";
@@ -354,7 +354,7 @@ describe("a model call names only its seat's own model", () => {
     const p = await start(port);
     const head = `{"model":"${MODEL}","messages":`;
     const hostile = ["[", "[],"].map((part) => Buffer.from(head + part.repeat(Math.floor((FULL - head.length) / part.length))));
-    for (const body of hostile) expect(await call(p, CHAT, asRun(), { body })).toMatchObject({ status: 413, body: '{"error":"the model call\'s body has too many parts"}' });
+    for (const body of hostile) expect(await call(p, CHAT, asRun(), { body })).toMatchObject({ status: 413, body: '{"error":"the model call\'s body has too many parts or nests too deep"}' });
     expect(got).toHaveLength(0);
     // The head holds two parts, the array's own bracket is one, and each further item adds a comma.
     const exact = (parts: number) => `${head}[${Array.from({ length: parts - 2 }, () => "0").join(",")}]}`;
@@ -370,6 +370,28 @@ describe("a model call names only its seat's own model", () => {
     expect(got).toHaveLength(2);
     expect(got[1]!.body.equals(full)).toBe(true);
     expect(await allFree(p)).toBe(true);
+  }, 30_000);
+
+  test("a body that nests too deep is refused 413 before it is parsed; text in strings does not nest", async () => {
+    const { got, port } = await recorder();
+    const p = await start(port);
+    // The outer object is the first level.
+    const deep = (levels: number, open = "[", close = "]") => `{"model":"${MODEL}","messages":${open.repeat(levels - 1)}0${close.repeat(levels - 1)}}`;
+    const tooDeep = { status: 413, body: '{"error":"the model call\'s body has too many parts or nests too deep"}' };
+    for (const body of [deep(MODEL_BODY_MAX_DEPTH + 1), deep(MODEL_BODY_MAX_DEPTH + 1, '{"a":', "}")]) expect(await call(p, CHAT, asRun(), { body })).toMatchObject(tooDeep);
+    expect(got).toHaveLength(0);
+    const began = performance.now();
+    expect(await call(p, CHAT, asRun(), { body: deep(60_000) })).toMatchObject(tooDeep);
+    // Extra closing brackets hide no later nesting, and are no JSON on their own.
+    expect(await call(p, CHAT, asRun(), { body: `${"]".repeat(60_000)}${deep(60_000)}` })).toMatchObject(tooDeep);
+    expect((await call(p, CHAT, asRun(), { body: `${"]}".repeat(60_000)}${BODY}` })).status).toBe(400);
+    expect(performance.now() - began).toBeLessThan(2_000);
+    expect(got).toHaveLength(0);
+    // At the limit, twice side by side, and with brackets in a string, it passes.
+    const level = `${"[".repeat(MODEL_BODY_MAX_DEPTH - 2)}${"]".repeat(MODEL_BODY_MAX_DEPTH - 2)}`;
+    const passing = [deep(MODEL_BODY_MAX_DEPTH), deep(MODEL_BODY_MAX_DEPTH, '{"a":', "}"), `{"model":"${MODEL}","messages":[${level},${level}]}`, `{"model":"${MODEL}","messages":["${"[{".repeat(1_000)}"]}`];
+    for (const body of passing) expect((await call(p, CHAT, asRun(), { body })).status).toBe(200);
+    expect(got.map((g) => String(g.body))).toEqual(passing);
   }, 30_000);
 
   test("the provider gets one plain JSON body with its own length, whatever the caller said about it", async () => {
