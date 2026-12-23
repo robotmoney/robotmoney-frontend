@@ -15,7 +15,7 @@ web: release
 notes: |
   Cut. The values of this release:
     - tracking issue: 1976 (label release:v0.14.0)
-    - scope commit: d0c80aac2d77bc8860f4663ccd1a94db9e4b1706 on main; releases-0.14.x holds it
+    - scope commit: 62c3bb612cb0d149f80bb82b3b14a65dac95ead7 on main; releases-0.14.x holds it. Its scope is complete
     - QA branch: qa/0.14.x-2026-12-23-2 (rc.1). qa/0.14.x-2026-12-23 carried rc.0
     - checkout folder: /root/rm-0140 on production
     - web version: 0.8.0
@@ -162,6 +162,7 @@ scope:
   - {pr: 1975, what: "Every in-house seat runs on the host's one shared model key, held by the egress proxy", check: "Q18d-house-seats-credentials"}
   - {pr: 1903, what: "The docs, answers, metadata, contact points and links on the site describe the current product (RM-239)", check: "Q24c-site-check"}
   - {pr: 1978, what: "The site's swarm recommendation counts each view by the judges' scores, and a sealed view is not called missing", check: "Q24c-site-check"}
+  - {pr: 1972, what: "Each agent run has its own private workspace root and ends with no process of its user alive, a credential parse error names only the file, and the log gate keys an API error on its full path and code", check: "Q41-judge-stopped-submits"}
 template: kitchen-sink
 steps:
   # ── QA: stage only, as often as needed. Every step here runs on the stage target and

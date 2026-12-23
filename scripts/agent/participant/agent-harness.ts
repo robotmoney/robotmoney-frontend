@@ -319,6 +319,7 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
       if (!lines.some(endsToolStep) || !options.stopAfterStep(Date.now() - started, () => readHarnessEvents(stdout))) return;
       status = "stopped";
       killGroup(child.pid, "SIGKILL");
+      endRunUser(options.runAs);
     });
     child.stderr?.setEncoding("utf8").on("data", (c: string) => {
       if (stderr.length < 64 * 1024) stderr += c;
