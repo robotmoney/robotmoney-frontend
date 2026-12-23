@@ -145,7 +145,7 @@ beforeAll(async () => {
 afterAll(() => {
   for (const c of containers) docker(["rm", "-f", "-v", c]);
   for (const n of networks) docker(["network", "rm", n]);
-});
+}, TIMEOUT_MS);
 
 describe("a house seat inside its container", () => {
   test("the render puts the seat on the internal network only, and the proxy on both", () => {
