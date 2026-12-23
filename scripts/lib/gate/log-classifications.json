@@ -677,5 +677,12 @@
     "source": "-api-\\d+$",
     "class": "expected",
     "reason": "The api's boot sweep (backend/src/swarm/receipt-backfill.ts) wrote every missing consensus receipt: none was refused and none is left. The line is an error only by its word 'refused'. Seen on the v0.14.0 stage run 20261223T122425Z (Q28-log-verdict): 6 written. A sweep that refuses a session or leaves one stays unclassified and fails, and each refusal also logs its own line, which no rule matches."
+  },
+  {
+    "id": "external-house-judge-too-late",
+    "match": "^\\[judge:[^\\]]+\\] \\{\"kind\":\"refused\",\"sessionId\":\"[0-9a-f-]{36}\",\"reason\":\"runner\",\"detail\":\"the agent harness did not start: too_late: \\d+ s are left before the deadline, too few for a useful run",
+    "source": "participant-judge-",
+    "class": "external",
+    "reason": "A house judge had too little time before the judging deadline to file a judgement, so it started no run and spent nothing (scripts/agent/participant/harness-slot.ts timeLeftFor). It happens when the judge is seated or restarted near a deadline. When an earlier run of the same session failed, that run logs its own line, which stays unclassified and fails. Session grading is unchanged: an unjudged publish still fails the sessions check."
   }
 ]

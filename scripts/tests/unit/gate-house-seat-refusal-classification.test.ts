@@ -11,6 +11,7 @@ import { ROUTES } from "@robotmoney/contract";
 import type { HarnessRunResult } from "../../agent/participant/agent-harness.ts";
 import { runJudgeClient, type JudgeClientConfig, type PendingJudging } from "../../agent/participant/judge-client.ts";
 import { runParticipantLoop, type ParticipantConfig } from "../../agent/participant/main.ts";
+import { MIN_JUDGE_RUN_MS, timeLeftFor } from "../../agent/participant/harness-slot.ts";
 import { SpendCap } from "../../agent/participant/spend-cap.ts";
 import type { TakeOutcome } from "../../agent/participant/take-runner.ts";
 import { classify, inventory, inventoryVerdict, renderInventory, validateRules } from "../../lib/gate/log-inventory.ts";
@@ -142,6 +143,16 @@ describe("a house judge's answer refused before it is sent", () => {
       expect(failuresOf(lines, JUDGE)).toBe(0);
     });
   }
+
+  test("a judge with too little time left starts no run: classified. RED CONTROL: a harness that did not start for another reason fails", () => {
+    const late = (() => { try { timeLeftFor(780_000, 77_000, 0, MIN_JUDGE_RUN_MS); return ""; } catch (err) { return (err as Error).message; } })();
+    expect(late).toStartWith("too_late: 77 s are left");
+    const line = (why: string) => `[judge:ledgerlaw] ${JSON.stringify({ kind: "refused", sessionId: SESSION, reason: "runner", detail: `the agent harness did not start: ${why}` })}`;
+    expect(idsOf([line(late)], JUDGE)).toEqual(["external-house-judge-too-late"]);
+    expect(failuresOf([line(late)], JUDGE)).toBe(0);
+    expect(failuresOf([line("spawn opencode ENOENT")], JUDGE)).toBe(1);
+    expect(failuresOf([line(late), line(late).replace("did not start: too_late: 77 s are left before the deadline, too few for a useful run", "exited 1: the model's context ran over")], JUDGE)).toBe(1);
+  });
 
   test("RED CONTROL: another refusal, five failed attempts and another container fail", async () => {
     const lines = await judgeLines({ reads: true });
