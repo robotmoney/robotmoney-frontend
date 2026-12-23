@@ -33,7 +33,7 @@ import { containerEnv, containerLogs, dbQuery, projectContainers, serviceContain
 import { liveApiBase, resolveGateStack } from "./lib/gate/stack.ts";
 import {
   CHAIN_STATE_TABLES, LEDGER_GUARDS, evalApiLogs, evalBuyback, evalCadence, evalConnections, evalDisk, evalDiskGrowth, evalErrorLike, evalGecko, evalGrowth, evalGrants,
-  evalGuards, evalHealth, evalJudgeConfig, evalLedgerNoise, evalMigrations, evalOpenedAt, evalParity, evalPayloadsGone, evalProducerFailures, evalQuorum,
+  evalGuards, evalHealth, evalJudgeConfig, evalLedgerNoise, evalMigrations, evalOpenedAt, evalParity, evalPayloadsGone, evalProducerFailures, evalQuorum, quorumSql,
   evalRegimeDay, evalSessionsComplete, evalVintage, evalWebsite, evalWedged, evalWritableLayers, expandCronSlots, unreadable, verdict, type StandingCheck,
 } from "./lib/gate/standing.ts";
 
@@ -148,7 +148,7 @@ export async function runStandingChecks(io: StandingIo, o: StandingOpts): Promis
   // R8.h / R8.i / R8.j  sessions
   const active = attempt("R8.h", "quorum vs analysts", out, () => num(q("SELECT count(*)::int AS n FROM swarm_members WHERE status = 'active' AND role = 'member'")[0]?.n));
   if (active !== FAILED) {
-    const r = attempt("R8.h", "quorum vs analysts", out, () => q(`SELECT count(*)::int AS published, (count(*) FILTER (WHERE (swarm_recommendation->'quorum'->>'active')::int <> ${active}))::int AS bad_quorum FROM swarm_sessions WHERE state = 'published' AND published_at >= '${since}'::timestamptz`)[0]);
+    const r = attempt("R8.h", "quorum vs analysts", out, () => q(quorumSql(since, active))[0]);
     if (r !== FAILED) out.push(evalQuorum(r && { published: num(r.published), badQuorum: num(r.bad_quorum) }, active));
   }
   const comp = attempt("R8.i", "published sessions complete", out, () => q(`SELECT count(*)::int AS published, (count(*) FILTER (WHERE t < 1))::int AS no_takes, (count(*) FILTER (WHERE j < 1))::int AS no_judgement, (count(*) FILTER (WHERE c < 1 AND NOT held))::int AS no_receipt, (count(*) FILTER (WHERE held))::int AS held
