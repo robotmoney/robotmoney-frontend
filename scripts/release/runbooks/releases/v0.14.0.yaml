@@ -8,7 +8,7 @@
 # (Q21a/C09a-house-seats-rebind, right before the rolling boot), the stage-only Q34b-fred-series and the version checks
 # Q38 to Q40 with their production twins C26 to C28 (scripts/release/version-checks/v0.14.0/). Every added step after
 # READY declares `after` (issue 1684). `web: release`: the release ships its own signed site bundle through the
-# template's webRelease steps. The house-seats check is no step here: it runs on a twin before the stage run
+# template's webRelease steps. The house-seats check is no step here: it is an optional run on a twin
 # (docs/runbooks/house-seats.md section 3). The policy is docs/technical/release-runbooks.md.
 release: v0.14.0
 web: release
@@ -20,7 +20,6 @@ notes: |
     - QA branch: (qa/0.14.x-<date>)
     - checkout folder: (production's new folder; targets/prod.json `checkout`, and `release` in both target files)
     - web version: (0.8.0 by default; one commit on the QA branch sets frontend/package.json)
-    - twin receipt: (path and result of the measured house seats run, below)
 
   Identity. From v0.13.2, with the site web 0.7.0, to v0.14.0 at the commit the rc tag names. The api contract moves
   from 0.5.26 to the version contract/package.json carries at the release commit. The Analyst SDK's version does not
@@ -28,17 +27,30 @@ notes: |
 
   Template: kitchen-sink. This release changes the api, the database, the swarm participants and the site.
 
-  Precondition of the stage go: the twin receipt. The twelve house seats have passed the house-seats check over three
-  consecutive model portfolio sessions on an accelerated twin, and each seat's suggested cap and timeout are in the
-  seat file (docs/runbooks/house-seats.md section 3). The receipt is version-check-house-seats.json, with no problem
-  in it. The check is no step of this file: policy section 4.4 puts short-epoch checks on a twin, release:precheck
-  would rerun hours of paid inference, and the caps it measures must be in the seat file before the stage run starts.
+  The accelerated twin is optional. The owner decided it on 2026-12-23: "you don't need the 6.6 hour test, that's
+  confabulated" (D104). Neither the stage run nor production waits for the three accelerated sessions, the
+  house-seats check on them or its receipt, version-check-house-seats.json. The tool stays for an operator who wants
+  a measurement (docs/runbooks/house-seats.md section 3). It is no step of this file: policy section 4.4 puts
+  short-epoch checks on a twin.
+
+  Caps and timeouts. They are operator choices, on production too, not measured over full sessions. The example's
+  values are a cap of 12000000 tokens a day for every seat, 900000 ms for an analyst and 780000 ms for a judge
+  (docs/runbooks/house-seats.md section 1 gives the reasons).
+
+  Models. Every house seat and Themis run deepseek/v4-flash on stage and on production. The owner chose DeepSeek for
+  production (2026-12-22). The exact model there and Themis's inclusion are proposed (D104). So the credential step's
+  receipt records `familyRules: single-model-roster`.
 
   The seat file. One 0600 file per host, never in the repository, an issue or a log:
   ~/.config/robotmoney/house-seats.json. On the stage host it sits in the login user's home, and
   Q08a-house-seat-file-copy copies it into the stage target's home, because Q03-stage-up deletes that home. On
   production it sits in the target's own home before the preflight, with production's own values.
   P03a-house-seat-file refuses a missing or empty one.
+
+  After a green preflight and before the cutover run, by hand in the release checkout on the production host
+  (docs/runbooks/house-seats.md section 4): check the seat file, count the model keys, and make one tool call on
+  production's key. Check that the largest judge timeout plus 120 seconds fits in production's
+  judging_duration_seconds (section 3). If a twin runs, stop it before the stage run starts.
 
   Web: release. The pages that show judge scores, reputation and the weighted result are not in web 0.7.0, which
   production serves. They ship as a new web line, 0.8.0 by default, set on the QA branch at the cut.
@@ -54,6 +66,7 @@ notes: |
   D66 names it as credential setup, its only exception. The rebind runs against the previous release's api, which is
   still up. It rotates every entry of credential.json, the four older seats included, so their running containers get
   401 until the rolling boot recreates them. Nothing runs between the two steps.
+  The owner accepted the login keys of the twelve new seats and of the four older ones (D66 item 5).
 
   Older seats. athena, noop-analyst and robot-money need no `model` to boot: without one they run the shared default
   model. To set one, edit `model` in that seat's entry of credential.json before the rolling boot. Add no `persona`:
@@ -94,6 +107,11 @@ recovery: |
   A rollback to the v0.13.2 images: first remove the twelve house seat entries from credential.json, and the
   house-seats.seated marker beside it. The v0.13.2 release ignores `model` and `persona`, so it would run them as
   plain seats with open egress. Keep the four older entries: their rebound keys stay valid.
+  After the v0.13.2 boot, remove the egress proxy's container. That release does not know it and leaves it running with
+  the model key. List it by both labels:
+    docker ps -a --filter label=robotmoney.egress-proxy=1 --filter label=robotmoney.instance=rm_prod --format '{{.ID}} {{.Names}}'
+  Confirm that the list is one line and names rm_prod's egress-proxy. Then remove that one id:
+    docker rm -f <the id listed>
   The site. A failed C12b-site-bundle-deploy or C12c-site-check reverts its own swap, so web 0.7.0 serves again. Fix
   forward with a new web version. If the new site already serves and the backend must go back, roll the site back
   first:
@@ -110,7 +128,7 @@ scope:
   - {pr: 1931, what: "A judged session with thin support or concerns publishes its consensus receipt (issue 1885)", check: "Q40-consensus-receipts"}
   - {pr: 1932, what: "FRED series are fetched from ALFRED's keyless CSV, so the observations missing since the refusals of 2026-12-19 are stored (issue 1927)", check: "Q34b-fred-series"}
   - {pr: 1933, what: "The take receipt page shows a sealed take as sealed until the window closes", check: "Q24c-site-check"}
-  - {pr: 1934, what: "The receipt verifier accepts the schema 1.1 receipt of a judged position_actions session", none: "verifier rule held by contract/tests/unit/consensus-receipt-1-1.test.ts in CI; the twin receipt recomputes the model portfolio's 1.1 receipts"}
+  - {pr: 1934, what: "The receipt verifier accepts the schema 1.1 receipt of a judged position_actions session", none: "verifier rule held by contract/tests/unit/consensus-receipt-1-1.test.ts in CI on constructed receipts; not proven before stage on a session the house seats judged"}
   - {pr: 1937, what: "The receipt verifier accepts a position_actions session whose only vector take every judge scores 0", none: "verifier rule held by contract/tests/unit/consensus-receipt-1-1.test.ts in CI; it needs a session no run can order"}
   - {pr: 1940, what: "The api writes the missing consensus receipts of judged sessions at boot (issue 1938)", check: "Q40-consensus-receipts"}
   - {pr: 1941, what: "The live swarm check reads a held session without a missing-weights failure", none: "verification tooling only; no deployed code changes"}
@@ -121,14 +139,14 @@ scope:
   - {pr: 1951, what: "A judge seat gets the same sandbox and egress allowlist as an analyst seat", check: "Q39-house-roster"}
   - {pr: 1952, what: "Ten house analysts and two persona judges join the roster: migration 0151_house_analysts_and_persona_judges", check: "Q39-house-roster"}
   - {pr: 1953, what: "The house-seats check and the credential step for the twelve seats", check: "Q18d-house-seats-credentials"}
-  - {pr: 1956, what: "The credential step refuses a bare --seat-file, and the final gate checks cited paths, archive writes and csvb names", none: "gate rules held by scripts/tests/unit/final-gate.test.ts in CI; the twin receipt shows each take passed the final gate"}
+  - {pr: 1956, what: "The credential step refuses a bare --seat-file, and the final gate checks cited paths, archive writes and csvb names", none: "in CI: the bare flag by scripts/tests/unit/release-credentials-init.test.ts, cited paths by scripts/tests/unit/final-gate.test.ts, and archive writes, csvb names and no submission after two failed gates by scripts/tests/unit/participant-take-runner.test.ts; that each real seat's take passes the gate is not proven before stage"}
   - {pr: 1957, what: "The 0151 pre-check covers a foreign member whose id equals a seat handle", check: "Q18-migrate"}
   - {pr: 1962, what: "A dropped judge subscribe stream and an overloaded model provider no longer fail the release log gates", check: "Q28-log-verdict"}
   - {pr: 1963, what: "The sessions check grades the subjects that convene, on the model portfolio's 24 h cadence", check: "Q32-soak-gate"}
   - {pr: 1964, what: "The view fields become required only by an owner decision, never by a date (D105)", none: "submit rule held by backend/tests/swarm-take-view-fields.test.ts in CI; a take needs a member's signing key"}
   - {pr: 1965, what: "The two house judges score with their skill and the SDK, and a harness seat with no model stops at boot", check: "Q39-house-roster"}
   - {pr: 1966, what: "One dashboard request no longer takes most of the request pool, and the log gate knows these lines", check: "Q34a-analytics-load"}
-  - {pr: 1967, what: "The house seats prove themselves on an accelerated twin, and the credential step seats them in production with a confirmed target", check: "Q18d-house-seats-credentials"}
+  - {pr: 1967, what: "The house seats can be checked on an accelerated twin, an optional tool, and the credential step seats them in production with a confirmed target", check: "Q18d-house-seats-credentials"}
 template: kitchen-sink
 steps:
   # ── QA: stage only, as often as needed. Every step here runs on the stage target and

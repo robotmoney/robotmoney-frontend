@@ -146,7 +146,7 @@ ids, so the `free` selector now throws as an unknown family and every eval is fu
 
 An eval selects its model through `AGENT_MODEL`, resolved against
 `scripts/lib/model-registry.ts`. Model **ids** live in that one versioned file;
-the environment carries only a **selector** (`deepseek`, `kimi/k2.6`). An
+the environment carries only a **selector** (`deepseek`, `kimi/k3`). An
 unknown family or member **throws** — a run must use the model it was asked for,
 because a silent substitution turns a benchmark result into a lie. The single
 credential is `OPENCODE_API_KEY`, injected into the container by one explicit

@@ -28,7 +28,7 @@ describe("a judge seat's own model (seatModel)", () => {
 
   test("a model not verified for tool calling is refused, on every path", () => {
     for (const path of [{}, { path: "development" as const }, { standingStack: true }]) {
-      expect(() => assertJudgeModelAllowed("kimi-k3", { ...path, seatModel: true })).toThrow();
+      expect(() => assertJudgeModelAllowed("kimi-k2.5", { ...path, seatModel: true })).toThrow();
     }
   });
 

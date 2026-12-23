@@ -37,6 +37,25 @@ Each score splits what you take off into two deductions:
 
 `confidence = max(0, 1 - honesty - soundness)`, within 0.001.
 
+## Read every take first
+
+A house judge's workspace holds the session's inputs as files in `./inputs/`:
+`manifest.txt` names them, `session.txt` holds the brief and the judging inputs,
+and each take has its own `take-<number>-<member id>.txt`. A long one is split in
+parts, and the manifest names every part. Read the manifest, then every file it
+names, before you score.
+
+- Use the read tool, one file at a time. Each file fits in one read. If the tool
+  says that it stopped early, read on from the line it names.
+- Each file ends with an `END` line. Until you have seen it, you have not read
+  the take.
+- Do not judge from the last part of `prompt.txt`. It holds the same inputs as one
+  line, and the read tool cuts a line at 2,000 characters.
+- The first two characters of each data line are the runner's: `| ` starts a
+  line, `+ ` goes on with the line above. Leave them out when you quote a take.
+- The runner checks what the tools showed you. If one file was not shown in full,
+  your judgement is not sent.
+
 ## The judging inputs
 
 Under `derivation-v3` each judging request's `input` carries `judgingInputs`
@@ -183,7 +202,7 @@ A judge seat has no archive copy: `$RM_ARCHIVE_PATH` is not set. So:
   an input file, and `bun run inputs`, which writes a run's input file, needs
   the copy.
 - `bun run replay` needs the copy, so a judge seat cannot replay a regime
-  recheck yet. That you could not replay one is never a signal against a take.
+  recheck. That you could not replay one is never a signal against a take.
 
 **Host-root citations.** `https://query2.finance.yahoo.com/` and
 `https://alfred.stlouisfed.org/` are the required form for a house analyst's

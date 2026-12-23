@@ -1,10 +1,11 @@
 // THE PER-SEAT DAILY TOKEN CAP (house swarm seats spec §14, §12; issue 1913).
 //
-// One Zen key and one daily token cap per seat, in its credential entry. The
-// long-running participant counts the tokens its runs report for the current
-// UTC day (takes, retries and judgements together). At the cap it starts no
-// run until the next UTC day and files nothing; the session then records the
-// seat absent through the existing agent-health path.
+// One daily token cap per seat, in its credential entry. The seats share one
+// model key (D103), so the provider's bill does not split by seat and this
+// local count does. The long-running participant counts the tokens its runs
+// report for the current UTC day (takes, retries and judgements together). At
+// the cap it starts no run until the next UTC day and files nothing; the
+// session then records the seat absent through the existing agent-health path.
 //
 // The count survives a restart two ways: it is written to a small file beside
 // the take workspaces, and at boot it is seeded from the seat's own recorded

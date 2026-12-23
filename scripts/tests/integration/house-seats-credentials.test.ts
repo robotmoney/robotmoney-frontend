@@ -16,13 +16,17 @@ import { buildCredentialFile, HOUSE_SEATS_MARKER, REHEARSAL_CREDENTIAL_FILE, UNB
 import { recordStack, repoRoot, seatHouseMembers, startRemoteDb, type Operator, type RemoteDb } from "./remote-db-harness.ts";
 
 const TWIN = "house_seats_twin";
+/** The process environment's key: a twin runs on it, and a host with a credential file ignores it. */
 const SHARED_KEY = "fake-shared-model-key";
+/** The key the host's own file already carries. */
+const HOST_KEY = "fake-host-model-key";
+const OLD_SEAT_KEY = "fake-old-seat-file-key";
 const ANALYSTS = ["evenfold", "steadyhand", "ballast", "emberline", "stillwater", "curvewright", "hardcap", "ironoak", "dripfeed", "blazewick"];
 const HOUSE = [...ANALYSTS, "ledgerlaw", "touchstone"];
-const MODELS = ["deepseek/v4-flash", "kimi/k2.7-code", "claude/sonnet-5"];
+const MODELS = ["deepseek/v4-flash", "kimi/k3", "claude/sonnet-5-6"];
 // Themis runs deepseek, so the persona judges run claude and kimi. Each seat's settings are its own.
 const SEATS: SeatFile = Object.fromEntries(HOUSE.map((h, i) => [h, {
-  modelKey: `fake-zen-key-${h}`, model: MODELS[h === "ledgerlaw" ? 2 : h === "touchstone" ? 1 : i < 4 ? 0 : i < 8 ? 1 : 2]!, persona: h, dailyTokenCap: 12_000_000 + i, takeTimeoutMs: 900_000 + i,
+  model: MODELS[h === "ledgerlaw" ? 2 : h === "touchstone" ? 1 : i < 4 ? 0 : i < 8 ? 1 : 2]!, persona: h, dailyTokenCap: 12_000_000 + i, takeTimeoutMs: 900_000 + i,
 }]));
 
 let db: RemoteDb;
@@ -51,7 +55,7 @@ beforeAll(async () => {
   seatFile = join(op.home, "house-seats.json");
   writeFileSync(seatFile, JSON.stringify(SEATS), { mode: 0o600 });
   // The file the host already holds: the four, each with a real-looking bearer.
-  const four = buildCredentialFile({ athena: "m-athena", "noop-analyst": "m-noop-analyst", "robot-money": "m-robot-money", themis: "m-themis" }, "fake-host-model-key");
+  const four = buildCredentialFile({ athena: "m-athena", "noop-analyst": "m-noop-analyst", "robot-money": "m-robot-money", themis: "m-themis" }, HOST_KEY);
   for (const [h, e] of [...Object.entries(four.agents), ...Object.entries(four.judges)]) e.bearer = `fake-host-bearer-${h}`;
   fourText = JSON.stringify(four);
 }, 300_000);
@@ -79,8 +83,7 @@ async function init(args: readonly string[], env: Record<string, string> = {}) {
   const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   const receipts = readdirSync(receiptDir).map((f) => readFileSync(join(receiptDir, f), "utf8")).join("\n");
   const files = [credentialPath, join(twinDir, REHEARSAL_CREDENTIAL_FILE)].filter((f) => existsSync(f)).flatMap((f) => secretsOf(loadCredentialFile(f)));
-  const secrets = [...Object.values(db.passwords), SHARED_KEY, ...Object.values(SEATS).map((s) => s.modelKey), ...files];
-  expect(secrets.length).toBeGreaterThan(16);
+  const secrets = [...Object.values(db.passwords), SHARED_KEY, HOST_KEY, OLD_SEAT_KEY, ...files];
   for (const s of secrets) expect(`${out}${err}${receipts}`.includes(s), "a secret in the output or the receipt").toBe(false);
   return { code, screen: out + err, receipts };
 }
@@ -99,7 +102,7 @@ describe("--twin", () => {
     const seated = rosterEntries(file).map((e) => `${e.credential.memberId} ${e.name} ${e.kind === "judge" ? "judge" : "member"}`).sort();
     expect(seated).toEqual(db.superuser("SELECT id || ' ' || handle || ' ' || role FROM swarm_members WHERE status = 'active'", "twin").split("\n").sort());
     expect(seated).toHaveLength(17);
-    for (const h of HOUSE) expect((file.agents[h] ?? file.judges[h])!, h).toMatchObject({ ...SEATS[h]! });
+    for (const h of HOUSE) expect((file.agents[h] ?? file.judges[h])!, h).toMatchObject({ ...SEATS[h]!, modelKey: SHARED_KEY });
     for (const h of ["athena", "noop-analyst", "robot-money", "outside-twin", "themis"]) {
       const e = (file.agents[h] ?? file.judges[h])!;
       expect(e.modelKey, h).toBe(SHARED_KEY);
@@ -108,7 +111,7 @@ describe("--twin", () => {
     }
   }, 120_000);
 
-  test("rendered with a spoof generation, each house seat keeps its own settings and takes the spoofed key and bearer", async () => {
+  test("rendered with a spoof generation, each house seat keeps the shared model key and its own settings, and takes the spoofed identity and bearer", async () => {
     expect((await init(twinArgs())).code).toBe(0);
     const path = join(twinDir, REHEARSAL_CREDENTIAL_FILE);
     const file = loadCredentialFile(path);
@@ -125,7 +128,10 @@ describe("--twin", () => {
     for (const h of HOUSE) {
       const env = envOf(h);
       const s = SEATS[h]!;
-      expect(env, h).toMatchObject({ [INFERENCE_KEY_ENV]: s.modelKey, AGENT_MODEL: s.model, RM_PERSONA: s.persona, RM_DAILY_TOKEN_CAP: String(s.dailyTokenCap), RM_TAKE_TIMEOUT_MS: String(s.takeTimeoutMs) });
+      expect(env, h).toMatchObject({ AGENT_MODEL: s.model, RM_PERSONA: s.persona, RM_DAILY_TOKEN_CAP: String(s.dailyTokenCap), RM_TAKE_TIMEOUT_MS: String(s.takeTimeoutMs) });
+      // The egress proxy holds a house seat's key; its own container holds none (issue 1974).
+      expect(INFERENCE_KEY_ENV in env, h).toBe(false);
+      expect(JSON.stringify(env), h).not.toContain(SHARED_KEY);
       const spoofed = Object.values(generation.members).find((m) => m.name === h)!;
       expect(env.RM_MEMBER_TOKEN, h).toBe(spoofed.bearer);
       expect(JSON.parse(env.RM_MEMBER_IDENTITY!), h).toEqual(JSON.parse(JSON.stringify(spoofed.identity)));
@@ -189,7 +195,12 @@ describe("against a database enrolled production", () => {
     const before = JSON.parse(fourText) as CredentialFile;
     for (const ns of ["agents", "judges"] as const) for (const [h, e] of Object.entries(before[ns])) expect(after[ns][h], h).toEqual(e);
     expect(rosterEntries(after).map((e) => e.name).sort()).toEqual([...Object.keys(before.agents), "themis", ...HOUSE].sort());
-    for (const h of HOUSE) expect((after.agents[h] ?? after.judges[h])!, h).toMatchObject({ ...SEATS[h]! });
+    // Each new entry carries the file's own key, not the different one in the process environment.
+    for (const h of HOUSE) expect((after.agents[h] ?? after.judges[h])!, h).toMatchObject({ ...SEATS[h]!, modelKey: HOST_KEY });
+    const entries = rosterEntries(after).map((e) => e.credential);
+    expect(entries.map((e) => e.modelKey)).toEqual(Array(16).fill(HOST_KEY));
+    expect(new Set(entries.map((e) => e.publicKeyB64)).size).toBe(16);
+    expect(new Set(entries.map((e) => e.bearer)).size).toBe(16);
     expect(statSync(credentialPath).mode & 0o777).toBe(0o600);
     const first = hostFiles();
     expect(first.env).toBe(env);
@@ -197,6 +208,58 @@ describe("against a database enrolled production", () => {
     const again = await run(args, PROD);
     expect(again.code, again.screen).toBe(0);
     expect(hostFiles()).toEqual(first);
+  }, 120_000);
+
+  test("a different OPENCODE_API_KEY line in ~/.env changes nothing: the file's own key still seats the twelve", async () => {
+    const env = readFileSync(homeEnvPath(), "utf8");
+    writeFileSync(homeEnvPath(), `${env}OPENCODE_API_KEY=${OLD_SEAT_KEY}\n`);
+    try {
+      const r = await run(["--instance", "rm_prod", "--confirm-target", target()], PROD);
+      expect(r.code, r.screen).toBe(0);
+      expect(rosterEntries(loadCredentialFile(credentialPath)).map((e) => e.credential.modelKey)).toEqual(Array(16).fill(HOST_KEY));
+    } finally {
+      writeFileSync(homeEnvPath(), env);
+    }
+  }, 120_000);
+
+  test("red: entries that disagree on the model key, and an old seat file with modelKey, each refuse by name and leave the host files", async () => {
+    const args = ["--instance", "rm_prod", "--confirm-target", target()];
+    const split = JSON.parse(fourText) as CredentialFile;
+    split.judges.themis!.modelKey = "fake-second-host-key";
+    writeFileSync(credentialPath, JSON.stringify(split), { mode: 0o600 });
+    const before = hostFiles();
+    const r = await run(args, PROD);
+    expect(r.code).toBe(1);
+    expect(r.screen).toContain("[athena, noop-analyst, robot-money] [themis]");
+    expect(hostFiles()).toEqual(before);
+
+    writeFileSync(credentialPath, fourText, { mode: 0o600 });
+    const whole = hostFiles();
+    const old = join(op.home, "old-seats.json");
+    writeFileSync(old, JSON.stringify({ ...SEATS, evenfold: { ...SEATS.evenfold!, modelKey: OLD_SEAT_KEY } }), { mode: 0o600 });
+    const o = await init(["--seat-file", old, ...args], PROD);
+    expect(o.code).toBe(1);
+    expect(o.screen).toContain("evenfold: modelKey is not a seat field");
+    expect(hostFiles()).toEqual(whole);
+    // Control: the same file with one key, and the seat file without the field, seats the twelve.
+    expect((await run(args, PROD)).code).toBe(0);
+  }, 120_000);
+
+  test("red: a key pasted as a memberId or an entry name is in neither the output nor the refusal's receipt (issue 1974)", async () => {
+    const fakeKey = ["sk", "fake", "pasted", "1974"].join("-");
+    const four = JSON.parse(fourText) as CredentialFile;
+    const spare = loadCredentialFile(credentialPath).agents.athena!;
+    for (const [file, why] of [
+      [{ ...four, judges: { themis: { ...four.judges.themis!, memberId: fakeKey } } }, "judges.themis names another member"],
+      [{ agents: { "robot-money": four.agents["robot-money"]!, "noop-analyst": four.agents["noop-analyst"]!, [fakeKey]: spare }, judges: four.judges }, "entry 3 (name not shown)"],
+    ] as const) {
+      writeFileSync(credentialPath, JSON.stringify(file), { mode: 0o600 });
+      const r = await run(["--instance", "rm_prod", "--confirm-target", target()], PROD);
+      expect(r.code).toBe(1);
+      expect(r.screen).toContain(why);
+      expect(r.receipts).toContain(why);
+      expect((r.screen + r.receipts).includes(fakeKey), "the pasted key in the output or the receipt").toBe(false);
+    }
   }, 120_000);
 
   test("red: no credential file, and production signals that disagree, refuse even with the exact target", async () => {
@@ -216,6 +279,33 @@ describe("against a database enrolled production", () => {
     expect(r.code).toBe(1);
     expect(r.screen).toContain("only adds entries to an existing credential file");
     expect(hostFiles()).toEqual({ ...before, credential: null });
+  }, 120_000);
+
+  test("a seat file whole on deepseek/v4-flash is seated on production, on stage and with RM_ENV unset, the receipt names the rule, and one other model is refused", async () => {
+    const all = Object.fromEntries(Object.entries(SEATS).map(([h, s]) => [h, { ...s, model: "deepseek/v4-flash" }]));
+    const one = join(op.home, "one-model.json");
+    const mixed = join(op.home, "one-model-but-one.json");
+    writeFileSync(one, JSON.stringify(all), { mode: 0o600 });
+    writeFileSync(mixed, JSON.stringify(Object.fromEntries(Object.entries(all).map(([h, s], i) => [h, i === 0 ? { ...s, model: "kimi/k3" } : s]))), { mode: 0o600 });
+    const before = hostFiles();
+    const prod = await init(["--seat-file", mixed, "--instance", "rm_prod", "--confirm-target", target()], PROD);
+    expect(prod.code).toBe(1);
+    expect(prod.screen).toContain("analysts run on one family");
+    expect(JSON.parse(prod.receipts)).not.toHaveProperty("familyRules");
+    expect(hostFiles()).toEqual(before);
+    const seated = await init(["--seat-file", one, "--instance", "rm_prod", "--confirm-target", target()], PROD);
+    expect(seated.code, seated.screen).toBe(0);
+    expect(JSON.parse(seated.receipts).familyRules).toBe("single-model-roster");
+    db.setIdentity("rehearsal");
+    try {
+      for (const env of [{}, { RM_ENV: "stage" }] as Record<string, string>[]) {
+        const r = await init(["--seat-file", one, "--instance", "stage_target"], env);
+        expect(r.code, r.screen).toBe(0);
+        expect(JSON.parse(r.receipts).familyRules).toBe("single-model-roster");
+      }
+    } finally {
+      db.setIdentity("production");
+    }
   }, 120_000);
 
   test("a database enrolled rehearsal needs no confirmation, and one that is given must match", async () => {

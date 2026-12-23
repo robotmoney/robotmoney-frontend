@@ -34,6 +34,27 @@ export const AGENT_MODEL_ENV = "AGENT_MODEL";
 /** How the opencode CLI namespaces every OpenCode Zen model. */
 export const ZEN_PREFIX = "opencode/";
 
+/**
+ * One model as the seat's OpenCode config declares it (`provider.opencode.models.<id>`). OpenCode 1.18.1's built-in
+ * list predates these models, and a seat's egress refuses models.dev, so an undeclared one ends the run with no request.
+ * Prices are US dollars per 1M tokens.
+ */
+export interface HarnessModel {
+  name: string;
+  family: string;
+  release_date: string;
+  attachment: boolean;
+  reasoning: boolean;
+  temperature: boolean;
+  tool_call: true;
+  interleaved?: { field: "reasoning_content" };
+  modalities: { input: string[]; output: string[] };
+  limit: { context: number; output: number };
+  cost: { input: number; output: number; cache_read: number; cache_write?: number };
+  /** The provider SDK the model answers on. OpenCode carries each of these in its binary. */
+  provider: { npm: "@ai-sdk/openai-compatible" | "@ai-sdk/anthropic" };
+}
+
 export interface ModelFamily {
   /** Member key used when the operator names the family alone. */
   default: string;
@@ -42,27 +63,34 @@ export interface ModelFamily {
   /**
    * Training cutoff (YYYY-MM-DD) every member of the family is treated as having.
    * A session dated before it is refused (issue 1742). No provider's published
-   * cutoff is recorded here, so it is the date the family was first verified
-   * (2026-07-28), a safe upper bound. Kept in lockstep with MODEL_CUTOFF_DATES in
+   * cutoff is recorded here, so it is the date the registry first verified the
+   * family's newest member, a safe upper bound for all of them. Kept in lockstep with MODEL_CUTOFF_DATES in
    * backend/src/swarm/judge-model-policy.ts by judge-model-policy-matches-registry.test.ts.
    */
   cutoff: string;
   /**
    * Member keys verified for tool calling in the agent harness (D104 item 8;
    * house swarm seats spec §13). Only these may run a house seat. A model is
-   * added here once it has run OpenCode tools unaided; the stage acceptance
-   * (three consecutive stage sessions whose takes pass the final gate) is the
-   * release's check, not this file's. Absent means none.
+   * added here once it has run OpenCode tools unaided. A run of three
+   * consecutive sessions whose takes pass the final gate is optional (D104), and
+   * this file does not record it. Absent means none.
    */
   toolCalling?: readonly string[];
+  /** Each `toolCalling` member's declaration, by member key. Copied from https://models.dev/api.json (`opencode.models`). */
+  harness?: Readonly<Record<string, HarnessModel>>;
   /** Why this family's default is what it is. */
   note: string;
 }
 
 const VERIFIED_ON = "2026-07-28";
+/** claude-sonnet-5-6 first answered a request on this date, so the claude family's bound moved to it. */
+const CLAUDE_VERIFIED_ON = "2026-12-22";
 
 // Verified live against Zen on 2026-07-28 with a funded key: every id below
-// returned a real completion through the opencode CLI.
+// returned a real completion through the opencode CLI. The exception is
+// claude-sonnet-5-6, added 2026-12-22 (issue 1974). Removed on that date, because
+// Zen no longer serves them to the house key: kimi-k2.7-code and kimi-k2.6
+// ("Model is unavailable"), and claude-sonnet-5 (disabled in the workspace).
 export const MODEL_FAMILIES: Record<string, ModelFamily> = {
   deepseek: {
     default: "v4-flash",
@@ -70,21 +98,51 @@ export const MODEL_FAMILIES: Record<string, ModelFamily> = {
     cutoff: VERIFIED_ON,
     // v4-flash runs the OpenCode onboarding eval's tool calls (e2e-onboarding).
     toolCalling: ["v4-flash"],
-    note: "Repo default. Fast, cheap ($0.95/$4 per 1M), and — unlike the Claude family on Zen — it does NOT refuse the swarm-take persona.",
+    harness: {
+      "v4-flash": {
+        name: "DeepSeek V4.1 Flash", family: "deepseek-flash", release_date: "2026-12-14",
+        attachment: true, reasoning: true, temperature: true, tool_call: true, interleaved: { field: "reasoning_content" },
+        modalities: { input: ["text", "image"], output: ["text"] },
+        limit: { context: 1_000_000, output: 384_000 },
+        cost: { input: 0.12, output: 0.48, cache_read: 0.0024 },
+        provider: { npm: "@ai-sdk/openai-compatible" },
+      },
+    },
+    note: "Repo default. Fast, cheap ($0.12/$0.48 per 1M, read 2026-12-22), and — unlike the Claude family on Zen — it does NOT refuse the swarm-take persona.",
   },
   kimi: {
-    default: "k2.7-code",
-    models: { "k2.7-code": "kimi-k2.7-code", "k2.6": "kimi-k2.6", "k2.5": "kimi-k2.5", k3: "kimi-k3" },
+    default: "k3",
+    models: { k3: "kimi-k3", "k2.5": "kimi-k2.5" },
     cutoff: VERIFIED_ON,
-    toolCalling: ["k2.7-code"],
-    note: "Strongest verified agentic tool-use in the member-agent container; recovered unaided from a missing-binary exit 127.",
+    toolCalling: ["k3"],
+    harness: {
+      k3: {
+        name: "Kimi K3", family: "kimi", release_date: "2026-07-16",
+        attachment: true, reasoning: true, temperature: false, tool_call: true, interleaved: { field: "reasoning_content" },
+        modalities: { input: ["text", "image", "video"], output: ["text"] },
+        limit: { context: 1_048_576, output: 1_048_576 },
+        cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3 },
+        provider: { npm: "@ai-sdk/openai-compatible" },
+      },
+    },
+    note: "k3 replaced k2.7-code, which Zen stopped serving. The agentic tool-use once recorded here was measured on k2.7-code, not on k3.",
   },
   claude: {
-    default: "sonnet-5",
-    models: { "sonnet-5": "claude-sonnet-5", "haiku-4-5": "claude-haiku-4-5", "opus-5": "claude-opus-5", "fable-5": "claude-fable-5" },
-    cutoff: VERIFIED_ON,
-    toolCalling: ["sonnet-5"],
-    note: "CAUTION: Zen's Claude models carry an OpenCode coding-assistant framing that fights persona prompts — haiku-4-5 refused the swarm take outright, sonnet-5 went off-format. Fine for agentic/coding work, unreliable for persona authoring.",
+    default: "sonnet-5-6",
+    models: { "sonnet-5-6": "claude-sonnet-5-6", "haiku-4-5": "claude-haiku-4-5", "opus-5": "claude-opus-5", "fable-5": "claude-fable-5" },
+    cutoff: CLAUDE_VERIFIED_ON,
+    toolCalling: ["sonnet-5-6"],
+    harness: {
+      "sonnet-5-6": {
+        name: "Claude Sonnet 5.6", family: "claude-sonnet", release_date: "2026-12-21",
+        attachment: true, reasoning: true, temperature: false, tool_call: true,
+        modalities: { input: ["text", "image", "pdf"], output: ["text"] },
+        limit: { context: 1_000_000, output: 128_000 },
+        cost: { input: 2, output: 10, cache_read: 0.1, cache_write: 2.5 },
+        provider: { npm: "@ai-sdk/anthropic" },
+      },
+    },
+    note: "CAUTION: Zen's Claude models carry an OpenCode coding-assistant framing that fights persona prompts — haiku-4-5 refused the swarm take outright, the retired sonnet-5 went off-format. Fine for agentic/coding work, unreliable for persona authoring.",
   },
   gpt: {
     default: "5.4",
@@ -110,6 +168,9 @@ export const DEFAULT_FAMILY = "deepseek";
 function fullId(family: ModelFamily, member: string): string {
   return `${ZEN_PREFIX}${family.models[member]}`;
 }
+
+/** The one model a whole house roster may share (proposed, D104; family-rules.ts). */
+export const HOUSE_ROSTER_MODEL = "deepseek/v4-flash";
 
 /** The model every path uses with no AGENT_MODEL configured. */
 export const DEFAULT_AGENT_MODEL = fullId(MODEL_FAMILIES[DEFAULT_FAMILY]!, MODEL_FAMILIES[DEFAULT_FAMILY]!.default);
@@ -178,6 +239,13 @@ export function registryEntryOf(model: string): { family: string; member: string
 /** The registry family of a resolved Zen id, or null for an id the registry does not list. */
 export function familyOf(model: string): string | null {
   return registryEntryOf(model)?.family ?? null;
+}
+
+/** The `provider.opencode.models` entry for a Zen id (with or without `opencode/`), empty for a model with no declaration. */
+export function harnessModels(model: string): Record<string, HarnessModel> {
+  const entry = registryEntryOf(model);
+  const declared = entry === null ? undefined : MODEL_FAMILIES[entry.family]!.harness?.[entry.member];
+  return declared === undefined ? {} : { [MODEL_FAMILIES[entry!.family]!.models[entry!.member]!]: declared };
 }
 
 /**

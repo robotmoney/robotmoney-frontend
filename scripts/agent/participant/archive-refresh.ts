@@ -1,5 +1,9 @@
 // THE LOCAL COPY OF THE PUBLIC ARCHIVE (house swarm seats spec §5.1; issue 1914).
 //
+// NO RENDERED SEAT KEEPS ONE (issue 1974): the publication never holds the run
+// an open session serves, so the boot sets no RM_ARCHIVE_PATH and nothing here
+// runs. With that variable set, a participant refreshes its copy as below.
+//
 // A full csvb fill per take is slow and rate-limited, so a house analyst keeps
 // ONE local copy on a volume outside every take workspace. The long-running
 // participant (root) refreshes it with `csvb backup --source api` before each

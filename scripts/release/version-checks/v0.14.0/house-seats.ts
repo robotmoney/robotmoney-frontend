@@ -1,6 +1,6 @@
-// Q-house-seats (issue 1918, D103, D104, docs/technical/house-swarm-seats-spec.md section 14): the stage proof that the
-// twelve house seats work, and the measured run that sizes each seat's spend cap and timeout (a seat with no measured
-// run does not go to production). It runs against a twin (`--twin`, issue 1960), whose accelerated sessions publish
+// house-seats (issue 1918, D103, D104, docs/technical/house-swarm-seats-spec.md section 14): an optional check that the
+// twelve house seats work, and a measured run that can size each seat's spend cap and timeout. No stage run and no
+// production run waits for it (owner, 2026-12-23, D104). It runs against a twin (`--twin`, issue 1960), whose accelerated sessions publish
 // in hours. On production the same check is a report after the cutover, not a gate.
 //
 // READS ONLY: swarm_* tables as rm_readonly, GET /api/swarm/sessions/<id>/consensus-receipt through the public origin,
@@ -18,9 +18,12 @@
 //   4. each of those takes carries the five view fields, and its served view has overLimit false;
 //   5. each take's usage record shows at least one tool call, a fetch log with the session's brief and the /optimizers
 //      reads, a regime recheck result and a passed final gate;
-//   6. in each session at least one analyst's recheck is agree or differ, not all not_rechecked;
+//   6. each of those takes records a recheck result. Its value fails nothing: a seat has no copy of the served run
+//      (spec section 8), so the receipt reports the counts and the reasons in `rechecks`;
 //   7. J1, J2 and Themis each have an on-time judgement in each session that scores every final take;
 //   8. J1, J2 and Themis ran on three different model families in every session, and no family ran more than four analysts;
+//      not required when every graded take and judgement of the ten analysts, J1, J2 and Themis ran deepseek/v4-flash
+//      (scripts/lib/family-rules.ts);
 //   9. each session's result is under reputation-weighted-v1, and its consensus receipt is schema 1.1, verifies, and
 //      recomputes (contract receiptSemanticErrors);
 //  10. every take and judgement of the twelve seats records its model, tokens and wall time;
@@ -28,13 +31,16 @@
 //
 // THE RECEIPT (`version-check-house-seats.json`) is the measured run: per seat and session the model, tokens, wall time,
 // tool calls, retries and recheck result, and per seat the largest run, the suggested daily cap (1.5 x the largest
-// run x sessions per day) and the suggested take timeout (1.5 x the largest wall time, in whole seconds).
+// run x sessions per day) and the suggested take timeout (1.5 x the largest wall time, in whole seconds). A cap and a
+// timeout size only a seat on the model that was measured. `familyRules` is `single-model-roster` when requirement 8
+// did not apply, else `applied`.
 //
 // Its logic is a pure function of an Observation, tested against constructed observations and recorded responses with
-// no model service (scripts/tests/unit/version-checks-v0140.test.ts). The real-inference proof is the release stage run.
+// no model service (scripts/tests/unit/version-checks-v0140.test.ts). They prove nothing about real inference.
 import { ROUTES, takeViewOf } from "@robotmoney/contract";
 import { receiptSemanticErrors } from "@robotmoney/contract/consensus-receipt";
 import { homeEnvFilePath, loadEnvFile } from "../../../lib/env-role.ts";
+import { familyRules, SINGLE_ROSTER_RULE } from "../../../lib/family-rules.ts";
 import { familyOf } from "../../../lib/model-registry.ts";
 import { loadCredentialFile } from "../../../lib/swarm/credential-file.ts";
 import { defaultCredentialPath } from "../../credentials-init.ts";
@@ -127,6 +133,12 @@ export function viewProblems(payload: unknown): string[] {
   const out = missing.length > 0 ? [`the view lacks ${missing.join(", ")}`] : [];
   if (view.overLimit === true) out.push(`the served view is over its limit (gap ${String(view.gapPp)} pp, limit ${String(view.limitPp)} pp)`);
   return out;
+}
+
+/** PURE. The reason a usage record gives for no recheck, bounded; null when it gives none. */
+export function recheckReason(usage: Record<string, unknown> | null): string | null {
+  const r = usage?.recheck;
+  return isObject(r) && typeof r.reason === "string" ? r.reason.slice(0, 400) : null;
 }
 
 /** PURE. The recheck result of a usage record: agree, differ or not_rechecked; null when it records none. */
@@ -250,6 +262,15 @@ export function decide(obs: Observation, asked: number): { problems: string[]; f
   const sessions = [...obs.sessions].sort((a, b) => a.convenedAt.localeCompare(b.convenedAt));
   if (sessions.length < asked) problems.push(`found ${sessions.length} of the ${asked} model portfolio sessions asked for`);
   const runs: SeatRun[] = [];
+  const recheckCounts: Record<string, unknown>[] = [];
+  // Requirement 8 looks at the models that ran, over every graded session.
+  const isAnalyst = new Set(analysts.map((a) => a.handle));
+  const isJudge = new Set(judges.map((j) => j.handle));
+  const rules = familyRules(sessions.flatMap((s) => [
+    ...s.takes.filter((t) => isAnalyst.has(t.handle)).map((t) => (typeof t.usage?.model === "string" ? t.usage.model : null)),
+    ...s.judgements.filter((j) => j.onTime && isJudge.has(j.handle)).map((j) => j.model),
+  ]));
+  const familyBreaks: string[] = rules === SINGLE_ROSTER_RULE ? [] : problems;
 
   sessions.forEach((s, i) => {
     const at = `${s.id} (${s.date})`;
@@ -283,8 +304,13 @@ export function decide(obs: Observation, asked: number): { problems: string[]; f
       if (model !== null && f === null) problems.push(`${a.handle} ${at}: model ${model} is not in the registry, so its family is unknown`);
       if (f !== null) families.set(f, [...(families.get(f) ?? []), a.handle]);
     }
-    if (rechecks.length > 0 && !rechecks.some((r) => r === "agree" || r === "differ")) problems.push(`${where}: every analyst's recheck is not_rechecked or missing`);
-    for (const [f, handles] of families) if (handles.length > MAX_ANALYSTS_PER_FAMILY) problems.push(`${where}: ${handles.length} analysts ran on the ${f} family (${handles.join(", ")}); at most ${MAX_ANALYSTS_PER_FAMILY}`);
+    recheckCounts.push({
+      session: s.id,
+      ...Object.fromEntries(RECHECK_RESULTS.map((r) => [r, rechecks.filter((x) => x === r).length])),
+      missing: rechecks.filter((x) => x === null).length,
+      reasons: [...new Set(s.takes.filter((t) => isAnalyst.has(t.handle)).map((t) => recheckReason(t.usage)).filter((r): r is string => r !== null))],
+    });
+    for (const [f, handles] of families) if (handles.length > MAX_ANALYSTS_PER_FAMILY) familyBreaks.push(`${where}: ${handles.length} analysts ran on the ${f} family (${handles.join(", ")}); at most ${MAX_ANALYSTS_PER_FAMILY}`);
 
     // Judges: an on-time judgement that scores every final take, and three different families.
     const finalHandles = [...byHandle.keys()].sort();
@@ -299,7 +325,7 @@ export function decide(obs: Observation, asked: number): { problems: string[]; f
       if (onTime.model !== null && f === null) problems.push(`${j.handle} ${at}: model ${onTime.model} is not in the registry, so its family is unknown`);
       if (f !== null) {
         const other = judgeFamily.get(f);
-        if (other !== undefined) problems.push(`${j.handle} ${at}: runs on the ${f} family, the same as ${other}; J1, J2 and Themis run on three different families`);
+        if (other !== undefined) familyBreaks.push(`${j.handle} ${at}: runs on the ${f} family, the same as ${other}; J1, J2 and Themis run on three different families`);
         else judgeFamily.set(f, j.handle);
       }
       if (newJudges.some((n) => n.handle === j.handle)) {
@@ -334,9 +360,11 @@ export function decide(obs: Observation, asked: number): { problems: string[]; f
       sessionsAsked: asked,
       sessionsFound: sessions.length,
       sessionsPerDay: SESSIONS_PER_DAY,
+      familyRules: rules,
       sessions: sessions.map((s) => ({ id: s.id, date: s.date, convenedAt: s.convenedAt, state: s.state })),
       newerNotGraded: obs.newer.map((s) => ({ id: s.id, date: s.date, convenedAt: s.convenedAt, state: s.state })),
       sessionsByDay: obs.sessionsByDay,
+      rechecks: recheckCounts,
       runs: runs.filter((r) => twelve.some((t) => t.handle === r.handle)),
       perSeat,
     },

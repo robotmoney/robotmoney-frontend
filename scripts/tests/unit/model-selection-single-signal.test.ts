@@ -245,7 +245,7 @@ describe("red controls: a reintroduced selection path is caught", () => {
   });
 
   test("RULE A — a raw model id in a WORKFLOW is RED (ambient selection by `export`)", () => {
-    const root = tree({ ".github/workflows/x.yml": '        AGENT_MODEL: "opencode/kimi-k2.6"\n' });
+    const root = tree({ ".github/workflows/x.yml": '        AGENT_MODEL: "opencode/kimi-k2.5"\n' });
     expect(competingSelectionPaths(root).map((f) => f.rule)).toEqual(["model-id-literal"]);
   });
 
@@ -313,7 +313,7 @@ describe("only AGENT_MODEL moves the resolved model", () => {
   test("every retired knob set at once changes nothing", () => {
     const noisy = {
       OPENCODE_API_KEY: "sk-zen",
-      OPENCODE_MODEL: "opencode/kimi-k2.6",
+      OPENCODE_MODEL: "opencode/kimi-k2.5",
       ONBOARDING_EVAL_MODEL: "opencode/gpt-5.4",
       EVAL_MODEL: "opencode/big-pickle",
       ANTHROPIC_API_KEY: "leak-me",
@@ -328,8 +328,8 @@ describe("only AGENT_MODEL moves the resolved model", () => {
   });
 
   test("AGENT_MODEL alone does move it — the assertion above is not vacuous", () => {
-    expect(resolveAgentModel({ AGENT_MODEL: "kimi/k2.6" })).toBe("opencode/kimi-k2.6");
-    expect(resolveAgentModel({ AGENT_MODEL: "kimi/k2.6" })).not.toBe(DEFAULT_AGENT_MODEL);
+    expect(resolveAgentModel({ AGENT_MODEL: "kimi/k2.5" })).toBe("opencode/kimi-k2.5");
+    expect(resolveAgentModel({ AGENT_MODEL: "kimi/k2.5" })).not.toBe(DEFAULT_AGENT_MODEL);
   });
 
   test("DEFAULT_INFERENCE_MODEL is the registry's default, not a second constant", () => {

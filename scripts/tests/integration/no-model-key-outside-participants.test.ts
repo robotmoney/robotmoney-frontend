@@ -13,6 +13,10 @@
 //   - a participant carries exactly its own model key, and no other service —
 //     participant or not — carries it.
 //
+// One named exception (issue 1974): a HOUSE seat holds no model key, and the
+// egress proxy holds it for the seat, inside RM_EGRESS_SEATS
+// (smoke-compose-config.test.ts reads that render).
+//
 // And one question settled: `bun smoke` does NOT forward OPENCODE_API_KEY to
 // the stack (smoke-compose-env.ts's passthrough list omits it). The standing
 // boot's inference preflight still hands compose the key as an interpolation

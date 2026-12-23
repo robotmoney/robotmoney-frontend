@@ -21,12 +21,14 @@ import {
 const config: EgressConfig = {
   apiOrigin: "http://api:8787",
   inferenceHosts: ["opencode.ai"],
+  inferenceBasePath: "/zen/v1",
   seats: { "tok-a": { memberId: "m-a", role: "analyst" }, "tok-j": { memberId: "m-j", role: "judge" } },
 };
 const analystRun: EgressIdentity = { seat: { memberId: "m-a", role: "analyst" }, user: { kind: "run", runId: "r1" } };
 const judgeRun: EgressIdentity = { seat: { memberId: "m-j", role: "judge" }, user: { kind: "run", runId: "r2" } };
 const participant: EgressIdentity = { seat: { memberId: "m-a", role: "analyst" }, user: { kind: "participant" } };
 const api = (pathname: string, method = "GET"): EgressRequest => ({ method, scheme: "http", host: "api", port: 8787, pathname });
+const model = (pathname: string, method = "POST"): EgressRequest => ({ method, scheme: "http", host: "opencode.ai", port: 443, pathname });
 const tls = (host: string): EgressRequest => ({ method: "CONNECT", scheme: "https", host, port: 443, pathname: null });
 
 describe("egressDecision: a one-shot run", () => {
@@ -85,8 +87,17 @@ describe("egressDecision: a one-shot run", () => {
     expect(egressDecision(config, judgeRun, api("/api/swarm/members/m-b/takes")).allow).toBe(false);
   });
 
-  test("reaches the inference provider and the SDK's source hosts, and nothing else", () => {
-    expect(egressDecision(config, analystRun, tls("opencode.ai")).allow).toBe(true);
+  test("reaches the provider's two model paths by POST, and never through a tunnel", () => {
+    for (const who of [analystRun, judgeRun, participant]) {
+      for (const p of ["/zen/v1/chat/completions", "/zen/v1/messages"]) expect(egressDecision(config, who, model(p)), p).toEqual({ allow: true });
+      expect(egressDecision(config, who, model("/zen/v1/chat/completions", "GET")).allow).toBe(false);
+      for (const p of ["/zen/v1/models", "/zen/v1/keys", "/v1/messages", "/zen/v1/messages/../keys", "/zen/v1/constructor", "/"]) expect(egressDecision(config, who, model(p)).allow, p).toBe(false);
+      expect(egressDecision(config, who, tls("opencode.ai")).allow).toBe(false);
+      expect(egressDecision(config, who, { ...model("/zen/v1/messages"), port: 80 }).allow).toBe(false);
+    }
+  });
+
+  test("reaches the SDK's source hosts, and nothing else", () => {
     for (const h of SDK_SOURCE_HOSTS) expect(egressDecision(config, analystRun, tls(h)).allow).toBe(true);
     expect(egressDecision(config, analystRun, tls("alfred.stlouisfed.org")).allow).toBe(true);
     expect(egressDecision(config, analystRun, tls("fred.stlouisfed.org")).allow).toBe(false);
@@ -97,9 +108,8 @@ describe("egressDecision: a one-shot run", () => {
 });
 
 describe("egressDecision: the participant", () => {
-  test("reaches the API with any method, and the inference provider", () => {
+  test("reaches the API with any method", () => {
     expect(egressDecision(config, participant, api("/api/swarm/submit", "POST")).allow).toBe(true);
-    expect(egressDecision(config, participant, tls("opencode.ai")).allow).toBe(true);
   });
   test("reaches no SDK source or other host", () => {
     expect(egressDecision(config, participant, tls("fred.stlouisfed.org")).allow).toBe(false);
@@ -144,7 +154,12 @@ describe("credentials", () => {
   test("readEgressConfig refuses a missing API origin and a malformed seat", () => {
     expect(() => readEgressConfig({})).toThrow(/RM_EGRESS_API_ORIGIN/);
     expect(() => readEgressConfig({ RM_EGRESS_API_ORIGIN: "http://api:8787", RM_EGRESS_SEATS: '{"t":{"memberId":"m"}}' })).toThrow(/RM_EGRESS_SEATS/);
-    const ok = readEgressConfig({ RM_EGRESS_API_ORIGIN: "http://api:8787", RM_EGRESS_INFERENCE_HOSTS: "opencode.ai, x.ai", RM_EGRESS_SEATS: '{"t":{"memberId":"m","role":"judge"}}' });
+    const good = { RM_EGRESS_API_ORIGIN: "http://api:8787", RM_EGRESS_INFERENCE_HOSTS: "opencode.ai, x.ai", RM_EGRESS_INFERENCE_BASE_PATH: "/zen/v1", RM_EGRESS_SEATS: JSON.stringify({ t: { memberId: "m", role: "judge", modelKey: "constructed-model-key" } }) };
+    const ok = readEgressConfig(good);
+    expect(ok.config.seats.t!.modelKey).toBe("constructed-model-key");
+    expect(() => readEgressConfig({ ...good, RM_EGRESS_INFERENCE_BASE_PATH: "" })).toThrow(/RM_EGRESS_INFERENCE_BASE_PATH/);
+    for (const seat of [{ memberId: "m", role: "judge" }, { memberId: "m", role: "judge", modelKey: "short" }]) expect(readEgressConfig({ ...good, RM_EGRESS_SEATS: JSON.stringify({ t: seat }) }).config.seats.t).toEqual({ memberId: "m", role: "judge" });
+    expect(() => readEgressConfig({ ...good, RM_EGRESS_SEATS: "constructed-model-key" })).toThrow(/^RM_EGRESS_SEATS is not JSON$/);
     expect(ok.port).toBe(3128);
     expect(ok.config.inferenceHosts).toEqual(["opencode.ai", "x.ai"]);
   });

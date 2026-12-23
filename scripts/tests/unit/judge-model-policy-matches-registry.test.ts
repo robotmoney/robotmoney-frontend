@@ -18,11 +18,13 @@
 import { describe, expect, test } from "bun:test";
 import {
   DEFAULT_AGENT_MODEL,
+  houseSeatModelProblem,
   isKeylessModel,
   MODEL_FAMILIES,
   resolveAgentModel,
   ZEN_PREFIX,
 } from "../../lib/model-registry.ts";
+import { assertSessionNotBeforeModelCutoff } from "../../../backend/src/swarm/model-cutoff.ts";
 import * as judgePolicy from "../../../backend/src/swarm/judge-model-policy.ts";
 import {
   assertJudgeModelAllowed,
@@ -183,5 +185,29 @@ describe("the judge's tool-calling allowlist agrees with the registry", () => {
     expect(marked.length).toBeGreaterThan(0);
     expect([...TOOL_CALLING_MODELS].sort()).toEqual([...marked].sort());
     for (const id of TOOL_CALLING_MODELS) expect(MODEL_CUTOFF_DATES[id]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+});
+
+// Issue 1974: Zen stopped serving these to the shared key, so none may run a house seat.
+describe("the models Zen stopped serving are gone, and each house family has one eligible replacement", () => {
+  test("red: no retired selector resolves or is eligible, and no table lists its id", () => {
+    for (const [selector, id] of [["kimi/k2.7-code", "kimi-k2.7-code"], ["kimi/k2.6", "kimi-k2.6"], ["claude/sonnet-5", "claude-sonnet-5"]] as const) {
+      expect(() => resolveAgentModel({ AGENT_MODEL: selector }), selector).toThrow(/unknown model/);
+      expect(houseSeatModelProblem(selector), selector).not.toBeNull();
+      expect(houseSeatModelProblem(`${ZEN_PREFIX}${id}`), id).not.toBeNull();
+      expect(MODEL_CUTOFF_DATES[id], id).toBeUndefined();
+      expect(() => assertJudgeModelAllowed(id, { seatModel: true }), id).toThrow();
+    }
+  });
+
+  test("kimi and claude default to their eligible model, and a session dated on claude's cutoff passes", () => {
+    for (const [family, id] of [["kimi", "kimi-k3"], ["claude", "claude-sonnet-5-6"]] as const) {
+      expect(resolveAgentModel({ AGENT_MODEL: family })).toBe(`${ZEN_PREFIX}${id}`);
+      expect(houseSeatModelProblem(family)).toBeNull();
+      expect(() => assertJudgeModelAllowed(id, { seatModel: true })).not.toThrow();
+    }
+    expect(MODEL_CUTOFF_DATES["claude-sonnet-5-6"]).toBe("2026-12-22");
+    expect(() => assertSessionNotBeforeModelCutoff("claude-sonnet-5-6", "2026-12-22", "2026-12-22")).not.toThrow();
+    expect(() => assertSessionNotBeforeModelCutoff("claude-sonnet-5-6", "2026-12-21", "2026-12-22")).toThrow();
   });
 });

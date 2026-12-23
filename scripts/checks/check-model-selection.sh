@@ -132,7 +132,7 @@ for f in "$target_root"/docker-compose*.yml; do [ -e "$f" ] && scan_paths+=("$f"
 #    .../anomalyco/opencode/releases/download/... is not a false positive and a
 #    doc mention in `backticks` stays legal prose.
 scan "[\"']opencode/[A-Za-z0-9][A-Za-z0-9._-]*[\"']" \
-  'model ids belong ONLY in scripts/lib/model-registry.ts — the environment carries a SELECTOR (AGENT_MODEL=deepseek, kimi/k2.6), never a raw id. Use resolveAgentModel() instead of a literal (D22 rule 1 as amended 2026-07-28).' \
+  'model ids belong ONLY in scripts/lib/model-registry.ts — the environment carries a SELECTOR (AGENT_MODEL=deepseek, kimi/k3), never a raw id. Use resolveAgentModel() instead of a literal (D22 rule 1 as amended 2026-07-28).' \
   "${scan_paths[@]}"
 
 # 2. Retired credential/model knobs. OPENCODE_API_KEY is the ONE credential and

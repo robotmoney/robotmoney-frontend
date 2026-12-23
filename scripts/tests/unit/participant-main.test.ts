@@ -37,6 +37,7 @@
 // directory and a unix socket bound inside it — no Docker, no database, no
 // network.
 import { afterEach, describe, expect, test } from "bun:test";
+import { EGRESS_HELD_KEY } from "../../agent/participant/model-key.ts";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { HARNESS_COMMAND, HARNESS_SKILLS } from "../../agent/participant/agent-harness.ts";
 import { createServer, type Server } from "node:net";
@@ -585,6 +586,9 @@ describe("pollForWork — at most ONE item, a 401 is terminal, a 404 is an error
       pending: [{ sessionId: "s-1", subjectId: "woon", date: "2026-09-23" }],
     });
     expect(await pollForWork(config())).toEqual({ sessionId: "s-1", subjectId: "woon", date: "2026-09-23" });
+    // The close bounds a wait for a harness slot (issue 1974).
+    respond({ pending: [{ sessionId: "s-1", subjectId: "woon", date: "2026-09-23", windowClosesAt: "2026-09-24T00:00:00.000Z" }] });
+    expect(await pollForWork(config())).toMatchObject({ windowClosesAt: "2026-09-24T00:00:00.000Z" });
   });
 
   test("THREE pending sessions still return exactly ONE — one take in flight per participant", async () => {
@@ -849,10 +853,10 @@ describe("issue 1913: a seat's persona, model, cap and skills decide its one-sho
     readParticipantConfig(env, { dockerSocketProbePaths: [], personaDir });
 
   test("a seat whose persona lists optimizers runs the agent harness, on its own model", () => {
-    const cfg = read({ ...ENV, RM_MEMBER_NAME: "a1", RM_PERSONA: "a1", AGENT_MODEL: "kimi/k2.7-code", RM_DAILY_TOKEN_CAP: "2000000", RM_SKILLS_PATH: skills() }, personas());
+    const cfg = read({ ...ENV, RM_MEMBER_NAME: "a1", RM_PERSONA: "a1", AGENT_MODEL: "kimi/k3", RM_DAILY_TOKEN_CAP: "2000000", RM_SKILLS_PATH: skills() }, personas());
     expect(cfg.harness).toBe(true);
     expect(cfg.takeCommand).toEqual([...HARNESS_COMMAND]);
-    expect(cfg.inferenceWireId).toBe("kimi-k2.7-code");
+    expect(cfg.inferenceWireId).toBe("kimi-k3");
     expect(cfg.dailyTokenCap).toBe(2_000_000);
     expect(cfg.persona?.handle).toBe("a1");
   });
@@ -873,7 +877,7 @@ describe("issue 1913: a seat's persona, model, cap and skills decide its one-sho
     expect(cfg.inferenceWireId).toBe("deepseek-v4.1-flash");
   });
 
-  const houseSeat = (over: Record<string, string>) => ({ ...ENV, RM_MEMBER_NAME: "a1", RM_PERSONA: "a1", RM_DAILY_TOKEN_CAP: "1000", RM_SKILLS_PATH: "", AGENT_MODEL: "kimi/k2.7-code", ...over });
+  const houseSeat = (over: Record<string, string>) => ({ ...ENV, RM_MEMBER_NAME: "a1", RM_PERSONA: "a1", RM_DAILY_TOKEN_CAP: "1000", RM_SKILLS_PATH: "", AGENT_MODEL: "kimi/k3", ...over });
   const badModels: Array<[string, RegExp]> = [
     ["nosuchfamily", /unknown/],
     ["kimi/k9", /unknown/],
@@ -900,11 +904,11 @@ describe("issue 1913: a seat's persona, model, cap and skills decide its one-sho
   test("a second, valid entry on the same host boots: the refusal is per container", () => {
     const dir = personas();
     expect(() => read(houseSeat({ AGENT_MODEL: "gpt/5.4", RM_SKILLS_PATH: skills() }), dir)).toThrow(SeatConfigError);
-    expect(read(houseSeat({ AGENT_MODEL: "claude/sonnet-5", RM_SKILLS_PATH: skills() }), dir).inferenceWireId).toBe("claude-sonnet-5");
+    expect(read(houseSeat({ AGENT_MODEL: "claude/sonnet-5-6", RM_SKILLS_PATH: skills() }), dir).inferenceWireId).toBe("claude-sonnet-5-6");
   });
 
   test("no family is refused by name: every verified model of every family boots", () => {
-    for (const model of ["deepseek", "kimi/k2.7-code", "claude/sonnet-5"]) {
+    for (const model of ["deepseek", "kimi/k3", "claude/sonnet-5-6"]) {
       expect(() => read(houseSeat({ AGENT_MODEL: model, RM_SKILLS_PATH: skills() }), personas())).not.toThrow();
     }
   });
@@ -920,7 +924,9 @@ describe("issue 1913: a seat's persona, model, cap and skills decide its one-sho
       }
       return "none";
     };
-    const athena = { ...ENV, RM_PERSONA: "athena", ...egress };
+    // The proxy holds the model key: a seat behind it that also holds one refuses (issue 1974).
+    expect(() => readParticipantConfig({ ...ENV, RM_PERSONA: "athena", ...egress, RM_INFERENCE_KEY: "constructed-key" }, { dockerSocketProbePaths: [], personaDir: personas(), processUid: 0 })).toThrow(/RM_INFERENCE_KEY was injected .* behind the egress proxy/);
+    const athena = { ...ENV, RM_INFERENCE_KEY: undefined, RM_PERSONA: "athena", ...egress };
     // No run user: refused, naming the field.
     expect(fieldOf(athena, 0)).toMatch(/^runUser: .*RM_RUN_UID/);
     // A run user, but a participant that is not root and so cannot drop to it.
@@ -932,6 +938,7 @@ describe("issue 1913: a seat's persona, model, cap and skills decide its one-sho
     const cfg = readParticipantConfig({ ...athena, RM_RUN_UID: "10001", RM_RUN_GID: "10001" }, { dockerSocketProbePaths: [], personaDir: personas(), processUid: 0 });
     expect(cfg.runAs).toEqual({ uid: 10001, gid: 10001 });
     expect(cfg.egress).toEqual({ url: "http://egress-proxy:3128", token: "seat-token" });
+    expect(cfg.modelKey).toBe(EGRESS_HELD_KEY);
   });
 
   const refusalOf = async (env: Record<string, string | undefined>, personaDir?: string): Promise<SeatConfigError> => {
@@ -946,7 +953,7 @@ describe("issue 1913: a seat's persona, model, cap and skills decide its one-sho
   };
   const judgeSeat = (handle: string, over: Record<string, string> = {}) => ({
     ...ENV, RM_PARTICIPANT_KIND: "judge", RM_TAKE_COMMAND: "", RM_JUDGE_BASE_URL: "https://models.example/v1",
-    RM_MEMBER_NAME: handle, RM_PERSONA: handle, RM_DAILY_TOKEN_CAP: "1000", AGENT_MODEL: "kimi/k2.7-code", ...over,
+    RM_MEMBER_NAME: handle, RM_PERSONA: handle, RM_DAILY_TOKEN_CAP: "1000", AGENT_MODEL: "kimi/k3", ...over,
   });
 
   for (const handle of ["ledgerlaw", "touchstone"]) {

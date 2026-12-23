@@ -54,7 +54,7 @@
 // writeCredentialBearer, is called only by the operator's production
 // initialization step 6 (`bun scripts/prod-init.ts rebind-members`, §9.1).
 import { randomBytes } from "node:crypto";
-import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { effectiveRoster, readSpoofGeneration, type SpoofGeneration } from "./spoof-keys.ts";
 
@@ -81,8 +81,8 @@ export interface PersonaIdentity {
  *
  * All five fields are required and non-empty. D52 moved the bearer and the
  * model key out of `~/.env` and into the entry, so a container handed its entry
- * holds its own identity, its own API token and its own model key — and a
- * judge's model key never reaches an agent container, or the other way round.
+ * holds its own identity and its own API token. The model key is the one every
+ * in-house seat shares (D103), carried in each entry.
  *
  * The member id is carried so the boot can check the entry against the
  * database's `swarm_members.role` (an `agents` entry must be role `member`, a
@@ -93,7 +93,7 @@ export interface CredentialEntry extends PersonaIdentity {
   memberId: string;
   /** This participant's API bearer token. Never another participant's. */
   bearer: string;
-  /** This participant's model (inference) key. Delivered to its container only. */
+  /** The model (inference) key this participant runs on. In-house seats share one (D103). */
   modelKey: string;
   /**
    * Optional (D104 item 8, house swarm seats spec §13): the registry model this
@@ -322,6 +322,23 @@ export function resolveCredentialPath(
   return { configured: true, path: fromEnv, origin: "env" };
 }
 
+/** The persona handles the repository holds: names a refusal may print with no database at hand. */
+const PERSONA_DIR = join(import.meta.dir, "..", "..", "agent", "personas");
+const PERSONA_NAMES: ReadonlySet<string> = new Set(existsSync(PERSONA_DIR) ? readdirSync(PERSONA_DIR).map((f) => basename(f, ".json")) : []);
+
+/**
+ * Whether a refusal may print a name an operator's file carries. An unknown one can be a key pasted in the wrong place,
+ * so only a persona handle or one of `known` (the database's handles) is printed (issue 1974).
+ */
+export function printableName(name: string, known: readonly string[] = []): boolean {
+  return PERSONA_NAMES.has(name.trim().toLowerCase()) || known.includes(name);
+}
+
+/** An entry as a refusal names it: by a printable name, or by its position in the namespace, from 1. */
+export function entryLabel(namespace: "agents" | "judges", name: string, position: number, known: readonly string[] = []): string {
+  return printableName(name, known) ? `${namespace} entry "${name}"` : `${namespace} entry ${position} (name not shown)`;
+}
+
 /**
  * Parse and validate the credential file's TEXT into a `CredentialFile`.
  *
@@ -340,21 +357,18 @@ export function resolveCredentialPath(
  * repeats within one namespace after normalization; `shared-identity` if two
  * entries share a member id, public key or bearer. A refusal names the entries
  * and the field, never the value: a bearer in an error message is a bearer in
- * a log.
+ * a log. {@link entryLabel} names an entry; `known` holds the database's handles.
  *
  * Gate (spec §10 W3): the "file disappears" gate needs `missing` and
  * `malformed` to be distinguishable at the call site, which starts here.
  */
-export function parseCredentialFile(text: string, path: string): CredentialFile {
+export function parseCredentialFile(text: string, path: string, known: readonly string[] = []): CredentialFile {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
-  } catch (err) {
-    throw new CredentialFileRefusal(
-      "malformed",
-      `${path} is not JSON: ${err instanceof Error ? err.message : String(err)}`,
-      { path },
-    );
+  } catch {
+    // The parser's own message quotes the text it stopped at, which can be a key.
+    throw new CredentialFileRefusal("malformed", `${path} is not JSON`, { path });
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new CredentialFileRefusal("malformed", `${path} must be a JSON object`, { path });
@@ -366,7 +380,7 @@ export function parseCredentialFile(text: string, path: string): CredentialFile 
       // participants than its own file says it has.
       throw new CredentialFileRefusal(
         "malformed",
-        `${path} carries an unknown top-level key "${key}"; the only namespaces are agents and judges`,
+        `${path} carries an unknown top-level key (key ${Object.keys(top).indexOf(key) + 1}, name not shown); the only namespaces are agents and judges`,
         { path },
       );
     }
@@ -391,12 +405,13 @@ export function parseCredentialFile(text: string, path: string): CredentialFile 
         { path },
       );
     }
-    for (const [name, value] of Object.entries(raw as Record<string, unknown>)) {
+    for (const [index, [name, value]] of Object.entries(raw as Record<string, unknown>).entries()) {
+      const label = entryLabel(namespace, name, index + 1, known);
       const entry = value as Partial<CredentialEntry> | null;
       if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
         throw new CredentialFileRefusal(
           "malformed",
-          `${path}: ${namespace} entry "${name}" is not an object`,
+          `${path}: ${label} is not an object`,
           { path },
         );
       }
@@ -406,7 +421,7 @@ export function parseCredentialFile(text: string, path: string): CredentialFile 
         if (typeof v !== "string" || v.trim() === "") {
           throw new CredentialFileRefusal(
             "malformed",
-            `${path}: ${namespace} entry "${name}" has no usable ${field}; ${ENTRY_FIELD_PURPOSE[field]}`,
+            `${path}: ${label} has no usable ${field}; ${ENTRY_FIELD_PURPOSE[field]}`,
             { path },
           );
         }
@@ -418,7 +433,7 @@ export function parseCredentialFile(text: string, path: string): CredentialFile 
       ) {
         throw new CredentialFileRefusal(
           "malformed",
-          `${path}: ${namespace} entry "${name}" has no privateJwk; a container cannot sign with a public key`,
+          `${path}: ${label} has no privateJwk; a container cannot sign with a public key`,
           { path },
         );
       }
@@ -430,7 +445,7 @@ export function parseCredentialFile(text: string, path: string): CredentialFile 
         if (typeof v !== "string" || !pattern.test(v.trim())) {
           throw new CredentialFileRefusal(
             "malformed",
-            `${path}: ${namespace} entry "${name}" has a malformed ${field}; `
+            `${path}: ${label} has a malformed ${field}; `
               + (field === "model" ? "it is a registry selector, <family> or <family>/<model>" : "it is a persona handle, lower-case letters, digits, - and _"),
             { path },
           );
@@ -443,7 +458,7 @@ export function parseCredentialFile(text: string, path: string): CredentialFile 
         if (typeof v !== "number" || !Number.isSafeInteger(v) || v <= 0) {
           throw new CredentialFileRefusal(
             "malformed",
-            `${path}: ${namespace} entry "${name}" has a malformed ${field}; it is a positive integer`,
+            `${path}: ${label} has a malformed ${field}; it is a positive integer`,
             { path },
           );
         }
@@ -463,14 +478,15 @@ export function parseCredentialFile(text: string, path: string): CredentialFile 
   // is the authority for "the same name twice in one namespace".
   const duplicate = firstDuplicateName(text);
   if (duplicate) {
+    const name = printableName(duplicate.name, known) ? `"${duplicate.name}"` : `the name of entry ${duplicate.position} (not shown)`;
     throw new CredentialFileRefusal(
       "duplicate-name",
-      `${path}: "${duplicate.name}" appears twice in the ${duplicate.namespace} namespace`,
+      `${path}: ${name} appears twice in the ${duplicate.namespace} namespace`,
       { path },
     );
   }
   const file: CredentialFile = { agents: namespaces.agent, judges: namespaces.judge };
-  const shared = firstSharedIdentity(file);
+  const shared = firstSharedIdentity(file, known);
   if (shared) {
     throw new CredentialFileRefusal(
       "shared-identity",
@@ -490,7 +506,7 @@ const ENTRY_FIELD_PURPOSE: Record<(typeof ENTRY_STRING_FIELDS)[number], string> 
   memberId: "the boot checks the entry's role against the member it names",
   publicKeyB64: "the API verifies this participant's signatures with it",
   bearer: "the participant authenticates to the API with it",
-  modelKey: "the participant runs its model work on its own key (D52)",
+  modelKey: "the participant runs its model work on it; in-house seats share one key (D103)",
 };
 
 /**
@@ -501,12 +517,13 @@ const ENTRY_FIELD_PURPOSE: Record<(typeof ENTRY_STRING_FIELDS)[number], string> 
  */
 function firstSharedIdentity(
   file: CredentialFile,
+  known: readonly string[],
 ): { first: string; second: string; field: "memberId" | "publicKeyB64" | "bearer" } | undefined {
   for (const field of ["memberId", "publicKeyB64", "bearer"] as const) {
     const seen = new Map<string, string>();
     for (const [namespace, entries] of [["agents", file.agents], ["judges", file.judges]] as const) {
-      for (const [name, entry] of Object.entries(entries)) {
-        const label = `${namespace} entry "${name}"`;
+      for (const [index, [name, entry]] of Object.entries(entries).entries()) {
+        const label = entryLabel(namespace, name, index + 1, known);
         const value = entry[field].trim();
         const prior = seen.get(value);
         if (prior !== undefined) return { first: prior, second: label, field };
@@ -526,7 +543,7 @@ function firstSharedIdentity(
  * here: a minimal scanner that tracks object nesting and normalizes each key
  * the way the roster does.
  */
-function firstDuplicateName(text: string): { namespace: string; name: string } | undefined {
+function firstDuplicateName(text: string): { namespace: "agents" | "judges"; name: string; position: number } | undefined {
   interface Frame {
     isObject: boolean;
     /** The key this frame's value was stored under, in its parent. */
@@ -577,7 +594,7 @@ function firstDuplicateName(text: string): { namespace: string; name: string } |
         if (isNamespace) {
           const normalized = value.trim().toLowerCase();
           if (frame.seen.has(normalized)) {
-            return { namespace: frame.key === "judges" ? "judges" : "agents", name: normalized };
+            return { namespace: frame.key === "judges" ? "judges" : "agents", name: normalized, position: frame.seen.size + 1 };
           }
           frame.seen.add(normalized);
         }
@@ -631,7 +648,7 @@ function readJsonString(text: string, start: number): { value: string; next: num
  * Gate (spec §10 W3): "Configured credential file disappears while
  * participants run: refuse, participants untouched."
  */
-export function loadCredentialFile(path: string): CredentialFile {
+export function loadCredentialFile(path: string, known: readonly string[] = []): CredentialFile {
   try {
     statSync(path);
   } catch {
@@ -653,7 +670,7 @@ export function loadCredentialFile(path: string): CredentialFile {
       { path },
     );
   }
-  return parseCredentialFile(text, path);
+  return parseCredentialFile(text, path, known);
 }
 
 /**
@@ -856,7 +873,7 @@ export function planParticipants(
       ? readSpoofGeneration(options.spoofState.stateRoot, options.spoofState.instance)
       : null;
   const entries = effectiveRoster(rosterEntries(file), generation);
-  if (options.memberRole) assertRosterRoles(entries, options.memberRole, resolution.path);
+  if (options.memberRole) assertRosterRoles(file, entries, options.memberRole, resolution.path);
   return reconcileRoster(entries, running, options.currentGeneration);
 }
 
@@ -866,9 +883,11 @@ const REQUIRED_ROLE: Record<ParticipantKind, string> = { agent: "member", judge:
 /**
  * Refuse the first entry whose member's database role disagrees with its
  * namespace, or whose member id names no member at all. The refusal names the
- * entry, its member id and both roles, never a key.
+ * entry and both roles, never a key, nor the member id the file carries: a
+ * key pasted there would be printed.
  */
 function assertRosterRoles(
+  file: CredentialFile,
   entries: readonly RosterEntry[],
   memberRole: (memberId: string) => MemberRoleRecord | undefined,
   path: string,
@@ -876,11 +895,12 @@ function assertRosterRoles(
   for (const entry of entries) {
     const namespace = entry.kind === "agent" ? "agents" : "judges";
     const required = REQUIRED_ROLE[entry.kind];
+    const label = entryLabel(namespace, entry.name, Object.keys(file[namespace]).indexOf(entry.name) + 1);
     const record = memberRole(entry.credential.memberId);
     if (!record) {
       throw new CredentialFileRefusal(
         "role-mismatch",
-        `${path}: ${namespace} entry "${entry.name}" names member ${entry.credential.memberId}, which this database does not hold; `
+        `${path}: ${label} names a member this database does not hold (its memberId is not shown); `
           + `a ${namespace} entry must be a member with role ${required} (spec §6.1). Refusing the boot.`,
         { path },
       );
@@ -888,7 +908,7 @@ function assertRosterRoles(
     if (record.role !== required) {
       throw new CredentialFileRefusal(
         "role-mismatch",
-        `${path}: ${namespace} entry "${entry.name}" is member ${entry.credential.memberId} with role ${record.role}, `
+        `${path}: ${label} is a member with role ${record.role}, `
           + `but a ${namespace} entry must be role ${required} (spec §6.1). Refusing the boot.`,
         { path },
       );

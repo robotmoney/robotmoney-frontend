@@ -7,9 +7,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONSENSUS_RULE_PLAIN, CONSENSUS_RULE_WEIGHTED } from "../../../contract/src/weighted-consensus.js";
 import { ROUTES } from "../../../contract/src/routes.js";
-import { HARNESS_SKILLS } from "../../agent/participant/agent-harness.ts";
+import { HARNESS_SKILLS, harnessTakePrompt } from "../../agent/participant/agent-harness.ts";
+import { loadPersona } from "../../agent/participant/personas.ts";
+import { RECHECK_UNAVAILABLE } from "../../agent/participant/take-runner.ts";
 import { SDK_SOURCE_HOSTS } from "../../agent/participant/egress-proxy.ts";
 import { DEFAULT_PUBLIC_ORIGINS } from "../../agent/participant/final-gate.ts";
+import { TAKE_SECTIONS } from "../../agent/participant/take-sections.ts";
 import { JUDGE_SCORES_REQUIRED_FROM, MECHANICAL_FLAGS, SOUNDNESS_CAP, SOUNDNESS_FIGURE_NAMES } from "../../../backend/src/swarm/judge.ts";
 
 const repoRoot = join(import.meta.dir, "../../..");
@@ -159,7 +162,17 @@ describe("the house analyst skills name only what exists (issue 1914)", () => {
     for (const r of ["agree", "differ", "not_rechecked"]) expect(text).toContain(r);
   });
 
-  test("the session skill teaches the eleven steps' headings and the eight gate checks", () => {
+  test("the session skill's table is the sections' own: file, heading, target and limit, in order (issue 1974)", () => {
+    const n = (v: number) => v.toLocaleString("en-US");
+    const rows = SKILLS["house-analyst-session"].split("\n").filter((l) => l.startsWith("| `") && l.includes(".txt"));
+    expect(rows).toEqual(TAKE_SECTIONS.map((s) => `| \`${s.file}\` | \`${s.heading}\` | ${n(s.target)} | ${n(s.max)} |`));
+    // The harness's own prompt names the same files and limits, and no other form of them.
+    const prompt = harnessTakePrompt(loadPersona("athena"), { memberId: "m", sessionId: "s", subjectId: "x", date: "2026-12-23" });
+    for (const s of TAKE_SECTIONS) expect(prompt).toContain(`${s.file} ${s.max}`);
+    for (const text of [prompt, SKILLS["house-analyst-session"]]) expect(text.replace(/\s+/g, " ")).toMatch(/two sections in one response/);
+  });
+
+  test("the session skill teaches the eleven steps' headings and the thirteen gate checks", () => {
     const text = SKILLS["house-analyst-session"];
     for (const h of ["## Inputs", "## Research", "## Regime recheck", "## Reasoning", "## Settings update", "## Optimizer choice", "## Reference", "## Veering", "## Limit", "## Challenge"]) expect(text).toContain(h);
     for (const f of ["riskBudget", "ruleFollowing", "classMultipliers", "settingsChanges", "recheck", "optimizerParams", "limitPp", "reasoningWeights"]) expect(text).toContain(f);
@@ -178,7 +191,9 @@ describe("the house analyst skills name only what exists (issue 1914)", () => {
       expect(text).toMatch(/exactly `https:\/\/query2/);
       expect(text).toContain("the series and its dates");
       for (const origin of DEFAULT_PUBLIC_ORIGINS) expect(text).toContain(`\`${origin}\` plus the exact path and query you requested from \`$RM_API_URL\``);
-      expect(text).toMatch(/`\$RM_ARCHIVE_PATH`,?( is| which is)? not a fetch/);
+      // A house analyst has no copy, so its session skill never names one (issue 1974).
+      if (name === "house-analyst-session") expect(text).not.toContain("RM_ARCHIVE_PATH");
+      else expect(text).toMatch(/`\$RM_ARCHIVE_PATH`,?( is| which is)? not a fetch/);
     });
   }
 
@@ -187,13 +202,21 @@ describe("the house analyst skills name only what exists (issue 1914)", () => {
     for (const host of SDK_SOURCE_HOSTS) expect(text).toContain(`\`https://${host}/\``);
     expect(text).toContain("A host-root citation of these two sources is not a fault by itself");
     expect(text).toContain("A judge seat has no archive copy");
-    expect(text).toContain("cannot replay a regime recheck yet");
+    expect(text).toContain("cannot replay a regime recheck.");
     for (const m of SCORING_SKILL.matchAll(/bun run ([a-z:-]+)/g)) expect(SDK_PKG.scripts).toHaveProperty(m[1]!);
     expect(HARNESS_SKILLS.judge).toEqual(["swarm-onboarding", "house-judge-scoring", "analyst-sdk"]);
   });
 
-  test("an analyst seat is given the three skills", () => {
-    for (const n of NAMES) expect(HARNESS_SKILLS.analyst).toContain(n);
+  test("an analyst seat is given the SDK and session skills, and nothing tells it to recheck the regime (issue 1974)", () => {
+    expect(HARNESS_SKILLS.analyst).toEqual(["swarm-onboarding", "robotmoney-regime-read", "analyst-sdk", "house-analyst-session"]);
+    const session = SKILLS["house-analyst-session"];
+    expect(session).toContain("Do not run one.");
+    expect(session).toContain(`"recheck": { "result": "not_rechecked", "reason": "${RECHECK_UNAVAILABLE}" }`);
+    expect(session).not.toMatch(/bun run replay|"agree"|`agree`|`differ`/);
+    const prompt = harnessTakePrompt(loadPersona("evenfold"), { memberId: "m", sessionId: "s", subjectId: "x", date: "2026-12-22" });
+    expect(prompt).toContain("do not try to recheck or replay the regime");
+    expect(prompt).not.toContain("RM_ARCHIVE_PATH");
+    expect(SKILLS["regime-recheck"].replace(/\s+/g, " ")).toContain("no house analyst runs it in its session");
   });
 
   test("the onboarding skill and the API reference name the profile and its refusals", () => {

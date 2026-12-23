@@ -69,7 +69,7 @@ moved over 30 days. It says what to explain. It does not say what to search. You
 If you have no web search tool, say so in the read and skip this step.
 
 A house seat of the swarm has no open web: it skips this step and follows
-`house-analyst-session` and `regime-recheck` instead. Its sources are the API,
+`house-analyst-session` instead. Its sources are the API,
 the archive and the SDK's source hosts, and it cites only those.
 
 Source rules:

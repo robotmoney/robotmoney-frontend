@@ -186,8 +186,8 @@ describe("onboarding-eval pure helpers", () => {
   });
 
   test("resolveModelConfig switches family by name and pins an exact member with family/model", () => {
-    expect(resolveModelConfig({ AGENT_MODEL: "kimi", OPENCODE_API_KEY: "k" }).model).toBe("opencode/kimi-k2.7-code");
-    expect(resolveModelConfig({ AGENT_MODEL: "kimi/k2.6", OPENCODE_API_KEY: "k" }).model).toBe("opencode/kimi-k2.6");
+    expect(resolveModelConfig({ AGENT_MODEL: "kimi", OPENCODE_API_KEY: "k" }).model).toBe("opencode/kimi-k3");
+    expect(resolveModelConfig({ AGENT_MODEL: "kimi/k2.5", OPENCODE_API_KEY: "k" }).model).toBe("opencode/kimi-k2.5");
   });
 
   test("resolveAgentModel refuses an unknown family or member rather than falling back to the default", () => {
@@ -491,8 +491,8 @@ describe("member-agent container primitive", () => {
   });
 
   test("the model on argv is exactly the resolved one — the primitive has no model of its own", () => {
-    const argv = buildMemberAgentArgv({ ...base, modelConfig: { ...FUNDED, model: "opencode/kimi-k2.6" } });
-    expect(argv[argv.indexOf("--model") + 1]).toBe("opencode/kimi-k2.6");
+    const argv = buildMemberAgentArgv({ ...base, modelConfig: { ...FUNDED, model: "opencode/kimi-k2.5" } });
+    expect(argv[argv.indexOf("--model") + 1]).toBe("opencode/kimi-k2.5");
     expect(() => buildMemberAgentArgv({ ...base, modelConfig: { ...FUNDED, model: "" } })).toThrow(/model is required/);
   });
 
