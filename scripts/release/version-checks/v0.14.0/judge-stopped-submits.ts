@@ -6,11 +6,14 @@
 // database). It stops the analysts, so the session that opens next costs nothing, and replaces the two house judges with
 // containers of the same image, settings and keys and a judge time of JUDGE_MS. The stop then comes at JUDGE_MS / 2, which
 // most runs pass. It ends the open session's window; the scheduler and the API do every transition. The seat file, the
-// credential file and production's settings are not touched. The judges' own containers start again at the end. The
-// analysts stay stopped.
+// credential file and production's settings are not touched. Every seat it stopped starts again at the end, pass or fail.
+// A try that was killed could not do that, so each try first removes the stand-ins and starts the seats an earlier one left
+// stopped, and lets a session that is already being judged finish.
 //
 // PASS: at least one of the two judges was stopped and then, in the same attempt, submitted a judgement the API stored on
 // time, from the model, with a score for every final take. One is enough: a judge that finishes early is not a fault.
+// INCONCLUSIVE: no judge reached the stop, because each had answered or was writing its answer by then. The step still
+// fails, with that word first: nothing is wrong with the build, and nothing is proven. Run it again.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { PARTICIPANT_KIND_LABEL, PARTICIPANT_LABEL, PARTICIPANT_NAME_LABEL } from "../../../lib/participant-compose.ts";
@@ -29,6 +32,8 @@ export const JUDGE_MS = 360_000;
 export const MIN_TAKES = 3;
 const TAKES_WAIT_MS = 40 * 60_000;
 const STEP_WAIT_MS = 5 * 60_000;
+/** The judging time and the scheduler's own minutes. */
+const JUDGING_WAIT_MS = 20 * 60_000;
 const POLL_MS = 5_000;
 
 /** PURE. Why this may not run here, or null. */
@@ -75,6 +80,12 @@ export function readJudgeLog(log: string, sessionId: string): JudgeLog {
 
 export interface JudgementRow { readonly id: number; readonly memberId: string; readonly source: string; readonly onTime: boolean; readonly scored: number }
 
+/** PURE. No judge was stopped, and each one only finished early or ran out of the short time while it wrote. */
+export function inconclusive(logs: Readonly<Record<string, JudgeLog>>): boolean {
+  const all = Object.values(logs);
+  return all.length > 0 && all.every((l) => l.stops === 0 && l.outcomes.length > 0 && l.outcomes.every((o) => o === "submitted" || o === "refused: model_timeout"));
+}
+
 /** PURE. Empty when at least one judge was stopped and its stored judgement is whole. */
 export function stoppedProblems(logs: Readonly<Record<string, JudgeLog>>, rows: readonly JudgementRow[], takes: number): string[] {
   const why: string[] = [];
@@ -87,6 +98,7 @@ export function stoppedProblems(logs: Readonly<Record<string, JudgeLog>>, rows: 
     else if (row.scored !== takes) why.push(`${handle}: judgement ${row.id} scores ${row.scored} of ${takes} takes`);
     else return [];
   }
+  if (inconclusive(logs)) return ["INCONCLUSIVE: no judge reached the stop at half its time, so this run proves nothing about it and shows no fault. Run the check again", ...why];
   return ["no judge was stopped at half its time and then submitted a whole judgement", ...why];
 }
 
@@ -131,6 +143,14 @@ export default (async (ctx) => {
   });
   const scheduler = docker(["ps", "--filter", `label=com.docker.compose.project=${project}`, "--filter", "label=com.docker.compose.service=system-scheduler", "--format", "{{.Names}}"]);
 
+  // What a killed try left: its stand-ins hold the judges' harness slots, and the seats it stopped are still down.
+  for (const j of judges) ctx.docker(["rm", "-f", j.name]);
+  const down = seats.filter((s) => s.state !== "running" && s.state !== "restarting").map((s) => s.name);
+  if (down.length > 0) docker(["start", ...down]);
+  // A judge takes one session at a time: an older one would use up the stand-ins' time.
+  await until("a session already being judged to finish", JUDGING_WAIT_MS, async () =>
+    Number((await read<{ n: number }>(ctx, "SELECT count(*)::int AS n FROM swarm_sessions WHERE state = 'judging'"))[0]?.n ?? 0) === 0 ? true : null);
+
   const session = await until("the open session to hold enough final takes", TAKES_WAIT_MS, async () => {
     const s = (await read<{ id: string; takes: number }>(ctx, `SELECT s.id::text AS id, (SELECT count(DISTINCT r.member_id) FROM swarm_recommendations r WHERE r.session_id = s.id AND r.final)::int AS takes
       FROM swarm_sessions s WHERE s.subject_id = ${lit(PORTFOLIO_SUBJECT_ID)} AND s.state = 'collecting' AND s.window_closes_at > clock_timestamp()`))[0];
@@ -138,8 +158,9 @@ export default (async (ctx) => {
   });
 
   const logs: Record<string, JudgeLog> = {};
+  const analysts = seats.filter((s) => s.kind === "agent").map((s) => s.name);
+  let restartFailed: string | null = null;
   try {
-    const analysts = seats.filter((s) => s.kind === "agent" && s.state === "running").map((s) => s.name);
     if (analysts.length > 0) docker(["stop", "-t", "5", ...analysts]);
     for (const j of judges) {
       const { argv, env } = standIn(j.name, (JSON.parse(docker(["inspect", j.own])) as Inspected[])[0]!);
@@ -166,13 +187,16 @@ export default (async (ctx) => {
     }
   } finally {
     for (const j of judges) ctx.docker(["rm", "-f", j.name]);
-    ctx.docker(["start", ...judges.map((j) => j.own)]);
+    const r = ctx.docker(["start", ...judges.map((j) => j.own), ...analysts]);
+    if (r.code !== 0) restartFailed = `not every seat started again: ${r.stderr.trim().slice(0, 300)}`;
+    if (restartFailed !== null) console.error(`[judge-stopped-submits] ${restartFailed}`);
   }
   const takes = Number((await read<{ n: number }>(ctx, `SELECT count(DISTINCT member_id)::int AS n FROM swarm_recommendations WHERE session_id = ${lit(session.id)} AND final`))[0]?.n ?? 0);
   const rows = (await read<JudgementRow>(ctx, `SELECT j.id::int AS id, j.judged_by_member_id::text AS "memberId", j.source, j.created_at <= s.judging_deadline_at AS "onTime",
       (SELECT count(*) FROM swarm_judgement_scores c WHERE c.judgement_id = j.id)::int AS scored
     FROM swarm_session_judgements j JOIN swarm_sessions s ON s.id = j.session_id WHERE j.session_id = ${lit(session.id)}`)).map((r) => ({ ...r, id: Number(r.id), scored: Number(r.scored) }));
-  return { found: { session: session.id, takes, judgeMs: JUDGE_MS, judges: logs, judgements: rows, analystsLeftStopped: true }, problems: stoppedProblems(logs, rows, takes) };
+  return { found: { session: session.id, takes, judgeMs: JUDGE_MS, judges: logs, judgements: rows, inconclusive: inconclusive(logs), leftByAnEarlierTry: down },
+    problems: [...stoppedProblems(logs, rows, takes), ...(restartFailed === null ? [] : [restartFailed])] };
 }) satisfies VersionCheck;
 
 async function read<T>(ctx: VersionCheckContext, sql: string): Promise<T[]> {

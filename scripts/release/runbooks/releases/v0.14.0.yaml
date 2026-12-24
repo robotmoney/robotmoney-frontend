@@ -37,7 +37,7 @@ notes: |
   short-epoch checks on a twin.
 
   Caps and timeouts. They are operator choices, on production too, not measured over full sessions. The example's
-  values are a cap of 12000000 tokens a day for every seat, 900000 ms for an analyst and 780000 ms for a judge
+  values are a cap of 12000000 tokens a day for every seat, and 780000 ms for an analyst and for a judge
   (docs/runbooks/house-seats.md section 1 gives the reasons).
 
   Models. Every house seat and Themis run deepseek/v4-flash on stage and on production. The owner chose DeepSeek for
@@ -84,8 +84,9 @@ notes: |
 
   Version checks. Q38 to Q40 (C26 to C28) run after READY: api-contract, house-roster and consensus-receipts.
   Q34b-fred-series is stage only: it waits for the producer run that Q34a-analytics-load follows.
-  Q41-judge-stopped-submits is stage only and runs last, because it writes: it stops the stage analysts, ends the open
-  session's window and pays for one real judging. Its two house judges run with a judge time of 360 s in containers of
+  Q41-judge-stopped-submits is stage only and runs last, because it writes: it stops the stage analysts for one judging,
+  ends the open session's window and pays for one real judging. A run in which no judge reached the stop is inconclusive,
+  which is no pass. Its two house judges run with a judge time of 360 s in containers of
   its own. The seat file, credential.json and production's 780 s do not change.
 
   A fix with no pull request, so with no scope row. A house judge that is still checking at half its time is stopped at
@@ -162,7 +163,7 @@ scope:
   - {pr: 1975, what: "Every in-house seat runs on the host's one shared model key, held by the egress proxy", check: "Q18d-house-seats-credentials"}
   - {pr: 1903, what: "The docs, answers, metadata, contact points and links on the site describe the current product (RM-239)", check: "Q24c-site-check"}
   - {pr: 1978, what: "The site's swarm recommendation counts each view by the judges' scores, and a sealed view is not called missing", check: "Q24c-site-check"}
-  - {pr: 1972, what: "Each agent run has its own private workspace root and ends with no process of its user alive, a credential parse error names only the file, and the log gate keys an API error on its full path and code", check: "Q41-judge-stopped-submits"}
+  - {pr: 1972, what: "Each agent run has its own private workspace root and ends with no process of its user alive, a credential parse error names only the file, and the log gate keys an API error on its full path and code", none: "no stage step proves it. In CI: the workspace root and the leftover processes by scripts/tests/integration/house-seat-container.test.ts and scripts/tests/unit/participant-run-as.test.ts, the credential message by scripts/tests/unit/credential-file.test.ts, and the log gate by scripts/tests/unit/gate-log-inventory.test.ts"}
 template: kitchen-sink
 steps:
   # ── QA: stage only, as often as needed. Every step here runs on the stage target and
@@ -1031,7 +1032,7 @@ steps:
     phase: "qa"
     added: "v0.14.0"
     stageOnly: true
-    description: "A house judge that is still checking at half its time is stopped, answers from what it read, and the api stores that judgement (issue 1976). With the real model, on the stage target's open session: it stops the analysts, runs the two house judges with a 360 s judge time in containers of its own, and ends the session's window. It passes when at least one judge was stopped and then submitted, on time, with a score for every final take. It waits at most 40 minutes for three final takes. It writes, so it is stage only and runs after every other check. The seat file, credential.json and production's settings do not change. It costs about $0.20"
+    description: "A house judge that is still checking at half its time is stopped, answers from what it read, and the api stores that judgement (issue 1976). With the real model, on the stage target's open session: it stops the analysts while the judges work, runs the two house judges with a 360 s judge time in containers of its own, ends the session's window, and starts every seat again. It passes when at least one judge was stopped and then submitted, on time, with a score for every final take. When no judge reached the stop, it fails with the word INCONCLUSIVE: the build is not at fault and nothing is proven, so run it again. A rerun first removes what a killed try left. It waits at most 40 minutes for three final takes. It writes, so it is stage only and runs after every other check. The seat file, credential.json and production's settings do not change. It costs about $0.20"
     cmds:
       - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "judge-stopped-submits", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
     expectExit: 0
@@ -1040,7 +1041,7 @@ steps:
     irreversible: false
     onlyFor: "stage"
     after: ["Q23-ready", "Q24-site", "Q24b-site-bundle-deploy", "Q24c-site-check", "Q24a-maintenance-off", "Q25-probe-grade", "Q26-verify-version", "Q27-verify-product", "Q28-log-verdict", "Q29-soak-record", "Q30-compare-baseline", "Q31-host-guards", "Q32-soak-gate", "Q33-soak-checks", "Q34-collect-logs", "Q34a-analytics-load", "Q34b-fred-series", "Q35-archive-routes", "Q36-sdk-quickstart", "Q37-sdk-tests", "Q37a-db-stats", "Q37b-jobs-plans", "Q38-api-contract", "Q39-house-roster", "Q40-consensus-receipts"]
-    maxMinutes: 70
+    maxMinutes: 90
   # ── Preflight: production only, once per rc, at most 60 minutes before the cutover. It
   # assumes every QA step above passed on stage. Read-only: nothing a running service uses changes.
   - id: "P01-checkout"

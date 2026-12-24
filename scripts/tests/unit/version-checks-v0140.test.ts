@@ -21,7 +21,7 @@ import apiContract, { apiContractProblems, expectedContract } from "../../releas
 import { pollReceipts, SESSIONS, type ReceiptRow } from "../../release/version-checks/v0.14.0/consensus-receipts.ts";
 import { checkSeries, COMPARE_AFTER, producerFredSeries } from "../../release/version-checks/v0.14.0/fred-series.ts";
 import houseRoster, { HOUSE_SEATS } from "../../release/version-checks/v0.14.0/house-roster.ts";
-import { closeSql, JUDGE_MS, readJudgeLog, refusal as stopRefusal, standIn, stoppedProblems } from "../../release/version-checks/v0.14.0/judge-stopped-submits.ts";
+import { closeSql, inconclusive, JUDGE_MS, readJudgeLog, refusal as stopRefusal, standIn, stoppedProblems } from "../../release/version-checks/v0.14.0/judge-stopped-submits.ts";
 import houseSeats, {
   DEFAULT_SESSIONS, PREDATING, decide, readBrief, receiptProblems, recheckOf, sessionsAsked, sizing, usageProblems, viewProblems,
   type JudgementObs, type Observation, type SessionObs, type TakeObs,
@@ -603,7 +603,22 @@ describe("judge-stopped-submits", () => {
     for (const [bad, why] of [[{ ...row, scored: 5 }, "scores 5 of 6"], [{ ...row, onTime: false }, "after the judging deadline"], [{ ...row, source: "fallback" }, "not model"], [{ ...row, memberId: "x" }, "is not stored"]] as const) {
       expect(stoppedProblems(logs, [bad], 6).join("\n")).toContain(why);
     }
-    expect(stoppedProblems({ touchstone: readJudgeLog(filed, S) }, [row], 6)[0]).toContain("no judge was stopped");
+      });
+
+  test("no judge reached the stop: inconclusive with its own message, never a pass and never the message of a fault", () => {
+    const early = readJudgeLog(filed, S);
+    const wrote = readJudgeLog(out({ kind: "refused", reason: "model_timeout" }), S);
+    for (const logs of [{ touchstone: early }, { touchstone: early, ledgerlaw: wrote }] as Record<string, typeof early>[]) {
+      expect(inconclusive(logs)).toBe(true);
+      expect(stoppedProblems(logs, [row], 6)[0]).toStartWith("INCONCLUSIVE: ");
+    }
+    // Red controls: a stop that ended badly, another refusal and a judge with no outcome are faults.
+    const stoppedThenTimedOut = readJudgeLog([STOP, out({ kind: "refused", reason: "model_timeout" })].join("\n"), S);
+    const crashed = readJudgeLog(out({ kind: "refused", reason: "runner" }), S);
+    for (const bad of [stoppedThenTimedOut, crashed, readJudgeLog("", S)]) {
+      expect(inconclusive({ touchstone: early, ledgerlaw: bad })).toBe(false);
+      expect(stoppedProblems({ touchstone: early, ledgerlaw: bad }, [row], 6)[0]).toStartWith("no judge was stopped");
+    }
   });
 
   test("it refuses every place but the stage target, and its one write asks for a rehearsal database", () => {

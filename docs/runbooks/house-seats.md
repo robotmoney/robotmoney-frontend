@@ -21,7 +21,7 @@ file the script reads and never copies.
 
    ```json
    {
-     "<analyst handle>": { "model": "deepseek/v4-flash", "persona": "<analyst handle>", "dailyTokenCap": 12000000, "takeTimeoutMs": 900000 },
+     "<analyst handle>": { "model": "deepseek/v4-flash", "persona": "<analyst handle>", "dailyTokenCap": 12000000, "takeTimeoutMs": 780000 },
      "<judge handle>": { "model": "deepseek/v4-flash", "persona": "<judge handle>", "dailyTokenCap": 12000000, "takeTimeoutMs": 780000 }
    }
    ```
@@ -31,8 +31,8 @@ file the script reads and never copies.
    These caps and timeouts are operator choices, on production too. They are not measured over full sessions.
    For comparison with the cap of 12000000 tokens a day, the workbench's session of 2 July 2026 used about 1.2 million tokens a
    seat. That session predates takes written in sections and judges that read each take as a file, and both add model calls, so
-   a seat's use today is not known. Production's model portfolio convenes once a day. The judge's timeout comes from the judging time. The analyst's 900000 fits production's day: ten analysts on two slots,
-   each run twice, take 2.5 hours. An optional twin run (section 3) can replace these values with measured ones.
+   a seat's use today is not known. Production's model portfolio convenes once a day. The judge's timeout comes from the judging time. The analyst's 780000 fits production's day: ten analysts on two slots,
+   each run twice, take 2.2 hours. An optional twin run (section 3) can replace these values with measured ones.
 3. Run the database migration (0151) before seedLiveRoster, because seedLiveRoster first would make 0151 abort. Then run the credential step after the migration that seats the roster:
 
    ```bash
@@ -155,7 +155,7 @@ this run ([release runbooks section 4.3](../technical/release-runbooks.md#43-bac
    At most four seats run at once, two of the four places are the judges', and a seat that waits logs `waiting for a harness slot`.
    So ten analysts run in five waves. The epoch is at least twice the largest analyst timeout per wave plus 120 seconds,
    because the runner may run a take twice. The judging time is at least the largest judge timeout plus 120 seconds. With
-   900000 ms for analysts and 780000 ms for judges that is 9120 and 900 seconds, so three sessions take about eight hours. A shorter `--epoch` or
+   780000 ms for analysts and for judges that is 7920 and 900 seconds, so three sessions take about seven hours. A shorter `--epoch` or
    `--judging` refuses and names the minimum.
 5. Wait until three model portfolio sessions have published. A window that was already about to close at step 4 stays short.
    If the seats missed that session, wait for one more. Then run the check:
