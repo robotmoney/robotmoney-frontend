@@ -12,8 +12,10 @@
 //
 // PASS: at least one of the two judges was stopped and then, in the same attempt, submitted a judgement the API stored on
 // time, from the model, with a score for every final take. One is enough: a judge that finishes early is not a fault.
-// INCONCLUSIVE: no judge reached the stop, because each had answered or was writing its answer by then. The step still
-// fails, with that word first: nothing is wrong with the build, and nothing is proven. Run it again.
+// INCONCLUSIVE: no judge reached the stop, and the evidence shows why for each one: it had filed before half its time, or
+// it ran out of time in one model call that began before half. The step still fails, with that word first: nothing is
+// wrong with the build, and nothing is proven. Run it again. Anything else with no stop is what a stop that never fires
+// looks like too, so it is reported as a fault to look at.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { PARTICIPANT_KIND_LABEL, PARTICIPANT_LABEL, PARTICIPANT_NAME_LABEL } from "../../../lib/participant-compose.ts";
@@ -53,6 +55,20 @@ export function closeSql(id: string): string {
 
 export interface JudgeLog { readonly settled: boolean; readonly stops: number; readonly stoppedThenSubmitted: number | null; readonly outcomes: readonly string[] }
 
+/** What a run's end may add to the age of its last event: two seconds to die, the end of its processes, and rounding. */
+const END_MARGIN_S = 10;
+const WRITING = "refused: model_timeout, in one model call since before half its time";
+
+/**
+ * PURE. Whether a timed-out run (harness-failure.ts) was in one model call from before half its time to its end: its last
+ * event is that call's start. A step that ended after half is one the stop should have taken.
+ */
+export function wroteFromHalf(detail: string): boolean {
+  const limit = /^no answer within (\d+) ms: /.exec(detail);
+  const last = /before the end: (?:[^;]*, )?step_start (\d+) s;/.exec(detail);
+  return limit !== null && last !== null && Number(last[1]) >= Number(limit[1]) / 2_000 + END_MARGIN_S;
+}
+
 /** PURE. What one judge's log says of one session. A stop counts only for the attempt it belongs to. */
 export function readJudgeLog(log: string, sessionId: string): JudgeLog {
   let stopped = false;
@@ -65,10 +81,11 @@ export function readJudgeLog(log: string, sessionId: string): JudgeLog {
     if (line.includes(`gave up on ${sessionId}`)) settled = true;
     const at = line.indexOf("] {");
     if (at < 0) continue;
-    let o: { kind?: string; sessionId?: string; judgementId?: number; duplicate?: boolean; lateEvidence?: boolean; reason?: string; error?: string };
+    let o: { kind?: string; sessionId?: string; judgementId?: number; duplicate?: boolean; lateEvidence?: boolean; reason?: string; error?: string; detail?: string };
     try { o = JSON.parse(line.slice(at + 2)); } catch { continue; }
     if (o.sessionId !== sessionId) { stopped = false; continue; }
-    outcomes.push(`${stopped ? "stopped, then " : ""}${o.kind}${o.reason ?? o.error ? `: ${o.reason ?? o.error}` : ""}`);
+    const said = o.reason === "model_timeout" && wroteFromHalf(o.detail ?? "") ? WRITING : `${o.kind}${o.reason ?? o.error ? `: ${o.reason ?? o.error}` : ""}`;
+    outcomes.push(`${stopped ? "stopped, then " : ""}${said}`);
     if (o.kind === "submitted") {
       settled = true;
       if (stopped && (o.judgementId ?? 0) > 0 && o.duplicate !== true && o.lateEvidence !== true) id = o.judgementId!;
@@ -78,12 +95,16 @@ export function readJudgeLog(log: string, sessionId: string): JudgeLog {
   return { settled, stops, stoppedThenSubmitted: id, outcomes };
 }
 
-export interface JudgementRow { readonly id: number; readonly memberId: string; readonly source: string; readonly onTime: boolean; readonly scored: number }
+export interface JudgementRow { readonly id: number; readonly memberId: string; readonly source: string; readonly onTime: boolean; readonly scored: number; /** How long the judge's run took, as it reported it. */ readonly wallMs: number | null }
 
-/** PURE. No judge was stopped, and each one only finished early or ran out of the short time while it wrote. */
-export function inconclusive(logs: Readonly<Record<string, JudgeLog>>): boolean {
-  const all = Object.values(logs);
-  return all.length > 0 && all.every((l) => l.stops === 0 && l.outcomes.length > 0 && l.outcomes.every((o) => o === "submitted" || o === "refused: model_timeout"));
+/** PURE. No judge was stopped, and for each one the evidence shows that the stop was never due. */
+export function inconclusive(logs: Readonly<Record<string, JudgeLog>>, rows: readonly JudgementRow[]): boolean {
+  const all = Object.entries(logs);
+  const early = (handle: string): boolean => {
+    const wallMs = rows.find((r) => r.memberId === HOUSE_SEATS.find((s) => s.handle === handle)?.id)?.wallMs;
+    return typeof wallMs === "number" && wallMs < JUDGE_MS / 2;
+  };
+  return all.length > 0 && all.every(([handle, l]) => l.stops === 0 && l.outcomes.length > 0 && l.outcomes.every((o) => o === WRITING || (o === "submitted" && early(handle))));
 }
 
 /** PURE. Empty when at least one judge was stopped and its stored judgement is whole. */
@@ -98,7 +119,7 @@ export function stoppedProblems(logs: Readonly<Record<string, JudgeLog>>, rows: 
     else if (row.scored !== takes) why.push(`${handle}: judgement ${row.id} scores ${row.scored} of ${takes} takes`);
     else return [];
   }
-  if (inconclusive(logs)) return ["INCONCLUSIVE: no judge reached the stop at half its time, so this run proves nothing about it and shows no fault. Run the check again", ...why];
+  if (inconclusive(logs, rows)) return ["INCONCLUSIVE: no judge reached the stop at half its time, so this run proves nothing about it and shows no fault. Run the check again", ...why];
   return ["no judge was stopped at half its time and then submitted a whole judgement", ...why];
 }
 
@@ -193,9 +214,9 @@ export default (async (ctx) => {
   }
   const takes = Number((await read<{ n: number }>(ctx, `SELECT count(DISTINCT member_id)::int AS n FROM swarm_recommendations WHERE session_id = ${lit(session.id)} AND final`))[0]?.n ?? 0);
   const rows = (await read<JudgementRow>(ctx, `SELECT j.id::int AS id, j.judged_by_member_id::text AS "memberId", j.source, j.created_at <= s.judging_deadline_at AS "onTime",
-      (SELECT count(*) FROM swarm_judgement_scores c WHERE c.judgement_id = j.id)::int AS scored
-    FROM swarm_session_judgements j JOIN swarm_sessions s ON s.id = j.session_id WHERE j.session_id = ${lit(session.id)}`)).map((r) => ({ ...r, id: Number(r.id), scored: Number(r.scored) }));
-  return { found: { session: session.id, takes, judgeMs: JUDGE_MS, judges: logs, judgements: rows, inconclusive: inconclusive(logs), leftByAnEarlierTry: down },
+      (SELECT count(*) FROM swarm_judgement_scores c WHERE c.judgement_id = j.id)::int AS scored, j.usage_wall_ms AS "wallMs"
+    FROM swarm_session_judgements j JOIN swarm_sessions s ON s.id = j.session_id WHERE j.session_id = ${lit(session.id)}`)).map((r) => ({ ...r, id: Number(r.id), scored: Number(r.scored), wallMs: r.wallMs === null ? null : Number(r.wallMs) }));
+  return { found: { session: session.id, takes, judgeMs: JUDGE_MS, judges: logs, judgements: rows, inconclusive: inconclusive(logs, rows), leftByAnEarlierTry: down },
     problems: [...stoppedProblems(logs, rows, takes), ...(restartFailed === null ? [] : [restartFailed])] };
 }) satisfies VersionCheck;
 

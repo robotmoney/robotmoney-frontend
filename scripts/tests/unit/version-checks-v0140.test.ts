@@ -21,7 +21,7 @@ import apiContract, { apiContractProblems, expectedContract } from "../../releas
 import { pollReceipts, SESSIONS, type ReceiptRow } from "../../release/version-checks/v0.14.0/consensus-receipts.ts";
 import { checkSeries, COMPARE_AFTER, producerFredSeries } from "../../release/version-checks/v0.14.0/fred-series.ts";
 import houseRoster, { HOUSE_SEATS } from "../../release/version-checks/v0.14.0/house-roster.ts";
-import { closeSql, inconclusive, JUDGE_MS, readJudgeLog, refusal as stopRefusal, standIn, stoppedProblems } from "../../release/version-checks/v0.14.0/judge-stopped-submits.ts";
+import { closeSql, inconclusive, JUDGE_MS, readJudgeLog, refusal as stopRefusal, standIn, stoppedProblems, wroteFromHalf } from "../../release/version-checks/v0.14.0/judge-stopped-submits.ts";
 import houseSeats, {
   DEFAULT_SESSIONS, PREDATING, decide, readBrief, receiptProblems, recheckOf, sessionsAsked, sizing, usageProblems, viewProblems,
   type JudgementObs, type Observation, type SessionObs, type TakeObs,
@@ -587,7 +587,9 @@ describe("judge-stopped-submits", () => {
   const out = (o: Record<string, unknown>) => `[judge:touchstone] ${JSON.stringify({ sessionId: S, ...o })}`;
   const filed = out({ kind: "submitted", judgementId: 7, duplicate: false, lateEvidence: false });
   const TOUCHSTONE = HOUSE_SEATS.find((s) => s.handle === "touchstone")!.id;
-  const row = { id: 7, memberId: TOUCHSTONE, source: "model", onTime: true, scored: 6 };
+  const row = { id: 7, memberId: TOUCHSTONE, source: "model", onTime: true, scored: 6, wallMs: 150_000 };
+  // The judge's own words for a run out of time (harness-failure.ts), its last event `agoS` before the end.
+  const timedOut = (last: string) => out({ kind: "refused", reason: "model_timeout", detail: `no answer within ${JUDGE_MS} ms: the agent harness timed out: no error event; before the end: ${last}; stderr empty; 60 events, 15 finished steps` });
 
   test("a stop counts only for the attempt that submitted", () => {
     expect(readJudgeLog([STOP, filed].join("\n"), S)).toMatchObject({ settled: true, stops: 1, stoppedThenSubmitted: 7 });
@@ -607,18 +609,38 @@ describe("judge-stopped-submits", () => {
 
   test("no judge reached the stop: inconclusive with its own message, never a pass and never the message of a fault", () => {
     const early = readJudgeLog(filed, S);
-    const wrote = readJudgeLog(out({ kind: "refused", reason: "model_timeout" }), S);
-    for (const logs of [{ touchstone: early }, { touchstone: early, ledgerlaw: wrote }] as Record<string, typeof early>[]) {
-      expect(inconclusive(logs)).toBe(true);
+    const wrote = readJudgeLog(timedOut("step_start 215 s, tool_use bash completed 212 s, step_finish 212 s, step_start 210 s"), S);
+    for (const logs of [{ touchstone: early }, { touchstone: early, ledgerlaw: wrote }, { touchstone: wrote, ledgerlaw: wrote }] as Record<string, typeof early>[]) {
+      expect(inconclusive(logs, [row])).toBe(true);
       expect(stoppedProblems(logs, [row], 6)[0]).toStartWith("INCONCLUSIVE: ");
     }
     // Red controls: a stop that ended badly, another refusal and a judge with no outcome are faults.
     const stoppedThenTimedOut = readJudgeLog([STOP, out({ kind: "refused", reason: "model_timeout" })].join("\n"), S);
     const crashed = readJudgeLog(out({ kind: "refused", reason: "runner" }), S);
     for (const bad of [stoppedThenTimedOut, crashed, readJudgeLog("", S)]) {
-      expect(inconclusive({ touchstone: early, ledgerlaw: bad })).toBe(false);
+      expect(inconclusive({ touchstone: early, ledgerlaw: bad }, [row])).toBe(false);
       expect(stoppedProblems({ touchstone: early, ledgerlaw: bad }, [row], 6)[0]).toStartWith("no judge was stopped");
     }
+  });
+
+  test("what a stop that never fires looks like is no inconclusive run", () => {
+    const early = readJudgeLog(filed, S);
+    for (const last of [
+      // Steps went on ending after half; the last call began after half; the run ended in a tool; the start of the last call is too near half to tell.
+      "step_start 93 s, tool_use bash completed 82 s, step_finish 82 s, step_start 80 s",
+      "step_finish 170 s, step_start 170 s",
+      "step_start 220 s, tool_use bash running 215 s",
+      "step_finish 185 s, step_start 185 s",
+    ]) {
+      const kept = readJudgeLog(timedOut(last), S);
+      for (const logs of [{ touchstone: kept, ledgerlaw: kept }, { touchstone: early, ledgerlaw: kept }]) {
+        expect(inconclusive(logs, [row])).toBe(false);
+        expect(stoppedProblems(logs, [row], 6)[0]).toStartWith("no judge was stopped");
+      }
+    }
+    expect(wroteFromHalf("no answer within 360000 ms")).toBe(false);
+    // A judgement filed after half with no stop, or with no time of its own.
+    for (const wallMs of [JUDGE_MS / 2, 300_000, null]) expect(inconclusive({ touchstone: early }, [{ ...row, wallMs }])).toBe(false);
   });
 
   test("it refuses every place but the stage target, and its one write asks for a rehearsal database", () => {
