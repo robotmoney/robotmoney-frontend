@@ -269,6 +269,16 @@ export interface HarnessRunResult {
 }
 
 /**
+ * Write the run's config. In a continuation the run before it could leave anything at this path, and a judge's
+ * participant writes as root: a link would send the write elsewhere, and a pipe would block it for ever. So whatever is
+ * there is removed, never following a link, and the file is created new.
+ */
+function writeConfig(path: string, text: string): void {
+  rmSync(path, { recursive: true, force: true });
+  writeFileSync(path, text, { mode: 0o600, flag: "wx" });
+}
+
+/**
  * Run OpenCode once in the workspace, in its own process group, under a
  * wall-clock timeout (SIGTERM, then SIGKILL after 2 s). Returns a status and
  * the run's report; never throws for a failed run.
@@ -276,7 +286,7 @@ export interface HarnessRunResult {
 export async function runHarness(options: HarnessRunOptions): Promise<HarnessRunResult> {
   const started = Date.now();
   const configPath = join(options.workspace, ".opencode-seat.json");
-  writeFileSync(configPath, `${JSON.stringify(buildHarnessConfig({ model: options.model, baseUrl: options.baseUrl, keepContext: options.keepContext }), null, 2)}\n`, { mode: 0o600 });
+  writeConfig(configPath, `${JSON.stringify(buildHarnessConfig({ model: options.model, baseUrl: options.baseUrl, keepContext: options.keepContext }), null, 2)}\n`);
   if (options.resumeSession === undefined) {
     linkSkills(options.workspace, options.skillsPath, options.skills);
     skipPluginInstall(options.workspace);

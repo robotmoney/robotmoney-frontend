@@ -439,15 +439,24 @@ export const ANSWER_NOW_PROMPT = "Your time for checking is over. Call no more t
  * shown every file is stopped at the end of its step, and its session goes on with one request: answer now. The answer
  * has all the rest of the time, and an answer already being written is never cut. The two runs are reported as one.
  */
-async function judgeInTime(harness: typeof runHarness, options: HarnessRunOptions, files: readonly JudgeFile[]): Promise<HarnessRunResult> {
+async function judgeInTime(harness: typeof runHarness, options: HarnessRunOptions, files: readonly JudgeFile[]): Promise<HarnessRunResult & { continuationFailed?: string }> {
   const first = await harness({
     ...options,
     stopAfterStep: (elapsedMs, report) => elapsedMs >= options.timeoutMs / 2 && unreadFiles(files, report().toolOutputs, options.workspace).length === 0,
   });
   if (first.status !== "stopped") return first;
   console.log(`[judge] checking stopped after ${Math.round(first.durationMs / 1000)} s and ${first.report.toolCalls} tool calls; asked to answer now`);
-  const second = await harness({ ...options, prompt: ANSWER_NOW_PROMPT, resumeSession: first.report.sessionId!, timeoutMs: Math.max(1, options.timeoutMs - first.durationMs) });
-  return { ...second, report: { ...addReports(first.report, second.report), texts: second.report.texts }, durationMs: first.durationMs + second.durationMs };
+  let second: HarnessRunResult;
+  try {
+    second = await harness({ ...options, prompt: ANSWER_NOW_PROMPT, resumeSession: first.report.sessionId!, timeoutMs: Math.max(1, options.timeoutMs - first.durationMs) });
+  } catch (err) {
+    // The first run was paid for: it is returned, so that its spend counts.
+    return { ...first, continuationFailed: err instanceof Error ? err.message : String(err) };
+  }
+  const trail = first.trail === undefined || second.trail === undefined
+    ? second.trail
+    : { ...second.trail, events: first.trail.events + second.trail.events, finishedSteps: first.trail.finishedSteps + second.trail.finishedSteps };
+  return { ...second, trail, report: { ...addReports(first.report, second.report), texts: second.report.texts }, durationMs: first.durationMs + second.durationMs };
 }
 
 /** How the detail of a run that never started begins. */
@@ -466,7 +475,7 @@ async function judgeInHarness(
   if (skillsPath === undefined) return { kind: "runner", message: "a harness judge has no skills mounted" };
   const runId = crypto.randomUUID().replace(/-/g, "").slice(0, 24);
   const proxy = config.egress === undefined ? undefined : egressRunProxyUrl(config.egress.url, config.egress.token, runId);
-  let result: HarnessRunResult;
+  let result: Awaited<ReturnType<typeof judgeInTime>>;
   let timeoutMs = config.timeoutMs;
   try {
     // A judge waits for its harness slot no longer than the judging deadline;
@@ -525,6 +534,7 @@ async function judgeInHarness(
     }
   }
   config.spendCap?.add(usage.totalTokens);
+  if (result.continuationFailed !== undefined) return { kind: "runner", message: `the agent harness was stopped to answer, and its continuation failed: ${result.continuationFailed}` };
   if (result.status === "timeout") return { kind: "timeout", timeoutMs, why: harnessFailure(result, DETAIL_MAX - 60) };
   if (result.status !== "ok") return { kind: "runner", message: `the agent harness ${harnessFailure(result, DETAIL_MAX - 20)}` };
   if (report.toolCalls === 0) return { kind: "runner", message: "the agent harness made no tool call; nothing is submitted" };

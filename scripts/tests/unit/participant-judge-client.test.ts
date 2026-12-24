@@ -751,6 +751,33 @@ describe("issue 1913: a judge seat's own model, its judge block and its usage re
     expect((plain.posts[0]!.body as { promptHash: string }).promptHash).toBe(JUDGE_PROMPT_HASH);
   });
 
+  // A judge stopped at half its time goes on in a second run (issue 1976): both runs are one in the spend and in the log.
+  const continued = async (second: () => Promise<HarnessRunResult>) => {
+    const spent: number[] = [];
+    const { calls, impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
+    const trail = (events: number, finishedSteps: number) => ({ events, finishedSteps, last: [] });
+    const run = async (o: { workspace: string }) => { const r = await harnessResult(3)(o); return { ...r, trail: trail(113, 31), report: { ...r.report, sessionId: "ses_1" } }; };
+    const outcome = await judgeOne({ ...CONFIG, seatModel: "claude-sonnet-5-6", persona: persona("block"), skillsPath: "/skills", spendCap: { add: (n: number) => void spent.push(n), reached: () => false } as unknown as NonNullable<JudgeClientConfig["spendCap"]> }, PENDING, {
+      fetchImpl: impl,
+      runHarnessImpl: async (o) => (o.resumeSession === undefined ? { ...(await run(o)), status: "stopped" } : second().then(async (r) => ({ ...(await run(o)), ...r, trail: trail(4, 1) }))),
+    });
+    return { outcome, spent, posts: calls.filter((c) => c.method === "POST") };
+  };
+
+  test("a continuation that cannot start leaves the first run's spend counted, and the log says what failed", async () => {
+    const r = await continued(async () => { throw new Error("constructed-fault"); });
+    expect(r.outcome).toMatchObject({ kind: "refused", reason: "runner", detail: "the agent harness was stopped to answer, and its continuation failed: constructed-fault" });
+    expect(r.spent).toEqual([2_500]);
+    expect(r.posts).toEqual([]);
+  });
+
+  test("a continuation that times out reports the events, the steps and the spend of both runs", async () => {
+    const r = await continued(async () => ({ status: "timeout", exitCode: null }) as HarnessRunResult);
+    expect(r.outcome).toMatchObject({ kind: "refused", reason: "model_timeout" });
+    expect((r.outcome as { detail: string }).detail).toContain("117 events, 32 finished steps");
+    expect(r.spent).toEqual([5_000]);
+  });
+
   test("a persona judge sends model, tokens, toolCalls, wallMs, personaVersion and fetchLog with its judgement", async () => {
     const realFetch = globalThis.fetch;
     const fetchLogRuns: string[] = [];
