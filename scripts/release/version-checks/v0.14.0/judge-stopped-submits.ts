@@ -5,7 +5,7 @@
 // HOW. It writes, so it runs on the stage target and nowhere else (`refusal`, and the UPDATE itself asks for a rehearsal
 // database). It stops the analysts, so the session that opens next costs nothing, and replaces the two house judges with
 // containers of the same image, settings and keys and a judge time of JUDGE_MS. The stop then comes at JUDGE_MS / 2, which
-// both judges pass. It ends the open session's window; the scheduler and the API do every transition. The seat file, the
+// most runs pass. It ends the open session's window; the scheduler and the API do every transition. The seat file, the
 // credential file and production's settings are not touched. The judges' own containers start again at the end. The
 // analysts stay stopped.
 //
@@ -20,8 +20,11 @@ import { lit } from "../v0.13.0/_ledger.ts";
 import { HOUSE_SEATS } from "./house-roster.ts";
 import { PORTFOLIO_SUBJECT_ID } from "./house-seats.ts";
 
-/** The judge time here. In ten replays with DeepSeek the stop came by 160 s and the answer took at most 78 s more (2026-12-23). */
-export const JUDGE_MS = 240_000;
+/**
+ * The judge time here: the stop comes at 180 s, and the answer has the rest. In eight replays with DeepSeek the answer took
+ * 16 to 149 s after the stop (2026-12-23). A run that times out is tried again until the judging deadline.
+ */
+export const JUDGE_MS = 360_000;
 /** The final takes the session must hold before it is closed. */
 export const MIN_TAKES = 3;
 const TAKES_WAIT_MS = 40 * 60_000;

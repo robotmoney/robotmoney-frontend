@@ -85,7 +85,7 @@ notes: |
   Version checks. Q38 to Q40 (C26 to C28) run after READY: api-contract, house-roster and consensus-receipts.
   Q34b-fred-series is stage only: it waits for the producer run that Q34a-analytics-load follows.
   Q41-judge-stopped-submits is stage only and runs last, because it writes: it stops the stage analysts, ends the open
-  session's window and pays for one real judging. Its two house judges run with a judge time of 240 s in containers of
+  session's window and pays for one real judging. Its two house judges run with a judge time of 360 s in containers of
   its own. The seat file, credential.json and production's 780 s do not change.
 
   A fix with no pull request, so with no scope row. A house judge that is still checking at half its time is stopped at
@@ -1031,7 +1031,7 @@ steps:
     phase: "qa"
     added: "v0.14.0"
     stageOnly: true
-    description: "A house judge that is still checking at half its time is stopped, answers from what it read, and the api stores that judgement (issue 1976). With the real model, on the stage target's open session: it stops the analysts, runs the two house judges with a 240 s judge time in containers of its own, and ends the session's window. It passes when at least one judge was stopped and then submitted, on time, with a score for every final take. It waits at most 40 minutes for three final takes. It writes, so it is stage only and runs after every other check. The seat file, credential.json and production's settings do not change. It costs about $0.15"
+    description: "A house judge that is still checking at half its time is stopped, answers from what it read, and the api stores that judgement (issue 1976). With the real model, on the stage target's open session: it stops the analysts, runs the two house judges with a 360 s judge time in containers of its own, and ends the session's window. It passes when at least one judge was stopped and then submitted, on time, with a score for every final take. It waits at most 40 minutes for three final takes. It writes, so it is stage only and runs after every other check. The seat file, credential.json and production's settings do not change. It costs about $0.20"
     cmds:
       - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "judge-stopped-submits", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
     expectExit: 0

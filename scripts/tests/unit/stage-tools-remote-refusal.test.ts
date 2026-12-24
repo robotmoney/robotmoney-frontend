@@ -128,6 +128,7 @@ const NOT_A_REMOTE_STAGE_TOOL: Readonly<Record<string, string>> = {
   "scripts/release/precondition.ts": "a pure judgement of the identity P02-host-identity read; it opens no connection",
   "scripts/release/stage-target.ts": "the D61 stage target's setup and status; it checks the restored copy has no identity row, read through its own local container",
   "scripts/release/stage-target-lib.ts": "the stage target's pure state query and its judgement (no identity row before the cutover)",
+  "scripts/release/version-checks/v0.14.0/judge-stopped-submits.ts": "writes only through the stage target's own local container, on the stage host with RM_ENV=stage, and its one UPDATE matches no row unless the database is a rehearsal",
   "scripts/release/baseline.ts": "the release baseline (P07-state-baseline); reads whether the table exists through rm_readonly on a read-only session and writes nothing",
 };
 
