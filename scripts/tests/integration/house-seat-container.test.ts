@@ -294,3 +294,37 @@ describe("a run's workspace and leftovers, as root with the run user", () => {
     expect(r.refused.started).toBe(false);
   });
 });
+
+// ── A JUDGE'S CONTINUATION TRUSTS NOTHING THE STOPPED RUN LEFT (issue 1976) ──
+// Root writes the config of the second run in the workspace the first one owned: house-seat-continue-driver.ts.
+describe("a judge stopped at half its time and continued, as root with the run user", () => {
+  for (const [how, what] of [
+    ["symlink", "a link to root's file at the config path"],
+    ["dangling", "a link to a file that does not exist at the config path"],
+    ["fifo", "a pipe at the config path"],
+    ["directory", "a directory with links and a pipe at the config path"],
+    ["hardlink", "a hard link to root's file"],
+  ] as const) {
+    test(`${what} changes nothing outside, and the judge files`, () => {
+      const id = mustDocker([
+        "create", ...labels, "--name", `${project}_continue_${how}`, "--network", "none",
+        "-v", `${REPO}:/repo:ro`, "-v", `${realpathSync(join(REPO, "node_modules"))}:/repo/node_modules:ro`, "-w", "/repo",
+        "-e", `RM_RUN_UID=${SEAT_RUN_UID}`, "-e", `RM_RUN_GID=${SEAT_RUN_UID}`, IMAGE, "bun", "run", "scripts/tests/support/house-seat-continue-driver.ts", how,
+      ]);
+      containers.push(id);
+      // A participant blocked on the pipe prints no result.
+      const started = docker(["start", "-a", id], 60_000);
+      const line = started.out.split("\n").find((l) => l.startsWith("RESULT "));
+      if (!line) throw new Error(`the participant never came back: ${started.out}\n${started.err}`);
+      const r = JSON.parse(line.slice("RESULT ".length));
+      expect(r.left).toBe(true);
+      expect(r.outside).toEqual({ file: "root's own", dir: "root's own", open: "root's own", created: false, uids: [0, 0, 0] });
+      expect(r.runs).toEqual(["stopped", "ok"]);
+      // While the second run is at work, not only after it: the hand-over is what gives a linked file away.
+      expect(r.ownerInSecondRun).toBe("0\n");
+      expect(r.outcome).toMatchObject({ kind: "submitted" });
+      expect(r.config).toStartWith(`regular file ${SEAT_RUN_UID} 600\n{`);
+      expect(r.config).toContain("opencode/kimi-k3");
+    }, 90_000);
+  }
+});

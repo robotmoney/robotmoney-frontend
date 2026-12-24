@@ -75,6 +75,20 @@ function chownTree(path: string, uid: number, gid: number): void {
   for (const name of readdirSync(path)) chownTree(join(path, name), uid, gid);
 }
 
+/**
+ * Remove every hard link under `dir` to a file that is not the run user's. The whole workspace was the run user's, so
+ * such a name is one the run made for a file outside. Left there, the next hand-over (a judge's continuation) would
+ * give the run user that file.
+ */
+function dropForeignLinks(dir: string, uid: number): void {
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    const st = lstatSync(path);
+    if (st.isDirectory()) dropForeignLinks(path, uid);
+    else if (st.nlink > 1 && st.uid !== uid) unlinkSync(path);
+  }
+}
+
 /** Where runs get their workspaces when `RM_WORKSPACE_ROOT` names no other root. Root makes it, so no run can write it. */
 export const DEFAULT_WORKSPACE_ROOT = "/var/lib/rm/takes";
 
@@ -319,6 +333,7 @@ export function reclaimWorkspace(dir: string, runAs: RunAs): void {
     // The top first: closed, nothing below it can be reached, whatever its owner.
     lchownSync(dir, uid, gid);
     chmodSync(dir, 0o700);
+    dropForeignLinks(dir, runAs.uid);
     chownTree(dir, uid, gid);
   } catch {
     // A workspace already disposed has nothing left to take back.
