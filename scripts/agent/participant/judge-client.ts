@@ -74,7 +74,7 @@ import {
 import type { InferencePathOptions } from "../../../backend/src/acceptance-path.ts";
 import { assertJudgeModelAllowed } from "../../../backend/src/swarm/judge-model-policy.ts";
 import type { PersonaIdentity } from "../../lib/swarm/credential-file.ts";
-import { runJudge, type JudgeAnswer, type JudgeUsage } from "./judge-runner.ts";
+import { DEFAULT_JUDGE_TIMEOUT_MS, runJudge, type JudgeAnswer, type JudgeUsage } from "./judge-runner.ts";
 import { INFERENCE_KEY_ENV } from "./take-runner.ts";
 import { assertPublishable, EGRESS_HELD_KEY, loggable } from "./model-key.ts";
 import { DEFAULT_SDK_PATH, HARNESS_SKILLS, addReports, runHarness, type HarnessRunOptions, type HarnessRunResult } from "./agent-harness.ts";
@@ -208,7 +208,7 @@ export function readJudgeClientConfig(env: Record<string, string | undefined> = 
     identity: readIdentity(need(JUDGE_CLIENT_ENV.identity)),
     endpoint: need(JUDGE_CLIENT_ENV.endpoint),
     apiKey,
-    timeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 300_000,
+    timeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : DEFAULT_JUDGE_TIMEOUT_MS,
     workspaceRoot: workspaceRootOf(env),
     reconnectMs: 5_000,
   };
@@ -257,6 +257,7 @@ function detailOf(answer: JudgeAnswer): string {
       return `HTTP ${answer.status}: ${answer.body}`.slice(0, DETAIL_MAX);
     case "timeout":
       return cutWords(`no answer within ${answer.timeoutMs} ms${answer.why === undefined ? "" : `: the agent harness ${answer.why}`}`, DETAIL_MAX);
+    case "stream_failed":
     case "runner":
       return cutWords(answer.message, DETAIL_MAX);
   }
@@ -290,6 +291,9 @@ export async function judgeOne(
     modelPath?: InferencePathOptions;
     /** Why this judge's last answer for the session was refused: the harness run is told, once. */
     refusedBefore?: string;
+    /** An earlier try for this session failed. */
+    retry?: boolean;
+    now?: () => number;
   } = {},
 ): Promise<JudgeOutcome> {
   const doFetch = deps.fetchImpl ?? fetch;
@@ -322,6 +326,15 @@ export async function judgeOne(
   }
 
   const judgeBlock = config.persona?.judgeBlock;
+  let callMs = config.timeoutMs;
+  if (judgeBlock === undefined) {
+    // One call, never past the judging window. A first try takes whatever is left; a second one is paid for only when it can be expected to finish.
+    try {
+      callMs = timeLeftFor(config.timeoutMs, Date.parse(pending.judgingDeadlineAt), (deps.now ?? Date.now)(), deps.retry === true ? MIN_CALL_RETRY_MS : 1);
+    } catch (err) {
+      return { kind: "refused", sessionId: pending.sessionId, reason: RUNNER_FAULT, detail: `${CALL_NOT_STARTED}${err instanceof Error ? err.message : String(err)}` };
+    }
+  }
   let dir: string;
   try {
     dir = await createJudgeWorkspace(config);
@@ -340,7 +353,7 @@ export async function judgeOne(
         endpoint: config.endpoint,
         model,
         apiKey: config.apiKey,
-        timeoutMs: config.timeoutMs,
+        timeoutMs: callMs,
       })
       : await judgeInHarness(config, pending, model, files, dir, deps.runHarnessImpl ?? runHarness, deps.refusedBefore);
   } catch (err) {
@@ -352,7 +365,11 @@ export async function judgeOne(
   }
 
   // A plain judge's call counts toward its cap here; a harness run counted itself.
-  if (judgeBlock === undefined && answer.kind === "ok") config.spendCap?.add(answer.usage?.totalTokens);
+  if (judgeBlock === undefined && (answer.kind === "ok" || answer.kind === "stream_failed")) {
+    config.spendCap?.add(answer.usage?.totalTokens);
+    const u = answer.usage;
+    console.log(`[judge] the model call used ${u === undefined ? "tokens the provider did not report" : `${u.inputTokens ?? "?"} input and ${u.outputTokens ?? "?"} output tokens`}`);
+  }
   const failure = failureCodeForAnswer(answer);
   if (failure !== null || answer.kind !== "ok") {
     // THE ONLY BRANCH THERE IS. Each failure keeps its own D-A7 name, because
@@ -460,8 +477,14 @@ async function judgeInTime(harness: typeof runHarness, options: HarnessRunOption
   return { ...second, trail, report: { ...addReports(first.report, second.report), texts: second.report.texts }, durationMs: first.durationMs + second.durationMs };
 }
 
-/** How the detail of a run that never started begins. */
+/** How the detail of a run that never started begins, and of a single model call that never did. */
 const NOT_STARTED = "the agent harness did not start: ";
+const CALL_NOT_STARTED = "the model call did not start: ";
+/**
+ * The least time a second try of a judge's single call needs. On the current session size the calls that finished took
+ * 209 to 413 s (2026-12-23 and 24), so with less than 240 s the try is most likely paid for and lost.
+ */
+export const MIN_CALL_RETRY_MS = 240_000;
 
 async function judgeInHarness(
   config: JudgeClientConfig,
@@ -777,6 +800,8 @@ export async function runJudgeClient(
             runJudgeImpl: deps.runJudgeImpl,
             runHarnessImpl: deps.runHarnessImpl,
             refusedBefore: refusedAnswers.get(item.sessionId)?.reason,
+            retry: state !== undefined,
+            now,
           });
           log(JSON.stringify(outcome));
           if (outcome.kind === "submitted") {
@@ -799,7 +824,7 @@ export async function runJudgeClient(
           if (why !== null) refusedAnswers.set(item.sessionId, { count: (refusedAnswers.get(item.sessionId)?.count ?? 0) + 1, reason: why });
           const refused = refusedAnswers.get(item.sessionId)?.count ?? 0;
           // Later there is only less time.
-          if (outcome.kind === "refused" && outcome.detail.startsWith(`${NOT_STARTED}too_late:`)) {
+          if (outcome.kind === "refused" && [NOT_STARTED, CALL_NOT_STARTED].some((p) => outcome.detail.startsWith(`${p}too_late:`))) {
             done.add(item.sessionId);
             continue;
           }

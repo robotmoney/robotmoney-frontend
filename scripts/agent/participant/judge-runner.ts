@@ -88,6 +88,9 @@ export const JUDGE_ANSWER_TAG = "RM_JUDGE_ANSWER";
  *                    error body can be large and can echo request content.
  * - `timeout`      — the vendor was asked and did not answer within
  *                    `timeoutMs`. D-A7's `model_timeout`.
+ * - `stream_failed` — the vendor began to answer and the answer is not whole: the
+ *                    stream broke off, ended with no finish reason or with one
+ *                    other than `stop`, or carried an error event.
  * - `runner`       — this shim, its network, or its launch failed. Never used
  *                    for a vendor response of any status, nor for a timeout.
  */
@@ -95,6 +98,7 @@ export type JudgeAnswer =
   | { kind: "ok"; body: string; usage?: JudgeUsage }
   | { kind: "model_status"; status: number; body: string }
   | { kind: "timeout"; timeoutMs: number; /** What a harness run was doing (harness-failure.ts). */ why?: string }
+  | { kind: "stream_failed"; message: string; /** What the vendor reported before the stream failed: it was paid for. */ usage?: JudgeUsage }
   | { kind: "runner"; message: string };
 
 /**
@@ -251,8 +255,8 @@ export function parseAnswerLine(line: string): JudgeAnswer | null {
     if (answer.kind === "timeout" && typeof (answer as { timeoutMs?: unknown }).timeoutMs === "number") {
       return { kind: "timeout", timeoutMs: (answer as { timeoutMs: number }).timeoutMs };
     }
-    if (answer.kind === "runner" && typeof (answer as { message?: unknown }).message === "string") {
-      return { kind: "runner", message: (answer as { message: string }).message };
+    if ((answer.kind === "runner" || answer.kind === "stream_failed") && typeof (answer as { message?: unknown }).message === "string") {
+      return { kind: answer.kind, message: (answer as { message: string }).message };
     }
   }
   return { kind: "runner", message: "judge answer line carried no recognizable answer" };
@@ -271,7 +275,7 @@ export function parseAnswerLine(line: string): JudgeAnswer | null {
  *
  * Refusals: none thrown. Every failure becomes an answer — a non-success
  * vendor status becomes `model_status`, the wall-clock ceiling becomes
- * `timeout`, and anything else (DNS, a malformed response) becomes `runner`.
+ * `timeout`, an answer that is not whole becomes `stream_failed`, and anything else (DNS, a malformed response) becomes `runner`.
  */
 export async function runJudge(options: JudgeRunnerOptions): Promise<JudgeAnswer> {
   let prompt: string;
@@ -281,64 +285,129 @@ export async function runJudge(options: JudgeRunnerOptions): Promise<JudgeAnswer
     // No request was made, so this can never be a vendor verdict.
     return { kind: "runner", message: message(err) };
   }
-  let res: Response;
+  const started = Date.now();
+  const ceiling = new AbortController();
+  const timer = setTimeout(() => ceiling.abort(new DOMException("the judge's ceiling", "TimeoutError")), options.timeoutMs);
+  // Our ceiling, or the client's own limit on a silent connection.
+  const timedOut = (): JudgeAnswer => ({ kind: "timeout", timeoutMs: ceiling.signal.aborted ? options.timeoutMs : Date.now() - started });
   try {
-    res = await fetch(`${options.endpoint.replace(/\/+$/, "")}/chat/completions`, {
-      method: "POST",
-      signal: AbortSignal.timeout(options.timeoutMs),
-      headers: { "content-type": "application/json", authorization: `Bearer ${options.apiKey}` },
-      body: JSON.stringify({
-        model: options.model,
-        temperature: 0,
-        messages: [{ role: "user", content: prompt }],
-      }),
-    });
-  } catch (err) {
-    // THE CEILING, told apart from the rail. `AbortSignal.timeout` rejects the
-    // fetch with a `TimeoutError`: the request went out and nothing came back
-    // in time, which is D-A7's `model_timeout`, not a fault of this shim.
-    if (isTimeout(err)) return { kind: "timeout", timeoutMs: options.timeoutMs };
-    // The vendor was never reached: the RAIL, not a verdict about the model.
-    return { kind: "runner", message: `model endpoint unreachable: ${message(err)}` };
-  }
-  if (!res.ok) {
-    let body = "";
+    let res: Response;
     try {
-      body = (await res.text()).slice(0, BODY_LABEL_MAX);
-    } catch {
-      // Deliberately NOT `timeout`, even when the body read hit the ceiling:
-      // the vendor has already given its verdict as a status, and the status
-      // alone still classifies (402 is credit_exhausted whatever the body
-      // says). Only the body-dependent distinctions fall back to their
-      // status-only class.
-      body = "";
+      res = await fetch(`${options.endpoint.replace(/\/+$/, "")}/chat/completions`, {
+        method: "POST",
+        signal: ceiling.signal,
+        headers: { "content-type": "application/json", authorization: `Bearer ${options.apiKey}` },
+        body: JSON.stringify({
+          model: options.model,
+          temperature: 0,
+          messages: [{ role: "user", content: prompt }],
+          // The provider answers an unstreamed request that has no answer after about 280 s with a 503, and a judge
+          // can need more (stage, 2026-12-24: 413 s). How the answer travels is no part of the prompt or its hash.
+          stream: true,
+          stream_options: { include_usage: true },
+        }),
+      });
+    } catch (err) {
+      // THE CEILING, told apart from the rail: the request went out and nothing came back in time, which is D-A7's
+      // `model_timeout`, not a fault of this shim.
+      if (isTimeout(err)) return timedOut();
+      // The vendor was never reached: the RAIL, not a verdict about the model.
+      return { kind: "runner", message: `model endpoint unreachable: ${message(err)}` };
     }
-    return { kind: "model_status", status: res.status, body };
-  }
-  let parsed: unknown;
-  try {
-    parsed = await res.json();
-  } catch (err) {
-    // THE SAME CEILING, READING THE BODY. `AbortSignal.timeout` covers the
-    // whole exchange, so a vendor that sends its headers and then stalls
-    // rejects HERE with the same `TimeoutError`. That is still D-A7's
-    // `model_timeout` — the model did not answer in time — and reporting it as
-    // a `runner` fault would blame the shim for the vendor's silence, the
-    // arm-merge judge-reasons.ts forbids.
-    if (isTimeout(err)) return { kind: "timeout", timeoutMs: options.timeoutMs };
-    return { kind: "runner", message: `model answer was not JSON: ${message(err)}` };
-  }
-  const content = (parsed as { choices?: { message?: { content?: unknown } }[] } | null)
-    ?.choices?.[0]?.message?.content;
-  if (typeof content !== "string") {
+    if (!res.ok) {
+      let body = "";
+      try {
+        body = (await res.text()).slice(0, BODY_LABEL_MAX);
+      } catch {
+        // Deliberately NOT `timeout`, even when the body read hit the ceiling:
+        // the vendor has already given its verdict as a status, and the status
+        // alone still classifies (402 is credit_exhausted whatever the body
+        // says). Only the body-dependent distinctions fall back to their
+        // status-only class.
+        body = "";
+      }
+      return { kind: "model_status", status: res.status, body };
+    }
+    const seen: StreamedAnswer = { events: 0, text: "", finish: null, usage: undefined, done: false, fault: null };
+    try {
+      await readStream(res, seen);
+    } catch (err) {
+      // THE SAME CEILING, READING THE BODY: a vendor that sends its headers and then stalls did not answer in time.
+      if (isTimeout(err)) return timedOut();
+      seen.fault ??= `the stream broke off: ${message(err)}`;
+    }
+    const spent = seen.usage === undefined ? {} : { usage: seen.usage };
+    // A 200 that is no event stream at all.
+    if (seen.events === 0 && seen.fault === null) return { kind: "runner", message: "model answer was not an event stream" };
+    seen.fault ??= seen.finish === null
+      ? "the stream ended without a finish reason"
+      : seen.finish === "stop" ? null : `the answer is not whole: finish reason ${seen.finish.slice(0, 40)}`;
+    // A PARTIAL ANSWER IS NO ANSWER. What arrived is counted and never handed on.
+    if (seen.fault !== null) return { kind: "stream_failed", message: `${seen.fault} (after ${Math.round((Date.now() - started) / 1000)} s and ${seen.text.length} characters)`.slice(0, BODY_LABEL_MAX), ...spent };
     // The shim must never invent a judgement.
-    return { kind: "runner", message: "model answer carried no assistant text" };
+    if (seen.text === "") return { kind: "runner", message: "model answer carried no assistant text" };
+    // Raw and uninterpreted: a shim that reshapes a judgement is a shim that
+    // could manufacture one. The spend travels beside it, when the vendor
+    // reported one (D55 (3)).
+    return { kind: "ok", body: seen.text, ...spent };
+  } finally {
+    clearTimeout(timer);
+    // A stream left early is closed, so the vendor stops writing an answer nobody reads.
+    ceiling.abort();
   }
-  // Raw and uninterpreted: a shim that reshapes a judgement is a shim that
-  // could manufacture one. The spend travels beside it, when the vendor
-  // reported one (D55 (3)).
-  const usage = usageOf(parsed);
-  return usage === undefined ? { kind: "ok", body: content } : { kind: "ok", body: content, usage };
+}
+
+/** What has arrived of one streamed completion. */
+interface StreamedAnswer {
+  events: number;
+  text: string;
+  finish: string | null;
+  usage: JudgeUsage | undefined;
+  /** The vendor's own last word, `data: [DONE]`. */
+  done: boolean;
+  fault: string | null;
+}
+
+/** Read an OpenAI-compatible event stream into `seen`, to its `[DONE]`, its end or its first fault. Throws what the read throws. */
+async function readStream(res: Response, seen: StreamedAnswer): Promise<void> {
+  if (res.body === null) return;
+  const decoder = new TextDecoder();
+  let pending = "";
+  const line = (raw: string): void => {
+    // A comment (a keepalive), an `event:` name and a blank line carry no data.
+    if (seen.done || seen.fault !== null || !raw.startsWith("data:")) return;
+    const data = raw.slice(5).trim();
+    if (data === "") return;
+    if (data === "[DONE]") {
+      seen.done = true;
+      return;
+    }
+    let event: { choices?: { index?: number; delta?: { content?: unknown }; finish_reason?: unknown }[]; error?: unknown; usage?: unknown } | null;
+    try {
+      event = JSON.parse(data);
+    } catch {
+      seen.fault = "the stream carried an event that is not JSON";
+      return;
+    }
+    seen.events += 1;
+    if (event === null || typeof event !== "object") return;
+    seen.usage = usageOf(event) ?? seen.usage;
+    if (event.error !== undefined && event.error !== null) {
+      seen.fault = `the stream carried an error event: ${typeof event.error === "string" ? event.error : JSON.stringify(event.error)}`;
+      return;
+    }
+    const choice = Array.isArray(event.choices) ? event.choices.find((c) => (c?.index ?? 0) === 0) : undefined;
+    if (typeof choice?.delta?.content === "string") seen.text += choice.delta.content;
+    if (typeof choice?.finish_reason === "string" && choice.finish_reason !== "") seen.finish = choice.finish_reason;
+  };
+  const reader = res.body.getReader();
+  while (!seen.done && seen.fault === null) {
+    const { done, value } = await reader.read();
+    const lines = (pending + (done ? decoder.decode() : decoder.decode(value, { stream: true }))).split("\n");
+    pending = done ? "" : lines.pop()!;
+    for (const l of lines) line(l.trimEnd());
+    if (done) return;
+  }
 }
 
 function isTimeout(err: unknown): boolean {
@@ -355,7 +424,8 @@ export const JUDGE_RUNNER_ENV = {
   timeoutMs: "RM_JUDGE_TIMEOUT_MS",
 } as const;
 
-const DEFAULT_JUDGE_TIMEOUT_MS = 300_000;
+/** Every judge's ceiling when nothing names another. The judging window is 900 s. */
+export const DEFAULT_JUDGE_TIMEOUT_MS = 780_000;
 
 /**
  * The whole run, from the container environment to exactly one answer.

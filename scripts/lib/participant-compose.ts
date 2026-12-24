@@ -515,7 +515,7 @@ export function writeParticipantFiles(rendered: RenderedParticipants, envDir: st
 
 /** The timeouts a participant runs with when its entry names none (main.ts `takeTimeoutMs`, judge-client.ts `timeoutMs`). */
 const DEFAULT_TAKE_TIMEOUT_MS = 600_000;
-const DEFAULT_JUDGE_TIMEOUT_MS = 300_000;
+const DEFAULT_JUDGE_TIMEOUT_MS = 780_000;
 
 /** The largest take timeout, in ms, over the house seats of each kind; null when the overlay seats none of that kind. */
 export interface HouseSeatTimeouts {

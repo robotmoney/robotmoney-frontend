@@ -687,7 +687,7 @@
   },
   {
     "id": "external-house-judge-too-late",
-    "match": "^\\[judge:[^\\]]+\\] \\{\"kind\":\"refused\",\"sessionId\":\"[0-9a-f-]{36}\",\"reason\":\"runner\",\"detail\":\"the agent harness did not start: too_late: \\d+ s are left before the deadline, too few for a useful run",
+    "match": "^\\[judge:[^\\]]+\\] \\{\"kind\":\"refused\",\"sessionId\":\"[0-9a-f-]{36}\",\"reason\":\"runner\",\"detail\":\"the (agent harness|model call) did not start: too_late: \\d+ s are left before the deadline, too few for a useful run",
     "source": "participant-judge-",
     "class": "external",
     "reason": "A house judge had too little time before the judging deadline to file a judgement, so it started no run and spent nothing (scripts/agent/participant/harness-slot.ts timeLeftFor). It happens when the judge is seated or restarted near a deadline. When an earlier run of the same session failed, that run logs its own line, which stays unclassified and fails. Session grading is unchanged: an unjudged publish still fails the sessions check."

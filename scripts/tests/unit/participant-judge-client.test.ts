@@ -32,7 +32,7 @@ import { readsEverything } from "../support/judge-reads.ts";
 import { cleanupRoots, configSearch, privateRoot, sharedTempWithConfig } from "../support/private-root.ts";
 import { assertPrivateWorkspace, directoriesAbove } from "../../agent/participant/run-as.ts";
 import { createEgressProxy, egressRunToken } from "../../agent/participant/egress-proxy.ts";
-import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, jest, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -56,6 +56,8 @@ import {
 import { SpendCap } from "../../agent/participant/spend-cap.ts";
 import { classifyModelStatus } from "../../agent/participant/judge-reasons.ts";
 import type { JudgeAnswer } from "../../agent/participant/judge-runner.ts";
+import { INFERENCE_KEY_ENV } from "../../agent/participant/take-runner.ts";
+import { endEvents, streamedAnswer, textEvent } from "../support/streamed-answer.ts";
 import type { InferencePathOptions } from "../../../backend/src/acceptance-path.ts";
 import { PINNED_JUDGE_MODEL } from "../../../backend/src/swarm/judge-model-policy.ts";
 import {
@@ -113,8 +115,8 @@ const PENDING: PendingJudging = {
   sessionId: "s-1",
   subjectId: "sub-a",
   date: "2026-09-24",
-  judgingDeadlineAt: "2026-09-24T10:00:00.000Z",
-  judgingRequestedAt: "2026-09-24T09:45:00.000Z",
+  judgingDeadlineAt: new Date(Date.now() + 900_000).toISOString(),
+  judgingRequestedAt: new Date().toISOString(),
   model: PINNED_JUDGE_MODEL,
   input: INPUT,
 };
@@ -675,8 +677,8 @@ describe("a refused judgement is retried until the deadline (#1117)", () => {
 
   test("nothing is retried after the judging deadline", async () => {
     const h = harness(3);
-    let t = DEADLINE - 1_000;
-    // The first read is before the deadline; every later read is past it.
+    let t = DEADLINE - 100_000;
+    // The first try starts before the deadline; when it has failed the deadline is past.
     const asked = await run(h, [{ kind: "timeout", timeoutMs: 1_000 }, { kind: "ok", body: ANSWER }], () => {
       const v = t;
       t += 60_000;
@@ -1119,5 +1121,131 @@ describe("issue 1971: a judge run's workspace is under the judge's own private r
     const base = { RM_API_URL: "http://api", RM_MEMBER_TOKEN: "t", RM_MEMBER_ID: "m", RM_MEMBER_NAME: "n", RM_MEMBER_IDENTITY: JSON.stringify(IDENTITY), RM_JUDGE_BASE_URL: "https://x", RM_INFERENCE_KEY: "k" };
     expect(readJudgeClientConfig(base).workspaceRoot).toBe("/var/lib/rm/takes");
     expect(readJudgeClientConfig({ ...base, RM_WORKSPACE_ROOT: "/srv/judge" }).workspaceRoot).toBe("/srv/judge");
+  });
+});
+
+// ── A PLAIN JUDGE'S ONE CALL IS STREAMED, AND ITS TIME IS THE WINDOW'S (issue 1976) ──
+// A stub provider that acts as the real one did on stage: an unstreamed request with no answer after 281 s gets a 503.
+// The minutes are a fake clock's; the sockets are real.
+describe("a plain judge and a provider that cuts unstreamed requests", () => {
+  const usage = { prompt_tokens: 445_340, completion_tokens: 28_368, total_tokens: 473_708 };
+  const CUT = '{"error":{"type":"server_error","message":"Upstream request failed: Endpoint is unavailable."}}';
+  const tick = async (ms: number) => {
+    jest.advanceTimersByTime(ms);
+    // Real time for the sockets: the fake clock holds every timer.
+    for (let i = 0; i < 20; i += 1) await Bun.$`true`.quiet();
+  };
+  const env = { RM_API_URL: "http://api.test", RM_MEMBER_TOKEN: "t", RM_MEMBER_ID: "m-judge", RM_MEMBER_NAME: "themis", RM_MEMBER_IDENTITY: JSON.stringify(IDENTITY), RM_JUDGE_BASE_URL: "http://unset.test", [INFERENCE_KEY_ENV]: "k" };
+
+  test("an answer that takes 413 s arrives whole on the default time limit, is filed, and its spend reaches the cap", async () => {
+    jest.useFakeTimers();
+    let asked!: () => void;
+    const got = new Promise<void>((r) => (asked = r));
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) {
+      const streamed = ((await req.json()) as { stream?: boolean }).stream === true;
+      const after = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+      asked();
+      if (!streamed) {
+        await after(281_000);
+        return new Response(CUT, { status: 503 });
+      }
+      return new Response(new ReadableStream<Uint8Array>({ async start(c) {
+        const put = (t: string) => c.enqueue(new TextEncoder().encode(t));
+        put(textEvent(ANSWER.slice(0, 20)));
+        await after(413_000);
+        put(textEvent(ANSWER.slice(20)) + endEvents({ usage }));
+        c.close();
+      } }));
+    } });
+    const spent: unknown[] = [];
+    const { calls, impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
+    try {
+      const config = { ...readJudgeClientConfig(env), workspaceRoot: JUDGE_ROOT, endpoint: `http://127.0.0.1:${server.port}`, spendCap: { add: (n?: number) => void spent.push(n), reached: () => false } as unknown as NonNullable<JudgeClientConfig["spendCap"]> };
+      expect(config.timeoutMs).toBe(780_000);
+      const running = judgeOne(config, { ...PENDING, judgingDeadlineAt: new Date(Date.now() + 900_000).toISOString() }, { fetchImpl: impl });
+      await got;
+      for (const ms of [200_000, 81_000, 25_000, 107_000]) await tick(ms);
+      expect(await running).toMatchObject({ kind: "submitted" });
+    } finally {
+      jest.useRealTimers();
+      server.stop(true);
+    }
+    const post = calls.find((c) => c.method === "POST")!.body as { opinion: string; usage: unknown; promptHash: string };
+    expect(post.opinion).toBe(ANSWER);
+    expect(post.usage).toEqual({ inputTokens: 445_340, outputTokens: 28_368, totalTokens: 473_708 });
+    // The hash covers the instruction text alone: how the answer travels is not in it.
+    expect(post.promptHash).toBe(JUDGE_PROMPT_HASH);
+    expect(spent).toEqual([473_708]);
+  }, 30_000);
+
+  test("a partial answer is never submitted, though its text would parse, and what it cost is counted", async () => {
+    for (const [body, tokens] of [[textEvent(ANSWER), undefined], [textEvent(ANSWER) + endEvents({ finish: "length", usage }), 473_708]] as const) {
+      const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(body) });
+      const spent: unknown[] = [];
+      const { calls, impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
+      try {
+        const outcome = await judgeOne({ ...CONFIG, endpoint: `http://127.0.0.1:${server.port}`, spendCap: { add: (n?: number) => void spent.push(n), reached: () => false } as unknown as NonNullable<JudgeClientConfig["spendCap"]> }, PENDING, { fetchImpl: impl });
+        expect(outcome).toMatchObject({ kind: "refused", reason: "model_stream_failed" });
+      } finally {
+        server.stop(true);
+      }
+      expect(calls).toEqual([]);
+      expect(spent).toEqual([tokens]);
+    }
+  });
+
+  test("the call's time is cut to the window, and a second try starts only with 240 s for it", async () => {
+    const deadline = Date.parse(PENDING.judgingDeadlineAt);
+    const given = async (leftMs: number, retry: boolean) => {
+      const given: number[] = [];
+      const outcome = await judgeOne({ ...CONFIG, timeoutMs: 780_000 }, PENDING, {
+        fetchImpl: recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted }).impl, retry, now: () => deadline - leftMs,
+        runJudgeImpl: async (o) => { given.push(o.timeoutMs); return { kind: "ok", body: ANSWER }; },
+      });
+      return { timeoutMs: given[0] ?? null, outcome };
+    };
+    expect((await given(900_000, false)).timeoutMs).toBe(780_000);
+    expect((await given(600_000, true)).timeoutMs).toBe(585_000);
+    expect((await given(60_000, false)).timeoutMs).toBe(45_000);
+    expect((await given(255_000, true)).timeoutMs).toBe(240_000);
+    const late = await given(254_000, true);
+    expect(late.timeoutMs).toBeNull();
+    expect(late.outcome).toMatchObject({ kind: "refused", reason: "runner", detail: expect.stringContaining("the model call did not start: too_late: 254 s are left") });
+  });
+
+  /** The whole client against a provider that answers `first`, then streams. `stepMs` is how far each clock read moves on. */
+  async function twoTries(stepMs: number) {
+    let asked = 0;
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => (++asked === 1 ? new Response(CUT, { status: 503 }) : new Response(streamedAnswer(ANSWER, { usage }))) });
+    const log: string[] = [];
+    const controller = new AbortController();
+    let t = Date.parse(PENDING.judgingDeadlineAt) - 600_000;
+    let closed!: () => void;
+    const over = new Promise<void>((r) => (closed = r));
+    const { calls, impl } = recordingFetch({
+      [ROUTES.swarm.participants.judgeSubscribe]: () => new Response(`event: pending\ndata: ${JSON.stringify({ pending: [PENDING] })}\n\n`.repeat(3)),
+      [ROUTES.swarm.participants.judgement]: accepted,
+      [ROUTES.swarm.participants.judgeRefusal]: () => Response.json({ ok: true }),
+    });
+    const running = runJudgeClient({ ...CONFIG, timeoutMs: 780_000, endpoint: `http://127.0.0.1:${server.port}`, retryBaseMs: 1_000, reconnectMs: 10_000 }, controller.signal, {
+      fetchImpl: impl, now: () => (t += stepMs), log: (m) => { log.push(m); if (m === "subscription closed") closed(); },
+    });
+    await over;
+    controller.abort();
+    await running;
+    server.stop(true);
+    return { asked, log, filed: calls.filter((c) => c.path === ROUTES.swarm.participants.judgement).length };
+  }
+
+  test("a 503 and then a streamed answer: the second try files", async () => {
+    const r = await twoTries(2_000);
+    expect(r.log.join("\n")).toContain("model_unavailable:503");
+    expect({ asked: r.asked, filed: r.filed }).toEqual({ asked: 2, filed: 1 });
+  });
+
+  test("a 503 with too little of the window left: no second call is paid for", async () => {
+    const r = await twoTries(100_000);
+    expect({ asked: r.asked, filed: r.filed }).toEqual({ asked: 1, filed: 0 });
+    expect(r.log.join("\n")).toContain("too_late");
   });
 });

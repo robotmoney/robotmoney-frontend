@@ -43,6 +43,7 @@ import {
   type JudgeInput, type JudgeOpinion,
 } from "../src/swarm/judge.ts";
 import { judgePromptHash } from "../../scripts/agent/participant/judge-client.ts";
+import { streamedAnswer } from "../../scripts/tests/support/streamed-answer.ts";
 import { runJudge } from "../../scripts/agent/participant/judge-runner.ts";
 import { judgeInputFromFrozen, TAKE_REVISION_DEFAULT, takeRevision, type FrozenTakeSet } from "../src/swarm/domain.ts";
 import { toTake } from "../src/swarm/projections.ts";
@@ -248,7 +249,7 @@ test("a model judgement round-trips into an anchorable receipt, and `source` rec
   // The MODEL path, as it runs now: the participant's runner receives the
   // model's text on its real transport, and the API's parser turns it into
   // the opinion the session adopts.
-  const answer = await throughTheRunner(200, JSON.stringify({ choices: [{ message: { content: ONE_POSITION_ANSWER } }] }));
+  const answer = await throughTheRunner(200, streamedAnswer(ONE_POSITION_ANSWER));
   expect(answer).toEqual({ kind: "ok", body: ONE_POSITION_ANSWER });
   const opinion = parseJudgeResponse(answer.kind === "ok" ? answer.body : "", input);
   expect(opinion.disagreements[0].positions).toHaveLength(1);

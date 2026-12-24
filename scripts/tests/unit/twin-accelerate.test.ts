@@ -83,10 +83,10 @@ describe("the minimum from the house seats' take timeouts", () => {
     expect(parseArgs(["--epoch", "300", "--judging", "60"], minimum)).toEqual({ epoch: 300, judging: 60 });
   });
   test("a seat with no timeout of its own runs its participant's default", () => {
-    expect(timeoutsOf([entry("agent", "evenfold", { persona: "evenfold" }), entry("judge", "ledgerlaw", { persona: "ledgerlaw" })])).toEqual({ analystMs: 600_000, judgeMs: 300_000, analysts: 1, judges: 1 });
+    expect(timeoutsOf([entry("agent", "evenfold", { persona: "evenfold" }), entry("judge", "ledgerlaw", { persona: "ledgerlaw" })])).toEqual({ analystMs: 600_000, judgeMs: 780_000, analysts: 1, judges: 1 });
     const src = (f: string) => readFileSync(join(import.meta.dir, "..", "..", "agent", "participant", f), "utf8");
     expect(src("main.ts")).toContain("positiveInt(env.RM_TAKE_TIMEOUT_MS, 600_000)");
-    expect(src("judge-client.ts")).toContain("timeout > 0 ? timeout : 300_000");
+    expect(src("judge-client.ts")).toContain("timeout > 0 ? timeout : DEFAULT_JUDGE_TIMEOUT_MS");
   });
 });
 

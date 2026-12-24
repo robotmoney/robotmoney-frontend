@@ -34,6 +34,7 @@
 // prompt file and one subprocess — no container and no network.
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -46,6 +47,7 @@ import {
   type JudgeAnswer,
   type JudgeRunnerOptions,
 } from "../../agent/participant/judge-runner.ts";
+import { endEvents, streamedAnswer, textEvent } from "../support/streamed-answer.ts";
 import { failureCodeForAnswer, type JudgeFailureCode } from "../../agent/participant/judge-reasons.ts";
 import { parseJudgeResponse, renderJudgePrompt, type JudgeInput } from "../../../backend/src/swarm/judge.ts";
 
@@ -92,6 +94,12 @@ describe("the answer union survives the stdout round trip", () => {
   test("`timeout` round-trips with the ceiling it hit", () => {
     const answer: JudgeAnswer = { kind: "timeout", timeoutMs: 300_000 };
     expect(parseAnswerLine(formatAnswerLine(answer))).toEqual(answer);
+  });
+
+  test("`stream_failed` round-trips with its message, and is neither a rail fault nor a timeout", () => {
+    const answer: JudgeAnswer = { kind: "stream_failed", message: "the stream broke off" };
+    expect(parseAnswerLine(formatAnswerLine(answer))).toEqual(answer);
+    expect(failureCodeForAnswer(answer)).toBe("model_stream_failed");
   });
 
   test("a TIMEOUT never comes back as a rail fault or a vendor status", () => {
@@ -252,10 +260,7 @@ describe("runJudge — exactly one POST, and every failure is an answer rather t
   test("a successful vendor answer is `ok`, carrying the model's text UNINTERPRETED", async () => {
     const { dir, file } = promptFileWith("judge this");
     globalThis.fetch = (async (_input?: any): Promise<Response> =>
-      new Response(JSON.stringify({ choices: [{ message: { content: '{"weights":{"athena":1}}' } }] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      })) as typeof fetch;
+      new Response(streamedAnswer('{"weights":{"athena":1}}'))) as typeof fetch;
     try {
       const answer = await runJudge(options({ promptFile: file }));
       expect(answer.kind).toBe("ok");
@@ -270,7 +275,7 @@ describe("runJudge — exactly one POST, and every failure is an answer rather t
     let sentBody = "";
     globalThis.fetch = (async (_input: any, init?: any): Promise<Response> => {
       sentBody = String(init?.body ?? "");
-      return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 });
+      return new Response(streamedAnswer("ok"));
     }) as typeof fetch;
     try {
       await runJudge(options({ promptFile: file }));
@@ -291,7 +296,7 @@ describe("runJudge — exactly one POST, and every failure is an answer rather t
       url = String(input);
       auth = String(new Headers(init?.headers ?? {}).get("authorization") ?? "");
       body = String(init?.body ?? "");
-      return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 });
+      return new Response(streamedAnswer("ok"));
     }) as typeof fetch;
     try {
       await runJudge(options({ promptFile: file, endpoint: "https://judge.invalid/v1", model: "big-pickle" }));
@@ -349,7 +354,7 @@ describe("runJudge — exactly one POST, and every failure is an answer rather t
     }
   });
 
-  test("a 200 that is not JSON is `runner`, not a vendor refusal", async () => {
+  test("a 200 that is no event stream is `runner`, not a vendor refusal", async () => {
     const { dir, file } = promptFileWith("judge this");
     globalThis.fetch = (async (_input?: any): Promise<Response> => new Response("<html>proxy</html>", { status: 200 })) as typeof fetch;
     try {
@@ -420,9 +425,9 @@ describe("runJudge — exactly one POST, and every failure is an answer rather t
         calls++;
         const body = new ReadableStream<Uint8Array>({
           start(controller) {
-            // Flush the head of a JSON body so the headers go out and
-            // res.json() is left waiting on the rest.
-            controller.enqueue(new TextEncoder().encode('{"choices":'));
+            // Flush the first event so the headers go out and the
+            // reader is left waiting on the rest.
+            controller.enqueue(new TextEncoder().encode(textEvent("part")));
             release = () => {
               try {
                 controller.close();
@@ -535,7 +540,7 @@ describe("the runner on its real transport, into the API's parser", () => {
       disagreements: [{ topic: "reserve size", positions: [{ member_id: "analyst-alpha", view: "(model text)" }], what_settles: "next session" }],
       release_safety: { release: "safe", concerns: [] },
     });
-    const v = vendor(200, JSON.stringify({ choices: [{ message: { content: answerText } }] }));
+    const v = vendor(200, streamedAnswer(answerText));
     try {
       const answer = await withPrompt((file) => runJudge(options({ promptFile: file, endpoint: v.endpoint, model: "deepseek-v4.1-flash" })));
       expect(answer).toEqual({ kind: "ok", body: answerText });
@@ -550,10 +555,7 @@ describe("the runner on its real transport, into the API's parser", () => {
 
   test("the vendor's usage comes back with the answer, in the judgement route's names (D55 (3))", async () => {
     const answerText = JSON.stringify({ rationale: "r", disagreements: [], release_safety: { release: "safe", concerns: [] } });
-    const v = vendor(200, JSON.stringify({
-      choices: [{ message: { content: answerText } }],
-      usage: { prompt_tokens: 1834, completion_tokens: 412, total_tokens: 2246, cost: 0.0123 },
-    }));
+    const v = vendor(200, streamedAnswer(answerText, { usage: { prompt_tokens: 1834, completion_tokens: 412, total_tokens: 2246, cost: 0.0123 } }));
     try {
       const answer = await withPrompt((file) => runJudge(options({ promptFile: file, endpoint: v.endpoint })));
       expect(answer).toEqual({
@@ -581,7 +583,7 @@ describe("the runner on its real transport, into the API's parser", () => {
       disagreements: [],
       release_safety: { release: "safe", concerns: [], allocation: { stable: 0.1 } },
     });
-    const v = vendor(200, JSON.stringify({ choices: [{ message: { content: answerText } }] }));
+    const v = vendor(200, streamedAnswer(answerText));
     try {
       const answer = await withPrompt((file) => runJudge(options({ promptFile: file, endpoint: v.endpoint })));
       // The shim does not reshape a judgement — it cannot strip the field either.
@@ -626,5 +628,91 @@ describe("the runner on its real transport, into the API's parser", () => {
     } finally {
       server.stop(true);
     }
+  });
+});
+
+// ── THE ANSWER IS STREAMED, AND A PARTIAL ONE IS NO ANSWER (issue 1976) ─────
+// On stage the provider answered an unstreamed request with a 503 after 281 s, and a streamed one took 413 s.
+describe("the streamed answer", () => {
+  const usage = { prompt_tokens: 445_340, completion_tokens: 28_368, total_tokens: 473_708, cost: 0.0147 };
+  const counted = { inputTokens: 445_340, outputTokens: 28_368, totalTokens: 473_708, costUsd: 0.0147 };
+
+  /** Ask a server that writes `parts` one by one and then ends, or drops, the connection. */
+  async function ask(parts: string[], how: "end" | "drop" = "end") {
+    const sent: Record<string, unknown>[] = [];
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", async () => {
+        sent.push(JSON.parse(body));
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        for (const p of parts) {
+          res.write(p);
+          await Bun.sleep(5);
+        }
+        if (how === "end") res.end();
+        else res.destroy();
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const dir = tempDir();
+    writeFileSync(join(dir, "prompt.txt"), "judge this");
+    try {
+      const answer = await runJudge(options({ promptFile: join(dir, "prompt.txt"), endpoint: `http://127.0.0.1:${(server.address() as { port: number }).port}` }));
+      return { answer, code: failureCodeForAnswer(answer), sent };
+    } finally {
+      server.closeAllConnections();
+      server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("the request asks for a stream with its usage, and is otherwise the one it was, with no token limit", async () => {
+    const { sent } = await ask([streamedAnswer("x")]);
+    expect(sent).toEqual([{ model: "big-pickle", temperature: 0, messages: [{ role: "user", content: "judge this" }], stream: true, stream_options: { include_usage: true } }]);
+  });
+
+  test("text, finish reason and usage are put together, wherever the network cuts the bytes", async () => {
+    const text = '{"rationale":"d\u00e9j\u00e0 \u6f22\u5b57 \u{1f600}"}';
+    const bytes = Buffer.from(streamedAnswer(text, { usage }).replaceAll("\n", "\r\n"));
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(new ReadableStream<Uint8Array>({
+      async start(c) {
+        for (let i = 0; i < bytes.length; i += 7) { c.enqueue(bytes.subarray(i, i + 7)); if (i % 70 === 0) await Bun.sleep(1); }
+        c.close();
+      },
+    })) });
+    const dir = tempDir();
+    writeFileSync(join(dir, "prompt.txt"), "judge this");
+    try {
+      expect(await runJudge(options({ promptFile: join(dir, "prompt.txt"), endpoint: `http://127.0.0.1:${server.port}` }))).toEqual({ kind: "ok", body: text, usage: counted });
+    } finally {
+      server.stop(true);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a stream with no usage still answers, and claims none", async () => {
+    expect((await ask([streamedAnswer("whole")])).answer).toEqual({ kind: "ok", body: "whole" });
+  });
+
+  for (const [what, parts, how, why] of [
+    ["ends without a finish reason", [textEvent("part"), endEvents({ finish: null })], "end", "without a finish reason"],
+    ["closes early, with no end mark", [textEvent("part")], "end", "without a finish reason"],
+    ["breaks off", [textEvent("part")], "drop", "broke off"],
+    ["was cut at a token limit", [textEvent("part"), endEvents({ finish: "length" })], "end", "finish reason length"],
+    ["carries an error event", [textEvent("part"), `data: ${JSON.stringify({ error: { type: "server_error", message: "constructed-fault" } })}\n\n`, endEvents()], "end", "constructed-fault"],
+    ["carries an event that is not JSON", [textEvent("part"), "data: {\n\n", endEvents()], "end", "not JSON"],
+  ] as const) {
+    test(`a stream that ${what} is a failed try with its reason, and no part of the answer comes back`, async () => {
+      const { answer, code } = await ask([...parts], how);
+      expect(code).toBe("model_stream_failed");
+      expect((answer as { message: string }).message).toContain(why);
+      expect(answer).not.toHaveProperty("body");
+    });
+  }
+
+  test("what a failed stream reported as spent is kept", async () => {
+    const { answer } = await ask([textEvent("part"), endEvents({ finish: "length", usage })]);
+    expect(answer).toMatchObject({ kind: "stream_failed", usage: counted });
   });
 });

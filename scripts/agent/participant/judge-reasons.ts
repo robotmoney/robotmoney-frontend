@@ -54,6 +54,7 @@ export type JudgeRefusalReason =
   | "credential_unconfigured"
   | "model_disallowed"
   | "model_timeout"
+  | "model_stream_failed"
   | `model_unavailable:${number}`;
 
 /** The runner's own fault. Deliberately not a `JudgeRefusalReason`. */
@@ -97,6 +98,8 @@ export function failureCodeForAnswer(answer: JudgeAnswer): JudgeFailureCode | nu
       return classifyModelStatus(answer.status, answer.body);
     case "timeout":
       return "model_timeout";
+    case "stream_failed":
+      return "model_stream_failed";
     case "runner":
       return RUNNER_FAULT;
   }

@@ -103,7 +103,7 @@ describe("a model call names only its seat's own model", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-    expect(got.map((g) => Object.keys(JSON.parse(String(g.body))))).toEqual([["model", "messages"], ["model", "temperature", "messages"]]);
+    expect(got.map((g) => Object.keys(JSON.parse(String(g.body))))).toEqual([["model", "messages"], ["model", "temperature", "messages", "stream", "stream_options"]]);
     for (const g of got) expect(checkedModelBody(g.body, MODEL)).toEqual({ payload: g.body });
   });
 
