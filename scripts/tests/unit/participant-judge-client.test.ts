@@ -752,14 +752,14 @@ describe("issue 1913: a judge seat's own model, its judge block and its usage re
   });
 
   // A judge stopped at half its time goes on in a second run (issue 1976): both runs are one in the spend and in the log.
-  const continued = async (second: () => Promise<HarnessRunResult>) => {
+  const continued = async (second: () => Promise<HarnessRunResult>, first: Partial<HarnessRunResult> = {}) => {
     const spent: number[] = [];
     const { calls, impl } = recordingFetch({ [ROUTES.swarm.participants.judgement]: accepted });
     const trail = (events: number, finishedSteps: number) => ({ events, finishedSteps, last: [] });
     const run = async (o: { workspace: string }) => { const r = await harnessResult(3)(o); return { ...r, trail: trail(113, 31), report: { ...r.report, sessionId: "ses_1" } }; };
     const outcome = await judgeOne({ ...CONFIG, seatModel: "claude-sonnet-5-6", persona: persona("block"), skillsPath: "/skills", spendCap: { add: (n: number) => void spent.push(n), reached: () => false } as unknown as NonNullable<JudgeClientConfig["spendCap"]> }, PENDING, {
       fetchImpl: impl,
-      runHarnessImpl: async (o) => (o.resumeSession === undefined ? { ...(await run(o)), status: "stopped" } : second().then(async (r) => ({ ...(await run(o)), ...r, trail: trail(4, 1) }))),
+      runHarnessImpl: async (o) => (o.resumeSession === undefined ? { ...(await run(o)), status: "stopped" as const, ...first } : second().then(async (r) => ({ ...(await run(o)), ...r, trail: trail(4, 1) }))),
     });
     return { outcome, spent, posts: calls.filter((c) => c.method === "POST") };
   };
@@ -769,6 +769,17 @@ describe("issue 1913: a judge seat's own model, its judge block and its usage re
     expect(r.outcome).toMatchObject({ kind: "refused", reason: "runner", detail: "the agent harness was stopped to answer, and its continuation failed: constructed-fault" });
     expect(r.spent).toEqual([2_500]);
     expect(r.posts).toEqual([]);
+  });
+
+  test("a workspace not fully taken back gets no continuation, and a run that ended in it still files", async () => {
+    let asked = 0;
+    const second = async () => { asked += 1; return {} as HarnessRunResult; };
+    const stopped = await continued(second, { notTakenBack: "constructed-fault" });
+    expect(stopped.outcome).toMatchObject({ kind: "refused", reason: "runner", detail: "the agent harness was stopped to answer, and its continuation failed: the workspace was not fully taken back: constructed-fault" });
+    expect(stopped.spent).toEqual([2_500]);
+    const ended = await continued(second, { status: "ok", notTakenBack: "constructed-fault" });
+    expect(ended.outcome).toMatchObject({ kind: "submitted" });
+    expect(asked).toBe(0);
   });
 
   test("a continuation that times out reports the events, the steps and the spend of both runs", async () => {

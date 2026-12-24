@@ -445,6 +445,7 @@ async function judgeInTime(harness: typeof runHarness, options: HarnessRunOption
     stopAfterStep: (elapsedMs, report) => elapsedMs >= options.timeoutMs / 2 && unreadFiles(files, report().toolOutputs, options.workspace).length === 0,
   });
   if (first.status !== "stopped") return first;
+  if (first.notTakenBack !== undefined) return { ...first, continuationFailed: `the workspace was not fully taken back: ${first.notTakenBack}` };
   console.log(`[judge] checking stopped after ${Math.round(first.durationMs / 1000)} s and ${first.report.toolCalls} tool calls; asked to answer now`);
   let second: HarnessRunResult;
   try {

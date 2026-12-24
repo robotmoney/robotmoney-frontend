@@ -257,6 +257,8 @@ export interface HarnessRunOptions {
 class HarnessStopped extends Error {}
 
 export interface HarnessRunResult {
+  /** Why part of the workspace was not taken back from the run user (run-as.ts). No other run may start in it. */
+  notTakenBack?: string;
   status: "ok" | "timeout" | "crashed" | "stopped";
   exitCode: number | null;
   /** The signal that ended it, when one did. */
@@ -358,8 +360,9 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
       killGroup(child.pid, "SIGKILL");
+      let notTakenBack: string | null = null;
       try {
-        if (options.runAs !== undefined) reclaimWorkspace(options.workspace, options.runAs);
+        if (options.runAs !== undefined) notTakenBack = reclaimWorkspace(options.workspace, options.runAs);
       } catch (err) {
         reject(err);
         return;
@@ -368,7 +371,7 @@ export async function runHarness(options: HarnessRunOptions): Promise<HarnessRun
       // An answer given after the context ran over rests on a conversation the model no longer had: never used, whatever the exit code.
       if (seen.overflow && status === "ok") status = "crashed";
       // Redacted whole: the key can come in two chunks.
-      resolve({ status, exitCode: code, signal, trail: seen, report: readHarnessEvents(stdout), stderr: stderr.split(options.apiKey).join("[redacted]"), durationMs: Date.now() - started });
+      resolve({ ...(notTakenBack === null ? {} : { notTakenBack }), status, exitCode: code, signal, trail: seen, report: readHarnessEvents(stdout), stderr: stderr.split(options.apiKey).join("[redacted]"), durationMs: Date.now() - started });
     };
     child.on("error", (err: Error) => {
       stderr += err.message;

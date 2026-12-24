@@ -26,7 +26,7 @@
 // the shared temp directories is removed when it ends, and once more before the
 // next one, for a participant that died in the middle of a run.
 import { randomUUID } from "node:crypto";
-import { chmodSync, lchownSync, lstatSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync } from "node:fs";
+import { chmodSync, lchownSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -67,26 +67,59 @@ export function spawnIdentity(runAs: RunAs | undefined): { uid?: number; gid?: n
   return runAs === undefined ? {} : { uid: runAs.uid, gid: runAs.gid };
 }
 
+/** `name` in `dir`, in bytes: a run may give a file a name that is not text, and as text it names no file. */
+const under = (dir: Buffer, name: Buffer): Buffer => Buffer.concat([dir, Buffer.from("/"), name]);
+
 /** Change the owner of `path` and everything under it, never following a link. */
-function chownTree(path: string, uid: number, gid: number): void {
+function chownTree(path: Buffer, uid: number, gid: number): void {
   const st = lstatSync(path);
   lchownSync(path, uid, gid);
   if (!st.isDirectory()) return;
-  for (const name of readdirSync(path)) chownTree(join(path, name), uid, gid);
+  for (const name of readdirSync(path, { encoding: "buffer" })) chownTree(under(path, name), uid, gid);
 }
 
 /**
- * Remove every hard link under `dir` to a file that is not the run user's. The whole workspace was the run user's, so
- * such a name is one the run made for a file outside. Left there, the next hand-over (a judge's continuation) would
- * give the run user that file.
+ * Give everything under `dir` to `uid`, never following a link. One entry that fails does not stop the rest: the first
+ * failure is returned, or null when all of it was taken.
+ *
+ * A hard link to a file that is not the run user's is removed. The whole workspace was the run user's, so such a name is
+ * one the run made for a file outside, and the next hand-over (a judge's continuation) would give that file away. A
+ * directory nested past the longest path a call takes is removed whole: no work of a seat is there.
  */
-function dropForeignLinks(dir: string, uid: number): void {
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    const st = lstatSync(path);
-    if (st.isDirectory()) dropForeignLinks(path, uid);
-    else if (st.nlink > 1 && st.uid !== uid) unlinkSync(path);
-  }
+function takeBack(dir: string, runUid: number, uid: number, gid: number): string | null {
+  const top = Buffer.from(dir);
+  let failed: string | null = null;
+  const attempt = (act: () => void): void => {
+    try {
+      act();
+    } catch (err) {
+      failed ??= err instanceof Error ? err.message : String(err);
+    }
+  };
+  const walk = (at: Buffer): void => {
+    for (const name of readdirSync(at, { encoding: "buffer" })) {
+      attempt(() => {
+        const path = under(at, name);
+        const st = lstatSync(path);
+        if (st.isDirectory() && path.length > LONGEST_SWEPT_PATH) {
+          const holder = join(dir, `.rm-deep-${randomUUID()}`);
+          mkdirSync(holder, { mode: 0o700 });
+          renameSync(path, under(Buffer.from(holder), Buffer.from("d")));
+          removeRunLeftovers(runUid, [holder], () => runUid);
+          rmdirSync(holder);
+          return;
+        }
+        if (!st.isDirectory() && st.nlink > 1 && st.uid !== runUid) {
+          unlinkSync(path);
+          return;
+        }
+        lchownSync(path, uid, gid);
+        if (st.isDirectory()) walk(path);
+      });
+    }
+  };
+  attempt(() => walk(top));
+  return failed;
 }
 
 /** Where runs get their workspaces when `RM_WORKSPACE_ROOT` names no other root. Root makes it, so no run can write it. */
@@ -140,10 +173,9 @@ const LONGEST_SWEPT_PATH = 3_000;
 export function removeRunLeftovers(
   uid: number,
   dirs: readonly string[] = [...SHARED_TEMP_DIRS, tmpdir()],
-  /** Injected so a test without root can have files of two users. */
+  /** Injected so a test without root can have files of two users, and so that `takeBack` removes a tree whoever owns it. */
   ownerOf?: (path: string) => number,
 ): void {
-  const under = (dir: Buffer, name: Buffer): Buffer => Buffer.concat([dir, Buffer.from("/"), name]);
   for (const dir of new Set(dirs)) {
     let top: Buffer;
     let dev: number;
@@ -209,7 +241,7 @@ export function handOverWorkspace(dir: string, runAs: RunAs): void {
   assertPrivateWorkspace(dir, runAs);
   killRunUser(runAs);
   removeRunLeftovers(runAs.uid, [...SHARED_TEMP_DIRS, tmpdir(), dirname(dir)]);
-  chownTree(dir, runAs.uid, runAs.gid);
+  chownTree(Buffer.from(dir), runAs.uid, runAs.gid);
   chmodSync(dir, 0o700);
 }
 
@@ -323,8 +355,12 @@ export function endRunUser(runAs: RunAs | undefined): void {
  * the participant (owner and mode 0700). From here the run user can neither
  * read nor change anything the participant writes there. Throws when a process of
  * the run user may be alive: the run's result is then not used.
+ *
+ * Returns null, or why part of the tree was not taken back. A run that ended keeps
+ * its result then: the top is closed, and nothing of the run user lives. But the
+ * workspace must not be handed to another run.
  */
-export function reclaimWorkspace(dir: string, runAs: RunAs): void {
+export function reclaimWorkspace(dir: string, runAs: RunAs): string | null {
   killRunUser(runAs);
   removeRunLeftovers(runAs.uid);
   const uid = process.getuid?.() ?? 0;
@@ -333,9 +369,10 @@ export function reclaimWorkspace(dir: string, runAs: RunAs): void {
     // The top first: closed, nothing below it can be reached, whatever its owner.
     lchownSync(dir, uid, gid);
     chmodSync(dir, 0o700);
-    dropForeignLinks(dir, runAs.uid);
-    chownTree(dir, uid, gid);
-  } catch {
+  } catch (err) {
     // A workspace already disposed has nothing left to take back.
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    return err instanceof Error ? err.message : String(err);
   }
+  return takeBack(dir, runAs.uid, uid, gid);
 }

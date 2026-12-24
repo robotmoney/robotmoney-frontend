@@ -4,7 +4,7 @@
 // its run user leaves something where root writes next: `argv[2]` names what.
 // The shipped judgeOne and runHarness; only the agent binary and the API are
 // stand-ins. CONSTRUCTED TEST DATA throughout. Prints one `RESULT <json>` line.
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runHarness } from "../../agent/participant/agent-harness.ts";
 import { judgeOne, type PendingJudging } from "../../agent/participant/judge-client.ts";
@@ -27,6 +27,9 @@ const LEAVE: Record<string, string> = {
   dangling: `rm ${CONFIG}; ln -s ${join(OUT, "new-file")} ${CONFIG}`,
   fifo: `rm ${CONFIG}; mkfifo ${CONFIG}`,
   directory: `rm ${CONFIG}; mkdir -p ${CONFIG}/sub; echo x > ${CONFIG}/sub/x; ln -s ${outside.dir} ${CONFIG}/link; mkfifo ${CONFIG}/pipe`,
+  // Beside each, a hard link that must not be missed.
+  badname: `touch $'\\xff-name'; mkdir $'\\xfe-dir'; echo x > $'\\xfe-dir/\\xff'; perl -e 'link("${outside.open}", "linked") or die $!'`,
+  deep: `perl -e 'link("${outside.open}", "linked") or die $!'; for i in $(seq 30); do mkdir ${"n".repeat(200)} && cd -P ./${"n".repeat(200)} || exit 1; done; perl -e 'link("${outside.open}", "linked") or die $!'`,
   hardlink: `perl -e 'link("${outside.open}", "linked") or die $!'`,
 };
 const event = (e: unknown): string => `echo '${JSON.stringify(e)}'`;
@@ -35,6 +38,7 @@ const bin = join(OUT, "judge-opencode");
 writeFileSync(bin, `#!/bin/bash
 case " $* " in
 *" --session "*)
+  [ -s prompt.txt ] && [ -s inputs/manifest.txt ] && [ -e .opencode/skill/house-judge-scoring/SKILL.md ] && touch ${OUT}/kept
   stat -c %u ${outside.open} > ${OUT}/owner
   stat -c '%F %u %a' ${CONFIG} > ${OUT}/config; cat ${CONFIG} >> ${OUT}/config
   ${event({ type: "text", sessionID: "ses_1", part: { type: "text", text: answer } })}
@@ -70,7 +74,7 @@ const outcome = await judgeOne(
 );
 const text = (f: string): string | null => (existsSync(f) ? readFileSync(f, "utf8") : null);
 console.log(`RESULT ${JSON.stringify({
-  outcome, runs, left: existsSync(join(OUT, "left")), config: text(join(OUT, "config")), ownerInSecondRun: text(join(OUT, "owner")),
+  outcome, runs, kept: existsSync(join(OUT, "kept")), workspaces: readdirSync(DEFAULT_WORKSPACE_ROOT), left: existsSync(join(OUT, "left")), config: text(join(OUT, "config")), ownerInSecondRun: text(join(OUT, "owner")),
   outside: { file: text(outside.file), dir: text(join(outside.dir, "keep")), open: text(outside.open), created: existsSync(join(OUT, "new-file")), uids: [outside.file, outside.dir, outside.open].map((f) => lstatSync(f).uid) },
 })}`);
 process.exit(0);

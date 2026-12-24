@@ -304,6 +304,8 @@ describe("a judge stopped at half its time and continued, as root with the run u
     ["fifo", "a pipe at the config path"],
     ["directory", "a directory with links and a pipe at the config path"],
     ["hardlink", "a hard link to root's file"],
+    ["badname", "a name that is not text beside such a link"],
+    ["deep", "a tree nested past the longest path beside such a link"],
   ] as const) {
     test(`${what} changes nothing outside, and the judge files`, () => {
       const id = mustDocker([
@@ -320,6 +322,9 @@ describe("a judge stopped at half its time and continued, as root with the run u
       expect(r.left).toBe(true);
       expect(r.outside).toEqual({ file: "root's own", dir: "root's own", open: "root's own", created: false, uids: [0, 0, 0] });
       expect(r.runs).toEqual(["stopped", "ok"]);
+      // The second run still has its instructions, inputs and skills.
+      expect(r.kept).toBe(true);
+      expect(r.workspaces).toEqual([]);
       // While the second run is at work, not only after it: the hand-over is what gives a linked file away.
       expect(r.ownerInSecondRun).toBe("0\n");
       expect(r.outcome).toMatchObject({ kind: "submitted" });

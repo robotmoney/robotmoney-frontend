@@ -976,16 +976,18 @@ async function attemptTake(
     const signal = slot?.signal;
     // One deadline for the whole take, set when its first run starts: the epoch pays for two runs (twin-accelerate.ts).
     const takeEndsMs = Date.now() + 2 * config.takeTimeoutMs;
+    let notTakenBack: string | null = null;
     const attempt = async (refusal?: string): Promise<{ oneShot: OneShotResult; usage: TakeUsageRecord | undefined }> => {
       const runId = randomUUID().replace(/-/g, "").slice(0, 24);
       const timeoutMs = config.harness ? timeLeftFor(runTimeLeft(config.takeTimeoutMs, takeEndsMs), closesMs) : config.takeTimeoutMs;
+      if (notTakenBack !== null) throw new Error(`no second run: the workspace was not fully taken back: ${notTakenBack}`);
       if (config.runAs !== undefined) handOverWorkspace(workspace.path, config.runAs);
       let oneShot: OneShotResult;
       try {
         oneShot = await runOneShot(workspace, config.takeCommand, oneShotEnv(config, work, workspace, runId, refusal, timeoutMs), timeoutMs, config.runAs, signal);
         if (config.harness && oneShot.status === "crashed" && oneShot.exitCode === HARNESS_TIMEOUT_EXIT) oneShot = { ...oneShot, status: "timeout" };
       } finally {
-        if (config.runAs !== undefined) reclaimWorkspace(workspace.path, config.runAs);
+        if (config.runAs !== undefined) notTakenBack = reclaimWorkspace(workspace.path, config.runAs);
       }
       oneShotStatus = oneShot.status;
       return { oneShot, usage: await runUsage(config, oneShot, runId) };
