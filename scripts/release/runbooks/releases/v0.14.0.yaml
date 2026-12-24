@@ -38,7 +38,9 @@ notes: |
 
   Caps and timeouts. They are operator choices, on production too, not measured over full sessions. The example's
   values are a cap of 12000000 tokens a day for every seat, and 780000 ms for an analyst and for a judge
-  (docs/runbooks/house-seats.md section 1 gives the reasons).
+  (docs/runbooks/house-seats.md section 1 gives the reasons). Themis has no entry of its own for it: 780000 ms is also
+  a judge's default. Its one model call is streamed, because the provider answers an unstreamed one that takes longer
+  than about 280 s with a 503. A second try starts only with 240 s left for it.
 
   Models. Every house seat and Themis run deepseek/v4-flash on stage and on production. The owner chose DeepSeek for
   production (2026-12-22). The exact model there and Themis's inclusion are proposed (D104). So the credential step's
@@ -85,8 +87,9 @@ notes: |
   Version checks. Q38 to Q40 (C26 to C28) run after READY: api-contract, house-roster and consensus-receipts.
   Q34b-fred-series is stage only: it waits for the producer run that Q34a-analytics-load follows.
   Q41-judge-stopped-submits is stage only and runs last, because it writes: it stops the stage analysts for one judging,
-  ends the open session's window and pays for one real judging. A run in which no judge reached the stop is inconclusive,
-  which is no pass. Its two house judges run with a judge time of 360 s in containers of
+  ends the open session's window and pays for one real judging. A run is inconclusive, which is no pass, only when the
+  evidence shows that the stop was never due: each judge filed before half its time, or ran out of time in one model call
+  that began before half. Any other run with no stop is a fault to look at. Its two house judges run with a judge time of 360 s in containers of
   its own. The seat file, credential.json and production's 780 s do not change.
 
   A fix with no pull request, so with no scope row. A house judge that is still checking at half its time is stopped at
@@ -1032,7 +1035,7 @@ steps:
     phase: "qa"
     added: "v0.14.0"
     stageOnly: true
-    description: "A house judge that is still checking at half its time is stopped, answers from what it read, and the api stores that judgement (issue 1976). With the real model, on the stage target's open session: it stops the analysts while the judges work, runs the two house judges with a 360 s judge time in containers of its own, ends the session's window, and starts every seat again. It passes when at least one judge was stopped and then submitted, on time, with a score for every final take. When no judge reached the stop, it fails with the word INCONCLUSIVE: the build is not at fault and nothing is proven, so run it again. A rerun first removes what a killed try left. It waits at most 40 minutes for three final takes. It writes, so it is stage only and runs after every other check. The seat file, credential.json and production's settings do not change. It costs about $0.20"
+    description: "A house judge that is still checking at half its time is stopped, answers from what it read, and the api stores that judgement (issue 1976). With the real model, on the stage target's open session: it stops the analysts while the judges work, runs the two house judges with a 360 s judge time in containers of its own, ends the session's window, and starts every seat again. It passes when at least one judge was stopped and then submitted, on time, with a score for every final take. It fails with the word INCONCLUSIVE only when the evidence shows that the stop was never due: each judge filed before half its time, or ran out of time in one model call that began before half. Then the build is not at fault and nothing is proven, so run it again. Any other run with no stop is a fault to look at. A rerun first removes what a killed try left. It waits at most 40 minutes for three final takes. It writes, so it is stage only and runs after every other check. The seat file, credential.json and production's settings do not change. It costs about $0.20"
     cmds:
       - ["bun", "scripts/release/version-check.ts", "--release", "{release}", "--check", "judge-stopped-submits", "--instance", "{instance}", "--origin", "{publicOrigin}", "--run", "{runTs}", "--receipt-dir", "{home}/.local/state/robotmoney-release/{target}/{runTs}"]
     expectExit: 0
